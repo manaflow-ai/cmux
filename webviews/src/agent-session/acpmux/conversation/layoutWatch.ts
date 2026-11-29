@@ -18,7 +18,7 @@
 // `startLayoutWatch`, which reads those boxes from the DOM once per frame while it is on.
 //
 // Cost and stop condition: on only in dev, while the perf watch is on, or when asked
-// (`localStorage["cmux.layoutWatch"] = "1"`; "0" keeps it off even with perf on); one frame callback per frame reading the visible rows'
+// (`localStorage["cmux.layoutWatch"] = "1"`); one frame callback per frame reading the visible rows'
 // boxes; it stops when its stop function is called (the transcript unmounts) and pauses while the page
 // is hidden. First PR: warn-only (console and overlay), never a failure.
 import { cssEscape } from "../../../cssEscape";
@@ -383,16 +383,12 @@ export function resetLayoutWatch(): void {
 
 /// Whether the watch runs on this page: dev builds, the perf watch, or asked for by hand.
 export function layoutWatchWanted(perfOn: boolean): boolean {
-  let asked: string | null = null;
+  if (perfOn) return true;
   try {
-    asked = globalThis.localStorage?.getItem("cmux.layoutWatch") ?? null;
+    if (globalThis.localStorage?.getItem("cmux.layoutWatch") === "1") return true;
   } catch {
-    // A page with no storage (a sandboxed frame) watches only in dev or with perf.
+    // A page with no storage (a sandboxed frame) watches only in dev.
   }
-  // "0" turns it off even with perf on: a bench that counts renders through perf measures the chat as it
-  // ships (perf watch off by default, so no watcher), not with a row scan every frame (composer-typing.bench.ts).
-  if (asked === "0") return false;
-  if (perfOn || asked === "1") return true;
   return Boolean(import.meta.env?.DEV) && import.meta.env?.MODE !== "test";
 }
 

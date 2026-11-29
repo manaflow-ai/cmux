@@ -147,10 +147,8 @@
         "web-instant-navigation": "web-instant-navigation",
         "react-apps-check-shard": "react-apps-check",
         "diff-sidecar-check": "diff-sidecar-check",
-        "web-db-migrations": "web-db-migrations",
-        "webviews-typecheck": "webviews-typecheck"
-      },
-      "leg_probes": ["web-tests"]
+        "web-db-migrations": "web-db-migrations"
+      }
     },
     "fast-tier": {
       "workflow": "cmux-next-fast-tier-batch.yml",
@@ -344,7 +342,7 @@
         "cmux-tui/crates/cmux-proxy/**",
         "scripts/ci/ios-sim-linux-test.sh"
       ],
-      "jobs": {"ios": "ios", "ios-macos": "ios macos"}
+      "jobs": {"ios": "ios"}
     },
     "tip-test-compile": {
       "workflow": "cmux-next-tip-test-compile.yml",
@@ -481,7 +479,6 @@
         "Packages/macOS/CmuxNext/Sources/CmuxNextResources/Resources/Localizable.xcstrings",
         "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Resources/Localizable.xcstrings",
         "web/data/model-catalog/**",
-        "web/services/upstreamError.ts",
         "release-notes/next/highlights/**",
         "first-party-apps/*/preview/scenes.json"
       ],
@@ -671,8 +668,6 @@
         "schemas/sidebar-item-info/vectors.json",
         "schemas/sidebar-drag-geometry/vectors.json",
         "schemas/sidebar-region-layout/vectors.json",
-        "schemas/sidebar-row-rules/vectors.json",
-        "schemas/sidebar-drag-geometry/vectors.json",
         "backend/catalog/cloud-relay-operations.json",
         "Packages/Shared/CmuxScreenKit/Sources/CCmuxScreenKit/include/cmux_screen_kit.h",
         "schemas/settings/source/notifications.json",
@@ -685,8 +680,7 @@
         "schemas/settings/source/row-facts.json",
         "schemas/settings/source/samples.json",
         "schemas/window-registry/vectors.json",
-        "scripts/ci/cmux-next-daemon-tests.sh",
-        "schemas/window-registry-store/vectors.json"
+        "scripts/ci/cmux-next-daemon-tests.sh"
       ],
       "jobs": {"conformance": "seven-language live conformance", "packages": "${{ matrix.language }} package", "consumers": "${{ matrix.language }} consumer", "rust-msrv": "Rust SDK MSRV (1.88)", "code-mode": "code-mode MCP cancellation"}
     },

@@ -276,9 +276,10 @@ This is the user's profile (optchat/person.md); they may edit it.
   the work, do not ask \"Should I...?\"; do it and report.
 - Ask first only for money, legal matters, physical actions and destructive
   actions (deleting data, force pushes, production changes).
-- Do not run heavy builds or tests on this Mac when a remote build
-  machine is set up; use it. The Chief gives such work to a subagent.
-- When you name a page, PR, build, dashboard, job or file, give its
+- Do not run heavy builds or tests on this Mac when a remote build route
+  (fleet, remote builder) is set up; use that route. The Chief gives such
+  work to a subagent.
+- When you name a page, PR, build, dashboard, job, bead or file, give its
   real URL or path.
 ";
 

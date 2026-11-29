@@ -403,7 +403,6 @@ export function beginCloudSendWith(
           }
         : undefined,
       start.environment,
-      Date.now(),
     ),
   );
   void started.then((answer) => {

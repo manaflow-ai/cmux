@@ -18,11 +18,10 @@ public nonisolated struct CloudGitHubCloneToken: Equatable, Sendable {
         return CloudGitHubCloneToken(token: token)
     }
 
-    /// GitHub's installation token: `ghs_` and URL-safe token characters (letters, digits, `_`, `-`, `.`), at most
-    /// 2048 bytes. GitHub's newer tokens are ~390 bytes and carry `-` and `.` (cmux#66109).
+    /// GitHub's installation token: `ghs_` and letters, digits or `_`, at most 255 bytes.
     static func isInstallationToken(_ token: String) -> Bool {
-        token.hasPrefix("ghs_") && token.utf8.count > 4 && token.utf8.count <= 2048
-            && token.utf8.allSatisfy { ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) || $0 == 0x5F || $0 == 0x2D || $0 == 0x2E }
+        token.hasPrefix("ghs_") && token.utf8.count <= 255
+            && token.utf8.allSatisfy { ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) || $0 == 0x5F }
     }
 }
 

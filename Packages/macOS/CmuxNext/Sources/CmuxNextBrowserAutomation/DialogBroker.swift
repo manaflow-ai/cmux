@@ -92,8 +92,7 @@ final class DialogBroker {
         case .confirm(let message): ["kind": "confirm", "message": message]
         case .textInput(let message, let defaultText):
             defaultText.map { ["kind": "textInput", "message": message, "defaultText": $0] } ?? ["kind": "textInput", "message": message]
-        case .permission, .credentials, .openExternalApp, .noAppForScheme, .systemCaptureOff, .savePassword, .verificationOffer, .beforeUnload:
-            ["kind": "personOnly"]
+        case .permission, .credentials, .openExternalApp, .noAppForScheme, .savePassword, .verificationOffer, .beforeUnload: ["kind": "personOnly"]
         }
     }
 }

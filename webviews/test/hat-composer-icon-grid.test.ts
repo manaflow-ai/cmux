@@ -7,7 +7,7 @@
 //   - the hat's leading mark and its lines' marks centre on +; their words start
 //     where the prompt's do;
 //   - the panel button and the chevron centre on Stop and the mic, in the composer's control box, and
-//     every glyph of the header row draws the composer's glyph size, and the composer's own glyphs one ink;
+//     every glyph of the header row draws the composer's glyph size, its ink the composer's;
 //   - the placeholder's and a typed draft's capitals centre on +, Stop and the mic, and stay there
 //     after a draft grows to several lines and back.
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
@@ -60,14 +60,9 @@ await requireBrowserLane("hat-composer-icon-grid.test.ts", async () => {
     await page.evaluate(() =>
       document.fonts.ready.then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))),
     );
-    await headHeld(page);
-    return page;
-  };
-
-  /// The hat's header holds its words a moment (ComposerHatHead) and redraws at the new density after;
-  /// measure once its leading mark has held still for 20 painted frames.
-  const headHeld = (page: Page) =>
-    page.evaluate(async () => {
+    // The hat's header holds its words a moment (ComposerHatHead) and redraws at the new density after;
+    // measure once its leading mark has held still for 20 painted frames.
+    await page.evaluate(async () => {
       const lead = () =>
         document
           .querySelector(".acpmux-running-tray__head :is(.acpmux-lineage__icon, .acpmux-running-tray__kind) svg")
@@ -82,6 +77,8 @@ await requireBrowserLane("hat-composer-icon-grid.test.ts", async () => {
         last = now;
       }
     });
+    return page;
+  };
 
   /// Every measure the contract reads, in CSS px.
   const measure = (page: Page) =>
@@ -195,19 +192,13 @@ await requireBrowserLane("hat-composer-icon-grid.test.ts", async () => {
           near("panel button height", m.panel.h, m.mic.h);
           near("chevron over the mic", m.chevronGlyph.cx, m.mic.cx);
           // One glyph size: the header's glyphs grow with the composer's glyph (the mic's; + is drawn a step
-          // over the other icons). The composer's own glyphs draw one ink (Lucas Ribeiro, #57406: "glyphs
-          // measured on screen to one size"); the header's are the catalog's, whose ink is their own.
+          // over the other icons) and draw its ink.
           const glyph = m.micGlyph.w * (14 / 16);
           near("panel glyph size", m.panelGlyph.w, glyph);
           near("chevron glyph size", m.chevronGlyph.w, glyph);
           near("header mark size", m.headLead?.w, glyph);
-          // + is a step over the mic, so its ink is the mic's at its own size.
-          near(
-            "+ ink vs the mic's",
-            m.plusGlyph.ink,
-            (m.micGlyph.ink * m.plusGlyph.w) / m.micGlyph.w,
-            0.25 * density.scale,
-          );
+          near("panel ink vs the mic's", m.panelGlyph.ink, m.micGlyph.ink, density.scale);
+          if (fixture === KINDS) near("header mark ink vs the mic's", m.headLead?.ink, m.micGlyph.ink, density.scale);
           // The header's marks on one centre line.
           near("header mark centre line", m.headLead?.cy, m.head.cy);
           near("panel centre line", m.panel.cy, m.head.cy);
@@ -285,7 +276,6 @@ await requireBrowserLane("hat-composer-icon-grid.test.ts", async () => {
           colorScheme: scheme,
         });
         try {
-          await installPaintedFrames(page);
           await page.goto(
             `http://127.0.0.1:${port}${galleryFrame("agent-pane.composer-goal", { variant: "with-hat", width: "normal" })}`,
           );
@@ -303,7 +293,6 @@ await requireBrowserLane("hat-composer-icon-grid.test.ts", async () => {
               () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
             ),
           );
-          await headHeld(page);
           const m = await page.evaluate(() => {
             const q = (selector: string) => document.querySelector(selector);
             const rect = (node: Element | null) => {
@@ -339,14 +328,11 @@ await requireBrowserLane("hat-composer-icon-grid.test.ts", async () => {
               goalChevronBox: rect(q(".acpmux-goal[data-look] .acpmux-goal-chevron")),
               hatMark: rect(
                 head.querySelector(
-                  // The head's leading mark: the app's, a kind's, or the first of a stack of agents' marks.
-                  ":scope > .acpmux-lineage__icon > svg, .acpmux-running-tray__kind:first-child > svg, .acpmux-running-tray__kind:first-child > .acpmux-running-tray__stack-mark > svg:first-child",
+                  ":scope > .acpmux-lineage__icon > svg, .acpmux-running-tray__kind:first-child > svg",
                 ),
               ),
-              // A kind's words where the head lists kinds (the title holds the marks too), else the title.
               hatText: textLeft(
-                head.querySelector(".acpmux-running-tray__kind-text") ??
-                  head.querySelector(":scope > .acpmux-running-tray__title"),
+                head.querySelector(".acpmux-running-tray__kind-text, :scope > .acpmux-running-tray__title"),
               ),
               hatChevron: rect(q(".acpmux-running-tray__chevron svg")),
               hatChevronBox: rect(q(".acpmux-running-tray__chevron")),
@@ -374,10 +360,8 @@ await requireBrowserLane("hat-composer-icon-grid.test.ts", async () => {
               off.push(`${what}: ${a} vs ${b}`);
           };
           near("goal dot on the hat's mark", m.goalMark?.cx, m.hatMark?.cx);
-          // The Goal mark is 12 of the header glyph's 14 px (2026-11-24): the header's glyph size, its
-          // chevron's, since a harness mark leading the hat keeps its own 14 px at every density
-          // (subagents.css, cmux#56151).
-          near("goal mark size", m.goalMark?.w, (m.hatChevron?.w ?? 0) * (12 / 14), 0.25);
+          // The Goal mark is 12 of the header glyph's 14 px (2026-11-24).
+          near("goal mark size", m.goalMark?.w, (m.hatMark?.w ?? 0) * (12 / 14), 0.25);
           near("goal dot on +", m.goalMark?.cx, m.plus?.cx);
           near("goal words at the hat's", m.goalText?.left, m.hatText?.left);
           near("goal chevron over the hat's", m.goalChevron?.cx, m.hatChevron?.cx);

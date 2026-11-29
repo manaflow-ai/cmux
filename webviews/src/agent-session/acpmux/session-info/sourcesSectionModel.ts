@@ -4,11 +4,7 @@ import { NativeError } from "../nativeError";
 import type { SummarySource } from "../summary/sessionSummary";
 
 export const SOURCES_SHOWN = 4;
-/// Opens a file source. `file.open` takes only a file under the chat's folders; its tab refusal
-/// preserves the gesture, so the validated editor route can retry. A file outside the chat's folders
-/// (a scratch image in /tmp the chat read) opens the way a path chip in the chat opens it
-/// (`link.openPath`: cmux's file pages, under Settings `agentPane.links.outsideRoots`), which the
-/// refusal also leaves the gesture for (cmux#66270: those rows were plain text and opened nothing).
+// Native tab refusal preserves the gesture, so the validated editor route can retry.
 export async function openSourceFile(
   path: string,
   native: (method: string, params: Record<string, unknown>) => Promise<unknown>,
@@ -16,10 +12,8 @@ export async function openSourceFile(
   try {
     return await native("file.open", { path, where: "tab" });
   } catch (error) {
-    if (!(error instanceof NativeError)) throw error;
-    if (error.code === "transport.path_invalid") return native("file.open", { path, where: "editor" });
-    if (error.code === "transport.path_outside_roots") return native("link.openPath", { path });
-    throw error;
+    if (!(error instanceof NativeError) || error.code !== "transport.path_invalid") throw error;
+    return native("file.open", { path, where: "editor" });
   }
 }
 
@@ -36,15 +30,16 @@ export function sourceLabels(t: Translate, sources: readonly SummarySource[]): s
   return sources.map((source) => labels.get(source) ?? source.label);
 }
 
-/// The file a file source names: an absolute path as written, or a relative one under the chat's
-/// folder, with `.` and `..` resolved. Any folder: the App decides what opens (`openSourceFile`).
-/// None for a home-relative path, one with a NUL, or a relative one with no folder to resolve it in.
-export function sourcePath(path: string, cwd?: string): string | undefined {
-  if (!path || path.startsWith("~") || path.includes("\0")) return;
-  if (!path.startsWith("/") && !cwd?.startsWith("/")) return;
-  const parts: string[] = [];
-  for (const part of (path.startsWith("/") ? path : `${cwd}/${path}`).split("/"))
-    if (part === "..") parts.pop();
-    else if (part && part !== ".") parts.push(part);
-  return `/${parts.join("/")}`;
+export function scopedPath(path: string, cwd?: string): string | undefined {
+  if (!cwd?.startsWith("/") || path.startsWith("~") || path.includes("\0")) return;
+  const normalize = (value: string) => {
+    const parts: string[] = [];
+    for (const part of value.split("/"))
+      if (part === "..") parts.pop();
+      else if (part && part !== ".") parts.push(part);
+    return `/${parts.join("/")}`;
+  };
+  const root = normalize(cwd),
+    resolved = normalize(path.startsWith("/") ? path : `${root}/${path}`);
+  return resolved.startsWith(root === "/" ? root : `${root}/`) ? resolved : undefined;
 }

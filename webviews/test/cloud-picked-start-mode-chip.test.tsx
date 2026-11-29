@@ -92,7 +92,6 @@ afterEach(async () => {
   root = undefined;
   host.replaceChildren();
   dom.window.localStorage.clear();
-  (await import("../src/agent-session/acpmux/newChatMode")).resetNewChatModesForTests();
   delete (dom.window as unknown as { cmuxAcpmuxActions?: unknown }).cmuxAcpmuxActions;
 });
 
@@ -164,51 +163,6 @@ const chipText = () => (host.querySelector(".acpmux-mode .acpmux-mode-text")?.te
 test("a new chat that starts on this Mac names the mode this Mac's acpmux starts it in", async () => {
   await render(await newChat(false));
   expect(chipText()).toBe("Bypass permissions");
-});
-
-// cmux#57157: the mode last picked on This Mac is the next This Mac chat's (a new workspace, tab or split
-// opens a fresh page), and Cloud's is the next Cloud chat's; neither bucket touches the other.
-test("a new chat on this Mac names This Mac's last mode pick, not Cloud's", async () => {
-  const { rememberNewChatMode } = await import("../src/agent-session/acpmux/newChatMode");
-  rememberNewChatMode("local", "claude", "acceptEdits");
-  rememberNewChatMode("cloud", "claude", "plan");
-  await render(await newChat(false));
-  expect(chipText()).toBe("Accept edits");
-});
-
-test("a Cloud mode picked on one page is what a fresh page's Cloud chip names", async () => {
-  const { holdCloudModePick, clearCloudModePick, cloudModePickFor } =
-    await import("../src/agent-session/acpmux/cloudModePick");
-  holdCloudModePick("claude", "bypassPermissions");
-  // The next page holds no pick of its own; App.tsx passes the bucket's as `cloudStartMode`.
-  clearCloudModePick();
-  const mode = cloudModePickFor(undefined, "claude");
-  expect(mode).toBe("bypassPermissions");
-  await render(await newChat(true, "claude", mode));
-  expect(chipText()).toBe("Bypass permissions");
-});
-
-test("a mode picked on the chip is remembered in its bucket", async () => {
-  const { newChatModeFor } = await import("../src/agent-session/acpmux/newChatMode");
-  (dom.window as unknown as { cmuxAcpmuxActions?: Record<string, unknown> }).cmuxAcpmuxActions = {
-    "chat.mode": async () => undefined,
-    "chat.new": async () => undefined,
-  };
-  // A chat on this Mac that reports its modes (a new workspace's empty chat, say).
-  const chat = await newChat(false);
-  const modes = ["auto", "default", "acceptEdits", "plan", "bypassPermissions"].map((id) => ({ id }));
-  await render({
-    ...chat,
-    sessionId: "s1",
-    summary: { ...chat.summary, sessionId: "s1", modes: { currentModeId: "bypassPermissions", availableModes: modes } },
-  } as Snapshot);
-  const rows = await openModeMenu();
-  const row = [...dom.window.document.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find(
-    (item) => item.textContent === rows.find((text) => text.includes("Plan")),
-  )!;
-  await act(async () => row.click());
-  expect(newChatModeFor("local", "claude")).toBe("plan");
-  expect(newChatModeFor("cloud", "claude")).toBeUndefined();
 });
 
 test("with Cloud picked, a Claude chat's chip names Auto, the machine's start under full access", async () => {

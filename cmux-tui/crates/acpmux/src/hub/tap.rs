@@ -644,11 +644,7 @@ impl Hub {
             }
             // A background shell, a subagent's too (`processes.rs`).
             if d == "in" && kind == "background_task_update" {
-                let ended = tap_hub.note_process(&tap_session, &rec, output.as_deref());
-                // An end its harness never brings back, to the chat (`harness_end_wake.rs`).
-                if let Some(ended) = ended {
-                    tap_hub.harness_end_wake(&tap_session, ended);
-                }
+                tap_hub.note_process(&tap_session, &rec, output.as_deref());
                 // A dev server's URL, from its output file (`process_preview.rs`).
                 tap_hub.watch_previews(&tap_session);
             }

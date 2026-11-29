@@ -112,7 +112,7 @@
   background: transparent;
   cursor: default;
 }
-button.acpmux-cols-profile:hover,
+.acpmux-cols-profile:hover,
 .acpmux-cols-profile[aria-expanded="true"] { background: var(--ds-surface-hover); }
 .acpmux-cols-profile:focus-visible {
   outline: var(--cmux-focus-ring-width, 2px) solid var(--cmux-focus-ring-color, var(--agent-accent));

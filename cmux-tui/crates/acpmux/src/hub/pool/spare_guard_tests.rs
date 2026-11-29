@@ -16,7 +16,6 @@ fn key(harness: &str) -> PoolKey {
         system_prompt_sha256: None,
         auth: String::new(),
         account: None,
-        binding: None,
         machine: None,
         prompt_suggestions: None,
         tool_servers: String::new(),

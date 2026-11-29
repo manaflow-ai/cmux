@@ -830,10 +830,8 @@ fn certificate_error(error: &reqwest::Error) -> bool {
 /// Cloudflare's compatible gateway has no model list. Probe the selected model
 /// using the same authorization header and a one-token hello.
 pub(crate) async fn check_cloudflare(base: &str, model: &str, key: &str) -> Result<(), String> {
-    // The person typed this gateway: the gate lets it through (docs/privacy.md "hosts you name").
-    cmux_egress::allow_named(base);
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let client = crate::happy_dial::http_client()
+    let client = reqwest::Client::builder()
         .timeout(FETCH_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .build()

@@ -42,7 +42,7 @@ class ToolTurn(unittest.TestCase):
         before = len(self.stand.tool_rts)
         call = self.post(path, first(prompt))
         self.assertIn(f"echo {n} | rev", call.replace("\\", ""))
-        done = self.post(path, then(prompt, f"res-{n[::-1]}-0 prio 0 31"))
+        done = self.post(path, then(prompt, f"res-{n[::-1]}"))
         self.assertNotIn(f"echo {n} | rev", done.replace("\\", ""))
         self.assertEqual(len(self.stand.tool_rts), before + 1)
         self.assertGreaterEqual(self.stand.tool_rts[-1], 0)
@@ -68,25 +68,6 @@ class ToolTurn(unittest.TestCase):
         self.assertIn('"function_call"', call)
         self.assertIn('exec_command', call)
 
-    def test_responses_codex_code_mode_exec(self):
-        # Codex 0.172+: no top-level tools; one `exec` (JavaScript) tool in an additional_tools
-        # namespace, the shell nested under it. Before this, codex made 0 tool calls a turn.
-        extra = {"type": "additional_tools", "role": "developer", "tools": [
-            {"type": "namespace", "name": "functions", "tools": [
-                {"type": "custom", "name": "exec"}, {"type": "function", "name": "wait"}]}]}
-        call = self.round_trip(
-            "/v1/responses",
-            lambda p: {"stream": True, "model": bench.MODELS["codex"], "input": [extra, {"role": "user", "content": p}]},
-            lambda p, out: {"stream": True, "model": bench.MODELS["codex"], "input": [
-                extra, {"role": "user", "content": p}, {"type": "custom_tool_call_output", "output": out}]})
-        self.assertIn('"custom_tool_call"', call)
-        self.assertIn("tools.exec_command", call)
-
-    def test_responses_side_model_gets_no_tool_call(self):
-        extra = {"type": "additional_tools", "tools": [{"type": "namespace", "tools": [{"type": "custom", "name": "exec"}]}]}
-        self.assertFalse(bench.offers_shell("/v1/responses", {"model": "gpt-5.6-luna", "input": [extra]}))
-        self.assertTrue(bench.offers_shell("/v1/responses", {"model": bench.MODELS["codex"], "input": [extra]}))
-
     def test_chat_bash_takes_only_its_schema_arguments(self):
         tools = [{"type": "function", "function": {"name": "bash", "parameters": {"properties": {"command": {}}}}}]
         call = self.round_trip(
@@ -108,46 +89,6 @@ class ToolTurn(unittest.TestCase):
                 {"role": "user", "parts": [{"functionResponse": {"response": {"output": out}}}]}]})
         args = json.loads(call.split("data: ", 1)[1])["candidates"][0]["content"]["parts"][0]["functionCall"]["args"]
         self.assertEqual(set(args), {"CommandLine", "toolSummary", "WaitMsBeforeAsync"})
-
-    def test_calls_in_a_row_record_each_round_trip_and_priority(self):
-        """tool_calls=3: each output gets the next call, the last gets "ok"; each call's priority, as
-        its output printed it, is kept (the never-again check for cmux#55856), and a side request
-        that carries an output moves nothing."""
-        tools = [{"name": "Bash"}]
-        prompt = bench.tool_turn_prompt()
-        n = self.nonce(prompt)
-        self.stand.tool_calls = 3
-        try:
-            rts, prios = len(self.stand.tool_rts), len(self.stand.tool_prios)
-            msgs = [{"role": "user", "content": prompt}]
-            call = self.post("/v1/messages", {"stream": True, "tools": tools, "messages": msgs})
-            self.assertIn("-0 prio", call)
-            for i, out in enumerate(["0 31", "10 20", "0 4"]):
-                msgs = msgs + [{"role": "user", "content": [
-                    {"type": "tool_result", "content": f"res-{n[::-1]}-{i} prio {out}"}]}]
-                side = self.post("/v1/messages", {"stream": True, "tools": [], "messages": msgs})
-                self.assertIn('"ok"', side)
-                reply = self.post("/v1/messages", {"stream": True, "tools": tools, "messages": msgs})
-                if i < 2:
-                    self.assertIn(f"-{i + 1} prio", reply)
-                else:
-                    self.assertIn('"ok"', reply)
-                    self.assertNotIn('"tool_use"', reply)
-            self.assertEqual(len(self.stand.tool_rts), rts + 3)
-            self.assertEqual(self.stand.tool_prios[prios:], [(0, 31), (10, 20), (0, 4)])
-            again = self.post("/v1/messages", {"stream": True, "tools": tools, "messages": msgs})
-            self.assertNotIn('"tool_use"', again)
-        finally:
-            self.stand.tool_calls = 1
-
-    def test_the_command_prints_its_own_priority(self):
-        import subprocess
-        out = subprocess.run(["bash", "-c", bench.tool_turn_cmd("abc123", 2)], capture_output=True, text=True).stdout
-        self.assertRegex(out, r"^res-321cba-2 prio -?\d+ -?\d+$")
-        niced = subprocess.run(["nice", "-n", "7", "bash", "-c", bench.tool_turn_cmd("abc123", 0)],
-                               capture_output=True, text=True).stdout
-        # The test may itself run reniced: the call runs 7 above it.
-        self.assertEqual(int(niced.split()[2]), min(19, int(out.split()[2]) + 7))
 
     def test_a_side_request_with_no_shell_tool_gets_ok(self):
         prompt = bench.tool_turn_prompt()

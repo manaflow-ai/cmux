@@ -135,8 +135,7 @@ class FleetCacheTests(unittest.TestCase):
         self.assertEqual(args[-1], "build")
 
     def test_warmer_and_pr_release_use_the_same_cache_settings(self):
-        # The warmer job moved to the reusable nightly-compilation-cache.yml (#64722, nightly.yml's size budget).
-        nightly = nightly_expand((ROOT / ".github/workflows/nightly-compilation-cache.yml").read_text())
+        nightly = nightly_expand((ROOT / ".github/workflows/nightly.yml").read_text())
         ci_macos = (ROOT / ".github/workflows/ci-macos.yml").read_text()
         warmer = nightly.split("      - name: Refresh universal nightly compilation cache\n", 1)[1].split("      - name:", 1)[0]
         release = ci_macos.split("      - name: Build app (Release)\n", 1)[1].split("      - name:", 1)[0]
@@ -349,8 +348,7 @@ class FleetCacheTests(unittest.TestCase):
         self.assertEqual(len(builds), 1)
 
     def test_every_fleet_cache_build_uses_the_fallback(self):
-        # The warmer job moved to the reusable nightly-compilation-cache.yml (#64722, nightly.yml's size budget).
-        nightly = nightly_expand((ROOT / ".github/workflows/nightly-compilation-cache.yml").read_text())
+        nightly = nightly_expand((ROOT / ".github/workflows/nightly.yml").read_text())
         ci_macos = (ROOT / ".github/workflows/ci-macos.yml").read_text()
         warmer = nightly.split("      - name: Refresh universal nightly compilation cache\n", 1)[1].split("      - name:", 1)[0]
         release = ci_macos.split("      - name: Build app (Release)\n", 1)[1].split("      - name:", 1)[0]

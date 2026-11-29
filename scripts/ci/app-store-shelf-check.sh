@@ -24,16 +24,7 @@ export GHOSTTY_ZIG_SOURCE=ghostty-next CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0
 unset CMUX_ZIG ZIG
 cd cmux-tui
 restore_log="$(mktemp)"
-# The shelf's own cargo seed (scripts/ci/app-store-shelf-cargo-key.sh, restored by the caller) wins when it came back:
-# it was built in this script's debug-0 env, so only the changed crates rebuild (168 crates, 17 min: seed job
-# 140989955496). The daemon-tests target was built in another env, so taking it over the seed rebuilt third-party crates
-# too, with line tables: 384 crates for 2194 s (job 140916108486), and 4 shelf jobs hit the 45 min limit mid-build
-# (141098972262, 141147016791, 2026-11-28), slower than a cold debug-0 build (744 crates, 1600 s).
-if [[ -d target/debug && -z "${APP_STORE_SHELF_DAEMON_TARGET:-}" ]]; then
-  echo "app store shelf: the shelf cargo seed is restored; kept (debug 0), daemon-tests target not taken" | tee "$restore_log"
-else
-  ../scripts/ci/cmux-tui-test-target.sh restore 2>&1 | tee "$restore_log" || true
-fi
+../scripts/ci/cmux-tui-test-target.sh restore 2>&1 | tee "$restore_log" || true
 if ! grep -q 'test target: hit' "$restore_log"; then
   export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}" CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-0}"
 fi

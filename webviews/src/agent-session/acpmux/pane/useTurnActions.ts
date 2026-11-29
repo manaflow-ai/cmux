@@ -14,12 +14,11 @@ import { PICKER_LABELS } from "../composerPickerModel";
 import type { MessageBranch } from "../conversation/branches";
 import { chatAfterRewind, type ChatMarks } from "../conversation/cloudTurnCheckpoints";
 import { projectInboxRows } from "../conversation/laneNoticeBatches";
-import { detailRows, showsThoughts } from "../chatDetail";
-import { chatDetailOf } from "../conversation/chatDetailChoice";
+import { detailRows } from "../chatDetail";
 import { takeBackSteer, takesSteersBack } from "../conversation/pendingSteerModel";
 import type { QueuedMessageActionsValue } from "../conversation/QueuedMessageCard";
 import type { RetryModel } from "../conversation/retryModelSections";
-import { shapeThoughts } from "../conversation/thoughts";
+import { withoutQuietThoughts } from "../conversation/thoughts";
 import { oneRecap } from "../conversation/oneRecap";
 import { splitSilentTurnsFull } from "../conversation/silentTurns";
 import { commandSaid } from "../conversation/commandActions";
@@ -79,8 +78,6 @@ export function letGoHeldWorked<T extends Held & { letGo?: ReadonlySet<string> }
 /// What `turnRowsShownFrom` reads of AcpmuxPane: the values its `turnRowsShown` memo closes over.
 export interface TurnRowsShownDeps {
   chatPresentation: Presentation;
-  /// The shown chat's level draws the model's thoughts (chatDetail.ts `showsThoughts`).
-  chatThoughts: boolean;
   childRows: AcpmuxRow[] | undefined;
   sourceRows: AcpmuxRow[];
   panelAsks: Set<string>;
@@ -197,8 +194,7 @@ export function shapeAhead(
 ): void {
   if (pastTurns.has(warmed.sessionId)) return;
   // App.tsx `allSourceRows` and `sourceRows` of a chat that is not working.
-  // Its thoughts as its own level draws them (chatDetail.ts `showsThoughts`).
-  const all = shapeThoughts(oneRecap([...warmed.rows]), false, showsThoughts(chatDetailOf(warmed.sessionId)));
+  const all = withoutQuietThoughts(oneRecap([...warmed.rows]), false);
   // The full split: `splitSilentTurns` keeps its last split for the shown chat's next snapshot, and
   // a split of this chat would put it out.
   const source = splitSilent ? splitSilentTurnsFull(all, false).rows : all;
@@ -241,7 +237,6 @@ const PAST_TURNS_KEPT = 8;
 export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
   const {
     chatPresentation,
-    chatThoughts,
     childRows,
     sourceRows,
     panelAsks,
@@ -268,7 +263,7 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
   } = deps;
   if (chatPresentation === "messages") return detailRows(childRows ?? sourceRows, "messages");
   if (childRows) {
-    return withoutAskedCalls(shapeThoughts(childRows, false, chatThoughts), panelAsks);
+    return withoutAskedCalls(withoutQuietThoughts(childRows), panelAsks);
   }
   const startedRows = withStartedSessions(sourceRows, started, startedCache.current);
   // Labs: a Claude workflow is a card where it started (summary/WorkflowCard.tsx), not a tray line.

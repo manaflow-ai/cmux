@@ -69,7 +69,7 @@ impl Hub {
         let Some(paths) = self.trust_gate() else { return true };
         let meta = session.meta();
         let cwd = meta.cwd.to_string_lossy().into_owned();
-        let family = self.session_trust_family(&meta).await;
+        let family = meta.family.clone().unwrap_or_else(|| meta.harness.clone());
         self.folder_trusted_cwd(paths, cwd, family, web).await
     }
 

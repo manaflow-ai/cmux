@@ -65,10 +65,6 @@ area locks '(.*/)?Cargo\.(toml|lock)$'
 # acpmux crate, plus schemars in the lockfile (cmux-tui-spec.yml acpmux-protocol-ir); the surface check is
 # cmux-api-compat's.
 area acpmuxir 'cmux-tui/crates/(acpmux|cmux-api-compat)/|cmux-tui/Cargo\.lock$'
-# The phone's app-level API contract (base-autofix.sh --phone-api): built from the SDK schema and the acpmux IR, so
-# every input of the sdk and acpmuxir repairs, which regenerate them in the same run, plus hostd's allow lists and
-# the lowering in cmux-mobile-host and cmux-mobile-api, and their workspace's lock.
-area phoneapi 'cmux-tui/spec/|cmux-tui/bindings/codegen/|cmux-tui/crates/(acpmux|cmux-api-compat)/|cmux-tui/(Cargo\.(toml|lock)|rust-toolchain\.toml)$|cmux-next-ios/rust/(Cargo\.(toml|lock)$|rust-toolchain\.toml$|crates/cmux-mobile-(host|api)/)'
 # cargo clippy --fix: the cmux-tui Rust a pull request changes, and on the base what changed since the
 # last successful run (base-autofix-repair.sh, with the crates it can affect: cargo_affected.py).
 area clippy 'cmux-tui/.*\.rs$'

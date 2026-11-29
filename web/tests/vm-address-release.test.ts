@@ -241,33 +241,17 @@ beforeEach(() => {
   seq = 0;
 });
 
-describe("paused address release: on by default, 30 minutes", () => {
-  test("unset means 30 minutes; a positive number of hours changes it; 0 or off turns it off", () => {
-    expect(pausedAddressReleaseHours({})).toBe(0.5);
-    expect(pausedAddressReleaseHours({ CMUX_VM_PAUSED_ADDRESS_RELEASE_HOURS: "" })).toBe(0.5);
+describe("paused address release: off by default", () => {
+  test("the env var must be a positive number", () => {
+    expect(pausedAddressReleaseHours({})).toBeNull();
     expect(pausedAddressReleaseHours({ CMUX_VM_PAUSED_ADDRESS_RELEASE_HOURS: "0" })).toBeNull();
-    expect(pausedAddressReleaseHours({ CMUX_VM_PAUSED_ADDRESS_RELEASE_HOURS: "off" })).toBeNull();
     expect(pausedAddressReleaseHours({ CMUX_VM_PAUSED_ADDRESS_RELEASE_HOURS: "nope" })).toBeNull();
     expect(pausedAddressReleaseHours({ CMUX_VM_PAUSED_ADDRESS_RELEASE_HOURS: "12" })).toBe(12);
   });
 
-  test("with the env var unset a machine paused 31 minutes parks", async () => {
-    const f = fleet([row({ updatedAt: new Date(NOW - 31 * 60_000) })]);
-    expect(await park(f, {})).toMatchObject({ enabled: true, parked: 1 });
-    expect(f.destroyed).toHaveLength(1);
-    expect(f.rows[0]?.providerMetadata?.networkIpv4).toBeUndefined();
-  });
-
-  test("with the env var unset a machine paused 29 minutes keeps its address", async () => {
-    const f = fleet([row({ updatedAt: new Date(NOW - 29 * 60_000) })]);
-    expect(await park(f, {})).toMatchObject({ parked: 0 });
-    expect(f.snapshotsTaken).toHaveLength(0);
-    expect(f.destroyed).toHaveLength(0);
-  });
-
-  test("turned off, nothing is snapshotted or destroyed", async () => {
+  test("with the flag unset nothing is snapshotted or destroyed", async () => {
     const f = fleet([row()]);
-    const summary = await park(f, { CMUX_VM_PAUSED_ADDRESS_RELEASE_HOURS: "off" });
+    const summary = await park(f, {});
     expect(summary).toMatchObject({ enabled: false, parked: 0 });
     expect(f.snapshotsTaken).toHaveLength(0);
     expect(f.destroyed).toHaveLength(0);
@@ -470,9 +454,6 @@ describe("paused address release: a start at the cap waits, then starts once a p
 
     const entry = await Effect.runPromise(resumeParkedVm(resumeInput).pipe(Effect.provide(layer(f))));
     expect(f.creates).toEqual([snapshotId]);
-    // The resumed machine holds an address again.
-    const successor = f.rows.find((r) => r.providerVmId === entry.providerVmId)!;
-    expect(typeof successor.providerMetadata?.networkIpv4).toBe("string");
     const retired = f.rows.find((r) => r.id === parkedFirst.id)!;
     expect(retired.status).toBe("destroyed");
     expect(release(retired)).toMatchObject({ state: "restored", successorProviderVmId: entry.providerVmId });

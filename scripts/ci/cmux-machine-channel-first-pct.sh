@@ -5,11 +5,9 @@
 # fast-head rule), or the current share when the channel already names this commit. Called only when
 # CLOUD_MACHINE_FIRST_PCT is set (cmux-machine-channel.yml point-x86_64 and point-linux).
 #
-# usage: scripts/ci/cmux-machine-channel-first-pct.sh DIR [RING]   (reads GITHUB_SHA, CLOUD_MACHINE_FIRST_PCT)
-# RING (customer, the default, or internal) is the ring whose share is inherited (rollout.rings.internal.pct).
+# usage: scripts/ci/cmux-machine-channel-first-pct.sh DIR   (reads GITHUB_SHA, CLOUD_MACHINE_FIRST_PCT)
 set -euo pipefail
 dir=$1
-ring=${2:-customer}
 files=https://files.cmux.com
 keys=Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json
 rm -f "$dir/first-current.json" "$dir/first-inventory.json"
@@ -26,4 +24,4 @@ if [[ -s "$dir/first-current.json" ]]; then
   fi
 fi
 python3 scripts/ci/cmux-machine-channel.py first-pct --first "$CLOUD_MACHINE_FIRST_PCT" --commit "$GITHUB_SHA" \
-  --ring "$ring" --keys "$keys" "${args[@]}"
+  --keys "$keys" "${args[@]}"

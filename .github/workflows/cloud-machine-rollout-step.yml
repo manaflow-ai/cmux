@@ -38,7 +38,7 @@ jobs:
     environment:
       name: artifacts
       deployment: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: cmux-linux
     timeout-minutes: 5
     permissions:
       contents: read

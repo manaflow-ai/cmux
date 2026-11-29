@@ -23,7 +23,7 @@ import {
 } from "react";
 import { motionMode } from "../../../ui/motion/motionMode";
 import { experimentArm } from "../../../experiments/experiment";
-import { usePaneLanguage, useT } from "../i18n";
+import { useT } from "../i18n";
 import { agentStartLook } from "./agentStart.experiment";
 import { compactingLine } from "./compactingLine.experiment";
 import { liveLineTimes } from "./liveLineTimes.experiment";
@@ -50,7 +50,7 @@ import { verbLeads } from "./toolVerbModel";
 import { statusVerbAt, statusVerbLabels, useStatusVerbConfig } from "../statusVerbs";
 import { thinkingVerb, ThinkingVerbsContext } from "./thinkingVerbs";
 import type { AcpmuxCompaction, AcpmuxTurnRetry } from "../model";
-import { retryParts, retryQuietMs, SILENT_MS, WRITING_MS, liveLead } from "./thinkingModel";
+import { retryParts, SILENT_MS, WRITING_MS, liveLead, retryBusy, retryShown } from "./thinkingModel";
 import { useConnectionQuietFrom } from "../../../ui/lasting";
 import { CACHE_EXPIRY_REASON } from "./cacheCompaction";
 import type { LiveLinePulse } from "./liveLinePulse";
@@ -58,9 +58,6 @@ import { useAgentSignature } from "./agentSignatureModel";
 import { AgentSignature } from "./AgentSignature";
 import { type LiveWait, subagentsLabel, waitingLabel } from "./liveWait";
 import { LiveCount } from "../summary/LiveCount";
-import { useLiveLineTokens } from "./liveLineTokens";
-import { TurnTokens } from "./TurnTokens";
-import { workingTokens } from "./turnTokensModel";
 import "../../../ui/motion/motion.css";
 /// False while `key` changed in the last `ms`, true once it held still that long (or there is none).
 /// `since`, when known, is when the key's text was written: a key that was already that old when the
@@ -651,7 +648,7 @@ function ThinkingLine({
   /// (BackgroundHint.tsx), since the row is not drawn while it runs.
   command?: boolean;
   /// The harness retries a failed model request (acpmux `turn_retrying`): the line says that
-  /// (`retryParts`), once it has lasted acpmux's bound (`retryQuietMs`).
+  /// (`retryParts`), a model out of reach once it has lasted the shared bound (`retryShown`).
   retry?: AcpmuxTurnRetry;
   /// When the retries began (the line's `retryAt`, conversation/turns.ts `withRetry`): the bound
   /// counts from then; without it, from when the line first saw the retry.
@@ -682,6 +679,8 @@ function ThinkingLine({
   // liveTurnClock.experiment.ts `top`) while it could fall silent, so it can say "Waiting".
   const listening = !waiting && turnTotal && heardAt !== undefined && doing === undefined;
   const time = useTicking(timed || listening, now);
+  // The countdown to the harness's next try ticks each second while a deadline is announced.
+  const retryNow = useTicking(retry?.retryAt !== undefined, now);
   const statusVerbConfig = useStatusVerbConfig();
   const thinkingVerbs = useContext(ThinkingVerbsContext);
   const verbs = useMemo(
@@ -764,8 +763,9 @@ function ThinkingLine({
                 : idleLabel
           : doing;
   const lead = doing === undefined ? undefined : liveLead(label, verbLeads(t), !doingShell && sendName === undefined);
-  // A retry says so once it has lasted acpmux's bound (`retryQuietMs`); until then the line reads as it did.
-  const retrying = useConnectionQuietFrom(retry !== undefined, retryAt, now, retry && retryQuietMs(retry));
+  // "Can't reach the model" waits out the shared bound; until then the line reads as it did.
+  const unreachableLasting = useConnectionQuietFrom(retry !== undefined && !retryBusy(retry), retryAt, now);
+  const retrying = retryShown(retry, unreachableLasting);
   // A retry or a start look draws other words in place of the line: coming back rolls nothing.
   const away = waiting !== undefined || retrying || startLook !== "thinking";
   const sameCall = call !== undefined && doing !== undefined && experimentArm(oneRowPerCall) === "morph";
@@ -841,12 +841,6 @@ function ThinkingLine({
         : (own ?? turnTime);
   // What follows the time (the page a background command serves); the tray counts the running work.
   const counts = useContext(WorkingCountsContext);
-  // The turn's tokens so far after its time, when the look asks for them (liveLineTokens.ts): one
-  // count ("47.4K tokens") or output and input apart. Never on a wait, which is not the turn's work.
-  const tokensLook = useLiveLineTokens();
-  const language = usePaneLanguage();
-  const liveTokens = tokensLook !== "off" && !waiting && counts?.tokens ? counts.tokens : undefined;
-  const liveSplit = tokensLook === "split" && liveTokens !== undefined ? counts?.split : undefined;
   // The chat's dot signature (appearance.agentSignature): undefined, and never asked for, while off.
   const signature = useAgentSignature();
   const parts = counts && !waiting ? workingParts(counts) : [];
@@ -855,7 +849,6 @@ function ThinkingLine({
   const tail = [
     elapsed,
     own && !waiting && timesLook !== "hover" ? turnClock : undefined,
-    liveTokens !== undefined ? workingTokens(t, language, liveTokens) : undefined,
     ...parts.map((part) => part.label),
   ]
     .filter(Boolean)
@@ -887,8 +880,6 @@ function ThinkingLine({
     own,
     turnClock,
     timesLook,
-    liveTokens,
-    liveSplit?.output,
     tail,
     roll.out?.tail,
     command && !done && doing !== undefined ? doingAt : undefined,
@@ -901,12 +892,10 @@ function ThinkingLine({
   // 2026-11-28). With no header over it (another clock arm, a background turn, a prompt with no turn
   // yet) the line keeps the words: nothing else says them.
   if (waiting === "question" || (waiting && headed)) return null;
-  // A model the harness cannot reach: one calm line in the line's own box, so nothing moves when it
-  // starts or ends (Leo, 2026-11-03), and nothing on it changes from one retry to the next; what
-  // failed, the count and the raw error are its tooltip (`retryParts`). What the chat waits on the
-  // person for still comes first.
+  // A model the harness cannot reach: said calmly in the line's own box, so nothing moves when it
+  // starts or ends (Leo, 2026-11-03). What the chat waits on the person for still comes first.
   if (retry && !waiting && retrying) {
-    const parts = retryParts(t, retry);
+    const parts = retryParts(t, retry, retryNow);
     return (
       <div
         className={`cv-worked cv-worked--live${below ? " is-below" : ""}`}
@@ -920,6 +909,28 @@ function ThinkingLine({
             <LiveShimmer label={parts.label} />
           </span>
         </output>
+        <span className="cv-worked__count">
+          <span className="cv-worked__sep" aria-hidden="true">
+            ·
+          </span>
+          {parts.count}
+        </span>
+        {parts.countdown && (
+          <span className="cv-worked__count" data-retry-countdown="">
+            <span className="cv-worked__sep" aria-hidden="true">
+              ·
+            </span>
+            {parts.countdown}
+          </span>
+        )}
+        {parts.error && (
+          <span className="cv-worked__count cv-retrying__error">
+            <span className="cv-worked__sep" aria-hidden="true">
+              ·
+            </span>
+            <span className="cv-retrying__words">{parts.error}</span>
+          </span>
+        )}
       </div>
     );
   }
@@ -1014,14 +1025,6 @@ function ThinkingLine({
             ·
           </span>
           <span className="cv-worked__time">{turnClock}</span>
-        </span>
-      )}
-      {liveTokens !== undefined && (
-        <span className="cv-worked__count cv-worked__live-tokens">
-          <span className="cv-worked__sep" aria-hidden="true">
-            ·
-          </span>
-          <TurnTokens total={liveTokens} split={liveSplit} />
         </span>
       )}
       {parts.map((part) => (

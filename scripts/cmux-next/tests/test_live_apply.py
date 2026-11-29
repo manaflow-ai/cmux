@@ -178,10 +178,6 @@ class ClassifyTests(unittest.TestCase):
     def test_a_deleted_swift_file_is_live_and_ios_alone_leaves_the_mac_app(self):
         self.assertEqual(self.verdict([("D", VIEW)]), "swift-live")
         self.assertEqual(self.verdict([("M", "cmux-next-ios/App/Root.swift")]), "ios-only")
-        # The mobile FFI re-pin (5f8f1806e1): a pin file and manifest only the iPhone app builds against.
-        self.assertEqual(self.verdict([("M", "Packages/Shared/CmuxMobileFFI/mobile-ffi-pin.json"),
-                                       ("M", "Packages/Shared/CmuxMobileFFI/Package.swift"),
-                                       ("M", "ios/CmuxiOS/Package.swift")]), "ios-only")
 
     def test_a_deleted_file_of_no_known_kind_changes_nothing_in_the_running_app(self):
         # 3a7431d83d2 deleted the root strays OUTPUT and summary: the running app read neither.

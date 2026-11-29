@@ -10,7 +10,6 @@ use super::person::ANSWERED_BY_SLOT;
 use super::*;
 use crate::agent::{Attached, HostKind, LateHostKind};
 use crate::agent_host::{self, Liveness};
-use crate::protocol::range;
 use cmux_json::JsonSet as _;
 use futures_util::StreamExt;
 
@@ -830,9 +829,10 @@ impl Hub {
                     hold.take();
                     return Ok(());
                 }
-                let ours = (agent_host::PROTOCOL_MIN, agent_host::PROTOCOL_MAX);
-                let (_, detail) = range::agent_host_incompatible(ours, (min, max), &host_build);
-                self.mark_unadoptable(session, detail);
+                self.mark_unadoptable(
+                    session,
+                    json!({"hostProtocol": [min, max], "hostBuild": host_build}),
+                );
                 return Ok(());
             }
         };

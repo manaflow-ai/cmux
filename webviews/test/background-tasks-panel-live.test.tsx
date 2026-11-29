@@ -97,75 +97,12 @@ test("a group whose agent ended runs while its nested agent does", async () => {
     ),
   );
   const block = container.querySelector<HTMLElement>('[data-group="agent:a"]')!;
-  expect(block.querySelector<HTMLElement>(".acpmux-bg__row")?.dataset.state).toBe("running");
+  expect(block.dataset.state).toBe("running");
   // What runs draws no running symbol, only its time (Leo, 2026-11-03: "do we really need a running
   // symbol vs just having the time and a square stop button?").
   expect(block.querySelector(".cv-spinner")).toBeNull();
-  expect(block.querySelector(".acpmux-bg__row .acpmux-bg__time")?.textContent).not.toBe("");
-  // Its nested agent is one of its tasks, listed in its transcript, not counted on its row.
-  expect(block.querySelector(".acpmux-bg__row")?.textContent).not.toContain("task");
-});
-
-test("an agent's row keeps what its transcript cannot open: a nested workflow's agents and its commands", async () => {
-  const container = installDom();
-  const group: BackgroundGroup = {
-    id: "agent:a",
-    kind: "agent",
-    name: "Parent agent",
-    state: "done",
-    startedAt: 1_000,
-    endedAt: 9_000,
-    running: [],
-    finished: [
-      { id: "tool", kind: "tool", title: "Read a file", state: "done", startedAt: 1_100, endedAt: 1_200, agentId: "a" },
-      {
-        id: "wf-agent",
-        kind: "agent",
-        title: "Review the diff",
-        state: "done",
-        startedAt: 2_000,
-        endedAt: 3_000,
-        workflow: { pane: "wf-pane", agent: {} as never },
-      },
-      {
-        id: "cmd",
-        kind: "command",
-        title: "Run the tests",
-        state: "done",
-        startedAt: 4_000,
-        endedAt: 5_000,
-        command: "bun test",
-      },
-    ],
-    total: 3,
-    failed: 0,
-    agentId: "a",
-  };
-  root = createRoot(container);
-  await act(async () =>
-    root!.render(
-      <BackgroundTasksPanel
-        groups={[group]}
-        workflow={{ sessionId: "chat", chat: "This chat", connection: "connected", read: () => new Promise(() => {}) }}
-        onClearFinished={() => {}}
-        onExpand={() => {}}
-        onClose={() => {}}
-      />,
-    ),
-  );
-  await act(async () =>
-    container.querySelector<HTMLElement>('[data-section="finished"] .acpmux-bg__section-head')!.click(),
-  );
-  const kids = container.querySelector('[data-group="agent:a"] .acpmux-bg__kids')!;
-  expect(kids).not.toBeNull();
-  // The workflow's agent and the command stay reachable; the tool call is in the agent's transcript.
-  expect(kids.textContent).toContain("Review the diff");
-  expect(kids.textContent).toContain("Run the tests");
-  expect(kids.textContent).not.toContain("Read a file");
-  const workflowAgent = [...kids.querySelectorAll<HTMLButtonElement>(".acpmux-bg__row-open")].find((button) =>
-    button.textContent?.includes("Review the diff"),
-  );
-  expect(workflowAgent?.disabled).toBe(false);
+  expect(block.querySelector(".acpmux-bg__agent .acpmux-bg__time")?.textContent).not.toBe("");
+  expect(block.textContent).toContain("Nested agent");
 });
 
 test("a transcript opened before its rows arrive mounts one window of them", async () => {
@@ -200,7 +137,13 @@ test("a finished command with no known end shows no time that keeps counting", a
   root = createRoot(container);
   await act(async () =>
     root!.render(
-      <BackgroundTasksPanel groups={[group]} onClearFinished={() => {}} onExpand={() => {}} onClose={() => {}} />,
+      <BackgroundTasksPanel
+        groups={[group]}
+        look="flat"
+        onClearFinished={() => {}}
+        onExpand={() => {}}
+        onClose={() => {}}
+      />,
     ),
   );
   // Finished starts folded, as Claude Desktop's panel opens (Leo, 2026-11-07): open it first.
@@ -243,6 +186,7 @@ test("a workflow agent opened from the panel draws its transcript, loading first
     root!.render(
       <BackgroundTasksPanel
         groups={groups}
+        look="flat"
         workflow={{ sessionId: "chat", chat: "This chat", connection: "connected", read }}
         onClearFinished={() => {}}
         onExpand={() => {}}
@@ -250,7 +194,7 @@ test("a workflow agent opened from the panel draws its transcript, loading first
       />,
     ),
   );
-  const task = [...container.querySelectorAll<HTMLButtonElement>(".acpmux-bg__row-open")].find((button) =>
+  const task = [...container.querySelectorAll<HTMLButtonElement>(".acpmux-bg__task-open")].find((button) =>
     button.textContent?.includes("review"),
   );
   expect(task).toBeDefined();
@@ -292,7 +236,7 @@ test("a workflow named in a subagent's transcript opens no empty transcript", as
       </NestedAgents.Provider>,
     ),
   );
-  const line = container.querySelector<HTMLButtonElement>(".acpmux-bg__row-open")!;
+  const line = container.querySelector<HTMLButtonElement>(".acpmux-bg__task-open")!;
   expect(line.disabled).toBe(true);
   await act(async () => line.click());
   expect(opened).toEqual([]);
