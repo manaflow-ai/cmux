@@ -1,6 +1,8 @@
 """nightly_prebuild.py: the gate, the bounded take wait and its fallbacks (no network, no real clock)."""
 
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -74,6 +76,34 @@ class Take(unittest.TestCase):
 
     def test_wait_is_bounded(self):
         self.assertLessEqual(pb.RUN_WAIT_SECONDS, 30 * 60)
+
+
+class Install(unittest.TestCase):
+    def test_install_replaces_a_kept_build_tree_that_is_not_empty(self):
+        """A kept DerivedData leaves dSYMs and package products in Release; install must not fail on them."""
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            os.chdir(tmp)
+            try:
+                (Path(tmp) / pb.PRODUCTS).mkdir(parents=True)
+                (Path(tmp) / pb.PRODUCTS / "old.dSYM").write_text("stale")
+                (Path(tmp) / pb.STAGING).mkdir()
+                (Path(tmp) / pb.STAGING / "cmux.app").write_text("new")
+                self.assertEqual(pb.main(["install"]), 0)
+                self.assertEqual([p.name for p in (Path(tmp) / pb.PRODUCTS).iterdir()], ["cmux.app"])
+                self.assertFalse((Path(tmp) / pb.STAGING).exists())
+            finally:
+                os.chdir(cwd)
+
+
+class StoreSigning(unittest.TestCase):
+    def test_the_signer_signs_the_guests_store_packages(self):
+        root = Path(__file__).resolve().parents[1]
+        text = (root / ".github/workflows/nightly.yml").read_text()
+        self.assertIn("run: bash scripts/ci/nightly-steps/prebuild-sign-store.sh", text)
+        script = (root / "scripts/ci/nightly-steps/prebuild-sign-store.sh").read_text()
+        self.assertIn("store-package-sign.py", script)
+        self.assertIn("AppPlatform/store", script)
 
 
 if __name__ == "__main__":

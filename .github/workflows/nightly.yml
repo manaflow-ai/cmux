@@ -6788,6 +6788,11 @@ jobs:
       - name: Install the prebuilt app
         if: steps.nightly-product.outputs.hit == 'true' && !env.LEFT_SLOT
         run: python3 scripts/ci/nightly_prebuild.py install
+      - name: Sign the prebuilt app's store packages
+        if: steps.nightly-product.outputs.hit == 'true' && !env.LEFT_SLOT
+        env:
+          STORE_SIGNING_KEY: ${{ secrets.CMUX_STORE_SIGNING_KEY }}
+        run: bash scripts/ci/nightly-steps/prebuild-sign-store.sh
       - *x15
       - *x16
       # Why: docs/ci/nightly-workflow-notes.md#note-15

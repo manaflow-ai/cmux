@@ -680,6 +680,7 @@
         "libghostty-vt Zig packages are covered by the notices": {"pr": "cmux-next-guards.yml:static-checks:The nightly's Ghostty license checks pass on fixtures", "note": "check_ghostty_vt_notices.py --license-manifest on fixture manifests; the real manifests come from the source archive"},
         "Take the prebuilt app": {"plumbing": true, "note": "nightly_prebuild.py take: waits, bounded, for the compile-only guest's app or compiles here; tests/test_nightly_prebuild.py"},
         "Install the prebuilt app": {"plumbing": true},
+        "Sign the prebuilt app's store packages": {"plumbing": true, "note": "prebuild-sign-store.sh: the compile guest holds no store key, so the signer signs the prebuilt app's AppPlatform/store packages in place with store-package-sign.py before codesign"},
         "Start Release DerivedData empty": {"plumbing": true},
         "Compute Xcode compilation cache key": {"plumbing": true},
         "Restore Xcode compilation cache": {"plumbing": true, "note": "local action: restores or saves a cache with actions/cache, WarpBuilds/cache or R2 and reports a receipt; no product check. Re-review this entry if the action gains a check"},

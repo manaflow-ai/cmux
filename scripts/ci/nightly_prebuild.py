@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -148,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "install":
         PRODUCTS.parent.mkdir(parents=True, exist_ok=True)
         if PRODUCTS.exists():
-            PRODUCTS.rmdir()  # empty or this fails: never merge a prebuilt app into a build
+            shutil.rmtree(PRODUCTS)  # a kept build tree leaves dSYMs and package products here: replace it whole, never merge
         STAGING.rename(PRODUCTS)
         return 0
     import nightly_release_product_reuse as reuse
