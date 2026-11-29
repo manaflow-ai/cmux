@@ -2715,6 +2715,19 @@ fn a_press_with_disagreeing_front_readings_is_not_posted() {
     assert_eq!(press_aiming(Some(9), None, 5), Aiming::Refuse);
 }
 
+/// Leo, on a locked Mac: "CAN'T WE DO SOMETHING?" A press on a locked
+/// screen names its window whatever the front-app readings say (cmux-ci step
+/// bbc84147: unaddressed, the locked click moved no caret); unlocked, the
+/// readings decide as before.
+#[test]
+fn a_locked_press_names_its_window() {
+    use roles::{Aiming, press_aiming, press_aiming_now};
+    for (a, k) in [(Some(5), Some(5)), (Some(9), Some(9)), (Some(9), Some(5)), (None, None)] {
+        assert_eq!(press_aiming_now(true, a, k, 5), Aiming::Addressed, "{a:?} {k:?}");
+        assert_eq!(press_aiming_now(false, a, k, 5), press_aiming(a, k, 5), "{a:?} {k:?}");
+    }
+}
+
 /// Review of e840a32 (4): where one front pid is needed (the scope's
 /// checks), the readings must agree; otherwise none, and the checks fail
 /// closed.
