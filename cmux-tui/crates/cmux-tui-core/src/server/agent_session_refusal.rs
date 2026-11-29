@@ -162,3 +162,17 @@ impl Refusal {
         }
     }
 }
+
+/// A `route_unavailable` refusal's facts: the route's reason and acpmux's `detail`, the short code
+/// naming which check refused it (Claude: `team.origin_missing`, `login.not_applied`, ...), so the
+/// app and the probe row say which precondition failed. A code only, never free text.
+pub(super) fn route_facts(reason: &str, data: &Value) -> Value {
+    let mut facts = json!({"reason": reason});
+    let detail = data
+        .get("detail")
+        .and_then(|detail| super::agent_session_start::acpmux_reason(&json!({ "reason": detail })));
+    if let Some(detail) = detail {
+        facts.insert("detail", json!(detail));
+    }
+    facts
+}
