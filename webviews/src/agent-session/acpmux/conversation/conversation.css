@@ -7577,8 +7577,8 @@ a.cv-sha:focus-visible {
   animation: cv-enter-fade var(--agent-motion-in, 180ms) var(--agent-ease-out, ease-out) backwards;
 }
 
-/* R104: the newest revealed characters fade in (RevealedMarkdown); opacity only, on the
- * compositor. The text holds its final layout while transparent, so no line ever reflows (Leo,
+/* R104: the newest revealed characters fade in (RevealedMarkdown): their ink goes from clear to the
+ * text's own colour. The text holds its final layout while clear, so no line ever reflows (Leo,
  * 2026-11-03: "hey even u have that text fading in! i want that..."). One of the host's fade-in steps
  * (120 ms): three (360 ms) left the newest words faint a third of a second behind the stream, which
  * read as lag (Leo, 2026-11-09: "thinking, tool calls, etc... cannot lag nor can they take long").
@@ -7588,9 +7588,19 @@ a.cv-sha:focus-visible {
  * streaming 60 chunks a second several word fades are always running, and a smooth one WebKit repaints
  * every frame, which kept a key typed in the composer from its frame (composer-typing L1 webkit,
  * keydown to frame p95 23 -> 18.5 ms over 6 runs, noise 2; Leo: "improve performance (chat, everything
- * related)"). Eight steps over 120 ms is one a frame at 60 Hz, so the fade reads the same. */
+ * related)"). Eight steps over 120 ms is one a frame at 60 Hz, so the fade reads the same.
+ * The fade is drawn in the colour, not in opacity: an opacity below 1 makes WebKit paint each fading span
+ * into its own group, and a streaming reply always has several, which still cost a key typed in the
+ * composer its frame. The same fade drawn as ink costs nothing more than the text it paints
+ * (composer-typing L1 webkit, keydown to paint p95: opacity 25-26 ms, ink 19-20 ms, no fade 18-19 ms,
+ * 3 runs each, noise 24-26). The look's --cmux-motion-stream and --cmux-ease-stream time it as before. */
+@keyframes cv-fresh-ink {
+  from {
+    color: transparent;
+  }
+}
 .cv-fresh {
-  animation: cv-enter-fade var(--cmux-motion-stream, var(--agent-motion-in, 120ms)) /* motion-allow: the look sets the word fade (cmux.agentPane.style/1, #62388); unset, the micro step */
+  animation: cv-fresh-ink var(--cmux-motion-stream, var(--agent-motion-in, 120ms)) /* motion-allow: the look sets the word fade (cmux.agentPane.style/1, #62388); unset, the micro step */
     var(
       --cmux-ease-stream,
       var(
