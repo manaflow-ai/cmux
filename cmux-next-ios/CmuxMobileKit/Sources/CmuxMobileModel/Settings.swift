@@ -228,7 +228,7 @@ public final class SettingsStore {
     public var terminalZoomFullScreenApps: Bool {
         didSet { save(terminalZoomFullScreenApps, "terminalZoomFullScreenApps") }
     }
-    /// Settings → Terminal → Find in Whole History (on by default). Read by the terminal
+    /// Settings → Terminal → Find in Whole History (off by default). Read by the terminal
     /// (`CmuxMobilePreferences.terminalHistoryFind`) at each search.
     public var terminalHistoryFind: Bool { didSet { save(terminalHistoryFind, "terminalHistoryFind") } }
     /// Read by the terminal (`CmuxMobilePreferences.predictiveEcho`) through the same key.
@@ -321,7 +321,7 @@ public final class SettingsStore {
         terminalPlainScroll = defaults.object(forKey: "cmuxMobile.settings.terminalPlainScroll") == nil
             ? TerminalScrollDefault.plainScroll : defaults.bool(forKey: "cmuxMobile.settings.terminalPlainScroll")
         terminalZoomFullScreenApps = bool("terminalZoomFullScreenApps", false)
-        terminalHistoryFind = bool("terminalHistoryFind", true)
+        terminalHistoryFind = bool("terminalHistoryFind", false)
         predictiveEcho = bool("predictiveEcho", true)
         predictiveEchoFullScreen = defaults.object(forKey: "cmuxMobile.settings.predictiveEchoFullScreen") == nil
             ? false : defaults.bool(forKey: "cmuxMobile.settings.predictiveEchoFullScreen")
