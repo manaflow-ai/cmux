@@ -62,7 +62,7 @@ for mac in "$host_mac" "$viewer_mac"; do
   # cmux-ci printed none for cmux17 while its lease held it), so a grep of the table passed a reserved Mac.
   reserved=$(cmux-ci workers --name "$mac" 2>/dev/null | python3 -c '
 import json, os, socket, sys, time
-# A lease this caller holds is its own pin (the controller takes pins from the lease's account): pass it.
+# A lease this caller holds is its own pin (the controller takes pins from the lease owner account): pass it.
 mine = {"node:" + socket.gethostname().split(".")[0], os.environ.get("CMUX_CI_ACCOUNT", "")} - {"", "node:"}
 try: o = json.load(sys.stdin)
 except ValueError: sys.exit()
