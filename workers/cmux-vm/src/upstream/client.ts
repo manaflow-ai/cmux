@@ -32,8 +32,12 @@ export class UpstreamError extends Data.TaggedError("UpstreamError")<{
   readonly operation: string;
   /** HTTP status from the provider, or null when no response arrived. */
   readonly status: number | null;
-  /** A bounded, internal classification of a provider response. Never contains provider text. */
-  readonly kind?: "capacity_overloaded";
+  /**
+   * A bounded, internal classification of a provider response. Never contains provider text. capacity_overloaded: a
+   * create's 429 says the provider's infrastructure is overloaded; network_full: a create's 409 or 429 says the
+   * tenant's private network has no free address (prime-interface 2026-11-28: "no free addresses in 10.x.y.0/24").
+   */
+  readonly kind?: "capacity_overloaded" | "network_full";
 }> {}
 
 /** The fields of the provider's VM record this service reads. Everything else is ignored. */

@@ -188,6 +188,31 @@ describe("createVm", () => {
     expect(JSON.stringify(body)).not.toContain("capacity queue wait expired");
   });
 
+  it("names a full private network as capacity.network_full without exposing its response", async () => {
+    const t = await harness();
+    const key = await t.addKey(TENANT_A, ["vm:write"]);
+    // Freestyle's verbatim answer to a create joining a /24 with no address left (production 2026-11-28).
+    t.upstream.fail("create", 409, 1, { code: "CONFLICT", message: "no free addresses in 10.166.100.0/24" });
+
+    const response = await createVm(t, key);
+
+    expect(response.status).toBe(409);
+    const body = await json(response);
+    expect(body).toMatchObject({ _tag: "Conflict", code: "capacity.network_full" });
+    expect(JSON.stringify(body)).not.toContain("10.166.100.0");
+  });
+
+  it("names a provider 409 without a network cause as capacity.no_room", async () => {
+    const t = await harness();
+    const key = await t.addKey(TENANT_A, ["vm:write"]);
+    t.upstream.fail("create", 409, 1, { code: "CONFLICT", message: "node is out of capacity" });
+
+    const response = await createVm(t, key);
+
+    expect(response.status).toBe(409);
+    expect(await json(response)).toMatchObject({ _tag: "Conflict", code: "capacity.no_room" });
+  });
+
   it("answers a VM call past the rate limit 429 before 404, though both are read at once", async () => {
     const t = await harness({ ratePerMinute: { write: 2 } });
     const { vmId } = t.addVm(TENANT_A, "stopped");

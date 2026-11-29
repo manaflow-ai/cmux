@@ -17,9 +17,19 @@ import { timedUpstream } from "./timing.ts";
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 const MAX_FAILURE_PREFIX_CHARS = 8 * 1024;
 
-/** Read only enough of a failed create response to classify known transient provider overloads. */
-const capacityOverloaded = async (response: Response): Promise<boolean> => {
-  if (response.body === null) return false;
+/** The provider's create overload answer (429): its infrastructure is overloaded or its start queue timed out. */
+export const OVERLOADED_TEXT = /infrastructure\s+overloaded|capacity\s+queue\s+wait\s+expired/i;
+/**
+ * The provider's answer when the tenant's private network (VPC) has no address for one more VM. Seen verbatim in
+ * production 2026-11-28 01:26-04:19Z from prime-interface's direct create with `vpcs:[{vpcId}]`:
+ * "409 conflict: no free addresses in 10.166.100.0/24". The other phrasings cover the same exhaustion in other words.
+ */
+export const NETWORK_FULL_TEXT =
+  /no\s+free\s+(?:ip\s+)?addresses|(?:private\s+network|vpc|subnet)\b[^\n]{0,60}\b(?:is\s+full|exhausted|out\s+of\s+(?:ip\s+)?addresses)/i;
+
+/** Read only enough of a failed create response to classify known capacity answers; never keeps the text. */
+const createFailureKind = async (response: Response): Promise<UpstreamError["kind"]> => {
+  if (response.body === null) return undefined;
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let prefix = "";
@@ -31,12 +41,14 @@ const capacityOverloaded = async (response: Response): Promise<boolean> => {
       if (prefix.length >= MAX_FAILURE_PREFIX_CHARS) break;
     }
   } catch {
-    return false;
+    return undefined;
   } finally {
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
-  return /infrastructure\s+overloaded|capacity\s+queue\s+wait\s+expired/i.test(prefix);
+  if (NETWORK_FULL_TEXT.test(prefix)) return "network_full";
+  if (response.status === 429 && OVERLOADED_TEXT.test(prefix)) return "capacity_overloaded";
+  return undefined;
 };
 
 /**
@@ -128,8 +140,8 @@ export function makeUpstreamHttp(config: UpstreamConfig): UpstreamHttp {
           }),
         );
         if (!response.ok) {
-          const kind = operation === "createVm" && response.status === 429 && (await capacityOverloaded(response))
-            ? "capacity_overloaded" as const
+          const kind = operation === "createVm" && (response.status === 429 || response.status === 409)
+            ? await createFailureKind(response)
             : undefined;
           if (kind !== undefined) return { ok: false as const, status: response.status, kind };
           await response.body?.cancel();

@@ -90,7 +90,10 @@ const onCreate = (error: UpstreamError): BadRequest | Conflict | NotFound | Quot
   // The source snapshot expired upstream after it was recorded.
   if (error.status === 404) return snapshotNotFound();
   if (error.status === 400) return badRequest("The VM could not be created as asked (check its snapshot and sizes)");
-  if (error.status === 409) return conflict("No capacity is available for a new VM right now; retry later");
+  // Capacity answers carry a code, so the platform's placement reads a class instead of parsing text (gap D).
+  if (error.kind === "network_full")
+    return new Conflict({ message: "The team's private network has no free address for a new VM; retry after one of its VMs is deleted", code: "capacity.network_full" });
+  if (error.status === 409) return new Conflict({ message: "No capacity is available for a new VM right now; retry later", code: "capacity.no_room" });
   if (error.kind === "capacity_overloaded") return unavailable(error);
   if (error.status === 429) return new QuotaExceeded({ message: "VM capacity is exhausted for now; retry later", retryAfterSeconds: 60, budget: "capacity" });
   return unavailable(error);
@@ -245,7 +248,7 @@ const createFailureOf = (exit: Exit.Exit<unknown, unknown>, provider: UpstreamEr
  * how long the create waited for a send slot, the creates sent and waiting when it was answered, and, on a refusal,
  * `admission` (queue_full or wait_expired) with the estimated wait; a refused create has no createMs.
  * Why a sent create failed, numbers and fixed tokens only: `failStatus` the provider's HTTP status ("none": no answer),
- * `failKind` its classification (capacity_overloaded), `createCut` given up unanswered at CREATE_SEND_TIMEOUT_MS, and
+ * `failKind` its classification (capacity_overloaded, network_full), `createCut` given up unanswered at CREATE_SEND_TIMEOUT_MS, and
  * `send` what the provider answered the POST (live-http.ts CallTrail: first status and ms, a cut's timeout or network
  * error, a 202's polls). A recovered create keeps the failure it recovered from.
  * A failed create also names the step that failed: `failedStep` (createSendUncertain, createQueueFull, createVm, ...)
