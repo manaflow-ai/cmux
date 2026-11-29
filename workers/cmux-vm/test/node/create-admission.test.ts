@@ -293,6 +293,33 @@ describe("background creates (spares) behind people's creates", () => {
     expect(start).toMatchObject({ admitted: true });
   });
 
+  it("staging 07:07Z: creates held 45 s each, so the estimate refused a restore at once; it now waits for the next slot", async () => {
+    const queue = new CreateAdmissionQueue(memoryLedgerStorage());
+    // Creates the provider holds for their whole 45 s budget: the learned hold climbs past the 25 s wait.
+    for (let round = 0; round < 8; round++) {
+      await queue.admit(`held_${round}`, SETTINGS);
+      await vi.advanceTimersByTimeAsync(PROVIDER_CREATE_BUDGET_MS);
+      await queue.release(`held_${round}`);
+    }
+    expect(queue.state.meanHoldMs).toBeGreaterThan(DEFAULT_CREATE_QUEUE_WAIT_MS);
+    for (const holder of ["a", "b", "c"]) await queue.admit(holder, SETTINGS);
+    // A create is still refused at once on that estimate.
+    expect(await queue.admit("create", SETTINGS)).toMatchObject({ admitted: false, reason: "queue_full", waitedMs: 0 });
+    let start: CreateAdmission | null = null;
+    void queue.admit("start", SETTINGS, false, undefined, true).then((answer) => { start = answer; });
+    await settle();
+    expect(start).toBeNull();
+    await vi.advanceTimersByTimeAsync(8_000);
+    await queue.release("a");
+    await settle();
+    expect(start).toMatchObject({ admitted: true, waitedMs: 8_000 });
+    // No slot within its budget: it gives up as wait_expired, not later.
+    let late: CreateAdmission | null = null;
+    void queue.admit("late_start", SETTINGS, false, undefined, true).then((answer) => { late = answer; });
+    await vi.advanceTimersByTimeAsync(DEFAULT_CREATE_QUEUE_WAIT_MS);
+    expect(late).toMatchObject({ admitted: false, reason: "wait_expired" });
+  });
+
   it("estimates a person's wait from the people ahead only, so spares queued ahead never get it refused", async () => {
     const queue = new CreateAdmissionQueue(memoryLedgerStorage());
     for (const holder of ["a", "b", "c"]) await queue.admit(holder, SETTINGS);
