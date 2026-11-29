@@ -24,6 +24,7 @@ use super::resolve::{
     GuardStep, Resolved, guard_rollback_waits, resolve_with, timeout_rollback_waits,
 };
 use super::store::{self, STORE_DIR};
+use super::unread::{UNREAD_MAX_HOLD, UnreadHold};
 use super::{
     DOWNLOAD_DIR, Decision, Pending, Plan, clear_pending, decide, load_pending, load_state,
     off_reason, record_installed, record_rollback, save_pending, save_state,
@@ -88,7 +89,11 @@ pub(super) const IDLE_INTERVAL: Duration = Duration::from_secs(30 * 60);
 pub(super) fn read_channel_look(outcome: &Outcome) -> bool {
     matches!(
         outcome,
-        Outcome::Current(_) | Outcome::Older | Outcome::RolledBackBefore | Outcome::Failed(_)
+        Outcome::Current(_)
+            | Outcome::Older
+            | Outcome::RolledBackBefore
+            | Outcome::Staged(_)
+            | Outcome::Failed(_)
     )
 }
 
@@ -940,6 +945,8 @@ pub enum Outcome {
     Current(String),
     Older,
     RolledBackBefore,
+    /// The channel's staged rollout does not cover this machine yet.
+    Staged(String),
     Busy(Vec<String>),
     /// The flip happened; this process is about to be restarted.
     Updating(String),
@@ -953,6 +960,7 @@ impl Outcome {
             Outcome::Current(commit) => format!("current ({commit})"),
             Outcome::Older => "the channel's build is older than the one applied here".to_owned(),
             Outcome::RolledBackBefore => "the channel's build was rolled back here".to_owned(),
+            Outcome::Staged(why) => why.clone(),
             Outcome::Busy(names) => format!("waiting for idle: {}", names.join(", ")),
             Outcome::Updating(commit) => format!("updating to {commit}"),
             Outcome::Failed(why) => format!("failed: {why}"),
@@ -967,6 +975,7 @@ impl Outcome {
             Outcome::Current(_) => "current",
             Outcome::Older => "older",
             Outcome::RolledBackBefore => "rolled-back-before",
+            Outcome::Staged(_) => "staged",
             Outcome::Busy(_) => "busy",
             Outcome::Updating(_) => "updating",
             Outcome::Failed(_) => "failed",
@@ -1099,6 +1108,7 @@ fn check_inner(
         Ok(Decision::Current) => return Outcome::Current(payload.commit),
         Ok(Decision::Older) => return Outcome::Older,
         Ok(Decision::RolledBack) => return Outcome::RolledBackBefore,
+        Ok(Decision::Staged(why)) => return Outcome::Staged(why),
         Err(e) => return Outcome::Failed(e),
     };
     match busy_sessions(paths) {
@@ -1131,7 +1141,7 @@ fn check_inner(
     // carrier sessions' last look is inside the gate ([`flip_in_gate`]).
     let last = match off_reason(paths) {
         Some(why) => Some(Outcome::Off(why)),
-        None => match acpmux_busy_before_flip() {
+        None => match unread_bounded(acpmux_busy_before_flip()) {
             Ok(busy) if busy.is_empty() => None,
             Ok(busy) => Some(Outcome::Busy(busy)),
             Err(e) => Some(Outcome::Busy(vec![e])),
@@ -1171,6 +1181,7 @@ fn check_inner(
             short_hex(&plan.commit)
         ));
         inside.flip_restart_queued(wall_ms(), crate::linux::realtime_minus_boottime_ns());
+        note_turns_at_restart(paths, &pending);
         restart_after_flip(paths, &store_binary(&plan.old_cmux_tui));
         Ok::<(), std::io::Error>(())
     });
@@ -1226,6 +1237,7 @@ pub fn adopt(paths: &Paths) -> Outcome {
         Ok(Decision::Current) => return Outcome::Current(payload.commit),
         Ok(Decision::Older) => return Outcome::Older,
         Ok(Decision::RolledBack) => return Outcome::RolledBackBefore,
+        Ok(Decision::Staged(why)) => return Outcome::Staged(why),
         Err(e) => return Outcome::Failed(e),
     };
     if let Err(e) = stage(paths, &plan) {
@@ -1271,6 +1283,7 @@ pub fn install_pinned(paths: &Paths, file: &Path, commit: &str, committed_at: u6
         Ok(Decision::Current) => return Outcome::Current(pinned.commit),
         Ok(Decision::Older) => return Outcome::Older,
         Ok(Decision::RolledBack) => return Outcome::RolledBackBefore,
+        Ok(Decision::Staged(why)) => return Outcome::Staged(why),
         Err(e) => return Outcome::Failed(e),
     };
     if !store::has_entry(paths, &pinned.sha256, CMUX_TUI)
@@ -1335,6 +1348,7 @@ fn flip_and_restart(paths: &Paths, plan: Plan, what: &str) -> Outcome {
         short_hex(&plan.cmux_tui.sha256),
         short_hex(&plan.commit)
     ));
+    note_turns_at_restart(paths, &pending);
     restart_after_flip(paths, &store_binary(&plan.old_cmux_tui));
     drop(commit);
     Outcome::Updating(plan.commit)
@@ -1864,7 +1878,11 @@ fn commit(paths: &Paths, pending: &Pending) {
     state.applied_committed_at = pending.committed_at;
     let took = now().saturating_sub(pending.started_at);
     state.last = Some(format!("updated to {} (serving {took} s after the flip)", pending.commit));
-    state.look = Some(settled_look(state.look.take(), pending, super::look::Settle::Updated));
+    let turns_lost = count_turns_lost(pending);
+    state.look = Some(
+        settled_look(state.look.take(), pending, super::look::Settle::Updated)
+            .with_turns_lost(&pending.commit, turns_lost),
+    );
     state.last_at = now();
     clear_pending(paths);
     disarm_guard();
@@ -1875,6 +1893,42 @@ fn commit(paths: &Paths, pending: &Pending) {
         "updated to {} (profile {}, serving {took} s after the flip); removed profiles {profiles:?}",
         pending.commit, pending.to
     ));
+}
+
+/// Writes into the pending file the acpmux sessions mid-turn right before the flip's restarts
+/// (usually none: the flip waited for idle, so only a turn that started in the milliseconds since,
+/// or a flip that honors no idle wait, `adopt` and `install`, leaves one). One `acpmux --json ls`;
+/// when it does not answer, the count stays unknown (no `turns_lost`), the flip goes on.
+fn note_turns_at_restart(paths: &Paths, pending: &Pending) {
+    let at_restart = match acpmux(&["--json", "ls"]) {
+        Some((true, ls)) => super::busy_sessions_in(&ls),
+        _ => None,
+    };
+    let Some(at_restart) = at_restart else {
+        return log("the sessions before the restart are unread; turns lost stay uncounted");
+    };
+    if !at_restart.is_empty() {
+        log(&format!("{} session(s) mid-turn at the restart", at_restart.len()));
+    }
+    let noted = Pending { turns_at_restart: Some(at_restart), ..pending.clone() };
+    if let Err(e) = save_pending(paths, &noted) {
+        log(&format!("noting the sessions before the restart: {e}"));
+    }
+}
+
+/// The turns `pending`'s restarts cut ([`super::turns_lost_in`]), read once the new build serves.
+/// None when the sessions before the restart were not read, or the new acpmux's list is unread.
+fn count_turns_lost(pending: &Pending) -> Option<u32> {
+    let at_restart = pending.turns_at_restart.as_ref()?;
+    if at_restart.is_empty() {
+        return Some(0);
+    }
+    let lost = match acpmux(&["--json", "ls"]) {
+        Some((true, ls)) => super::turns_lost_in(&ls, at_restart),
+        _ => None,
+    };
+    log(&format!("turns lost to the update: {lost:?} of {}", at_restart.len()));
+    lost
 }
 
 /// The look once `pending`'s flip ended as `how`, for the Cloud report: the
@@ -2237,26 +2291,5 @@ pub fn verb(args: &[String]) -> u8 {
 }
 
 #[cfg(test)]
-mod lock_tests {
-    use super::*;
-    use crate::updater::gate::tests::{end, forked_keeper};
-
-    /// The updater's lock is free once a commit or rollback lets go, also while a child the
-    /// service forked meanwhile still has the descriptor: else the next check fails with
-    /// "another update check runs".
-    #[test]
-    fn a_dropped_updater_lock_is_free_while_a_forked_child_keeps_its_descriptor() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = Paths::new(dir.path());
-        let lock = Lock::take(&paths, false).expect("a free updater lock");
-        assert!(Lock::take(&paths, false).is_none(), "the lock is held");
-        let child = forked_keeper();
-        drop(lock);
-        let again = Lock::take(&paths, false);
-        end(child);
-        assert!(
-            again.is_some(),
-            "a dropped updater lock stayed held through a forked child's copy"
-        );
-    }
-}
+#[path = "role_lock_tests.rs"]
+mod lock_tests;

@@ -50,6 +50,12 @@ impl Hub {
         let ending = EndUnderWay { hub: self, session, turn_id };
         // Named in this turn's `turn_result`, so a restart before it starts still runs it.
         let carried_next = next.filter(|_| !detached);
+        // A question steered into this turn that its agent reads only in the turn taking its
+        // place is answered there: its reply goes at that turn's end (`question_replies.rs`).
+        // Moved now, before anything here waits, so the carried turn cannot end first.
+        if let Some(n) = carried_next {
+            self.question_replies_carried(session, turn_id, &n.carried.prompt_ids, &n.next.turn_id);
+        }
         // The turn a Stop was stopping has ended (`cancel.rs`): it no longer reads `stopping`,
         // unless its agent runs on in the turn that takes its place (`carried_turn.rs`).
         let was_stopping = take_if_turn(&session.stopping, turn_id);
@@ -138,6 +144,10 @@ impl Hub {
         if let Some(e) = refused {
             result = Err(e);
         }
+        // acpmux ended a turn whose model route never answered (`turn_retry.rs`).
+        if let Some(e) = result.as_ref().ok().and_then(Self::route_unanswered_error) {
+            result = Err(e);
+        }
         if let Some(e) = result.as_ref().ok().and_then(Self::capacity_retry_error) {
             result = Err(e);
         }
@@ -218,6 +228,27 @@ impl Hub {
         // On a Cloud machine, the card's third way in: cmux's gateway, when the image says the
         // machine's team has an account for Claude there (`agent_login::Machine::gateway_access`).
         // Asked only for a sign-in failure it explains.
+        // A joined machine's route refused its credential (`turn_retry.rs` module docs): typed as
+        // the route's, continued once the route answers, never a sign-in to fix.
+        let route_refused = match &mut result {
+            Err(e) if super::super::turn_retry::route_refusal(&session.id, &e.message) => {
+                tracing::warn!(session = %session.id, "route_refused: the hub refused this machine's credential; the turn continues once the route answers");
+                e.message = crate::turn_errors::route_refused_text();
+                crate::recovery::object_data(e);
+                if let Some(Value::Object(data)) = &mut e.data {
+                    data.insert("errorKind".into(), json!(crate::recovery::kind::ROUTE_REFUSED));
+                    data.insert(
+                        "recovery".into(),
+                        json!(
+                            "acpmux continues the turn when the team's model route answers \
+                               again. `acpmux machine status` checks this machine's join."
+                        ),
+                    );
+                }
+                true
+            }
+            _ => false,
+        };
         let gateway = match &result {
             Err(e) if cloud_host && crate::claude_auth::would_explain(&session.id, &e.message) => {
                 let machine = crate::agent_login::Machine {
@@ -248,6 +279,7 @@ impl Hub {
             _ => false,
         };
         if let Err(e) = &mut result
+            && !route_refused
             && let Some(text) =
                 crate::claude_auth::explain(&session.id, &e.message, cloud_host, gateway)
         {
@@ -587,7 +619,7 @@ impl Hub {
         // Who drives the turn now (a Web steer while its agent started made it a Web turn).
         let control = session.turn().filter(|t| t.turn_id == turn_id).map(|t| t.control);
         self.end_trigger_background(session, turn_id);
-        *session.turn.lock().unwrap() = None;
+        session.clear_turn();
         // It no longer reads `stopping`: a Stop that came while its agent started (`cancel.rs`)
         // ends it as stopped, also when the start then failed.
         let was_stopping = take_if_turn(&session.stopping, turn_id);
