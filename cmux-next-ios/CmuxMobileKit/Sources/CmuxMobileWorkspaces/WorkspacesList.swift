@@ -449,10 +449,8 @@ public struct WorkspacesList: View {
 
     /// The first load's placeholder rows, captioned with what they wait for.
     private func skeleton(_ caption: LocalizedStringKey) -> some View {
-        // placeholder-ok: only when `showsSkeleton`, a team this phone never listed. The rows sit
-        // where the list's rows will (no caption line pushing them down); what they wait for is
-        // their spoken label, and offline is the title's subtitle.
-        ScrollView { SkeletonList(rows: 6, leadingSquare: nil, caption: caption, style: .plainList, captionPlacement: .spoken) }
+        // placeholder-ok: only when `showsSkeleton`, a team this phone never listed.
+        ScrollView { SkeletonList(rows: 6, leadingSquare: nil, caption: caption).padding(.top, 8) }
             .scrollDisabled(true)
             .accessibilityIdentifier("workspaces.loading")
             .loadProbePlaceholder()
@@ -698,8 +696,7 @@ public struct WorkspacesList: View {
             // rows, already on screen, it waited with nothing shown: the rows blinked out.
             // placeholder-ok: no row of any Mac on screen was ever listed (cached rows replace it).
             AnyView(SkeletonList(rows: 4, leadingSquare: nil,
-                                 delay: placeholdersShown ? .zero : theme.motion.skeletonDelay,
-                                 style: .plainList, captionPlacement: .spoken)
+                                 delay: placeholdersShown ? .zero : theme.motion.skeletonDelay)
                 .allowsHitTesting(false)
                 .accessibilityIdentifier("workspaces.loading")
                 .loadProbePlaceholder()
