@@ -163,9 +163,7 @@ async fn a_tools_fyi_notice_under_a_supersede_key_waits_in_the_inbox_and_starts_
         .await
         .unwrap();
 
-    let notice = |title: &str| {
-        json!({"sender": "land-queue", "severity": "info", "title": title, "host": "host-a"})
-    };
+    let notice = |title: &str| json!({"sender": "land-queue", "severity": "info", "title": title, "host": "host-a"});
     for (request_id, prompt_id) in [(2, "held-1"), (3, "held-2")] {
         let text = format!("[notice from land-queue on host-a] land: {prompt_id}");
         input
@@ -216,8 +214,12 @@ async fn a_tools_fyi_notice_under_a_supersede_key_waits_in_the_inbox_and_starts_
     // The newest notice of the thread replaced the older one, as the key asked.
     let thread = admitted.msg["threadId"].as_str().expect("a thread").to_owned();
     let read = hub.inbox_thread(&session, &thread, false);
-    let held: Vec<&str> =
-        read["messages"].as_array().unwrap().iter().filter_map(|m| m["promptId"].as_str()).collect();
+    let held: Vec<&str> = read["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["promptId"].as_str())
+        .collect();
     assert_eq!(held, ["held-2"], "the key's newest notice alone waits: {read}");
     server.abort();
 }
