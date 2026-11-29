@@ -2,6 +2,7 @@ usage: cmux chat [--on TARGET] [--environment ENV] [--harness HARNESS] [--model 
                  [--effort EFFORT] [--mode MODE] [--brief FILE] [--done-merged TEXT]
                  [--done-in-nightly TEXT] [--done-readback TEXT]
                  [--account ACCOUNT] [--make-room] [--no-focus]
+                 [--fallback TARGET[,TARGET...]] [--place-timeout DURATION]
                  [--cwd DIR | --from-folder DIR | --no-folder] [--repo URL] [--name NAME]
                  [--attach FILE]... [-w] [--timeout DURATION] [--dry-run] [--json]
                  [[--prompt] TEXT]
@@ -31,6 +32,17 @@ names another target:
                      The answer's session_id is HOST/NAME: `cmux chat send HOST/NAME TEXT`,
                      `cmux chat wait HOST/NAME`
   CMUX_ON=TARGET names the target when --on is absent.
+  --fallback TARGET[,TARGET...]
+                     Where the chat goes, in order, when its own target cannot take
+                     it: anything --on takes (a MACHINE, vm:new, vm:NAME, here); repeat
+                     for more. A start that answers cloud.start_pending (asked again on
+                     its own machine) or chat.settings_refused (asked again where it
+                     was) is retried up to 3 times first. The answer's placement and
+                     attempts name where it landed and every try; exit 1
+                     (chat.unplaced) when no target took it
+  --place-timeout DURATION
+                     The bound on all of those attempts together (default 120s);
+                     past it, exit 3 (chat.place_timeout)
   On a Pro, Max or Team plan a Cloud chat (--on cloud, vm, vm:new or vm:ID, with a
   prompt and none of --cwd, --from-folder, --no-folder, --environment, --wait,
   --timeout or --timings) starts here at once while its machine starts, then
