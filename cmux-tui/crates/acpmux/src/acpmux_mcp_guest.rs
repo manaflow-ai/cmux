@@ -279,6 +279,16 @@ pub(super) fn machine_rows(list: &Value) -> Vec<Value> {
                     row.set(key, v.clone());
                 }
             }
+            // A connected machine `new` should not be sent to by the pick, and why
+            // (`placement::reach::mark_unplaceable`); one reached only through the hub says so.
+            if let Some(why) = m.get(crate::placement::reach::PASSED_OVER).filter(|v| !v.is_null())
+            {
+                row.set("placeable", json!(false));
+                row.set("notPlaceable", why.clone());
+            }
+            if m["via"] == "hub" {
+                row.set("via", json!("hub"));
+            }
             Some(row)
         })
         .collect()
@@ -291,9 +301,14 @@ pub(super) fn machines_text(rows: &[Value]) -> String {
         let name = m["name"].as_str().unwrap_or("?");
         let state =
             m["link"].as_str().unwrap_or(if m["connected"] == true { "connected" } else { "down" });
-        match m["liveSessions"].as_u64() {
-            Some(n) => format!("{name}  [{state}]  {n} live sessions"),
-            None => format!("{name}  [{state}]"),
+        let via = if m["via"] == "hub" { ", via hub" } else { "" };
+        let line = match m["liveSessions"].as_u64() {
+            Some(n) => format!("{name}  [{state}{via}]  {n} live sessions"),
+            None => format!("{name}  [{state}{via}]"),
+        };
+        match m["notPlaceable"].as_str() {
+            Some(why) => format!("{line}  (not placeable now: {why})"),
+            None => line,
         }
     }));
     lines.join("\n")
