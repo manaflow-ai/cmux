@@ -65,6 +65,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.github/workflows/cmux-next-agent-conn-chaos.yml
+            .gitmodules
       - id: route
         env:
           # fnmatch patterns (a `*` also matches `/`): the connection path and the suite itself.
