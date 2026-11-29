@@ -1237,6 +1237,7 @@ class CloudMachineRolloutStep(unittest.TestCase):
         for inventory, flags, message in (
                 ({"commit": "b" * 40, "updated": 3, "update_failed": 0}, {}, "not the channel's"),
                 ({"commit": self.BUILD, "updated": 3, "update_failed": 1}, {}, "1 update-failed"),
+                ({"commit": self.BUILD, "updated": 3, "update_failed": 0, "turns_lost": 2}, {}, "2 turns lost"),
                 ({"commit": self.BUILD, "updated": 0, "update_failed": 0}, {}, "0 of the 1 machines"),
                 ({"commit": self.BUILD, "updated": 2, "update_failed": 0}, {"min_updated": 5}, "2 of the 5"),
                 ({"commit": self.BUILD, "updated": "3", "update_failed": 0}, {}, "not counts"),
@@ -1311,6 +1312,7 @@ class CloudMachineRolloutStep(unittest.TestCase):
                 (None, "no inventory"),
                 ({"commit": "b" * 40, "updated": 3, "update_failed": 0}, "no inventory"),
                 ({"commit": self.BUILD, "updated": 3, "update_failed": 2}, "2 update-failed"),
+                ({"commit": self.BUILD, "updated": 3, "update_failed": 0, "turns_lost": 1}, "1 turns lost"),
                 ({"commit": self.BUILD, "updated": 0, "update_failed": 0}, "0 of the 1"),
                 ({"commit": self.BUILD, "updated": "3", "update_failed": 0}, "no inventory")):
             with self.subTest(inventory=inventory):
@@ -1341,6 +1343,131 @@ class CloudMachineRolloutStep(unittest.TestCase):
         self.assertEqual(int(out.getvalue()), 1)
         self.assertIn("does not verify", err.getvalue())
 
+    def ring_build(self, customer, internal, **kw):
+        path = self.build(pct=customer, **kw)
+        value = json.loads(path.read_bytes())
+        value["rollout"] = channel.rollout_field(customer, internal)
+        path.write_bytes(json.dumps(value, sort_keys=True, separators=(",", ":")).encode())
+        return path
+
+    def shares(self):
+        value = self.verified(self.CHANNEL, "cloud-machine", "cmux-cloud-machine-update")
+        return pointer.rollout_pct(value), pointer.internal_pct(value)
+
+    def rings(self, internal=(3, 0), customer=(0, 0), totals=None):
+        updated = internal[0] + customer[0] if totals is None else totals
+        return {"commit": self.BUILD, "updated": updated, "update_failed": internal[1] + customer[1],
+                "rings": {"internal": {"updated": internal[0], "update_failed": internal[1]},
+                          "customer": {"updated": customer[0], "update_failed": customer[1]}}}
+
+    def test_the_internal_ring_reaches_every_internal_machine_before_any_customer_one(self):
+        """Internal-first (RFD 0224): the internal share steps 1 -> 100 while the customer share stays at 0;
+        the customer share leaves 0 only on the internal ring's clean evidence, then gates on its own."""
+        self.assert_ok(self.point(self.ring_build(0, 1)))
+        self.assertEqual(self.shares(), (0, 1))
+        seen = []
+        for i, inventory in enumerate([self.rings()] * 3 + [self.rings(customer=(2, 0))] * 4):
+            code, out, err = self.step(inventory)
+            if code == channel.HOLD:
+                seen.append(("hold", err))
+                break
+            self.assertEqual(code, 0, err)
+            self.assert_ok(self.point(out, run_id=str(10 + i)))
+            seen.append(self.shares())
+        self.assertEqual(seen[:4], [(0, 10), (0, 50), (0, 100), (1, 100)])
+        self.assertEqual(seen[4:], [(10, 100), (50, 100), (100, 100)])
+        code, _, err = self.step(self.rings(customer=(2, 0)))
+        self.assertEqual(code, channel.HOLD)
+        self.assertIn("every machine", err)
+
+    def test_the_customer_ring_holds_on_any_ring_failing_or_too_few_machines(self):
+        self.assert_ok(self.point(self.ring_build(0, 100)))
+        for inventory, flags, message in (
+                (self.rings(internal=(3, 1)), {}, "1 update-failed"),
+                (self.rings(customer=(0, 2)), {}, "2 update-failed"),
+                (self.rings(internal=(0, 0), totals=5), {}, "0 of the 1 internal machines"),
+                (self.rings(internal=(2, 0)), {"min_updated": 4}, "2 of the 4 internal"),
+        ):
+            with self.subTest(message=message):
+                code, out, err = self.step(inventory, **flags)
+                self.assertEqual(code, channel.HOLD, err)
+                self.assertIn(message, err)
+                self.assertFalse(out.exists())
+        self.assertEqual(self.shares(), (0, 100))
+        # Past 0, the customer ring gates on its own machines.
+        code, out, _ = self.step(self.rings())
+        self.assert_ok(self.point(out, run_id="30"))
+        self.assertEqual(self.shares(), (1, 100))
+        code, _, err = self.step(self.rings(customer=(0, 0)))
+        self.assertEqual(code, channel.HOLD)
+        self.assertIn("0 of the 1 customer machines", err)
+
+    def test_an_inventory_without_rings_gates_both_on_its_totals(self):
+        """The platform has not split its census: the totals stand in for each ring, nothing else changes."""
+        self.assert_ok(self.point(self.ring_build(0, 50)))
+        code, out, err = self.step(self.ok())
+        self.assertEqual(code, 0, err)
+        self.assert_ok(self.point(out, run_id="40"))
+        self.assertEqual(self.shares(), (0, 100))
+        code, _, err = self.step({"commit": self.BUILD, "updated": 3, "update_failed": 1})
+        self.assertEqual(code, channel.HOLD)
+
+    def test_turns_lost_holds_every_ring_and_its_absence_or_zero_does_not(self):
+        """A graceful update cuts no turn (census rollout `turns_lost`): any holds like an update-failed; 0, a missing
+        field (a census from before it) or a value that is not a count changes nothing."""
+        self.assert_ok(self.point(self.ring_build(10, 100)))
+        code, out, err = self.step(self.ok() | {"turns_lost": 1})
+        self.assertEqual(code, channel.HOLD, err)
+        self.assertIn("1 turns lost", err)
+        self.assertFalse(out.exists())
+        for value in (0, None, "3", True):
+            with self.subTest(value=value):
+                inventory = self.ok() if value is None else self.ok() | {"turns_lost": value}
+                code, _, err = self.step(inventory)
+                self.assertEqual(code, 0, err)
+
+    def test_a_one_ring_file_steps_as_before(self):
+        self.assert_ok(self.point(self.build(pct=10)))
+        code, out, _ = self.step(self.ok())
+        value = json.loads(out.read_bytes())
+        self.assertEqual(value["rollout"], {"pct": 50})
+
+    def test_widens_with_rings_never_narrows_either(self):
+        base = json.loads(self.ring_build(0, 10).read_bytes())
+        def at(customer, internal):
+            return base | {"rollout": channel.rollout_field(customer, internal)}
+        self.assertTrue(pointer.widens(at(0, 50), base))
+        self.assertTrue(pointer.widens(at(1, 100), at(0, 100)))
+        self.assertFalse(pointer.widens(at(0, 10), base))
+        self.assertFalse(pointer.widens(at(0, 1), base))
+        # One ring at 0 is narrower for internal hosts than the rings file at 0/10.
+        self.assertFalse(pointer.widens(base | {"rollout": {"pct": 0}}, base))
+        # An internal share under the customer one reads as the customer share.
+        self.assertEqual(pointer.internal_pct(base | {"rollout": {"pct": 50, "rings": {"internal": {"pct": 1}}}}), 50)
+
+    def test_payload_signs_the_internal_ring_only_beside_a_rollout_share(self):
+        self.assertEqual(channel.rollout_field(0, 10), {"pct": 0, "rings": {"internal": {"pct": 10}}})
+        self.assertEqual(channel.rollout_field(50, 10), {"pct": 50, "rings": {"internal": {"pct": 50}}})
+        self.assertEqual(channel.rollout_field(10, None), {"pct": 10})
+
+    def test_first_pct_inherits_each_rings_own_share(self):
+        self.assert_ok(self.point(self.ring_build(0, 50)))
+        new = "e" * 40
+        def first(ring, inventory, first=1):
+            argv = ["cmux-machine-channel.py", "first-pct", "--first", str(first), "--commit", new, "--ring", ring,
+                    "--keys", str(self.repo / KEYS_PATH), "--current", str(self.current())]
+            inv = self.tmp / f"ring-inv-{len(list(self.tmp.iterdir()))}.json"
+            inv.write_text(json.dumps(inventory))
+            argv += ["--inventory", str(inv)]
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(channel.main(argv), 0)
+            return int(out.getvalue())
+        self.assertEqual(first("internal", self.rings()), 50)
+        # The customer ring at 0 has no machines of its own on the build: it starts at its first share.
+        self.assertEqual(first("customer", self.rings(), first=0), 0)
+        # Any ring failing starts both at their first share.
+        self.assertEqual(first("internal", self.rings(customer=(1, 1))), 1)
+
     def test_the_stepper_and_first_share_stay_off_unless_the_variable_is_set(self):
         """Never flipped on here: the scheduled job and both first-share points run only with
         vars.CLOUD_MACHINE_FIRST_PCT set, and the inventory stub writes no file without its URL."""
@@ -1349,6 +1476,8 @@ class CloudMachineRolloutStep(unittest.TestCase):
         self.assertIn("vars.CLOUD_MACHINE_FIRST_PCT != ''", stepper)
         machine = (workflows / "cmux-machine-channel.yml").read_text()
         self.assertEqual(machine.count('[[ -z "$CLOUD_MACHINE_FIRST_PCT" ]] || rollout=('), 2)
+        # The internal ring is off unless both variables are set.
+        self.assertEqual(machine.count('[[ -z "$CLOUD_MACHINE_FIRST_PCT" || -z "$CLOUD_MACHINE_INTERNAL_FIRST_PCT" ]]'), 2)
         out = self.tmp / "inv.json"
         env = {k: v for k, v in os.environ.items() if k != "CLOUD_MACHINE_INVENTORY_URL"}
         r = subprocess.run(["bash", str(ROOT / "scripts/ci/cmux-machine-channel-inventory.sh"), self.BUILD,
@@ -1624,16 +1753,46 @@ class CloudMachinePoint(unittest.TestCase):
         path.write_bytes(json.dumps(value, sort_keys=True, separators=(",", ":")).encode())
         return path
 
-    def point(self, payload, *extra, run_id="1"):
+    def point(self, payload, *extra, run_id="1", env_extra=None, ok=True):
         scratch = pathlib.Path(tempfile.mkdtemp(dir=self.tmp))
         env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.tmp), "FAKE_R2": str(self.r2),
                "FAKE_UPLOAD_LOG": str(self.tmp / "uploads.log"), "SIGNING_KEY": self.pem,
                "R2_ENDPOINT": "https://r2.invalid", "GITHUB_RUN_ID": run_id,
-               "FAKE_TREE_KEYS": json.dumps(self.trees)}
+               "FAKE_TREE_KEYS": json.dumps(self.trees), **(env_extra or {})}
         result = subprocess.run(["bash", "scripts/ci/cmux-machine-channel-point.sh", str(payload), str(scratch),
                                  *extra], cwd=self.repo, env=env, text=True, capture_output=True)
-        self.assert_ok(result)
+        if ok:
+            self.assert_ok(result)
         return result
+
+    def fake_skew(self, code, last_line):
+        # scripts/ci/protocol_skew_check.py, as the gate sees it: its last line and exit code.
+        republish.Sandbox._exe(self.repo / "scripts/ci/protocol_skew_check.py",
+                               f"#!/usr/bin/env python3\nprint({last_line!r})\nraise SystemExit({code})\n")
+
+    def test_a_build_that_refuses_a_shipped_mac_app_holds_the_channel(self):
+        self.point(self.payload(self.B, COMMITTED_AT, THIN))
+        self.fake_skew(1, "protocol skew: 1 refusal(s) against base, nightly 249ce9c515d")
+        result = self.point(self.payload(self.D, COMMITTED_AT + 60, OTHER), run_id="2", ok=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("would refuse a Mac app still shipped", result.stdout)
+        self.assertEqual((self.moves(), self.published()), (1, (self.B, THIN)))
+
+    def test_the_override_moves_past_a_skew_and_says_why(self):
+        self.point(self.payload(self.B, COMMITTED_AT, THIN))
+        self.fake_skew(1, "protocol skew: 1 refusal(s) against base")
+        result = self.point(self.payload(self.D, COMMITTED_AT + 60, OTHER), run_id="2",
+                            env_extra={"CLOUD_CHANNEL_SKEW_OVERRIDE": "fix forward #1"})
+        self.assertIn("CLOUD_CHANNEL_SKEW_OVERRIDE=fix forward #1", result.stdout)
+        self.assertEqual((self.moves(), self.published()), (2, (self.D, OTHER)))
+
+    def test_a_skew_check_that_could_not_run_warns_and_moves(self):
+        self.point(self.payload(self.B, COMMITTED_AT, THIN))
+        for code, line in ((2, "protocol skew: the channel's commit could not be read (x)"), (1, "Traceback")):
+            self.fake_skew(code, line)
+            result = self.point(self.payload(self.D, COMMITTED_AT + 60, OTHER), run_id="2")
+            self.assertIn("moves unjudged", result.stdout)
+        self.assertEqual(self.published(), (self.D, OTHER))
 
     def moves(self):
         log = self.tmp / "uploads.log"
