@@ -61,6 +61,7 @@ PR_GATE_JOBS = (
 )
 EXCEPTIONS = {
     **{job: PR_GATE for job in PR_GATE_JOBS},
+    ("cla.yml", "CLAAssistant"): "pull_request_target CLA job; #48564 owns its runner",
     ("sdk-bootstrap-npm.yml", "publish"): "npm provenance publishing needs a GitHub-hosted runner",
     ("fast-checks.yml", "admit"): "PR fast-checks admission: the broker re-dispatches it after 180 s with no runner, "
     "inside a JIT VM's boot; tests/test_ci_fork_runner_routing.py pins its exact expression",
