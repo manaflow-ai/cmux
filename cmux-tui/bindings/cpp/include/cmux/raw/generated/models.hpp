@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "7c8561a4135011b482fd504beee0a46752db809af03cdd5953e4e66673a78885";
+inline constexpr std::string_view kProtocolIrSha256 = "0c9892dff803564525d33566077f6f7c422265ebcda4d8b3c157bead851ee768";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -651,6 +651,7 @@ struct UrlOpenRequest;
 struct UrlOpenClaimRequest;
 struct UrlOpenResultRequest;
 struct UrlOpenSubscribeRequest;
+struct VaultEnvRequest;
 struct VtStateRequest;
 struct WaitForRequest;
 struct WsListenRequest;
@@ -6938,6 +6939,14 @@ struct UrlOpenSubscribeRequest {
     friend bool operator==(const UrlOpenSubscribeRequest&, const UrlOpenSubscribeRequest&) = default;
 };
 
+struct VaultEnvRequest {
+    std::string access_token{};
+    std::string action{};
+    std::optional<JsonValue> params{};
+    std::string platform_origin{};
+    friend bool operator==(const VaultEnvRequest&, const VaultEnvRequest&) = default;
+};
+
 struct ViewportPaneWidthResult {
     float width{};
     friend bool operator==(const ViewportPaneWidthResult&, const ViewportPaneWidthResult&) = default;
@@ -10900,6 +10909,12 @@ template <>
 struct Codec<UrlOpenSubscribeRequest> {
     static Result<Json> encode(const UrlOpenSubscribeRequest& value);
     static Result<UrlOpenSubscribeRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<VaultEnvRequest> {
+    static Result<Json> encode(const VaultEnvRequest& value);
+    static Result<VaultEnvRequest> decode(const Json& value);
 };
 
 template <>
