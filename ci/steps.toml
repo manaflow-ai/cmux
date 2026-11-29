@@ -1531,6 +1531,34 @@ run = '''
 scripts/ci/new_red_only.sh "Dev landing workflow" -- python3 tests/test_cmux_next_dev_landing_workflow.py
 '''
 
+# The cmux-next.yml checks job's "Checks job structure" step: the `[checks-structure]` commands of
+# scripts/ci/cmux-next-slow-checks.txt (test_cmux_next_checks_workflow.py and the workflow contract tests beside it),
+# read from that file so the two never drift. The checks job skips a feat-cmux-next pull request, so #61222 (runner
+# labels across 25 workflows, 11-27 17:47Z) merged green and the base tier went red on this step (run 46069210764:
+# the tests still named the old labels) until a fix-forward (retro r9360bd7c).
+[step.next-checks-structure]
+job = "linux"
+timeout = 600
+title = "Checks job structure (cmux-next.yml workflow contract tests)"
+about = "the [checks-structure] commands of scripts/ci/cmux-next-slow-checks.txt (the cmux-next.yml checks step of the same name), red only when this change adds it"
+land_gate = true
+inputs = [
+  ".github/*",
+  ".github/workflows/*",
+  "scripts/ci/*",
+  "scripts/ci/cmux-next-steps/*",
+  "tests/test_cmux_next_*.py",
+  "tests/test_check_pool_whole_baseline.py",
+  "tests/test_run_checks_concurrently.py",
+  "tests/test_xcode_build_timeline.py",
+  "tests/test_dev_landing_place.py",
+  "tests/test_dev_build_stop.py",
+]
+run = '''
+group() { awk -v g=checks-structure '/^\[/ { on = ($0 == "[" g "]"); next } on' scripts/ci/cmux-next-slow-checks.txt; }
+scripts/ci/new_red_only.sh "Checks job structure" -- bash -c "$(declare -f group); group | scripts/ci/run-checks-concurrently.sh"
+'''
+
 [step.next-bundle-pin-tests]
 job = "linux"
 timeout = 180
