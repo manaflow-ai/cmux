@@ -6,14 +6,14 @@ import os
 /// MEASUREMENT BRANCH ONLY (feat-cmux-next-step-cost-bench, never merged): which views each resize step lays out,
 /// resizes and redraws, by class, on the live-resize log (``ResizeStepLog``).
 ///
-/// On with `CMUX_STEP_CENSUS=1` only (an arm of its own: the counting hooks cost a few microseconds per call). At the
+/// On with `CMUX_NEXT_STEP_CENSUS=1` only (an arm of its own: the counting hooks cost a few microseconds per call). At the
 /// first step it replaces, process-wide, `-[NSView layout]` (every view whose `layout()` reaches NSView's, so every
 /// override that calls super), `-[NSView setFrameSize:]` (counted only when the size changes) and
 /// `-[NSViewBackingLayer display]` / `-[CALayer display]` (a layer drawn again: its view's or its own class, with the
 /// pixels drawn). Each step then writes three lines before its end: `census_layout`, `census_resize` and
 /// `census_display`, each `n=<calls>` and `top=<Class>:<calls>,...` (display adds `:<kilopixels>`).
 enum StepViewCensus {
-    static let enabled = ProcessInfo.processInfo.environment["CMUX_STEP_CENSUS"] == "1"
+    static let enabled = ProcessInfo.processInfo.environment["CMUX_NEXT_STEP_CENSUS"] == "1"
 
     private struct Tally {
         var layouts: [ObjectIdentifier: Int] = [:]
