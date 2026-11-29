@@ -983,6 +983,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextImportSuggestions",
                 "CmuxNextOnboarding",
                 "CmuxNextSettings",
+                "CmuxNextWakeups",
             ],
             resources: [.process("Resources")],
             swiftSettings: uiSwiftSettings
@@ -2090,10 +2091,10 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             ],
             swiftSettings: uiSwiftSettings
         ),
+        // CmuxScreenKit's rules are Rust (cmux-rd-core screen_kit); its
+        // Swift is thin wrappers over the C ABI, so its tests link
+        // CCmuxAppFFI here instead of running in their own package.
         .testTarget(
-            // CmuxScreenKit's rules are Rust (cmux-rd-core screen_kit); its
-            // Swift is thin wrappers over the C ABI, so its tests link
-            // CCmuxAppFFI here instead of running in their own package.
             name: "CmuxScreenKitTests",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CCmuxAppFFI",

@@ -88,11 +88,14 @@ pool_run() {
   if [[ -z "$client" && "$route" == tailnet ]]; then
     local root="${RUNNER_TEMP:-/tmp}/fleet-client" try
     mkdir -p "$root"
-    for try in 1 2 3; do
-      [[ -n "${CONTROLLER:-}" ]] && curl -fsS -m 30 "$CONTROLLER/v1/client/manifest" -o "$root/manifest.json" && break
-      [[ $try == 3 || -z "${CONTROLLER:-}" ]] && { route=public; break; }
-      sleep "${RETRY_SLEEP:-20}"
-    done
+    # scripts/ci/fleet_client_fetch.py: no curl needed; exit 7 is no route on every try, and then the public route.
+    local frc=7
+    if [[ -n "${CONTROLLER:-}" ]]; then
+      frc=0
+      python3 -I "$(dirname "${BASH_SOURCE[0]}")/fleet_client_fetch.py" fetch "$root" "$CONTROLLER" --tries 3 --sleep "${RETRY_SLEEP:-10}" || frc=$?
+    fi
+    if (( frc == 7 )); then route=public; fi
+    if (( frc != 0 && frc != 7 )); then verdict_out none 0 0 "the fleet client did not download"; return 0; fi
   fi
   if [[ "$route" == public ]] && ! public_probe > "$dir/probe.log"; then
     cat "$dir/probe.log"
@@ -100,18 +103,6 @@ pool_run() {
     return 0
   fi
   if [[ -z "$client" && "$route" == tailnet ]]; then
-    python3 - "$root" "$CONTROLLER" <<'PY' || { verdict_out none 0 0 "the fleet client did not download"; return 0; }
-import hashlib, json, sys, urllib.request
-from pathlib import Path
-root, controller = Path(sys.argv[1]), sys.argv[2]
-for name, digest in json.loads((root / "manifest.json").read_text())["files"].items():
-    if "/" in name or name.startswith("."):
-        raise SystemExit(f"bad client file name {name!r}")
-    data = urllib.request.urlopen(f"{controller}/v1/client/files/{name}", timeout=30).read()
-    if hashlib.sha256(data).hexdigest() != digest:
-        raise SystemExit(f"{name}: sha256 mismatch")
-    (root / name).write_bytes(data)
-PY
     client="$root/ci-client.py"
   fi
   export CMUX_CI_CONTROLLER="${CONTROLLER:-}"
@@ -194,15 +185,24 @@ verdict_out() {
 
 reach() {
   local here="${RUNNER_NAME:-this runner}" try
-  for try in 1 2; do
-    [[ -n "${CONTROLLER:-}" ]] || { echo "no CMUX_FLEET_CONTROLLER variable"; break; }
-    if curl -fsS -m "${REACH_TIMEOUT:-5}" -o /dev/null "$CONTROLLER/v1/client/manifest" 2>/dev/null; then
-      echo "the controller answers from $here"
-      out "reach=yes"
-      return 0
-    fi
-    [[ $try == 1 ]] && sleep "${RETRY_SLEEP:-2}"
-  done
+  # scripts/ci/fleet_client_fetch.py probe, not curl: a runner image without curl read as "no route" here (exit 127),
+  # and the slow owned-Mac fallback ran with nothing in the log saying why. Exit 7 only is no route; anything else is
+  # a loud error. Either way the public route is tried next, and the owned Mac only when it does not answer.
+  local prc=7
+  if [[ -n "${CONTROLLER:-}" ]]; then
+    prc=0
+    python3 -I "$(dirname "${BASH_SOURCE[0]}")/fleet_client_fetch.py" probe "$CONTROLLER" --timeout "${REACH_TIMEOUT:-5}" --tries 2 --sleep "${RETRY_SLEEP:-2}" --quiet || prc=$?
+  else
+    echo "no CMUX_FLEET_CONTROLLER variable"
+  fi
+  if (( prc == 0 )); then
+    echo "the controller answers from $here"
+    out "reach=yes"
+    return 0
+  fi
+  if (( prc != 7 )); then
+    echo "::error title=fleet pool::the controller probe failed on $here (exit $prc), not a missing route; trying its public route"
+  fi
   local answer
   if answer="$(public_probe)"; then
     echo "::notice title=fleet pool::$here is not a tailnet peer; it submits the pool run by OIDC to the controller's public route (simsdk ${answer##*$'\n'})"

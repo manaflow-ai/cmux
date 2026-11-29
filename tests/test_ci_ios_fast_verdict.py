@@ -643,7 +643,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("CI_IOS_FAST_SPARSE_CHECKOUT", hosted["if"])
         self.assertEqual(owned["if"], "${{ !(" + hosted["if"][4:-3] + ") }}")
         self.assertEqual(hosted["with"]["filter"], "blob:none")
-        self.assertEqual(hosted["with"]["sparse-checkout"].split(), ["/*", "!/cmux-next-ios/verify/"])
+        # Kit tests read verify/agent-cli-hybrid/ from disk (AgentCLIHybridProofTests), so it stays in (#66070).
+        self.assertEqual(hosted["with"]["sparse-checkout"].split(),
+                         ["/*", "!/cmux-next-ios/verify/", "/cmux-next-ios/verify/agent-cli-hybrid/"])
         names = [s.get("name") for s in job["steps"]]
         run = next(s for s in job["steps"] if "ios_fast_verdict.sh" in s.get("run", ""))
         # owned_pool_rescue.py reads "Select Xcode" by name; the run needs the selected Xcode.
@@ -869,6 +871,7 @@ class LinuxAppBuildTest(unittest.TestCase):
         jobs = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())["jobs"]
         run = next(s for s in jobs["ios-fast"]["steps"] if "ios_fast_verdict.sh" in s.get("run", ""))
         self.assertEqual(run["env"]["CMUX_IOS_APP_BUILD_LINUX"], "${{ vars.CMUX_IOS_APP_BUILD_LINUX || 'shadow' }}")
+
 
 if __name__ == "__main__":
     unittest.main()
