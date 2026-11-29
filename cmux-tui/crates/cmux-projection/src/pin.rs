@@ -183,7 +183,11 @@ impl Overlay {
                 bytes += size;
             }
         }
-        self.warmed.lock().unwrap_or_else(PoisonError::into_inner).extend(picked.iter().copied());
+        self.sync
+            .warmed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(picked.iter().copied());
         if !self.fetch.cache() {
             // A source on the machine's disk (a git object store) is warm already.
             return PinReport { files: picked.len() as u64, bytes, ..PinReport::default() };

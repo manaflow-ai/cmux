@@ -1125,7 +1125,7 @@ fn sync_status_answers_the_contract_for_the_mounted_overlay() {
     });
     projections().lock().unwrap().insert(name.into(), projected.clone());
 
-    let status = sync_status(&pin_line(name, None)).unwrap();
+    let status = sync_status::answer(&pin_line(name, None)).unwrap();
     assert_eq!(status["schema"], "cmux.sync-status.v1");
     assert_eq!(status["state"], "syncing");
     assert_eq!(status["working_set"]["files"], 0);
@@ -1140,14 +1140,14 @@ fn sync_status_answers_the_contract_for_the_mounted_overlay() {
     assert_eq!(status["trees"][0]["at"], home.path().join("at").display().to_string());
 
     let line = WayBackLine { paths: vec!["docs".into()], ..pin_line(name, None) };
-    let status = sync_status(&line).unwrap();
+    let status = sync_status::answer(&line).unwrap();
     assert_eq!(
         (status["working_set"]["files"].as_u64(), status["working_set"]["held_files"].as_u64()),
         (Some(1), Some(0))
     );
     assert_eq!(status["state"], "syncing");
     projections().lock().unwrap().remove(name);
-    assert_eq!(sync_status(&pin_line(name, None)).unwrap_err().0, "projection.unknown");
+    assert_eq!(sync_status::answer(&pin_line(name, None)).unwrap_err().0, "projection.unknown");
 }
 
 /// A head dial leaves the folder's sync barrier at HeadReady, an extend makes it Ready, a
