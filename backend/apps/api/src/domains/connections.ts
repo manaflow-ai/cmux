@@ -202,9 +202,10 @@ export const connectionsDomain: Domain<ConnectionsState> = {
         if (!d.ok) return d
         if (!state.owner) return reject("validation.invalid", "this team has no connections")
         if (!providerAllowed(policyOf(state), "github")) return reject("policy.denied", "the team policy does not allow github")
-        // One connection per person and installation: one they already hold (in any live status) is the answer.
+        // One connection per person and installation: one they already hold (in any live status) is the answer, and so
+        // is one they disconnected (their disconnect stands until they Connect again).
         const held = Object.values(state.connections).find((c) =>
-          c.provider === "github" && c.created_by === d.value.created_by && c.account?.key === d.value.account.key && (c.status === "active" || c.status === "needs_reauth" || c.status === "error"))
+          c.provider === "github" && c.created_by === d.value.created_by && c.account?.key === d.value.account.key && (c.status === "active" || c.status === "needs_reauth" || c.status === "error" || c.status === "revoked"))
         if (held) return { ok: true, state, value: held, changed: false }
         if (state.connections[d.value.connection]) return reject("validation.invalid", "connection id in use")
         if (Object.values(state.connections).filter((c) => c.status !== "revoked" && c.status !== "expired").length >= MAX_CONNECTIONS) {

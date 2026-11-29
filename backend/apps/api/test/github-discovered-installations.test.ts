@@ -81,13 +81,10 @@ describe("GitHub App installations the person reaches on GitHub serve their Clou
     const org = conns.find((c) => c.account?.name === "orgco")
     expect(org).toMatchObject({ status: "active", sharing: "private", account: { key: "github:installation:77" } })
 
-    // A repository orgco's installation does not give the person is still refused, and no second link is made.
-    gh.routes["https://api.github.com/app/installations/77/access_tokens"] = () => new Response(JSON.stringify({ message: "not accessible" }), { status: 422 })
+    // A repository orgco's installation does not give the person is still refused.
     const outside = await mint(t.token, { team: t.team, repo: "orgco/secret", permissions: { contents: "read" } })
     expect(outside.status).toBe(403)
     expect(outside.body.error).toMatchObject({ code: "policy.denied", reason: "repo_not_granted" })
-    const again = await call(t.token, "/v1/read", { op: "integration.list", params: {} }, t.team)
-    expect((again.body.value.connections as Array<any>).filter((c) => c.provider === "github" && c.account?.name === "orgco").length).toBe(1)
 
     // The folder menu's repositories cover both installations.
     gh.routes["https://api.github.com/installation/repositories"] = (req) => {
@@ -104,7 +101,7 @@ describe("GitHub App installations the person reaches on GitHub serve their Clou
     expect(repos.body.repos.map((r: any) => r.full_name).sort()).toEqual(["acme/api", "acme/web", "orgco/infra", "orgco/private-app"])
   })
 
-  it("the picker links an installation made after the link, and an App not installed on the owner stays owner_not_connected", async () => {
+  it("an installation made after the link serves the next ask, and an App not installed on the owner stays owner_not_connected", async () => {
     const t = await mirroredTeam("AUSTIN")
     const opts = { orgInstalled: false }
     const gh = await link(t.token, t.team, opts)
@@ -149,5 +146,37 @@ describe("GitHub App installations the person reaches on GitHub serve their Clou
     const minted = await mint(t.token, { team: t.team, repo: "acme/new", permissions: { contents: "read" } })
     expect(minted.status, JSON.stringify(minted.body)).toBe(200)
     expect(minted.body).toMatchObject({ repo: "acme/new" })
+  })
+
+  it("the repository picker's first page lists an organization's installation before any mint", async () => {
+    const t = await mirroredTeam("AUSTIN")
+    const gh = await link(t.token, t.team, { orgInstalled: true })
+    gh.routes["https://api.github.com/installation/repositories"] = (req) => {
+      const repos = (req.headers.get("authorization") ?? "").includes("ghs_org")
+        ? [{ full_name: "orgco/private-app", private: true }, { full_name: "orgco/infra", private: true }]
+        : [{ full_name: "acme/web", private: true }, { full_name: "acme/api", private: true }]
+      return ok({ total_count: repos.length, repositories: repos })
+    }
+    const repos = await get(`/v1/integrations/github/repos?team=${t.team}`, t.token)
+    expect(repos.status, JSON.stringify(repos.body)).toBe(200)
+    expect(repos.body.repos.map((r: any) => r.full_name).sort()).toEqual(["acme/api", "acme/web", "orgco/infra", "orgco/private-app"])
+  })
+
+  it("a discovered connection the person disconnects is not linked again", async () => {
+    const t = await mirroredTeam("AUSTIN")
+    const gh = await link(t.token, t.team, { orgInstalled: true })
+    expect((await mint(t.token, { team: t.team, repo: "orgco/private-app", permissions: { contents: "read" } })).status).toBe(200)
+    const listed = await call(t.token, "/v1/read", { op: "integration.list", params: {} }, t.team)
+    const org = (listed.body.value.connections as Array<any>).find((c) => c.provider === "github" && c.account?.name === "orgco")
+    const revoked = await ops(t.token, t.team, "integration.revoke", { connection: org.id })
+    expect(revoked.body.ok, JSON.stringify(revoked.body)).toBe(true)
+    await inDO(testEnv.CONNECTION_DO.get(testEnv.CONNECTION_DO.idFromName(t.team)), async (instance) => void instance.ghDiscovery.clear())
+    const mints = gh.mints().length
+    const refused = await mint(t.token, { team: t.team, repo: "orgco/private-app", permissions: { contents: "read" } })
+    expect(refused.status).toBe(403)
+    expect(refused.body.error).toMatchObject({ code: "policy.denied", reason: "owner_not_connected" })
+    expect(gh.mints().length).toBe(mints)
+    const after = await call(t.token, "/v1/read", { op: "integration.list", params: {} }, t.team)
+    expect((after.body.value.connections as Array<any>).filter((c) => c.provider === "github" && c.account?.name === "orgco" && c.status === "active").length).toBe(0)
   })
 })

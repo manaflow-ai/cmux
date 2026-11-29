@@ -302,7 +302,7 @@ export class ConnectionDO extends OwnerDO<ConnectionsState> {
       const first = await mint()
       if (first.ok || ask.connection !== undefined || !principal.user || first.code !== "policy.denied") return first
       const found = first.reason === "owner_not_connected"
-        ? await this.discoverGithub(entity, principal)
+        ? await this.discoverGithub(entity, principal, ask.repo.split("/")[0]!)
         : first.reason === "repo_not_granted" ? await this.refreshGithubRepos(entity, principal, ask.repo) : false
       return found ? await mint() : first
     } finally {
@@ -310,7 +310,7 @@ export class ConnectionDO extends OwnerDO<ConnectionsState> {
     }
   }
 
-  /** Per person, when this object last asked GitHub which installations they reach, and the walk in flight. */
+  /** Per person and owner (`*`: every one), when this object last asked GitHub which installations they reach, and the walk in flight. */
   private readonly ghDiscovery = new Map<string, { at: number; job?: Promise<boolean> }>()
   /** Per person and installation, when their recorded repositories were last read again from GitHub. */
   private readonly ghRepoRefresh = new Map<string, number>()
@@ -333,46 +333,58 @@ export class ConnectionDO extends OwnerDO<ConnectionsState> {
 
   /**
    * Links, for the person, each installation of the cmux GitHub App their GitHub account reaches (GET
-   * /user/installations with their own authorization) that no connection they may use here covers yet, every one (a
-   * mint's miss and the repository picker alike, so one walk serves both). Each is linked as the Connect callback links one: active, private to
-   * them, under this team's policy (githubLinkInstallation: the org-admin rule, the repositories they can see). At most
-   * once per DISCOVERY_TTL_MS per person; true when it linked one.
+   * /user/installations with their own authorization) that no connection they may use here covers yet: the one on
+   * `owner` (a mint's miss), or every one (the repository picker's first page). Each is linked as the Connect callback
+   * links one: active, private to them, under this team's policy (githubLinkInstallation: the org-admin rule, the
+   * repositories they can see). Never:
+   * - an installation the person disconnected here (a revoked connection of theirs on it stays their answer);
+   * - under the `installation` scope, where a link covers every repository of the installation: that stays a person's
+   *   deliberate Connect;
+   * - for an install that may not change the person's things (a cli, daemon or mac install without mutate-own); a
+   *   session and the person's own Cloud machine (vm) may.
+   * At most once per DISCOVERY_TTL_MS per person and owner; true when it linked one.
    */
-  private discoverGithub(entity: string, principal: Principal): Promise<boolean> {
+  private discoverGithub(entity: string, principal: Principal, owner?: string): Promise<boolean> {
     const user = principal.user
     if (!user || !github.configured(this.env) || !this.env.INTEGRATIONS_KEK || !this.boundTo(entity)) return Promise.resolve(false)
+    if (principal.kind === "install" && principal.install_kind !== "vm" && !principal.grant_classes?.includes("mutate-own")) return Promise.resolve(false)
+    if (principal.kind !== "session" && principal.kind !== "install") return Promise.resolve(false)
+    const key = `${user}\u0000${owner?.toLowerCase() ?? "*"}`
     const now = Date.now()
-    const last = this.ghDiscovery.get(user)
+    const last = this.ghDiscovery.get(key)
     if (last?.job) return last.job
     if (last && now - last.at < GITHUB_DISCOVERY_TTL_MS) return Promise.resolve(false)
-    const job = this.discoverGithubNow(entity, principal, user).catch((e) => {
+    const job = this.discoverGithubNow(entity, principal, user, owner).catch((e) => {
       console.log(JSON.stringify({ msg: "github.discovery_failed", error: e instanceof ProviderError ? e.code : e instanceof Error ? e.name : "unknown" }))
       return false
-    }).finally(() => this.ghDiscovery.set(user, { at: Date.now() }))
-    this.ghDiscovery.set(user, { at: now, job })
+    }).finally(() => this.ghDiscovery.set(key, { at: Date.now() }))
+    this.ghDiscovery.set(key, { at: now, job })
     return job
   }
 
-  private async discoverGithubNow(entity: string, principal: Principal, user: string): Promise<boolean> {
+  private async discoverGithubNow(entity: string, principal: Principal, user: string, owner: string | undefined): Promise<boolean> {
+    if (policyOf(this.bind(entity).currentState).github.scope !== "linking_user_repos") return false
     const auth = await this.githubUserToken(entity, user)
     if (!auth) return false
     let installations
     try {
       installations = await githubUserInstallations(this.http, auth.token)
     } catch (e) {
-      if (e instanceof ProviderError && e.status === 401) ghUser.dropAccessToken(auth.connection, user, auth.token)
+      if (e instanceof ProviderError && e.code === "needs_reauth") ghUser.dropAccessToken(auth.connection, user, auth.token)
       throw e
     }
     let linked = false
     for (const inst of installations) {
       const login = inst.account?.login ?? ""
-      if (!login || inst.suspended_at) continue
+      if (!login || inst.suspended_at || (owner !== undefined && login.toLowerCase() !== owner.toLowerCase())) continue
       const key = `github:installation:${inst.id}`
       const state = this.bind(entity).currentState
       const policy = policyOf(state)
-      if (!providerAllowed(policy, "github")) return linked
-      // Already covered for this person: a connection they may use on this installation, live or waiting on a relink.
-      if (Object.values(state.connections).some((c) => c.provider === "github" && c.account?.key === key && mayUse(c, principal) && (c.status === "active" || c.status === "needs_reauth" || c.status === "error"))) continue
+      if (!providerAllowed(policy, "github") || policy.github.scope !== "linking_user_repos") return linked
+      // Already covered for this person (a connection they may use on this installation, live or waiting on a relink),
+      // or disconnected by them: their disconnect stands until they Connect again.
+      if (Object.values(state.connections).some((c) => c.provider === "github" && c.account?.key === key &&
+        ((mayUse(c, principal) && (c.status === "active" || c.status === "needs_reauth" || c.status === "error")) || (c.created_by === user && c.status === "revoked")))) continue
       const approved = await githubLinkInstallation(this.http, auth.token, inst, { githubScope: policy.github.scope, requireOrgAdmin: policy.github.require_org_admin }).catch((e) => {
         console.log(JSON.stringify({ msg: "github.discovery_skipped", installation: inst.id, error: e instanceof ProviderError ? e.code : "unknown" }))
         return null
@@ -401,11 +413,16 @@ export class ConnectionDO extends OwnerDO<ConnectionsState> {
           : {})
       }, `github-discovered:${user}:${inst.id}:${id}`)
       const made = this.bind(entity).currentState.connections[id]
-      if (res.frames.some((f) => f.t === "reject") || !made) {
+      const refused = res.frames.find((f): f is RejectFrame => f.t === "reject")
+      if (refused || !made) {
         await undo()
+        // A full team takes no more: stop asking GitHub for the rest.
+        if (refused?.code === "integration.limit") return linked
         continue
       }
       console.log(JSON.stringify({ msg: "github.discovered", connection: id, installation: inst.id }))
+      // As complete: a reinstall's older installation on the same account stops answering for it.
+      await this.supersedeReinstalled(made).catch(() => undefined)
       linked = true
     }
     return linked
@@ -427,13 +444,17 @@ export class ConnectionDO extends OwnerDO<ConnectionsState> {
     const key = `${user}\u0000${installation}`
     const now = Date.now()
     if (now - (this.ghRepoRefresh.get(key) ?? 0) < GITHUB_DISCOVERY_TTL_MS) return false
-    this.ghRepoRefresh.set(key, now)
     const auth = await this.githubUserToken(entity, user)
     if (!auth) return false
+    // Counted once GitHub is asked: a missing authorization is not a GitHub read.
+    this.ghRepoRefresh.set(key, now)
     const seen: Array<string> = []
     for (let page = 1; page <= MAX_LINKED_REPOS / 100; page++) {
       const r = await this.http(new Request(`https://api.github.com/user/installations/${installation}/repositories?per_page=100&page=${page}`, { headers: { authorization: `Bearer ${auth.token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "cmux-cloud" } })).catch(() => null)
-      if (!r?.ok) return false
+      if (!r?.ok) {
+        if (r?.status === 401) ghUser.dropAccessToken(auth.connection, user, auth.token)
+        return false
+      }
       const batch = (((await r.json().catch(() => ({}))) as { repositories?: Array<{ full_name?: unknown }> }).repositories ?? [])
       for (const x of batch) if (typeof x.full_name === "string") seen.push(x.full_name)
       if (batch.length < 100) break
