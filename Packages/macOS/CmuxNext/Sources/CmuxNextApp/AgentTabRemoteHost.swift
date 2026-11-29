@@ -25,6 +25,9 @@ nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
     var mode: AgentSessionAttachClient.Mode = .attach
     /// Present only for a Cloud VM resolved by the native machine registry, with the signed-in person's name a teammate's machine shows.
     var cloudMachineID: String?, personName: String?
+    /// A Cloud chat's tail from cmux Cloud's own copy (``CloudSavedChat``): the pane draws it on a cold open that kept none.
+    var savedChat: (@Sendable (String) async -> Data?)?
+    func peerSnapshot(sessionId: String) async -> Data? { await savedChat?(sessionId) }
     var cloudAccount: [String?]?
     /// The App opens this Cloud chat's hand-off turns (``CloudHandoffTurnOpener``).
     var cloudHandoffs = false

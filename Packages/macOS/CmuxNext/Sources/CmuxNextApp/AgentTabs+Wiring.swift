@@ -3,6 +3,7 @@ import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextChiefPetWiring
 import CmuxNextCloud
+import CmuxNextCloudUI
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
@@ -469,6 +470,9 @@ extension AgentTabStore {
             host.servesSide = daemon.supports(DaemonCapability.agentSessionSide.rawValue)
             host.servesMachineLogin = daemon.supports(DaemonCapability.agentSessionLoginMachine.rawValue)
             host.cloudMachineID = services.machines.session(daemon.machineID)?.machineID; host.hostCall = host.cloudMachineID == nil ? nil : services.machines.daemon(machine: key.machine)?.cloudChatCalls(tab: key.key) // the tab's store; CloudCallerPolicy decides (cmux#66086)
+            if let vm = host.cloudMachineID { let auth = services.cloud.auth // its rows from cmux Cloud's own copy while the machine cannot answer (cmux#66354)
+                let post = CloudSavedChat.post(InstallHTTPTransport(baseURL: FeedService.apiBaseURL(auth: auth), buildSpace: auth.configuration.buildSpace, machineIO: auth.machineIO), access: { try await auth.tokens().access })
+                host.savedChat = { await CloudSavedChat.tail(machine: vm, session: $0, post: post) } }
             // A composer Cloud send's new chat marks its page's steps on the send's timeline (CloudSendTimelines, cmux#45953).
             if host.cloudMachineID != nil {
                 let timelines = services.cloud.sendTimelines, timedMachine = daemon.machineID, timedTab = key.key
