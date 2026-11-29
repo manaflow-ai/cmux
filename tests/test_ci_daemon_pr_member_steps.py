@@ -135,7 +135,9 @@ class DaemonPrMemberSteps(unittest.TestCase):
         for name, (package, member) in STEPS.items():
             with self.subTest(step=name):
                 mine = pairs(targets(member))
-                self.assertEqual({a for a in mine if a.startswith("-p ")}, {f"-p {package}"})
+                # cmux-tui is bin-only since #60340: cmux-tui-lib builds its src/ as the lib, so its unit tests ride there.
+                lib_owner = {"-p cmux-tui-lib"} if package == "cmux-tui" else set()
+                self.assertEqual({a for a in mine if a.startswith("-p ")}, {f"-p {package}"} | lib_owner)
                 self.assertTrue(any(a == "--lib" or a.startswith("--test ") for a in mine))
                 self.assertLessEqual(mine, self.gate)
 
@@ -182,6 +184,15 @@ class IdleWakeupsStep(unittest.TestCase):
         self.assertRegex(text, r"fn cmux_next_daemon_idle_has_no_periodic_wakeups\(")
         for script_input in (*WORKSPACE_INPUTS, *SCRIPT_INPUTS):
             self.assertIn(script_input, self.step.inputs)
+
+
+class MemberTestsOomRerun(unittest.TestCase):
+    """cmux-next-member-tests.sh reruns an OOM-killed build once at one job (tests/test_ci_member_tests_oom_rerun.sh)."""
+
+    def test_an_oom_killed_rustc_reruns_once_at_one_job(self) -> None:
+        run = subprocess.run(["bash", str(ROOT / "tests/test_ci_member_tests_oom_rerun.sh")], cwd=ROOT,
+                             capture_output=True, text=True, timeout=120)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
 
 if __name__ == "__main__":

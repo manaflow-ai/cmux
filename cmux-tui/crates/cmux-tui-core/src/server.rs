@@ -141,6 +141,7 @@ mod agent_cli_job;
 mod agent_inventory;
 #[cfg(unix)]
 mod agent_session_attach;
+pub(crate) use agent_session_attach::ENDPOINT_HARNESS_CAPABILITIES;
 #[cfg(unix)]
 mod machine_chats;
 #[cfg(unix)]
@@ -2026,6 +2027,14 @@ enum Command {
         /// notices were read and how fast (`mux/agent_notice_stats.rs`).
         #[serde(default)]
         stats: bool,
+    },
+    /// The app's report of what it did with a notification's banner (shown, or
+    /// suppressed and why); `list-notifications` rows carry it as `delivery`.
+    RecordNotificationDelivery {
+        notification: u64,
+        desktop: String,
+        #[serde(default)]
+        reason: Option<String>,
     },
     /// Pin or unpin a tab placement; pinned tabs sort first in their pane.
     SetTabPinned {
