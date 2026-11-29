@@ -81,6 +81,8 @@ mod lane;
 #[cfg(test)]
 use lane::prefixed_branch;
 pub(crate) use lane::{branch_prefix, lane_of, push_or_prefixed, push_refusal};
+#[path = "session_move_secret_offer.rs"]
+mod secret_offer;
 #[path = "session_move_snapshot.rs"]
 pub(crate) mod snapshot;
 #[path = "session_move_target_ask.rs"]
@@ -360,6 +362,8 @@ pub(crate) struct MoveArgs {
     pub from_snapshot: bool,
     /// `--as HARNESS`: the chats land on the target's harness HARNESS, one for the same agent.
     pub as_harness: Option<String>,
+    /// `--send-env NAME`: offered to a target lacking it (`session_move_secret_offer.rs`).
+    pub send_env: Vec<String>,
 }
 
 /// Where the chats being moved live: this machine, or (`--from`) a peer this machine reaches
@@ -559,6 +563,10 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
     } else {
         None
     };
+    let over_hub = hub_target.is_some() || holders.iter().any(Option::is_some);
+    if let Some(why) = secret_offer::refusal(&args.send_env, over_hub, |k| std::env::var(k).ok()) {
+        bail!(why);
+    }
     let mut outcomes = Vec::new();
     let mut rows = Vec::new();
     let mut hub_outcomes = Vec::new();
@@ -782,6 +790,7 @@ pub(crate) async fn move_auto(src: &Client, id: &str, resume_there: bool) -> Res
         slow_ok: false,
         from_snapshot: false,
         as_harness: None,
+        send_env: Vec::new(),
     };
     let peers = src.request("_acpmux/peers", json!({})).await?;
     let mut targets = Targets::new(&args.host, &peers)?;
@@ -985,6 +994,7 @@ async fn move_steps(
         waiting(&o.name, "opening the target's daemon", target_ask::open(&target, &remote)).await?;
     let ask = target_ask::ask(&opened.dst, &id, &info, args.as_harness.as_deref());
     let asked = waiting(&o.name, "asking the target to take it", ask).await;
+    let mut offer = crate::chat_secrets::Offered::default();
     let answer = match asked {
         Ok(answer) => {
             if let target_ask::Answer::Takes { lacking } = &answer {
@@ -992,6 +1002,10 @@ async fn move_steps(
                     eprintln!("{line}");
                 }
                 o.env_lacking = lacking.clone();
+                let env = |k: &str| std::env::var(k).ok();
+                let (sent, refused) = secret_offer::offered(&args.send_env, lacking, env);
+                refused.iter().for_each(|r| eprintln!("{}: {r}", o.name));
+                offer = sent;
             }
             answer
         }
@@ -1082,10 +1096,11 @@ async fn move_steps(
         }
     };
     let (record, same_folder) = record;
-    let there = record
-        .get("cwd")
-        .and_then(Value::as_str)
-        .map(|cwd| super::transfer::There { cwd: cwd.to_owned(), same_folder });
+    let there = record.get("cwd").and_then(Value::as_str).map(|cwd| super::transfer::There {
+        cwd: cwd.to_owned(),
+        same_folder,
+        offer,
+    });
     let finished = waiting(
         &name,
         "copying the chat to the target",

@@ -1,3 +1,4 @@
+import CmuxMobileAgentChat
 @testable import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileTransport
@@ -41,6 +42,39 @@ import Testing
         // The newest title of each row (surface 30's last change was round 989).
         let last = sync.tree?.workspaces.first { $0.id == "rig-ws-30" }
         #expect(last?.tabs.first?.title == "t989")
+        await sync.daemon?.close()
+        await sync.bind(nil, macID: "mac")
+    }
+
+    /// An agent's change and a title after it, in one frame: the frame's one publication still says
+    /// an agent changed, so the coordinator hands the rows to the Feed's agent check (an ask the
+    /// person answered in the Mac's terminal resolves, `TerminalFeed.treeChanged`). A frame that
+    /// kept only its last event's flag let a spinner title erase the agent's change.
+    @Test(.timeLimit(.minutes(1))) func aFramesAgentChangeSurvivesATitleAfterIt() async throws {
+        let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 5))
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        await sync.bind(daemon, macID: "mac")
+        await sync.refresh()
+        await sync.waitForUpdates()
+        var frames: [@MainActor () -> Void] = []
+        sync.nextFrame = { frames.append($0) }
+        var rows: [(ids: Set<String>, agentChanged: Bool)] = []
+        var trees = 0
+        sync.onRows = { _, ids, agentChanged in rows.append((ids, agentChanged)) }
+        sync.onTree = { _ in trees += 1 }
+        // The rig's agents all work: surface 2's asks for approval.
+        sync.handle(.agentChanged(surface: 2, state: "blocked", agent: "codex"))
+        sync.handle(.titleChanged(surface: 3, title: "after the agent"))
+        await sync.waitForUpdates()
+        #expect(frames.count == 1, "one frame for both changes")
+        #expect(rows.isEmpty)
+        for frame in frames { frame() }
+        #expect(trees == 0)
+        #expect(rows.count == 1)
+        #expect(rows.first?.ids == ["rig-ws-2", "rig-ws-3"])
+        #expect(rows.first?.agentChanged == true, "the title after it cleared the frame's agent change")
+        #expect(sync.tree?.workspaces.first { $0.id == "rig-ws-2" }?.tabs.first?.agentStatus == .waiting)
+        #expect(Self.title(sync.tree, 3) == "after the agent")
         await sync.daemon?.close()
         await sync.bind(nil, macID: "mac")
     }
@@ -119,6 +153,8 @@ import Testing
     /// The line goes (an unbind, a failed setup) with a frame's row changes still waiting: they
     /// reach the store then, so a row that changed in that frame shows its last state while the Mac
     /// is away. No whole tree goes out: the store would read it as a live list (#47342 review, finding 5).
+    /// (A frame's agent flag and a frame that changed which rows exist, as the line goes:
+    /// `WorkspaceSyncReplayTests.Store.aFramesAgentChangeAnswersTheAskWhenTheLineGoes`.)
     @Test(.timeLimit(.minutes(1))) func theLastFramesRowsArePublishedWhenTheLineGoes() async throws {
         let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 5))
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
@@ -248,6 +284,48 @@ import Testing
         #expect(session.pendingSyncs == 1)
         session.schedulePendingSync()
         #expect(frames.count == 2, "the next frame's events schedule again")
+    }
+
+    /// What a frame's pending sync maps into the rows: the chats its watch events changed, each
+    /// as it is now (its open asks, its title; a chat that went, gone), every other chat's entry
+    /// as it was, and every chat after a whole list (nil). A sync that mapped no chats, or others
+    /// than the events named, left a chat's Needs you wrong until the next list.
+    @Test func aPendingSyncMapsTheChatsItsEventsChanged() throws {
+        let link = LinkController(transport: .wireGuard, dialer: MockDialer(fail: false), accessToken: { _ in "t" })
+        let session = MacSession(macID: "m", name: "Mac", link: link, deviceID: "d", deviceName: "iPhone",
+                                 feedStore: FeedStore(items: []))
+        var frames: [@MainActor () -> Void] = []
+        session.nextFrame = { frames.append($0) }
+        func chat(_ id: String, asks: Int, title: String) throws -> AcpmuxSession {
+            try #require(AcpmuxSession(.object(["sessionId": .string(id), "harness": .string("claude"), "title": .string(title),
+                                                "pendingPermissions": .number(Double(asks))])))
+        }
+        func runFrames() {
+            let due = frames
+            frames = []
+            for frame in due { frame() }
+        }
+        session.acpmux.sessions = ["a": try chat("a", asks: 1, title: "A"), "b": try chat("b", asks: 0, title: "B")]
+        session.schedulePendingSync()
+        runFrames()
+        #expect(session.workspaces.chatAsks.pending == ["a": true, "b": false], "a whole list maps every chat")
+        #expect(session.workspaces.chatAsks.titles == ["a": "A", "b": "B"])
+        // One frame: a's ask answered, c new with two asks; b renamed with no event for it.
+        session.acpmux.sessions["a"] = try chat("a", asks: 0, title: "A")
+        session.acpmux.sessions["b"] = try chat("b", asks: 0, title: "B renamed")
+        session.acpmux.sessions["c"] = try chat("c", asks: 2, title: "C")
+        session.schedulePendingSync(chats: ["a"])
+        session.schedulePendingSync(chats: ["c"])
+        #expect(frames.count == 1)
+        runFrames()
+        #expect(session.workspaces.chatAsks.pending == ["a": false, "b": false, "c": true])
+        #expect(session.workspaces.chatAsks.titles == ["a": "A", "b": "B", "c": "C"], "a chat no event named was mapped")
+        // A chat that went leaves the rows.
+        session.acpmux.sessions["a"] = nil
+        session.schedulePendingSync(chats: ["a"])
+        runFrames()
+        #expect(session.workspaces.chatAsks.pending == ["b": false, "c": true])
+        #expect(session.workspaces.chatAsks.titles == ["b": "B", "c": "C"])
     }
     #endif
 }

@@ -247,6 +247,21 @@ FAKE_SENT_LOG = os.environ.get("FAKE_SENT_LOG")
 # far, the entry, on top of what earlier turns spent): the spend burn-rate warnings' bench
 # (hub/spend_burn.rs).
 FAKE_USAGE_UPDATES = json.loads(os.environ["FAKE_USAGE_UPDATES"]) if os.environ.get("FAKE_USAGE_UPDATES") else None
+# FAKE_CALL_USAGE=<output tokens>: a "ticking:N:MS" turn sends, after each tick, one model call's own
+# usage as acpmux's Claude Code reader marks it (claude_stdio/prompt_cache.rs: `_meta.acpmux.call`,
+# `outputTokens`), so a client sees the running turn's tokens grow mid-turn, before its answer (the
+# live line's count, agentPane.display.liveLineTokens; hub_integration/turn_cost.rs).
+FAKE_CALL_USAGE = int(os.environ["FAKE_CALL_USAGE"]) if os.environ.get("FAKE_CALL_USAGE") else None
+
+
+def call_usage(sid, call):
+    """Model call CALL's (from 0) marked usage update for session SID, FAKE_CALL_USAGE tokens out."""
+    used = 12_000 + call * (FAKE_CALL_USAGE + 400)
+    update(sid, {"sessionUpdate": "usage_update", "used": used, "size": 200_000, "inputTokens": 400,
+                 "cachedReadTokens": used - 400, "cachedWriteTokens": 0, "outputTokens": FAKE_CALL_USAGE,
+                 "contextTokens": used + FAKE_CALL_USAGE, "_meta": {"acpmux": {"call": True}}})
+
+
 # FAKE_USAGE_UPDATES: each prompt request's session, and each session's cumulative cost.
 prompt_sessions = {}
 session_spent = {}
@@ -2337,6 +2352,8 @@ def handle_prompt(rid, params):
                 cancelled.discard(sid)
                 return
             update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"tick{i} "}})
+            if FAKE_CALL_USAGE is not None:
+                call_usage(sid, i)
             time.sleep(ms / 1000)
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return

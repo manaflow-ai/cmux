@@ -302,13 +302,13 @@ path = "tests/test_ci_fixit_lint.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_fleet_compilation_cache.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_fleet_client_fetch.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_fleet_client_fetch.py"
+
+[[test]]
+path = "tests/test_ci_fleet_compilation_cache.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_fleet_fast_tier_result.py"
@@ -364,11 +364,11 @@ lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23, lifted 2026-11-18). A workflow guard no workflow runs (tests/test_ci_workflow_guards_are_wired.py UNWIRED gives what it checks); run python3 tests/test_ci_gh_attestation_has_gh.py yourself after changing the workflow or script it reads."
 
 [[test]]
-path = "tests/test_ci_gh_wait_within_job_timeout.py"
+path = "tests/test_ci_gh_http.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_gh_http.py"
+path = "tests/test_ci_gh_wait_within_job_timeout.py"
 lane = "linux-guard"
 
 [[test]]
@@ -557,6 +557,11 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_launch_budget_gate.py"
 
 [[test]]
+
+path = "tests/test_ci_layout_reducer_warm_target.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_light_jobs_pool_mirror_checkout.py"
 lane = "linux-guard"
 
@@ -684,6 +689,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_no_github_hosted_macos.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_no_github_token_own_run_reads.py"
 lane = "linux-guard"
 
 [[test]]
@@ -852,11 +861,11 @@ path = "tests/test_ci_post_merge_checks.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_pr_dispatch_pool.py"
+path = "tests/test_ci_pr_diff_first_parent.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_pr_diff_first_parent.py"
+path = "tests/test_ci_pr_dispatch_pool.py"
 lane = "linux-guard"
 
 [[test]]
@@ -982,6 +991,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_r2_canary.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_r2_ephemeral_token.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1164,16 +1177,11 @@ path = "tests/test_ci_rust_workspaces_land_head.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_rust_workspaces_test_stall.py"
-lane = "linux-guard"
-
-[[test]]
-
-path = "tests/test_ci_layout_reducer_warm_target.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_rust_workspaces_reads_past_post_merge.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_rust_workspaces_test_stall.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1420,10 +1428,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_vm_image_qcow2.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_r2_ephemeral_token.py"
 lane = "linux-guard"
 
 [[test]]

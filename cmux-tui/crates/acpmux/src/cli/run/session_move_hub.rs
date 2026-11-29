@@ -151,6 +151,7 @@ pub(crate) async fn move_out(
         from_snapshot: false,
         // A move asked for through the hub keeps the chat's harness.
         as_harness: None,
+        send_env: Vec::new(),
     };
     let result = async {
         // Resolve here before the CLI sees the key. A remote name must not expand against
@@ -653,6 +654,7 @@ mod tests {
             slow_ok: false,
             from_snapshot: false,
             as_harness: None,
+            send_env: Vec::new(),
         }
     }
 

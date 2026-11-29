@@ -1,8 +1,8 @@
 /** Recovery is confined to an intent's exact unique slug, authorized by its retained create proof. */
-import { Effect, Either, Option, Redacted, Schema } from "effect";
+import { Effect, Either, Fiber, Option, Redacted, Schema } from "effect";
 import { UpstreamId } from "../lib/ids.ts";
 import { logTimedEvent, timedPhase, type TimedPhases } from "../lib/timing.ts";
-import { PROVIDER_CREATE_BUDGET_MS, type CreateAdmissionClient } from "../limits/create-admission.ts";
+import { CREATE_DEADLINE_MARGIN_MS, PROVIDER_CREATE_ANSWER_WAIT_MS, PROVIDER_CREATE_BUDGET_MS, type CreateAdmissionClient } from "../limits/create-admission.ts";
 import { upstreamIdOf } from "../proofs/tenant-owns-resource.ts";
 import { vmImageEvidenceOf } from "../proofs/vm-image.ts";
 import { initialNetworkBody } from "./initial-network.ts";
@@ -109,8 +109,9 @@ export const admitSend = (admission: CreateAdmissionClient | undefined, holder: 
 };
 
 /**
- * How long a provider create may hold its create slot (limits/create-admission.ts), its background polls included:
- * past this, the create is given up as unanswered and its slot goes to the next create. PATCH, not a fix at the
+ * How long a provider create may hold its create slot (limits/create-admission.ts), and how long its POST may go
+ * unanswered: past this, a create with no answer at all is given up and its slot goes to the next create. A create the
+ * provider accepted (202) keeps being polled past it, up to createAnswerBy, without its slot. PATCH, not a fix at the
  * cause: the cause is the provider holding some creates before it starts them.
  *
  * Staging 2026-11-27 (ask-6b8661d57a), 3 or fewer in flight:
@@ -128,6 +129,17 @@ export const admitSend = (admission: CreateAdmissionClient | undefined, holder: 
  * create given up here, so a later "recovered" under the same key counts a held create the provider did make.
  */
 export const CREATE_SEND_TIMEOUT_MS = PROVIDER_CREATE_BUDGET_MS;
+
+/**
+ * Until when a create the provider accepted (202) is polled for its answer: PROVIDER_CREATE_ANSWER_WAIT_MS after the
+ * send, held under the caller's deadline by CREATE_DEADLINE_MARGIN_MS, and never sooner than the slot's 45 s (the cut
+ * before this change). Production 2026-11-29 06:25-06:39Z (cmuxterm-hq#40301): 37 of 81 vm_create rows were
+ * failedStep createVm with sendStatus 202, lastPollStatus 202, 7-12 polls and createMs 43-45 s: accepted creates still
+ * in progress, cut at CREATE_SEND_TIMEOUT_MS and answered 503; 9 ok creates were such VMs found on a retry. Polling
+ * them longer sends nothing new: the provider keeps working on an accepted create whether we poll it or not.
+ */
+export const createAnswerBy = (sentAt: number, deadlineAt: number | undefined): number =>
+  Math.max(sentAt + PROVIDER_CREATE_BUDGET_MS, Math.min(sentAt + PROVIDER_CREATE_ANSWER_WAIT_MS, deadlineAt === undefined || !Number.isFinite(deadlineAt) ? Number.POSITIVE_INFINITY : deadlineAt - CREATE_DEADLINE_MARGIN_MS));
 /** A create the provider is still working on after this long answers 202 and is polled, within the send timeout. */
 export const CREATE_BACKGROUND_AFTER_SECS = 20;
 
@@ -293,17 +305,25 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
       // creates failed at createMs 120000 with no VM yet under the slug to recover, and the caller's retries ran a
       // journey's create past its 300 s bound. As a background request it answers 202 after 60 s and the stored
       // answer (the VM) is polled, so a slow create is still one create with its answer. A create with no answer at all
-      // in CREATE_SEND_TIMEOUT_MS, polls included, gives its slot back (see that constant).
+      // in CREATE_SEND_TIMEOUT_MS gives its slot back (see that constant). One the provider accepted (202) gives its
+      // slot back at the same 45 s but is polled on until createAnswerBy: a slow create answers once, not 503.
       // What the provider answered, on the vm_create line however the create ends (CallTrail: statuses and ms only).
       const trail: CallTrail = {};
       const keepTrail = Effect.sync(() => { if (phases !== undefined) phases["send"] = { ...trail }; });
-      return yield* timedPhase(phases, "createMs", http.json("createVm", "POST", "/v5/vms", sent, { timeoutMs: CREATE_SEND_TIMEOUT_MS, backgroundUntil: Date.now() + CREATE_SEND_TIMEOUT_MS, backgroundAfterSecs: CREATE_BACKGROUND_AFTER_SECS, trail }).pipe(
+      // The slot goes back at PROVIDER_CREATE_BUDGET_MS even while an accepted create is still polled, or when the call
+      // ends, whichever is first: once, and a release begun by the timer is not cut by the call's own end. The send
+      // runs uninterruptible and a fork inherits that, so the sleep is made interruptible or every create waits 45 s.
+      let given = false;
+      const giveBack = Effect.suspend(() => { if (given) return Effect.void; given = true; return release; });
+      const slotTimer = yield* Effect.fork(Effect.interruptible(Effect.sleep(PROVIDER_CREATE_BUDGET_MS)).pipe(Effect.zipRight(Effect.uninterruptible(giveBack))));
+      const sentAt = Date.now();
+      return yield* timedPhase(phases, "createMs", http.json("createVm", "POST", "/v5/vms", sent, { timeoutMs: CREATE_SEND_TIMEOUT_MS, backgroundUntil: createAnswerBy(sentAt, spec.deadlineAt), backgroundAfterSecs: CREATE_BACKGROUND_AFTER_SECS, trail }).pipe(
         Effect.ensuring(keepTrail),
         Effect.tap(keep),
         Effect.tap((body) => Effect.sync(() => { if (phases !== undefined) Object.assign(phases, providerTimings(body)); })),
         Effect.flatMap(decode), Effect.flatMap(checkedSent),
       )).pipe(
-        Effect.ensuring(release),
+        Effect.ensuring(Fiber.interrupt(slotTimer).pipe(Effect.zipRight(giveBack))),
         // A rejection counts only once the exact slug also answers 404: a 409 may mean the slug already exists.
         Effect.tapError((error) => Effect.sync(() => {
           if (phases === undefined) return;

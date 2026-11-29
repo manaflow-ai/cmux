@@ -108,6 +108,7 @@ final class MacSession {
         acpmux.linkProgress = progress
         feed.terminal = terminalFeed
         creation.attach(acpmux: acpmux)
+        workspaces.onLineGoing = { [weak self] in self?.runPendingSync() }
     }
 
     /// Maps the sessions' asks and titles into the workspace rows at the next display frame,
@@ -122,23 +123,27 @@ final class MacSession {
         }
         guard !pendingSyncScheduled else { return }
         pendingSyncScheduled = true
-        nextFrame { [weak self] in
-            guard let self else { return }
-            pendingSyncScheduled = false
-            pendingSyncs += 1
-            let ids = pendingSyncIDs
-            pendingSyncIDs = []
-            guard let ids else {
-                workspaces.setPending(acpmux.sessions.mapValues { $0.pendingPermissions > 0 },
-                                      waitingFor: feed.waitingFor,
-                                      chatTitles: acpmux.sessions.compactMapValues(\.title))
-                return
-            }
-            // Each chat as it is now (nil: it went); every other chat's entry stands.
-            var rows: [String: AcpmuxSession?] = [:]
-            for id in ids { rows[id] = .some(acpmux.sessions[id]) }
-            workspaces.setPending(rows: rows, waitingFor: feed.waitingFor)
+        nextFrame { [weak self] in self?.runPendingSync() }
+    }
+
+    /// The pending sync now: at its frame, or as the daemon line goes (`WorkspaceSync.onLineGoing`),
+    /// so the asks a watch event brought in the last frame reach the rows on that line.
+    func runPendingSync() {
+        guard pendingSyncScheduled else { return }
+        pendingSyncScheduled = false
+        pendingSyncs += 1
+        let ids = pendingSyncIDs
+        pendingSyncIDs = []
+        guard let ids else {
+            workspaces.setPending(acpmux.sessions.mapValues { $0.pendingPermissions > 0 },
+                                  waitingFor: feed.waitingFor,
+                                  chatTitles: acpmux.sessions.compactMapValues(\.title))
+            return
         }
+        // Each chat as it is now (nil: it went); every other chat's entry stands.
+        var rows: [String: AcpmuxSession?] = [:]
+        for id in ids { rows[id] = .some(acpmux.sessions[id]) }
+        workspaces.setPending(rows: rows, waitingFor: feed.waitingFor)
     }
 
     /// Where an acpmux session of this Mac lives (workspace and tab).

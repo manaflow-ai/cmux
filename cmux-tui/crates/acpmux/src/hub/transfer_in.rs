@@ -701,6 +701,11 @@ impl Hub {
         // machine has none of: held on the chat before its queue runs, so the turn the move
         // continues starts signed in. Never recorded; a bad one fails the finish before anything.
         let credential = crate::agent_credentials::requested(Some(params))?;
+        // Env values the target said it lacks, offered by the person moving the chat (RFD 0181
+        // B7 step 9): its chat secrets here (`chat_secrets.rs`), in memory only, never recorded.
+        let on = crate::chat_secrets::move_offers_on();
+        let offered = crate::chat_secrets::Offered::from_finish(on, params)
+            .map_err(|refused| transfer_error("secrets", refused))?;
         let mut steps = super::transfer_out::transfer_live::MoveSteps::new("finish");
         let _receives = RECEIVES.lock().await;
         steps.step("lock");
@@ -747,6 +752,9 @@ impl Hub {
         if let Some(credential) = &credential {
             self.credential_serves(&bundle_meta.harness, credential).await?;
         }
+        // Set before the import, so the start the move continues has them; dropped again on
+        // any refusal below.
+        let planted = offered.plant(id).map_err(|refused| transfer_error("secrets", refused))?;
         let old = self.session_get(id);
         let old = old.filter(|s| self.moved_away(s));
         steps.step("moved_away");
@@ -992,6 +1000,7 @@ impl Hub {
             split.set("importSteps", import);
         }
         summary.set("finishSteps", split);
+        planted.keep();
         Ok(summary)
     }
 
