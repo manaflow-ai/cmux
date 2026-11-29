@@ -272,6 +272,9 @@ pub enum SessionCmd {
         #[arg(long)]
         after_turn: bool,
     },
+    /// Print a chat's last agent reply from the daemon's per-chat slot: no read of its log
+    /// (`hub/reply_slot.rs`). A reply ends at a tool call, a thought, a plan or a new prompt.
+    LastMessage(LastMessageArgs),
     /// Print the last raw events as JSON lines; -f keeps following.
     Tail {
         session: String,
@@ -456,6 +459,15 @@ pub struct SessionInboxOpts {
     /// Print that digest and change nothing.
     #[arg(long)]
     pub dry_run: bool,
+}
+
+/// `acpmux session last-message SESSION [-n N]`.
+#[derive(Args)]
+pub struct LastMessageArgs {
+    pub session: String,
+    /// How many replies, newest last (at most 8).
+    #[arg(long, short = 'n', default_value_t = 1)]
+    pub count: usize,
 }
 
 /// `acpmux session inbox NAME [--thread T [--mark-read]]`, flattened (`session_inbox.rs`).

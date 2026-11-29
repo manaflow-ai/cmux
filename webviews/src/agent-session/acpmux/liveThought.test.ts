@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "./model";
 import { drewThoughts, liveThought, thoughtOnly } from "./liveThought";
 import { markOneRowChange } from "./rowChanges";
+import { WORKED, turnView } from "./conversation/turns";
 
 const snapshot = (rows: AcpmuxRow[]): AcpmuxSnapshot => ({ rows }) as AcpmuxSnapshot;
 
@@ -126,6 +127,29 @@ test("thought fast path draws the pane once a hidden thought gives an empty Work
   drewThoughts([prompt, { ...header(false), foldEmpty: true }, line]);
 
   expect(thoughtOnly(previous, next)).toBeUndefined();
+});
+
+test("thought fast path keeps a thought the open read found under an empty Working for", () => {
+  // A chat opened while a thought streams: the open read marks it (`readAtOpen`), and the running turn
+  // leaves it out until the turn ends (turns.ts `withoutReadWork`), however long it grows. Its fold
+  // stays empty, so its chunks give the header nothing to open: each drew the whole pane, about one a
+  // chunk (agent-pane-stream-renders.test.ts thought case, 92 to 115 pane renders a run).
+  const beforeThought: AcpmuxActivity = { kind: "thought", text: "Read", startedAt: 1, endedAt: 2 };
+  const afterThought: AcpmuxActivity = { ...beforeThought, text: `Read ${"the helper ".repeat(20)}`, endedAt: 3_000 };
+  const read = (thought: AcpmuxActivity, version: number): AcpmuxRow => ({
+    ...row("activity-read", thought, version),
+    readAtOpen: 1,
+  });
+  const previous = snapshot([prompt, read(beforeThought, 1)]);
+  const next = snapshot([prompt, read(afterThought, 2)]);
+  markOneRowChange(next.rows, previous.rows, 1);
+  const shaped = turnView(next.rows, new Set(), { now: 5_000, working: true });
+  const running = shaped.find((shapedRow) => shapedRow.kind === WORKED && shapedRow.turnPhase === "running")!;
+  expect(running.foldEmpty).toBe(true);
+  expect(shaped.some((shapedRow) => shapedRow.id === "activity-read")).toBe(false);
+  drewThoughts(shaped);
+
+  expect(thoughtOnly(previous, next)).toEqual({ id: "activity-read", before: beforeThought, after: afterThought });
 });
 
 test("thought fast path draws the pane for a hidden row of an earlier turn", () => {

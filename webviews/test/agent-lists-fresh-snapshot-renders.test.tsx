@@ -3,12 +3,10 @@
 // progress moves fields no row draws (the fold's `progressVersion`, `quietSince`; a workflow's
 // `progressVersion` on every one of its agents, `lastProgressAt`). The agent pane's lists draw a row
 // only when what it shows changed: the summary card's Subagents tab (SubagentListRow), its Subagents
-// section (SubagentStatusRow), the agents pill's list (AgentsPillRow) and a workflow's phases
+// section (SubagentStatusRow) and a workflow's phases
 // (WorkflowPhaseRow) and agent rows (WorkflowAgentLine). Each snapshot here is a structuredClone of
 // the last with those fields moved; one more renames a single item. Counted from React's commits
 // (support/rowRenders.ts).
-// And the pill's time moves while the agent's time does (`elapsed`): a completed agent still
-// waiting on background work of its own ticks, a finished one does not.
 import { createRoot, rowRenders } from "./support/rowRenders";
 import { afterAll, beforeAll, expect, test, jest } from "bun:test";
 import { JSDOM } from "jsdom";
@@ -136,7 +134,10 @@ test("Subagents tab: fresh snapshots draw no row; one rename draws one", async (
 test("Subagents section: fresh snapshots draw no row; one rename draws one", async () => {
   const { SubagentStatusList } = await import("../src/agent-session/acpmux/summary/SubagentStatusList");
   const list = await mount(fleet(), (agents) => <SubagentStatusList agents={agents} waiting={WAITING} onOpen={open} />);
-  expect(list.host.querySelectorAll(".acpmux-summary-list > li").length).toBe(N);
+  // The section windows its rows (WindowedRows): a viewport's worth draw, boxes hold the rest's room.
+  const drawn = list.host.querySelectorAll(".acpmux-summary-list > li:not([data-rows-rest])").length;
+  expect(drawn).toBeGreaterThan(0);
+  expect(drawn).toBeLessThanOrEqual(N);
   const counts = await count("SubagentStatusRow", list);
   console.log(`FRESH section ${JSON.stringify(counts)} (rows: ${N}, 3 fresh snapshots)`);
   expect(counts.fresh).toBe(0);
@@ -182,67 +183,8 @@ test("Subagents section: fresh sub-session snapshots draw no row; one rename dra
   expect(change).toBe(1);
   expect(list.host.textContent).toContain("Sub 7, renamed");
   await list.unmount();
-});
-
-test("agents pill: fresh snapshots draw no row; one rename draws one", async () => {
-  const { AgentsPill } = await import("../src/agent-session/acpmux/subagents/AgentsPill");
-  const tones: ReadonlyMap<string, number> = new Map();
-  const list = await mount(fleet(), (agents) => (
-    <AgentsPill agents={agents} waiting={WAITING} tones={tones} onOpen={open} />
-  ));
-  await act(async () => list.host.querySelector<HTMLButtonElement>(".acpmux-agents-pill")!.click());
-  expect(list.host.querySelectorAll(".acpmux-agents-list__row").length).toBe(N);
-  const counts = await count("AgentsPillRow", list);
-  console.log(`FRESH pill ${JSON.stringify(counts)} (rows: ${N}, 3 fresh snapshots)`);
-  expect(counts.fresh).toBe(0);
-  expect(counts.change).toBe(1);
-  expect(list.host.textContent).toContain("Done 3, renamed");
-  await list.unmount();
-});
-
-test("agents pill: a completed agent still waiting on its own background work keeps its time moving", async () => {
-  const { AgentsPill } = await import("../src/agent-session/acpmux/subagents/AgentsPill");
-  const agents = [
-    { id: "run", parent: null, name: "Runner", state: "running", startedAt: NOW - 60_000 },
-    // Its task ended, but it waits on background work of its own (subagentFold.ts `awaitsOwnWork`).
-    {
-      id: "interim",
-      parent: null,
-      name: "Interim",
-      state: "completed",
-      startedAt: NOW - 90_000,
-      endedAt: NOW - 30_000,
-      reaction: { interim: true },
-    },
-    { id: "done", parent: null, name: "Finished", state: "completed", startedAt: NOW - 90_000, endedAt: NOW - 30_000 },
-  ] as Subagent[];
-  const list = await mount(agents, (data) => (
-    <AgentsPill agents={data} waiting={WAITING} tones={new Map()} onOpen={open} />
-  ));
-  await act(async () => list.host.querySelector<HTMLButtonElement>(".acpmux-agents-pill")!.click());
-  const timeOf = (name: string) =>
-    [...list.host.querySelectorAll(".acpmux-agents-list__row")]
-      .find((row) => row.textContent?.includes(name))
-      ?.querySelector(".acpmux-agents-list__time")?.textContent;
-  // The pill's Completed section (AgentsPill.tsx `completed`) draws the agents that are not running,
-  // so both completed agents have a row and a time to compare: the Active filter (`live`) does not
-  // reach them.
-  const completed = [...list.host.querySelectorAll(".acpmux-agents-list__row")].map((row) => row.textContent ?? "");
-  expect(completed.some((text) => text.includes("Interim"))).toBe(true);
-  expect(completed.some((text) => text.includes("Finished"))).toBe(true);
-  const before = { interim: timeOf("Interim"), done: timeOf("Finished") };
-  expect(before.interim).toBeDefined();
-  // One tick of the page's second clock: the tick is the behaviour checked, so its time is advanced.
-  await act(async () => {
-    jest.advanceTimersByTime(1_100);
-  });
-  const after = { interim: timeOf("Interim"), done: timeOf("Finished") };
-  console.log(`PILL-TIME ${JSON.stringify({ before, after })}`);
-  expect(after.interim).not.toBe(before.interim);
-  expect(after.done).toBe(before.done);
-  expect(after.done).toBe("1m");
-  await list.unmount();
-});
+  // A thousand rows drawn five times; past bun's 5 s default on a loaded host.
+}, 30_000);
 
 test("a workflow: fresh snapshots that bump its progress draw no phase and no agent row", async () => {
   const { WorkflowTasks } = await import("../src/agent-session/acpmux/session-info/WorkflowTasks");

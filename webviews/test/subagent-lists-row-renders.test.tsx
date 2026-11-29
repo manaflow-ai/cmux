@@ -1,9 +1,8 @@
 // l10n-allow-file: test fixture subagent names, not shipped UI.
 // The subagent lists' rows render only when their own data changed: the summary card's Subagents tab
-// (SubagentsTab.tsx), its Subagents section (SubagentStatusList.tsx) and the agents pill's list
-// (AgentsPill.tsx). One subagent's change draws its row alone, the list drawn again with the same
-// subagents draws none, and a second's tick draws no ended row (the pill's rows none at all: each
-// time is a leaf on its own clock). Counted from React's commits (support/rowRenders.ts).
+// (SubagentsTab.tsx) and its Subagents section (SubagentStatusList.tsx). One subagent's change draws
+// its row alone, the list drawn again with the same subagents draws none, and a second's tick draws
+// no ended row. Counted from React's commits (support/rowRenders.ts).
 import { createRoot, rowRenders } from "./support/rowRenders";
 import { afterAll, beforeAll, expect, jest, test } from "bun:test";
 import { JSDOM } from "jsdom";
@@ -144,33 +143,5 @@ test("Subagents section: one subagent's change, a parent render with the same su
   expect(change).toBe(1);
   expect(same).toBe(0);
   expect(ticked).toBeLessThanOrEqual(2);
-  await list.unmount();
-});
-
-test("agents pill: one subagent's change, a parent render with the same subagents, a tick", async () => {
-  const { AgentsPill } = await import("../src/agent-session/acpmux/subagents/AgentsPill");
-  const tones: ReadonlyMap<string, number> = new Map();
-  const list = await mount((agents) => <AgentsPill agents={agents} waiting={WAITING} tones={tones} onOpen={open} />);
-  await act(async () => list.host.querySelector<HTMLButtonElement>(".acpmux-agents-pill")!.click());
-  expect(list.host.querySelectorAll(".acpmux-agents-list__row").length).toBe(22);
-  rowRenders.reset();
-  await list.set(oneChanged(list.current()));
-  const change = rowRenders.count("AgentIdentity");
-  rowRenders.reset();
-  await list.set(list.current());
-  const same = rowRenders.count("AgentIdentity");
-  rowRenders.reset();
-  await tick();
-  const ticked = rowRenders.count("AgentIdentity");
-  const times = rowRenders.count("PillElapsed");
-  console.log(
-    `SUBAGENT-LISTS pill: one-item change=${change} parent same data=${same} tick rows=${ticked} tick time leaves=${times}`,
-  );
-  expect(change).toBe(1);
-  expect(same).toBe(0);
-  expect(ticked).toBe(0);
-  // A row picked closes the list and calls back with its id.
-  await act(async () => list.host.querySelector<HTMLButtonElement>(".acpmux-agents-list__row")!.click());
-  expect(list.host.querySelector(".acpmux-agents-list")).toBeNull();
   await list.unmount();
 });
