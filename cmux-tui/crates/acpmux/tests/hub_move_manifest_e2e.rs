@@ -107,8 +107,10 @@ fn config() -> Config {
         policy: None,
     };
     let mut cfg = Config {
-        harnesses: BTreeMap::from([("cmux-harness".to_owned(), profile)]),
-        default_harness: Some("cmux-harness".into()),
+        // The plain stand-in, as #67477 runs it: a `cmux-harness` chat carries its journal, which
+        // a stand-in never writes (`hub_carrier/move_out.rs` seeds one).
+        harnesses: BTreeMap::from([("fake".to_owned(), profile)]),
+        default_harness: Some("fake".into()),
         ..Default::default()
     };
     cfg.store.mode = StoreMode::Local;
@@ -395,7 +397,7 @@ fn machines(relay: &str, root: &Path, state: &Path, carried: &Tap) -> [Machine; 
     for (i, name) in names.into_iter().enumerate() {
         let mut cfg = config();
         if i == 0 {
-            let profile = cfg.harnesses.get_mut("cmux-harness").unwrap();
+            let profile = cfg.harnesses.get_mut("fake").unwrap();
             profile.env.insert(NAME.into(), "the-sources-own-value".into());
         }
         cfg.web_roots = vec![root.display().to_string()];
