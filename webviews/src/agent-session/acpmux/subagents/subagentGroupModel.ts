@@ -47,25 +47,37 @@ export const STATE_LABEL = {
 export const elapsed = (agent: Subagent, now: number) =>
   Math.max(0, (awaitsOwnWork(agent) ? now : (agent.endedAt ?? now)) - agent.startedAt);
 
-/// A subagent's time as its lines and cards say it: its own run, from real start and end times. An
-/// ended one whose start and end are one moment (an end acpmux recovered for a run whose start the
-/// chat never read) has no known time: none, never "0s" (Leo, 2026-11-22, on a card reading
-/// "Disconnected · 0s" after a restart). A running one counts up from 0s.
-export function subagentTime(agent: Subagent, now: number): string | undefined {
+/// A subagent's time as its lines and cards say it, in ms: its own run, from real start and end
+/// times. None when that time is unknown: its start no record said (`startUnknown`: history a
+/// resumed harness replayed, or one first met through a record with no time; cmux#65887, many rows
+/// reading "0s"), or an ended one whose start and end are one moment (an end acpmux recovered for a
+/// run whose start the chat never read; Leo, 2026-11-22, on "Disconnected · 0s" after a restart).
+/// A running one with a known start counts up from 0s.
+export function knownElapsed(agent: Subagent, now: number): number | undefined {
+  if (agent.startUnknown) return undefined;
   const ms = elapsed(agent, now);
-  return ms < 1000 && !ticking(agent) ? undefined : formatDuration(ms);
+  return ms < 1000 && !ticking(agent) ? undefined : ms;
+}
+
+/// `knownElapsed` as its lines and cards write it.
+export function subagentTime(agent: Subagent, now: number): string | undefined {
+  const ms = knownElapsed(agent, now);
+  return ms === undefined ? undefined : formatDuration(ms);
 }
 
 /// Whether a subagent's clock still runs: running, or waiting on background work of its own.
 export const ticking = (agent: Subagent) => running(agent) || awaitsOwnWork(agent);
 
-/// The group's time: from its first start to its last end, or to `now` while one runs.
-export function groupElapsed(agents: readonly Subagent[], now: number): number {
-  if (agents.length === 0) return 0;
+/// The group's time: from its first start to its last end, or to `now` while one runs. Only
+/// subagents whose start is known count (`knownElapsed`); none known, no time.
+export function groupElapsed(all: readonly Subagent[], now: number): number | undefined {
+  const agents = all.filter((agent) => !agent.startUnknown);
+  if (agents.length === 0) return undefined;
   const start = Math.min(...agents.map((agent) => agent.startedAt));
   // One waiting on background work of its own still counts: its time keeps going (`elapsed`).
   const end = agents.some(ticking) ? now : Math.max(...agents.map((agent) => agent.endedAt ?? agent.startedAt));
-  return Math.max(0, end - start);
+  const ms = Math.max(0, end - start);
+  return ms < 1000 && !agents.some(ticking) ? undefined : ms;
 }
 
 /// The session's clock against this computer's (the snapshot's `clockOffsetMs`: this computer's

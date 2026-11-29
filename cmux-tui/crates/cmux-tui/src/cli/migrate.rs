@@ -11,9 +11,10 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use cmux_migrate::apply::{self, Cloud, Created, Event, Local, PatchRoute, WorkPatch};
+use cmux_migrate::apply::{self, Cloud, Created, Event, Local, LocalWork, PatchRoute};
 use cmux_migrate::ledger::{Ledger, Load};
-use cmux_migrate::preview::Preview;
+use cmux_migrate::preview::{self, Applied, Preview};
+use cmux_migrate::report::{self, Report};
 use cmux_migrate::sources::competitors::{self, Product, Route};
 use cmux_migrate::sources::{compose, devcontainer, laptop, nix, ssh_host};
 use cmux_migrate::{Plan, Step};
@@ -24,9 +25,11 @@ use super::{GlobalArgs, OutputMode};
 
 pub(super) const USAGE: &str = "\
 usage: cmux migrate plan SOURCE [--json] [--out FILE] [--preview]
-       cmux migrate apply PLAN.json|SOURCE [--only KEY]... [--dry-run] [--headless [--backend B]]
+       cmux migrate apply PLAN.json|SOURCE [--only KEY]... [--dry-run] [--first-chat]
+                          [--headless [--backend B]]
        cmux migrate undo SOURCE_ID --yes
        cmux migrate status
+       cmux migrate report [LEDGER.json|REPORT.json]...
        cmux migrate routes
 
 Moves your work to cmux Cloud: one machine per project, its repo cloned, its
@@ -54,6 +57,11 @@ so running it again goes on where it stopped and makes nothing twice.
 dogfood sign-in; see `cmux cloud journey --help`) and measures its time to the
 first chat reply; it only clones and sets up: local work, chats and settings are
 skipped (said so), and a later run in the app carries them.
+--first-chat opens each moved project's first chat in the app once its steps
+are done and records when it was ready: its time to first working chat.
+`report` prints what `status` measured as counts and durations only (no
+project, path, repo, machine or error), safe to share; given files (each a
+person's ledger.json or report), it adds them into one team roll-up.
 Shell history is listed unchecked (it can hold typed tokens): check it in the
 plan to carry it.
 ";
@@ -144,11 +152,15 @@ pub(super) enum Command {
         only: Vec<String>,
         dry_run: bool,
         headless: Option<String>,
+        first_chat: bool,
     },
     Undo {
         source_id: String,
     },
     Status,
+    Report {
+        files: Vec<PathBuf>,
+    },
     Routes,
 }
 
@@ -157,6 +169,7 @@ pub(super) fn parse(words: &[String]) -> Result<Command, String> {
     let mut positional = Vec::new();
     let (mut out, mut only, mut dry_run, mut headless, mut backend, mut yes, mut preview) =
         (None, Vec::new(), false, false, None::<String>, false, false);
+    let mut first_chat = false;
     let mut it = rest.iter();
     while let Some(word) = it.next() {
         let mut value = |flag: &str| it.next().cloned().ok_or(format!("{flag} needs a value"));
@@ -168,12 +181,16 @@ pub(super) fn parse(words: &[String]) -> Result<Command, String> {
             "--headless" => headless = true,
             "--yes" => yes = true,
             "--preview" => preview = true,
+            "--first-chat" => first_chat = true,
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
             _ => positional.push(word.clone()),
         }
     }
     if backend.is_some() && !headless {
         return Err("--backend goes with --headless".into());
+    }
+    if first_chat && headless {
+        return Err("--first-chat is the app's route: --headless times its own first reply".into());
     }
     let one = |what: &str| -> Result<String, String> {
         match positional.as_slice() {
@@ -190,10 +207,12 @@ pub(super) fn parse(words: &[String]) -> Result<Command, String> {
             only,
             dry_run,
             headless: headless.then(|| backend.unwrap_or_else(|| "prod".into())),
+            first_chat,
         }),
         "undo" if !yes => Err("undo deletes every machine that move made: add --yes".into()),
         "undo" => Ok(Command::Undo { source_id: one("SOURCE_ID")? }),
         "status" => Ok(Command::Status),
+        "report" => Ok(Command::Report { files: positional.iter().map(PathBuf::from).collect() }),
         "routes" => Ok(Command::Routes),
         other => Err(format!("unknown verb {other}")),
     }
@@ -233,16 +252,12 @@ fn run(global: &GlobalArgs, output: OutputMode, command: Command) -> Result<i32,
             }
             if preview {
                 let preview = Preview::of(&plan, &load_ledger()?);
-                print_answer(
-                    output,
-                    &serde_json::to_value(&preview).unwrap_or(Value::Null),
-                    || {
-                        format!(
-                            "{} project(s) to move, {} already moved",
-                            preview.moving, preview.already
-                        )
-                    },
-                );
+                print_answer(output, &preview_answer(&preview), || {
+                    format!(
+                        "{} project(s) to move, {} already moved",
+                        preview.moving, preview.already
+                    )
+                });
                 return Ok(0);
             }
             print_answer(output, &serde_json::to_value(&plan).unwrap_or(Value::Null), || {
@@ -267,17 +282,34 @@ fn run(global: &GlobalArgs, output: OutputMode, command: Command) -> Result<i32,
             });
             Ok(0)
         }
+        Command::Report { files } => {
+            let report = if files.is_empty() {
+                Report::of(&load_ledger()?)
+            } else {
+                let mut team = Report { version: report::VERSION, ..Report::default() };
+                for file in &files {
+                    team.add(&read_report(file)?);
+                }
+                team
+            };
+            let mut answer = serde_json::to_value(&report).unwrap_or(Value::Null);
+            if let Value::Object(map) = &mut answer {
+                map.insert("summary".into(), json!(report.summary()));
+            }
+            print_answer(output, &answer, || report.line());
+            Ok(0)
+        }
         Command::Undo { source_id } => {
             let mut ledger = load_ledger()?;
-            let mut cloud = AppCloud { runner: SelfRunner::new(global) };
+            let mut cloud = AppCloud { runner: SelfRunner::new(global), first_chat: false };
             let mut events = Vec::new();
             let outcome = apply::undo(&source_id, &mut ledger, &mut cloud, &mut |e| {
-                say(output, e, &mut events)
+                say(output, e, &mut events, None)
             });
             save_ledger(&ledger)?;
-            finish(output, &events, outcome.failed)
+            finish(output, &events, outcome.failed, None)
         }
-        Command::Apply { from, only, dry_run, headless } => {
+        Command::Apply { from, only, dry_run, headless, first_chat } => {
             let plan = if from.ends_with(".json") && Path::new(&from).is_file() {
                 let text = std::fs::read_to_string(&from).map_err(|e| format!("{from}: {e}"))?;
                 serde_json::from_str::<Plan>(&text)
@@ -297,6 +329,9 @@ fn run(global: &GlobalArgs, output: OutputMode, command: Command) -> Result<i32,
                 return Ok(0);
             }
             let mut ledger = load_ledger()?;
+            let before = ledger.clone();
+            // Each step reports one event: its line carries how far the run is (the app's card).
+            let steps = Some(apply::step_count(&plan, &only));
             let local = HomeLocal::new();
             let mut events = Vec::new();
             // The headless route carries no local files: apply skips those steps, said once each
@@ -317,25 +352,25 @@ fn run(global: &GlobalArgs, output: OutputMode, command: Command) -> Result<i32,
                         &mut ledger,
                         &mut cloud,
                         &local,
-                        &mut |e| say(output, e, &mut events),
+                        &mut |e| say(output, e, &mut events, steps),
                         &mut checkpoint,
                     )
                 }
                 None => {
-                    let mut cloud = AppCloud { runner: SelfRunner::new(global) };
+                    let mut cloud = AppCloud { runner: SelfRunner::new(global), first_chat };
                     apply::apply_saving(
                         &plan,
                         &only,
                         &mut ledger,
                         &mut cloud,
                         &local,
-                        &mut |e| say(output, e, &mut events),
+                        &mut |e| say(output, e, &mut events, steps),
                         &mut checkpoint,
                     )
                 }
             };
             save_ledger(&ledger)?;
-            finish(output, &events, outcome.failed)
+            finish(output, &events, outcome.failed, Some(Applied::of(&plan, &before, &ledger)))
         }
     }
 }
@@ -473,31 +508,90 @@ fn step_words(step: &Step) -> String {
     }
 }
 
-fn say(output: OutputMode, event: &Event, events: &mut Vec<Value>) {
+/// `--preview --json`'s answer: what the app's Move to AutoCloud preview decodes.
+pub(super) fn preview_answer(preview: &Preview) -> Value {
+    serde_json::to_value(preview).unwrap_or(Value::Null)
+}
+
+/// One step's event; an apply's `--json` line also says how far the run is (`progress`, 0 to 1,
+/// [`preview::progress`]), which the app's card shows while the run goes on.
+pub(super) fn event_json(event: &Event, progress: Option<f64>) -> Value {
     let (word, step, project, text) = match event {
         Event::Done { step, project, detail } => ("done", step, project, detail),
         Event::Skipped { step, project, why } => ("skipped", step, project, why),
         Event::Failed { step, project, error } => ("failed", step, project, error),
     };
-    let value = json!({ "event": word, "step": step, "project": project, "detail": text });
+    let mut value = json!({ "event": word, "step": step, "project": project, "detail": text });
+    if let Some(progress) = progress {
+        value["progress"] = json!(progress);
+    }
+    value
+}
+
+/// `steps`: how many events this apply reports ([`apply::step_count`]); nil for undo.
+fn say(output: OutputMode, event: &Event, events: &mut Vec<Value>, steps: Option<usize>) {
+    let value = event_json(event, steps.map(|steps| preview::progress(events.len() + 1, steps)));
     match output {
-        OutputMode::Human => eprintln!("{word:<7} {step} {project}: {text}"),
+        OutputMode::Human => eprintln!(
+            "{:<7} {} {}: {}",
+            value["event"].as_str().unwrap_or(""),
+            value["step"].as_str().unwrap_or(""),
+            value["project"].as_str().unwrap_or(""),
+            value["detail"].as_str().unwrap_or("")
+        ),
         _ => eprintln!("{value}"),
     }
     events.push(value);
 }
 
-fn finish(output: OutputMode, events: &[Value], failed: usize) -> Result<i32, String> {
-    let stats = load_ledger().map(|l| l.stats()).ok();
-    let answer = json!({
-        "events": events, "failed": failed,
-        "median_first_chat_ms": stats.as_ref().and_then(|s| s.median_first_chat_ms),
+/// An apply's or undo's `--json` answer. `applied`, an apply's: `moved` and `left`
+/// ([`Applied`]), the app's card's count and whether it ends done; `reason`, the first failed
+/// step, when one failed.
+pub(super) fn finish_answer(
+    events: &[Value],
+    failed: usize,
+    median_first_chat_ms: Option<i64>,
+    applied: Option<Applied>,
+) -> Value {
+    let mut answer = json!({
+        "events": events, "failed": failed, "median_first_chat_ms": median_first_chat_ms,
     });
+    // The first failed step, worded for a person: the app's card says it as the run's reason.
+    if let Some(first) = events.iter().find(|e| e["event"] == "failed") {
+        answer["reason"] = json!(format!(
+            "{} {}: {}",
+            first["step"].as_str().unwrap_or(""),
+            first["project"].as_str().unwrap_or(""),
+            first["detail"].as_str().unwrap_or("")
+        ));
+    }
+    if let Some(applied) = applied {
+        answer["moved"] = json!(applied.moved);
+        answer["left"] = json!(applied.left);
+    }
+    answer
+}
+
+fn finish(
+    output: OutputMode,
+    events: &[Value],
+    failed: usize,
+    applied: Option<Applied>,
+) -> Result<i32, String> {
+    let stats = load_ledger().map(|l| l.stats()).ok();
+    let answer =
+        finish_answer(events, failed, stats.as_ref().and_then(|s| s.median_first_chat_ms), applied);
     print_answer(output, &answer, || {
-        if failed == 0 {
-            "moved".into()
-        } else {
+        if failed > 0 {
             format!("{failed} step(s) failed: run it again to retry them")
+        } else if let Some(Applied { moved, left }) = applied {
+            if left == 0 {
+                format!("moved {moved} project(s)")
+            } else {
+                format!("moved {moved} project(s); {left} not moved yet: run it again for them")
+            }
+        } else {
+            "done".into()
         }
     });
     Ok(i32::from(failed > 0))
@@ -516,6 +610,19 @@ fn home() -> Result<PathBuf, String> {
 
 fn ledger_path() -> Result<PathBuf, String> {
     Ok(home()?.join(".cmux/migrate/ledger.json"))
+}
+
+/// A person's ledger.json (measured here, its keys dropped) or a report they shared.
+fn read_report(file: &Path) -> Result<Report, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let value: Value =
+        serde_json::from_str(&text).map_err(|e| format!("{}: not JSON: {e}", file.display()))?;
+    let read = if value.get("projects").is_some() {
+        serde_json::from_value::<Ledger>(value).map(|ledger| Report::of(&ledger))
+    } else {
+        serde_json::from_value::<Report>(value)
+    };
+    read.map_err(|e| format!("{}: not a ledger or a report: {e}", file.display()))
 }
 
 fn load_ledger() -> Result<Ledger, String> {
@@ -593,6 +700,8 @@ fn read_all(pipe: Option<impl std::io::Read>) -> String {
 /// The signed-in app's Cloud verbs, each as this binary with `--json`.
 pub(super) struct AppCloud<R: Runner> {
     pub runner: R,
+    /// `apply --first-chat`: open each moved project's first chat and time it.
+    pub first_chat: bool,
 }
 
 impl<R: Runner> AppCloud<R> {
@@ -669,6 +778,18 @@ impl<R: Runner> Cloud for AppCloud<R> {
             "machine {name} was still being made after {} s: run this again once `cmux vm ls` lists it",
             CREATE_BOUND.as_secs()
         ))
+    }
+
+    fn open_first_chat(&mut self, machine: &str, checkout: &str) -> Option<Result<(), String>> {
+        if !self.first_chat {
+            return None;
+        }
+        let target = Self::target(machine);
+        let mut words = vec!["cloud", "start-chat", "--target", &target, "--no-focus"];
+        if !checkout.is_empty() {
+            words.extend(["--cwd", checkout]);
+        }
+        Some(self.verb(&words).map(|_| ()))
     }
 
     fn deliver_secrets(&mut self, machine: &str, names: &[String]) -> Result<Vec<String>, String> {
@@ -899,56 +1020,13 @@ impl HomeLocal {
             Err(_) => real.display().to_string(),
         }
     }
-
-    fn git(&self, checkout: &Path, args: &[&str]) -> Result<String, String> {
-        let overrides = cmux_git::filter_overrides(checkout).map_err(|e| e.to_string())?;
-        let out = cmux_git::run::run_git_within(
-            checkout,
-            &overrides,
-            args,
-            64 << 20,
-            Duration::from_secs(60),
-        )
-        .map_err(|e| format!("git {}: {e}", args.first().unwrap_or(&"")))?;
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    }
 }
 
 impl HomeLocal {
-    /// Unpushed commits and the working tree of a checkout here, against the commit it shares
-    /// with its upstream (else the remote's default branch), which the machine checks out first.
-    fn local_work_patch(&self, checkout: &str) -> Result<WorkPatch, String> {
-        let dir = self.real(checkout);
-        let line = |args: &[&str]| {
-            self.git(&dir, args).ok().map(|o| o.trim().to_owned()).filter(|o| !o.is_empty())
-        };
-        let upstream = line(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
-            .or_else(|| line(&["rev-parse", "--abbrev-ref", "origin/HEAD"]));
-        let base = upstream.as_deref().and_then(|up| line(&["merge-base", up, "HEAD"]));
-        let branch = line(&["symbolic-ref", "--short", "-q", "HEAD"]);
-        let commits = match &base {
-            Some(base) => {
-                self.git(&dir, &["format-patch", "--stdout", "--binary", &format!("{base}..HEAD")])?
-            }
-            None => String::new(),
-        };
-        let mut work = self.git(&dir, &["-c", "core.quotepath=off", "diff", "--binary", "HEAD"])?;
-        // Untracked files as new-file diffs written here: git's own route (`add -N`) would touch the real index.
-        let untracked = self.git(&dir, &["ls-files", "--others", "--exclude-standard", "-z"])?;
-        let mut total = 0u64;
-        for path in untracked.split('\0').filter(|p| !p.is_empty()).take(2000) {
-            let Ok(meta) = std::fs::metadata(dir.join(path)) else { continue };
-            if !meta.is_file()
-                || meta.len() > apply::MAX_FILE_BYTES
-                || total + meta.len() > apply::MAX_CARRY_BYTES
-            {
-                continue;
-            }
-            let Ok(text) = std::fs::read_to_string(dir.join(path)) else { continue };
-            total += meta.len();
-            work.push_str(&new_file_diff(path, &text));
-        }
-        Ok(WorkPatch { commits, work, base, branch })
+    /// The local work of a checkout here, read by the same script a remote source runs.
+    fn local_work(&self, checkout: &str) -> Result<LocalWork, String> {
+        let dir = self.real(checkout).display().to_string();
+        apply::parse_work(&bounded("sh", &["-s"], Some(&apply::work_script(&dir)))?)
     }
 }
 
@@ -997,13 +1075,13 @@ impl Local for HomeLocal {
         source: &cmux_migrate::Source,
         project: &str,
         checkout: &str,
-    ) -> Result<WorkPatch, String> {
+    ) -> Result<LocalWork, String> {
         match apply::patch_route(source, project) {
-            PatchRoute::Local => self.local_work_patch(checkout),
+            PatchRoute::Local => self.local_work(checkout),
             PatchRoute::Remote { program, args } => {
                 let args: Vec<&str> = args.iter().map(String::as_str).collect();
-                let out = bounded(&program, &args, Some(&apply::remote_patch_script(checkout)))?;
-                apply::parse_remote_patch(&out)
+                let out = bounded(&program, &args, Some(&apply::work_script(checkout)))?;
+                apply::parse_work(&out)
             }
             PatchRoute::Unsupported(why) => Err(why),
         }
@@ -1012,24 +1090,6 @@ impl Local for HomeLocal {
     fn now_ms(&self) -> i64 {
         self.epoch_ms + i64::try_from(self.started.elapsed().as_millis()).unwrap_or(0)
     }
-}
-
-/// A unified diff that adds `path` with `text` (what `git diff` prints for a new file).
-pub(super) fn new_file_diff(path: &str, text: &str) -> String {
-    let mut out = format!("diff --git a/{path} b/{path}\nnew file mode 100644\n");
-    if text.is_empty() {
-        return out;
-    }
-    let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    out.push_str(&format!("--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{} @@\n", lines.len()));
-    for line in lines {
-        out.push('+');
-        out.push_str(line);
-        if !line.ends_with('\n') {
-            out.push_str("\n\\ No newline at end of file\n");
-        }
-    }
-    out
 }
 
 fn tail(text: &str, max: usize) -> String {

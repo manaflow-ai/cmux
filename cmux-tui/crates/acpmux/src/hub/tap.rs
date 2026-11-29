@@ -102,7 +102,7 @@ impl Hub {
         let reason = {
             let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
             let Some((reason, ..)) = m.harness_failures.stuck() else { return };
-            m.harness_failures = crate::session_liveness::HarnessFailures::after(m.last_seq);
+            m.harness_failures = m.harness_failures.ran_after(m.last_seq);
             reason
         };
         self.save_meta(session);
@@ -149,7 +149,10 @@ impl Hub {
             // The sign of work is published before a tool call's end can bring the stalled
             // deadline nearer and wake the reaper (`stalled_turn.rs`).
             if !muted && matches!(dir, Direction::In) && from_the_model(msg) {
-                tap_session.heard.fetch_add(1, Ordering::SeqCst);
+                let before = tap_session.heard.fetch_add(1, Ordering::SeqCst);
+                if before == tap_session.prompt_heard.load(Ordering::SeqCst) {
+                    tap_hub.model_answered(&tap_session);
+                }
                 if !tap_session.loading.load(Ordering::Relaxed) {
                     crate::send_trace::first_update(&tap_session.id);
                 }
@@ -160,6 +163,22 @@ impl Hub {
                 if !tap_session.loading.load(Ordering::SeqCst) && shows_work(msg) {
                     tap_hub.unstick_on_work(&tap_session);
                 }
+            } else if !muted
+                && matches!(dir, Direction::In)
+                && !tap_session.loading.load(Ordering::Relaxed)
+            {
+                // What the agent says before its model does, for a traced prompt's first_token
+                // span (`send_trace.rs` `Heard`): one atomic load when none is traced.
+                let said = match msg {
+                    Message::Notification { method, .. } if method == crate::agent::HOST_STDERR => {
+                        crate::send_trace::Said::Stderr
+                    }
+                    Message::Notification { method, .. } => {
+                        crate::send_trace::Said::Other(Some(method.as_str()))
+                    }
+                    _ => crate::send_trace::Said::Other(None),
+                };
+                crate::send_trace::agent_said(&tap_session.id, said);
             }
             if !muted
                 && matches!(dir, Direction::In)
@@ -169,6 +188,7 @@ impl Hub {
                 tap_hub.note_tool_update(&tap_session, &p["update"]);
                 if !tap_session.loading.load(Ordering::SeqCst) {
                     tap_hub.note_verify(&tap_session, &p["update"]);
+                    tap_hub.note_speculative(&tap_session, &p["update"]);
                     tap_hub.note_sidecars(&tap_session, &p["update"]);
                 }
                 // Counted before it is logged, so no check waits for the inbound loop to apply
@@ -239,6 +259,10 @@ impl Hub {
                         .1;
                 }
                 (Direction::In, Message::Notification { method, params }) => {
+                    // A line the agent wrote: its start is no silent hang (`remote_start_bound.rs`).
+                    if method.starts_with("claude.") {
+                        tap_session.raw_line_tap.fetch_max(tap_number, Ordering::SeqCst);
+                    }
                     let mut kind = method.clone();
                     let timing = method == RAW_STREAM_EVENT
                         && params.as_ref().is_some_and(|p| times_request(p, &awaiting_first_delta));
@@ -358,6 +382,8 @@ impl Hub {
                         if let Some(retry) = retry {
                             // A sign-in the model API refuses ends the turn at its second retry.
                             tap_hub.end_sign_in_refused(&tap_session, &retry);
+                            // A route that never answered ends it at its fifth.
+                            tap_hub.end_route_unanswered(&tap_session, &retry);
                             tap_hub.turn_retrying(&tap_session, retry);
                         }
                         return logged;
@@ -620,7 +646,11 @@ impl Hub {
             }
             // A background shell, a subagent's too (`processes.rs`).
             if d == "in" && kind == "background_task_update" {
-                tap_hub.note_process(&tap_session, &rec, output.as_deref());
+                let ended = tap_hub.note_process(&tap_session, &rec, output.as_deref());
+                // An end its harness never brings back, to the chat (`harness_end_wake.rs`).
+                if let Some(ended) = ended {
+                    tap_hub.harness_end_wake(&tap_session, ended);
+                }
                 // A dev server's URL, from its output file (`process_preview.rs`).
                 tap_hub.watch_previews(&tap_session);
             }

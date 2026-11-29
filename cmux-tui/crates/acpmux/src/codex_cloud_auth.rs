@@ -108,6 +108,8 @@ impl Inputs<'_> {
             .or_else(|| self.model_plane_var("CMUX_CODEROUTER_URL"))
             .or_else(|| self.image_origin_for_home_plane())
             .filter(|u| u.starts_with("https://"))
+            // The person named this host (CMUX_CODEROUTER_URL); a redirect off it is still checked.
+            .inspect(|u| cmux_egress::allow_named(u))
     }
 
     /// The image's `CMUX_CODEROUTER_URL` when the per-home file has none but its `OPENAI_BASE_URL`
@@ -150,7 +152,7 @@ const MODEL_PLANE_ENV: &str = "etc/cmux/model-plane.env";
 
 /// One `export KEY='value'` (or `KEY=value`) line's value from a model-plane env file, unquoted;
 /// None when the file or the key is missing or the value is empty.
-fn file_var(path: &Path, key: &str) -> Option<String> {
+pub(crate) fn file_var(path: &Path, key: &str) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     text.lines().rev().find_map(|line| {
         let line = line.trim();
