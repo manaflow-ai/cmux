@@ -17724,7 +17724,8 @@ export class AcpmuxDirectClient {
     // than all of it and append to it, O(them). Merged with every prompt shed so far each time, the list cost
     // O(every prompt the chat ever had) a shed and the chat grown live to 400k rows never drew its newest turn
     // (bench/chat-felt-scroll.bench.ts: 125k turns in, then stuck).
-    const grown = kept && added && kept.heads === heads && !kept.deferred ? this.appendedShed(kept, added, before) : undefined;
+    const grown =
+      kept && added && kept.heads === heads && !kept.deferred ? this.appendedShed(kept, added, before) : undefined;
     if (grown) {
       this.earlierShown = { heads, before, list: grown, shed: this.shedPromptsVersion, deferred: false };
       return grown;
@@ -17749,7 +17750,8 @@ export class AcpmuxDirectClient {
     before: number,
   ): PromptHeads | undefined {
     if (before < kept.before) return undefined;
-    if (PromptHeads.countBefore(kept.heads, before) !== PromptHeads.countBefore(kept.heads, kept.before)) return undefined;
+    if (PromptHeads.countBefore(kept.heads, before) !== PromptHeads.countBefore(kept.heads, kept.before))
+      return undefined;
     let last = kept.list.length > 0 ? PromptHeads.seq(kept.list, kept.list.length - 1) : -Infinity;
     for (const head of added) {
       if (head.seq <= last || head.seq >= before || this.shedPrompts.get(head.seq) !== head) return undefined;

@@ -38,13 +38,33 @@ function recordAt(sessionId: string, seq: number): EventRecord {
   const turn = Math.floor((seq - 1) / 4) + 1;
   switch ((seq - 1) % 4) {
     case 0:
-      return { sessionId, seq, at, dir: "mux", kind: "user_message", msg: { text: `Grown question ${turn}` } } as EventRecord;
+      return {
+        sessionId,
+        seq,
+        at,
+        dir: "mux",
+        kind: "user_message",
+        msg: { text: `Grown question ${turn}` },
+      } as EventRecord;
     case 1:
       return { sessionId, seq, at, dir: "mux", kind: "turn_started", msg: {} } as EventRecord;
     case 2:
       return {
-        sessionId, seq, at, dir: "in", kind: "agent_message_chunk",
-        msg: { method: "session/update", params: { sessionId: "agent-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `Grown answer ${turn}: green.` } } } },
+        sessionId,
+        seq,
+        at,
+        dir: "in",
+        kind: "agent_message_chunk",
+        msg: {
+          method: "session/update",
+          params: {
+            sessionId: "agent-1",
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: `Grown answer ${turn}: green.` },
+            },
+          },
+        },
       } as EventRecord;
     default:
       return { sessionId, seq, at, dir: "mux", kind: "turn_result", msg: { status: "completed" } } as EventRecord;

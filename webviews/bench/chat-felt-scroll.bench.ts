@@ -330,7 +330,12 @@ try {
       if (!grown && process.env.GROW_DIAG)
         console.log(
           `  ${rows}: page shows: ${await page
-            .evaluate(() => (document.body.textContent ?? "").match(/Grown (question|answer) \d+/g)?.slice(-6).join(" | "))
+            .evaluate(() =>
+              (document.body.textContent ?? "")
+                .match(/Grown (question|answer) \d+/g)
+                ?.slice(-6)
+                .join(" | "),
+            )
             .catch((error) => String(error))}`,
         );
       if (!grown) {
