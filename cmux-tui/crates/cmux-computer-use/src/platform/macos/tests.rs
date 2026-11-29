@@ -1054,7 +1054,8 @@ fn live_pointer_over_ignores_a_window_covered_at_the_pointer() {
     let d = MacDesktop::new(None);
     let mut pair = None;
     for _ in 0..40 {
-        let wins: Vec<_> = cgwindows::on_screen().into_iter().filter(|w| w.is_app_window()).collect();
+        let wins: Vec<_> =
+            cgwindows::on_screen().into_iter().filter(|w| w.is_app_window()).collect();
         'find: for (i, front) in wins.iter().enumerate() {
             for back in &wins[i + 1..] {
                 if back.pid == front.pid || !front.frame.intersects(&back.frame) {
@@ -1063,8 +1064,10 @@ fn live_pointer_over_ignores_a_window_covered_at_the_pointer() {
                 // A point in both, not too near an edge, with nothing else in front of the front one.
                 let x0 = front.frame.x.max(back.frame.x) + 8.0;
                 let y0 = front.frame.y.max(back.frame.y) + 8.0;
-                let x1 = (front.frame.x + front.frame.width).min(back.frame.x + back.frame.width) - 8.0;
-                let y1 = (front.frame.y + front.frame.height).min(back.frame.y + back.frame.height) - 8.0;
+                let x1 =
+                    (front.frame.x + front.frame.width).min(back.frame.x + back.frame.width) - 8.0;
+                let y1 = (front.frame.y + front.frame.height).min(back.frame.y + back.frame.height)
+                    - 8.0;
                 if x1 <= x0 || y1 <= y0 {
                     continue;
                 }
@@ -1095,7 +1098,10 @@ fn live_pointer_over_ignores_a_window_covered_at_the_pointer() {
     warp(p);
     let at = d.pointer().expect("pointer");
     println!("pointer at {at:?} (asked {p:?})");
-    assert!(back_w.frame.contains(at), "the back window's frame holds the pointer (the old gate said over)");
+    assert!(
+        back_w.frame.contains(at),
+        "the back window's frame holds the pointer (the old gate said over)"
+    );
     assert!(d.pointer_over(&front_w), "the front window is under the pointer");
     assert!(!d.pointer_over(&back_w), "the back window is covered at the pointer");
 
@@ -1118,16 +1124,24 @@ fn live_pointer_over_ignores_a_window_covered_at_the_pointer() {
         origin: OriginKind::Local,
         tag: None,
     };
-    let out = e.call(&ctx, "scroll", &serde_json::json!({"window_id": back.id.to_string(), "dy": 1}));
-    println!("background scroll to the covered window: is_error={} code={:?} body={}", out.is_error, out.code, out.body);
+    let out =
+        e.call(&ctx, "scroll", &serde_json::json!({"window_id": back.id.to_string(), "dy": 1}));
+    println!(
+        "background scroll to the covered window: is_error={} code={:?} body={}",
+        out.is_error, out.code, out.body
+    );
     assert_ne!(out.code.as_deref(), Some("person_in_control"), "{:?}", out.body);
     // The same call with the pointer over the back window's visible part waits (refused at once by Busy).
-    let open = Point { x: back.frame.x + back.frame.width - 8.0, y: back.frame.y + back.frame.height - 8.0 };
+    let open = Point {
+        x: back.frame.x + back.frame.width - 8.0,
+        y: back.frame.y + back.frame.height - 8.0,
+    };
     let now = cgwindows::on_screen();
     let above = now.iter().take_while(|w| w.id != back.id);
     if !above.filter(|w| w.pid != back.pid && w.is_app_window()).any(|w| w.frame.contains(open)) {
         warp(open);
-        let out = e.call(&ctx, "scroll", &serde_json::json!({"window_id": back.id.to_string(), "dy": 1}));
+        let out =
+            e.call(&ctx, "scroll", &serde_json::json!({"window_id": back.id.to_string(), "dy": 1}));
         println!("background scroll with the pointer on its visible part: code={:?}", out.code);
         assert_eq!(out.code.as_deref(), Some("person_in_control"), "{:?}", out.body);
     }
