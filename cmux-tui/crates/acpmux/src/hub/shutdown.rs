@@ -198,34 +198,51 @@ impl Hub {
     pub(crate) async fn persist_for_handoff(self: Arc<Self>, deadline: tokio::time::Instant) {
         // Cancelling session cleanup may have dropped its metadata task handle. The blocking
         // index read still owns the sessions it will publish; include them before the fence.
+        let tw = std::time::Instant::now();
         self.wait_store().await;
+        tracing::warn!("LOCALT wait_store {:?}", tw.elapsed());
         let (metadata_done, metadata_saved) = tokio::sync::oneshot::channel::<()>();
         let store = {
             let hub = self.clone();
             tokio::task::spawn_blocking(move || {
+                let t0 = std::time::Instant::now();
+                let mut t_load = std::time::Duration::ZERO;
+                let mut t_def = std::time::Duration::ZERO;
+                let mut t_meta = std::time::Duration::ZERO;
                 for session in hub.sessions() {
+                    let a = std::time::Instant::now();
                     // A cancelled async log loader can leave its blocking restore running.
                     // It may append recovered events and save metadata: join that chat's
                     // restore before draining it. Shutdown prevents new restores under this
                     // lock, so earlier chats cannot start writing again before the seal.
                     let _restored = session.log_load.lock().unwrap_or_else(|e| e.into_inner());
+                    let b = std::time::Instant::now(); t_load += b - a;
                     let _ = hub.store_deferred(&session);
+                    let c = std::time::Instant::now(); t_def += c - b;
                     // Every mutation already queued its snapshot. Wait for those writes;
                     // rewriting every unchanged chat adds one durable commit per chat.
                     if let Err(error) = hub.meta_barrier(&session) {
                         tracing::error!(session = %session.id, "save meta at shutdown: {error}");
                     }
+                    t_meta += c.elapsed();
                 }
+                tracing::warn!("LOCALT sessions {:?} load {:?} deferred {:?} meta {:?}", t0.elapsed(), t_load, t_def, t_meta);
                 // Saving a changed title/repository also updates its ledger entry. Close
                 // that writer after these updates, while the store seals independently.
                 let _ = metadata_done.send(());
+                let t = std::time::Instant::now();
                 hub.store.seal();
+                tracing::warn!("LOCALT seal {:?}", t.elapsed()); let t = std::time::Instant::now();
                 if let Err(error) = hub.store.flush() {
                     tracing::warn!("store flush failed: {error}");
                 }
+                tracing::warn!("LOCALT flush {:?}", t.elapsed()); let t = std::time::Instant::now();
                 hub.outbox.compact();
+                tracing::warn!("LOCALT outbox {:?}", t.elapsed()); let t = std::time::Instant::now();
                 flush_disk_writer();
+                tracing::warn!("LOCALT diskwriter {:?}", t.elapsed()); let t = std::time::Instant::now();
                 hub.peer_snapshots.flush_now();
+                tracing::warn!("LOCALT peersnap {:?}", t.elapsed());
             })
         };
         let ledger = {
@@ -255,7 +272,11 @@ impl Hub {
                 self.audit.wait_closed();
             }
         });
+        let t = std::time::Instant::now();
+        let ledger = async move { let r = ledger.await; tracing::warn!("LOCALT ledger {:?}", t.elapsed()); r };
+        let audit = async move { let r = audit.await; tracing::warn!("LOCALT audit {:?}", t.elapsed()); r };
         let _ = tokio::join!(store, ledger, audit);
+        tracing::warn!("LOCALT persist total {:?}", t.elapsed());
     }
 
     /// Nothing this daemon does from here on reaches the log: the next daemon may read it before

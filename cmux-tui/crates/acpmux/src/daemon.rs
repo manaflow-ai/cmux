@@ -1791,10 +1791,14 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             if let Some(sessions) = unfinished_sessions {
                 let _ = sessions.await;
             }
+            let t = std::time::Instant::now();
             hub.persist_for_handoff(shutdown_deadline).await;
+            tracing::warn!("LOCALT persist_for_handoff {:?}", t.elapsed());
+            let t = std::time::Instant::now();
             // PID and token removal also belongs to this owner, before the next daemon may
             // acquire the lock and write its own files with the same names.
             let _ = cleanup_finished.await;
+            tracing::warn!("LOCALT cleanup_finished wait {:?}", t.elapsed());
             // A timeout must not unlock the home while a blocking store fence still writes.
             // This task keeps both the lock and hub until persistence ends or the CLI exits.
             // An exec in place keeps it locked for the next image (`daemon/handoff.rs`).
@@ -1850,6 +1854,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         tokio::task::spawn_blocking(cmux_usage_patterns::flush),
     )
     .await;
+    tracing::warn!("LOCALT main reached cleanup_done at {:?}", persistence_started.elapsed());
     let _ = cleanup_done.send(());
     // The CLI exits the process once this returns, which would end a writer mid-write and lose
     // what it had yet to write (recent transcript, metadata, ledger and audit lines). So the

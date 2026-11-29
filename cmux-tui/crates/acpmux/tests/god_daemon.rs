@@ -631,7 +631,7 @@ impl Daemon {
         let mut command =
             daemon_env::command_at(&binary, scratch, daemon_env::Agents::StandIn, &[]);
         command
-            .args(["daemon", "run", "--log", "warn"])
+            .args(["daemon", "run", "--log", &std::env::var("LOCAL_GOD_LOG").unwrap_or("warn".into())])
             .env("ACPMUX_HOME", home)
             .env("ACPMUX_SOCKET", &socket)
             .stdin(Stdio::null())
@@ -767,6 +767,8 @@ impl Daemon {
         self.stop();
         let shutdown_ms = ms(started);
         let phases = shutdown_phases(&self.log);
+        eprintln!("LOCAL-SHUTDOWN {shutdown_ms} ms {phases:?}");
+        for l in String::from_utf8_lossy(&std::fs::read(&self.log).unwrap_or_default()).lines().filter(|l| l.contains("LOCALT")) { eprintln!("{l}"); }
         *self = Self::start(scratch, home, profile);
         let mut rpc = Rpc::connect(&self.socket);
         rpc.call(
