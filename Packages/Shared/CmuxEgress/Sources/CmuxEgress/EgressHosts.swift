@@ -82,6 +82,7 @@ enum EgressHosts {
         "dashscope-us.aliyuncs.com",
         "dashscope.aliyuncs.com",
         "docs.google.com",
+        "downloads.claude.ai",
         "drive.google.com",
         "drive.usercontent.google.com",
         "files-next.cmux.com",
