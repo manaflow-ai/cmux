@@ -597,4 +597,11 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
             ("The same to another loopback port there", "acpmux machine pipe build-1 --port 2222"),
         ],
     ),
+    (
+        "machine echo",
+        &[
+            ("Time 20 round trips to a hub-listed machine", "acpmux machine echo build-1"),
+            ("Time 200 for steadier percentiles", "acpmux machine echo build-1 -n 200"),
+        ],
+    ),
 ];

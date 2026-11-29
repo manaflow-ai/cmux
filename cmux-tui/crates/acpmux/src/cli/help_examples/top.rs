@@ -493,4 +493,24 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         "care install-timer",
         &[("Install the five-minute timer that runs tick", "acpmux care install-timer")],
     ),
+    (
+        "care paused-clean",
+        &[
+            (
+                "Plan a paused machine's clean of a checkout; removes nothing",
+                "acpmux care paused-clean ~/src/app --cache ~/.cache/sccache",
+            ),
+            (
+                "Remove what the plan names, ended worktrees too",
+                "acpmux care paused-clean ~/src/app --ended-worktrees --apply",
+            ),
+        ],
+    ),
+    (
+        "gh-write",
+        &[(
+            "Run a gh write with this shell's own login",
+            "acpmux gh-write -- pr merge 12 --squash",
+        )],
+    ),
 ];

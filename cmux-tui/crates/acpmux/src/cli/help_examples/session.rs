@@ -474,4 +474,14 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         "session deleted",
         &[("The deleted chats that may still come back, and until when", "acpmux session deleted")],
     ),
+    (
+        "session last-message",
+        &[
+            ("A session's newest reply", "acpmux session last-message review-27310"),
+            (
+                "Its last three replies, newest last",
+                "acpmux session last-message review-27310 -n 3",
+            ),
+        ],
+    ),
 ];
