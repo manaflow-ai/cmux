@@ -296,6 +296,52 @@ struct HomeAgentMessagesTests {
         #expect(row.peerStates == [.stopped, .stopped] && row.peerTitles == ["please check", "a2"])
     }
 
+    /// cmux#66633: two tells the Chief sent to agents it does not have (`no subagent a12`) drew pills titled by their
+    /// words ("Keep going without stopping") whose time ran on for minutes. A tell that never reached its agent draws no
+    /// row and no pill; the Chief's other agents keep theirs.
+    @Test func aFailedTellDrawsNoRowAndNoWorkingPill() throws {
+        var book = HomeAgentMessages()
+        _ = book.apply(run(revision: 1, messages: [
+            .init(id: "tell1", sequence: 1, revision: 1, peer: "a12", outgoing: true,
+                  text: "Keep going without stopping\n[Error: no subagent a12]", date: date, failed: true),
+            .init(id: "tell2", sequence: 2, revision: 1, peer: "a13", outgoing: true,
+                  text: "Keep going without stopping\n[Error: no subagent a13]", date: date, failed: true),
+        ]))
+        #expect(book.inserting(into: [question()], summary: nil) == [question()])
+        #expect(book.inserting(into: [question()], summary: nil, expanded: [group()]) == [question()])
+        #expect(book.queuedPeers(started: []).isEmpty)
+
+        _ = book.apply(run(revision: 2, messages: [
+            .init(id: "tell3", sequence: 3, revision: 1, peer: "a1", outgoing: true, text: "Title: Fix the feed", date: date),
+        ]))
+        let row = try #require(folds(book.inserting(into: [question()], summary: nil)).first)
+        #expect(row.kind == .fold(count: 1, peers: ["a1"], expanded: false))
+        #expect(row.peerStates == [.told])
+    }
+
+    /// A tell refused or failed after the agent reported leaves its pill reported (its time stopped), never working
+    /// again; its own chat keeps the failed message and reads stopped for an agent no message ever reached.
+    @Test func aFailedTellAfterAReportLeavesThePillReported() throws {
+        var book = HomeAgentMessages()
+        _ = book.apply(run(revision: 1, messages: [
+            .init(id: "spawn", sequence: 1, revision: 1, peer: "a1", outgoing: true, text: "Title: Fix the feed", date: date),
+            .init(id: "report", sequence: 2, revision: 1, peer: "a1", outgoing: false, text: "Fixed.", date: date.addingTimeInterval(120)),
+            .init(id: "tell", sequence: 3, revision: 1, peer: "a1", outgoing: true,
+                  text: "More\n[Error: outcome: refused. a1 was cancelled]", date: date.addingTimeInterval(300), failed: true),
+            .init(id: "lost", sequence: 4, revision: 1, peer: "a9", outgoing: true,
+                  text: "Keep going\n[Error: no subagent a9]", date: date, failed: true),
+        ]))
+        let rows = book.inserting(into: [question()], summary: nil)
+        let row = try #require(folds(rows).first)
+        #expect(row.kind == .fold(count: 2, peers: ["a1"], expanded: false))
+        #expect(row.peerStates == [.reported])
+        #expect(row.peerEnded == [date.addingTimeInterval(120)])
+        let thread = try #require(book.thread(peer: "a1", in: rows))
+        #expect(thread.state == .reported)
+        #expect(thread.entries.last?.text.hasSuffix("a1 was cancelled]") == true)
+        #expect(try #require(book.thread(peer: "a9", in: rows)).state == .stopped)
+    }
+
     @Test(arguments: [
         ("(stopped without a report: its session is Disconnected)", HomeAgentMessageRow.StatusNote?.some(.stopped(session: "Disconnected"))),
         ("  (gone: its session no longer exists, so no report will come)\n", .some(.gone)),

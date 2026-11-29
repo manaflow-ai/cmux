@@ -89,6 +89,9 @@ public final class HomeStore {
     @ObservationIgnored var agentSessionStarts: [String: Date] = [:]
     /// The Feed rows the main Chief's transcript shows, and that conversation (``setFeedRows(_:in:)``).
     @ObservationIgnored var feedRows: (conversation: ConversationID, rows: [HomeFeedRow])?
+    /// Whether a Chief's transcript shows its agents rows (each subagent it started or told, as a pill with its time;
+    /// ``setShowsAgentRows(_:)``). The agent pane reads the same messages either way.
+    @ObservationIgnored var showsAgentRows = true
     @ObservationIgnored var liveBook = HomeLiveBook()
     /// Conversations whose `run.live` request is out (one at a time).
     @ObservationIgnored var liveRequests: Set<ConversationID> = []
@@ -328,7 +331,7 @@ public final class HomeStore {
         if let cached = transcriptCache[id], cached.version == version, cached.me == me { return cached.items }
         var items = (mirror.windows[id] ?? TranscriptWindow()).items(pending: log.sends(in: id), me: me)
         if !localFiles.isEmpty { items = items.map(decorated) }
-        items = agentMessages[id]?.inserting(into: items, summary: summary(id),
+        items = !showsAgentRows ? items : agentMessages[id]?.inserting(into: items, summary: summary(id),
                                              expanded: expandedAgentMessages[id] ?? [], seen: agentSeen[id] ?? [:],
                                              started: startedAgents.union(agentSessions[id]?.values.map(\.peer) ?? []),
                                              sessionStarts: agentSessionStarts) ?? items

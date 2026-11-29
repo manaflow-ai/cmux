@@ -69,6 +69,36 @@ struct HomeAgentRunMappingTests {
         #expect(run.messages.first?.revision == 0)
     }
 
+    /// cmux#66633: a tell the Chief's brain refused (`no subagent a12`) is failed, whether the harness ended the call
+    /// `failed` or `completed` with the error as its answer; a delivered or queued tell is not.
+    @Test(arguments: [
+        ("failed", "no subagent a12", true),
+        ("done", "error: no subagent a12", true),
+        ("done", "no subagent a12", true),
+        ("done", "tell: session:x is an acpmux session; message it with the acpmux_send tool (to: \"x\")", true),
+        ("done", "outcome: refused. a12 was cancelled", true),
+        ("done", "outcome: done. delivered", false),
+        ("done", "outcome: queued. a12 gets it with its task", false),
+        ("running", "", false),
+    ])
+    func aTellThatNeverReachedItsAgentIsFailed(_ status: String, _ output: String, _ failed: Bool) throws {
+        var tool: [String: Any] = ["name": "mcp__optchat__tell", "input": ["id": "a12", "message": "Keep going without stopping"]]
+        if !output.isEmpty { tool["output"] = output }
+        let run = try mapped([["id": "tool:1", "kind": "tool", "status": status, "tool": tool]])
+        let message = try #require(run.messages.first)
+        #expect(message.failed == failed)
+        #expect(message.text.hasPrefix("Keep going without stopping"))
+    }
+
+    /// A spawn task that did not start is failed: its agent never works on it, so its pill must never count time.
+    @Test func aSpawnThatDidNotStartIsFailed() throws {
+        let run = try mapped([["id": "tool:1", "kind": "tool", "status": "done",
+                               "tool": ["name": "spawn", "input": ["tasks": ["Title: One", "Title: Two"]],
+                                        "output": "- a1: started\n- a2: did not start (no slot)"]]])
+        #expect(run.messages.map(\.peer) == ["a1", "a2"])
+        #expect(run.messages.map(\.failed) == [false, true])
+    }
+
     @Test func failedTellWithoutOutputIsStillMarkedFailed() throws {
         let run = try mapped([["id": "tool:1", "kind": "tool", "status": "failed",
                               "tool": ["name": "tell", "input": ["id": "a1", "message": "check"]]]])

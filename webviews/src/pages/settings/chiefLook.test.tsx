@@ -50,7 +50,7 @@ test("Show the Feed in Chief draws once, in Look, after the bubble colors", asyn
   const rows = [...look(page.container).querySelectorAll(".rows [data-row-key]")].map((row) =>
     row.getAttribute("data-row-key"),
   );
-  expect(rows).toEqual(["home.chiefBubbleStyle", ...BUBBLE_COLORS, "home.feedInChief"]);
+  expect(rows).toEqual(["home.chiefBubbleStyle", ...BUBBLE_COLORS, "home.feedInChief", "home.agentRowsInChief"]);
   page.unmount();
 });
 

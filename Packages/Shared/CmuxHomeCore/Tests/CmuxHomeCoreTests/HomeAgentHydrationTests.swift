@@ -119,6 +119,45 @@ import CmuxHomeCoreTestSupport
         #expect(store.transcript(for: conversation).contains { $0.plainText.hasSuffix("Updated receipt after reconnect") })
     }
 
+    /// cmux#66633: Settings > Chief > Show Subagents in Chief off hides every agents row of the Chief chat at once,
+    /// and on brings them back; the agent's own chat still reads its messages while they are hidden.
+    @Test func hidingAgentRowsTakesThemOutOfTheChiefTranscriptOnly() async throws {
+        let source = DeferredAgentSnapshotSource()
+        let store = HomeStore(source: source)
+        store.start()
+        defer { store.stop() }
+        await waitUntil { store.isOnline && !store.rows.isEmpty }
+        let conversation = ConversationID("conv_aziz")
+        await store.open(conversation)
+        await waitUntil { store.agentMessageReads[conversation] == nil }
+        let question = try #require(store.transcript(for: conversation).first?.messageID)
+        let chief = ParticipantID("agent_mux")
+        let spawn = HomeAgentRun(conversation: conversation, id: "spawn", author: chief, turn: nil, answers: [question],
+                                 revision: 1, messages: [
+                                     .init(id: "spawn:a7:1", sequence: 1, revision: 1, peer: "a7", outgoing: true,
+                                           text: "Title: Fix the feed", date: Date(timeIntervalSince1970: 100))
+                                 ])
+        await source.prepare([spawn], deferred: false)
+        store.requestAgentMessages(conversation)
+        let read = try #require(store.agentMessageReads[conversation])
+        await read.value
+        func agentRows() -> Int { store.transcript(for: conversation).filter { $0.agentMessage != nil }.count }
+        #expect(agentRows() == 1)
+
+        let before = store.transcriptVersion[conversation, default: 0]
+        store.setShowsAgentRows(false)
+        #expect(store.transcriptVersion[conversation, default: 0] > before)
+        #expect(agentRows() == 0)
+        #expect(store.transcript(for: conversation).first?.messageID == question)
+        #expect(store.agentThread("a7", in: conversation)?.title == "Fix the feed")
+
+        let hidden = store.transcriptVersion[conversation, default: 0]
+        store.setShowsAgentRows(false)
+        #expect(store.transcriptVersion[conversation, default: 0] == hidden)
+        store.setShowsAgentRows(true)
+        #expect(agentRows() == 1)
+    }
+
     /// An agent the spawn answer queued behind the cap starts later with no word in the chat (a1019's open
     /// item, 2026-11-06): once the Chief's acpmux lists its session, its pill and its chat say Working at once,
     /// with no tell, report or session read. Its session ending later leaves it started.

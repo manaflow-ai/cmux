@@ -45,6 +45,7 @@ struct HomeAgentMessages {
             || !zip(held.messages, next.messages).allSatisfy { old, new in
                 old.id == new.id && old.sequence == new.sequence && old.peer == new.peer
                     && old.outgoing == new.outgoing && old.text == new.text && old.date == new.date
+                    && old.failed == new.failed
             }
     }
 
@@ -93,7 +94,9 @@ struct HomeAgentMessages {
             let said = turnSends.first { items[$0].threadRoot == nil } ?? turnSends.first
             guard let anchor = said ?? answer ?? reply else { continue }
             let chief = summary?.participants.first { $0.id == run.author }?.displayName ?? run.author.rawValue
-            for message in run.messages {
+            // A message that never reached its agent (a failed or refused tell, a spawn that did not start) draws no
+            // row and no pill: nothing works on it, so a pill would count its time forever (cmux#66633).
+            for message in run.messages where !message.failed {
                 // A turn that answered several asks in their own threads (user 2026-11-05): an agent's pill goes beside
                 // the send that names it (the main line's first when several do), else beside the turn's first send.
                 let naming = turnSends.filter { Self.mentions(items[$0].plainText, peer: message.peer) }
@@ -272,7 +275,7 @@ struct HomeAgentMessages {
     func queuedPeers(started: Set<String>) -> [String] {
         var newest: [String: HomeAgentRun.Message] = [:]
         for run in runs.values {
-            for message in run.messages {
+            for message in run.messages where !message.failed {
                 if let held = newest[message.peer],
                    (held.date, held.sequence, held.id) >= (message.date, message.sequence, message.id) { continue }
                 newest[message.peer] = message
@@ -296,8 +299,12 @@ struct HomeAgentMessages {
                                   sender: message.outgoing ? message.sender.flatMap(HomeAgentSender.init(meta:)) ?? .chief : .agent)
         }
         if let me { Self.addNotes(to: &entries, peer: peer, from: items, me: me) }
-        let state: HomeAgentMessageRow.PeerState = last.outgoing ? (last.queued ? .queued : .told)
-            : HomeAgentMessageRow.statusNote(last.text) != nil ? .stopped : .reported
+        // Where it stands is its newest message that reached it: a failed tell after a report leaves it reported,
+        // and an agent no message ever reached (it never started) is stopped, never working (cmux#66633).
+        let state: HomeAgentMessageRow.PeerState = messages.last(where: { !$0.failed }).map { last in
+            last.outgoing ? (last.queued ? .queued : .told)
+                : HomeAgentMessageRow.statusNote(last.text) != nil ? .stopped : .reported
+        } ?? .stopped
         let chief = items.lazy.filter { !$0.isReadOnly }.map(\.plainText)
         return HomeAgentThread(
             peer: peer, title: title, state: state, task: task?.text,

@@ -368,7 +368,7 @@ public final class HomeNativeFixture {
                 HomeAgentRun.Message(id: "step-\(index)", sequence: UInt64(index + 1), revision: 1, peer: m.peer,
                                      outgoing: m.outgoing, text: m.text, date: start.addingTimeInterval(Double(index)),
                                      // The queued run: every agent but the first waits for a slot.
-                                     queued: queued && m.outgoing && index > 0)
+                                     queued: queued && m.outgoing && index > 0, failed: m.outgoing && m.text.contains("\n[Error"))
             }
             // Each step is a newer revision of the run (one more message each).
             var revision: UInt64 = 0
@@ -461,7 +461,7 @@ public final class HomeNativeFixture {
         ("a938", true, "Buttons respond first click: test every button with one click, active and inactive window; fix the causes; add a CI guard."),
         ("a917", true, "Default picked: reserve one Mac mini's nightly slot so PR jobs stay off it, then land slice 2 with a plain push."),
         ("a934", true, "Add auto-archive: off by default, 3 days idle, in the Tidy Up dialog and Settings."),
-        ("a929", true, "Hold the push until the fleet runs finish, then plain push to feat-cmux-next."),
+        ("a12", true, "Keep going without stopping\n[Error: no subagent a12]"), // a failed tell draws no pill (cmux#66633)
         ("a888", true, "Check Text Size in the app and post light and dark shots.\n[Error: outcome: refused: agent was cancelled]"),
         ("a891", false, "Fixed the stuck nightly feed: the feed and the installed NIGHTLY are on the same build. [run 41156389247](https://github.com/manaflow-ai/cmux/actions/runs/41156389247)"),
     ]

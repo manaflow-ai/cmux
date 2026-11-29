@@ -108,13 +108,13 @@ extension HomeService {
         feedRowsObservation = Task { [weak self] in
             var reading: Task<Void, Never>?
             defer { reading?.cancel() }
-            for await (enabled, conversation) in ObservationStream({ [weak self] () -> (Bool, String?) in
-                guard let self else { return (false, nil) }
-                return (services.settings?.snapshot.homeFeedInChief ?? true, defaultChiefConversation)
+            for await (enabled, conversation, agentRows) in ObservationStream({ [weak self] () -> (Bool, String?, Bool) in
+                guard let self, let snapshot = services.settings?.snapshot else { return (self != nil, self?.defaultChiefConversation, true) }
+                return (snapshot.homeFeedInChief, defaultChiefConversation, snapshot.homeAgentRowsInChief)
             }) {
-                reading?.cancel()
-                reading = nil
+                reading?.cancel() // a cancelled reading is replaced below, or ends on its own
                 guard let self else { return }
+                homeStore.setShowsAgentRows(agentRows) // Settings > Chief > Show Subagents in Chief (cmux#66633)
                 guard enabled else {
                     homeStore.setFeedRows([], in: nil)
                     continue
