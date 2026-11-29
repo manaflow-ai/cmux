@@ -11,9 +11,11 @@ import Testing
 /// `DeviceHubClient` whose session answers each `GET /v1/permissions` after 15 ms: the time until every host's list
 /// is in, and the slowest main-actor turn meanwhile. Prints `MACSCREEN_PERF permission_read150_ms=
 /// permission_read_max_turn_ms=`.
-@MainActor @Suite(.serialized) struct MacScreenHomePermissionReadPerfTests {
+/// In the serialized perf suite: Swift Testing runs suites side by side, and the presence storm would hold the main
+/// actor through this read.
+extension MacScreenHomeManyHostsPerfTests {
     @Test func pagePermissionRead() async {
-        let w = MacScreenHomeManyHostsPerfTests.Window()
+        let w = Window()
         let file = FileManager.default.temporaryDirectory.appending(path: "mac-screen-read-\(UUID().uuidString)/screen.json")
         let pages = MacScreenPages(store: MacScreenStore(file: file), work: BackgroundWork())
         let host = PermissionStub.register()
@@ -21,16 +23,16 @@ import Testing
         let client = DeviceHubClient(baseURL: URL(string: "https://\(host)")!, identity: identity,
                                      tokens: DeviceHubAccountToken { "stack-token" }, session: PermissionStub.session)
         let hub = DeviceHub(client: client, secrets: MemoryRelaySecretStore(), deviceName: "This Mac")
-        hub.showFixture(MacScreenHomeManyHostsPerfTests.hubDevices())
+        hub.showFixture(Self.hubDevices())
         pages.hub = hub
-        let want = MacScreenHomeManyHostsPerfTests.count
+        let want = Self.count
         let start = ContinuousClock.now
         let home = MacScreenHomeView(host: pages.host, actions: .init(), devices: .init(pages: pages))
         w.host(home)
         home.layoutPage()
         var worst = 0.0
         while hub.permissions.count < want, ContinuousClock.now - start < .seconds(60) {
-            worst = max(worst, await MacScreenHomeManyHostsPerfTests.drain())
+            worst = max(worst, await Self.drain())
         }
         let d = ContinuousClock.now - start
         let total = Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15
