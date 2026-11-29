@@ -64,7 +64,7 @@ fn stuck_ignores_unrelated_errors_and_redacts_credentials() {
 #[test]
 fn agent_never_ran_counts_only_turns_whose_agent_was_gone() {
     let exited = json!({"status":"failed", "errorKind":"agent.exited",
-        "errorText":"subrouter: mkdir /tmp/sr2-claude2-x: operation not permitted"});
+        "errorText":"mkdir /tmp/launcher: operation not permitted"});
     let spawn =
         json!({"status":"failed", "errorKind":"spawn.failed", "errorText":"could not launch"});
     let mut failures = HarnessFailures::default();
