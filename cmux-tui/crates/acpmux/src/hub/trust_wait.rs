@@ -175,7 +175,9 @@ impl Hub {
         cfg.resolve_harness(harness)
             .ok()
             .and_then(|resolved| {
-                cfg.harnesses.get(&resolved).map(|p| crate::web_modes::profile_mode_family(&resolved, p))
+                cfg.harnesses
+                    .get(&resolved)
+                    .map(|p| crate::web_modes::profile_mode_family(&resolved, p))
             })
             .unwrap_or_else(|| harness.to_owned())
     }

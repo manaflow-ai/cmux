@@ -200,7 +200,8 @@ pub(crate) async fn check_dispatch(
     let Some(paths) = hub.trust_gate() else { return Ok(()) };
     let meta = session.meta();
     let family = hub.session_trust_family(&meta).await;
-    let answered = folder_answered(paths, meta.cwd.to_string_lossy().into_owned(), family, web).await;
+    let answered =
+        folder_answered(paths, meta.cwd.to_string_lossy().into_owned(), family, web).await;
     if !web && meta.restricted {
         return restricted_passes(answered);
     }
