@@ -29,7 +29,7 @@ fn a_new_method_list_spec_without_a_row_fails() {
     std::fs::write(spec.join("known.json"), r#"{"methods":[{"name":"a"}]}"#).unwrap();
     std::fs::write(spec.join("stray.json"), r#"{"commands":{"x":{}}}"#).unwrap();
     let mut registry = serde_json::json!({"surfaces": [{
-        "id": "known", "daemon": "d", "transport": "t", "served_by": null,
+        "id": "known", "daemon": "d", "transport": "t", "served_by": "known.describe",
         "spec": "cmux-tui/spec/known.json", "lists": {"methods": "/methods"}
     }]});
     let written = cmux_api_compat::registry::check(&mut registry, &dir, true);
@@ -49,7 +49,7 @@ fn a_new_method_list_spec_without_a_row_fails() {
 #[test]
 fn a_row_without_a_spec_must_name_its_gap() {
     let mut registry = serde_json::json!({"surfaces": [{
-        "id": "hub", "daemon": "d", "transport": "t", "served_by": null, "spec": null
+        "id": "hub", "daemon": "d", "transport": "t", "served_by": "hub.describe", "spec": null
     }]});
     let problems =
         cmux_api_compat::registry::check(&mut registry, Path::new("/nonexistent"), false);
