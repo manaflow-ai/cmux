@@ -430,6 +430,52 @@ def sniff(directory):
             lw = now_ms()
 
 
+QUIET_TAG = "cmux-wake-echo-quiet"
+
+
+def unquiet():
+    """Drop every rule quiet() added (by its comment), v4 and v6."""
+    n = 0
+    for tool in ("iptables", "ip6tables"):
+        for _ in range(64):
+            _, out, _ = sh([tool, "-S", "OUTPUT"], timeout=5)
+            rule = next((l for l in out.splitlines() if QUIET_TAG in l), None)
+            if not rule:
+                break
+            sh([tool] + rule.replace("-A OUTPUT", "-D OUTPUT", 1).split(), timeout=5)
+            n += 1
+    return n
+
+
+def quiet(nethost):
+    """Closes cmux-tui's outbound 443 links (its relay) and rejects reconnects to those peers until unquiet(), so a
+    pause can hold with no peer able to send the machine a packet; the API host the probe uses stays open."""
+    import socket as so
+    keep = set()
+    try:
+        keep = {a[4][0] for a in so.getaddrinfo(nethost, 443)}
+    except Exception:  # noqa: BLE001
+        pass
+    unquiet()
+    _, out, _ = sh(["ss", "-H", "-tnp", "state", "established"], timeout=5)
+    peers = set()
+    for line in out.splitlines():
+        if "cmux-tui" not in line:
+            continue
+        f = line.split()
+        if len(f) < 4:
+            continue
+        host, _, port = f[3].rpartition(":")
+        host = host.strip("[]")
+        if port == "443" and host not in keep:
+            peers.add(host)
+    for h in sorted(peers):
+        tool = "ip6tables" if ":" in h else "iptables"
+        sh([tool, "-I", "OUTPUT", "-d", h, "-p", "tcp", "--dport", "443", "-m", "comment", "--comment", QUIET_TAG, "-j", "REJECT"], timeout=5)
+        sh(["ss", "-K", "dst", h, "dport", "=", ":443"], timeout=5)
+    return sorted(peers)
+
+
 def run(directory):
     with open(os.path.join(directory, "config.json")) as f:
         cfg = json.load(f)
@@ -480,6 +526,12 @@ def run(directory):
 if __name__ == "__main__":
     if sys.argv[1] == "setup":
         sys.exit(setup(sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5])))
+    if sys.argv[1] == "quiet":
+        print("@@quiet " + json.dumps(quiet(sys.argv[2])))
+        sys.exit(0)
+    if sys.argv[1] == "unquiet":
+        print("@@unquiet %d" % unquiet())
+        sys.exit(0)
     if sys.argv[1] == "sniff":
         sniff(sys.argv[2])
         sys.exit(0)

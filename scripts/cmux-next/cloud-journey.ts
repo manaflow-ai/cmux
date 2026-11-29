@@ -6813,7 +6813,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         meta.deploy = await readDeploy();
         meta.daemon_before = bound.image?.daemon_version ?? null;
         cycles = await runWakeEcho({
-          exec, guest: GUEST, netHost, netPort: 443, holdMs: wakeEchoHoldMs, log,
+          exec, guest: GUEST, netHost, netPort: 443, holdMs: wakeEchoHoldMs, quiet: argv.includes("--wake-echo-quiet"), log,
           deadlineAt: wakeEchoDeadline === undefined ? undefined : Number(wakeEchoDeadline) * 1000,
           status: async (timeoutMs) => String((await row(timeoutMs))?.status ?? "unread"),
           pause: async () => {
