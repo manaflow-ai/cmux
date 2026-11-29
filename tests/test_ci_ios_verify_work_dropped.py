@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ios_verify removes its ios-verify-* work folder when main returns, and web-bundle-matrix.sh its own scratch OUT
-on green: kept, both stayed in the session TMPDIR until it was swept (gcp-codex-swarm-04, 2026-11-29: 13.8 GiB in
-/tmp/acpmux-1002/t; gcp-agent-lane-5 the same day, 16.6 GiB of ios-verify-* whose only read was comment.md)."""
+on green: kept, both stayed in the session TMPDIR until it was swept (2026-11-29: 13.8 GiB in
+one lane VM's session TMPDIRs; 16.6 GiB of ios-verify-* in another's, whose only read was comment.md)."""
 from __future__ import annotations
 
 import ast

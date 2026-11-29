@@ -80,8 +80,8 @@ fi
 command -v bun >/dev/null 2>&1 || { echo "error: the web bundle matrix needs bun (webviews/package.json pins it)" >&2; exit 2; }
 command -v node >/dev/null 2>&1 || { echo "error: the web bundle matrix needs node 22.18 or newer" >&2; exit 2; }
 # A scratch OUT this script made (no --out) goes on green: nothing reads its bundles or logs after, and kept, each
-# run left 40-50 MB in the session TMPDIR until the session was swept (gcp-codex-swarm-04, 2026-11-29: five
-# web-bundle-matrix.* in one session). A red keeps it: the log path it prints is the next read.
+# run left 40-50 MB in the session TMPDIR until the session was swept (2026-11-29: five
+# web-bundle-matrix.* in one session on a lane VM). A red keeps it: the log path it prints is the next read.
 # CMUX_WEB_MATRIX_KEEP_OUT=1 keeps a green one too.
 MADE_OUT=0
 [ -n "$OUT" ] || { OUT="$(mktemp -d "${TMPDIR:-/tmp}/web-bundle-matrix.XXXXXX")"; MADE_OUT=1; }
