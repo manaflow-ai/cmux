@@ -55,7 +55,7 @@ export function reportFrames(
   label: string,
   events: Ev[],
   map: (url: string, line: number, column: number) => string,
-): Record<string, number> {
+): Record<string, number> & { longTasks: { start: number; end: number }[] } {
   const out = (line: string) => console.log(`KEY-FRAMES ${label} ${line}`);
   const mains = new Set(
     events
@@ -166,7 +166,10 @@ export function reportFrames(
   }
   const n = rows.length || 1;
   const parts = ["own", "between", "idle", "ahead", "render", "after", "total"] as const;
-  const summary: Record<string, number> = { keys: rows.length };
+  const summary: Record<string, number> & { longTasks: { start: number; end: number }[] } = Object.assign(
+    { keys: rows.length } as Record<string, number>,
+    { longTasks: [] as { start: number; end: number }[] },
+  );
   for (const p of parts) {
     summary[`${p}_p50`] = r2(
       pct(
@@ -182,7 +185,7 @@ export function reportFrames(
     );
     summary[`${p}_mean`] = r2(rows.reduce((s, x) => s + x[p], 0) / n);
   }
-  out(`SUMMARY ${JSON.stringify(summary)}`);
+  out(`SUMMARY ${JSON.stringify({ ...summary, longTasks: undefined })}`);
   const top = (m: Map<string, number>, k = 12) =>
     [...m.entries()]
       .sort((a, b) => b[1] - a[1])
@@ -223,6 +226,9 @@ export function reportFrames(
   // Each long task (50 ms or more) on its own: what it ran, and its biggest inner spans by name and function, so a
   // stall reads as its cause rather than as one bucket of the histogram.
   for (const t of windowTasks.filter((t) => t.end - t.start >= 50000)) {
+    // In the trace's clock (µs), which a CPU profile's sample times share: --profile --frames reads each by its samples.
+    if (!summary.longTasks.some((seen) => seen.start <= t.start && seen.end >= t.end))
+      summary.longTasks.push({ start: t.start, end: t.end });
     const inner = new Map<string, number>();
     for (const s of within(t))
       if (s !== t && s.end - s.start >= 2000)

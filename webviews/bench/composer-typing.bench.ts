@@ -196,6 +196,7 @@ function longTaskProbe() {
 }
 
 type CpuProfile = {
+  startTime: number;
   nodes: {
     id: number;
     callFrame: { functionName: string; url: string; lineNumber: number; columnNumber: number };
@@ -204,6 +205,46 @@ type CpuProfile = {
   samples: number[];
   timeDeltas: number[];
 };
+
+/// One long task's samples (its start and end in the trace's µs clock, which the profile's sample times share): the
+/// functions it spent its time in, ms, inclusive and self (`LONG-PROFILE` lines).
+function printProfileSlice(label: string, profile: CpuProfile, task: { start: number; end: number }) {
+  const byId = new Map(profile.nodes.map((node) => [node.id, node]));
+  const parent = new Map<number, number>();
+  for (const node of profile.nodes) for (const child of node.children ?? []) parent.set(child, node.id);
+  const name = (id: number) => {
+    const frame = byId.get(id)!.callFrame;
+    const file = frame.url.split("/").pop()?.split("?")[0] ?? "";
+    return `${frame.functionName || "(anon)"} ${file ? mapUrl(file, frame.lineNumber, frame.columnNumber) : ":0"}`;
+  };
+  const inclusive = new Map<string, number>();
+  const self = new Map<string, number>();
+  let at = profile.startTime;
+  profile.samples.forEach((id, index) => {
+    at += profile.timeDeltas[index] ?? 0;
+    if (at < task.start || at > task.end) return;
+    const ms = (profile.timeDeltas[index + 1] ?? 0) / 1000;
+    const fn = byId.get(id)?.callFrame.functionName;
+    if (fn === "(idle)" || fn === "(program)") return;
+    self.set(name(id), (self.get(name(id)) ?? 0) + ms);
+    const seen = new Set<string>();
+    for (let node: number | undefined = id; node !== undefined; node = parent.get(node)) {
+      const key = name(node);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      inclusive.set(key, (inclusive.get(key) ?? 0) + ms);
+    }
+  });
+  const top = (map: Map<string, number>, count: number) =>
+    [...map.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, count)
+      .map(([key, ms]) => `  ${ms.toFixed(1)} ms  ${key}`)
+      .join("\n");
+  const ms = ((task.end - task.start) / 1000).toFixed(1);
+  console.log(`LONG-PROFILE ${label} ${ms}ms task, inclusive:\n${top(inclusive, 45)}`);
+  console.log(`LONG-PROFILE ${label} ${ms}ms task, self:\n${top(self, 20)}`);
+}
 
 /// Per key, ms: each function's inclusive time (once per sample however deep it recurses) and self time.
 function printProfile(length: number, profile: CpuProfile) {
@@ -359,6 +400,8 @@ async function measure(
     }
     await page.addInitScript(longTaskProbe);
     await page.addInitScript(frameWorkProbe);
+    // --probe in the Chromium idle, stream and reply modes too, not only in the runs runComposerLoad takes.
+    if (PROBE) await page.addInitScript({ path: path.resolve(PROBE) });
     const rows = await openChat(page, port, Math.max(1, Math.round(length / 3)));
     // WebKit returned above (runComposerLoad): this run is Chromium's, with its DevTools session.
     const cdp = await page.context().newCDPSession(page);
@@ -468,15 +511,19 @@ async function measure(
         () => (window as unknown as { __longTasks?: { at: number; ms: number }[] }).__longTasks ?? [],
       )) as { at: number; ms: number }[]
     ).filter((task) => task.at + task.ms >= since && task.at <= until);
+    let cpuProfile: CpuProfile | undefined;
     if (PROFILE) {
       const { profile } = (await cdp.send("Profiler.stop")) as { profile: CpuProfile };
       printProfile(length, profile);
+      cpuProfile = profile;
     }
     const { renders, typing } = (await page.evaluate(() => {
       const debug = (window as any).cmuxAcpmuxDebug;
       return { renders: debug.renders(), typing: debug.typingStats() };
     })) as { renders: Record<string, number>; typing: Record<string, any> };
     await streaming;
+    if (PROBE)
+      console.log(`PROBE ${JSON.stringify({ mode, length, probe: await page.evaluate(() => (window as any).__probe?.()) })}`);
     if (typedEvents) {
       await cdp.send("DOM.getDocument", { depth: 0 });
       await reportTrace(`${mode}-typing ${rows}rows`, typedEvents, { keys: KEYS }, mapUrl, cdp);
@@ -484,7 +531,11 @@ async function measure(
         `STYLE-TRACE ${mode}-typing ${rows}rows WINDOW ${JSON.stringify({ keys: KEYS, window_ms: Math.round(typedMs) })}`,
       );
     }
-    if (frameEvents) reportFrames(`${mode}-typing ${rows}rows`, frameEvents, mapUrl);
+    if (frameEvents) {
+      const { longTasks } = reportFrames(`${mode}-typing ${rows}rows`, frameEvents, mapUrl);
+      // --profile --frames: each long task's own samples, the functions it spent its time in (inclusive and self).
+      if (cpuProfile) for (const task of longTasks) printProfileSlice(`${mode} ${rows}rows`, cpuProfile, task);
+    }
     if (TRACE && mode === "stream") {
       let run: Record<string, any> = {};
       const events = await traceWindow(browser, page, async () => {
