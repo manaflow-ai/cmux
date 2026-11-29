@@ -340,10 +340,12 @@ class WorkflowWiring(unittest.TestCase):
             steps = self.jobs[job]["steps"]
             setup = [i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("actions/setup-node@")]
             self.assertEqual(len(setup), 1, job)
-            version = steps[setup[0]]["with"]["node-version"]
+            # The exact pin lives in .node-version, which every setup-node step and the restore read (cmux#44131).
+            self.assertEqual(steps[setup[0]]["with"]["node-version-file"], ".node-version", job)
+            version = (ROOT / ".node-version").read_text().strip()
             self.assertRegex(version, r"^\d+\.\d+\.\d+$", job)
             restore = steps[setup[0] - 1]
-            self.assertIn(f"toolchain-r2.sh\" restore node {version}", restore["run"], job)
+            self.assertIn("toolchain-r2.sh\" restore node \"$(tr -d '[:space:]' < .node-version)\"", restore["run"], job)
             self.assertEqual(restore["env"]["TOOLCHAIN_R2_ALL"], "1", job)
             self.assertTrue(restore.get("continue-on-error"), job)
             pins = (ROOT / "scripts" / "ci" / "toolchain-archives.sha256").read_text()
