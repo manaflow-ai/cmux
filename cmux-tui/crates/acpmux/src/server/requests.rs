@@ -2880,9 +2880,8 @@ async fn dispatch_method(
             let reply = cmux_tailnet_front::PlacementReply::from(&applied);
             serde_json::to_value(reply).map_err(|e| RpcError::internal(e.to_string()))
         }
-        // `listCounts`: only what `acpmux ls --json` reads (`Hub::list_counts`), without the full
-        // status's budgeted host, disk and agent reads. A daemon before it sends the full status,
-        // which holds the same fields.
+        // `listCounts`: only what `acpmux ls --json` reads (`Hub::list_counts`), skipping the full
+        // status's budgeted host, disk and agent reads; an older daemon sends the full status.
         method::MUX_STATUS if params.get(crate::rpc::LIST_COUNTS) == Some(&Value::Bool(true)) => {
             Ok(hub.list_counts())
         }
