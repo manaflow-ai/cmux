@@ -3202,7 +3202,7 @@ export default agentPaneEntry({
       },
     },
     "slash-fork-side-always-listed": {
-      note: "Play: in a chat that cannot fork right now (no fork served here, no finished turn yet), /fork and /side are both still listed (cmux#65863: /fork read \"No matching commands\"); sending one says why.",
+      note: 'Play: in a chat that cannot fork right now (no fork served here, no finished turn yet), /fork and /side are both still listed (cmux#65863: /fork read "No matching commands"); sending one says why.',
       snapshot: chat([user("hello", 2)], { canFork: false, commands: [] }),
       play: async (ctx) => {
         await ctx.click({ selector: "[contenteditable='true']" });
@@ -3500,6 +3500,23 @@ export default agentPaneEntry({
         title: "Switching harness",
         switching: { harness: "codex", name: "Codex", phase: "starting" },
       }),
+    },
+    "model-switching-menu": {
+      note: "Play: the same switch to Codex, its menu opened: the rail's Codex tab is selected and lists Codex's models, none of them checked, the harness the chip names (cmux#66540: the chip read Codex over Claude Code's tab with Opus 5.5 checked).",
+      snapshot: chat(finished, {
+        harness: "claude",
+        model: "claude-opus-5-5",
+        title: "Switching harness",
+        switching: { harness: "codex", name: "Codex", phase: "starting" },
+      }),
+      play: async (ctx) => {
+        await ctx.click(MODEL_BUTTON);
+        await ctx.waitFor(
+          () =>
+            ctx.document.querySelector('.acpmux-cols-tab[aria-label="Codex"][aria-selected="true"]') !== null &&
+            ctx.document.querySelector(".acpmux-cols [role=listbox] [role=option]") !== null,
+        );
+      },
     },
     "access-menu": {
       note: "A Claude chat's mode menu is Claude Code's own: Mode, then Auto (Recommended), Manual, Accept edits, Plan and Bypass permissions with their descriptions and keys 1 to 5, tight rows, the accent check on the chosen one. The button is the mode's symbol and its name, no pill at rest. Manual is hovered with a neutral wash; Bypass keeps only its check.",
