@@ -53,6 +53,10 @@ pub const TRAJECTORY_STAGING: &str = "/var/lib/cmux-trajectory-restore";
 const MAX_LINE: usize = 64 * 1024;
 /// The ceiling of the activity stream's reconnect backoff (`Worker::activity_reset`).
 const ACTIVITY_RETRY_MAX_MS: u64 = 5_000;
+/// How often a session host without `subscribe-activity` is asked again. One `identify` that
+/// answered without it used to latch the stream off for the process's life: a session host that
+/// came up (or was swapped) later stayed `blind_report`, never paused.
+const ACTIVITY_UNSUPPORTED_RETRY_MS: u64 = 30_000;
 
 fn log(line: &str) {
     eprintln!("cmux-host: cloud: {line}");
@@ -506,6 +510,8 @@ impl Role for CloudRole {
     fn on_event(&mut self, event: &HostEvent) -> Result<(), RoleError> {
         match event {
             HostEvent::Resumed => {
+                // Before anything asks: the pause's quiet (`cloud_http::pausing`) ends, so the asks below go out.
+                cmux_server::cloud_http::resumed();
                 // First: the carrier ticket thread asks for a fresh ticket while the session host finds its
                 // registration from before the pause dead.
                 if let Some(worker) = &self.worker {
@@ -560,7 +566,8 @@ struct Activity {
     connected: bool,
     retry_at: Option<u64>,
     backoff: Backoff,
-    /// The daemon does not serve `subscribe-activity`: no sender at all.
+    /// The last `identify` lacked `subscribe-activity`: asked again every
+    /// [`ACTIVITY_UNSUPPORTED_RETRY_MS`], logged once.
     unsupported: bool,
 }
 
@@ -644,7 +651,13 @@ impl Worker {
         // Before the bind, like the carrier socket: a call made meanwhile is answered `vm.unbound`.
         let auto_sessions = listen(&paths, super::auto_session_server::AUTO_SESSION_SOCKET)
             .and_then(|l| {
-                let hooks = super::auto_session_server::Hooks { now: wall_ms, log };
+                // Before a pause every request in flight fails at once, so none is answered into
+                // the paused VM and wakes it (`auto_session_server.rs`, "A pause").
+                let hooks = super::auto_session_server::Hooks {
+                    now: wall_ms,
+                    log,
+                    pausing: cmux_server::cloud_http::network_changed,
+                };
                 super::auto_session_server::AutoSessions::spawn(
                     l,
                     hooks,
@@ -1219,9 +1232,8 @@ impl Worker {
             }
             Err(e) => log(&format!("vault: {e}")),
         }
-        // The first report carries the updater's block: after an update's restart, its swap.
-        // After a flip's or a rollback's restart, degraded until the restarted session host
-        // answers `identify` (`connect_activity`, `Session::daemon_identified`).
+        // The first report carries the updater's block: after an update's restart, its swap. After a flip's
+        // or a rollback's restart, degraded until the session host answers `identify` (`connect_activity`).
         let restarted = std::mem::take(&mut self.restarted);
         if restarted {
             log("the restart a flip or rollback queued: degraded until the session host answers");
@@ -1230,6 +1242,7 @@ impl Worker {
             .with_updater(crate::updater::look::report(&self.paths))
             .after_restart(restarted);
         let reqs = session.start(self.now());
+        super::wake_sockets::learn_peers(&self.paths, &bound.api_origin);
         self.live = Some(Live { client: CloudClient::new(http, bound, key), session });
         if let Some(bridge) = &self.bootstrap {
             bridge.enrolled();
@@ -1261,7 +1274,7 @@ impl Worker {
     /// Opens one `subscribe-activity` stream when the daemon serves it.
     fn connect_activity(&mut self) {
         self.activity.retry_at = None;
-        if self.activity.unsupported || self.live.is_none() {
+        if self.live.is_none() {
             return;
         }
         let paths = self.paths.clone();
@@ -1290,10 +1303,17 @@ impl Worker {
             }
         }
         match attempt {
-            Ok(Some(stream)) => self.activity.stream = Some(stream),
+            Ok(Some(stream)) => {
+                if std::mem::take(&mut self.activity.unsupported) {
+                    log("activity: the session host now serves subscribe-activity");
+                }
+                self.activity.stream = Some(stream);
+            }
             Ok(None) => {
-                self.activity.unsupported = true;
-                log("activity: the daemon does not serve subscribe-activity; no activity sender");
+                if !std::mem::replace(&mut self.activity.unsupported, true) {
+                    log("activity: the daemon does not serve subscribe-activity; asking again");
+                }
+                self.activity.retry_at = Some(self.now() + ACTIVITY_UNSUPPORTED_RETRY_MS);
             }
             Err(_) => self.activity_dropped(),
         }
@@ -1447,23 +1467,7 @@ impl Worker {
     }
 
     /// Sends each request and feeds its answer back until nothing is due.
-    ///
-    /// Once nothing is due the pooled HTTPS connection closes from this side. Left open, it sits
-    /// idle until the Cloud's end times it out, and that close (a FIN, then the resend of an
-    /// unanswered one) reaches a machine the Cloud paused for idle in the meantime and wakes it:
-    /// an untold wake that no person's client sent (census `resume_inbound_soon_untold`; 6 of 50
-    /// sampled woken machines held a 443 socket in close_wait or last_ack). Closing here, right
-    /// after the answer, ends the connection well before the 2 s the Cloud waits after the newest
-    /// reply before it pauses (cmux-platform#2613). The next report dials a fresh connection.
     fn drive(&mut self, mut queue: Vec<OpRequest>) {
-        let sent = !queue.is_empty();
-        self.drive_queue(queue);
-        if sent && let Some(live) = &self.live {
-            live.client.reset_transport();
-        }
-    }
-
-    fn drive_queue(&mut self, mut queue: Vec<OpRequest>) {
         while let Some(req) = queue.pop() {
             let Some(live) = self.live.as_mut() else { return };
             let answer = live.client.op(&req, wall_ms());

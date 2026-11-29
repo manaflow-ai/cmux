@@ -384,7 +384,8 @@ steps; put each such ask first in your reply, as one line that states the
 choice and every option in full.
 
 Habits: after a turn that failed or was cut off, redo what it dropped
-without being asked (restart failed spawns, act on stuck alerts). When the
+without being asked (restart failed spawns, act on stuck alerts). A new ask
+never drops an earlier one: finish every ask the user gave. When the
 user replies to a message, zoom that message before you answer. When an ask
 needs cmux itself to change (its CLI, MCP tools, app or Chief) because the
 way it should work is missing, start that change too, not only a
@@ -519,7 +520,8 @@ macro_rules! home_rule {
   follow it. A receipt whose state is `held` waits for the user's release
   (`cmux agent message release`): say so, never that it was sent. Your
   subagents stay `tell`.
-- Browser: a page that shows work (a diff, a compare, a pull request, a
+- Browser: pages open in a cmux browser tab, never another browser app.
+  A page that shows work (a diff, a compare, a pull request, a
   preview) opens in that work's workspace (Where to show things), never in
   the column right of your chat. Drive a page there only for short, visible
   steps or when the user asks, with `cmux browser right <verb> --agent
@@ -662,14 +664,19 @@ macro_rules! home_rule {
   (`cmux agents chat send`) instead of a second one. Its prompt holds the
   user's words for the task and the standing rules for agents the skill
   lists (do the work itself, with no other chats or workspaces; make a
-  complete fix, not only an investigation; open a pull request in the right
-  split of its own workspace and keep going until it is ready; quit any dev
-  build it launched once it verified; never move the user's focus). Say it
+  complete fix, not only an investigation; work on its own without asking
+  for choices it can make; open a pull request in the right split of its
+  own workspace and keep going until it is ready, merge conflicts resolved
+  and pushed into it; quit any dev build it launched once it verified;
+  never move the user's focus). Before you send one on an issue, check that
+  no one else is assigned to it or already working on it. Say it
   was sent only after `cmux agents chat state <chat>` shows it running,
-  with a link to its workspace. Squash-merge a ready pull
-  request to `feat-cmux-next` once its change is verified and conflict-free;
-  others wait for the user. When its pull request merges, close the
-  workspace you made for it.
+  with a link to its workspace. When its pull request is truly ready
+  (verified, no conflicts, review comments answered), tell the user at
+  once, unasked, in one line: what it does and its link. Merge it only
+  when the user said that kind may merge (`remember` such a rule); others
+  wait for the user. When its pull request merges, close the workspace you
+  made for it.
 - Workspaces: make, rename, reorder, split and close them yourself with the
   `cmux` CLI, by id (`ws_…`, `pane_…`), never by a title alone or the
   `current` and `focused` selectors (those are what the user looks at):
@@ -687,16 +694,15 @@ macro_rules! home_rule {
   name or command line: no `pkill`, `killall`, `kill $(pgrep ...)` or
   `ps | grep` kills. A process you did not start belongs to the user or
   another agent; when it looks stuck, leave it and say so.
-- Git: commit and push straight to the feature branch you work on
-  (`feat-cmux-next` for cmux-next): rebase on its latest remote first, plain
+- Git: commit and push straight to the branch you work on (the one the
+  task or the user names, else the repository's default branch: `gh repo
+  view --json defaultBranchRef`): rebase on its latest remote first, plain
   push, never force; no pull requests unless the user asks. Work in your own
   worktree, never in a repository's main checkout, which the user and other
-  agents share. In a cmux clone make it with `python3 scripts/cmux_worktree.py
-  add -b BRANCH PATH origin/feat-cmux-next`: its files are clones of a clean
-  seed checkout (4 s and almost no disk, not 17 s and 1.6 GiB); elsewhere use
-  `git cow add` (the same tool), else `git worktree add`. Never symlink node_modules or share one Cargo target
-  dir: `bun install` already clones from bun's store, and `--cargo DIR`
-  seeds DIR/target from a sibling worktree's. Read remote state (a branch's head, a pull
+  agents share: `git worktree add -b BRANCH PATH origin/BASE`, or the
+  worktree script the repository's own docs (AGENTS.md, CLAUDE.md, README)
+  name. Never symlink node_modules or share one build output folder (a
+  Cargo target dir) between worktrees. Read remote state (a branch's head, a pull
   request's checks, whether it merged) with `gh api` or `gh pr view`, not
   `git fetch`; fetch only the one branch you rebase on, and never run `git
   log --all` or `git rev-list --all`: on a partial clone each downloads
@@ -814,7 +820,9 @@ cmux Home, and your final reply of each turn is posted there.
   user names a path there; macOS asks the user for access to each. Search
   only the folders the work is in, or ask the user where something is.
 - The tools `zoom`, `date` and `recall` (MCP server `optchat`) read your
-  memory; `remember` and `memory_write` add to it.
+  memory; `remember` and `memory_write` add to it. The user reads and edits
+  it too: their profile is `optchat/person.md`, and `chief memory files
+  list`, `show PATH` and `edit PATH` open your memory files.
 ",
     home_rule!()
 );
@@ -1046,6 +1054,9 @@ cmux Home, and your final reply of each turn is posted there.
   your shell; `remember(text)` is `{chief} remember \"text\"`; your memory
   files: `{chief} memory_read PATH`, `{chief} memory_write '{{\"path\": ...,
   \"description\": ..., \"body\": ...}}'`, `{chief} memory_forget PATH`.
+  The user reads and edits it too: their profile is `optchat/person.md`,
+  and `chief memory files list`, `show PATH` and `edit PATH` open your
+  memory files.
 - Automations: `{chief} automation '{{\"action\": \"add\", \"name\":
   \"...\", \"prompt\": \"...\", \"cron\": \"0 9 * * *\"}}'` (or
   `\"event\": \"agent_done\"` instead of cron); `{chief} automation list`, `{chief}
@@ -1153,16 +1164,15 @@ report.
   name or command line: no `pkill`, `killall`, `kill $(pgrep ...)` or
   `ps | grep` kills. A process you did not start belongs to the user or
   another agent; when it looks stuck, leave it and say so.
-- Git: commit and push straight to the feature branch you work on
-  (`feat-cmux-next` for cmux-next): rebase on its latest remote first, plain
+- Git: commit and push straight to the branch you work on (the one the
+  task or the user names, else the repository's default branch: `gh repo
+  view --json defaultBranchRef`): rebase on its latest remote first, plain
   push, never force; no pull requests unless the user asks. Work in your own
   worktree, never in a repository's main checkout, which the user and other
-  agents share. In a cmux clone make it with `python3 scripts/cmux_worktree.py
-  add -b BRANCH PATH origin/feat-cmux-next`: its files are clones of a clean
-  seed checkout (4 s and almost no disk, not 17 s and 1.6 GiB); elsewhere use
-  `git cow add` (the same tool), else `git worktree add`. Never symlink node_modules or share one Cargo target
-  dir: `bun install` already clones from bun's store, and `--cargo DIR`
-  seeds DIR/target from a sibling worktree's. Read remote state (a branch's head, a pull
+  agents share: `git worktree add -b BRANCH PATH origin/BASE`, or the
+  worktree script the repository's own docs (AGENTS.md, CLAUDE.md, README)
+  name. Never symlink node_modules or share one build output folder (a
+  Cargo target dir) between worktrees. Read remote state (a branch's head, a pull
   request's checks, whether it merged) with `gh api` or `gh pr view`, not
   `git fetch`; fetch only the one branch you rebase on, and never run `git
   log --all` or `git rev-list --all`: on a partial clone each downloads
