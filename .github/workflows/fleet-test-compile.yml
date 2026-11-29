@@ -100,6 +100,8 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 5
+    env:
+      GH_HTTP_DEADLINE_S: "240"  # gh_http gives up loudly before timeout-minutes
     outputs:
       needed: ${{ steps.plan.outputs.needed }}
       base: ${{ steps.plan.outputs.base }}
@@ -190,7 +192,10 @@ jobs:
           persist-credentials: false
       # The controller submits the head's test-target compile (`swift build --build-tests` of each planned package
       # on the Linux pool) when this read names it, and answers its verdict. pass is green, fail is red, and
-      # anything else is no verdict: a warning (no Mac fallback).
+      # anything else is no verdict: a warning (no Mac fallback). handed_off: the controller posts the verdict
+      # itself as the commit status cmux-next/test-compile (cmuxterm-hq test_compile_status_poster.go), so the
+      # job ends green in seconds instead of holding this runner up to 3600 s (about 10.9k runner-min a day,
+      # 2026-11-29). Leo, 2026-11-29: "whatever we need to cut, we cut. whatever we can reuse, we reuse."
       - name: Read the Linux pool's test-target compile
         id: read
         env:
@@ -222,9 +227,12 @@ jobs:
           if ! [[ -f "$reader" ]] || ! grep -q '"test-compile"' "$reader"; then
             no_verdict "the trusted compile result reader predates the test-compile read"
           fi
+          # A scalar, unquoted (empty: no word): an empty "${a[@]}" is unbound under bash 3.2 set -u.
+          handoff=""
+          if grep -q -- '--handoff' "$reader"; then handoff=--handoff; fi
           # Why: docs/ci/fleet-test-compile-no-record.md (this read submits; no record after 120 s is no verdict).
           word="$(python3 "$reader" --sha "$REF" --repo "$GITHUB_REPOSITORY" --pr "$PR" --phase test-compile \
-            --packages "$packages" --wait 3600 --no-record 120 2>"$RUNNER_TEMP/fleet-result.err")" || word=none
+            --packages "$packages" --wait 3600 --no-record 120 $handoff 2>"$RUNNER_TEMP/fleet-result.err")" || word=none
           why=""
           if [[ -f "$RUNNER_TEMP/fleet-result.err" ]]; then
             cat "$RUNNER_TEMP/fleet-result.err" >&2
@@ -234,6 +242,9 @@ jobs:
             pass)
               echo "verdict=pass" >> "$GITHUB_OUTPUT"
               echo "Every planned test target compiled at $REF ($packages)." ;;
+            handed_off)
+              echo "verdict=handed_off" >> "$GITHUB_OUTPUT"
+              echo "::notice title=fleet test-compile::The controller posts this head's verdict as the cmux-next/test-compile status ($packages)." ;;
             fail)
               echo "verdict=fail" >> "$GITHUB_OUTPUT"
               echo "::error title=fleet test-compile::A test target this change reaches does not compile: ${why:-no reason given}"

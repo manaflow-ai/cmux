@@ -240,6 +240,11 @@ def per_ref_saves() -> list[str]:
                 # (scripts/ci/react_shard_receipt.py, a green shard's result map and summaries, a few kB) is the same.
                 if str(inputs.get("path", "")).startswith(".same-tree/"):
                     continue
+                # The iOS verify park marker (cmux-next-ios-verify-auto.yml, #65950/#67026) is an empty file whose key
+                # names the parked pull request head; cmux-next-ios-verify-requeue.yml lists the keys and never restores
+                # the contents, so a per-pull-request copy holds no bytes in the 10 GB store.
+                if str(inputs.get("path", "")) == "${{ runner.temp }}/ios-verify-parked":
+                    continue
                 # A composite that takes its condition from an input leaves the ref to its callers.
                 # `github.base_ref == 'feat-cmux-next'` is true on every pull request into it, so a condition that ORs it
                 # with a base push still saves per pull request (ci-web.yml's agent-pane rust-cache, 53 GB in 6 h, 2026-11-24).

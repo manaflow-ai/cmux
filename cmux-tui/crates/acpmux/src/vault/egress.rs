@@ -123,6 +123,10 @@ const SYSTEM_BUNDLES: &[&str] = &[
 pub(crate) const EPOCH_VAR: &str = "CMUX_VAULT_EGRESS_EPOCH";
 /// The file, in `vault-egress/`, that keeps the proxy's port for the next daemon.
 const PORT_FILE: &str = "port";
+/// The file, in `vault-egress/`, that says a launch here was given the machine credential's
+/// placeholder ([`machine_credential_env`]): the next daemon that serves the same port holds the
+/// credential from its first connect, for the agents that outlive the restart.
+const MACHINE_CREDENTIAL_FILE: &str = "machine-credential";
 /// The files, in `vault-egress/`, that keep the CA for the next daemon: its
 /// key (0600, never given to agents) and its certificate.
 const CA_KEY_FILE: &str = "ca-key.pem";
@@ -264,6 +268,10 @@ pub(crate) fn machine_credential_env(
     if !MACHINE_CREDENTIAL.swap(true, std::sync::atomic::Ordering::SeqCst) {
         // The next request reads the policy again, with the credential.
         *POLICY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let marker = crate::config::home().join("vault-egress").join(MACHINE_CREDENTIAL_FILE);
+        if let Err(e) = crate::home_fs::write(&marker, "1\n") {
+            tracing::warn!(code = "vault.egress_machine_credential_not_kept", kind = ?e.kind(), "vault egress machine credential use not kept");
+        }
         keep_machine_credential(&crate::config::home().join("vault-egress"));
     }
     Some(env)
@@ -367,6 +375,18 @@ fn start(home: &Path) -> Result<Running, &'static str> {
         crate::daemon::listener_handover::offer_egress(listener.as_fd());
     }
     let port = listener.local_addr().map_err(|_| "vault.egress_bind")?.port();
+    // Before the first accept: a connect an agent of the previous daemon makes toward the hub
+    // must be intercepted, or it is a blind tunnel that carries the placeholder to the hub for as
+    // long as the agent keeps it alive, each request answered 401 (lane VMs 2026-11-29 01:24Z,
+    // 02:22Z, 02:42Z: the first 401 within 1 s of each restart's listener handover).
+    if serves_previous_agents_credential(&dir, port) {
+        MACHINE_CREDENTIAL.store(true, std::sync::atomic::Ordering::SeqCst);
+        *POLICY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        tracing::info!(
+            port,
+            "vault egress serves the machine credential to agents from before this start"
+        );
+    }
     // The agents an earlier daemon started for a joined launch dial this port before any launch
     // of ours asks again: serve them the machine credential from the first CONNECT, as before.
     if daemon && kept_machine_credential(&dir) {
@@ -397,6 +417,15 @@ fn start(home: &Path) -> Result<Running, &'static str> {
     });
     *ACCEPTING.lock().unwrap_or_else(|e| e.into_inner()) = Some(accepting.abort_handle());
     Ok(Running { port, epoch, node_ca, bundle })
+}
+
+/// Whether this start serves `port`, the one the previous daemon's agents were given
+/// (`dir/port`), after a launch there was given the machine credential's placeholder.
+fn serves_previous_agents_credential(dir: &Path, port: u16) -> bool {
+    let kept = std::fs::read_to_string(dir.join(PORT_FILE))
+        .ok()
+        .and_then(|t| t.trim().parse::<u16>().ok());
+    kept == Some(port) && dir.join(MACHINE_CREDENTIAL_FILE).is_file()
 }
 
 /// A loopback listener on the port the last proxy had (`dir/port`), so the
@@ -542,12 +571,58 @@ fn replace(path: &Path, text: &str) -> std::io::Result<()> {
 
 /// Whether `host:port` is the joined hub the machine credential goes to: its model requests
 /// are held through 429s, 5xx and resets instead of failing the agent's turn
-/// (`cmux_vault_egress::Hold`).
+/// (`cmux_vault_egress::Hold`), and a CONNECT to it is always intercepted, never a blind tunnel.
 fn toward_hub(host: &str, port: u16) -> bool {
-    policy_now().secrets().iter().any(|s| {
+    let served = policy_now().secrets().iter().any(|s| {
         s.name() == crate::joined_model_plane::CREDENTIAL_NAME
             && s.hosts().iter().any(|h| h.matches(host, port))
-    })
+    });
+    served || joined_hub(host, port)
+}
+
+/// The hub this machine joined, as the egress pattern names it, at most [`POLICY_TTL`] old.
+static JOINED_HUB: Mutex<Option<(Instant, Option<HostPattern>)>> = Mutex::new(None);
+
+/// Whether `host:port` is the hub this machine joined, whatever the flag says; if so the machine
+/// credential is served from now on. Only an agent this daemon or an earlier one started for a
+/// joined launch dials the hub through this proxy, and a daemon whose predecessor left no marker
+/// ([`MACHINE_FILE`]) gave each such agent a blind tunnel that sent the placeholder to the hub
+/// until the connection closed (a Freestyle lane VM, 2026-11-29: 23 503s in 4 sessions, each
+/// retried every 5-6 min for 40 min). Reads the machine record, not the credential.
+fn joined_hub(host: &str, port: u16) -> bool {
+    let pattern = {
+        let mut cached = JOINED_HUB.lock().unwrap_or_else(|e| e.into_inner());
+        match &*cached {
+            Some((at, pattern)) if at.elapsed() < POLICY_TTL => pattern.clone(),
+            _ => {
+                let pattern = crate::machine_record::load()
+                    .ok()
+                    .flatten()
+                    .and_then(|record| crate::joined_model_plane::Join::of(&record.hub_origin))
+                    .and_then(|join| HostPattern::parse(join.host()));
+                *cached = Some((Instant::now(), pattern.clone()));
+                pattern
+            }
+        }
+    };
+    if !pattern.is_some_and(|h| h.matches(host, port)) {
+        return false;
+    }
+    if !MACHINE_CREDENTIAL.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        tracing::info!(
+            port,
+            code = "vault.egress_machine_on_hub_connect",
+            "vault egress: machine credential served from a hub CONNECT"
+        );
+        // The next request reads the policy again, with the credential.
+        *POLICY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let dir = crate::config::home().join("vault-egress");
+        if let Err(e) = crate::home_fs::write(&dir.join(MACHINE_CREDENTIAL_FILE), "1\n") {
+            tracing::warn!(code = "vault.egress_machine_credential_not_kept", kind = ?e.kind(), "vault egress machine credential use not kept");
+        }
+        keep_machine_credential(&dir);
+    }
+    true
 }
 
 /// The secrets the proxy serves now (at most [`POLICY_TTL`] old): the
