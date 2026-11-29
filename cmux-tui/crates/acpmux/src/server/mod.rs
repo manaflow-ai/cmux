@@ -1394,33 +1394,19 @@ pub async fn serve_unix_with_v2(
     listener: UnixListener,
     v2: Option<Arc<acpmux_core::life::V2>>,
 ) -> Result<()> {
-    // The daemon's beat (`daemon/hung_holder.rs`): this loop runs and accepts. A beat window with
-    // failed accepts and none that worked (EMFILE, a broken listener) writes none, so a waiter
-    // replaces a daemon stuck that way; an idle one beats on.
-    let mut beat = tokio::time::interval(crate::daemon::hung_holder::BEAT_EVERY);
-    beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let (mut failed, mut accepted) = (0u32, 0u32);
-    // This tick is the runtime's beat too (`daemon/runtime_stall.rs`): one timer, not two.
-    let _serving = crate::daemon::runtime_stall::serving();
+    // The daemon's beat (`daemon/hung_holder.rs`), written as this loop accepts: no timer on an
+    // idle daemon; a loop not polled, or failing every accept (EMFILE), writes none.
+    let mut beat = crate::daemon::hung_holder::AcceptBeat::start();
     loop {
-        let next = tokio::select! {
-            next = listener.accept() => next,
-            _ = beat.tick() => {
-                crate::daemon::hung_holder::serve_tick(failed == 0 || accepted > 0);
-                (failed, accepted) = (0, 0);
-                continue;
-            }
-        };
-        let (stream, _) = match next {
+        let (stream, _) = match listener.accept().await {
             Ok(s) => s,
             Err(e) => {
-                failed = failed.saturating_add(1);
                 tracing::warn!("accept failed: {e}");
                 tokio::time::sleep(accept_retry_delay(&e)).await;
                 continue;
             }
         };
-        accepted = accepted.saturating_add(1);
+        beat.accepted();
         serve_accepted(hub.clone(), stream, v2.clone());
     }
 }

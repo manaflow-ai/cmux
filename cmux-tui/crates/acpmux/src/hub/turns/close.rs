@@ -169,6 +169,10 @@ impl Hub {
         if let Some(record) = record
             && !session.replaced.load(Ordering::SeqCst)
         {
+            // A goal still running tells its owner once, `cmux.chat.died/v1` (`chat_died.rs`).
+            if !purge {
+                self.chat_died_soon(session, record.actor.session.clone());
+            }
             self.exit_record_soon(session, record, wchan);
         }
         // Its inbox's timer stops and its senders are answered (`inbox.rs`).
