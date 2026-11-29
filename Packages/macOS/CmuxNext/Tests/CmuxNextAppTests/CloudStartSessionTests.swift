@@ -87,6 +87,9 @@ struct CloudStartSessionTests {
         #expect(connect.hasPrefix("Machine `chat-1` didn't connect, so no agent started there. Its new machine") && !connect.contains("vm-1"), "\(connect)")
         #expect(deleted("ก (x) เรียกใช้ `cmux cloud start-session --target machine:vm-1` อีกครั้ง")?.hasPrefix("ก (x) เรียกใช้ Its") == true)
         #expect(deleted("no steps here") == nil)
+        // The check that refused the route stays last, so the CLI still names it (cmuxterm-hq run 46235580180).
+        let gated = try #require(deleted("Claude's model route isn't available on that machine. Run `cmux cloud start-session --target machine:vm-1 --agent claude` again later, or pick another agent. (route.unavailable: claude.team.no_origin)"))
+        #expect(gated.hasSuffix("Start a new chat to try again on a new machine. (route.unavailable: claude.team.no_origin)") && !gated.contains("vm-1"), "\(gated)")
     }
 
     @Test func aTargetlessStartChecksTheResolvedMachinesComputerHold() async throws {
