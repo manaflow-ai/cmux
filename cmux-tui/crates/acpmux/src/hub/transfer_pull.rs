@@ -47,6 +47,9 @@ use super::*;
 use cmux_json::JsonSet as _;
 use futures::future::BoxFuture;
 
+#[path = "transfer_inline.rs"]
+mod transfer_inline;
+
 /// The file in a move's directory naming the target daemon of a hub move.
 pub(super) const TO_HUB: &str = "to-hub";
 /// The page a pull asks for: its base64 fits a circuit frame ([`MAX_FRAME`]) with room.
@@ -444,9 +447,11 @@ impl Hub {
             }
         };
         let paging = std::time::Instant::now();
+        // The small files the source sent in the body answer their reads here: no round trip.
+        let mut pages = transfer_inline::Ahead::new(pages, transfer_id, body);
         let manifest = match (inline, pull) {
             (Some(manifest), _) => manifest.clone(),
-            (None, Some(pull)) => pull_manifest(&mut *pages, pull).await?,
+            (None, Some(pull)) => pull_manifest(&mut pages, pull).await?,
             (None, None) => return Err(other_move()),
         };
         if !names_this_move(&manifest) {
@@ -468,12 +473,13 @@ impl Hub {
             .await?;
         let receive_id = received.get("receiveId").cloned().unwrap_or(Value::Null);
         let (page_count, page_bytes) =
-            self.pull_files(&mut *pages, manifest, transfer_id, &receive_id, Some(epoch)).await?;
+            self.pull_files(&mut pages, manifest, transfer_id, &receive_id, Some(epoch)).await?;
         let mut from = json!({"sessionId": session_id, "via": "hub", "daemonId": source});
         if let Some(host) = source_host.filter(|h| !h.is_empty()) {
             from.set("host", json!(host));
         }
         let pages_ms = paging.elapsed().as_millis() as u64;
+        let (page_reads, inline_pages) = (pages.reads, pages.inline);
         let mut finish = json!({"receiveId": receive_id, "from": from, "epoch": epoch, "cwd": cwd});
         // The source's folder plan: the chat's own folder here, so its manifest rebinds to it.
         if body.get("sameFolder") == Some(&Value::Bool(true)) {
@@ -510,6 +516,7 @@ impl Hub {
         moved.set(
             "timings",
             json!({"dialMs": dial_ms, "pages": page_count, "pageBytes": page_bytes,
+                   "pageReads": page_reads, "inlinePages": inline_pages,
                    "pagesMs": pages_ms, "finishMs": finish_ms, "via": via,
                    "listedMs": listed.then_some(listed_ms),
                    "finishSteps": finish_steps}),
@@ -811,13 +818,27 @@ impl Hub {
         }
         super::transfer_watch::note_activity(&dir, None);
         // A pre-copied move whose target parked its stage's circuit goes over that circuit, its
-        // manifest inline up to a frame (`transfer_park.rs`); else over the hub.
+        // manifest inline up to a frame (`transfer_park.rs`), and its small files with it
+        // (`transfer_inline.rs`: no page round trip in the freeze); else over the hub.
         if let Some(stage_id) = params.get("stageId").and_then(Value::as_str)
             && body.to_string().len() <= MAX_FRAME / 2
-            && let Some(answered) =
-                self.move_over_circuit(&daemon, stage_id, body.clone(), MOVE_WAIT).await
         {
-            return answered;
+            let mut ahead = body.clone();
+            let budget = transfer_inline::INLINE_PAGES_BUDGET;
+            // Read only for a parked circuit: a move the hub carries pulls its pages.
+            let parked = self.has_parked_move(stage_id);
+            let pages = parked.then(|| self.inline_pages(transfer_id, &body["manifest"], budget));
+            if let Some(pages) = pages.filter(|p| !p.is_empty()) {
+                ahead.set("pages", Value::Array(pages));
+            }
+            if ahead.to_string().len() > MAX_FRAME / 2 {
+                ahead = body.clone();
+            }
+            if let Some(answered) =
+                self.move_over_circuit(&daemon, stage_id, ahead, MOVE_WAIT).await
+            {
+                return answered;
+            }
         }
         // A manifest past one hub message goes by reference: the target pulls it.
         let inline_bytes = body.to_string().len();
