@@ -1327,6 +1327,28 @@ def machine_event(j):
     return out
 
 
+# cmux-platform vmapi/Network.ts's "cloud mesh acl" lines: a 429's budget (the VM API's camelCase QuotaBudget names,
+# so a closed set, not TOKEN) and retry_after_s, the member VMs the writer holds, the ACL version it kept or adopted,
+# members a kept ACL leaves unreached (cmux-platform#2794's detector) and VMs an adopted one carried. Without these, a
+# team whose every ACL write is refused read as bare "backoff"/"held" lines (cloud-carrier-ssh-failover, 2026-11-29:
+# team_d9753ae7's writer held every minute from 19:58Z and the ssh resume ended mesh_pending, budget unreadable).
+MESH_ACL_BUDGETS = frozenset({"firewallRule.perMesh", "firewallRule.perResource", "firewallRule.account",
+                              "aclApply.perMeshPerMinute", "device.perMesh", "mesh.perTenant"})
+MESH_ACL_INTS = ("retry_after_s", "vms", "acl_version", "unreached", "carried")
+
+
+def mesh_acl_fields(j):
+    out = {}
+    for k in MESH_ACL_INTS:
+        v = base.typed(base.INT, j.get(k))
+        if v is not None:
+            out[k] = v
+    budget = j.get("budget")
+    if isinstance(budget, str):
+        out["budget"] = budget if budget in MESH_ACL_BUDGETS else "other"
+    return out
+
+
 def public_log(j):
     """(fields, why): fields only for an allowlisted platform msg or cmux-vm event, else None and the drop reason."""
     if any(k in j for k in base.TENANT_KEYS):
@@ -1358,6 +1380,8 @@ def public_log(j):
     # A gateway mode the claim could not read is null on the line; kept as "null", told apart from no field.
     if msg == "cloud.spare.gateway_read" and "mode" in j and j["mode"] is None:
         out["mode"] = "null"
+    if msg == "cloud mesh acl":
+        out.update(mesh_acl_fields(j))
     if msg in TRACE_MSGS:
         steps = trace_steps(j.get("steps"))
         if steps is not None:

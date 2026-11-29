@@ -637,6 +637,25 @@ class ProjectionTests(unittest.TestCase):
                                       "ms": 812})
         self.assertNotIn("10.0.0.2", json.dumps(row))
 
+    def test_a_mesh_acl_backoff_keeps_its_budget_and_counts(self):
+        # cloud-carrier-ssh-failover 2026-11-29: team_d9753ae7's ACL writer backed off every minute and the reader kept
+        # only msg/team/outcome, so which VM API budget refused it (and over how many VMs) was unreadable.
+        row = logs.line(event({"msg": "cloud mesh acl", "team": TEAM, "outcome": "backoff", "mesh": "mesh_abc",
+                               "vms": 14, "budget": "firewallRule.perMesh", "retry_after_s": 60}))
+        self.assertEqual(row["log"], {"msg": "cloud mesh acl", "team": logs.base.tag(TEAM), "outcome": "backoff",
+                                      "vms": 14, "budget": "firewallRule.perMesh", "retry_after_s": 60})
+        kept = logs.line(event({"msg": "cloud mesh acl", "team": TEAM, "outcome": "kept", "acl_version": 3606,
+                                "vms": 13, "unreached": 13}))
+        self.assertEqual(kept["log"]["acl_version"], 3606)
+        self.assertEqual(kept["log"]["unreached"], 13)
+        # A budget name outside the VM API's known set is never printed as given.
+        odd = logs.line(event({"msg": "cloud mesh acl", "team": TEAM, "outcome": "backoff", "budget": "hunter2 team_x"}))
+        self.assertEqual(odd["log"]["budget"], "other")
+        self.assertNotIn("hunter2", json.dumps(odd))
+        # Other msgs never gain these fields.
+        other = logs.line(event({"msg": LISTED, "team": TEAM, "budget": "firewallRule.perMesh", "vms": 3}))
+        self.assertNotIn("budget", other.get("log", {}))
+
     def test_a_dropped_token_msg_is_named_and_free_text_is_not(self):
         counts = {}
         for msg in ("cloud.someday.new_line", "cloud.someday.new_line", "the merger closes friday",
