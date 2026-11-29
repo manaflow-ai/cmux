@@ -82,6 +82,7 @@ pub type RehydrateHook = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 
 /// Tests: run under chat `id`'s cold lock as it is rehydrated, on whichever thread does it, by
 /// [`rehydrate_pause`]: a test stands in a large archive's decode with it.
+// test-hook-allow: keyed by chat id, and each test sets only its own uuid-named chat's pause
 #[cfg(test)]
 pub(crate) static REHYDRATE_PAUSES: std::sync::Mutex<
     std::collections::BTreeMap<String, std::sync::Arc<dyn Fn() + Send + Sync>>,
