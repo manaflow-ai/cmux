@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.agentPane.statusLine.command.help" : {
+      "comment" : "Settings > Agent Chat > Composer > Status Line Command: what the row does",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A command whose first line of output shows under the message box. It gets the chat's details as JSON on stdin. Empty shows nothing."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أمر يظهر أول سطر من مخرجاته أسفل مربع الرسالة. يتلقى تفاصيل الدردشة بتنسيق JSON عبر stdin. الفارغ لا يعرض شيئًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Naredba čiji se prvi red izlaza prikazuje ispod polja za poruku. Detalje chata dobija kao JSON na stdin. Prazno ne prikazuje ništa."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En kommando, hvis første outputlinje vises under beskedfeltet. Den får chattens detaljer som JSON på stdin. Tom viser intet."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Befehl, dessen erste Ausgabezeile unter dem Nachrichtenfeld erscheint. Er erhält die Chatdetails als JSON über stdin. Leer zeigt nichts."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un comando cuya primera línea de salida aparece bajo el cuadro de mensaje. Recibe los detalles del chat como JSON por stdin. Vacío no muestra nada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une commande dont la première ligne de sortie s’affiche sous la zone de message. Elle reçoit les détails du chat en JSON sur stdin. Vide n’affiche rien."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un comando la cui prima riga di output appare sotto la casella del messaggio. Riceve i dettagli della chat come JSON su stdin. Vuoto non mostra nulla."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "出力の最初の行がメッセージ欄の下に表示されるコマンド。チャットの詳細を JSON として stdin で受け取ります。空欄なら何も表示しません。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ពាក្យបញ្ជាដែលបន្ទាត់ទីមួយនៃលទ្ធផលបង្ហាញនៅក្រោមប្រអប់សារ។ វាទទួលព័ត៌មានលម្អិតនៃការជជែកជា JSON តាម stdin។ ទទេ មិនបង្ហាញអ្វីទេ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "출력의 첫 줄이 메시지 상자 아래에 표시되는 명령입니다. 채팅 정보를 stdin으로 JSON 형식으로 받습니다. 비워 두면 아무것도 표시하지 않습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En kommando der første linje av utdata vises under meldingsfeltet. Den får chattens detaljer som JSON på stdin. Tom viser ingenting."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Polecenie, którego pierwszy wiersz wyniku pojawia się pod polem wiadomości. Otrzymuje szczegóły czatu jako JSON na stdin. Puste nic nie pokazuje."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um comando cuja primeira linha de saída aparece abaixo da caixa de mensagem. Ele recebe os detalhes do chat como JSON no stdin. Vazio não mostra nada."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Команда, первая строка вывода которой показывается под полем сообщения. Она получает данные чата в формате JSON через stdin. Пусто — ничего не показывается."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "คำสั่งที่บรรทัดแรกของผลลัพธ์จะแสดงใต้ช่องข้อความ คำสั่งจะได้รับรายละเอียดแชตเป็น JSON ทาง stdin หากเว้นว่างจะไม่แสดงอะไร"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çıktısının ilk satırı mesaj kutusunun altında görünen bir komut. Sohbetin ayrıntılarını stdin üzerinden JSON olarak alır. Boşsa hiçbir şey göstermez."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Команда, перший рядок виводу якої показується під полем повідомлення. Вона отримує дані чату як JSON через stdin. Порожнє нічого не показує."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lệnh có dòng đầu tiên của đầu ra hiện dưới ô tin nhắn. Lệnh nhận thông tin cuộc trò chuyện dưới dạng JSON qua stdin. Để trống thì không hiện gì."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一个命令，其输出的第一行显示在消息框下方。它通过 stdin 以 JSON 形式接收聊天详情。留空则不显示任何内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一個指令，其輸出的第一行會顯示在訊息框下方。它透過 stdin 以 JSON 格式接收聊天詳細資訊。留空則不顯示任何內容。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
