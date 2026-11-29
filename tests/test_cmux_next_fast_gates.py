@@ -783,9 +783,14 @@ class WorkflowShape(unittest.TestCase):
         # Fork pull requests have no write token: resolve says post=false, the gates still pass or fail.
         self.assertIn("needs.resolve.outputs.post == 'true'", poster["if"])
         self.assertIn('"$PR_REPO" == "$GITHUB_REPOSITORY"', step_named(job(doc, "resolve")["steps"], "Resolve")["run"])
-        # post checks nothing out and runs no repository code: one App token mint, then the post.
+        # post checks nothing out and runs no repository code: the job's deadline for rate-limit waits (#67214),
+        # one App token mint, then the post.
         self.assertEqual([s["name"] for s in poster["steps"]],
-                         ["Mint the status token", "Post the cmux-next/fast-gates status"])
+                         ["Record the job's deadline for rate-limit waits", "Mint the status token",
+                          "Post the cmux-next/fast-gates status"])
+        self.assertNotIn("uses", poster["steps"][0])
+        self.assertIn("JOB_END_EPOCH", poster["steps"][0]["run"])
+        poster = dict(poster, steps=poster["steps"][1:])
         mint = poster["steps"][0]
         self.assertTrue(mint["uses"].startswith("actions/create-github-app-token@"))
         self.assertEqual(mint["with"]["permission-statuses"], "write")
@@ -1043,7 +1048,9 @@ class WorkflowShape(unittest.TestCase):
         # Node never comes from GitHub's node-versions releases (setup-node's download): the tool cache or nodejs.org.
         node = step_named(steps, "Setup Node")
         self.assertNotIn("uses", node)
-        self.assertEqual(node["run"], "scripts/ci/ensure-setup-node.sh 24.22.1")
+        # The version comes from .node-version, the one file every setup-node step reads (#44131).
+        self.assertTrue(node["run"].startswith("scripts/ci/ensure-setup-node.sh "))
+        self.assertIn(".node-version", node["run"])
         self.assertLessEqual(int(node["timeout-minutes"]), 3)
 
     def test_a_warm_runner_skips_unpacking_the_bun_cache_archive(self):
