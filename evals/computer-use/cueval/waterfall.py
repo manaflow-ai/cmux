@@ -6,7 +6,7 @@ init event), then per step model_s (the model's think before the call), screensh
 (a look call's latency less its settle wait), action_s (an acting call's latency less
 its settle wait), settle_s (the server's own state.waited_ms), encode_s (only when the
 server reports one; null otherwise), and final_s (the last tool result to the agent's
-exit, plus the check). The step sums are written next to the per-step list, so a
+final event, its answer complete, plus the check; the agent's exit when it reports none). The step sums are written next to the per-step list, so a
 summary adds the same fields across trials.
 
 fail_cause() names one cause per failed trial, so a run's fails bucket by cause.
@@ -61,7 +61,7 @@ def waterfall(calls: list[dict], meta: dict, reset_s: float | None, check_s: flo
                       "action_s": 0.0 if look else _r(rest), "settle_s": _r(settle if lat is not None else None)})
         if c.get("t_use") is not None and lat is not None:
             last_result = c["t_use"] + lat
-    agent_wall = meta.get("agent_wall_s")
+    agent_wall = meta.get("t_result", meta.get("agent_wall_s"))
     end = last_result if last_result is not None else t_init
     final = None if agent_wall is None else agent_wall - end + (check_s or 0.0)
 
