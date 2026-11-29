@@ -290,6 +290,7 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         FeedRowCell.drawAsync(contentView)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (cell: FeedRowCell, _: UITraitCollection) in
             cell.unread.layer.borderColor = UIColor.cmuxMobileBackground.resolvedColor(with: cell.traitCollection).cgColor
+            if let current = cell.current { cell.applyAvatar(current.harness, host: current.opensTerminal && AgentAvatarMark.terminalShapeEnabled ? .terminal : .chat) }
         }
     }
 
@@ -834,11 +835,16 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         return text
     }
 
-    /// The sender's avatar (`AgentAvatarMark`): the harness symbol on the raised gray circle.
+    /// The sender's avatar (`AgentAvatarMark`): the agent's own mark on a circle tinted with its
+    /// color, or a symbol on the raised gray circle. The images are drawn once per harness and
+    /// shared, so a row only reads the cache.
     /// A terminal agent's event (`FeedItem.opensTerminal`) sits in a rounded square, a chat's in a circle.
     private func applyAvatar(_ harness: String, host: AgentAvatarHost) {
+        let scale = traitCollection.displayScale
+        let rendered = AgentAvatarMark.rendered(harness: harness, side: 40, scale: scale)
         avatar.layer.cornerRadius = AgentAvatarMark.cornerRadius(side: 40, host: host)
-        avatarGlyph.image = AgentAvatarMark.symbol(harness, side: 40)
+        avatar.backgroundColor = rendered.fill
+        avatarGlyph.image = rendered.glyph(dark: traitCollection.userInterfaceStyle == .dark)
     }
 
     private static let fullDate: DateFormatter = {
