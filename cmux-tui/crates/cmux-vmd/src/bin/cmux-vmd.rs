@@ -6,12 +6,15 @@
 //!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--raw-guest-io]
 //!          [--forward-auth-config JSON] [--ingress-listen ADDR]
 //!          [--ingress-tls-listen ADDR --ingress-tls-cert PEM --ingress-tls-key PEM]
+//!          [--block-smtp] [--conn-rate N] [--egress-mbit N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N]
 //!          [--forward-bind 127.0.0.1]   # where port forwards listen; loopback unless set
 //! cmux-vmd fleet fill|place VxG [--host NAME=ORIGIN]... [--registry PATH] ...   (see cmux_vmd::fleet)
 //! ```
 //!
 //! The front door (`cmux_vmd::ingress`) serves nothing unless `--ingress-listen` (plain HTTP,
 //! behind a TLS terminator or tunnel) or `--ingress-tls-listen` is given.
+//! The abuse flags are all off by default; see `net::Limits` and the hq runbook
+//! `docs/cloud/autocloud-abuse-runbook.md`.
 
 use std::path::PathBuf;
 
@@ -50,6 +53,11 @@ async fn main() -> Result<()> {
             cfg.evict_paused = false;
             continue;
         }
+        // Drop guests' outbound tcp/25 (direct mail) and count the attempts.
+        if flag == "--block-smtp" {
+            cfg.limits.block_smtp = true;
+            continue;
+        }
         // Files and exec output cross the vsock as raw bytes, not base64 in JSON (Config::raw_guest_io).
         if flag == "--raw-guest-io" {
             cfg.raw_guest_io = true;
@@ -57,7 +65,7 @@ async fn main() -> Result<()> {
         }
         if flag == "-h" || flag == "--help" {
             println!(
-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--credproxy-rules PATH] [--credproxy-port N] [--forward-auth-config JSON] [--ingress-listen ADDR] [--ingress-tls-listen ADDR --ingress-tls-cert PEM --ingress-tls-key PEM] [--forward-bind IP] [--raw-guest-io]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
+                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--credproxy-rules PATH] [--credproxy-port N] [--forward-auth-config JSON] [--ingress-listen ADDR] [--ingress-tls-listen ADDR --ingress-tls-cert PEM --ingress-tls-key PEM] [--block-smtp] [--conn-rate N] [--egress-mbit N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N] [--forward-bind IP] [--raw-guest-io]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
             );
             return Ok(());
         }
@@ -80,6 +88,17 @@ async fn main() -> Result<()> {
             "--warm-slots" => cfg.warm_slots = value.parse()?,
             "--max-mem-mib" => cfg.max_mem_mib = value.parse()?,
             "--idle-pause-seconds" => cfg.idle_pause_seconds = value.parse()?,
+            "--conn-rate" => cfg.limits.new_conns_per_sec = value.parse()?,
+            "--egress-mbit" => cfg.limits.egress_mbit = value.parse()?,
+            "--egress-pool" => {
+                cfg.limits.egress_pool = value
+                    .split(',')
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.trim().parse().with_context(|| format!("bad pool address {s:?}")))
+                    .collect::<Result<_>>()?;
+            }
+            "--quarantine-smtp" => cfg.quarantine_smtp = value.parse()?,
+            "--quarantine-rate" => cfg.quarantine_rate = value.parse()?,
             "--forward-bind" => forward_bind = value.parse()?,
             "--dns" => cfg.dns = value.parse::<std::net::IpAddr>()?.to_string(),
             other => bail!("unknown flag {other}"),
