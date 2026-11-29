@@ -1619,6 +1619,10 @@ case "$*" in
   *cat-file*) exit 0 ;;
   *ls-tree*) printf '100644 blob %040d\\tCargo.toml\\0' 1 ;;
   *rev-parse*) printf '%040d\\n' 1 ;;
+  # The revision's own inputs list (#57274 reads `git show REV:scripts/cmux-next/cmux-tui-tree-inputs.txt`).
+  # Unanswered, the key fell back to fetching the list's blob, which touched the remote marker and read
+  # an empty list: "empty cmux-tui tree input directory ()".
+  *" show "*) printf 'blob Cargo.toml\\n' ;;
   *mktree*)
     # cmux_tui_tree_key.py keeps `git mktree --batch` open and reads one tree id per tree (a
     # blank line ends one), so reading stdin to EOF here deadlocked it. The key is the last tree.
