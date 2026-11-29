@@ -557,7 +557,7 @@ public struct AgentChatTranscript: View {
                     return .handled
                 }
             },
-            empty: AnyView(AgentChatEmptyState(store: store, entrance: true)),
+            empty: AnyView(AgentChatEmptyState(store: store)),
             dock: placement == .owned ? AnyView(AgentChatBottomStack(store: store, surface: surface, bottomPadding: 0)) : nil,
             // Both placements: the controller hosts the circle at a fixed
             // size, 4 pt above the stack's top (verify/jump-button.md).
@@ -647,9 +647,6 @@ extension AgentChatTranscript {
 /// Centered in the space between the header and the composer.
 struct AgentChatEmptyState: View {
     let store: AgentChatStore
-    /// The live chat plays the new-chat entrance (`NewChatEntrance`); a still (a tab card's
-    /// preview) draws the greeting at rest.
-    var entrance = false
 
     var body: some View {
         if store.isLoadingHistory && !store.hasTurns || store.awaitsFirstPrompt {
@@ -657,39 +654,17 @@ struct AgentChatEmptyState: View {
             // (New Task's) is on its way: never the new-chat prompt.
             AgentChatLoadingState(store: store)
         } else if store.isNewChat {
-            NewChatGreeting(store: store, entrance: entrance)
+            VStack(spacing: 12) {
+                // The agent's own mark (the Claude or Codex logo), not a generic glyph.
+                AgentBrandMark(agent: store.summary.harness, size: 24, style: .brand)
+                    .frame(width: 48, height: 48)
+                    .background(Color.cmuxMobileSurfaceRaised, in: .circle)
+                Text("What should \(store.summary.agentName) do?").font(.title3.weight(.semibold))
+                Text("\(store.summary.workspaceTitle) on \(store.summary.macName)").font(.subheadline).foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.center)
+            .accessibilityElement(children: .combine)
         }
-    }
-}
-
-/// The new-chat prompt: the agent's mark, "What should <agent> do?" and where it runs, settling
-/// in on the entrance's spring the first time the chat shows (`NewChatEntrance`).
-struct NewChatGreeting: View {
-    let store: AgentChatStore
-    private let style: NewChatEntrance.Style
-    @State private var settled: Bool
-
-    init(store: AgentChatStore, entrance: Bool) {
-        self.store = store
-        style = NewChatEntrance.Style.current
-        _settled = State(initialValue: !entrance || store.newChatEntrance.greeting || UIAccessibility.isReduceMotionEnabled)
-    }
-
-    var body: some View {
-        VStack(spacing: 12) {
-            // The agent's own mark (the Claude or Codex logo), not a generic glyph.
-            AgentBrandMark(agent: store.summary.harness, size: 24, style: .brand)
-                .frame(width: 48, height: 48)
-                .background(Color.cmuxMobileSurfaceRaised, in: .circle)
-                .newChatEntrance(.mark, style: style, settled: settled)
-            Text("What should \(store.summary.agentName) do?").font(.title3.weight(.semibold))
-                .newChatEntrance(.title, style: style, settled: settled)
-            Text("\(store.summary.workspaceTitle) on \(store.summary.macName)").font(.subheadline).foregroundStyle(.secondary)
-                .newChatEntrance(.detail, style: style, settled: settled)
-        }
-        .multilineTextAlignment(.center)
-        .accessibilityElement(children: .combine)
-        .releasesNewChatEntrance($settled) { [store] in store.newChatEntrance.greeting = true }
     }
 }
 
@@ -796,24 +771,16 @@ public struct AgentChatBottomStack: View {
     /// queued prompts) and their spacing.
     @State private var composerOffset: CGFloat = 0
     nonisolated private static let stackSpace = "AgentChatBottomStack"
-    /// The composer has settled into place (`NewChatEntrance`): false only while a new chat's
-    /// composer rises in. Typing works throughout; the motion is render only.
-    @State private var composerSettled: Bool
-    private let entranceStyle: NewChatEntrance.Style
 
     public init(store: AgentChatStore, surface: AgentChatSurface) {
-        self.init(store: store, surface: surface, bottomPadding: 8)
+        self.store = store
+        self.surface = surface
     }
 
     init(store: AgentChatStore, surface: AgentChatSurface, bottomPadding: CGFloat) {
         self.store = store
         self.surface = surface
         self.bottomPadding = bottomPadding
-        entranceStyle = NewChatEntrance.Style.current
-        // Only a new chat's first showing rises in; a chat with history, one still loading it,
-        // or a second visit draws the composer in place.
-        _composerSettled = State(initialValue: !store.isNewChat || store.awaitsFirstPrompt || store.newChatEntrance.composer
-            || UIAccessibility.isReduceMotionEnabled)
     }
 
     public var body: some View {
@@ -879,12 +846,8 @@ public struct AgentChatBottomStack: View {
                         }
                         // The layout-shift count: the drawn composer must not move or resize in
                         // its dock on its own (the offline-send stall flipped it between one and
-                        // two rows every frame). Before the entrance, which is render only.
+                        // two rows every frame).
                         .layoutShiftTracked(inHost: "composer")
-                        // After the geometry reader: the entrance is render only, so the stack's
-                        // measured place (the transcript's inset, the keyboard pin) is the resting one.
-                        .newChatEntrance(.composer, style: entranceStyle, settled: composerSettled)
-                        .releasesNewChatEntrance($composerSettled) { [store] in store.newChatEntrance.composer = true }
                         // Collapsed or open: the capsule a chat with turns opens on builds no text field.
                         .chatReadyMarkOnShow()
                         .transition(.opacity)
