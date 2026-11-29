@@ -1120,6 +1120,7 @@ fn sync_status_answers_the_contract_for_the_mounted_overlay() {
     let projected = Arc::new(Projected {
         link,
         digest: AtomicU64::new(0),
+        read_only: false,
         at: home.path().join("at"),
         mounted: Mutex::new(None),
         overlay: Arc::new(overlay),
