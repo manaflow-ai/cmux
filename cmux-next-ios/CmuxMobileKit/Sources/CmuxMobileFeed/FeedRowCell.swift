@@ -669,6 +669,9 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         composerText.value?.becomeFirstResponder()
     }
 
+    /// The reply field has the keyboard.
+    var replyFocused: Bool { composerText.value?.isFirstResponder == true }
+
     private func applyFooter(_ layout: FeedRowLayout) {
         let styles = NativeTextStyles(category: traitCollection.preferredContentSizeCategory)
         let font = styles.font(.footnote)

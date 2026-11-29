@@ -64,13 +64,9 @@ struct FeedCollection: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: FeedCollectionController, context: Context) {
         context.coordinator.update(items: items, header: header, signature: headerSignature, headerContent: headerContent)
-        // Room under the last row for the New Task button that floats over the list's bottom.
-        let bottomRoom = context.environment.cmuxMobileFloatingBottomRoom
-        let list = controller.collection
-        if list.contentInset.bottom != bottomRoom {
-            list.contentInset.bottom = bottomRoom
-            list.verticalScrollIndicatorInsets.bottom = bottomRoom
-        }
+        // Room under the last row for the New Task button that floats over the list's bottom (the
+        // list owns its bottom inset: a keyboard over it replaces the room).
+        context.coordinator.setBottomRoom(context.environment.cmuxMobileFloatingBottomRoom)
     }
 }
 
@@ -197,6 +193,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         headerSizer.sizingOptions = []
         headerSizer.view.backgroundColor = .clear
         observeSwipe()
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChangeFrame(_:)),
+                                               name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
     }
 
     // MARK: Building the view
@@ -1258,9 +1256,17 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     func rowToggleReply(_ id: String) {
         let opening = !(states[id]?.replying ?? false)
         mutateState(id) { $0.replying = opening }
-        guard opening, let indexPath = dataSource?.indexPath(for: id) else { return }
-        collectionView?.scrollToRow(at: indexPath, at: .bottom, animated: true)
+        // No scroll before the keyboard rises: a scroll to the row's bottom here moved the row down
+        // to where the keyboard then covered the field. The keyboard's frame says whether the field
+        // needs a move at all (keyboardWillChangeFrame), and the list makes it with the keyboard.
+        replyToReveal = opening ? id : nil
+        guard opening else { return }
         cell(id)?.focusComposer()
+        // A keyboard already up (another row's reply) may post no new frame: show this field now.
+        if let list = collectionView, keyboardTop(list) != nil {
+            replyToReveal = nil
+            withKeyboardAnimation { self.revealReply(id) }
+        }
     }
 
     func rowReplyDraft(_ id: String, _ text: String) {
@@ -1270,15 +1276,123 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         state.replyDraft = text
         states[id] = state
         // Only a new line count changes the row; otherwise the field grows nothing.
-        guard let item = items[id], let before, let old = layouts.cached(before) else { return refreshRows([id], animated: false) }
+        guard let item = items[id], let before, let old = layouts.cached(before) else {
+            refreshRows([id], animated: false)
+            return revealReply(id)
+        }
         let layout = makeLayout(key(for: item))
         layouts.store(layout, for: layout.key)
         if abs(layout.height - old.height) > 0.25 || (layout.composer?.height != old.composer?.height) {
             refreshRows([id], animated: false)
+            // A new line grew the field: it stays above the keyboard.
+            revealReply(id)
         } else {
             shownKeys[id] = layout.key
             shownHeights[id] = layout.height
             cell(id)?.apply(layout, item: items[id], settled: rowsSettled)
+        }
+    }
+
+    // MARK: Keyboard
+
+    /// The keyboard's end frame from its last notification, in screen coordinates.
+    private var keyboardEnd: CGRect?
+    private var keyboardDuration: TimeInterval = 0.25
+    private var keyboardCurve = UIView.AnimationCurve.easeInOut.rawValue
+    /// The list's bottom inset with no keyboard: room for the New Task button over its bottom.
+    private var bottomRoom: CGFloat = 0
+    /// The row whose Reply was just tapped: its field shows above the keyboard once the keyboard's frame is known.
+    private var replyToReveal: String?
+
+    func setBottomRoom(_ room: CGFloat) {
+        guard abs(room - bottomRoom) > 0.25 else { return }
+        bottomRoom = room
+        applyBottomInset()
+    }
+
+    /// The keyboard rises, changes height or goes down: the list's bottom inset follows it, and a reply
+    /// field with the keyboard shows above it, both in the keyboard's own animation.
+    @objc private func keyboardWillChangeFrame(_ note: Notification) {
+        guard let info = note.userInfo, let end = (info[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
+        keyboardEnd = end
+        keyboardDuration = info[UIResponder.keyboardAnimationDurationUserInfoKey] as? TimeInterval ?? 0.25
+        keyboardCurve = info[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int ?? UIView.AnimationCurve.easeInOut.rawValue
+        guard let list = collectionView, list.window != nil else { return }
+        let up = keyboardTop(list) != nil
+        // The field that has the keyboard; the one whose Reply just asked for it only for this first
+        // frame (it may not be first responder yet), never for a later keyboard of another field.
+        let reply = up ? visibleCells.first(where: \.replyFocused)?.layout?.key.item.id ?? replyToReveal : nil
+        replyToReveal = nil
+        withKeyboardAnimation {
+            self.applyBottomInset()
+            if let reply { self.revealReply(reply) } else if !up { self.backToEnd(list) }
+        }
+    }
+
+    /// The safe area changed (the host lays the list out above the keyboard, or gives the keyboard as
+    /// safe area, or takes it back): the bottom inset is measured again, and with no keyboard a list
+    /// left past its end comes back to it.
+    func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {
+        applyBottomInset()
+        if keyboardTop(scrollView) == nil { backToEnd(scrollView) }
+    }
+
+    /// The docked keyboard's top in the list's coordinates; nil when no keyboard covers the window's
+    /// bottom (hidden, or floating on an iPad).
+    private func keyboardTop(_ list: UIScrollView) -> CGFloat? {
+        guard let end = keyboardEnd, let window = list.window else { return nil }
+        let frame = window.convert(end, from: window.screen.coordinateSpace)
+        guard frame.height > 0, frame.minY < window.bounds.maxY - 0.5, frame.maxY >= window.bounds.maxY - 1 else { return nil }
+        return list.convert(frame, from: window).minY
+    }
+
+    private func applyBottomInset() {
+        guard let list = collectionView else { return }
+        let top = keyboardTop(list)
+        let inset = FeedReplyReveal.bottomInset(keyboardUp: top != nil, covered: top.map { max(0, list.bounds.maxY - $0) } ?? 0,
+                                                systemInset: list.adjustedContentInset.bottom - list.contentInset.bottom, room: bottomRoom)
+        guard abs(list.contentInset.bottom - inset) > 0.25 else { return }
+        trace("bottom inset \(Int(list.contentInset.bottom))->\(Int(inset)) keyboard=\(top.map { "\(Int($0 - list.contentOffset.y))" } ?? "none")")
+        list.contentInset.bottom = inset
+        list.verticalScrollIndicatorInsets.bottom = inset
+    }
+
+    /// Moves the list as little as it can so row `id`'s reply field shows `FeedReplyReveal.gap` above the
+    /// keyboard: not at all when it already does, or when no keyboard is up. Runs in the caller's animation.
+    private func revealReply(_ id: String) {
+        guard let list = collectionView, let top = keyboardTop(list), let indexPath = dataSource?.indexPath(for: id),
+              let item = items[id], let composer = layouts.cached(key(for: item))?.composer else { return }
+        let row = list.rectForRow(at: indexPath)
+        let field = composer.offsetBy(dx: row.minX, dy: row.minY)
+        let inset = list.adjustedContentInset
+        let minOffset = -inset.top
+        let y = FeedReplyReveal.offset(
+            field: field, offset: list.contentOffset.y, visibleTop: list.contentOffset.y + inset.top,
+            // The keyboard's top, or the list's own bottom when the host already ends it there.
+            keyboardTop: min(top, list.bounds.maxY - (inset.bottom - list.contentInset.bottom)),
+            minOffset: minOffset, maxOffset: list.contentSize.height + inset.bottom - list.bounds.height
+        )
+        guard abs(y - list.contentOffset.y) > 0.25 else { return }
+        trace("reply \(id) field \(Int(field.minY - list.contentOffset.y))-\(Int(field.maxY - list.contentOffset.y)) keyboard \(Int(top - list.contentOffset.y)) offset \(Int(list.contentOffset.y))->\(Int(y))")
+        list.contentOffset.y = y
+    }
+
+    /// The keyboard went down: a list shown past its end (a field revealed near the end) comes back to
+    /// its end with the keyboard, never later on the next touch; anywhere else it stays where it is.
+    private func backToEnd(_ list: UIScrollView) {
+        guard !list.isTracking, !list.isDecelerating else { return }
+        let end = max(-list.adjustedContentInset.top, list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height)
+        guard list.contentOffset.y > end + 0.25 else { return }
+        trace("keyboard down: back to the end \(Int(list.contentOffset.y))->\(Int(end))")
+        list.contentOffset.y = end
+    }
+
+    /// Runs `changes` on the keyboard's curve and duration (its last notification's).
+    private func withKeyboardAnimation(_ changes: @escaping () -> Void) {
+        guard keyboardDuration > 0 else { return changes() }
+        let curve = UIView.AnimationOptions(rawValue: UInt(max(0, keyboardCurve)) << 16)
+        UIView.animate(withDuration: keyboardDuration, delay: 0, options: [curve, .beginFromCurrentState, .allowUserInteraction]) {
+            changes()
         }
     }
 
