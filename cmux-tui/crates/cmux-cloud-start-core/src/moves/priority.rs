@@ -568,7 +568,7 @@ mod tests {
             signed_in: true,
             plan_known: true,
             chats: vec![Chat { at: At::Cloud, ..chat("s") }],
-            ..signed_out.clone()
+            ..signed_out
         };
         // In Cloud already: not blocked (Local must bring it back), but the gate still closes.
         let in_cloud = control(&no_plan);
