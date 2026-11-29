@@ -9,6 +9,7 @@
 
 pub mod abuse;
 pub mod cmd;
+pub mod credproxy;
 pub mod fc;
 pub mod host;
 pub mod net;

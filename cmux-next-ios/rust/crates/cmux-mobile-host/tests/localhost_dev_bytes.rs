@@ -248,7 +248,7 @@ Connection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nSec
                             None => (0, false),
                         }
                     };
-                    let etag = format!("{:x}-{query}", bytes);
+                    let etag = format!("{bytes:x}-{query}");
                     let cache = if immutable { "max-age=31536000,immutable" } else { "no-cache" };
                     let kind = if file == "/" { "text/html" } else { "text/javascript" };
                     if head.contains(&format!("If-None-Match: W/\"{etag}\"")) {
