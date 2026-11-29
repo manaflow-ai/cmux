@@ -10,6 +10,7 @@
 //! Ops: `wallpaper.NAME` (see [`call`]).
 
 pub mod art_fit;
+pub mod catalog;
 pub mod dynamic;
 pub mod glow;
 pub mod light;
@@ -555,6 +556,6 @@ pub fn call(name: &str, request: &Value) -> OpResult {
             let r: R = parse(request)?;
             reply(&signals::selection(&r.path, r.frame, r.dark))
         }
-        _ => Err(OpError::Unknown),
+        _ => catalog::call(name, request),
     }
 }

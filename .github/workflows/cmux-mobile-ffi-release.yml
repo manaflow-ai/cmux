@@ -43,14 +43,14 @@ on:
         required: false
       CMUX_PR_AUTOFIX_APP_KEY:
         required: false
-      # Declared so the called jobs' references parse (a called workflow knows
-      # only the secrets it declares; workflow_start_lint, run 46209879344).
-      # The caller never passes these: the jobs that read them name the
-      # ffi-release environment, whose secret GitHub uses in a called job.
-      CMUX_FFI_RELEASE_APP_ID:
-        required: false
-      CMUX_FFI_RELEASE_APP_KEY:
-        required: false
+      # CMUX_FFI_RELEASE_APP_ID and CMUX_FFI_RELEASE_APP_KEY are not declared
+      # here on purpose. Declared, a called job's secrets.NAME is the caller's
+      # value, and the caller never passes them, so it was empty and the
+      # publish's create-github-app-token failed with no app-id (run
+      # 46247187514). Undeclared, the publish and repin jobs read them from
+      # their own ffi-release environment. actionlint does not know about
+      # environment secrets in a called workflow; .github/actionlint.yaml
+      # ignores that one finding for this file.
   # Kept for the manual workflow_dispatch below (a republish by hand): GitHub
   # registers a workflow off the default branch only once an event runs it, and
   # `gh workflow run` answers 404 for one it never registered (run 46195253810).
