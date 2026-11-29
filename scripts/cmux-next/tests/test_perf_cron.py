@@ -6455,9 +6455,39 @@ class SideLinuxRequestTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertTrue(cron.store_side(state, "web-ui-ladder", d, "u", self.NOW))
         self.assertEqual(state["part_stored"]["web-ui-ladder"]["sha"], self.CDF)
-        # web-ui-flat ties web-ui-ladder's run cap and goes first; once it holds this tip, the yielded ladder is next.
-        state["part_stored"]["web-ui-flat"] = dict(state["part_stored"]["web-ui-ladder"], sha=self.TIP)
-        self.assertEqual(cron.side_linux_pick(state, self.TIP, self.NOW, True, True), "web-ui-ladder")
+        # The yielded ladder goes after every goal part not asked within SIDE_STALE_HOURS, and is asked again once
+        # each of those was asked (each yielding too: the 2026-11-29 offline pool), least recently asked first.
+        t, order = self.NOW, []
+        while True:
+            t += datetime.timedelta(minutes=20)
+            part = cron.side_linux_pick(state, self.TIP, t, True, True)
+            order.append(part)
+            if part == "web-ui-ladder" or len(order) > 20:
+                break
+            cron.side_ask(state, part, self.TIP, t)
+            state["side_asks"][part]["answered_at"] = cron.iso(t)
+        self.assertEqual(order[-1], "web-ui-ladder", order)
+        self.assertGreater(len(order), 1, "not first again while others were never asked")
+        self.assertEqual(len(set(order)), len(order), "each other part asked once before the ladder again")
+
+    def test_a_part_that_keeps_yielding_does_not_starve_the_others(self):
+        # 2026-11-29: infinite-items (no stored row) yielded at each new tip, 10:53Z-13:54Z, and was picked first
+        # each time; web-ui-ladder, asked once at 10:52Z, never again.
+        state, t = self.state(), self.NOW
+        asked = []
+        for i in range(12):
+            tip = f"{i:x}" * 40
+            t += datetime.timedelta(minutes=20)
+            part = cron.side_linux_pick(state, tip[:40], t, True, True)
+            if not part:
+                break
+            asked.append(part)
+            cron.side_ask(state, part, tip[:40], t)
+            state["side_asks"][part]["answered_at"] = cron.iso(t)
+        goal = {p["name"] for p in cron.PARTS if p.get("where") == "linux" and cron.side_goal(p["name"])
+                and p["name"] not in cron.LINUX_RUNNER_ONLY}
+        n = len(goal)
+        self.assertEqual(set(asked[:n]), goal, asked)
 
     def test_each_side_answer_notes_its_outcome_at_the_side_sha(self):
         def answer(state, result, report=None):

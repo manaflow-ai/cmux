@@ -5972,6 +5972,15 @@ def side_linux_pick(state, tip, t, controller, has_script, supported=None):
         # job first (linux_job_minutes: its run_seconds, or the default cap): one Linux pass stores every part's rows
         # at once, and in PARTS order web-ui-god's 145-minute job went ahead of the 40-55 minute goal parts.
         key = (0, iso(at), linux_job_minutes(name)) if at else (1, "", linux_job_minutes(name))
+        # A part asked within SIDE_STALE_HOURS whose rows are still stale was not answered with rows (its ask yielded
+        # or failed): it goes after every part not asked that recently, least recently asked first. 2026-11-29 the
+        # controller's pool host was offline, every side ask yielded, and since tries count per tip (the tip moves
+        # every few minutes) infinite-items, which stored no row, ranked first on each of 9 ticks from 10:53Z to
+        # 13:54Z; web-ui-ladder, asked once at 10:52Z, was never asked again, so NOW's sim_ladder_marginal_ratio_max
+        # kept its 03:33Z row while cmux#67366 sat merged and unread.
+        last = parse_started(ask.get("asked_at"))
+        recent = last and hours_between(last, t) < SIDE_STALE_HOURS
+        key = (1, iso(last), *key) if recent else (0, "", *key)
         if best is None or key < best[0]:
             best = (key, name)
     return best[1] if best else ""
