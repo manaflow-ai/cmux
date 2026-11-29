@@ -729,8 +729,9 @@ mod tests {
 
     #[test]
     fn a_session_scope_gets_memory_a_throttle_below_it_a_task_cap_and_a_cpu_weight() {
-        // huge-blue: 63 GB.
-        let props = properties(&from(&[]), 63 * GIB);
+        // huge-blue: 63 GB, with swap.
+        let props =
+            properties_with_swap(&from(&[("ACPMUX_SESSION_SWAP_MB", "0")]), 63 * GIB, 8 * GIB);
         let half = 63 * GIB / 2;
         assert_eq!(
             joined(&props),
@@ -738,6 +739,11 @@ mod tests {
                 "-p MemoryMax={half} -p MemoryHigh={} -p TasksMax=4096 -p CPUWeight=50 -p IOWeight=50",
                 half / 10 * 9
             )
+        );
+        // Without swap a throttle stalls the agent forever instead of failing the tool: none.
+        assert_eq!(
+            joined(&properties(&from(&[]), 63 * GIB)),
+            format!("-p MemoryMax={half} -p TasksMax=4096 -p CPUWeight=50 -p IOWeight=50")
         );
     }
 
@@ -817,7 +823,7 @@ mod tests {
         ]);
         assert_eq!(
             joined(&properties(&get, 64 * GIB)),
-            "-p MemoryMax=536870912 -p MemoryHigh=483183819 -p TasksMax=1000 -p CPUWeight=40 -p IOWeight=50"
+            "-p MemoryMax=536870912 -p TasksMax=1000 -p CPUWeight=40 -p IOWeight=50"
         );
         // An explicit throttle; one above the ceiling is the ceiling.
         let get =
@@ -865,7 +871,7 @@ mod tests {
             argv.join(" "),
             "/usr/bin/systemd-run --user --scope --quiet --collect \
              --slice=acpmuxsessions.slice --description=acpmux session s1 \
-             -p MemoryMax=536870912 -p MemoryHigh=483183819 -p TasksMax=4096 -p CPUWeight=50 \
+             -p MemoryMax=536870912 -p TasksMax=4096 -p CPUWeight=50 \
              -p IOWeight=50 --"
         );
         // The probe stays out of the slice.
