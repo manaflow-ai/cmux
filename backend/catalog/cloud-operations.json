@@ -2418,6 +2418,13 @@
             "name": "int64"
           }
         },
+        "size_pinned": {
+          "required": false,
+          "type": {
+            "kind": "ref",
+            "name": "CloudMachinePinState"
+          }
+        },
         "revision": {
           "required": true,
           "type": {
@@ -2490,6 +2497,42 @@
             "min_length": 1,
             "max_length": 200,
             "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
+          }
+        }
+      }
+    },
+    "CloudMachinePinState": {
+      "kind": "object",
+      "fields": {
+        "at": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "int64"
+          }
+        },
+        "by": {
+          "required": true,
+          "type": {
+            "kind": "ref",
+            "name": "UserId"
+          }
+        },
+        "for": {
+          "required": false,
+          "type": {
+            "kind": "primitive",
+            "name": "string",
+            "min_length": 1,
+            "max_length": 500,
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
+          }
+        },
+        "until": {
+          "required": false,
+          "type": {
+            "kind": "primitive",
+            "name": "int64"
           }
         }
       }
@@ -29517,6 +29560,35 @@
             ],
             "additionalProperties": true
           },
+          "CloudMachinePinState": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "by": {
+                "$ref": "#/$defs/UserId"
+              },
+              "for": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
+              },
+              "until": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "at",
+              "by"
+            ],
+            "additionalProperties": true
+          },
           "Revision": {
             "type": "string",
             "pattern": "^[0-9]+$",
@@ -29792,6 +29864,9 @@
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
+              },
+              "size_pinned": {
+                "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
                 "$ref": "#/$defs/Revision"
@@ -31476,6 +31551,35 @@
             ],
             "additionalProperties": true
           },
+          "CloudMachinePinState": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "by": {
+                "$ref": "#/$defs/UserId"
+              },
+              "for": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
+              },
+              "until": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "at",
+              "by"
+            ],
+            "additionalProperties": true
+          },
           "Revision": {
             "type": "string",
             "pattern": "^[0-9]+$",
@@ -31751,6 +31855,9 @@
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
+              },
+              "size_pinned": {
+                "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
                 "$ref": "#/$defs/Revision"
@@ -32504,6 +32611,35 @@
             ],
             "additionalProperties": true
           },
+          "CloudMachinePinState": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "by": {
+                "$ref": "#/$defs/UserId"
+              },
+              "for": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
+              },
+              "until": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "at",
+              "by"
+            ],
+            "additionalProperties": true
+          },
           "Revision": {
             "type": "string",
             "pattern": "^[0-9]+$",
@@ -32779,6 +32915,9 @@
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
+              },
+              "size_pinned": {
+                "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
                 "$ref": "#/$defs/Revision"
@@ -33157,6 +33296,35 @@
             ],
             "additionalProperties": true
           },
+          "CloudMachinePinState": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "by": {
+                "$ref": "#/$defs/UserId"
+              },
+              "for": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
+              },
+              "until": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "at",
+              "by"
+            ],
+            "additionalProperties": true
+          },
           "Revision": {
             "type": "string",
             "pattern": "^[0-9]+$",
@@ -33432,6 +33600,9 @@
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
+              },
+              "size_pinned": {
+                "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
                 "$ref": "#/$defs/Revision"
@@ -33728,6 +33899,35 @@
             ],
             "additionalProperties": true
           },
+          "CloudMachinePinState": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "by": {
+                "$ref": "#/$defs/UserId"
+              },
+              "for": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
+              },
+              "until": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "at",
+              "by"
+            ],
+            "additionalProperties": true
+          },
           "Revision": {
             "type": "string",
             "pattern": "^[0-9]+$",
@@ -34003,6 +34203,9 @@
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
+              },
+              "size_pinned": {
+                "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
                 "$ref": "#/$defs/Revision"
@@ -34297,6 +34500,35 @@
             ],
             "additionalProperties": true
           },
+          "CloudMachinePinState": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "by": {
+                "$ref": "#/$defs/UserId"
+              },
+              "for": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
+              },
+              "until": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "at",
+              "by"
+            ],
+            "additionalProperties": true
+          },
           "Revision": {
             "type": "string",
             "pattern": "^[0-9]+$",
@@ -34572,6 +34804,9 @@
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
+              },
+              "size_pinned": {
+                "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
                 "$ref": "#/$defs/Revision"
@@ -35145,6 +35380,35 @@
             ],
             "additionalProperties": true
           },
+          "CloudMachinePinState": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "by": {
+                "$ref": "#/$defs/UserId"
+              },
+              "for": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
+              },
+              "until": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "at",
+              "by"
+            ],
+            "additionalProperties": true
+          },
           "Revision": {
             "type": "string",
             "pattern": "^[0-9]+$",
@@ -35420,6 +35684,9 @@
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
+              },
+              "size_pinned": {
+                "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
                 "$ref": "#/$defs/Revision"
@@ -35707,6 +35974,35 @@
             ],
             "additionalProperties": true
           },
+          "CloudMachinePinState": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "by": {
+                "$ref": "#/$defs/UserId"
+              },
+              "for": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
+              },
+              "until": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "at",
+              "by"
+            ],
+            "additionalProperties": true
+          },
           "Revision": {
             "type": "string",
             "pattern": "^[0-9]+$",
@@ -35982,6 +36278,9 @@
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
+              },
+              "size_pinned": {
+                "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
                 "$ref": "#/$defs/Revision"
@@ -36280,6 +36579,35 @@
             ],
             "additionalProperties": true
           },
+          "CloudMachinePinState": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "by": {
+                "$ref": "#/$defs/UserId"
+              },
+              "for": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
+              },
+              "until": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "at",
+              "by"
+            ],
+            "additionalProperties": true
+          },
           "Revision": {
             "type": "string",
             "pattern": "^[0-9]+$",
@@ -36556,6 +36884,9 @@
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
               },
+              "size_pinned": {
+                "$ref": "#/$defs/CloudMachinePinState"
+              },
               "revision": {
                 "$ref": "#/$defs/Revision"
               }
@@ -36603,6 +36934,30 @@
             "type": {
               "kind": "ref",
               "name": "CloudMachineSize"
+            }
+          },
+          "pin": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "boolean"
+            }
+          },
+          "pin_for": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 500,
+              "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
+            }
+          },
+          "pin_until": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "int64"
             }
           },
           "expected_revision": {
@@ -36690,6 +37045,20 @@
           },
           "size": {
             "$ref": "#/$defs/CloudMachineSize"
+          },
+          "pin": {
+            "type": "boolean"
+          },
+          "pin_for": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
+          },
+          "pin_until": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -36883,6 +37252,35 @@
             ],
             "additionalProperties": true
           },
+          "CloudMachinePinState": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "by": {
+                "$ref": "#/$defs/UserId"
+              },
+              "for": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
+              },
+              "until": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "at",
+              "by"
+            ],
+            "additionalProperties": true
+          },
           "Revision": {
             "type": "string",
             "pattern": "^[0-9]+$",
@@ -37158,6 +37556,9 @@
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
+              },
+              "size_pinned": {
+                "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
                 "$ref": "#/$defs/Revision"
@@ -37451,6 +37852,35 @@
             ],
             "additionalProperties": true
           },
+          "CloudMachinePinState": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "by": {
+                "$ref": "#/$defs/UserId"
+              },
+              "for": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
+              },
+              "until": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "at",
+              "by"
+            ],
+            "additionalProperties": true
+          },
           "Revision": {
             "type": "string",
             "pattern": "^[0-9]+$",
@@ -37726,6 +38156,9 @@
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
+              },
+              "size_pinned": {
+                "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
                 "$ref": "#/$defs/Revision"
@@ -38013,6 +38446,35 @@
             ],
             "additionalProperties": true
           },
+          "CloudMachinePinState": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "by": {
+                "$ref": "#/$defs/UserId"
+              },
+              "for": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
+              },
+              "until": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "at",
+              "by"
+            ],
+            "additionalProperties": true
+          },
           "Revision": {
             "type": "string",
             "pattern": "^[0-9]+$",
@@ -38288,6 +38750,9 @@
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
+              },
+              "size_pinned": {
+                "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
                 "$ref": "#/$defs/Revision"
@@ -40229,6 +40694,35 @@
             ],
             "additionalProperties": true
           },
+          "CloudMachinePinState": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "by": {
+                "$ref": "#/$defs/UserId"
+              },
+              "for": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
+              },
+              "until": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "at",
+              "by"
+            ],
+            "additionalProperties": true
+          },
           "Revision": {
             "type": "string",
             "pattern": "^[0-9]+$",
@@ -40504,6 +40998,9 @@
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
+              },
+              "size_pinned": {
+                "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
                 "$ref": "#/$defs/Revision"
@@ -42916,6 +43413,35 @@
             ],
             "additionalProperties": true
           },
+          "CloudMachinePinState": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "by": {
+                "$ref": "#/$defs/UserId"
+              },
+              "for": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]*$"
+              },
+              "until": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "at",
+              "by"
+            ],
+            "additionalProperties": true
+          },
           "Revision": {
             "type": "string",
             "pattern": "^[0-9]+$",
@@ -43191,6 +43717,9 @@
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
+              },
+              "size_pinned": {
+                "$ref": "#/$defs/CloudMachinePinState"
               },
               "revision": {
                 "$ref": "#/$defs/Revision"

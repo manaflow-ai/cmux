@@ -5,6 +5,16 @@
 use super::*;
 
 wire_enum! {
+    CloudSessionMachineState {
+        Running = "running",
+        Asleep = "asleep",
+        Waking = "waking",
+        Unresponsive = "unresponsive",
+        Gone = "gone",
+    }
+}
+
+wire_enum! {
     CloudSessionScope {
         Mine = "mine",
         Team = "team",
@@ -887,20 +897,4 @@ wire_enum! {
         Revoked = "revoked",
         Expired = "expired",
     }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct HomeInviteDelivery {
-    pub state: HomeDeliveryState,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provider_id: Option<String>,
-    pub at: Timestamp,
-}
-
-/// An ordinary image attachment the sender uploaded to this conversation (intent, then PUT; image/jpeg or image/webp, at most 512000 bytes); the owner refuses a hash it does not hold with the same type and size. Fetch it with POST /v1/home/attachments/url {hash: image.hash}.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct HomeLinkPreviewImage {
-    pub hash: HomeSha256,
-    pub mime_type: HomeLinkPreviewImageMimeType,
-    pub byte_count: i64,
 }
