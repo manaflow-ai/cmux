@@ -2659,6 +2659,23 @@ function TranscriptView({
         )
           return noQueue;
       }
+      {
+        // DEBUGQD
+        const qd = ((globalThis as any).__qd ??= {});
+        const known = drawnRef.current.get(id);
+        const k = [
+          "vo" + Number(Boolean(versionOnly)),
+          "tok" + String(tokenRows.get(rowsRef.current)),
+          known ? "k" : "nok",
+          known && known.sessionId !== sessionId ? "sid" : "",
+          known && known.width !== rowWidthRef.current ? "w" : "",
+          known && Boolean(known.actions) !== Boolean(actions) ? "act" : "",
+          known && known.status !== (status || undefined) ? "st" : "",
+          known && row !== undefined && (known.open ?? "") !== rowOpenState(sessionId, row) ? "open" : "",
+          id.replace(/-\d+$/, ""),
+        ].join(",");
+        qd[k] = (qd[k] ?? 0) + 1;
+      }
       const measure = () => {
         if (!node.isConnected || node.dataset.rowId !== id) return;
         reportDrawn(
