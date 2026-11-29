@@ -618,6 +618,20 @@ describe("cmux VM image /tmp writer after clean (image roll 42888042827: /tmp/op
     expect(source()).toContain('L.step(vm, "acpmux-probes-quiet", acpmuxProbesQuietCommand(), acpmuxProbesQuietStepMs())');
   });
 
+  test("acpmux-probes-quiet reads the model lists first, so a restart's deferred probes of kept lists start before it looks", async () => {
+    const cmd = bake.acpmuxProbesQuietCommand();
+    const read = cmd.indexOf('timeout 30 "$CMUX_TUI_HOME/.local/bin/acpmux" daemon models');
+    expect(read).toBeGreaterThan(cmd.indexOf("acpmux-probes-no-service"));
+    expect(read).toBeLessThan(cmd.indexOf("t0=$(date +%s)"));
+    expect(cmd).toContain(`sleep ${bake.ACPMUX_KEPT_PROBES_SETTLE_S}`);
+    expect(cmd).toContain("|| echo"); // a read that fails does not fail the step: the 60 s bound still starts them
+    expect(bake.acpmuxProbesQuietCommand(3, "/tmp/x")).not.toContain("daemon models"); // the tests' form has no daemon
+    expect(bake.acpmuxProbesQuietStepMs()).toBeGreaterThan((120 + 300 + 30) * 1000);
+    const result = await runChild("bash", ["-n"], { input: cmd, timeout: 20_000 });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+  });
+
   test("waits for acpmux's model probes (cwd in the unattended folder) to exit before clean", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "acpmux-unattended-"));
     const { spawn } = await import("node:child_process");
