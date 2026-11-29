@@ -101,6 +101,8 @@ OWN_REPOSITORY = {
         "pr_media_git_files fetches only into a `git init --bare` TemporaryDirectory it just made (#67261)",
     "scripts/ci/cmux-next-steps/dev-landing-place-place-the-compile.sh":
         "fetches only into the `git init --bare` $GAP_REPO it just made",
+    "scripts/cmux-next/media/whats-new-clips.py":
+        "pr_media_git_files fetches only into a `git init --bare` TemporaryDirectory it just made (#67261)",
     "webviews/src/agent-session/acpmux/session-info/commandRules.ts":
         "runs no git: it names a shown command line in words, and lists `git clone`'s --depth as a flag to skip",
     "scripts/cmux-next/media/whats-new-clips.py":
