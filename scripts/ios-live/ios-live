@@ -13,12 +13,17 @@
 #   ios-live undo [--all]            take back the newest live Swift patch (or all of them) (lease)
 #   ios-live relaunch [ARG...] | tap X Y | type TEXT | tree | log [N]
 #   ios-live window                  open the Simulator app (Xcode 27: Device Hub) on the live device, in the background
+#   ios-live phone build             the slot's base as a live code build for a real iPhone, built on the slot's Mac
+#                                    and pulled here (lease); nothing builds on this Mac
+#   ios-live phone run UDID [K=V]... sign it for the attached phone UDID, install and launch it linked (this Mac)
+#   ios-live phone patch             your Swift edits, compiled on the slot's Mac, signed here, live on the phone
 #   ios-live ffi-sync FROM_HOST      copy the built Rust FFI from FROM_HOST (a host with Rust iOS targets)
 #   ios-live slots                   every slot on every host: base, holder; and how many are free
 #   ios-live whoami                  the owner name your lease carries (IOS_LIVE_OWNER overrides it)
 #
-# Slots (the default): many always-on iPhones, IOS_LIVE_SLOTS_PER_HOST (default 3) on each of
-# IOS_LIVE_HOSTS (default aws-m4pro-1,aws-m4pro-7,cmux25,cmux26,cmux27,cmux28,cmux29,cmux30,cmux31,cmux32,cmux33, the reserved ios pool). `lease take` holds any
+# Slots (the default): many always-on iPhones, IOS_LIVE_SLOTS_PER_HOST (N, or HOST=N,...[,*=N]; default 6 on a
+# preview host, 3 elsewhere) on each of IOS_LIVE_HOSTS (default: the preview hosts aws-m4pro-1,cmux10s-mac-mini,
+# cmux11s-mac-mini first, then the reserved ios pool aws-m4pro-7,cmux25-33; IOS_LIVE_PREVIEW_HOSTS=0: the pool alone). `lease take` holds any
 # free slot and prints HOST/SLOT; every other command then drives that slot. `lease release [--erase]`
 # puts it back at origin/feat-cmux-next (erasing the device first with --erase) and frees it.
 # IOS_LIVE_AT=HOST/SLOT looks at a slot you do not hold.
@@ -79,10 +84,43 @@ if [[ -z "${IOS_LIVE_HOSTS:-}" && -n "${IOS_LIVE_HOST:-}" ]]; then
   host="$IOS_LIVE_HOST"
 else
   slot_mode=1
-  IFS=', ' read -r -a hosts <<<"${IOS_LIVE_HOSTS:-aws-m4pro-1,aws-m4pro-7,cmux25,cmux26,cmux27,cmux28,cmux29,cmux30,cmux31,cmux32,cmux33}"
+  # The preview hosts come first: Macs that run nothing else (no CI, no runner lending), each with more warm
+  # phones than a pool host, so a `lease take` (and a proof run) lands on one; the ios pool is the fallback
+  # when every preview slot is held. IOS_LIVE_PREVIEW_HOSTS=0: the ios pool alone, in its old order.
+  preview_hosts="aws-m4pro-1,cmux10s-mac-mini,cmux11s-mac-mini"
+  pool_hosts="aws-m4pro-7,cmux25,cmux26,cmux27,cmux28,cmux29,cmux30,cmux31,cmux32,cmux33"
+  default_hosts="$preview_hosts,$pool_hosts"
+  [[ "${IOS_LIVE_PREVIEW_HOSTS:-1}" != 0 ]] || default_hosts="aws-m4pro-1,$pool_hosts"
+  IFS=', ' read -r -a hosts <<<"${IOS_LIVE_HOSTS:-$default_hosts}"
   [[ ${#hosts[@]} -gt 0 ]] || die "IOS_LIVE_HOSTS names no host"
-  per_host="${IOS_LIVE_SLOTS_PER_HOST:-3}"
-  [[ "$per_host" =~ ^[1-9][0-9]?$ ]] || die "bad IOS_LIVE_SLOTS_PER_HOST $per_host"
+  # IOS_LIVE_SLOTS_PER_HOST: N for every host, or HOST=N,...[,*=N] per host. Unnamed: 6 on a preview host
+  # (measured headroom on a 48 GB mini), 3 elsewhere. host_sh passes the host's own count to host.sh.
+  slots_spec="${IOS_LIVE_SLOTS_PER_HOST:-}"
+  slots_for() {  # slots_for HOST: that host's slot count
+    local h="$1" item n="" star=""
+    if [[ "$slots_spec" =~ ^[1-9][0-9]?$ ]]; then echo "$slots_spec"; return; fi
+    local IFS=', '
+    for item in $slots_spec; do
+      [[ "$item" =~ ^([^=]+)=([1-9][0-9]?)$ ]] || die "bad IOS_LIVE_SLOTS_PER_HOST $slots_spec (N, or HOST=N,...[,*=N])"
+      [[ "${BASH_REMATCH[1]}" == "$h" ]] && n="${BASH_REMATCH[2]}"
+      [[ "${BASH_REMATCH[1]}" == "*" ]] && star="${BASH_REMATCH[2]}"
+    done
+    [[ -n "$n" ]] || n="$star"
+    if [[ -z "$n" ]]; then
+      n=3; [[ "${IOS_LIVE_PREVIEW_HOSTS:-1}" == 0 || ",$preview_hosts," != *",$h,"* ]] || n=6
+    fi
+    echo "$n"
+  }
+  for h in "${hosts[@]}"; do slots_for "$h" >/dev/null || exit 1; done
+  # host_env HOST: the counts host.sh gets for HOST. A preview host keeps every slot warm at the tip (the keeper
+  # builds a free, stale slot at most every 10 min; a held slot is never touched), so a take finds a warm phone.
+  host_env() {
+    local n; n="$(slots_for "$1")"
+    printf 'IOS_LIVE_SLOTS_PER_HOST=%s ' "$n"
+    if [[ "${IOS_LIVE_PREVIEW_HOSTS:-1}" != 0 && ",$preview_hosts," == *",$1,"* ]]; then
+      printf 'IOS_LIVE_WARM_SLOTS=%s IOS_LIVE_WARM_EVERY=%s ' "${IOS_LIVE_WARM_SLOTS:-$n}" "${IOS_LIVE_WARM_EVERY:-600}"
+    fi
+  }
   # The slot you hold: HOST SLOT, in a file named for you (one per owner, so sessions never share).
   held_file="${XDG_CACHE_HOME:-$HOME/.cache}/ios-live/held-$(printf '%s' "$owner" | tr -c 'A-Za-z0-9._-' '_')"
   host=""
@@ -207,7 +245,7 @@ host_sh() {
     set -- "$@" "ios-live/$name"
   fi
   local env=""
-  [[ "$slot_mode" == 0 ]] || env="IOS_LIVE_SLOTS_PER_HOST=$per_host ${slot:+IOS_LIVE_SLOT=$slot }${person:+IOS_LIVE_PERSON=$person }"
+  [[ "$slot_mode" == 0 ]] || env="$(host_env "$host")${slot:+IOS_LIVE_SLOT=$slot }${person:+IOS_LIVE_PERSON=$person }"
   script="$pre$(host_boot)
 ${env}bash \$f $(printf '%q ' "$@"); r=\$?; echo; echo __ios_live_rc=\$r"
   # bash on the host whatever its login shell; single-quoted, so the command is barely longer than the script.
@@ -380,6 +418,40 @@ case "$cmd" in
   undo|relaunch) host_sh "$cmd" "$owner" "$@" ;;
   tap) host_sh tap "$owner" "${1:?x}" "${2:?y}" ;;
   type) host_sh type "$owner" "${1:?text}" ;;
+  phone)  # the phone's own Mac runs this: the slot's Mac builds and compiles, this Mac signs, installs and serves
+    phone_out="${IOS_LIVE_PHONE_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/ios-live/phone}"
+    device_sh="$here/../live-code/ios-device.sh"
+    case "${1:-}" in
+      build)
+        t0="$(now)"
+        out="$(host_sh phone-build "$owner")" || { rc=$?; echo "$out"; exit "$rc"; }
+        echo "$out"
+        app="$(sed -n 's/^phone-app //p' <<<"$out" | tail -n 1)"
+        [[ "$app" == *-iphoneos/CmuxMobileApp.app ]] || die "the slot's Mac printed no phone app"
+        mkdir -p "$phone_out/fleet/Demo-iphoneos"
+        rsync -a --delete -e reach "$host:$app/" "$phone_out/fleet/Demo-iphoneos/CmuxMobileApp.app/" 2> >(quiet)
+        echo "$phone_out/fleet/Demo-iphoneos/CmuxMobileApp.app" >"$phone_out/app-path"
+        sed -n 's/^phone-base //p' <<<"$out" | tail -n 1 >"$phone_out/base"
+        echo "ios-live: phone build (slot's Mac build + pull): $(since "$t0") s; next: ios-live phone run UDID" ;;
+      run) shift; bash "$device_sh" run "$phone_out" "$@" ;;
+      patch)
+        t0="$(now)"
+        tmp="$(mktemp)"
+        base="$(make_patch "$tmp")"
+        out="$(host_sh --patch "$tmp" phone-patch "$owner" "$base")" || { rc=$?; rm -f "$tmp"; echo "$out"; exit "$rc"; }
+        rm -f "$tmp"
+        echo "$out"
+        dylib="$(sed -n 's/^patch.py: \([^ ]*\.dylib\) .*/\1/p' <<<"$out" | tail -n 1)"
+        [[ -n "$dylib" ]] || die "the slot's Mac printed no patch"
+        pulled="$(mktemp -d)"
+        rsync -a -e reach "$host:$dylib" "$host:${dylib%.dylib}.json" "$pulled/" 2> >(quiet) \
+          || die "could not pull $(basename "$dylib") from $host"
+        rc=0; bash "$device_sh" place "$phone_out" "$pulled/$(basename "$dylib")" || rc=$?
+        rm -rf "$pulled"
+        echo "ios-live: phone patch end to end (diff, send, compile, pull, sign, apply, redraw): $(since "$t0") s"
+        exit "$rc" ;;
+      *) die "ios-live phone build | run UDID [KEY=VALUE]... | patch" ;;
+    esac ;;
   ffi-sync)  # to the one host, or in slot mode to every host (each slot's build reads the host's copy)
     from="${1:?ffi-sync FROM_HOST}"
     rel=cmux-next-ios/CmuxMobileKit
