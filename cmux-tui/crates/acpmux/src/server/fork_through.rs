@@ -264,9 +264,10 @@ async fn to_session_fork(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
             ));
         }
     };
-    let working = matches!(session.meta().status, SessionStatus::Running | SessionStatus::Waiting);
+    let working =
+        matches!(session.read_meta(|m| m.status), SessionStatus::Running | SessionStatus::Waiting);
     let can_cut = {
-        let harness = session.meta().harness;
+        let harness = session.read_meta(|m| m.harness.clone());
         let cfg = hub.config.read().await;
         cfg.profile(&harness).and_then(|p| crate::config::turn_cut(&harness, p)).is_some()
     };

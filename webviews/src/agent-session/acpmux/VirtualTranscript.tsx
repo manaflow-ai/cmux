@@ -76,7 +76,7 @@ import {
   scrollOrigin,
   writeAnchorScrollTop,
 } from "./conversation/scrollCoordinates";
-import { writeScrollBy, writeScrollTop } from "./conversation/scrollController";
+import { scrollWrites, writeScrollBy, writeScrollTop } from "./conversation/scrollController";
 import { AnchoredTranscript, anchoredListEnabled } from "./conversation/AnchoredTranscript";
 import { createFollowGlide, followRoom } from "./conversation/followGlide";
 import { createTailGlide, type PlacedRows, type TailGlide } from "./conversation/tailGlide";
@@ -98,6 +98,7 @@ import { composerDockMotion } from "./composer/dockMotion.experiment";
 import { acpmuxPerf, type MountedSpan } from "./perf";
 import { layoutWatchWanted, startLayoutWatch } from "./conversation/layoutWatch";
 import { transition, type MotionList, registerListScroll, runningTransition } from "./conversation/motionOwner";
+import { captureRowFlip, endRowFlip, playRowFlip, type RowFlip } from "./conversation/rowFlip";
 import { type RunDisclosure } from "./conversation/transcriptDisclosureModel";
 import { useCountedRender } from "./perfRender";
 import { drewStreamingRow, useStreamingRowCatchUp } from "./streamingRow";
@@ -291,6 +292,7 @@ import {
   restingAnchor,
   warmAnchor,
   warmAnchorTop,
+  heldWarmAnchor,
   heldReaderPlace,
 } from "./transcript/scrollAnchors";
 import { jumpToLatestWith, placeViewWith, pressUpWith } from "./transcript/jumpWiring";
@@ -1088,7 +1090,11 @@ function TranscriptView({
   // Debug measurement (acpmuxPerf): off until the first debug call.
   const renderStart = acpmuxPerf.enabled ? performance.now() : 0;
   acpmuxPerf.span("vt.renders", 1);
-  if (acpmuxPerf.enabled) acpmuxPerf.render("transcript");
+  // Each render pass this body starts, a pass React then throws away (an interrupted transition) too:
+  // `transcript` (useCountedRender above) counts the commits. Both under one name counted every commit
+  // twice, so `transcript_per_stream_event` read 2.6 for a transcript that committed about 1.25 times a
+  // streamed event (composer-typing.bench.ts).
+  if (acpmuxPerf.enabled) acpmuxPerf.render("transcript:body");
   const scrollRef = useRef({ top: 0, delta: 0 });
   /// What the last committed render drew from the scroll offset (`scrollDrawsAt` below): a scroll
   /// frame whose offset draws the same skips the transcript's render (`scrollUnchanged`).
@@ -1311,6 +1317,9 @@ function TranscriptView({
   // The list the motion owner drives (set by the scroller's effect below), and the fold the click's
   // capture already declared a transition for (`declareFold`).
   const motionListRef = useRef<MotionList | undefined>(undefined);
+  /// The list's FLIP of the rows under a disclosure (rowFlip.ts), read before the change and played
+  /// after each placement until its clock ends.
+  const rowFlip = useRef<RowFlip | undefined>(undefined);
   const declaredFold = useRef<string | undefined>(undefined);
   // A disclosure's change (useDisclosure.ts, transcriptDisclosureModel.ts) as one transition of the
   // motion owner, anchored on the row it is drawn in. A click on a fold toggle already declared its
@@ -1998,8 +2007,12 @@ function TranscriptView({
         return;
       }
       const before = rows.getBoundingClientRect().top;
+      const trayBefore = dockTrayRef.current;
       const cardBefore = dockCardRef.current;
       take();
+      // The tray coming, going or taking a line makes room at once, as it always has (`trayHold`
+      // below): the frame the tray first draws in places the rows above it in that same frame.
+      if (Math.abs(dockTrayRef.current - trayBefore) >= 0.5) return;
       const delta = before - rows.getBoundingClientRect().top;
       // A send clearing a tall prompt gives its room back in the send's own frame (the field's height
       // changes at once, fieldGrowth.ts), and on the product's 0 send clock the send's rows land in
@@ -2907,6 +2920,8 @@ function TranscriptView({
   /// between activity rows (Leo, 2026-11-17: "why is there this big gap when i have shit expanded").
   /// Call it outside a commit (a task, a frame, an animation's event, a microtask): it may render.
   const settleMotion = useCallback(() => {
+    endRowFlip(rowFlip.current);
+    rowFlip.current = undefined;
     const threadNode = thread.current;
     if (threadNode) {
       const pinnedRow = pinnedLiveRow(threadNode);
@@ -3635,6 +3650,12 @@ function TranscriptView({
   // while the pointer rests on the same row.
   const pointedRows = useRef<readonly AcpmuxRow[] | undefined>(undefined);
   const scrolledTo = useRef({ top: 0, atLatest: false });
+  /// The scroller's offset and height as the placement pass last read them, until its next write
+  /// (`scrollWrites`) or the next frame. The checks after the pass in the same commit (the row the
+  /// view keeps from, older pages) read these: read from the scroller after the pass's own writes
+  /// (the chase's and the live line's translate), each laid the page out again, the fifth of up to
+  /// six layouts in a streaming frame (bench/orchestrator-16.bench.ts ORCH_LAYOUT=1).
+  const passView = useRef<{ node: HTMLElement; top: number; height: number; writes: number } | undefined>(undefined);
   /// The disclosure line the reader just clicked, held where they clicked it while its fold plays
   /// (conversation/foldAnchor.ts).
   const foldAnchor = useRef<FoldAnchor | undefined>(undefined);
@@ -4566,9 +4587,10 @@ function TranscriptView({
   const liveWarmAt = Math.round((renderScroll.top - origin) / warmStep) * warmStep;
   const warmOutrun = Math.abs(unplacedScroll.delta) * SCROLL_LEAD_STEPS > height * WARM_VIEWPORTS;
   const heldWarmBefore = heldWarmAt.current;
+  // A held place whose row is gone is held as no place (heldWarmAnchor, `warmLost` below).
   const warmAt =
     warmOutrun && heldWarmAt.current !== undefined
-      ? heldWarmAt.current
+      ? heldWarmAnchor(layout, rows, heldWarmAt.current)
       : warmAnchor(layout, rows, liveWarmAt, warmStep);
   heldWarmAt.current = sessionSwitched ? undefined : warmAt;
   flingMount.current = warmOutrun && !sessionSwitched;
@@ -4615,6 +4637,11 @@ function TranscriptView({
   }, [showingView]);
   const deferredWarmTop = warmAnchorTop(layout, rows, useDeferredValue(warmAt));
   const warmTop = deferredWarmTop ?? liveWarmAt;
+  // A scroll that outruns the warm rows with no held place for them mounts none. Falling back to the
+  // live offset built 4.7 viewports of rows around each frame of a fling once its first older page
+  // landed: 105 rows mounted where 18 drew the view, and 18.6 rows a 1,000 px against 8 in a chat
+  // that never pages (bench/transcript-scroll-up.bench.ts MOUNT_RUNS=1, 100,000 rows against 1,000).
+  const warmLost = warmOutrun && deferredWarmTop === undefined;
   // Above the view the warm rows reach HISTORY_VIEWPORTS: history to scroll up into, built between
   // frames as the rest of them are.
   const warm = visibleLayoutRange(
@@ -4632,7 +4659,9 @@ function TranscriptView({
       ? visibleLayoutRange(layout, shownTop - height * HISTORY_VIEWPORTS, height * HISTORY_VIEWPORTS, 0)
       : undefined;
   const scrolledRanges = mergeRowRanges([
-    ...(deferHistory || showingView || warm.last < range.first || warm.first > range.last ? ahead : [...ahead, warm]),
+    ...(deferHistory || showingView || warmLost || warm.last < range.first || warm.first > range.last
+      ? ahead
+      : [...ahead, warm]),
     ...(history ? [history] : []),
   ]);
   // A held row (gutterSelect.ts) is at its index, or as far from the end as it was when older history
@@ -4989,6 +5018,8 @@ function TranscriptView({
     // Undefined where a branch moved the offset without keeping it here: the pass reads then.
     let passTop: number | undefined;
     let passHeight: number | undefined;
+    /// The scroller's write count as `passTop` was read (`passView`).
+    let passWrites: number | undefined;
     pinView.current = undefined;
     // Code that scrolled the view since the last pass wins over a held line (releaseFoldHold).
     if (old && node) releaseFoldHold(node);
@@ -5140,6 +5171,7 @@ function TranscriptView({
       // The pass's read phase ends here: from now on it knows the offset and height it reads below.
       passTop = live;
       passHeight = liveHeight;
+      passWrites = scrollWrites(node);
       const recentUp = readerUpPending.current && live < scrolledTo.current.top;
       const clamped = !recentUp && live < scrolledTo.current.top - 0.5 && live >= end - 1;
       // A reader's move can reach the live offset before its scroll event. Layout changes alone
@@ -5230,6 +5262,7 @@ function TranscriptView({
         // Where the view is from here: the settle's landed offset, else the one this pass read.
         const viewTop = settle ? settle.top : live;
         passTop = viewTop;
+        passWrites = scrollWrites(node);
         // The offset a render reads before this write's scroll event comes (`unplacedScroll`): a render
         // in between with the same layout drew the rows at the old offset. One streamed line off is
         // nothing, but a cold open's rough estimate laid out whole (`roughAbove`) moves the end by
@@ -5558,6 +5591,7 @@ function TranscriptView({
           // leaves the page laid out): nothing after it reads the scroller.
           writeScrollTop(node, nextTop, "anchor");
           passTop = node.scrollTop;
+          passWrites = scrollWrites(node);
           retainScrollOrigin(node, nextTop);
           // Keep React's rendered offset in the same frame as the anchor correction. Otherwise a
           // rounded DOM offset arrives through scroll later and can briefly show Jump to latest.
@@ -5573,6 +5607,7 @@ function TranscriptView({
     if (!didOpenAtLatest.current && node) {
       // The open writes the offset its own way: the pass reads it after.
       passTop = undefined;
+      passWrites = undefined;
       pinView.current = undefined;
       const latest = Math.max(0, layout.totalHeight - height);
       // A chat reopened where the reader left it (cx-6bgzj), else at the latest message, as it is
@@ -5757,6 +5792,13 @@ function TranscriptView({
       rows: measured.layout.totalHeight,
     };
     if (!holding && !queueLeft.current) heldFor.current.clear();
+    if (node && passTop !== undefined && passHeight !== undefined && passWrites !== undefined) {
+      const view = { node, top: passTop, height: passHeight, writes: passWrites };
+      passView.current = view;
+      requestAnimationFrame(() => {
+        if (passView.current === view) passView.current = undefined;
+      });
+    } else passView.current = undefined;
     if (node && (passHeight ?? node.clientHeight) > 0 && height > 0 && didOpenAtLatest.current) {
       const settledTop = passTop ?? node.scrollTop;
       scrolledTo.current = { top: settledTop, atLatest: followingRef.current };
@@ -5896,6 +5938,17 @@ function TranscriptView({
     },
     [],
   );
+  // After every commit, before the frame paints: a placement under a disclosure plays its rows from
+  // where they were drawn (O(mounted rows under the toggle), only while the flip's clock runs). A
+  // fold that moves whole rows (turnFold.ts) or a turn's end folding (turnEndFold.ts) moves those
+  // rows itself: the flip lands at once, so no row plays two motions.
+  useLayoutEffect(() => {
+    const flip = rowFlip.current;
+    if (!flip) return;
+    if (!turnFold.current && !turnEnd.current && playRowFlip(flip, performance.now())) return;
+    endRowFlip(flip);
+    if (rowFlip.current === flip) rowFlip.current = undefined;
+  });
   // Read at the click, so the callback stays the same across snapshots (rows compare it).
   const foldInputs = useRef({ layout, expanded, sessionId });
   foldInputs.current = { layout, expanded, sessionId };
@@ -5907,6 +5960,10 @@ function TranscriptView({
       const shown = rowsRef.current;
       const host = thread.current;
       settleTurnFold(host, turnFold.current, foldGhosts.current);
+      // This fold moves the rows under the line itself: the list's flip of them, read at the click's
+      // capture (`declareFold`), lands first.
+      endRowFlip(rowFlip.current);
+      rowFlip.current = undefined;
       // A turn's end still folding lands first: the reader's own fold starts from the rows drawn.
       settleTurnEnd(host, turnEnd.current);
       turnEnd.current = undefined;
@@ -6592,6 +6649,9 @@ function TranscriptView({
     }, SCROLL_GUARD_IDLE_MS);
   };
   const handleScroll = (node: HTMLDivElement, immediate = false) => {
+    // The offset moved: what the pass read of it is gone (a test's or the reader's scroll lands
+    // between frames too).
+    passView.current = undefined;
     // A hidden scroller (no height: a display:none view, cmuxterm-hq goals/memory-per-chat.md cut 2a) paints no
     // frame, so there is nothing for the guard to commit or the pacer to sample; armed, each kept a frame loop
     // running for as long as the hidden view's offset events came (60 frames/s a view).
@@ -6925,7 +6985,31 @@ function TranscriptView({
         const at = ids.indexOf(rowId);
         return at < 0 ? [] : ids.slice(at + 1);
       },
-      settle: () => {},
+      // The rows under a disclosure play from where they were drawn to where the list places them
+      // (rowFlip.ts): one clock of `MOTION_MS.micro`, read before the change. A fold at the very
+      // bottom moves the rows above it instead (`bottomStackFold`): nothing here moves.
+      capture: (rowId, ids) => {
+        endRowFlip(rowFlip.current);
+        rowFlip.current = undefined;
+        const threadNode = thread.current;
+        const anchor = threadNode?.querySelector<HTMLElement>(
+          `:scope > .acpmux-row[data-row-id="${CSS.escape(rowId)}"]`,
+        );
+        if (!threadNode || !anchor || bottomStackFold.current || !(foldMs(anchor) > 0)) return;
+        const moving = new Set(ids);
+        const rows: HTMLElement[] = [];
+        for (const row of threadNode.querySelectorAll<HTMLElement>(":scope > .acpmux-row[data-row-id]"))
+          if (moving.has(row.dataset.rowId!)) rows.push(row);
+        rowFlip.current = captureRowFlip(anchor, rows, {
+          now: performance.now(),
+          ms: MOTION_MS.micro,
+          easing: foldMotion.easing(anchor),
+        });
+      },
+      settle: () => {
+        endRowFlip(rowFlip.current);
+        rowFlip.current = undefined;
+      },
     };
     motionListRef.current = motionList;
     // The fold writers' scroll writes (ToolGroupRow.tsx, useAnchoredCollapse.ts, KeepOpenedLine.tsx,
@@ -7482,12 +7566,27 @@ function TranscriptView({
   /// Tells the client the oldest row in view while the view follows (null once it does not): a chat streaming under
   /// load sheds its oldest records only below it, so what it keeps still fills the view and no older page is read
   /// back at the latest row. Runs where `checkOlder` does (each scroll event and commit); says only a change.
+  /// The scroller's offset and height: as the placement pass read them while they still hold (`passView`),
+  /// else read now.
+  const viewOf = (node: HTMLElement) => {
+    const view = passView.current;
+    if (view && view.node === node && view.writes === scrollWrites(node)) return view;
+    return {
+      get top() {
+        return node.scrollTop;
+      },
+      get height() {
+        return node.clientHeight;
+      },
+    };
+  };
   const keepFromInView = (node: HTMLElement | null) => {
     if (!onKeepFrom) return;
+    const view = node && followingRef.current ? viewOf(node) : undefined;
     // With when it begins: a fold, date line or header is a row the client holds under no id of its own.
     const row =
-      node && followingRef.current && node.clientHeight > 0
-        ? rows[visibleLayoutRange(layout, layoutScrollTop(node), 0, 0).first]
+      node && view && view.height > 0
+        ? rows[visibleLayoutRange(layout, view.top - scrollOrigin(node), 0, 0).first]
         : undefined;
     const id = row?.id ?? null;
     if (id === keptFrom.current) return;
@@ -7512,7 +7611,8 @@ function TranscriptView({
   const checkOlder = () => {
     const node = ref.current;
     keepFromInView(node);
-    if (!canLoadOlder || !onLoadOlder || !node || node.clientHeight === 0) {
+    const view = node ? viewOf(node) : undefined;
+    if (!canLoadOlder || !onLoadOlder || !node || !view || view.height === 0) {
       clearTimeout(olderRecheck.current);
       olderRecheck.current = undefined;
       olderAsk.current++;
@@ -7524,12 +7624,12 @@ function TranscriptView({
     // one long commit (about 150 ms on a god chat), and asked from the open's first commit it landed before the newest
     // message's frame in 4 of 7 opens (goal chat-attach-p95: god p50 352 ms against the small chat's 222). Rows that
     // do not reach the view's top still ask at once, so the band above them is not left blank.
-    if (olderPaintedFor.current !== sessionKey && node.scrollHeight - (layout.origin ?? 0) > node.clientHeight) return;
+    if (olderPaintedFor.current !== sessionKey && node.scrollHeight - (layout.origin ?? 0) > view.height) return;
     // Measured from the loaded rows' top, under the room held for the history above them.
-    const ahead = olderAhead.ahead(node.clientHeight * OLDER_AHEAD_VIEWPORTS, node.clientHeight, performance.now());
+    const ahead = olderAhead.ahead(view.height * OLDER_AHEAD_VIEWPORTS, view.height, performance.now());
     // A chat that shed older records while the view follows declines the read (direct.ts `loadOlder`); a chat opened
     // at its latest row still reads ahead here until its history fills `OLDER_AHEAD_VIEWPORTS` above the view.
-    if (node.scrollTop - (layout.origin ?? 0) >= ahead) {
+    if (view.top - (layout.origin ?? 0) >= ahead) {
       // Allow the next visit to the threshold to request the next page, even when the first row
       // did not change while the reader was away from the top.
       setOlderRequested(undefined);
@@ -7811,7 +7911,9 @@ function TranscriptView({
     const run = lead.find((each) => each.first <= inView.first && inView.first < each.last) ?? inView;
     const liveAt = Math.round((top - at) / warmStep) * warmStep;
     const outrun = Math.abs(delta) * SCROLL_LEAD_STEPS > height * WARM_VIEWPORTS;
-    const anchor = outrun && held !== undefined ? held : warmAnchor(layout, rows, liveAt, warmStep);
+    const anchor =
+      outrun && held !== undefined ? heldWarmAnchor(layout, rows, held) : warmAnchor(layout, rows, liveAt, warmStep);
+    const lost = outrun && deferredWarmTop === undefined;
     const warmRun = visibleLayoutRange(
       layout,
       (deferredWarmTop ?? liveAt) - height * HISTORY_VIEWPORTS - warmStep / 2,
@@ -7823,7 +7925,7 @@ function TranscriptView({
         ? visibleLayoutRange(layout, shown - height * HISTORY_VIEWPORTS, height * HISTORY_VIEWPORTS, 0)
         : undefined;
     const mounted = mergeRowRanges([
-      ...(deferred || warmRun.last < run.first || warmRun.first > run.last ? lead : [...lead, warmRun]),
+      ...(deferred || lost || warmRun.last < run.first || warmRun.first > run.last ? lead : [...lead, warmRun]),
       ...(past ? [past] : []),
     ]);
     const left = layout.totalHeight - height - (top - at);
