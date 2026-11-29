@@ -68,8 +68,6 @@ def test_create_ticket_requests_simulator_injection_url_contract() -> None:
     assert created["workspace_id"] == "workspace-test"
     assert created["host"] == "127.0.0.1"
     assert created["port"] == 58465
-    # The soak targets one exact app bundle, so its attach URL uses that
-    # bundle's exclusive scheme, not the generic development scheme.
     assert created["attach_url"].startswith(f"{mobile_soak.ATTACH_URL_SCHEME}://attach?v=1&payload=")
     assert not created["attach_url"].startswith("cmux-ios-dev://")
 
