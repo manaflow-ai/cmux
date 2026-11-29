@@ -501,6 +501,11 @@ export type AcpmuxTurnRetry = {
   host?: string;
   /// When the harness tries again, epoch ms (acpmux adds the harness's delay to its own clock).
   retryAt?: number;
+  /// What the live line says (hub/turn_retry.rs `retry_line`): a full or rate-limited model, or one
+  /// out of reach.
+  line?: "busy" | "unavailable";
+  /// How long the retries go on before the live line says so, ms from the first.
+  showAfterMs?: number;
 };
 
 /// The client's row that carries the running turn's retries (direct.ts): kind "typing", so no
@@ -899,6 +904,9 @@ export type AcpmuxRow = {
   /// with `end_turn`) and runs next: accepted, drawn inside that turn (turnStart.ts
   /// ``continuesTurn``), with no mark of its own.
   continues?: boolean;
+  /// A hidden prompt row that opens the turn acpmux carried the person's unread steer into: the row
+  /// id of that steer, which keeps its place in the turn before (direct.ts `openCarriedTurn`).
+  carries?: string;
   /// The summary of a turn a prompt sent now ended, not Stop or Esc (direct.ts): the turn goes on
   /// under that prompt, so it draws no "You stopped after" (conversation/turns.ts).
   continued?: boolean;

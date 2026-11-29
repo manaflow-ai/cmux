@@ -29,8 +29,12 @@ mod folder;
 mod fresh;
 #[path = "recover_tests.rs"]
 mod recover;
+#[path = "refusal_tests.rs"]
+mod refusal_tests;
 #[path = "send_wait_tests.rs"]
 mod send_wait;
+#[path = "stall_tests.rs"]
+mod stall;
 #[path = "start_fault_tests.rs"]
 mod start_fault;
 
@@ -63,6 +67,90 @@ fn the_model_is_taken_from_model_or_agent_and_checked() {
 }
 
 #[test]
+fn explicit_provider_creates_before_starting_on_the_returned_machine() {
+    for provider in ["gcp", "own-host", "freestyle"] {
+        let asked = request(&["--provider", provider, "--name", "insurance", "--no-focus"]);
+        let mut fake = Fake::new(vec![signed_in(), made(), started(), exec_out("")]);
+        let outcome = run(&mut fake, &asked);
+        assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+        assert_eq!(
+            fake.ran[1],
+            strings(&[
+                "cloud",
+                "new-machine",
+                "--name",
+                "insurance",
+                "--provider",
+                provider,
+                "--no-focus",
+                "--json"
+            ])
+        );
+        assert_eq!(
+            fake.ran[2],
+            strings(&[
+                "cloud",
+                "start-session",
+                "--target",
+                "machine:vm-1",
+                "--agent",
+                "claude",
+                "--no-focus",
+                "--json"
+            ])
+        );
+        let mut progress = Progress::default();
+        assert_eq!(progress.rerun(&asked).provider.as_deref(), Some(provider));
+        progress.created = Some("insurance".into());
+        assert_eq!(progress.rerun(&asked).provider, None);
+        assert!(
+            !again_command(&progress.rerun(&asked), &Machine::Target("vm-1".into()))
+                .contains("--provider")
+        );
+    }
+}
+
+#[test]
+fn explicit_provider_does_not_reuse_an_unverified_machine() {
+    assert!(
+        parse(&strings(&["--provider", "gcp", "--target", "vm:vm-1"]), || Ok(String::new()))
+            .is_err()
+    );
+    let asked = request(&["--provider", "own-host", "--name", "dev"]);
+    let mut fake = Fake::new(vec![signed_in()]);
+    let Outcome::Failed { error, exit } = run(&mut fake, &asked) else { panic!() };
+    assert_eq!(exit, 2);
+    assert!(error["message"].as_str().unwrap().contains("--provider"));
+    assert_eq!(fake.ran.len(), 1);
+}
+
+#[test]
+fn explicit_provider_pending_start_gives_a_parseable_retry_on_its_created_machine() {
+    let asked = request(&["--provider", "gcp", "--name", "insurance"]);
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        made(),
+        ok(json!({"pending": true, "machine_id": "vm-1", "text": "still starting"})),
+        signed_in(),
+    ]);
+    let Outcome::Failed { error, exit } = run(&mut fake, &asked) else { panic!() };
+    assert_eq!(exit, 75);
+    assert_eq!(error["details"]["creation_accepted"], true);
+    let again = error["details"]["again"].as_str().expect("retry command");
+    let args = again
+        .split_whitespace()
+        .skip(3)
+        .filter(|word| *word != "--json")
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let Parsed::Run(retry) = parse(&args, || Ok(String::new())).expect("valid retry") else {
+        panic!("{again}")
+    };
+    assert_eq!(retry.machine, Machine::Target("vm-1".into()));
+    assert_eq!(retry.provider, None);
+}
+
+#[test]
 fn parse_takes_the_prompt_and_defaults_to_claude_on_a_new_machine() {
     let parsed = request(&["--prompt", "hi there"]);
     assert_eq!(
@@ -76,11 +164,13 @@ fn parse_takes_the_prompt_and_defaults_to_claude_on_a_new_machine() {
             cwd: None,
             from_folder: None,
             environment: None,
+            provider: None,
             account: None,
             machine: Machine::New,
             wait: false,
             timeout: Duration::from_secs(900),
             make_room: false,
+            bounded: false,
             until: None,
             allow_large: false,
             timings: false,
@@ -112,6 +202,15 @@ fn parse_takes_the_prompt_and_defaults_to_claude_on_a_new_machine() {
     // After `--`, the prompt is text: an output flag or `-` is what it says.
     assert_eq!(request(&["--wait", "--", "--json"]).prompt.as_deref(), Some("--json"));
     assert_eq!(request(&["--", "-"]).prompt.as_deref(), Some("-"));
+}
+
+#[test]
+fn provider_is_closed_and_survives_retry_command() {
+    let asked = request(&["--provider", "gcp", "--prompt", "go"]);
+    assert_eq!(asked.provider.as_deref(), Some("gcp"));
+    assert!(again_command(&asked, &Machine::Named("chat-1".into())).contains("--provider gcp"));
+    assert!(parse(&strings(&["--provider", "aws"]), || Ok(String::new())).is_err());
+    assert!(TAKES_VALUE.contains(&"--provider"));
 }
 
 /// `cmux cloud start-chat -- --json` (cmuxterm-hq#7487 item 4): the global scan and the output
@@ -273,6 +372,8 @@ struct Fake {
     estimated: Vec<(usize, String)>,
     /// The progress lines the run said ([`Runner::say`]).
     said: Vec<String>,
+    /// The steps the run said it began ([`Runner::step_begins`]), with when.
+    began: Vec<(String, u128)>,
     /// The answer to a stuck machine's look (`fresh::LOOK`), which takes no time and no scripted answer; None:
     /// the exec route refuses it.
     look: Option<Ran>,
@@ -309,6 +410,7 @@ impl Fake {
             until: None,
             estimated: Vec::new(),
             said: Vec::new(),
+            began: Vec::new(),
             look: None,
             looked: Vec::new(),
         }
@@ -394,6 +496,9 @@ impl Runner for Fake {
     }
     fn say(&mut self, line: &str) {
         self.said.push(line.to_owned());
+    }
+    fn step_begins(&mut self, step: &str, at_ms: u128) {
+        self.began.push((step.to_owned(), at_ms));
     }
     fn pause(&mut self, duration: Duration) {
         self.paused += duration;
@@ -556,12 +661,12 @@ fn a_fresh_chats_turn_is_pushed_over_the_link() {
         {"seq": 0, "at": 500, "dir": "in", "kind": "claude.system.init", "msg": {}},
         {"seq": 1, "at": 1_000, "dir": "mux", "kind": "user_message", "msg": {"text": "pong"}},
         {"seq": 2, "at": 1_020, "dir": "out", "kind": "session/prompt", "msg": {}},
-        {"seq": 2, "at": 1_400, "dir": "in", "kind": "claude.system.init", "msg": {}},
-        update(2, 2_100, "po"), update(3, 2_200, "ng"),
-    ], "last_seq": 3, "ended": "timeout"})));
+        {"seq": 3, "at": 1_400, "dir": "in", "kind": "claude.system.init", "msg": {}},
+        update(4, 2_100, "po"), update(5, 2_200, "ng"),
+    ], "last_seq": 5, "ended": "timeout"})));
     fake.pushes.push_back(Ok(json!({"records": [
-        {"seq": 4, "at": 3_000, "dir": "mux", "kind": "turn_end", "msg": {"stopReason": "end_turn"}},
-    ], "last_seq": 4, "ended": "turn_end"})));
+        {"seq": 6, "at": 3_000, "dir": "mux", "kind": "turn_end", "msg": {"stopReason": "end_turn"}},
+    ], "last_seq": 6, "ended": "turn_end"})));
     let Outcome::Done(answer) = run(&mut fake, &request(&["--prompt", "pong", "--wait"])) else {
         panic!("{:?}", fake.ran)
     };
@@ -581,7 +686,7 @@ fn a_fresh_chats_turn_is_pushed_over_the_link() {
     assert_eq!(fake.called[1].0, "send_link");
     assert_eq!(fake.called[2], ("cloud.machine_stream".to_owned(), json!({"machine": "vm-1"})));
     assert_eq!(fake.called[3].1, json!({"socket": "/tmp/link.sock", "surface": 7, "after_seq": 0}));
-    assert_eq!(fake.called[4].1["after_seq"], 3);
+    assert_eq!(fake.called[4].1["after_seq"], 5);
 }
 
 /// The first prompt of a chat this run started goes over the machine's link in one round trip: no `cloud exec`
@@ -1805,6 +1910,25 @@ const SENT: &str = "@@history\n{\"turns\":[]}\n@@send\nqueued for delivery d-1\n
 const REPLIED: &str = "@@wait 0\n@@history\n{\"turns\":[{\"seq\":3,\"status\":\"completed\",\"endedAt\":9}]}\n\
                        @@last\n{\"sessionId\":\"sess-1\",\"replies\":[\"4\"]}\n@@lastexit 0\n";
 
+/// `cloud chat status` on a failed turn answers why (the turn's own error and recovery), not only `state: failed`.
+#[test]
+fn status_of_a_failed_turn_says_why() {
+    let failed = "@@wait 0\n@@history\n{\"turns\":[{\"seq\":3,\"status\":\"failed\",\"endedAt\":9,\
+                  \"errorText\":\"Not logged in\",\"recovery\":\"start a new machine\"}]}\n\
+                  @@last\n{\"sessionId\":\"sess-1\",\"replies\":[]}\n@@lastexit 0\n";
+    let mut fake = Fake::new(vec![exec_out(failed)]);
+    let Outcome::Done(answer) = status(&mut fake, "vm-1", "sess-1", None, 0) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert_eq!(answer["state"], "failed");
+    assert_eq!(answer["message"], "Not logged in. start a new machine");
+    let mut fake = Fake::new(vec![exec_out(REPLIED)]);
+    let Outcome::Done(answer) = status(&mut fake, "vm-1", "sess-1", None, 0) else {
+        panic!("{:?}", fake.ran)
+    };
+    assert!(answer.get("message").is_none(), "{answer}");
+}
+
 /// A read of the running turn only reads, so one the Cloud API did not answer is asked again, and the reply that
 /// comes is the answer; the answer counts the reads that went unanswered.
 #[test]
@@ -2331,73 +2455,6 @@ fn every_step_fits_in_one_timeout_from_the_start() {
     let Outcome::Failed { error, exit } = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
     assert_eq!((error["code"].as_str(), exit), (Some("chat.wait_timeout"), 3));
     assert_eq!(fake.ran.len(), 3, "{:?}", fake.ran);
-}
-
-/// Every step that does I/O or pauses fits in the one deadline: past it nothing more runs, and a step that answers
-/// late is a timeout, never a success (the second re-review of #37159). Before the send that is
-/// `cloud.start_pending` (75) with the command to ask again; after it, `chat.wait_timeout` (3).
-#[test]
-fn a_step_that_overruns_the_deadline_ends_the_command() {
-    let secs = Duration::from_secs;
-    let on_vm_1 = |timeout: &str| {
-        request(&["--prompt", "x", "--target", "machine:vm-1", "--wait", "--timeout", timeout])
-    };
-    let pending = |fake: &Fake, outcome: Outcome| {
-        let Outcome::Failed { error, exit } = outcome else { panic!("{:?}", fake.ran) };
-        assert_eq!((error["code"].as_str(), exit), (Some("cloud.start_pending"), 75), "{error}");
-        error
-    };
-
-    // The list took the whole 30 s: no machine is made in the environment.
-    let mut fake = Fake::new(vec![signed_in()]);
-    fake.costs.push(("list-machines", secs(30)));
-    let asked = request(&["--prompt", "x", "--environment", "env_1", "--wait", "--timeout", "30"]);
-    let outcome = run(&mut fake, &asked);
-    pending(&fake, outcome);
-    assert_eq!(fake.ran.len(), 1, "{:?}", fake.ran);
-
-    // start-session answered the chat after the deadline: nothing is uploaded or sent.
-    let mut fake = Fake::new(vec![signed_in(), started()]);
-    fake.costs.push(("start-session", secs(30)));
-    let outcome = run(&mut fake, &on_vm_1("30"));
-    let error = pending(&fake, outcome);
-    assert!(
-        error["details"]["again"].as_str().unwrap().contains("--target machine:vm-1"),
-        "{error}"
-    );
-    assert_eq!(error["details"]["answer"]["session_id"], "sess-1");
-    assert_eq!(fake.ran.len(), 2, "{:?}", fake.ran);
-
-    // start-session answered pending after the deadline: the machine list is not read for its stage.
-    let mut fake = Fake::new(vec![
-        signed_in(),
-        ok(json!({"pending": true, "machine_name": "chat-fresh", "text": "still starting"})),
-    ]);
-    fake.costs.push(("start-session", secs(30)));
-    let outcome = run(&mut fake, &on_vm_1("30"));
-    pending(&fake, outcome);
-    assert_eq!(fake.ran.len(), 2, "{:?}", fake.ran);
-
-    // A prompt that goes to a file in pieces: the first piece took the time left, so no second piece and no send.
-    let big = "a".repeat(400 * 1024);
-    let mut fake = Fake::new(vec![signed_in(), started(), exec_out("@@size 393216\n")]);
-    fake.costs.push(("exec", secs(25)));
-    let asked =
-        request(&["--prompt", &big, "--target", "machine:vm-1", "--wait", "--timeout", "30"]);
-    let outcome = run(&mut fake, &asked);
-    pending(&fake, outcome);
-    assert_eq!(fake.ran.len(), 3, "{:?}", fake.ran);
-
-    // The pause before asking again for a turn not started yet is what is left (1 s), not its own 2 s.
-    let not_started = "@@wait 3\n@@history\n{\"turns\":[]}\n";
-    let sent = exec_out("@@history\n{\"turns\":[]}\n@@send\nd\n@@exit 0\n");
-    let mut fake = Fake::new(vec![signed_in(), started(), sent, exec_out(not_started)]);
-    let Outcome::Failed { error, exit } = run(&mut fake, &on_vm_1("21")) else {
-        panic!("{:?}", fake.ran)
-    };
-    assert_eq!((error["code"].as_str(), exit), (Some("chat.wait_timeout"), 3), "{error}");
-    assert_eq!(fake.paused, secs(1));
-    assert_eq!(fake.ran.len(), 4, "{:?}", fake.ran);
 }
 
 /// The wait on a machine the command makes itself (no environment, no --target: `start-session --name` of a fresh
@@ -3253,11 +3310,13 @@ fn a_prompt_to_a_running_chat_on_a_vm_sends_and_waits_without_a_start() {
         cwd: None,
         from_folder: None,
         environment: None,
+        provider: None,
         account: None,
         machine: Machine::Target("vm-1".into()),
         wait: true,
         timeout: Duration::from_secs(60),
         make_room: false,
+        bounded: false,
         until: None,
         allow_large: false,
         timings: false,
@@ -3295,11 +3354,13 @@ fn a_send_to_a_running_chat_past_its_deadline_sends_nothing_and_says_how_to_send
         cwd: None,
         from_folder: None,
         environment: None,
+        provider: None,
         account: None,
         machine: Machine::Target("vm-1".into()),
         wait: true,
         timeout: Duration::from_secs(secs),
         make_room: false,
+        bounded: false,
         until: None,
         allow_large: false,
         timings: false,
@@ -4259,6 +4320,45 @@ fn a_cloud_start_sets_effort_and_mode_before_the_first_prompt() {
     assert!(fake.ran[3][5].contains("acp send --no-wait sess-1 -"));
 }
 
+/// The settings exec failing on the way (the service busy, no route) is asked again; the chat is not left
+/// without its effort (`chat.settings_refused`, 32 of 33 in 24 h on 2026-11-28).
+#[test]
+fn a_settings_exec_that_fails_on_the_way_is_asked_again() {
+    let busy = || Ran {
+        code: 1,
+        stdout: String::new(),
+        stderr: "the Cloud service is busy; retry shortly".into(),
+    };
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        started(),
+        busy(),
+        busy(),
+        exec_out("@@set\nok\n@@exit 0\n"),
+        exec_out("@@history\n{\"turns\":[]}\n@@send\ndelivery-1\n@@exit 0\n"),
+    ]);
+    let asked = request(&["--effort", "low", "--no-folder", "-p", "1+1?"]);
+    let Outcome::Done(answer) = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
+    assert_eq!(answer["effort"].as_str(), Some("low"));
+    assert_eq!(answer["sent"], true);
+}
+
+/// A settings exec the Cloud refused as final (a forbidden machine) is not asked again.
+#[test]
+fn a_settings_exec_refused_as_final_is_not_asked_again() {
+    let forbidden = Ran {
+        code: 1,
+        stdout: String::new(),
+        stderr: json!({"code": "vm_forbidden", "message": "you may not use this machine"})
+            .to_string(),
+    };
+    let mut fake = Fake::new(vec![signed_in(), started(), forbidden]);
+    let asked = request(&["--effort", "low", "--no-folder", "-p", "1+1?"]);
+    let Outcome::Failed { error, .. } = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
+    assert_eq!(error["code"], "chat.settings_refused");
+    assert_eq!(fake.ran.len(), 3, "one exec, no retry: {:?}", fake.ran);
+}
+
 /// A refused effort: the chat started, nothing is sent, and the answer says how to go on.
 #[test]
 fn a_refused_effort_sends_nothing_and_names_the_chat() {
@@ -4274,4 +4374,26 @@ fn a_refused_effort_sends_nothing_and_names_the_chat() {
     assert!(message.contains("unknown value turbo") && message.contains("sess-1"), "{message}");
     assert_eq!(error["details"]["answer"]["session_id"], "sess-1");
     assert_eq!(fake.ran.len(), 3, "no send after the refusal: {:?}", fake.ran);
+}
+
+/// A machine whose create the server still retries (`list-machines`' `pending_error`, e.g. the provider's VM start
+/// capacity) names that cause in a pending start, instead of only "the machine is provisioning" until the wait ends.
+#[test]
+fn a_pending_start_names_the_create_the_server_still_retries() {
+    let retrying =
+        "the provider's create is retrying (3 failed tries, next in 8 s): VM API: HTTP 503";
+    let mut fake = Fake::new(vec![ok(json!({"account": {"signed_in": true}, "creating": [],
+        "machines": [{"machine_id": "vm-7", "title": "chat-1", "status": "provisioning", "error": null,
+                      "pending_error": {"code": "cloud.provider.unavailable", "message": retrying}}]}))]);
+    let stage = super::start_stage(&mut fake, &json!({"machine_id": "vm-7"}));
+    assert_eq!(stage.reason.as_deref(), Some(retrying));
+    assert!(!stage.is_final(), "a retrying create is still pending");
+    assert_eq!(stage.describe(), format!("the machine is provisioning: {retrying}"));
+    // A failed machine's own error stands first.
+    let mut fake = Fake::new(vec![ok(json!({"account": {"signed_in": true}, "creating": [],
+        "machines": [{"machine_id": "vm-7", "title": "chat-1", "status": "failed",
+                      "error": {"code": "c", "message": "the VM API's machine cap"},
+                      "pending_error": {"code": "cloud.provider.unavailable", "message": retrying}}]}))]);
+    let stage = super::start_stage(&mut fake, &json!({"machine_id": "vm-7"}));
+    assert_eq!(stage.reason.as_deref(), Some("the VM API's machine cap"));
 }

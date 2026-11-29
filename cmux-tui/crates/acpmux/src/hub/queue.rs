@@ -354,10 +354,11 @@ impl Hub {
         };
         let (limits, capacity_route, release_interval, hold_ms) = (
             QueueLimits::of(&cfg),
-            super::capacity::Route::of(&cfg, &session.meta()),
+            session.read_meta(|m| super::capacity::Route::of(&cfg, m)),
             super::capacity::release_interval(cfg.capacity.release_per_min),
-            super::person_hold::hold_ms(&cfg, &session.meta().name),
+            super::person_hold::hold_ms(&cfg, &session.read_meta(|m| m.name.clone())),
         );
+        drop(cfg);
         let capacity_route = capacity_route.as_ref();
         self.capacity_activate(capacity_route);
         // A cut-turn retry already has its own durable wait. Keep it there until it
@@ -468,9 +469,8 @@ impl Hub {
                         // A cold chat's batch (`cold_wake.rs`): the message waits for it, a burst
                         // window past its deadline, so the inbox's notice at the deadline leads
                         // the turn and takes it (`take_joined`).
-                        let wait = self
-                            .cold_batch_due(session, &session.meta(), now_ms())
-                            .map_or(0, |due| due.saturating_sub(now_ms()));
+                        // A time watch's wake does not wait for it: the chat set that time.
+                        let wait = self.cold_batch_wait(session, p.provenance, now_ms());
                         let until = tokio::time::Instant::now()
                             + std::time::Duration::from_millis(
                                 wait + super::digest::AGENT_GATHER_MS,
@@ -909,7 +909,7 @@ impl Hub {
             return Some(moving_error(session));
         }
         // A watched chat takes no prompt until it is taken over (`watch.rs`).
-        if session.meta().watching.is_some() {
+        if session.read_meta(|m| m.watching.clone()).is_some() {
             return Some(super::watch::read_only());
         }
         // A chat handing its conversation to a terminal takes no new prompt: the terminal
@@ -1852,6 +1852,8 @@ impl Hub {
             }
             // Agent messages a failed turn held before the restart go in again by themselves.
             self.retry_held_agent_messages(session);
+            // Subagents a restart cut off from their retry wait get their next attempt planned.
+            self.rearm_subagent_retries(session);
             self.start_restored(session);
         }
     }

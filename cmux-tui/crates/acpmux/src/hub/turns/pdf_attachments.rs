@@ -35,7 +35,7 @@ pub(in crate::hub) fn acp_prompt_blocks(
     session: &Session,
     blocks: &[Value],
 ) -> Result<Vec<Value>, RpcError> {
-    let is_claude = session.meta().family.as_deref() == Some("claude");
+    let is_claude = session.read_meta(|m| m.family.clone()).as_deref() == Some("claude");
     let mut out = Vec::with_capacity(blocks.len());
     for block in blocks {
         if block.get("type").and_then(Value::as_str) != Some("document") || is_claude {
@@ -50,7 +50,7 @@ pub(in crate::hub) fn acp_prompt_blocks(
             )
             .collect();
         let safe_name = if safe_name.is_empty() { "document.pdf" } else { &safe_name };
-        let root = pdf_attachments_root(&session.meta().cwd);
+        let root = pdf_attachments_root(&session.read_meta(|m| m.cwd.clone()));
         // The chat's own folder, so deleting the chat deletes its PDFs (`remove_pdf_attachments`).
         let dir = pdf_attachments_dir(&root, &session.id).ok_or_else(|| {
             RpcError::internal("cannot create PDF attachment directory: bad session id")
