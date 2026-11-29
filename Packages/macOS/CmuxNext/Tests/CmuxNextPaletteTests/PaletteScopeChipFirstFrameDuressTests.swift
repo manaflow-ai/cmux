@@ -29,7 +29,7 @@ struct PaletteScopeChipFirstFrameDuressTests {
     }
 
     /// Opens of ACTION, OPENS times: how many drew the pill in the open's own turn, and the open's ms (p50, p99).
-    private static func measure(_ action: String, opens: Int) -> (drawn: Int, p50: Double, p99: Double) {
+    private static func measure(_ action: ActionID, opens: Int) -> (drawn: Int, p50: Double, p99: Double) {
         var drawn = 0
         var ms: [Double] = []
         for _ in 0..<opens {
