@@ -549,6 +549,37 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(hv.snapshot(repo), self.fx.git("rev-parse", "HEAD"))
         self.assertEqual(self.fx.git("status", "--porcelain", "--untracked-files=no"), "")  # nothing staged
 
+    def test_the_status_led_add_stages_what_a_bare_add_all_stages(self):
+        # team-dev-build-swap's 01:20Z 2026-11-29 row: a repeat try's plan was 2.6 s, add -A's untracked walk,
+        # which git's untracked cache never serves. Status finds the paths; the tree must match a bare add -A's.
+        repo = self.fx.repo
+        tracked = self.fx.git("ls-files").splitlines()
+        (repo / tracked[0]).write_text("edited\n")
+        (repo / tracked[1]).unlink()
+        for name in (" lead.txt", "a*b.txt", "[x].txt", "sp ace.txt", "nested/deep/er/one.txt", "nested/two.txt"):
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text(name + "\n")
+        (repo / "ab.txt").write_text("not matched by a*b as a glob\n")
+        (repo / ".git/info").mkdir(exist_ok=True)
+        (repo / ".git/info/exclude").write_text("*.log\n")
+        (repo / "nested/skip.log").write_text("ignored\n")
+        cache = Path(os.environ["CMUX_HOT_VERIFY_CACHE"])
+        trees = {}
+        for arm in ("0", "1"):
+            with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_STATUS_ADD": arm,
+                                              "CMUX_HOT_VERIFY_CACHE": str(cache / arm)}):
+                trees[arm] = [self.fx.git("rev-parse", f"{hv.snapshot(repo)}^{{tree}}") for _ in range(2)]
+        self.assertEqual(trees["1"], trees["0"])
+        names = self.fx.git("ls-tree", "-r", "--name-only", trees["1"][0])
+        self.assertIn("nested/deep/er/one.txt", names)
+        self.assertNotIn("skip.log", names)
+        self.assertNotIn(tracked[1], names.splitlines())
+        # Nothing changed: no add at all, HEAD itself.
+        self.fx.git("checkout", "-q", "--", ".")
+        self.fx.git("clean", "-q", "-fd")
+        with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(cache / "clean")}):
+            self.assertEqual(hv.snapshot(repo), self.fx.git("rev-parse", "HEAD"))
+
     def test_a_held_kept_index_falls_back_to_a_throwaway_copy(self):
         repo = self.fx.repo
         (repo / "webviews/src/app.tsx").write_text("export const title = 'held'\n")

@@ -386,6 +386,35 @@ def drop_ignored_additions(top: Path, copy: Path, added: Path) -> None:
             env={"GIT_INDEX_FILE": str(copy)})
 
 
+def add_changed(top: Path, env: dict) -> None:
+    """`git add -A` into the index ENV names, through the paths `git status` finds changed. A bare `add -A` walks
+    the whole working tree for untracked files every time: git's untracked cache serves only status's directory
+    walk, never add's, so the kept index's cache went unread (team-dev-build-swap's 01:20Z 2026-11-29 row: a
+    repeat try's plan 2.6 s of a 5.5 s swap; on a lane VM's 79k-file checkout add's walk visited 82,908 paths in
+    11 s where status's, through the cache, visited 6,381 directories and opened none in 1.0 s). Status writes the
+    cache into the kept copy; `add -A -- PATHS` stages the same changes, its walk only under those paths, and
+    nothing changed skips it. CMUX_HOT_VERIFY_STATUS_ADD=0 is the bare `add -A` (the before arm of
+    scripts/measure/app-try-plan.py)."""
+    if os.environ.get("CMUX_HOT_VERIFY_STATUS_ADD", "1") == "0":
+        git(top, "-c", "core.untrackedCache=true", "add", "-A", env=env)
+        return
+    def run(*args: str, stdin: str | None = None) -> str:
+        done = subprocess.run(["git", "--literal-pathspecs", "-C", str(top), "-c", "core.untrackedCache=true", *args],
+                              input=stdin, capture_output=True, text=True, errors="replace", timeout=GIT_SECONDS,
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **env})
+        if done.returncode != 0:
+            raise Usage(f"git {' '.join(args[:2])}: {why_failed(done.stderr, 300)}")
+        return done.stdout  # not stripped: the first status entry may start with a space
+
+    out = run("status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=normal", "--ignore-submodules=none")
+    # Each entry is "XY PATH" (--no-renames: never a second path); an untracked directory is one "DIR/" entry. Y is
+    # the working tree against the index: a blank Y is already staged in the copy (an earlier run's add), and a
+    # staged deletion named again would match nothing and fail the add.
+    paths = [entry[3:] for entry in out.split("\0") if len(entry) > 3 and entry[1] != " "]
+    if paths:
+        run("add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", stdin="\0".join(paths) + "\0")
+
+
 def snapshot(top: Path) -> str:
     """A commit of TOP's working tree (tracked changes and new files, not ignored ones) on its HEAD, through a
     copy of its index (kept_index), so a sparse checkout's absent files stay as they are. Nothing in TOP changes."""
@@ -406,7 +435,7 @@ def snapshot(top: Path) -> str:
         # `add -A` on a kept copy brings it to the working tree as on a fresh one: the copy differs from the real
         # index only by earlier `add -A`s of this same HEAD and index. Those cover every path but one case, a file
         # an earlier run added that a .gitignore now ignores, which drop_ignored_additions took out.
-        git(top, "-c", "core.untrackedCache=true", "add", "-A", env=env)
+        add_changed(top, env)
         tree = git(top, "write-tree", env=env)
         new = git(top, "diff-tree", "-r", "-z", "--no-renames", "--name-only", "--diff-filter=A", head_tree, tree,
                   check=False) if tree != head_tree else ""
