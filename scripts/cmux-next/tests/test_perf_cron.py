@@ -2788,6 +2788,19 @@ class RefreshRebaseTests(OneRunRule):
         self.assertEqual(self.measured("d" * 40, 8.4, 8.33, 3), "recovered")
 
 
+class HarnessParityTests(unittest.TestCase):
+    def test_it_starts_once_a_day_and_a_push_run_does_not_count(self):
+        old = {"id": 1, "status": "completed", "event": "workflow_dispatch", "created_at": cron.iso(at(-30))}
+        self.assertTrue(cron.harness_parity_due([old], T0)[0])
+        self.assertTrue(cron.harness_parity_due([], T0)[0])
+        recent = {"id": 2, "status": "completed", "event": "workflow_dispatch", "created_at": cron.iso(at(-3))}
+        self.assertFalse(cron.harness_parity_due([recent, old], T0)[0])
+        push = {"id": 3, "status": "completed", "event": "push", "created_at": cron.iso(at(-1))}
+        self.assertTrue(cron.harness_parity_due([push, old], T0)[0])
+        running = {"id": 4, "status": "queued", "event": "push", "created_at": cron.iso(at(-1))}
+        self.assertFalse(cron.harness_parity_due([running], T0)[0])
+
+
 class FramePacingTests(unittest.TestCase):
     def test_it_starts_only_on_an_idle_fleet_once_a_day(self):
         old = {"id": 1, "status": "completed", "created_at": cron.iso(at(-30))}
