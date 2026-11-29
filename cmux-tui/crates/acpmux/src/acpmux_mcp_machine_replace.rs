@@ -24,7 +24,7 @@ const MAX_REPLY: u64 = 1 << 20;
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "Break glass: replace THIS wedged cmux Cloud machine (`cmux machine replace`). A fresh one from this disk, same size; this one is stopped, kept. Files come along, processes and this session do not. Answers the new machine id. Cloud only.",
+        "description": "Break glass, Cloud only: a fresh VM from this wedged machine's disk, same size; this one is stopped. Files carry over, processes do not.",
         "inputSchema": {
             "type": "object",
             "properties": {"for": {"type": "string", "description": "What is wedged."}},
