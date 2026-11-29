@@ -84,7 +84,12 @@ fetch() { # <relative object path> <destination file>
       [[ "$lan_status" == 3 ]] && return 22
     fi
   fi
+  # A download that stalls is cut and retried, not waited out. A 1 GiB daemon-tests target that came in 12 s on every
+  # other run stalled on job 141276173202 (2026-11-29 08:05Z), held the caller's 420 s bound to its end, and the cold
+  # build after it ran past the job's 65 minutes; the feat-cmux-next channel held another hour. Under 256 KiB/s for
+  # R2_CACHE_STALL_S seconds (30) is a stall; curl's --retry treats the cut as transient and starts the object over.
   curl --fail --silent --show-error --location --retry 3 --retry-delay 2 \
+    --speed-limit 262144 --speed-time "${R2_CACHE_STALL_S:-30}" \
     --connect-timeout 15 --max-time 900 -o "$2" "${CI_CACHE_R2_PUBLIC_URL%/}/$1"
 }
 
