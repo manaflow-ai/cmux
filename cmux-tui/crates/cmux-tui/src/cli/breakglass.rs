@@ -427,7 +427,7 @@ fn plan_pin(ask: &Ask, machine: &Machine) -> Result<Plan, Refusal> {
             if let Some(have) = have
                 && want < have
             {
-                let shown = |n| if key == "cpu" { n.to_string() } else { gib(n) };
+                let shown = |n: u64| if key == "cpu" { n.to_string() } else { gib(n) };
                 return Err(refuse(
                     "cloud.size.shrink",
                     format!(
