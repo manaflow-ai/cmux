@@ -78,17 +78,7 @@ public struct CloudAgentCredential: Sendable, Equatable, CustomStringConvertible
 /// over the machine session, and dropped.
 @MainActor
 public final class CloudAgentCredentials {
-    public enum Failure: Error, Equatable {
-        /// This Mac's acpmux did not give the connection's credential (not running, not the person,
-        /// no such connection, or a connection that does not serve Cloud).
-        case unavailable(connection: String)
-        case refused(reason: String)
-
-        public var requiresSignIn: Bool {
-            guard case .refused(let reason) = self else { return false }
-            return [".reauth_required", ".signed_out"].contains { reason.hasSuffix($0) }
-        }
-    }
+    // `Failure` (and the source code a `.unavailable` names) is in CloudAgentCredentials+Failure.swift.
 
     /// One `_acpmux/connections/credential {id}` on this Mac's acpmux, as the person: its result.
     public typealias Read = @MainActor (_ connectionID: String) async throws -> Data
@@ -284,7 +274,7 @@ public final class CloudAgentCredentials {
             trackRefresh(credential, chat: chat, delivery: delivery)
             delivery.onDelivered()
             return true
-        } catch Failure.unavailable(_) {
+        } catch Failure.unavailable(_, _) {
             // Still unread: no notice ("temporarily unavailable" over an idle chat's composer was a dead end, cmux#66354).
             // The next key sync reads it again (a minute later, or on the next connection change or link).
             if keyDeliveries[chat]?.id == delivery.id { keyReadPending = true }
@@ -412,7 +402,7 @@ public final class CloudAgentCredentials {
     }
 
     public private(set) lazy var refresher = CloudAgentCredentialRefresher { [weak self] id in
-        guard let self else { throw Failure.unavailable(connection: id) }
+        guard let self else { throw Failure.unavailable(connection: id, source: Failure.Source.noReader) }
         return try await self.credential(forConnection: id)
     }
 
@@ -452,10 +442,10 @@ public final class CloudAgentCredentials {
         } else if let read {
             reply = try await read(id)
         } else {
-            throw Failure.unavailable(connection: id)
+            throw Failure.unavailable(connection: id, source: Failure.Source.noReader)
         }
         guard let credential = CloudAgentCredential(connectionID: id, reply: reply) else {
-            throw Failure.unavailable(connection: id)
+            throw Failure.unavailable(connection: id, source: Failure.Source.badReply)
         }
         return credential
     }
@@ -565,7 +555,7 @@ public final class CloudAgentCredentials {
     static func retryingUnavailable<T>(_ read: () async throws -> T) async throws -> T {
         var backoff = Backoff(initial: .milliseconds(250), maximum: .milliseconds(750), multiplier: 3, jitter: 0.2)
         for _ in 0..<unavailableRetries {
-            do { return try await read() } catch Failure.unavailable(_) {
+            do { return try await read() } catch Failure.unavailable(_, _) {
                 // concurrency-allow: Backoff.wait is an async sleep after a failed read, not a blocking wait.
                 try await backoff.wait(owner: "cloud-credentials.launch-read")
             }
@@ -580,7 +570,7 @@ public final class CloudAgentCredentials {
         if choice.requiresCredentialInstance {
             guard let expected = instance.flatMap(UUID.init(uuidString:)),
                   credential.instance.flatMap(UUID.init(uuidString:)) == expected else {
-                throw Failure.unavailable(connection: id)
+                throw Failure.unavailable(connection: id, source: Failure.Source.instanceMismatch)
             }
         }
         return credential
@@ -601,7 +591,7 @@ public final class CloudAgentCredentials {
         case "CMUX_CHATGPT_ACCESS_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN":
             return credential
         case "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_AUTH_TOKEN":
-            guard credentialBinding(credential) != nil else { throw Failure.unavailable(connection: credential.connectionID) }
+            guard credentialBinding(credential) != nil else { throw Failure.unavailable(connection: credential.connectionID, source: Failure.Source.noBinding) }
             return credential
         default:
             throw Failure.refused(reason: "connections.move_unsupported")
