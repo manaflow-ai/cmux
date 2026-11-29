@@ -762,10 +762,11 @@ impl Daemon {
         home: &Path,
         profile: Option<&Path>,
         session: &str,
-    ) -> (u64, u64) {
+    ) -> (u64, u64, Option<String>) {
         let started = Instant::now();
         self.stop();
         let shutdown_ms = ms(started);
+        let phases = shutdown_phases(&self.log);
         *self = Self::start(scratch, home, profile);
         let mut rpc = Rpc::connect(&self.socket);
         rpc.call(
@@ -783,8 +784,18 @@ impl Daemon {
             attached["events"].as_array().is_some_and(|events| !events.is_empty()),
             "attach must return a usable transcript page: {attached}"
         );
-        (ms(started), shutdown_ms)
+        (ms(started), shutdown_ms, phases)
     }
+}
+
+/// The daemon's own split of its last shutdown (`shutdown took N ms: cleanup .., agents ..,
+/// persistence and release ..`, `daemon.rs`), which it logs at warn once it ran past its 1 s
+/// budget: a slow stop then names its phase in the assertion, ahead of the cut LAB-FAIL line.
+fn shutdown_phases(log: &Path) -> Option<String> {
+    let text = std::fs::read(log).ok()?;
+    let text = String::from_utf8_lossy(&text);
+    let line = text.lines().rev().find(|l| l.contains("shutdown took "))?;
+    line.find("shutdown took ").map(|at| line[at..].trim().to_owned())
 }
 
 /// A run that panics does not leave its daemon writing into a scratch folder being removed.
@@ -1270,7 +1281,7 @@ async fn run_with(shape: Shape, dhat: bool, batches: bool) -> Value {
         let status = rpc.call("_acpmux/status", json!({})).unwrap_or_default();
         let (startup_phases_ms, marks_ms) = startup_axes(&status["gauges"]);
         let (rss, peak_rss) = daemon.rss();
-        let (restart_chat_attach_ms, shutdown_ms) =
+        let (restart_chat_attach_ms, shutdown_ms, shutdown_phases) =
             daemon.restart_to_chat_attach(&scratch, &home, profile.as_deref(), &god);
         drop(rpc);
         daemon.stop();
@@ -1313,6 +1324,7 @@ async fn run_with(shape: Shape, dhat: bool, batches: bool) -> Value {
             "settledSendLongestLine": settled_send_longest,
             "reconnectMs": reconnect_ms, "reconnectMedianMs": reconnect_median_ms,
             "restartChatAttachMs": restart_chat_attach_ms, "shutdownMs": shutdown_ms,
+            "shutdownPhases": shutdown_phases,
             "rss": rss, "peakRss": peak_rss,
             "fixtureBytes": fixture_bytes, "homeBytes": home_bytes,
             "daemonAddedBytes": daemon_added, "daemonRemovedBytes": daemon_removed,
@@ -1357,9 +1369,11 @@ async fn god_and_small_homes_in_one_harness() {
             restart_ms <= 2_000,
             "Daemon restart -> chat attach exceeded 2 s: {restart_ms} ms; result={result}"
         );
+        let shutdown_ms = result["shutdownMs"].as_u64().unwrap_or(u64::MAX);
         assert!(
-            result["shutdownMs"].as_u64().unwrap_or(u64::MAX) <= 1_000,
-            "daemon shutdown exceeded 1 s: {result}"
+            shutdown_ms <= 1_000,
+            "daemon shutdown exceeded 1 s: {shutdown_ms} ms ({}); result={result}",
+            result["shutdownPhases"].as_str().unwrap_or("the daemon logged no phases")
         );
         results.push(result);
     }
