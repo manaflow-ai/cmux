@@ -31,3 +31,27 @@ export async function optimizerSettled(server, left) {
   }
   await new Promise((resolve) => setImmediate(resolve));
 }
+
+/**
+ * What the proof copies from the checkout: its own `sources` (whole directories, generated files
+ * included) and every path cmux's web-bundle-key.py lists as a web build input that is not under one
+ * of them. `inputs` are that script's `--inputs` lines; a `:(glob)` pathspec keeps its directory up
+ * to the first wildcard. A webviews source that imports a new file outside these directories
+ * (web/services/upstreamError.ts, #57479) is then copied too, rather than the copy's dev server
+ * failing to resolve it and the page crashing (the hot-swap probe, 2026-11-29 02:03Z and 08:02Z).
+ */
+export function copiedSources(sources, inputs) {
+  const paths = [...sources];
+  for (const line of inputs) {
+    let input = line.trim();
+    if (!input) continue;
+    const glob = input.match(/^:\(glob\)(.*)$/);
+    if (glob) input = glob[1].split(/[*?[]/)[0].replace(/\/[^/]*$/, "");
+    if (input.startsWith(":") || !input) continue;
+    input = input.replace(/\/+$/, "");
+    if (paths.some((have) => input === have || input.startsWith(`${have}/`))) continue;
+    for (let i = paths.length - 1; i >= 0; i--) if (paths[i].startsWith(`${input}/`)) paths.splice(i, 1);
+    paths.push(input);
+  }
+  return paths;
+}

@@ -128,6 +128,10 @@ SETUP_TIMEOUT = 600
 TOOL_TIMEOUT = 180
 # An alone step on a red job starts only with this much of the job's budget left (`--alone-deadline`).
 ALONE_MIN_LEFT = 600
+# After a step's group is killed, how long its output may still take to end. A process the step started in a session
+# of its own (setsid, a daemon) is outside the group, outlives the kill and can hold the output pipe open forever:
+# batch 46231028589's linux job sat 3 h+ in an unbounded read after its step's timeout, under a 2880 min ceiling.
+DRAIN_TIMEOUT = 30
 # The pipeline's own definition: a change to any of them routes every step, so the change runs what it moved.
 CONTROLLER = "http://100.89.225.106:18765"
 PUBLIC_CONTROLLER = "https://gh-events.cmux.com"  # the controller's public listener (hq build-fleet/cmd/controller)
@@ -634,9 +638,28 @@ def run_step(step: Step, env: dict[str, str] | None = None, stop: threading.Even
             os.killpg(proc.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
-        out, _ = proc.communicate()
+        out = drain(proc)
         code = None
     return Result(step, code, time.monotonic() - start, out or "")
+
+
+def drain(proc: subprocess.Popen) -> str:
+    """What a killed step printed, read for at most DRAIN_TIMEOUT: a pipe still held by a process outside the step's
+    group is closed with what came, and the log says so, instead of blocking the job to its ceiling."""
+    try:
+        out, _ = proc.communicate(timeout=DRAIN_TIMEOUT)
+        return out or ""
+    except subprocess.TimeoutExpired as err:
+        got = err.output or ""
+        got = got.decode("utf-8", "replace") if isinstance(got, bytes) else got
+    if proc.stdout is not None:
+        proc.stdout.close()
+    try:
+        proc.wait(timeout=DRAIN_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        pass
+    return (got.rstrip("\n") + f"\nci/run: the output stayed open {DRAIN_TIMEOUT} s after the step was stopped: a process "
+            "it started outside its process group (setsid, a daemon) still holds it; that process was not stopped\n")
 
 
 def print_log(r: Result, out=sys.stdout) -> None:

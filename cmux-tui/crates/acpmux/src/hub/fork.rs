@@ -1017,6 +1017,7 @@ impl Hub {
             title_failures: 0,
             title_thin: false,
             start_pool: None,
+            start_pool_why: None,
             last_prompt: if before.is_some() || subagent {
                 None
             } else {
