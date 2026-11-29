@@ -3,6 +3,39 @@
 use super::*;
 use crate::hub::inbox::admit::notice_waited;
 
+impl Item {
+    /// Message `prompt_id` from agent `from`, that a notice carries now.
+    pub(in crate::hub) fn carried(prompt_id: &str, from: &str, text: &str) -> Self {
+        Self {
+            surge_held: false,
+            verdict: None,
+            prompt_id: prompt_id.to_owned(),
+            notice: None,
+            answered: None,
+            thread: format!("from:{from}"),
+            from: from.to_owned(),
+            from_session: None,
+            asker: None,
+            sender: crate::prompt_provenance::sender_record(None, None, None).into(),
+            class: PromptClass::Result,
+            report: false,
+            waited: false,
+            gather: false,
+            watch_due: false,
+            at: now_ms(),
+            within: None,
+            text: text.to_owned(),
+            details: None,
+            tool_notice: None,
+            fire: false,
+            noticed: true,
+            read: false,
+            answer: None,
+            reader: None,
+        }
+    }
+}
+
 #[test]
 fn fyi_flush_is_a_fifteen_minute_austerity_window() {
     // FYIs are intentionally coalesced to at most four notice turns per hour;
@@ -36,11 +69,12 @@ fn item(
         from: from.to_owned(),
         from_session: None,
         asker: None,
-        sender: Value::Null,
+        sender: Value::Null.into(),
         class,
         report: false,
         waited: false,
         gather: false,
+        watch_due: false,
         at,
         within: None,
         text: text.to_owned(),
@@ -403,7 +437,7 @@ fn trim_lets_go_only_of_answered_read_messages_and_remembers_them() {
         (i.noticed, i.read) = (true, true);
         // The first two are answered; the third went in with no answer yet (its notice runs).
         if n < 2 {
-            i.answered = Some(Ok(json!({"stopReason": "end_turn"})));
+            i.answered = Some(Ok(json!({"stopReason": "end_turn"})).into());
         }
         inbox.items.push(i);
     }
@@ -422,7 +456,7 @@ fn trim_bounds_a_chats_text_bytes_not_only_its_count() {
         (i.noticed, i.read) = (true, true);
         // The last two are not answered yet: they stay however many bytes the rest hold.
         if n < 8 {
-            i.answered = Some(Ok(json!({"stopReason": "end_turn"})));
+            i.answered = Some(Ok(json!({"stopReason": "end_turn"})).into());
         }
         inbox.items.push(i);
     }
@@ -1132,7 +1166,7 @@ fn a_relayed_sender_is_named_plainly_and_its_preview_is_the_message() {
         1,
         &relayed_text("7f70dca3", name, &long),
     );
-    a.sender = verified;
+    a.sender = verified.into();
     let mut b = item(
         "p2",
         "declared:gcp-codex-swarm-05/cloud-start-matrix",
@@ -1141,7 +1175,7 @@ fn a_relayed_sender_is_named_plainly_and_its_preview_is_the_message() {
         2,
         &relayed_text("56d7d1c5", "gcp-codex-swarm-05/cloud-start-matrix", "matrix green"),
     );
-    b.sender = declared;
+    b.sender = declared.into();
     let (text, parts) = render(&[&a, &b]);
     // What the agent reads: the label in a message's text, and a declared sender said so.
     assert!(
@@ -1224,7 +1258,7 @@ mod agent_messaging {
         // Waiting on its send: this turn's reply goes back to it.
         let mut asked = item("p1", "from:claude-17", "claude-17", PromptClass::Question, 1, "2+2?");
         asked.from_session = Some("s-lead".into());
-        asked.sender = sender.clone();
+        asked.sender = sender.clone().into();
         let (tx, _rx) = tokio::sync::watch::channel(None);
         asked.answer = Some(tx);
         // Its caller reads the reply (`send --wait`) and is still connected.
@@ -1293,7 +1327,7 @@ async fn an_opened_thread_names_its_senders_plainly_for_the_transcript() {
     let session = hub.resolve("inbox-open").unwrap();
     let declared = crate::prompt_provenance::named_sender("dot", "inbox-open");
     let mut message = item("p1", "declared:dot", "dot", PromptClass::Result, 1, "hello");
-    message.sender = crate::prompt_provenance::sender_record(Some(&declared), None, None);
+    message.sender = crate::prompt_provenance::sender_record(Some(&declared), None, None).into();
     session.inbox().items.push(message);
     let thread = hub.inbox_thread(&session, "declared:dot", false);
     let m = &thread["messages"][0];
@@ -1372,7 +1406,7 @@ fn an_inbox_line_names_a_sender_by_its_given_name() {
     let from = "studio-mac/claude-sr2-coord-old";
     assert_eq!(display_sender(&sender, from), "Mango · studio-mac/claude-sr2-coord-old");
     let mut mango = item("p1", "from:coord-old-id", from, PromptClass::Fyi, 1, "PR is green");
-    mango.sender = sender;
+    mango.sender = sender.into();
     let (text, _) = render(&[&mango]);
     assert!(text.contains("from Mango · studio-mac/claude-sr2-coord-old"), "{text}");
     // No given name: the old line.
@@ -1538,7 +1572,7 @@ fn the_one_pass_trim_lets_go_of_what_the_removing_loop_did() {
                 match n % stride {
                     0 => {
                         (i.noticed, i.read) = (true, true);
-                        i.answered = Some(Ok(Value::Null));
+                        i.answered = Some(Ok(Value::Null).into());
                     }
                     1 => i.surge_held = n % 2 == 0,
                     _ => i.read = true,
@@ -1653,6 +1687,21 @@ async fn fifty_messages_to_a_cold_large_idle_chat_go_in_as_one_notice_at_its_bat
     session.inbox().items.push(item("q1", "t", "lane", PromptClass::Question, at, "which?"));
     hub.inbox_review(&session);
     assert!(tried(&session), "a question wakes a cold chat at once");
+
+    // A time watch's wake to a cold chat (`cold_wake.rs` `due_wake`): it was due when it came,
+    // so it waits no cold batch and opens none. Before, it waited the whole 5-minute window
+    // (lane VM, 2026-11-29: watch due 09:00:07Z, `cold wake batch opened window_ms=300000`,
+    // its turn at 09:05:11Z).
+    let (hub, session) = hub_with_chat("cold-due");
+    cold(&session, now - 40 * 60_000);
+    let mut it = item("d1", "t", "timer-watch", PromptClass::Result, at, "due");
+    it.report = true;
+    it.watch_due = true;
+    session.inbox().items.push(it);
+    hub.inbox_review(&session);
+    assert!(tried(&session), "a due watch wake wakes a cold chat after the burst window");
+    assert!(session.cold_batch.lock().unwrap().is_none(), "and opens no cold batch");
+    super::cold_wake::KNOBS_FOR_TEST.with(|k| k.set(None));
 }
 
 // The page rule (`inbox_page_rule.rs`, RFD 0041 slice 1): in a chat on the coordinator list only
@@ -2443,6 +2492,59 @@ async fn a_named_fyi_that_waited_does_not_wake_an_idle_chat() {
     assert!(notice_waited(PromptClass::Fyi, false, Some(&json!({"waited": true}))));
     assert!(notice_waited(PromptClass::Question, true, Some(&json!({"waited": true}))));
     assert!(!notice_waited(PromptClass::Fyi, false, None));
+}
+
+/// A program's FYI the lane-gh broker relayed with no class rides along even when a peer's
+/// outbox resent it (`ride_along::program_fyi_waits_quiet`): before, `notice_waited` took the
+/// resend for a possible question and woke the idle chat at once, 120 of 224 program FYIs in a
+/// day on one lane VM. An agent's unclassed message that waited still wakes (#55196), and so does
+/// a program's question.
+#[tokio::test]
+async fn a_programs_unclassed_fyi_that_waited_rides_along() {
+    let (hub, session) = hub_with_chat("program-waited");
+    for (id, from_name, class, wakes_expected) in [
+        ("program-fyi", "coord-host/coord-successor", PromptClass::Fyi, false),
+        ("agent-fyi", "vm-5/desk-b", PromptClass::Fyi, true),
+        ("program-question", "coord-host/coord-successor", PromptClass::Question, true),
+    ] {
+        let blocks = [json!({"type": "text", "text": id})];
+        let mut provenance = crate::prompt_provenance::named_sender(from_name, &session.id);
+        provenance
+            .set("fromRelay", json!({"by": "lane-gh", "machine": "vm-5", "session": "desk-b"}));
+        provenance.set(crate::prompt_provenance::WAITED, json!(true));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut accept = |notice| tx.send(notice).unwrap();
+        let given = class != PromptClass::Fyi;
+        let prompt = hub.inbox_accept(
+            &session,
+            &blocks,
+            "test",
+            id,
+            from_name,
+            class,
+            given,
+            None,
+            Some(&provenance),
+            false,
+            false,
+            None,
+            &mut accept,
+        );
+        tokio::pin!(prompt);
+        tokio::select! {
+            result = &mut prompt => { result.expect("delivered"); }
+            ack = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv()) => {
+                assert_eq!(ack.expect("bounded acceptance").expect("accepted")["promptId"], id);
+            }
+        }
+        let meta = session.meta();
+        let inbox = session.inbox();
+        let item = inbox.items.iter().find(|i| i.prompt_id == id).expect("in the inbox");
+        assert_eq!(wakes(&meta, item), wakes_expected, "{id}: wakes");
+        if id == "program-fyi" {
+            assert!(item.rides_along(), "a program's waited FYI rides along");
+        }
+    }
 }
 
 #[path = "inbox_cold_restart_tests.rs"]

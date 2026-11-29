@@ -254,6 +254,7 @@ import {
   widthChanged,
 } from "./conversation/liveResizeStep";
 import { DOCK_NOTICE } from "./noticeSlotModel";
+import { chatSnapshotDock, showsChatSnapshot } from "./chatSnapshot/live";
 import {
   type DrawnHeight,
   type ReportDrawn,
@@ -820,6 +821,7 @@ function TranscriptView({
   jumpButton = false,
   needsYou,
   dock,
+  dockPending = false,
   stackOutside = false,
   queueWithdrawn,
   queueIds,
@@ -907,6 +909,10 @@ function TranscriptView({
   /// it, the scrollbar's track to the pane's bottom as in the Claude and Codex apps, and its end sits
   /// above it. Its height is room under the last row, followed as it changes before the frame paints.
   dock?: HTMLElement | null;
+  /// The bottom stack still lacks acpmux's state of the chat (its queue: the pane has not read acpmux's
+  /// chat list yet, snapshot `listedSessions`). While it does, the room under the last row keeps the
+  /// saved copy's stack (`copyHold`).
+  dockPending?: boolean;
   /// The bottom stack sits under the scroller, in the pane's flow (composerPlace.experiment.ts
   /// `outside`): the composer's growth shrinks the viewport. While the chat follows the latest, each
   /// resize of the viewport puts its end back on the last row before the frame paints; scrolled up,
@@ -1733,6 +1739,29 @@ function TranscriptView({
   const dockRoom = dockSpace > 0 ? dockSpace + restExtra : 0;
   const dockRoomRef = useRef(0);
   dockRoomRef.current = dockRoom;
+  /// The room the saved copy's bottom stack took under its last row (chatSnapshot/live.ts
+  /// `chatSnapshotDock`): its reach over the view's foot less the notices that lay over the foot
+  /// (`noticeHold`, within the rest gap), read as the transcript mounts under the copy. The copy draws
+  /// the chat's queue, and the live page's first frame does not until acpmux's list comes (direct.ts
+  /// `drawTailWhileConnecting`): every row moved down by the queue's height at the swap, and back up as
+  /// the queue came (chat-copy-dock-swap test, queued). Gone for good once the stack has acpmux's state.
+  const [copyDock, setCopyDock] = useState(() => {
+    const copy = chatSnapshotDock(DOCK_NOTICE);
+    return Math.max(0, copy.space - Math.min(copy.notice, restExtra));
+  });
+  /// Released only once the copy is off screen: if acpmux's state came while the copy still showed,
+  /// letting go at once moved every row by the dock's height difference in the swap's own frame (the
+  /// chat-copy-dock-swap test, queue sent meanwhile). After the swap the rows settle once, as it expects.
+  useEffect(() => {
+    if (dockPending || copyDock <= 0) return;
+    let frame = 0;
+    const release = () => {
+      if (showsChatSnapshot()) frame = requestAnimationFrame(release);
+      else setCopyDock(0);
+    };
+    release();
+    return () => cancelAnimationFrame(frame);
+  }, [dockPending, copyDock]);
   // Full stack height is distinct from the overlap room: a tall dock can extend beyond the
   // viewport, while an after-latest tray still needs the whole stack reserved in stage flow.
   const [dockHeight, setDockHeight] = useState(0);
@@ -2192,6 +2221,9 @@ function TranscriptView({
   }, []);
   const pendingDrawn = useRef(new Map<string, DrawnHeight>());
   const pendingMeasures = useRef(new Map<HTMLElement, () => void>());
+  // Rows committed by an observer's synchronous catch-up join that observer's post-commit read.
+  // Ordinary token commits still defer their height to ResizeObserver without a layout read.
+  const observerCatchUpRows = useRef<Set<HTMLElement> | undefined>(undefined);
   /// This render draws a scroll that outruns the warm rows (a fling: `warmOutrun` below). Its rows
   /// are measured by their observer in the browser's own layout pass, not read in the commit: about
   /// 30 rows a frame came in new, and the commit's read restyled and laid them all out inside the
@@ -2685,8 +2717,10 @@ function TranscriptView({
           Boolean(known.actions) === Boolean(actions) &&
           known.status === (status || undefined) &&
           (row === undefined || (known.open ?? "") === rowOpenState(sessionId, row))
-        )
+        ) {
+          observerCatchUpRows.current?.add(node);
           return noQueue;
+        }
       }
       const measure = () => {
         if (!node.isConnected || node.dataset.rowId !== id) return;
@@ -2710,7 +2744,7 @@ function TranscriptView({
   );
   // All of a commit's reports land in one update, before the frame paints.
   /// Rows whose drawn height changed since the last placement, which places again from the first.
-  const changedDrawn = useRef(new Set<string>());
+  const changedDrawn = useRef(new Map<string, DrawnHeight | undefined>());
   /// The last placement, and the mounted range it was drawn with.
   const lastPlaced = useRef<
     | {
@@ -2750,7 +2784,7 @@ function TranscriptView({
       let changes: Map<string, DrawnHeight> | undefined;
       for (const [id, entry] of updates) {
         if (sameDrawn(current.get(id), entry)) continue;
-        changedDrawn.current.add(id);
+        changedDrawn.current.set(id, entry);
         changes = changes ?? new Map();
         changes.set(id, entry);
       }
@@ -3025,20 +3059,6 @@ function TranscriptView({
     },
     [readMounted],
   );
-  // Every commit while the rows flow moves their anchor with what it mounted; one that cannot flow
-  // (another chat, a held row, a second range) ends the flow and places the rows after it.
-  useLayoutEffect(() => {
-    const live = liveResize.current;
-    if (live.flow !== undefined) {
-      if (live.flowSession !== sessionId || !anchorFlow()) endFlow(true);
-      else holdFlow();
-      return;
-    }
-    if (readAfterSettle.current && !renderedFlowing.current) {
-      readAfterSettle.current = false;
-      readMounted();
-    }
-  });
   // A transcript that unmounts mid-drag leaves no flow (the box's effect cleared the settle's timer).
   // The render's copy goes with it, for a transcript whose effects stop and start again.
   useEffect(
@@ -3068,8 +3088,9 @@ function TranscriptView({
             // heights are read once, when the width holds (`endFlow`).
             if (liveResize.current.flow !== undefined || renderedFlowing.current) return;
             const targets = (entries ?? []).map((entry) => entry.target as HTMLElement);
+            const measuredTargets = new Set(targets);
             const measure = () => {
-              for (const target of targets) reportRow(target);
+              for (const target of measuredTargets) if (target.isConnected) reportRow(target);
             };
             measure();
             discardEstimatedReports();
@@ -3133,10 +3154,24 @@ function TranscriptView({
                   flushDrawn();
                   break;
                 }
-                acpmuxPerf.timed("flush.drawn", () => flushSync(placeAndCatchUp));
+                // Catch-up can grow a different reply than the entries delivered this frame.
+                // Its observer cannot necessarily deliver again before paint. Collect its skipped
+                // token measurement during the commit and read it with this bounded observer pass.
+                observerCatchUpRows.current = measuredTargets;
+                try {
+                  acpmuxPerf.timed("flush.drawn", () => flushSync(placeAndCatchUp));
+                } finally {
+                  observerCatchUpRows.current = undefined;
+                }
                 measure();
               }
             } else flushDrawn();
+            // A synchronous placement can grow another row before its observer entry arrives.
+            // Refresh only the active glide's bounded clearance span before this frame paints.
+            tailGlide.current?.refresh(thread.current, () => ref.current?.getBoundingClientRect());
+            // The pinned live line owns its own clearance, outside the tail glide. Re-read only its
+            // active span after observation; ordinary token commits keep their cached geometry.
+            refreshPinned(thread.current, true);
           }),
     [reportRow, discardEstimatedReports, flushDrawn, catchUpLive],
   );
@@ -3235,7 +3270,7 @@ function TranscriptView({
         if (!current.has(id)) continue;
         changes = changes ?? new Map();
         changes.set(id, undefined);
-        changedDrawn.current.add(id);
+        changedDrawn.current.set(id, undefined);
       }
       return changes ? current.with(changes) : current;
     });
@@ -4063,8 +4098,7 @@ function TranscriptView({
     const last = lastPlaced.current;
     // The ids flushed into `drawn` since the last placement; kept until `drawn` itself changes.
     const drawnChanged = drawn !== last?.drawn;
-    const changed = drawnChanged ? changedDrawn.current : new Set<string>();
-    if (drawnChanged) changedDrawn.current = new Set();
+    const changed = drawnChanged ? changedDrawn.current : new Map<string, DrawnHeight | undefined>();
     // Rows before the first that changed (by object, or by drawn height) keep their places. A
     // drawn height comes from a mounted row, so its index is looked for around the mounted range.
     let kept = 0;
@@ -4183,14 +4217,15 @@ function TranscriptView({
         : 0;
     // A rail jump made another page the held window (direct.ts `jumpWindow`): no row is the last pass's, so the
     // room above is estimated again for the rows there now.
+    let nextOlderRoom = olderRoom.current;
     if (last && last.sessionId === sessionId && canLoadNewer && rowsReplaced(last.rows, rows))
-      olderRoom.current = undefined;
-    else if (leftAbove > 0 && olderRoom.current)
-      olderRoom.current = {
-        ...olderRoom.current,
-        room: olderRoom.current.room + leftAbove,
-        end: olderRoom.current.end + leftAbove,
-        height: olderRoom.current.height,
+      nextOlderRoom = undefined;
+    else if (leftAbove > 0 && nextOlderRoom)
+      nextOlderRoom = {
+        ...nextOlderRoom,
+        room: nextOlderRoom.room + leftAbove,
+        end: nextOlderRoom.end + leftAbove,
+        height: nextOlderRoom.height,
         unseeded: undefined,
       };
     // Gone until a page lands above the first row (a new first row): then estimated again, from the
@@ -4209,7 +4244,7 @@ function TranscriptView({
           reserve: Math.max(gone.room, gone.end - (placed.totalHeight - placedOrigin)),
           state: undefined,
         }
-      : olderReserve(olderRoom.current, {
+      : olderReserve(nextOlderRoom, {
           sessionId,
           rows,
           rowTop: (index) => placed.geometry.topAt(index) - placedOrigin,
@@ -4224,7 +4259,6 @@ function TranscriptView({
             ? (row) => knownPromptTop(sessionId, rowWidth, row.id)
             : undefined,
         });
-    olderRoom.current = reserved.state;
     // A first page shorter than the view, with older history still to load, sits at the view's foot
     // from its first paint, where the view pinned to the end puts it once the older room arrives:
     // drawn from the top, every visible row dropped by the slack when the room came (22 px in
@@ -4233,9 +4267,9 @@ function TranscriptView({
     const rowsHeight = placed.totalHeight - placedOrigin;
     const footFill = canLoadOlder && height > 0 ? Math.max(0, height - rowsHeight) : 0;
     // Only the part over the held room is the foot's: `giveRoomNearTop` never gives it up.
-    footRoom.current = Math.max(0, footFill - reserved.reserve);
+    const nextFootRoom = Math.max(0, footFill - reserved.reserve);
     const layout = placedWithOrigin(placed, Math.max(reserved.reserve, footFill));
-    lastPlaced.current = {
+    const placement = {
       rows,
       drawn,
       layout,
@@ -4252,6 +4286,9 @@ function TranscriptView({
     };
     return {
       layout,
+      placement,
+      olderRoom: reserved.state,
+      footRoom: nextFootRoom,
       ms: acpmuxPerf.enabled ? performance.now() - layoutStart : 0,
     };
   }, [
@@ -4272,6 +4309,25 @@ function TranscriptView({
     canLoadNewer,
     draggedHeight,
   ]);
+  useLayoutEffect(() => {
+    // A render can suspend after placing its rows. Only a committed placement may seed the next
+    // pass: an urgent append must not reuse a shorter height from an abandoned render (CMUX-896).
+    const drawnCommitted = lastPlaced.current?.drawn !== measured.placement.drawn;
+    lastPlaced.current = measured.placement;
+    olderRoom.current = measured.olderRoom;
+    footRoom.current = measured.footRoom;
+    // Keep corrections skipped by an urgent commit. React can reuse an eagerly computed updater
+    // result later without running its dirty-ID write again.
+    if (drawnCommitted)
+      for (const [id, expected] of changedDrawn.current)
+        if (
+          expected === undefined
+            ? !measured.placement.drawn.has(id)
+            : expected.sessionId !== measured.placement.sessionId ||
+              sameDrawn(measured.placement.drawn.get(id), expected)
+        )
+          changedDrawn.current.delete(id);
+  }, [measured]);
   // A chat held whole keeps each prompt's measured place (transcriptHeights.ts), so the next open on
   // its tail holds exactly the older history's room. In idle time, once the rows stop changing for
   // PROMPT_TOPS_QUIET_MS: one pass over the rows per placement that settles, never per frame. Each
@@ -4461,6 +4517,7 @@ function TranscriptView({
     dockNotice,
     restExtra,
     lineLast: rows.length > 0 && isLiveLine(rows[rows.length - 1]!),
+    copyDock,
     rowsGrew,
     rowsHeight: measured.layout.totalHeight,
     over: THREAD_TOP + topInset + tailGap,
@@ -4784,11 +4841,26 @@ function TranscriptView({
   const liveLineMounted = mountedIndexOf(rows, mountedRanges, LIVE_THINKING) >= 0;
   // The scrolled rows only: a held row far from the view would widen every drawn-height search
   // (`measured`) to the rows between them. The held rows are looked up by index instead.
-  if (lastPlaced.current) {
+  useLayoutEffect(() => {
+    if (!lastPlaced.current) return;
     lastPlaced.current.first = scrolledRanges[0]?.first ?? 0;
     lastPlaced.current.last = scrolledRanges.at(-1)?.last ?? 0;
     lastPlaced.current.held = heldIndices;
-  }
+  });
+  // Run after publishing the committed layout and mounted range: the flow's anchor must describe
+  // the rows this commit mounted, including a held row or a second range that ends the flow.
+  useLayoutEffect(() => {
+    const live = liveResize.current;
+    if (live.flow !== undefined) {
+      if (live.flowSession !== sessionId || !anchorFlow()) endFlow(true);
+      else holdFlow();
+      return;
+    }
+    if (readAfterSettle.current && !renderedFlowing.current) {
+      readAfterSettle.current = false;
+      readMounted();
+    }
+  });
   // A session can reuse row ids. Until the reset effect commits, render the new session as a
   // fresh transcript so a stale focus or range never flashes on its first paint.
   const effectiveActiveRowId = sessionChanged ? rows[0]?.id : activeRowId;
@@ -5013,6 +5085,9 @@ function TranscriptView({
     // A streamed chunk that moved no row: nothing to place. Run, its reads of the scroller (`live`, the
     // pinned line's top) laid the page out again in every chunk's commit, ahead of the key typed in it.
     if (unmovedPass()) {
+      // Unchanged virtual tops do not imply unchanged DOM heights: streamed content can settle
+      // before its observer publishes a placement. Keep existing motion clear on this fast path.
+      tailGlide.current?.refresh(thread.current, () => ref.current?.getBoundingClientRect());
       acpmuxPerf.render("transcript:anchor-skipped");
       return;
     }
@@ -5792,7 +5867,9 @@ function TranscriptView({
       tailGlides && chasing,
       tailAnchor,
       chasing && followingRef.current,
-      pinLive ? LIVE_THINKING : undefined,
+      // A requested pin can decline a still-gliding line, or remain held after the request stops.
+      // Exclude only its actual owner; otherwise the glide must keep clearing the line's path.
+      pinnedLiveRow(thread.current)?.dataset.rowId,
       carry,
       placedRows,
       // The scroller's box: a row that moves out of the view is drawn at its place, unseen.
@@ -8212,7 +8289,7 @@ function TranscriptView({
     earlier,
     canLoadNewer,
     canLoadOlder,
-    footRoom: footRoom.current,
+    footRoom: measured.footRoom,
     loading,
     later,
     promptCount,
