@@ -291,8 +291,16 @@ jobs:
           CI_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           CI_REACT_APPS_FLEET: ${{ vars.CI_REACT_APPS_FLEET || '1' }}
           CI_REACT_APPS_FLEET_AUDIT: ${{ vars.CI_REACT_APPS_FLEET_AUDIT || '16' }}
+          # A post-merge batch (a dispatch with no `only`) runs shard 1 and half of shards 2..N, alternating by run
+          # number, so two consecutive batches cover every shard. 24 h to 2026-11-28 23Z: the batch's react-apps-check
+          # cost 2.44 runner-min per merged PR (130 shard jobs, 118 red); every shard hit CMUX_WEB_TEST_STOP_AT with
+          # its dev server files not run, so no batch reached a verdict (run 46181076635 shard 5: 51 files not run).
+          # A probe (`only` set) still runs the shard it names. CI_BATCH_REACT_HALF=0 runs every shard again.
+          CI_BATCH_REACT_HALF: ${{ vars.CI_BATCH_REACT_HALF || '1' }}
+          CALL_ONLY: ${{ inputs.only }}
         run: |
           picked=""
+          halved=""
           class_file="$RUNNER_TEMP/webviews-durations/pr-shard-class"
           rm -f "$class_file"
           # A full-ci (land-tier) head into feat-cmux-next picks too: its post-merge batch runs every shard and
@@ -315,6 +323,13 @@ jobs:
             picked="$(python3 scripts/ci/webviews_pr_shards.py --all --count "$REACT_APPS_SHARDS" --class-out "$class_file" \
               --full-why "$why" --summary "$summary")"
           fi
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -z "$CALL_ONLY" ] && [ "$CI_BATCH_REACT_HALF" != 0 ]; then
+            halved="$(python3 scripts/ci/webviews_batch_half.py --run-number "$GITHUB_RUN_NUMBER" --matrix "$picked")" || halved=""
+            if [ -n "$halved" ]; then
+              picked="$halved"
+              echo "Post-merge batch: shard 1 and the shards of parity $((GITHUB_RUN_NUMBER % 2)) (CI_BATCH_REACT_HALF=0 runs every shard)." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
           echo "react-apps-check shards: $picked"
           echo "matrix=$picked" >> "$GITHUB_OUTPUT"
           echo "class=$(cat "$class_file" 2>/dev/null)" >> "$GITHUB_OUTPUT"
@@ -325,7 +340,7 @@ jobs:
           # than every shard; any failure leaves no list, and the early job keeps its whole affected list.
           rm -f "$RUNNER_TEMP/webviews-durations/pr-shard-files"
           shards="$(python3 -c 'import json,sys; m=json.loads(sys.argv[1]); print(",".join(str(e["shard"]) for e in m) if len(m) < int(sys.argv[2]) else "")' "$picked" "$REACT_APPS_SHARDS")" || shards=""
-          if [ -n "$shards" ]; then
+          if [ -n "$shards" ] && [ -z "$halved" ]; then
             timeout 150 python3 scripts/ci/webviews_pr_shards.py --base HEAD^1 --head HEAD --count "$REACT_APPS_SHARDS" --files-of "$shards" \
               --direct-in "$RUNNER_TEMP/webviews-durations/pr-shard-direct.json" > "$RUNNER_TEMP/webviews-durations/pr-shard-files.tmp" &&
               mv "$RUNNER_TEMP/webviews-durations/pr-shard-files.tmp" "$RUNNER_TEMP/webviews-durations/pr-shard-files" ||
@@ -516,6 +531,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ci-oops-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 3
           path: ${{ runner.temp }}/ci_oops.jsonl
 
   # The webviews type check, apart from the react-apps-check shards that build and test the same tree. Vite and
@@ -528,7 +544,7 @@ jobs:
     needs: web-subarea-scope
     # Land tier (#54886): a feat-cmux-next pull request head not handed to land skips it; the `ready-to-land`
     # label re-runs it at the same head. Leo, 2026-11-23: "de facto, im asking for 99% fewer minutes of ci time, period."
-    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && inputs.web == 'true' && needs.web-subarea-scope.outputs.react_apps == 'true' }}
+    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && inputs.web == 'true' && needs.web-subarea-scope.outputs.react_apps == 'true' && (inputs.only == '' || inputs.only == 'webviews-typecheck') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-16vcpu-ubuntu-2404' || 'cmux-linux' }}
     # The merge's type check, and on a red the base's (a worktree of the merge parent).
     timeout-minutes: 15
@@ -747,12 +763,13 @@ jobs:
     # (pr-pipeline.yml, which uploads a failed shard's JUnit report under this job's artifact name); a push, dispatch,
     # the post-merge batch and a pull request into any other base still run them here. Web status counts the skip as
     # fine only on such a pull request.
-    if: ${{ inputs.web == 'true' && needs.web-subarea-scope.outputs.unit_tests == 'true' && (inputs.only == '' || inputs.only == 'web-tests') && (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') }}
+    if: ${{ inputs.web == 'true' && needs.web-subarea-scope.outputs.unit_tests == 'true' && (inputs.only == '' || inputs.only == 'web-tests' || startsWith(inputs.only, 'web-tests-')) && (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') }}
     name: Web tests (${{ matrix.shard }})
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1/4", "2/4", "3/4", "4/4"]
+        # Why: a post-merge probe of one red shard (only web-tests-N, post_merge_batch.py leg_only) runs that shard alone.
+        shard: ${{ fromJSON(inputs.only == 'web-tests-1' && '["1/4"]' || inputs.only == 'web-tests-2' && '["2/4"]' || inputs.only == 'web-tests-3' && '["3/4"]' || inputs.only == 'web-tests-4' && '["4/4"]' || '["1/4","2/4","3/4","4/4"]') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     defaults:
@@ -963,6 +980,8 @@ jobs:
           # profile.dev), the bulk of this step's ~5 minutes on every run (dependencies already build without it).
           CARGO_PROFILE_DEV_DEBUG: line-tables-only
         run: |
+          # scripts/ci/cargo-mem-env.sh: one job per 6 GiB of a memory-capped slot, and the acpmux/cmux_tui rustc one at a time (-j2 alone still SIGKILLed both in 14 GiB).
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --locked -p acpmux --bin acpmux
           # CARGO_TARGET_DIR (a fleet runner's shared target) moves the binary out of cmux-tui/target.
           target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
@@ -1128,7 +1147,7 @@ jobs:
   # One immutable build per source tree and run attempt, shared by every React shard.
   react-apps-head-bundles:
     needs: web-subarea-scope
-    if: ${{ github.event_name == 'pull_request' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && inputs.web == 'true' && needs.web-subarea-scope.outputs.react_apps == 'true' && needs.web-subarea-scope.outputs.react_fleet != 'true' && (inputs.only == '' || inputs.only == 'react-apps-check-shard') }}
+    if: ${{ github.event_name == 'pull_request' && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && inputs.web == 'true' && needs.web-subarea-scope.outputs.react_apps == 'true' && needs.web-subarea-scope.outputs.react_fleet != 'true' && (inputs.only == '' || inputs.only == 'react-apps-check-shard') }}
     permissions:
       contents: read
       id-token: write
@@ -1161,7 +1180,7 @@ jobs:
     # runner as a push does. It read linux_4 before: on 2026-11-22 its 12 shards ran 2 files at once on
     # the 4 vCPU pool for 39-71 min of tests each, about 722 runner-minutes a batch run (runs 44990794651 and
     # 44991513044), where a pull request's shards on the owned runner take 13-15 min.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_REACT_SHARD_RUNNER || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # The 10-minute siblings in this workflow, plus the browser engines and the
     # browser-lane suites they run. The full suite grew to 22 min in one process.
     # Deterministic file shards keep per-file isolation. Each shard warms one
@@ -1254,7 +1273,7 @@ jobs:
           echo "shard ${{ matrix.shard }} runs no test file: $none"
           echo "none=$none" >> "$GITHUB_OUTPUT"
 
-      # A Freestyle react-class runner (CI_REACT_SHARD_RUNNER) boots from a snapshot that already
+      # A Freestyle react-class runner (when the scheduler relabels a shard there) boots from a snapshot that already
       # holds Bun's package cache, the Playwright browsers and their apt packages, and names them
       # in the runner's environment. The runner's environment is not the workflow `env` context,
       # so a shell step reads it. Anywhere else this prints warm=false and the caches restore.
@@ -1412,7 +1431,7 @@ jobs:
             exec ./scripts/build-webviews-app.sh --check --skip-typecheck
           fi
           ./scripts/check-webviews-bun-version.sh
-          # build-webviews-app.sh --check installed webviews' node_modules here before #61532 restored the producer's
+          # The app build's --check installed webviews' node_modules here before #61532 restored the producer's
           # bundles instead (build-web-bundles.sh --from installs nothing), so a runner with no node_modules left
           # from an earlier job ran the shard with no node_modules/.bin: `vp: command not found` in
           # check:effect-cleanup (shard 1) and no ./node_modules/.bin/playwright (Install headless engines), red on
@@ -1550,6 +1569,8 @@ jobs:
             fi
             base="$RUNNER_TEMP/pr-scoped-base"
             base_run() {
+              # A re-used checkout keeps an earlier job's registration after RUNNER_TEMP is emptied.
+              git worktree prune &&
               git worktree add -q --detach "$base" HEAD^1 &&
                 ln -s "$PWD/webviews/node_modules" "$base/webviews/node_modules" &&
                 if [ -f "$base/$check" ]; then
@@ -2140,7 +2161,7 @@ jobs:
           echo "saving $(find "$DIR" -type f | wc -l) entries, $(du -sh "$DIR" | cut -f1)"
 
       - name: Save the React Compiler transform cache
-        if: ${{ steps.transform-cache-prune.outcome == 'success' }}
+        if: ${{ github.ref == 'refs/heads/feat-cmux-next' && steps.transform-cache-prune.outcome == 'success' }}
         continue-on-error: true
         timeout-minutes: 3
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -2186,7 +2207,7 @@ jobs:
       actions: read
       id-token: write
     if: ${{ !cancelled() && (needs.react-apps-base-bundles.result == 'success' || (needs.web-subarea-scope.outputs.base_bundle_same == 'true' && needs.react-apps-head-bundles.result == 'success')) && github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && inputs.web == 'true' && needs.web-subarea-scope.outputs.react_apps == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_REACT_SHARD_RUNNER || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     continue-on-error: true
     # A stuck early shard must not hold the base check past what its own replay costs. Over 11-20..21 (24 h feed,
     # 1,507 runs of these two shards) 615 successes had a median of 85 s and a p97 of 200 s; 811 runs ended
@@ -2428,7 +2449,7 @@ jobs:
   react-apps-base-check:
     needs: [web-subarea-scope, react-apps-check-shard, react-apps-head-bundles, react-apps-base-bundles]
     if: ${{ !cancelled() && needs.react-apps-check-shard.result == 'success' && github.event_name == 'pull_request' && inputs.web == 'true' && needs.web-subarea-scope.outputs.react_apps == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_REACT_SHARD_RUNNER || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # 55: the base replay and the head re-run of up to 25 files each (13 files took about 6 minutes alone). The base's
     # replays after the first share what is left of it (the compare step's JOB_TIMEOUT_MINUTES and REPLAY_RESERVE).
     timeout-minutes: 55
@@ -2746,7 +2767,13 @@ jobs:
           JOB_TIMEOUT_MINUTES: "55"
           REPLAY_RESERVE: "1700"
           CMUX_NEXT_STYLE_GUARDS: warn
-          CMUX_WEB_TEST_JOBS: "1"
+          # At the head shards' widths, as react-apps-base-early replays (whose verdicts this job already takes): one
+          # file at a time, 34 head-red files (33 of them dev server files) could not finish inside the 55 minutes on a
+          # cold runner (cmux#65070, job 141117153828: 0 of 34 replayed, cancelled with no verdict). A smaller runner
+          # runs them at its share (CMUX_WEB_TEST_SIZED_FOR_VCPU).
+          CMUX_WEB_TEST_JOBS: "8"
+          CMUX_WEB_TEST_DEV_JOBS: "4"
+          CMUX_WEB_TEST_SIZED_FOR_VCPU: "16"
           CMUX_WEB_TEST_RETRIES: "0"
         run: |
           files="$RUNNER_TEMP/base-files"
@@ -2768,7 +2795,7 @@ jobs:
             printf '{}\n' > "$BASE_RESULTS"
           else
             # The first replay ends where the replays after it must (the job's timeout less REPLAY_RESERVE, counted
-            # from the job clock): it runs one file at a time, and a head with many reds ran it into the 55 minutes
+            # from the job clock): a head with many reds ran it into the 55 minutes
             # with no verdict (job 137225088381: 200 head reds, 152 files replayed, cancelled at file 120). A file it
             # did not reach has no base result: mark-unreached makes those files' reds "base result unavailable"
             # (deferred to the merge gate, the step fails), never the change's and never excused.
@@ -3110,7 +3137,9 @@ jobs:
     needs: [web-subarea-scope, react-apps-check-shard]
     if: ${{ !cancelled() && (github.event_name == 'push' || github.event.inputs.tick == 'true' || inputs.sha != '' && inputs.sha == github.sha && inputs.only == '') && inputs.web == 'true' && needs.web-subarea-scope.outputs.react_apps == 'true' && needs.react-apps-check-shard.result != 'skipped' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 5
+    # Past "Restore the history"'s 27 min (its rate-limit wait): at 5 the job was cancelled mid-wait and saved nothing
+    # (batch run 46081509797, 2026-11-28).
+    timeout-minutes: 32
     # Its last step saves the history to R2 (cmux-ci-cache-next). Only next-cache-writer holds the write
     # credentials, and its deployment branches are feat-cmux-next only (tests/test_ci_pull_request_caches_are_read_only.py).
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
@@ -3131,6 +3160,8 @@ jobs:
             scripts/ci/web_subareas.py
             .github/actions/cache-restore
             .github/actions/cache-save
+            scripts/ci/r2-cache.sh
+            scripts/ci/cache_restore_receipt.py
             .gitmodules
           sparse-checkout-cone-mode: false
           persist-credentials: false

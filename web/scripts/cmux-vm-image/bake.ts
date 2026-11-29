@@ -26,7 +26,7 @@
  *   host supervisor and the Cloud agent role (bind, status reports, events) in
  *   the Rust binary from the store. /etc/cmux/host.json selects the Freestyle
  *   edge carrier; it holds no secret.
- * - Model-plane env and the coderouter CLI point at the VM edge alias; no
+ * - Model-plane env points at the VM edge alias; no
  *   login and no token in the image.
  * - The resolver is systemd-resolved with /etc/resolv.conf its stub (dns.ts), checked by
  *   /usr/local/sbin/cmux-dns-check, so Tailscale on a machine runs in resolved mode. cmux-dns-scope.path
@@ -110,6 +110,7 @@ import {
   AGENT_TOOLS_PROFILE,
   agentToolsDaemonEnv,
   agentToolsFiles,
+  agentToolsCmuxCheckCommand,
   agentToolsLinkCommand,
   browserChromiumPath,
   imageToolsSmokeCommand,
@@ -242,11 +243,12 @@ export function tmpWritersCommand(dirs: readonly string[] = ["/tmp", "/var/tmp"]
     'printf \'%s\\n\' "$left" | while IFS= read -r p; do',
     '  echo "written after clean: $p $(stat -c \'owner=%U:%G mtime=%y\' -- "$p" 2>&1)"',
     '  if command -v fuser >/dev/null 2>&1; then fuser -v "$p" 2>&1 | sed \'s/^/  fuser: /\'; fi',
-    '  for fd in /proc/[0-9]*/fd/*; do',
-    '    t="$(readlink "$fd" 2>/dev/null)" || continue',
-    '    case "$t" in "$p"|"$p"/*) pid="${fd#/proc/}"; pid="${pid%%/*}"; [ "$pid" = "$$" ] || echo "  open by pid $pid: $(tr \'\\0\' \' \' < "/proc/$pid/cmdline" 2>/dev/null)";; esac',
+    // One find lists every fd's target and one grep picks the command lines that name the file:
+    // a readlink per fd and a tr per process took 12.7 s on a 2,100-process host (web batch 46202220997).
+    "  find /proc/[0-9]*/fd -mindepth 1 -maxdepth 1 -printf '%h %l\\n' 2>/dev/null | while IFS=' ' read -r d t; do",
+    '    case "$t" in "$p"|"$p"/*) pid="${d#/proc/}"; pid="${pid%%/*}"; [ "$pid" = "$$" ] || echo "  open by pid $pid: $(tr \'\\0\' \' \' < "/proc/$pid/cmdline" 2>/dev/null)";; esac',
     "  done | sort -u",
-    '  for c in /proc/[0-9]*/cmdline; do',
+    '  for c in $(grep -lF -- "$p" /proc/[0-9]*/cmdline 2>/dev/null); do',
     '    pid="${c#/proc/}"; pid="${pid%%/*}"; [ "$pid" = "$$" ] && continue',
     '    cmd="$(tr \'\\0\' \' \' < "$c" 2>/dev/null)" || continue',
     '    case "$cmd" in *"$p"*) echo "  named by pid $pid: $cmd";; esac',
@@ -619,11 +621,6 @@ export function agyUserEnvironment(): string {
   return `# cmux: the store pins agy (images/cmux-vm/inputs.lock.json); its own updater stays off. Managed, do not edit.\n${AGY_NO_SELF_UPDATE_ENV}=1\n`;
 }
 
-function coderouterProfileScript(): string {
-  // The CLI dials the same edge alias as the agents; the edge injects the route token.
-  return `# cmux: the coderouter CLI uses the VM edge alias; no login and no token on disk. Managed, do not edit.\nexport CODEROUTER_API_URL=${sq(`https://${vmEdgeAliasDomain()}`)}\n`;
-}
-
 /** The boot unit (`cmux host run`); `extraEnv` (agent tools) reaches every terminal it creates. */
 export function daemonUnit(extraEnv: Readonly<Record<string, string>> = {}): string {
   return hostUnit(daemonEnvLines(extraEnv), STORE_PATH);
@@ -887,7 +884,6 @@ async function installStore(ctx: Ctx): Promise<void> {
   await parallelSteps(bakedPrograms(lock).map((p) => () => installStoreProgram(L, vm, `store-${p.name}`, programInstallCommand(p))));
   await L.step(vm, "store-profile", `${profileCommand(lock)} && chown -R root:root /opt/cmux`);
   await writeGuestFile(vm, "/etc/profile.d/00-cmux-store.sh", storeProfileScript(), 0o644);
-  await writeGuestFile(vm, "/etc/profile.d/cmux-coderouter.sh", coderouterProfileScript(), 0o644);
   if (ctx.options.labsNpmHostCache) {
     await writeGuestFile(vm, NPM_HOST_CACHE_PROFILE, readFileSync(path.join(GUEST_DIR, "npm-host-cache.sh")), 0o644);
   }
@@ -1099,7 +1095,7 @@ async function installAgentTools(ctx: Ctx): Promise<void> {
   const files = agentToolsFiles(lock);
   for (const phase of browserRoleBakePhases(lock)) await L.step(vm, phase.name, phase.command);
   for (const file of files) await writeGuestFile(vm, file.path, file.text, file.mode);
-  ctx.result.agentTools = (await L.step(vm, "agent-tools-link", `sh -n ${AGENT_TOOLS_PROFILE} && ${agentToolsLinkCommand(browserChromiumPath(lock))}`)).trim().split("\n").at(-2);
+  await L.step(vm, "agent-tools-link", `sh -n ${AGENT_TOOLS_PROFILE} && ${agentToolsLinkCommand(browserChromiumPath(lock))}`);
   await L.step(vm, "image-tools-smoke", imageToolsSmokeCommand());
   await L.step(vm, "agent-tools-desktop", rdSetupCommand());
 }
@@ -1191,7 +1187,7 @@ async function writeModelPlane(ctx: Ctx): Promise<void> {
   // --now: a clone resumes this running system (no boot); the builder never binds, so no pass runs here.
   await L.step(vm, "agent-model-route-path", `test ! -e ${AGENT_MODEL_ROUTE_TRIGGER} && systemd-analyze verify /etc/systemd/system/${AGENT_MODEL_ROUTE_UNIT}.service /etc/systemd/system/${AGENT_MODEL_ROUTE_UNIT}.path && systemctl daemon-reload && systemctl enable --now --quiet ${AGENT_MODEL_ROUTE_UNIT}.path && systemctl is-active ${AGENT_MODEL_ROUTE_UNIT}.path`);
   await L.step(vm, "model-plane-env", `sh -n ${VM_GUEST_MODEL_PLANE_ENV_PATH} && bash -n /etc/cmux/agent-config.sh && ! grep -q crt_ ${VM_GUEST_MODEL_PLANE_ENV_PATH} && grep -q "^export OPENAI_BASE_URL='https://" ${VM_GUEST_MODEL_PLANE_ENV_PATH} && echo model-plane-env-baked`);
-  await L.step(vm, "acpmux-login-env", acpmuxLoginEnvRefreshCommand());
+  await L.step(vm, "acpmux-login-env", acpmuxLoginEnvRefreshCommand(), acpmuxLoginEnvRefreshStepMs());
   await L.step(vm, "acpmux-harness-checks", acpmuxHarnessChecksDoneCommand());
   await L.step(vm, "acpmux-probes-quiet", acpmuxProbesQuietCommand(), acpmuxProbesQuietStepMs());
 }
@@ -1202,7 +1198,22 @@ async function writeModelPlane(ctx: Ctx): Promise<void> {
  * so nothing re-reads it: Codex started without the edge's placeholder key (gateway-e2e run 42382330319). Drop the
  * cache and restart acpmux so the snapshot holds a daemon that read the final login shell; clean.py then drops the
  * cache this read writes, so a cold boot reads its own. `grep -q` checks the key's name only, never a value.
+ *
+ * acpmux gives one login shell read 3 s (login_env.rs TIMEOUT) and a read that fails writes no cache and is not
+ * retried until an agent spawns. The first login shell after writeModelPlane does one-time work (agent-config.sh
+ * merges the Codex config with python3), and on a loaded builder that passed 3 s: roll 46173290720 (every step
+ * 5-10x its green time) waited 60 s for a cache no read would write. So one login shell runs first, as acpmux runs it
+ * (`$SHELL -l -i -c`), outside acpmux's bound; then up to ACPMUX_LOGIN_READ_TRIES restarts, each waited on by wall
+ * time; a final failure prints the daemon's login-env log lines, so the red names its own cause.
  */
+export const ACPMUX_LOGIN_READ_TRIES = 3;
+const ACPMUX_LOGIN_READ_WAIT_S = 30;
+
+/** The exec bound for acpmuxLoginEnvRefreshCommand: the warm shell (60 s) and each try's restart (90 s) and wait, plus slack. */
+export function acpmuxLoginEnvRefreshStepMs(): number {
+  return (60 + ACPMUX_LOGIN_READ_TRIES * (90 + ACPMUX_LOGIN_READ_WAIT_S + 5) + 60) * 1000;
+}
+
 export function acpmuxLoginEnvRefreshCommand(): string {
   const user = 'XDG_RUNTIME_DIR="/run/user/$(id -u "$CMUX_TUI_USER")" setpriv --reuid="$CMUX_TUI_USER" --regid="$CMUX_TUI_USER" --init-groups env HOME="$CMUX_TUI_HOME" USER="$CMUX_TUI_USER" LOGNAME="$CMUX_TUI_USER"';
   return [
@@ -1211,12 +1222,13 @@ export function acpmuxLoginEnvRefreshCommand(): string {
     'cache="$CMUX_TUI_HOME/.acpmux/login-env.json"',
     // acpmuxHarnessChecksDoneCommand waits for this start's harness check to write it again.
     'health="$CMUX_TUI_HOME/.acpmux/harness-health.json"',
-    'rm -f "$cache" "$health"',
-    `${user} systemctl --user restart acpmux.service`,
-    'i=0; while [ "$i" -lt 60 ] && [ ! -s "$cache" ]; do i=$((i + 1)); sleep 1; done',
-    'test -s "$cache" || { echo "acpmux did not read the login shell after its restart" >&2; exit 1; }',
+    // The one-time work of the first login shell, outside acpmux's 3 s read.
+    'login_shell="$(getent passwd "$CMUX_TUI_USER" | cut -d: -f7)"; [ -x "$login_shell" ] || login_shell=/bin/bash',
+    `w0=$(date +%s); ${user} SHELL="$login_shell" timeout 60 "$login_shell" -l -i -c true </dev/null >/dev/null 2>&1 || true; warm=$(( $(date +%s) - w0 ))`,
+    `try=0; while [ "$try" -lt ${ACPMUX_LOGIN_READ_TRIES} ]; do try=$((try + 1)); rm -f "$cache" "$health"; ${user} timeout 90 systemctl --user restart acpmux.service || { echo "acpmux restart failed (try $try)" >&2; exit 1; }; t0=$(date +%s); while [ $(( $(date +%s) - t0 )) -lt ${ACPMUX_LOGIN_READ_WAIT_S} ] && [ ! -s "$cache" ]; do sleep 1; done; [ -s "$cache" ] && break; echo "try $try: no login-env.json ${ACPMUX_LOGIN_READ_WAIT_S}s after the restart" >&2; done`,
+    `test -s "$cache" || { echo "acpmux did not read the login shell after its restart (${ACPMUX_LOGIN_READ_TRIES} tries; warm login shell \${warm}s)" >&2; journalctl _SYSTEMD_USER_UNIT=acpmux.service --since "-10min" --no-pager -o cat 2>/dev/null | grep -i -E "login shell|login env" | tail -n 20 >&2; exit 1; }`,
     'grep -q OPENAI_API_KEY "$cache" || { echo "acpmux login environment lacks OPENAI_API_KEY" >&2; exit 1; }',
-    "echo acpmux-login-env-fresh",
+    'echo "acpmux-login-env-fresh try $try warm ${warm}s"',
   ].join(" && ");
 }
 
@@ -1257,7 +1269,20 @@ export function acpmuxHarnessChecksDoneCommand(limitSeconds = 180): string {
  * scan (10 s), the TERM and KILL waits (2 x 5 turns of a 1 s sleep and a 10 s scan, 110 s), the final scans and slack.
  */
 export function acpmuxProbesQuietStepMs(limitSeconds = 120): number {
-  return (limitSeconds + 300) * 1000;
+  return (limitSeconds + 300 + 30 + ACPMUX_KEPT_PROBES_SETTLE_S) * 1000;
+}
+
+/**
+ * A daemon start defers the probes of the model lists it kept on disk until the lists are first read or 60 s pass
+ * (acpmux hub/model_probe.rs wait_kept_list_probe). A layer bake restarts acpmux over the lists of the layer below, so
+ * without a read those probes start after this wait has seen nothing and write /tmp after clean. One read
+ * (`acpmux daemon models`, bounded) starts them now; the settle lets them spawn before the wait looks.
+ */
+export const ACPMUX_KEPT_PROBES_SETTLE_S = 3;
+
+function acpmuxKeptProbesStartCommand(): string {
+  const user = 'XDG_RUNTIME_DIR="/run/user/$(id -u "$CMUX_TUI_USER")" setpriv --reuid="$CMUX_TUI_USER" --regid="$CMUX_TUI_USER" --init-groups env HOME="$CMUX_TUI_HOME" USER="$CMUX_TUI_USER" LOGNAME="$CMUX_TUI_USER"';
+  return `{ ${user} timeout 30 "$CMUX_TUI_HOME/.local/bin/acpmux" daemon models >/dev/null 2>&1 || echo "acpmux daemon models did not answer; kept lists' probes start on their own bound" >&2; sleep ${ACPMUX_KEPT_PROBES_SETTLE_S}; }`;
 }
 
 export function acpmuxProbesQuietCommand(limitSeconds = 120, unattended?: string): string {
@@ -1269,7 +1294,9 @@ export function acpmuxProbesQuietCommand(limitSeconds = 120, unattended?: string
     "done",
   ].join("\n");
   return [
-    ...(unattended === undefined ? [cmuxTuiLayoutSelector(), 'if [ "$CMUX_TUI_LAYOUT" != user ]; then echo acpmux-probes-no-service; exit 0; fi'] : []),
+    ...(unattended === undefined
+      ? [cmuxTuiLayoutSelector(), 'if [ "$CMUX_TUI_LAYOUT" != user ]; then echo acpmux-probes-no-service; exit 0; fi', acpmuxKeptProbesStartCommand()]
+      : []),
     `dir=${dir}`,
     `probes() {\n${probes}\n}`,
     `t0=$(date +%s); i=0; while [ "$i" -lt ${limitSeconds} ] && [ -n "$(probes)" ]; do sleep 1; i=$(($(date +%s) - t0)); done`,
@@ -1372,16 +1399,49 @@ export const INVENTORY_STEP_BUDGET_MS = 600_000;
 export const SYFT_GOMEMLIMIT = "1800MiB";
 export const SYFT_MEMORY_MAX = "2560M";
 
+/**
+ * The bounds above are for the base-size guest (3.9 GB). inventory.ts grows the builder to 8 GiB before the scan, but a
+ * fixed 1800MiB soft limit left syft no more room there: rolls 46230316940 and 46254450007 (2026-11-29) ran the scan
+ * past its 600 s budget with no output after its first line, where roll 46244050158 finished in 88 s on the same tree
+ * (33239 components). A Go heap held at its soft limit spends its time collecting garbage, so the bounds follow the
+ * guest's memory: this share of MemTotal, never under the floors above.
+ */
+export const SYFT_GOMEMLIMIT_SHARE_PCT = 45;
+export const SYFT_MEMORY_MAX_SHARE_PCT = 65;
+
+/** Seconds between the scan's progress lines (syft-progress), so a scan that runs out of its budget shows what it was
+ * doing: syft's resident memory, what it read, the guest's memory and IO pressure. */
+export const SYFT_PROGRESS_EVERY_S = 60;
+
 /** The detached SBOM scan: syft under its memory bounds (a guest without systemd-run gets only the Go limit). */
 export function sbomScanCommand(out: string, skip: readonly string[]): string {
-  const cap = `systemd-run --scope --quiet -p MemoryMax=${SYFT_MEMORY_MAX} -p MemorySwapMax=0`;
+  const floorGml = Number.parseInt(SYFT_GOMEMLIMIT, 10);
+  const floorMax = Number.parseInt(SYFT_MEMORY_MAX, 10);
+  // The sampler's sleep is its own child: on TERM it kills that too, so no orphan sleep holds the step's stdout open.
+  const progress = [
+    "z=; trap 'kill $z 2>/dev/null; exit 0' TERM;",
+    `while :; do sleep ${SYFT_PROGRESS_EVERY_S} & z=$!; wait $z;`,
+    "p=$(pgrep -o -x syft 2>/dev/null);",
+    'rss=$(awk \'/^VmRSS:/ {print int($2/1024)}\' "/proc/$p/status" 2>/dev/null);',
+    'rd=$(awk \'/^read_bytes:/ {print int($2/1048576)}\' "/proc/$p/io" 2>/dev/null);',
+    "avail=$(awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo);",
+    "pm=$(awk '/^some/ {print $2}' /proc/pressure/memory 2>/dev/null); pi=$(awk '/^some/ {print $2}' /proc/pressure/io 2>/dev/null);",
+    'echo "syft-progress $(( $(date +%s) - t ))s rss=${rss:-?}MiB read=${rd:-?}MiB avail=${avail}MiB psi_mem_${pm:-?} psi_io_${pi:-?}";',
+    "done",
+  ].join(" ");
+  const cap = 'systemd-run --scope --quiet -p MemoryMax=${max}M -p MemorySwapMax=0';
   return [
     "t=$(date +%s)",
+    "mem=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo 2>/dev/null)",
+    `gml=$(( \${mem:-0} * ${SYFT_GOMEMLIMIT_SHARE_PCT} / 100 )); [ "$gml" -ge ${floorGml} ] || gml=${floorGml}`,
+    `max=$(( \${mem:-0} * ${SYFT_MEMORY_MAX_SHARE_PCT} / 100 )); [ "$max" -ge ${floorMax} ] || max=${floorMax}`,
     `cap=""; if ${cap} true > /dev/null 2>&1; then cap="${cap}"; fi`,
-    'echo "syft-cap ${cap:+cgroup ' + SYFT_MEMORY_MAX + '} gomemlimit ' + SYFT_GOMEMLIMIT + '"',
+    'echo "syft-cap ${cap:+cgroup ${max}M} gomemlimit ${gml}MiB"',
+    `( ${progress} ) & sampler=$!`,
     "s=0",
-    `cd / && $cap env SYFT_CHECK_FOR_APP_UPDATE=false GOMEMLIMIT=${SYFT_GOMEMLIMIT} HOME=${out}-syft ${out}-syft/syft scan dir:/ --select-catalogers +javascript-package-cataloger --exclude './proc/**' --exclude './sys/**' --exclude './dev/**' --exclude './run/**' --exclude './tmp/**' ${skip.map((p) => `--exclude ${sq(`.${p}/**`)}`).join(" ")} -o cyclonedx-json=${out}/sbom.cdx.json -q || s=$?`,
-    `if [ "$s" -ne 0 ]; then [ "$s" -eq 137 ] && echo "syft killed (status 137): its ${SYFT_MEMORY_MAX} memory cap or the step budget" >&2; exit "$s"; fi`,
+    `cd / && $cap env SYFT_CHECK_FOR_APP_UPDATE=false GOMEMLIMIT=\${gml}MiB HOME=${out}-syft ${out}-syft/syft scan dir:/ --select-catalogers +javascript-package-cataloger --exclude './proc/**' --exclude './sys/**' --exclude './dev/**' --exclude './run/**' --exclude './tmp/**' ${skip.map((p) => `--exclude ${sq(`.${p}/**`)}`).join(" ")} -o cyclonedx-json=${out}/sbom.cdx.json -q || s=$?`,
+    'kill "$sampler" 2>/dev/null',
+    'if [ "$s" -ne 0 ]; then [ "$s" -eq 137 ] && echo "syft killed (status 137): its ${max}M memory cap or the step budget" >&2; exit "$s"; fi',
     "echo syft-secs $(( $(date +%s) - t ))",
     `gzip -9f ${out}/sbom.cdx.json`,
   ].join("\n");
@@ -1421,34 +1481,52 @@ export async function collectInventory(vm: Vm, L: StepLog, options: Pick<BakeOpt
   await L.step(vm, "inventory-tmp-clean", `rm -rf ${out} ${out}-syft`);
 }
 
-/** Every step of a full bake, from the provider base to the finalized tree (before the snapshot). */
+/**
+ * The phases of baseSteps, in order. A full bake runs all of them. A layered bake's system layer stops after
+ * configureRoles: the agents layer runs agent-tools and machine-health after it and the app layer runs the chief
+ * host, host config, daemon, model plane and finalize (overlaySteps), so a system snapshot is never a finished image.
+ * It once ran the whole recipe, and the agents layer's agent-tools-link then failed on that snapshot, whose desktop
+ * and daemon units were already running (rolls 46226656246, 46237335587, 46239711674, 46244589136).
+ */
+export function baseStepPlan(options: Pick<BakeOptions, "agentTools" | "teamVm" | "devTree" | "layered">): string[] {
+  const head = ["checkBase", "installApt", "installStore", "wireCmuxTui", "configureSystem", "installMetadataGuard", "configureSshd", ...(options.teamVm ? ["teamVmDirs"] : []), "configureRoles"];
+  if (options.layered) return head;
+  return [...head, ...(options.agentTools ? ["installAgentTools", "checkAgentToolsCmux"] : []), "installGraduated", "prefillDepCaches", ...(options.devTree ? ["installDevTree"] : []), "installMachineHealth", "installChiefHost", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"];
+}
+
+/** The system layer of a layered bake, or every step of a full bake, from the provider base (before the snapshot). */
 async function baseSteps(ctx: Ctx): Promise<void> {
-  const { options, L, result } = ctx;
-  await checkBase(ctx);
-  result.dfStart = (await L.step(ctx.vm, "df-start", "df -B1 --output=used / | tail -1")).trim();
-  await L.step(ctx.vm, "snapshot-clock", devboxSnapshotClockCommand);
-  await L.step(ctx.vm, "identity", devboxIdentityInstallCommand());
-  await L.step(ctx.vm, "work-user", devboxWorkUserSetupCommand());
-  result.npmStrip = await L.step(ctx.vm, "npm-strip", npmStripCommand(ctx.lock));
-  await installApt(ctx);
-  await installStore(ctx);
-  await wireCmuxTui(ctx);
-  await configureSystem(ctx);
-  await installMetadataGuard(ctx);
-  await configureSshd(ctx);
-  if (options.teamVm) ctx.result.teamFilesRoot = (await L.step(ctx.vm, "team-files-root", teamVmDirsCommand())).trim();
-  await configureRoles(ctx);
-  if (options.agentTools) await installAgentTools(ctx);
-  // A layered bake fills it in the agents layer (overlaySteps), not twice.
-  if (!options.layered) await installGraduated(ctx);
-  if (!options.layered) await prefillDepCaches(ctx);
-  if (options.devTree) await installDevTree(ctx);
-  await installMachineHealth(ctx);
-  await installChiefHost(ctx);
-  await installHostConfig(ctx);
-  await startDaemon(ctx);
-  await writeModelPlane(ctx);
-  await finalizeAndCollect(ctx);
+  const { options, L } = ctx;
+  const run: Record<string, () => Promise<unknown>> = {
+    checkBase: async () => {
+      await checkBase(ctx);
+      ctx.result.dfStart = (await L.step(ctx.vm, "df-start", "df -B1 --output=used / | tail -1")).trim();
+      await L.step(ctx.vm, "snapshot-clock", devboxSnapshotClockCommand);
+      await L.step(ctx.vm, "identity", devboxIdentityInstallCommand());
+      await L.step(ctx.vm, "work-user", devboxWorkUserSetupCommand());
+      ctx.result.npmStrip = await L.step(ctx.vm, "npm-strip", npmStripCommand(ctx.lock));
+    },
+    installApt: () => installApt(ctx),
+    installStore: () => installStore(ctx),
+    wireCmuxTui: () => wireCmuxTui(ctx),
+    configureSystem: () => configureSystem(ctx),
+    installMetadataGuard: () => installMetadataGuard(ctx),
+    configureSshd: () => configureSshd(ctx),
+    teamVmDirs: async () => { ctx.result.teamFilesRoot = (await L.step(ctx.vm, "team-files-root", teamVmDirsCommand())).trim(); },
+    configureRoles: () => configureRoles(ctx),
+    installAgentTools: () => installAgentTools(ctx),
+    checkAgentToolsCmux: () => checkAgentToolsCmux(ctx),
+    installGraduated: () => installGraduated(ctx),
+    prefillDepCaches: () => prefillDepCaches(ctx),
+    installDevTree: () => installDevTree(ctx),
+    installMachineHealth: () => installMachineHealth(ctx),
+    installChiefHost: () => installChiefHost(ctx),
+    installHostConfig: () => installHostConfig(ctx),
+    startDaemon: () => startDaemon(ctx),
+    writeModelPlane: () => writeModelPlane(ctx),
+    finalizeAndCollect: () => finalizeAndCollect(ctx),
+  };
+  for (const phase of baseStepPlan(options)) await run[phase]();
 }
 
 /**
@@ -1457,6 +1535,11 @@ async function baseSteps(ctx: Ctx): Promise<void> {
  * The agents layer reruns what reads agent pins (roles manifest, agent-tools links); the app layer reruns
  * what reads cmux-tui, and the finalize, as a full bake runs them.
  */
+/** The tool dir's cmux (agents layer's link to the app layer's cmux-tui) runs; records its version. */
+async function checkAgentToolsCmux(ctx: Ctx): Promise<void> {
+  ctx.result.agentTools = (await ctx.L.step(ctx.vm, "agent-tools-cmux", agentToolsCmuxCheckCommand())).trim().split("\n").at(-2);
+}
+
 async function overlaySteps(ctx: Ctx, layer: "agents" | "app"): Promise<void> {
   const { vm, L, lock } = ctx;
   const programs = bakedPrograms(lock).filter((p) => isAppProgram(p.name) === (layer === "app"));
@@ -1467,12 +1550,14 @@ async function overlaySteps(ctx: Ctx, layer: "agents" | "app"): Promise<void> {
   if (layer === "agents") {
     await configureRoles(ctx);
     if (ctx.options.agentTools) await installAgentTools(ctx);
+    await installMachineHealth(ctx);
     await installGraduated(ctx);
     await prefillDepCaches(ctx);
     await L.step(vm, "agents-done", "rm -rf /tmp/cmux-dl && echo agents-layer-ok");
     return;
   }
   await wireCmuxTui(ctx);
+  if (ctx.options.agentTools) await checkAgentToolsCmux(ctx);
   await installChiefHost(ctx);
   await installHostConfig(ctx);
   await startDaemon(ctx);

@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
 import { AcpmuxApp } from "../acpmux/App";
 import { applyAgentTheme } from "../shared/theme";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../acpmux/model";
 import { previewFixtures, type PreviewFixture } from "./fixtures";
+import { rangeDrag } from "../../ui/rangeRelease";
 
 type BridgeMessage = { id?: string; method?: string; params?: Record<string, unknown> };
 
@@ -194,6 +194,8 @@ function PreviewControls({ bridge, onFixture }: { bridge: MockBridge; onFixture:
         Width{" "}
         <input
           type="range"
+          // Ends a drag whose release the page never hears (rangeRelease.ts).
+          {...rangeDrag()}
           aria-label="Preview width"
           min="420"
           max="1280"
@@ -295,8 +297,4 @@ export function PreviewApp() {
       </div>
     </main>
   );
-}
-
-export function mountPreview() {
-  createRoot(document.getElementById("root")!).render(<PreviewApp />);
 }

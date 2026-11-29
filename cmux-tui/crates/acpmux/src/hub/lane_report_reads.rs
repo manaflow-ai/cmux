@@ -225,7 +225,7 @@ impl Hub {
     /// Record one completed turn. Called before report delivery and by reads racing that hook.
     pub(super) fn lane_report_ended(&self, lane: &str, turn: u64) {
         let Ok(session) = self.resolve(lane) else { return };
-        let Some(last) = session.meta().last_turn else { return };
+        let Some(last) = session.read_meta(|m| m.last_turn.clone()) else { return };
         // Never attribute the next turn's result to this turn if its end hooks run out of order.
         if last.get("turnCount").and_then(Value::as_u64) != Some(turn) {
             return;

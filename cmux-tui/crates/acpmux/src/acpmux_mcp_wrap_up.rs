@@ -12,6 +12,9 @@
 use super::{error_result, ok};
 use serde_json::{Value, json};
 
+#[path = "acpmux_mcp_wrap_up_ask_gate.rs"]
+pub(crate) mod ask_gate;
+
 pub(super) const NAME: &str = "wrap_up";
 /// What every chat with the tool is told: when to call it and how.
 pub(super) const STEER: &str = "When a turn did work, call wrap_up as your last step: a two or \
@@ -150,6 +153,11 @@ pub(super) fn check(args: &Value) -> Result<(Value, Vec<String>), String> {
     let recap = text("recap").ok_or("recap is required: two or three sentences on what changed")?;
     let recap = cut("recap", recap, RECAP_CEILING, &mut notes);
     let ask = text("ask").map(|a| cut("ask", a, MAX_ASK, &mut notes));
+    // A reversible decision handed to the person is the agent's to make (`ask_gate`): refused
+    // before anything is drawn, so the call fails and no box or card shows it.
+    if let Some(why) = ask.as_deref().filter(|_| ask_gate::on()).and_then(ask_gate::refusal) {
+        return Err(why.to_owned());
+    }
     let list = |key: &str, what: &str, notes: &mut Vec<String>| -> Result<Vec<String>, String> {
         let items = |list: &[Value]| -> Vec<String> {
             list.iter()
@@ -286,7 +294,7 @@ pub(super) fn call(args: &Value) -> Value {
     match check(args) {
         Ok((shown, mut notes)) => {
             notes.splice(0..0, said);
-            let text = if shown["ask"].is_string() {
+            let text = if shown.get("ask").is_some_and(Value::is_string) {
                 "Shown to the person under your answer, with the question. End your turn now; their answer comes as their next message."
             } else {
                 "Shown to the person under your answer. End your turn now."
@@ -305,8 +313,8 @@ pub(super) fn call(args: &Value) -> Value {
             // trims are named in the text above.
             let receipt = json!({
                 "drawn": true,
-                "question": shown["ask"].is_string(),
-                "answers": shown["actions"].as_array().map_or(0, Vec::len),
+                "question": shown.get("ask").is_some_and(Value::is_string),
+                "answers": shown.get("actions").and_then(Value::as_array).map_or(0, Vec::len),
                 "facts": shown.get("learned").and_then(Value::as_array).map_or(0, Vec::len),
             });
             ok(text, receipt)
