@@ -754,6 +754,24 @@ class WiringTest(unittest.TestCase):
                 self.assertIn(f"inputs.only == '{job_id}'", gate, f"{key}/{job_id}")
             self.assertIn("inputs.sha", (WORKFLOW.parent / suite.workflow).read_text(), key)
 
+    def test_root_probe_runs_the_red_workspace_alone(self) -> None:
+        """A probe of `rust-workspaces / cmux-tui/crates/cmux-app-ffi` runs only=workspace=ROOT, and rust-workspaces.yml
+        plans that root alone (the detector for a red workspace's probe running all ~21: run 46200410373, 11-28)."""
+        rust = self.suites["rust-workspaces"]
+        self.assertEqual(rust.probe_only("cmux-tui/crates/cmux-app-ffi"), "workspace=cmux-tui/crates/cmux-app-ffi")
+        self.assertEqual(rust.probe_only("cmux-tui"), "workspace=cmux-tui")
+        self.assertTrue(rust.probe_only("plan (changed Cargo workspaces)").startswith(pmb.LONE_PREFIX))
+        with mock.patch.dict(os.environ, {pmb.ROOT_PROBE_ENV: "0"}):
+            self.assertTrue(rust.probe_only("cmux-tui/crates/cmux-app-ffi").startswith(pmb.LONE_PREFIX))
+        for key, suite in self.suites.items():
+            if not suite.root_probe:
+                continue
+            callee = yaml.safe_load((WORKFLOW.parent / suite.workflow).read_text())
+            job = callee["jobs"][suite.root_probe]
+            self.assertIn(f"startsWith(inputs.only, '{suite.root_probe}=')", str(job.get("if", "")), key)
+            plan = "\n".join(str(step.get("run", "")) for j in callee["jobs"].values() for step in j.get("steps", []))
+            self.assertIn(f'"$ONLY" == {suite.root_probe}=*', plan, key)
+
     def test_leg_probe_runs_the_red_leg_alone(self) -> None:
         """A probe of `Web tests (3/4)` runs only=web-tests-3, and ci-web.yml's matrix holds that one shard for it (the
         detector for a matrix probe running every leg: 943 runner-min of probes on 11-28, mostly web shards unread)."""

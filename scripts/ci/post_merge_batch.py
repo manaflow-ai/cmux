@@ -390,6 +390,7 @@ class Suite:
     paths: list[str]
     jobs: dict[str, str] = field(default_factory=dict)  # job id -> display name
     leg_probes: list[str] = field(default_factory=list)  # job ids whose probe runs the red matrix leg alone
+    root_probe: str = ""  # job id whose matrix legs are named by their bare root (rust-workspaces' workspace)
 
     def reached(self, files: list[str]) -> bool:
         if not self.paths:
@@ -413,7 +414,18 @@ class Suite:
         job_id = self.job_id(display)
         if job_id:
             return leg_only(job_id, display) if job_id in self.leg_probes else job_id
+        if self.root_probe and display and " " not in display and (os.environ.get(ROOT_PROBE_ENV) or "1").strip() != "0":
+            return f"{self.root_probe}={display}"
         return "" if os.environ.get("POST_MERGE_PROBE_WHOLE_SUITE") == "1" else lone_only(display)
+
+
+# A probe of one red Cargo workspace ran every workspace: `rust-workspaces / cmux-tui/crates/cmux-app-ffi` has no
+# manifest id (the matrix job is named by its root alone), so its lone probe never ran it alone and cmd_judge fell back
+# to the whole suite, ~21 workspaces and ~49 job-min a probe (run 46200410373, 11-28 23:11Z; 13 `all` probes on 11-28).
+# A suite's "root_probe" (.github/post-merge-batch.json) takes `ID=ROOT` for a red job whose name has no space (a
+# root; every other job's name has one), and rust-workspaces.yml's plan keeps that root alone. POST_MERGE_PROBE_ROOT=0
+# probes every workspace again.
+ROOT_PROBE_ENV = "POST_MERGE_PROBE_ROOT"
 
 
 # A probe of one red matrix leg ran every leg: `web / Web tests (3/4)` went red, and each probe of its chain ran all 4
@@ -450,7 +462,7 @@ def load_manifest(path: Path = MANIFEST) -> dict[str, Suite]:
     data = json.loads(path.read_text())
     return {
         key: Suite(key=key, workflow=spec["workflow"], paths=list(spec.get("paths") or []), jobs=dict(spec.get("jobs") or {}),
-                     leg_probes=list(spec.get("leg_probes") or []))
+                     leg_probes=list(spec.get("leg_probes") or []), root_probe=str(spec.get("root_probe") or ""))
         for key, spec in data["suites"].items()
     }
 
