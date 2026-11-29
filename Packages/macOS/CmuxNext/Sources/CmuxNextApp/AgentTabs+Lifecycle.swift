@@ -90,15 +90,17 @@ extension AgentTabStore {
             self?.tabCreated(provisional, as: AgentTabCreated(key: tab.id, surface: tab.surface), machine: machine)
         }
         let transaction = ClientTransactionID.generate()
-        store.intend(splitPane.map { Intent.splitPane(pane: pane, direction: $0.0, ratio: 0.5, provisional: $0.1) } ?? .createTab(pane: pane, provisional: snapshot),
-                     transaction: transaction)
+        BenchSpans.measure("newTab.intend") {
+            store.intend(splitPane.map { Intent.splitPane(pane: pane, direction: $0.0, ratio: 0.5, provisional: $0.1) } ?? .createTab(pane: pane, provisional: snapshot),
+                         transaction: transaction)
+        }
         if let session { sessions[scoped] = session }
-        newTabPages[scoped] = newTab
+        BenchSpans.measure("newTab.pages") { newTabPages[scoped] = newTab }
         if session == nil { seeds[scoped] = seed }
         if linked { linkedSessions.insert(scoped) }
         if let adopt { adoptions["\(adopt.harness):\(adopt.agentSessionId)"] = scoped.relaunchKeyCandidates[0] } // the tab and its machine
-        track(key, in: store, machine: daemon.machineID)
-        if let spare, let newTab { adoptSpare(spare, key: scoped, page: newTab.page) }
+        BenchSpans.measure("newTab.track") { track(key, in: store, machine: daemon.machineID) }
+        if let spare, let newTab { BenchSpans.measure("newTab.adoptSpare") { adoptSpare(spare, key: scoped, page: newTab.page) } }
         let pending = AgentTabPending(key: key, surface: snapshot.surface)
         if remote { remoteCreations[scoped] = pending }
         pending.result = Task { [weak self, pending] () throws -> AgentTabCreated in
