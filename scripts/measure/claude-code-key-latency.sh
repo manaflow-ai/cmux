@@ -102,7 +102,10 @@ curl -fsSL --proto '=https' --retry 3 --retry-all-errors -m 600 -o "$work/bin/cl
 [[ -n "$want" && "$(shasum -a 256 "$work/bin/claude" | awk '{print $1}')" == "$want" ]] || { echo "KEYLAT Claude Code $claude_version: sha256 mismatch"; exit 3; }
 chmod 0755 "$work/bin/claude"
 facts "KEYLAT version claude-code $("$work/bin/claude" --version 2>/dev/null | head -1)"
-facts "KEYLAT version terminal-app $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' /System/Applications/Utilities/Terminal.app/Contents/Info.plist 2>/dev/null)"
+terminal_plist=/System/Applications/Utilities/Terminal.app/Contents/Info.plist
+terminal_version=unknown
+[[ -f "$terminal_plist" ]] && terminal_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$terminal_plist" 2>/dev/null || true)"
+facts "KEYLAT version terminal-app $terminal_version"
 
 if [[ "$dmg" == nightly ]]; then
   dmg="$(curl -fsSL --proto '=https' --retry 3 --retry-all-errors -H "Cache-Control: no-cache" https://files-next.cmux.com/nightly-next/appcast-arm64.xml \
