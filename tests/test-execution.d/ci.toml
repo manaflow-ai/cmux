@@ -110,6 +110,10 @@ path = "tests/test_ci_cargo_affected.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_cargo_lock_members.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_cargo_delta_matched_entry.py"
 lane = "linux-guard"
 
@@ -526,6 +530,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_sim_public_user_agent.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_sim_public_requeue.py"
 lane = "linux-guard"
 
 [[test]]
