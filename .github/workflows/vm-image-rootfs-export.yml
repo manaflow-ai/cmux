@@ -41,7 +41,8 @@ jobs:
   export:
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-deploy-jit-x64' }}
-    timeout-minutes: 75
+    # The qcow2 build alone runs past an hour on a pool runner; rootfs_only skips it.
+    timeout-minutes: 150
     # The dev Freestyle account, as cloud-vm-image-roll.yml's qcow2 job: the recorded dev snapshots live there.
     environment: cmux-next-vm-image-dev
     defaults:
@@ -64,17 +65,19 @@ jobs:
               print('::add-mask::' + str(value).replace('%', '%25'), flush=True)
           tag = str(inputs.get('tag', ''))
           snapshot = str(inputs.get('snapshot', ''))
+          rootfs_only = str(inputs.get('rootfs_only', 'false')).lower() == 'true'
           assert re.fullmatch(r'ci-[0-9]+-[0-9]+', tag), 'tag wants ci-<run>-<attempt>'
           assert re.fullmatch(r'sh-[0-9a-f]+', snapshot), 'snapshot wants sh-<hex>'
-          want = {'probe PUT', 'rootfs.tar.zst PUT', 'rootfs.tar.zst GET',
-                  f'cmux-vm-{tag}.qcow2 PUT', f'cmux-vm-{tag}.qcow2.sha256 PUT'}
+          want = {'probe PUT', 'rootfs.tar.zst PUT', 'rootfs.tar.zst GET'}
+          if not rootfs_only:
+              want |= {f'cmux-vm-{tag}.qcow2 PUT', f'cmux-vm-{tag}.qcow2.sha256 PUT'}
           assert set(urls) == want, f'urls wants exactly {sorted(want)}'
           assert all(str(v).startswith('https://') for v in urls.values()), 'every URL must be https'
           out = pathlib.Path(os.environ['RUNNER_TEMP']) / 'staged-urls.json'
           out.write_text(json.dumps(urls))
           out.chmod(0o600)
           with open(os.environ['GITHUB_ENV'], 'a') as env:
-              env.write(f'TAG={tag}\nSNAPSHOT={snapshot}\n')
+              env.write(f'TAG={tag}\nSNAPSHOT={snapshot}\nQCOW2_SKIP={1 if rootfs_only else 0}\n')
 
       # A persistent pool VM keeps the last job's checkout as a git cache; one left sparse or broken makes checkout
       # leave files out (as cloud-vm-image-roll.yml).
@@ -114,7 +117,7 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Export the rootfs and qcow2
+      - name: Export the rootfs (and the qcow2 unless rootfs_only)
         env:
           FREESTYLE_API_KEY: ${{ secrets.FREESTYLE_API_KEY }}
           R2_BUCKET: cmux-fleet-artifacts

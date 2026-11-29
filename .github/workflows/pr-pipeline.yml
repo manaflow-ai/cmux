@@ -477,8 +477,6 @@ jobs:
       - name: Source key of the web bundles
         id: web-bundle-key
         if: steps.receipt.outputs.run == '' && inputs.web_bundle_key != ''
-        env:
-          CMUX_WEB_NODE_VERSION: "24.22.1"
         run: echo "key=$(python3 scripts/cmux-next/web-bundle-key.py . --source)" >> "$GITHUB_OUTPUT"
       - name: Validate the producer source key
         if: steps.receipt.outputs.run == '' && inputs.web_bundle_key != ''
@@ -1193,6 +1191,15 @@ jobs:
           xcf=cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
           if [[ "$FFI_HIT" == true && "$(cat "$root/link-ffi.key" 2>/dev/null)" == "$(python3 -I scripts/ci/ios_link_ffi_key.py)" ]]; then
             find "$xcf" -exec touch -h -t 202601010000 {} +
+          else
+            # This head's FFI is not the seed's: the seed's precompiled CmuxMobileLinkFFIFFI module was built from
+            # the seed's header, and Xcode stops on it ("CmuxMobileLinkFFIFFI.h has been modified since the module
+            # file ... was built", then "cannot find uniffi_..._feed_move_edit in scope") instead of rebuilding it
+            # (cmux#61425, run 46273819340, twice). Drop that module and its framework copy so they build from this
+            # head's header; the rest of the seed stays warm.
+            find "$root" \( -name 'CmuxMobileLinkFFIFFI-*.pcm' -o -name 'CmuxMobileLinkFFIFFI.framework' \) -prune \
+              -exec rm -rf {} + 2>/dev/null || true
+            echo "iOS fast DerivedData: this head's FFI differs from the seed's; its precompiled FFI module rebuilds"
           fi
           echo "CMUX_IOS_FAST_DD_ROOT=$root" >> "$GITHUB_ENV"
           echo "iOS fast DerivedData: seed $SEED"

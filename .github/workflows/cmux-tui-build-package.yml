@@ -555,17 +555,23 @@ jobs:
         with:
           save-on-dispatch: ${{ contains(runner.name, '-glaeda') }}
 
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      # The tree's own pin (the checkout above may be an older ref), as web-bundle-key.py keys it: a
+      # second checkout of the pins would be a third actions/checkout on this tree path, outside its retry.
+      - name: Read the build tree's Node pin
+        id: node-pin
+        run: if [ -f .node-version ]; then echo "node_version=$(tr -d '[:space:]' < .node-version)"; else echo node_version=24.22.1; fi >> "$GITHUB_OUTPUT" # web-bundle-key.py PRE_NODE_VERSION_FILE_NODE
+
+      - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
         env:
           TOOLCHAIN_R2_ALL: "1"
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "${{ steps.node-pin.outputs.node_version }}" || true
 
       - name: Set up Node for the shipped browser pane
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24.22.1"
+          node-version: ${{ steps.node-pin.outputs.node_version }}
 
       - name: Give the pane builder its pinned Bun
         run: scripts/cmux-next/private-bun.sh
