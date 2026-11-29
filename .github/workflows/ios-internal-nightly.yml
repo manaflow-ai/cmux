@@ -144,6 +144,8 @@ jobs:
         /scripts/select-ci-xcode.sh
         /scripts/ci/xcode-pins.txt
         /scripts/ci/ios_internal_builder.py
+        /scripts/ci/fleet-compilation-cache.sh
+        /scripts/ci/lib/fleet-cache-fallback.sh
         /scripts/cmux-next/check-app-store-rules.py
         /cmux-next-ios/
         !/cmux-next-ios/verify/**
@@ -203,7 +205,7 @@ jobs:
           git config remote.origin.promisor true
           git config remote.origin.partialclonefilter blob:none
           git sparse-checkout set --no-cone --stdin <<< "$ARCHIVE_PATHS"
-          git fetch \
+          git fetch --no-recurse-submodules \
             --no-tags --no-recurse-submodules --depth=1 --filter=blob:none origin "$SHA"
           git checkout -q --detach "$SHA"
           [[ "$(git rev-parse HEAD)" == "$SHA" && ! -e "$mirror/glaeda-repair-pending" ]]
@@ -318,6 +320,8 @@ jobs:
         timeout-minutes: 40
         env:
           CMUX_INTERNAL_SPARSE_ARCHIVE: '1'
+          # Xcode's compilation cache (testflight-build.sh): the fleet CAS on a fleet Mac. IOS_INTERNAL_COMPILATION_CACHE=0 turns it off.
+          CMUX_MOBILE_COMPILATION_CACHE: ${{ vars.IOS_INTERNAL_COMPILATION_CACHE == '0' && '0' || '1' }}
           MARKETING: ${{ steps.stamp.outputs.marketing }}
           BUILD_NUMBER: ${{ steps.stamp.outputs.build_number }}
         run: |
@@ -362,6 +366,7 @@ jobs:
           path: ${{ runner.temp }}/handoff/
           retention-days: 3
           if-no-files-found: error
+          compression-level: 0  # the archive is already a ditto zip; deflating it again cost ~10 s
 
       - name: Clear the hand-off and checkout copies
         if: always()
@@ -457,7 +462,7 @@ jobs:
           # feat-cmux-next's history without blobs, not fetch-depth 0's every
           # branch and tag (205 s of this job, job 141000547805); then the build's commit.
           scripts/ci/fetch_branch_history.sh feat-cmux-next
-          git fetch -q --no-tags --filter=blob:none origin "$SHA"
+          git fetch --no-recurse-submodules -q --no-tags --filter=blob:none origin "$SHA"
           mkdir -p "$RUNNER_TEMP/notes"
           python3 -I scripts/ci/ios_internal_notes.py notes --sha "$SHA" --base "$BASE" --asc-ref "$ASC_REF" \
             --out "$RUNNER_TEMP/notes/what-to-test.txt"
@@ -471,13 +476,20 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
 
+  # The signer starts with the run, not after the archive: its Blacksmith queue (0.4-2 min) and
+  # setup (checkout, Xcode, asc, key, certificate, profiles: ~35 s) overlap the archive build, and
+  # "Wait for the archive" returns once the archive job's hand-off step has uploaded it (runs
+  # 46232340084, 46233472511, 2026-11-29). Signing still happens only here, on the ephemeral
+  # signer with the release environment; the archive job still holds no secret.
   upload:
     name: Sign, validate, upload to cmux INTERNAL
-    needs: [archive, notes]
-    if: ${{ !cancelled() && needs.archive.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
+    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'blacksmith-6vcpu-macos-26' }} # ephemeral signer (Blacksmith is trusted like hosted); the signing key stays off owned machines
-    timeout-minutes: 75
+    timeout-minutes: 120  # waits out the archive job (90) before its own 30
     environment: release
+    permissions:
+      contents: read
+      actions: read  # this run's job list, for "Wait for the archive"
     outputs:
       marketing: ${{ steps.upload.outputs.marketing }}
       build_number: ${{ steps.upload.outputs.build_number }}
@@ -516,7 +528,7 @@ jobs:
       - name: Fetch the built commit
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin "$SHA"
+          git fetch --no-recurse-submodules --no-tags --depth=1 origin "$SHA"
           git cat-file -e "$SHA^{commit}"
 
       - name: Check the builder branch carries the signing script
@@ -537,6 +549,15 @@ jobs:
 
       - name: Install asc
         run: brew list asc >/dev/null 2>&1 || brew install asc
+
+      # Polls this run's job list (20 s while the archive builds, 5 s once its Archive step ended;
+      # about 20 reads a run); fails when the archive job ends without handing the archive off.
+      # The note then gets 90 s. Before the key and the certificate, so the keychain's idle lock starts after the wait.
+      - name: Wait for the archive
+        timeout-minutes: 90
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci/ios_internal_wait_handoff.py --deadline-minutes 88
 
       - name: Download the archive
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -629,8 +650,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/archive"
           ditto -x -k "$RUNNER_TEMP/handoff/CmuxMobileApp.xcarchive.zip" "$RUNNER_TEMP/archive"
           # Nightlies: internal testers only. `submittable`: a build App Review may take.
+          # An internal upload skips the separate altool --validate-app (41-64 s): the upload
+          # runs Apple's same validation. A submittable build still validates first.
           reach=(--internal-only)
           [ "$SUBMITTABLE" != true ] || reach=(--submittable)
+          [ "$SUBMITTABLE" = true ] || reach+=(--skip-validate)
           CMUX_MOBILE_BUILDS_ROOT="$RUNNER_TEMP/cmux-mobile-builds" cmux-next-ios/scripts/testflight-build.sh --ref "$SHA" \
             --from-archive "$RUNNER_TEMP/archive/CmuxMobileApp.xcarchive" --upload "${reach[@]}" \
             --what-to-test "$(cat "$RUNNER_TEMP/what-to-test.txt")"
