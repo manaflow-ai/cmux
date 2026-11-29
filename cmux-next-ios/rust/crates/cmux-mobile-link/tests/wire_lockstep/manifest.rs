@@ -284,6 +284,7 @@ pub(super) fn manifest() -> Manifest {
         ack: key_echo::Summary::of(&[1]),
         spike_count: 1,
         spikes: vec![[0, 1, 1]],
+        outbox_us: Some(cmux_mobile_link::outbox_wait::OutboxWaitSummary { n: 1, p50: 1, p95: 1, p99: 1, max: 1 }),
     };
     vocabulary.insert(format!("event:{}", stat.kind));
     fields(&mut vocabulary, stat.kind, &stat);
@@ -292,6 +293,7 @@ pub(super) fn manifest() -> Manifest {
     fields(&mut vocabulary, "link_stat.echo", stat.echo.unwrap());
     fields(&mut vocabulary, "link_stat.ack", stat.ack.unwrap());
     fields(&mut vocabulary, "link_stat.portmap", stat.portmap.unwrap());
+    fields(&mut vocabulary, "link_stat.outbox_us", stat.outbox_us.unwrap());
     let gated = manifest.names();
     manifest.legacy = vocabulary.into_iter().filter(|name| !gated.contains(name.as_str())).collect();
     manifest
