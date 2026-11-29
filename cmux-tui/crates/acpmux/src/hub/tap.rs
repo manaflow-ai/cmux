@@ -102,7 +102,7 @@ impl Hub {
         let reason = {
             let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
             let Some((reason, ..)) = m.harness_failures.stuck() else { return };
-            m.harness_failures = crate::session_liveness::HarnessFailures::after(m.last_seq);
+            m.harness_failures = m.harness_failures.ran_after(m.last_seq);
             reason
         };
         self.save_meta(session);
