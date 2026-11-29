@@ -6,6 +6,10 @@ import XCTest
 /// Before the fix, the list kept the row *below* the toggled one in place, so when the toggled row
 /// was the first on screen (its top under the bar), expanding it pushed its top and the text being
 /// read up by the new height: the viewport jumped on the tap.
+///
+/// It also holds for 3 s after the tap and walks the whole accessibility tree once (as VoiceOver does):
+/// the toggle used to leave the rows above the screen at a flat 140 pt estimate, and that walk grew
+/// them back about 2.5 s later, moving the row by hundreds of points.
 final class FeedShowMoreAnchorUITests: XCTestCase {
     @MainActor
     func testShowMoreAndShowLessKeepTheRowInPlace() {
@@ -53,11 +57,12 @@ final class FeedShowMoreAnchorUITests: XCTestCase {
         }
         guard let found else { return XCTFail("no row with Show more on screen\n\(app.debugDescription)") }
         let row = list.cells[found.id]
-        // A held drag has no fling: the list stops where the finger does.
+        // A held drag has no fling: the list stops where the finger does. It starts mid-width: at the
+        // trailing edge it pressed the New Task button over the list's corner and nothing moved.
         for _ in 0..<3 {
             let drag = row.frame.minY - (barBottom - under)
             if abs(drag) < 3 { break }
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0)).withOffset(CGVector(dx: 0, dy: tabBarTop - 60))
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: tabBarTop - 60))
             start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -drag)), withVelocity: .slow,
                         thenHoldForDuration: 0.6)
             settle(row)
@@ -74,6 +79,12 @@ final class FeedShowMoreAnchorUITests: XCTestCase {
         settle(row)
         attach(app, "after-show-more")
         XCTAssertEqual(row.frame.minY, restTop, accuracy: 1, "Show more moved the row's top")
+        // The window watched, not synchronization: nothing should move in it, nor on the walk after it.
+        _ = XCTWaiter.wait(for: [XCTestExpectation(description: "3 s with nothing moving")], timeout: 3)
+        _ = app.debugDescription
+        settle(row)
+        attach(app, "after-show-more-3s")
+        XCTAssertEqual(row.frame.minY, restTop, accuracy: 1, "the row moved in the 3 s after Show more, once the rows above were measured again")
 
         // Show less with the row's top still under the bar: the row's end stays near where the person
         // tapped, so its Show more is back on screen (not left far above it).

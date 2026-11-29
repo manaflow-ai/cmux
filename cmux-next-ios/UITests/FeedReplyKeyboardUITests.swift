@@ -9,6 +9,11 @@ import XCTest
 /// to the list's bottom edge as it was without a keyboard (`scrollToRow(at:at: .bottom)`), then
 /// raised the keyboard, which covered the field (689-729 pt against a keyboard top of 585 pt), and
 /// nothing scrolled after it. Each case attaches its frames and screenshots.
+///
+/// Each case also holds for 3 s after the keyboard settles and walks the whole accessibility tree once
+/// (as VoiceOver does), then checks that the field and its row have not moved. Before the list's
+/// estimate fix, a toggle left the rows above the screen at a flat 140 pt guess, and that walk grew
+/// them back about 2.5 s later, moving the list by up to hundreds of points.
 final class FeedReplyKeyboardUITests: XCTestCase {
     /// The clear room the field keeps above the keyboard (`FeedReplyReveal.gap`).
     private let gap: CGFloat = 12
@@ -48,6 +53,8 @@ final class FeedReplyKeyboardUITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(field.maxY, keyboard.minY - gap - slack, "the list moved further than the field needed")
         }
 
+        assertHoldsStill(app, list, row.id, field: field, "top")
+
         let opened = chip.frame.minY
         send(app, list, row.id)
         attach(app, "top-closed")
@@ -79,6 +86,7 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         assertAboveKeyboard(field, keyboard, area: area, "upper half")
         XCTAssertEqual(list.cells[anchor.id].frame.minY, anchorTop, accuracy: 1, "Reply moved the list although the field showed above the keyboard")
         XCTAssertEqual(list.cells[row.id].frame.minY, rowTop, accuracy: 1, "Reply moved the row")
+        assertHoldsStill(app, list, row.id, field: field, "upper half")
 
         send(app, list, row.id)
         attach(app, "upper-closed")
@@ -105,6 +113,7 @@ final class FeedReplyKeyboardUITests: XCTestCase {
              extra: list.value as? String ?? "")
         assertAboveKeyboard(field, keyboard, area: area, "low")
         XCTAssertGreaterThanOrEqual(field.maxY, keyboard.minY - gap - slack, "the list moved further than the field needed")
+        assertHoldsStill(app, list, row.id, field: field, "low")
 
         // A draft that grows by a line at a time: the field stays above the keyboard.
         let text = list.cells[row.id].textViews.firstMatch
@@ -115,6 +124,7 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         XCTAssertGreaterThan(field.height, 80, "the draft did not grow the field")
         assertAboveKeyboard(field, keyboard, area: area, "four lines")
         XCTAssertGreaterThanOrEqual(field.maxY, keyboard.minY - gap - slack, "the field grew away from the keyboard")
+        assertHoldsStill(app, list, row.id, field: field, "four lines")
     }
 
     /// The last row at the list's very end: the list scrolls past its old end (it takes the
@@ -140,6 +150,7 @@ final class FeedReplyKeyboardUITests: XCTestCase {
              extra: "rest bottom \(restBottom)\n\(list.value as? String ?? "")")
         assertAboveKeyboard(field, keyboard, area: area, "end")
         XCTAssertGreaterThanOrEqual(field.maxY, keyboard.minY - gap - slack, "the list moved further than the field needed")
+        assertHoldsStill(app, list, last.id, field: field, "end")
 
         send(app, list, last.id)
         attach(app, "end-closed")
@@ -172,11 +183,16 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         return settledField(app, list, id)
     }
 
+    /// The field's frame and the keyboard's, both settled. XCUITest's keyboard element is only its keys
+    /// (583 pt on an iPhone 17 Pro); the keyboard UIKit reports, and the person sees, starts at its
+    /// suggestion bar (539 pt), which is where the host ends the list above it. The keyboard's frame
+    /// here starts at the higher of the two.
     @MainActor private func settledField(_ app: XCUIApplication, _ list: XCUIElement, _ id: String) -> (CGRect, CGRect) {
         let field = list.cells[id].textViews.firstMatch
-        let keyboard = app.keyboards.firstMatch
-        settle { [field.frame, keyboard.frame, list.cells[id].frame] }
-        return (field.frame, keyboard.frame)
+        let keys = app.keyboards.firstMatch
+        settle { [field.frame, keys.frame, list.cells[id].frame, list.frame] }
+        let top = min(keys.frame.minY, list.frame.maxY)
+        return (field.frame, CGRect(x: keys.frame.minX, y: top, width: keys.frame.width, height: keys.frame.maxY - top))
     }
 
     /// Types a word and sends it (the stress events have no chat on a Mac, so the send fails and
@@ -197,6 +213,21 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         XCTAssertLessThanOrEqual(field.maxY, keyboard.minY - gap + 2,
                                  "\(what): the reply field (\(field.minY)-\(field.maxY)) is not \(gap) pt above the keyboard (top \(keyboard.minY))")
         XCTAssertGreaterThanOrEqual(field.minY, area.minY - 1, "\(what): the reply field's top (\(field.minY)) is under the bars (\(area.minY))")
+    }
+
+    /// 3 s after the field settled at `field`, and after one walk of the whole accessibility tree (what
+    /// VoiceOver does, and what re-measured the rows above the screen), the field and its row are where
+    /// they were. The wait is the window watched, not synchronization: nothing should happen in it.
+    @MainActor private func assertHoldsStill(_ app: XCUIApplication, _ list: XCUIElement, _ id: String, field: CGRect, _ what: String) {
+        let row = list.cells[id].frame
+        _ = XCTWaiter.wait(for: [XCTestExpectation(description: "3 s with nothing moving")], timeout: 3)
+        _ = app.debugDescription
+        let (later, _) = settledField(app, list, id)
+        let laterRow = list.cells[id].frame
+        attach(app, "\(what)-3s")
+        note("\(what)-3s", ["field": later, "row": laterRow], extra: "field before \(field.minY), row before \(row.minY)\n\(list.value as? String ?? "")")
+        XCTAssertEqual(later.minY, field.minY, accuracy: 1, "\(what): the reply field moved \(later.minY - field.minY) pt in the 3 s after the keyboard settled")
+        XCTAssertEqual(laterRow.minY, row.minY, accuracy: 1, "\(what): the row moved \(laterRow.minY - row.minY) pt in the 3 s after the keyboard settled")
     }
 
     // MARK: The list
