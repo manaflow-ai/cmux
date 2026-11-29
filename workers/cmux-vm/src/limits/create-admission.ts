@@ -51,6 +51,15 @@ export const PROVIDER_CREATE_QUEUE_NAME = "provider creates";
 export const DEFAULT_CREATE_CONCURRENCY = 3;
 
 /**
+ * Slots past the cap that only a person's start (a resume of a machine they have) may take, while every capped slot is
+ * held. The cap exists because the provider hung creates sent in a burst; a start is one short provider call, so it
+ * need not wait out a create that holds its slot for up to its 45 s budget. Production 2026-11-29 07:45:38Z (paused
+ * claim, cmuxterm-hq paused-claim-history probe job 141272659256): the resume waited 6371 ms in `admit` with no start
+ * ahead of it (starts queue first), so every slot was a create's; its provider start took the usual time after.
+ */
+export const START_RESERVE = 2;
+
+/**
  * The longest a create waits for a slot. cmux-platform waits 270 s for a create (CloudProvider CREATE_TIMEOUT_MS);
  * a create here may spend 120 s on the provider create and 120 s on a resize, and about 5 s on reads and records:
  * 270 - 120 - 120 - 5 = 25 s. Override with PROVIDER_CREATE_QUEUE_WAIT_MS.
@@ -109,6 +118,8 @@ export interface CreateAdmissionSettings {
   readonly cap: number;
   readonly queueWaitMs: number;
   readonly leaseMs: number;
+  /** Slots past the cap only a person's start may take; START_RESERVE when absent (tests set 0 for the cap alone). */
+  readonly startReserve?: number;
 }
 
 /** Who may not take the customer address reserve (limits/address-reserve.ts), and its share of the network. */
@@ -168,7 +179,7 @@ export const CreateQueueSnapshot = Schema.Struct({
 });
 export type CreateQueueSnapshot = typeof CreateQueueSnapshot.Type;
 
-const Slot = Schema.Struct({ startedMs: Schema.Number, untilMs: Schema.Number, background: Schema.optional(Schema.Boolean), tenant: Schema.optional(Schema.String) });
+const Slot = Schema.Struct({ startedMs: Schema.Number, untilMs: Schema.Number, background: Schema.optional(Schema.Boolean), tenant: Schema.optional(Schema.String), start: Schema.optional(Schema.Boolean) });
 const isSlot = Schema.is(Slot);
 type Slot = typeof Slot.Type;
 const PREFIX = "create-slot:";
@@ -257,7 +268,7 @@ export class CreateAdmissionQueue {
     this.expire(slots, now);
     const held = slots.get(holder);
     if (held !== undefined) {
-      this.take(slots, holder, held.startedMs, now, settings, held.background === true, held.tenant);
+      this.take(slots, holder, held.startedMs, now, settings, held.background === true, held.tenant, held.start === true);
       return { admitted: true, waitedMs: 0, inFlight: slots.size, queued: this.waiters.length };
     }
     // Past its deadline (less the margin, queueWaitFor): no create sent now could finish, so nothing is sent.
@@ -267,8 +278,9 @@ export class CreateAdmissionQueue {
     // Serve eligible older waiters first. A tenant at its share cannot block other tenants.
     this.pump(slots, now);
     const ahead = this.joinAt(background, resume);
-    if (this.canTake(slots, settings, background, tenant)) {
-      this.take(slots, holder, now, now, settings, background, tenant);
+    const start = resume && !background;
+    if (this.canTake(slots, settings, background, tenant, start)) {
+      this.take(slots, holder, now, now, settings, background, tenant, start);
       return { admitted: true, waitedMs: 0, inFlight: slots.size, queued: this.waiters.length };
     }
     // A person's start is not refused on the estimate: it waits its whole budget, since it is near the front and the
@@ -336,7 +348,12 @@ export class CreateAdmissionQueue {
 
   /** Protect the same lane from both speculative work and a single tenant's burst. This is a transient
    * provider-operation limit, independent of how many running machines a team is entitled to hold. */
-  private canTake(slots: Map<string, Slot>, settings: CreateAdmissionSettings, background: boolean, tenant?: string): boolean {
+  private canTake(slots: Map<string, Slot>, settings: CreateAdmissionSettings, background: boolean, tenant?: string, start = false): boolean {
+    // A person's start may take a reserved slot past the cap (START_RESERVE) while the capped ones are all held.
+    if (start && slots.size >= settings.cap) {
+      const reserve = settings.startReserve ?? START_RESERVE;
+      return startsHeld(slots) < reserve && slots.size < settings.cap + reserve;
+    }
     if (slots.size >= settings.cap) return false;
     if (background && backgroundHeld(slots) >= backgroundCap(settings.cap)) return false;
     // A tenant's share (cap - 1) keeps one slot for another tenant. It binds only while another tenant waits: with
@@ -351,8 +368,8 @@ export class CreateAdmissionQueue {
     return this.waiters.some((waiter) => waiter.tenant !== tenant);
   }
 
-  private take(slots: Map<string, Slot>, holder: string, startedMs: number, now: number, settings: CreateAdmissionSettings, background = false, tenant?: string) {
-    const slot: Slot = { startedMs, untilMs: now + settings.leaseMs, ...(background ? { background: true } : {}), ...(tenant === undefined ? {} : { tenant }) };
+  private take(slots: Map<string, Slot>, holder: string, startedMs: number, now: number, settings: CreateAdmissionSettings, background = false, tenant?: string, start = false) {
+    const slot: Slot = { startedMs, untilMs: now + settings.leaseMs, ...(background ? { background: true } : {}), ...(tenant === undefined ? {} : { tenant }), ...(start ? { start: true } : {}) };
     slots.set(holder, slot);
     quietly(this.storage.put(`${PREFIX}${holder}`, slot));
   }
@@ -373,12 +390,12 @@ export class CreateAdmissionQueue {
   private pump(slots: Map<string, Slot>, now: number) {
     this.expire(slots, now);
     for (;;) {
-      const index = this.waiters.findIndex((next) => this.canTake(slots, next.settings, next.background, next.tenant));
+      const index = this.waiters.findIndex((next) => this.canTake(slots, next.settings, next.background, next.tenant, next.resume));
       if (index < 0) break;
       const [waiter] = this.waiters.splice(index, 1);
       if (waiter === undefined) break;
       waiter.cancel();
-      this.take(slots, waiter.holder, now, now, waiter.settings, waiter.background, waiter.tenant);
+      this.take(slots, waiter.holder, now, now, waiter.settings, waiter.background, waiter.tenant, waiter.resume);
       waiter.answer({ admitted: true, waitedMs: now - waiter.arrivedMs, inFlight: slots.size, queued: this.waiters.length });
     }
     this.armLeaseTimer(slots);
@@ -415,6 +432,13 @@ export class CreateAdmissionQueue {
 
 /** The slots background creates may hold together: all but one, so a person's create always has one (a cap of 1: it). */
 export const backgroundCap = (cap: number) => Math.max(1, cap - 1);
+
+/** Slots held by people's starts; at most START_RESERVE of them may be past the cap. */
+const startsHeld = (slots: Map<string, Slot>) => {
+  let held = 0;
+  for (const slot of slots.values()) if (slot.start === true) held++;
+  return held;
+};
 
 const backgroundHeld = (slots: Map<string, Slot>) => {
   let held = 0;

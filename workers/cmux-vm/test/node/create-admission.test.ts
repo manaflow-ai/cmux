@@ -15,6 +15,7 @@ import {
   DEFAULT_CREATE_QUEUE_WAIT_MS,
   INITIAL_HOLD_MS,
   PROVIDER_CREATE_BUDGET_MS,
+  START_RESERVE,
   parseCreateAdmission,
   CREATE_DEADLINE_MARGIN_MS,
   CREATE_QUEUE_WAIT_CEILING_MS,
@@ -32,6 +33,8 @@ const HOLD_MS = 14_000;
 const HANGS_PAST = 3;
 const RETRY_WINDOW_MS = 5 * 60_000;
 const SETTINGS: CreateAdmissionSettings = { cap: DEFAULT_CREATE_CONCURRENCY, queueWaitMs: DEFAULT_CREATE_QUEUE_WAIT_MS, leaseMs: CREATE_SLOT_LEASE_MS };
+/** The cap alone, with no slots reserved for starts past it: how a start queues once the reserve is in use. */
+const NO_RESERVE: CreateAdmissionSettings = { ...SETTINGS, startReserve: 0 };
 
 beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] }); vi.setSystemTime(0); });
 afterEach(() => { vi.useRealTimers(); });
@@ -263,10 +266,10 @@ describe("background creates (spares) behind people's creates", () => {
 
   it("serves a person's start of an existing machine ahead of the people's creates queued before it, starts in arrival order", async () => {
     const queue = new CreateAdmissionQueue(memoryLedgerStorage());
-    for (const holder of ["a", "b", "c"]) await queue.admit(holder, SETTINGS);
+    for (const holder of ["a", "b", "c"]) await queue.admit(holder, NO_RESERVE);
     const order: Array<string> = [];
     const wait = (holder: string, background: boolean, resume: boolean) =>
-      queue.admit(holder, SETTINGS, background, undefined, resume).then((answer) => { if (answer.admitted) order.push(holder); });
+      queue.admit(holder, NO_RESERVE, background, undefined, resume).then((answer) => { if (answer.admitted) order.push(holder); });
     const waiting = [wait("spare", true, false), wait("background_start", true, true), wait("create_1", false, false), wait("create_2", false, false), wait("start_1", false, true), wait("start_2", false, true)];
     await settle();
     for (const holder of ["a", "b", "c", "start_1", "start_2", "create_1"]) { await queue.release(holder); await settle(); }
@@ -277,15 +280,15 @@ describe("background creates (spares) behind people's creates", () => {
 
   it("estimates a start's wait from the starts ahead only, so a queue of creates never gets a restore refused", async () => {
     const queue = new CreateAdmissionQueue(memoryLedgerStorage());
-    for (const holder of ["a", "b", "c"]) await queue.admit(holder, SETTINGS);
+    for (const holder of ["a", "b", "c"]) await queue.admit(holder, NO_RESERVE);
     let refused: CreateAdmission | null = null;
     for (let index = 0; index < 100 && refused === null; index++) {
-      const answer = await Promise.race([queue.admit(`create_${index}`, SETTINGS), settle().then(() => null)]);
+      const answer = await Promise.race([queue.admit(`create_${index}`, NO_RESERVE), settle().then(() => null)]);
       if (answer !== null && !answer.admitted) refused = answer;
     }
     expect(refused).toMatchObject({ admitted: false, reason: "queue_full" });
     let start: CreateAdmission | null = null;
-    void queue.admit("start", SETTINGS, false, undefined, true).then((answer) => { start = answer; });
+    void queue.admit("start", NO_RESERVE, false, undefined, true).then((answer) => { start = answer; });
     await settle();
     expect(start).toBeNull();
     await queue.release("a");
@@ -297,16 +300,16 @@ describe("background creates (spares) behind people's creates", () => {
     const queue = new CreateAdmissionQueue(memoryLedgerStorage());
     // Creates the provider holds for their whole 45 s budget: the learned hold climbs past the 25 s wait.
     for (let round = 0; round < 8; round++) {
-      await queue.admit(`held_${round}`, SETTINGS);
+      await queue.admit(`held_${round}`, NO_RESERVE);
       await vi.advanceTimersByTimeAsync(PROVIDER_CREATE_BUDGET_MS);
       await queue.release(`held_${round}`);
     }
     expect(queue.state.meanHoldMs).toBeGreaterThan(DEFAULT_CREATE_QUEUE_WAIT_MS);
-    for (const holder of ["a", "b", "c"]) await queue.admit(holder, SETTINGS);
+    for (const holder of ["a", "b", "c"]) await queue.admit(holder, NO_RESERVE);
     // A create is still refused at once on that estimate.
-    expect(await queue.admit("create", SETTINGS)).toMatchObject({ admitted: false, reason: "queue_full", waitedMs: 0 });
+    expect(await queue.admit("create", NO_RESERVE)).toMatchObject({ admitted: false, reason: "queue_full", waitedMs: 0 });
     let start: CreateAdmission | null = null;
-    void queue.admit("start", SETTINGS, false, undefined, true).then((answer) => { start = answer; });
+    void queue.admit("start", NO_RESERVE, false, undefined, true).then((answer) => { start = answer; });
     await settle();
     expect(start).toBeNull();
     await vi.advanceTimersByTimeAsync(8_000);
@@ -315,9 +318,38 @@ describe("background creates (spares) behind people's creates", () => {
     expect(start).toMatchObject({ admitted: true, waitedMs: 8_000 });
     // No slot within its budget: it gives up as wait_expired, not later.
     let late: CreateAdmission | null = null;
-    void queue.admit("late_start", SETTINGS, false, undefined, true).then((answer) => { late = answer; });
+    void queue.admit("late_start", NO_RESERVE, false, undefined, true).then((answer) => { late = answer; });
     await vi.advanceTimersByTimeAsync(DEFAULT_CREATE_QUEUE_WAIT_MS);
     expect(late).toMatchObject({ admitted: false, reason: "wait_expired" });
+  });
+
+  it("production 07:45Z: a paused claim's resume waited 6.4 s while creates held every slot; it now takes a reserved slot at once", async () => {
+    const queue = new CreateAdmissionQueue(memoryLedgerStorage());
+    for (const holder of ["a", "b", "c"]) await queue.admit(holder, SETTINGS);
+    let before: CreateAdmission | null = null;
+    void queue.admit("resume_before", NO_RESERVE, false, undefined, true).then((answer) => { before = answer; });
+    await vi.advanceTimersByTimeAsync(6_371);
+    expect(before).toBeNull();
+    await queue.release("resume_before");
+    const answers = [];
+    for (let index = 0; index < START_RESERVE; index++) answers.push(await queue.admit(`resume_${index}`, SETTINGS, false, undefined, true));
+    expect(answers).toEqual(Array.from({ length: START_RESERVE }, (_, index) => expect.objectContaining({ admitted: true, waitedMs: 0, inFlight: 4 + index })));
+    // Never more starts past the cap than the reserve, and never a create, a spare or a background start.
+    let next: CreateAdmission | null = null;
+    void queue.admit("resume_next", SETTINGS, false, undefined, true).then((answer) => { next = answer; });
+    let create: CreateAdmission | null = null;
+    void queue.admit("create", SETTINGS).then((answer) => { create = answer; });
+    expect(await Promise.race([queue.admit("bg_start", { ...SETTINGS, queueWaitMs: 0 }, true, undefined, true), settle().then(() => null)])).toMatchObject({ admitted: false });
+    await settle();
+    expect([next, create]).toEqual([null, null]);
+    // A start's release frees a reserved slot for the next start, not a create (the capped slots are still full).
+    await queue.release("resume_0");
+    await settle();
+    expect(next).toMatchObject({ admitted: true });
+    expect(create).toBeNull();
+    for (const holder of ["a", "b", "c", "resume_1", "resume_next"]) await queue.release(holder);
+    await settle();
+    expect(create).toMatchObject({ admitted: true });
   });
 
   it("estimates a person's wait from the people ahead only, so spares queued ahead never get it refused", async () => {
