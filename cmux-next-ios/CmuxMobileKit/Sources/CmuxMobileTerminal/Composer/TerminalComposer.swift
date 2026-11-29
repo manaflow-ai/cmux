@@ -173,19 +173,15 @@ struct TerminalComposer: View {
         // Liquid Glass with a hairline border (Aziz, 2026-11-23: "someone also
         // changed the composer bar input field and + button to not have a
         // border and not look as glassy anymore, undo that"; the flat
-        // theme-colored fill came in #50740). Clear glass, not regular:
-        // regular glass changes its material with the shape's size, so the
-        // field turned a lighter gray once a draft passed three lines (Leo,
-        // 2026-11-21); clear glass looks the same at every height
-        // (TerminalComposerLookUITests: 1, 3, 4 and 8 lines).
-        .glassEffect(.clear.interactive(), in: .rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
+        // theme-colored fill came in #50740).
+        .glassSurface(in: .rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous)
                 .strokeBorder(ComposerChrome.border, lineWidth: 1)
                 .allowsHitTesting(false)
         }
-        // One container element with its own id, so a test can find the field's glass
-        // (ComposerGlassColorUITests); on the bare content the id went to every element inside.
+        // One container element with its own id, so a test can find the field's glass;
+        // on the bare content the id went to every element inside.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("terminal.composer.card")
     }

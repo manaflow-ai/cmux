@@ -89,7 +89,7 @@ final class TerminalComposerBarUITests: XCTestCase {
             shoot(app, "\(look)-kbd-down-filled")
 
             // Leave no draft behind: drafts persist (#48958), and the next suite
-            // (TerminalComposerLookUITests) measures the empty field.
+            // starts with an empty field.
             field.tap()
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 60))
             Thread.sleep(forTimeInterval: 0.5)
