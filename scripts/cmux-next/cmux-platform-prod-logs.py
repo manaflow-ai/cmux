@@ -483,6 +483,7 @@ PLATFORM_MSGS = frozenset({
 })
 
 INT, TOKEN, ID = base.INT, base.TOKEN, base.ID
+MESH_BUDGET_OK = re.compile(r"^[A-Za-z][A-Za-z0-9_.]{0,63}$")
 # Typed fields a kept line may keep; everything else on the line is dropped.
 PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm": ID, "vmId": ID, "user": ID,
                  "outcome": TOKEN, "code": TOKEN, "type": TOKEN, "step": TOKEN, "op": TOKEN, "kind": TOKEN,
@@ -511,7 +512,12 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  "table": TOKEN, "rows": INT, "yielded": INT, "pages": INT,
                  # cloud.machine.exec_wake (cmux-platform#2791, CloudDO.ts execWake): the wake's budget, the machine's
                  # status before and after, and where it ended (running, a refusal step, or timeout:STEP).
-                 "budget_ms": INT, "from": TOKEN, "to": TOKEN, "ended": TOKEN}
+                 "budget_ms": INT, "from": TOKEN, "to": TOKEN, "ended": TOKEN,
+                 # "cloud mesh acl" (cmux-platform vmapi/Network.ts): a 429 backoff's member count, the VM API's budget
+                 # tag and its retry-after, and a kept or adopted ACL's version and the members it leaves unreached, so
+                 # a mesh whose every pass is refused names the limit it hits.
+                 "vms": INT, "retry_after_s": INT, "acl_version": INT, "unreached": INT,
+                 "carried": INT}
 # Booleans a kept line may keep, only as true or false (cloud.spare.gateway_read, cmux-platform#1629: what a spare
 # claim's gateway check read: the shared route, a gateway host here, and whether the team's creates lack a rule;
 # cloud.machine.start_overdue and power_overdue: whether the machine's create or call was still running).
@@ -1361,6 +1367,9 @@ def public_log(j):
     for k in PUBLIC_BOOLS:
         if isinstance(j.get(k), bool):
             out[k] = j[k]
+    # The VM API's budget tag on a mesh ACL 429 (e.g. firewallRule.perMesh): camelCase, so not a TOKEN.
+    if msg == "cloud mesh acl" and isinstance(j.get("budget"), str) and MESH_BUDGET_OK.match(j["budget"]):
+        out["budget"] = j["budget"]
     # A gateway mode the claim could not read is null on the line; kept as "null", told apart from no field.
     if msg == "cloud.spare.gateway_read" and "mode" in j and j["mode"] is None:
         out["mode"] = "null"
