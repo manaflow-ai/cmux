@@ -31,16 +31,6 @@ public nonisolated struct DesignCore {
         }
     }
 
-    /// ``call(_:_:)`` for an op whose reply the app ships with: a failure is a broken build (the
-    /// pinned library lacks the op or its shape), so it stops a debug build and is fatal.
-    public static func value<Request: Encodable, Response: Decodable>(_ op: String, _ request: Request) -> Response {
-        do {
-            return try call(op, request)
-        } catch {
-            fatalError("design-core \(error)")
-        }
-    }
-
     static func callData(_ op: String, _ request: Data) throws -> Data {
         var out = CmuxDesignBytes(ptr: nil, len: 0)
         let status: Int32 = op.withCString { opPointer in
