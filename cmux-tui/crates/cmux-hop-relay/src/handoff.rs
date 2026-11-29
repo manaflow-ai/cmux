@@ -169,19 +169,18 @@ mod tests {
 
     #[test]
     fn allocation_state_round_trips() {
+        let mut phone_leg =
+            LegResume { next_seq: u32::MAX, highest: Some(12), ..Default::default() };
+        phone_leg.srtt = Some(31.5);
+        phone_leg.clock_ms = 9;
         let state = AllocationState {
             session: b"s-1".to_vec(),
             generation: 7,
             phone: "10.0.0.1:4000".parse().unwrap(),
             mac: Some("10.0.0.2:51820".parse().unwrap()),
             relayed: "203.0.113.9:40001".parse().unwrap(),
-            phone_leg: LegResume {
-                next_seq: u32::MAX,
-                highest: Some(12),
-                srtt: Some(31.5),
-                clock_ms: 9,
-            },
-            mac_leg: Some(LegResume { next_seq: 3, highest: None, srtt: None, clock_ms: 0 }),
+            phone_leg,
+            mac_leg: Some(LegResume { next_seq: 3, ..Default::default() }),
         };
         assert_eq!(AllocationState::from_json(&state.to_json()).unwrap(), state);
         let plain = AllocationState { mac: None, mac_leg: None, ..state };

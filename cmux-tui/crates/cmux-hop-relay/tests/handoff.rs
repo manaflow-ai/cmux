@@ -56,7 +56,7 @@ async fn restart_under_load(handoff: bool) -> Value {
         } else {
             Path::hop(udp().await, relayed)
         };
-        let cfg = MacConfig { fps: 60, frame_bytes: 900, bulk_kbit: 0, bulk_bytes: 1200 };
+        let cfg = MacConfig { fps: 60, frame_bytes: 900, bulk_bytes: 1200, ..Default::default() };
         macs.push(tokio::spawn(async move { mac_serve(&mut mac, &cfg).await }));
         phone_handshake(&mut phone, Duration::from_secs(10)).await.unwrap();
         phones.push(phone);

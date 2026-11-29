@@ -164,7 +164,7 @@ pub struct HopLeg {
 /// repair, the receiver's missing set and queued records do not travel: the
 /// old process flushes what its rate allows before handing off, and the app's
 /// own repair covers the rest.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct LegResume {
     pub next_seq: u32,
     pub highest: Option<u32>,
