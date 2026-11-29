@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readShippedThemes } from "../../dev-server/galleryHost";
-import { APP_THEME_TOKENS, deriveAppTheme } from "../../src/theme/appTheme";
+import { APP_THEME_TOKENS, deriveAppTheme, type AppAccent } from "../../src/theme/appTheme";
 
 export const VECTORS_PATH = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -19,14 +19,28 @@ export const VECTORS_PATH = path.resolve(
 const PINNED = ["Apple System Colors", "Apple System Colors Light", "Dracula", "Grass", "Hot Dog Stand", "Nord"];
 /** Themes replayed with `appearance.accent: theme` too (ThemeAccent), dark and light. */
 const ACCENTED = ["Apple System Colors Light", "Grass", "Rose Pine", "Rose Pine Dawn", "Rose Pine Moon"];
+/** Named accents (namedAccent): a slot that reads as its hue, slots a theme gave another hue (Vesper
+ * and Rose Pine's pink "cyan", issue 66144), and a gray slot. */
+const NAMED: ReadonlyArray<readonly [string, AppAccent]> = [
+  ["Apple System Colors", "cyan"],
+  ["Vesper", "cyan"],
+  ["Rose Pine", "cyan"],
+  ["Wild Cherry", "cyan"],
+  ["Serendipity Morning", "yellow"],
+  ["Matrix", "magenta"],
+  ["Monokai Pro", "blue"],
+  ["Grass", "red"],
+  ["Vesper", "green"],
+];
 
 export function vectors(): string {
   const themes = readShippedThemes().sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const sample = themes.filter((theme, index) => index % 8 === 0 || PINNED.includes(theme.name));
   const accented = themes.filter((theme) => ACCENTED.includes(theme.name));
   const runs = [
-    ...sample.map((theme) => ({ theme, accent: "neutral" as const })),
-    ...accented.map((theme) => ({ theme, accent: "theme" as const })),
+    ...sample.map((theme) => ({ theme, accent: "neutral" as AppAccent })),
+    ...accented.map((theme) => ({ theme, accent: "theme" as AppAccent })),
+    ...NAMED.map(([name, accent]) => ({ theme: themes.find((theme) => theme.name === name)!, accent })),
   ];
   const cases = runs.map(({ theme, accent }) => {
     const app = deriveAppTheme(theme, accent);
