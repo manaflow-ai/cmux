@@ -42,7 +42,9 @@ fn many_tasks_run_and_end_on_one_thread() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().to_path_buf();
     let threads_before = thread_count();
+    let d = dir.clone();
     on_loop(|wakes| async move {
+        let dir = d;
         let mut joins = Vec::new();
         for i in 0..20 {
             let mut started = start(
@@ -73,7 +75,9 @@ fn many_tasks_run_and_end_on_one_thread() {
 fn a_gate_runs_the_command_only_once_opened() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().to_path_buf();
+    let d = dir.clone();
     on_loop(|wakes| async move {
+        let dir = d;
         let mut open =
             start(spec(&dir, "open", "echo ran; exit 7", true), "m-open".into()).unwrap();
         let pid = open.pid();
@@ -96,7 +100,9 @@ fn a_stop_line_of_its_generation_stops_the_task_at_once() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().to_path_buf();
     let began = std::time::Instant::now();
+    let d = dir.clone();
     on_loop(|wakes| async move {
+        let dir = d;
         let started = start(spec(&dir, "long", "sleep 600", false), "m-long".into()).unwrap();
         let d = dir.clone();
         tokio::task::spawn_local(async move {
@@ -116,7 +122,9 @@ fn a_stop_line_of_its_generation_stops_the_task_at_once() {
 fn output_is_kept_whole_across_many_reads() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().to_path_buf();
+    let d = dir.clone();
     on_loop(|wakes| async move {
+        let dir = d;
         let started = start(spec(&dir, "chatty", "seq 1 20000", false), "m-c".into()).unwrap();
         supervise(started, wakes, false).await;
     });

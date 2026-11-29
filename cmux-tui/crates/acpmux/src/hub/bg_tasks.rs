@@ -241,6 +241,7 @@ impl Hub {
             segment,
             retain_all: fixed_id.is_some(),
             generation,
+            gate: false,
             description: description.map(|d| d.trim().to_owned()).filter(|d| !d.is_empty()),
             notify,
             result_line,

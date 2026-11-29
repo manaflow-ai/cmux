@@ -40,7 +40,6 @@ use crate::bg_run::{self, GRACE, Record, Spec, Spool, TASK_MARK};
 use anyhow::{Context as _, anyhow};
 use std::cell::Cell;
 use std::fs::File;
-use std::io::Read as _;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -247,7 +246,7 @@ fn signal_tree(leader: u32, mark: &str, signal: libc::c_int) {
     use crate::agent_host::tree;
     let mut procs = tree::descendants(&[leader]);
     for p in tree::marked(TASK_MARK, mark) {
-        if !procs.iter().any(|q| q.pid() == p.pid()) {
+        if !procs.iter().any(|q| q.pid == p.pid) {
             procs.push(p);
         }
     }
@@ -256,7 +255,7 @@ fn signal_tree(leader: u32, mark: &str, signal: libc::c_int) {
 
 /// Whether no process carrying the task's mark still runs but its unreaped leader.
 fn signal_tree_empty(leader: u32, mark: &str) -> bool {
-    crate::agent_host::tree::marked(TASK_MARK, mark).iter().all(|p| p.pid() == leader)
+    crate::agent_host::tree::marked(TASK_MARK, mark).iter().all(|p| p.pid == leader)
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
@@ -564,7 +563,7 @@ pub fn run_one() -> anyhow::Result<()> {
 }
 
 /// `__bg-supervisor SOCKET`: serve starts on SOCKET until no task runs for [`IDLE`].
-pub fn main(args: &[String]) -> anyhow::Result<()> {
+pub fn main(args: &[std::ffi::OsString]) -> anyhow::Result<()> {
     use std::io::Write;
     let socket = PathBuf::from(args.get(1).context("usage: __bg-supervisor SOCKET")?);
     ignore_sigpipe_default_sigchld();
