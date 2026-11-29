@@ -20,6 +20,8 @@ import UIKit
         func selectionDidChange(_ textInput: (any UITextInput)?) { selectionChanges += 1 }
         func textWillChange(_ textInput: (any UITextInput)?) {}
         func textDidChange(_ textInput: (any UITextInput)?) { textChanges += 1 }
+        // Required by the iOS 27 SDK (iOS 18.4+): Messages-style conversation context.
+        func conversationContext(_ context: UIConversationContext?, didChange textInput: (any UITextInput)?) {}
     }
 
     @Test func lettersTypedInARowAreNotReannounced() {
