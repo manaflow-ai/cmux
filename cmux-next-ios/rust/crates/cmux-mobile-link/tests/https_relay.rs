@@ -1463,6 +1463,7 @@ async fn relay_first_dial_with_a_slow_gather_by(
         init_after_gather: after_gather,
         tunnel_after_gather,
         relay_join_early: early_cue,
+        tunnel_after_gather,
         ..options()
     };
     let timeline = phone.timeline.clone();
@@ -1504,10 +1505,9 @@ async fn relay_first_dial_with_a_slow_gather_by(
 /// The baseline is that whole older dial: `wg-init` after the gather and no
 /// early cue. The early cue alone (#54966) already starts both joins during
 /// the gather, so against it the offer first saves only the signal round trip
-/// after the gather (about 50 ms on loopback); that row is printed, not judged.
-///
-/// [`relay_first_starts_the_tunnel_before_the_gather_ends`] measures the
-/// tunnel starting before the gather ends.
+/// after the gather (about 50 ms on loopback); that row is printed, not judged. Here the tunnel still waits for the
+/// gather; [`relay_first_starts_the_tunnel_before_the_gather_ends`] measures
+/// starting it on `wg-resp`.
 /// `CMUX_RELAY_TICKET_RUNS=8` prints medians over 8 dials of each.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn relay_first_sends_its_offer_before_the_gather_and_trickles_the_rest() {
