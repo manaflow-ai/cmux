@@ -85,6 +85,11 @@ public final class HomeDock {
         dockRule("dock.page_is_docked", HomeRequest(home), fallback: false)
     }
 
+    /// The wait of a dock move that was sent: true once the tree shows `home`'s page in its dock, nil while it waits.
+    static func dockMoveShown(_ home: WorkspaceModel?) -> Bool? {
+        home.flatMap { pageIsDocked(in: $0) ? true : nil }
+    }
+
     /// Home shows from its saved state (launch-shell-first.md, piece 3): once `home`'s page is
     /// mounted in its dock (called after an on-screen workspace's apply), `.home` is ready. The page
     /// draws its list and last Chief from the Home cache, or its empty first frame on a first
@@ -156,7 +161,7 @@ public final class HomeDock {
             dock(placed.tab, placed.pane, respawn, alone) { done.resume(returning: $0) }
         }
         // Held until the tree shows the dock (or this run is cancelled), so a connect meanwhile reads it.
-        if moved { _ = await shown { workspace().flatMap { Self.pageIsDocked(in: $0) ? true : nil } } }
+        if moved { _ = await shown { Self.dockMoveShown(workspace()) } }
         settle?.moveLanded()
         guard moved else { return "home dock move failed (see the app log)" }
         _ = try await pin(connection, store: store, workspace: workspace)
