@@ -98,6 +98,49 @@ fn classes_offered() -> bool {
     std::env::var("CMUX_LINK_CLASSES").map_or(true, |value| value != "off")
 }
 
+/// At most this many class 0 datagrams a second are copied onto a second
+/// live path (RFD 0229 Next 2): fast typing and its echo are well under it,
+/// a bulk download's TCP ACKs (also small) are capped there, so a relay
+/// carries a few KB/s at most.
+const INPUT_COPY_PER_SECOND: u32 = 120;
+
+/// Copies of class 0 datagrams onto a second live path, beside the
+/// selected one: on unless `CMUX_LINK_INPUT_COPY=off`.
+struct InputCopy {
+    enabled: bool,
+    window: Option<Instant>,
+    in_window: u32,
+    copies: u64,
+}
+
+impl InputCopy {
+    fn new() -> Self {
+        Self {
+            enabled: std::env::var("CMUX_LINK_INPUT_COPY").map_or(true, |value| value != "off"),
+            window: None,
+            in_window: 0,
+            copies: 0,
+        }
+    }
+
+    /// Whether one more copy fits this second's budget.
+    fn take(&mut self, now: Instant) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        if self.window.is_none_or(|at| now.duration_since(at) >= Duration::from_secs(1)) {
+            self.window = Some(now);
+            self.in_window = 0;
+        }
+        if self.in_window >= INPUT_COPY_PER_SECOND {
+            return false;
+        }
+        self.in_window += 1;
+        self.copies += 1;
+        true
+    }
+}
+
 /// Whether this side lists [`crate::classes::SCREEN_LANE`] beside `classes`:
 /// on unless `CMUX_LINK_SCREEN=off` (benches measure the plain class path).
 fn screen_offered() -> bool {
@@ -1266,6 +1309,8 @@ struct HybridUnderlay {
     /// The second interface: the phone's socket on cell, or the Mac's view
     /// of the phone's metered addresses (`wireguard_multipath.rs`).
     assist: multipath::Assist,
+    /// Class 0 copies onto a second live path (RFD 0229 Next 2).
+    input_copy: InputCopy,
 }
 
 /// Peer-reflexive addresses kept as paths at once (newest win).
@@ -1379,6 +1424,7 @@ impl HybridUnderlay {
             delay_timer: None,
             nudge: None,
             assist: multipath::Assist::default(),
+            input_copy: InputCopy::new(),
         };
         underlay.set_peer_endpoints(spec.peer_endpoints.to_vec());
         underlay.sync_paths();
@@ -1832,6 +1878,12 @@ impl HybridUnderlay {
         if self.options.force_relay || self.relay_shared.sticky() {
             return;
         }
+        if self.options.warm_relay && !self.another_fallback() {
+            // The relay is the only way left if the direct path dies: it
+            // stays warm (RFD 0229 Next 4).
+            self.relay_elsewhere_since = None;
+            return;
+        }
         let now = Instant::now();
         let elsewhere = self.confirmed && self.direct.is_some_and(|route| route.carrier != Carrier::Relay);
         if !elsewhere {
@@ -1842,6 +1894,12 @@ impl HybridUnderlay {
         if now.duration_since(since) > self.options.relay_leave_after.unwrap_or(RELAY_LEAVE_AFTER) {
             self.drop_relay("another route carries what this side sends", true);
         }
+    }
+
+    /// A live TURN allocation or hop leg could carry the session if the
+    /// direct path died, so the relay need not stay warm for it.
+    fn another_fallback(&self) -> bool {
+        self.turn.as_ref().is_some_and(|turn| !turn.is_dead()) || self.hop.is_some()
     }
 
     /// Through the relay, when this side has joined it.
@@ -2487,6 +2545,7 @@ impl HybridUnderlay {
                     self.send_on_relays(datagram, class);
                 } else {
                     self.quiet_replayed = false;
+                    self.copy_input(route, datagram, class, now);
                 }
                 return true;
             }
@@ -2511,6 +2570,23 @@ impl HybridUnderlay {
             return true;
         }
         false
+    }
+
+    /// A keystroke, its echo or a small ACK goes a second time on another
+    /// live path that leaves a different way (RFD 0229 Next 2: Wi-Fi plus
+    /// relay, a direct path plus TURN), so a primary path that drops it
+    /// costs no TCP retransmit. WireGuard drops whichever copy arrives
+    /// second as a replay. Not copied: probe answers (they prove one
+    /// route), and anything past [`INPUT_COPY_PER_SECOND`].
+    fn copy_input(&mut self, route: Route, datagram: &[u8], class: SendClass, now: Instant) {
+        if class != SendClass::Input || self.answering || self.dark {
+            return;
+        }
+        let Some(second) = self.paths.second_live() else { return };
+        if second == route || !self.input_copy.take(now) {
+            return;
+        }
+        let _ = self.send_route(second, datagram, class);
     }
 
     fn transmit(&mut self, datagram: &[u8], class: SendClass) {
@@ -4515,6 +4591,108 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(50)).await;
         let mut buffer = [0u8; 2048];
         assert!(relay.recv(&mut buffer).is_err(), "data went through the relay too");
+    }
+
+    /// RFD 0229 Next 2, one harness for before and after: the selector holds
+    /// a direct path and the peer's TURN relayed address is a second live
+    /// path. For 20 s a person types 50 keys a second; the direct path loses
+    /// 20% of them (a seeded pattern). Each lost key waits a TCP retransmit
+    /// (200 ms or more) unless a copy rides the second path.
+    async fn keystrokes_under_primary_loss(copy: bool) -> (usize, usize, u64) {
+        let direct = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let relay = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        direct.set_nonblocking(true).unwrap();
+        relay.set_nonblocking(true).unwrap();
+        let (direct_addr, relay_addr) = (direct.local_addr().unwrap(), relay.local_addr().unwrap());
+        let (reach_out, _reaches) = mpsc::unbounded_channel();
+        let (_control, control) = mpsc::unbounded_channel();
+        let mut underlay = HybridUnderlay::new(
+            UnderlaySpec {
+                socket: UdpSocket::bind("127.0.0.1:0").await.unwrap(),
+                peer_endpoints: &[direct_addr.to_string(), relay_addr.to_string()],
+                peer_relayed: &[relay_addr.to_string()],
+                peer_relayed_tls: &[],
+                peer_version: WG_VERSION,
+                turn: None,
+                reach_out,
+                path: watch::channel(LinkPath::NoPath).0,
+                route_to: Arc::new(watch::channel(None).0),
+                control,
+                relay_shared: Default::default(),
+            },
+            &DialOptions::default(),
+        );
+        underlay.input_copy.enabled = copy;
+        underlay.socket.writable().await.unwrap();
+        let direct_route = Route { carrier: Carrier::Udp, addr: direct_addr };
+        let keys = 1000u32;
+        let mut seen = HashSet::new();
+        let mut lost_on_direct = 0usize;
+        let mut buffer = [0u8; 2048];
+        let mut seed = 0x2229_u32;
+        for key in 0..keys {
+            let now = Instant::now();
+            for (path, probe) in underlay.poll_probes(now).pings {
+                let on_direct = underlay.paths.route_of(path) == Some(direct_route);
+                let rtt = if on_direct { 5 } else { 40 };
+                underlay.on_pong(path, probe, now + Duration::from_millis(rtt));
+            }
+            // The Mac's echo arrives on the direct path: it is not quiet.
+            underlay.paths.heard(direct_route, now);
+            let mut keystroke = vec![0u8; 64];
+            keystroke[0] = 4;
+            keystroke[8..12].copy_from_slice(&key.to_le_bytes());
+            underlay.send(&keystroke);
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            let dropped = (seed >> 16) % 100 < 20;
+            while let Ok(len) = direct.recv(&mut buffer) {
+                if len == 64 && buffer[0] == 4 {
+                    if dropped {
+                        lost_on_direct += 1;
+                    } else {
+                        seen.insert(u32::from_le_bytes(buffer[8..12].try_into().unwrap()));
+                    }
+                }
+            }
+            while let Ok(len) = relay.recv(&mut buffer) {
+                if len == 64 && buffer[0] == 4 {
+                    seen.insert(u32::from_le_bytes(buffer[8..12].try_into().unwrap()));
+                }
+            }
+            tokio::time::advance(Duration::from_millis(20)).await;
+        }
+        assert_eq!(underlay.paths.current(), Some(direct_route), "the direct path stays the selected one");
+        (keys as usize - seen.len(), lost_on_direct, underlay.input_copy.copies)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_keystroke_lost_on_the_direct_path_arrives_on_the_second_live_path() {
+        let (missing_before, lost_before, copies_before) = keystrokes_under_primary_loss(false).await;
+        let (missing_after, lost_after, copies_after) = keystrokes_under_primary_loss(true).await;
+        eprintln!(
+            "KEYSTROKE_SECOND_PATH primary_loss=20% keys=1000 missing_before={missing_before} (lost on direct {lost_before}, copies {copies_before}) missing_after={missing_after} (lost on direct {lost_after}, copies {copies_after})"
+        );
+        assert!(missing_before >= 150, "the harness drops about 20% on the direct path: {missing_before}");
+        assert_eq!(missing_after, 0, "{missing_after} keystrokes reached the peer on no path");
+        // Every keystroke, plus the odd Input-sized liveness ping the link sends.
+        assert!(
+            (1000..1010).contains(&copies_after),
+            "every keystroke rode the second path once: {copies_after}"
+        );
+    }
+
+    /// A bulk download's ACKs are small too: the copy budget keeps them to
+    /// [`INPUT_COPY_PER_SECOND`] a second on the second path.
+    #[tokio::test(start_paused = true)]
+    async fn input_copies_are_capped_each_second() {
+        let mut copy = InputCopy { enabled: true, window: None, in_window: 0, copies: 0 };
+        let start = Instant::now();
+        let taken = (0..1000).filter(|_| copy.take(start)).count();
+        assert_eq!(taken, INPUT_COPY_PER_SECOND as usize);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert!(copy.take(Instant::now()), "a new second has a new budget");
+        copy.enabled = false;
+        assert!(!copy.take(Instant::now()), "CMUX_LINK_INPUT_COPY=off copies nothing");
     }
 
     /// The flap itself, in paused time: for two minutes the direct path
