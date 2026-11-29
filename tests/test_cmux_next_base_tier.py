@@ -583,28 +583,36 @@ class CancelAfterAWait(unittest.TestCase):
 
 
 class QuotaLine(unittest.TestCase):
-    def run_main(self, error: Exception | None):
+    def run_main(self, error: Exception | None, remote: str | None = None):
+        """REMOTE is what the git read of the branch tip (remote_tip) answers; by default the push's own
+        sha, so no later push came and an ending on the quota or the deadline stays red."""
         import contextlib
         import io
 
         calls = []
+        tips = []
 
         def fake_kick(api, repo, patterns, **kwargs):
             calls.append((api, kwargs))
             if error:
                 raise error
 
-        original, env = tier.kick, dict(os.environ)
-        tier.kick = fake_kick
+        def fake_remote_tip(repo):
+            tips.append(repo)
+            return TIP if remote is None else remote
+
+        original, original_tip, env = tier.kick, tier.remote_tip, dict(os.environ)
+        tier.kick, tier.remote_tip = fake_kick, fake_remote_tip
         os.environ.update({"GH_TOKEN": "t", **PushEventTip.PUSH})
-        err = io.StringIO()
+        err, out = io.StringIO(), io.StringIO()
         try:
-            with contextlib.redirect_stderr(err):
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
                 code = tier.main(["kick", "--repo", REPO, "--workflow-file", "/nonexistent"])
         finally:
-            tier.kick = original
+            tier.kick, tier.remote_tip = original, original_tip
             os.environ.clear()
             os.environ.update(env)
+        self.out, self.tips = out.getvalue(), tips
         return code, err.getvalue(), calls
 
     def test_a_spent_quota_fails_with_one_line_and_no_traceback(self):
@@ -629,6 +637,61 @@ class QuotaLine(unittest.TestCase):
         # It is derived from the job's real timeout, not a constant that can drift from it.
         timeout = yaml.safe_load(KICK.read_text())["jobs"]["kick"]["timeout-minutes"]
         self.assertEqual(tier.JOB_TIMEOUT_S, timeout * 60)
+
+    def test_a_spent_quota_behind_a_newer_push_is_not_red(self):
+        """2026-11-29 (runs 46257005448, 46272748447, 46278134114): the cmux-bot budget ran dry after the
+        window wait while the next push's kick was queued behind this one; that kick judges a tip that
+        contains this push, so nothing is lost and the base shows no red for it."""
+        newer = "b" * 40
+        code, err, _ = self.run_main(tier.QuotaExhausted("HTTP 403: the token's core REST quota is spent"), newer)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(err, "")
+        self.assertEqual(len(self.out.splitlines()), 1, self.out)
+        self.assertIn("::notice", self.out)
+        self.assertIn(newer[:12], self.out)
+        self.assertIn("core REST quota", self.out)
+        self.assertEqual(self.tips, [REPO])
+
+    def test_a_deadline_behind_a_newer_push_is_not_red(self):
+        code, err, _ = self.run_main(tier.PastDeadline("the window opens in 899 s but this job has 479 s left"),
+                                     "d" * 40)
+        self.assertEqual(code, 0, err)
+        self.assertIn("ran out of job time", self.out)
+
+    def test_an_unknown_tip_stays_red(self):
+        # git could not say (remote_tip None): no proof a newer kick covers this push.
+        original = tier.remote_tip
+        try:
+            code, err, _ = self.run_main(tier.QuotaExhausted("HTTP 403: spent"), "")
+        finally:
+            tier.remote_tip = original
+        self.assertEqual(code, 1)
+        self.assertIn("could not reach GitHub", err)
+
+    def test_handed_on_reads_only_a_moved_full_sha(self):
+        original = tier.remote_tip
+        try:
+            for answer, want in ((None, None), (TIP, None), ("d" * 40, "d" * 40)):
+                tier.remote_tip = lambda repo, answer=answer: answer
+                self.assertEqual(tier.handed_on(REPO, TIP), want)
+            self.assertIsNone(tier.handed_on(REPO, None))
+        finally:
+            tier.remote_tip = original
+
+    def test_remote_tip_parses_ls_remote(self):
+        import subprocess as sp
+        original = tier.subprocess.run
+        try:
+            tier.subprocess.run = lambda *a, **k: sp.CompletedProcess(a, 0, f"{'e' * 40}\trefs/heads/feat-cmux-next\n", "")
+            self.assertEqual(tier.remote_tip(REPO), "e" * 40)
+            tier.subprocess.run = lambda *a, **k: sp.CompletedProcess(a, 128, "", "fatal")
+            self.assertIsNone(tier.remote_tip(REPO))
+            def slow(*a, **k):
+                raise sp.TimeoutExpired("git", 20)
+            tier.subprocess.run = slow
+            self.assertIsNone(tier.remote_tip(REPO))
+        finally:
+            tier.subprocess.run = original
 
     def test_a_window_past_the_deadline_fails_with_one_line(self):
         code, err, _ = self.run_main(tier.PastDeadline("the window opens in 899 s but this job has 479 s left"))
