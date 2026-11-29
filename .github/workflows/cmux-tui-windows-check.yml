@@ -191,6 +191,7 @@ on:
       - "schemas/settings/source/row-facts.json"
       - "schemas/settings/source/samples.json"
       - "schemas/window-registry/vectors.json"
+      - "schemas/window-registry-store/vectors.json"
   workflow_dispatch:
 
 concurrency:
