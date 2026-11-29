@@ -3,6 +3,9 @@
 use super::*;
 use acpmux_list_types::resume::ResumeErrorClass;
 
+#[path = "peer_runtime_connect.rs"]
+mod connect;
+
 tokio::task_local! {
     /// Set while a link that heard nothing for this long dials its replacement
     /// (`dial_replacement!`): the hub dial then skips a kept circuit just as silent
