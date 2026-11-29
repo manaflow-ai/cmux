@@ -78,6 +78,11 @@
     "glaeda-trusted-next-nightly"
   ],
   "variables": {
+    "CI_OVERFLOW_LINUX": {
+      "fallback": "unset by default, so the job runs on the cmux-linux pool (vars.CI_OVERFLOW_LINUX || 'cmux-linux'); an operator sets it to move Linux jobs to an overflow label and deletes it to put them back",
+      "after_minutes": 5,
+      "note": "Read by cmux-next-ios-verify-requeue.yml requeue and cmux-tui-artifacts.yml's Linux jobs (scripts/ci/one_linux_label.py)."
+    },
     "CI_FORK_LINUX_RUNNER": {
       "fallback": "ubuntu-24.04 when unset; the selector keeps fork pull requests on the untrusted hosted runner",
       "after_minutes": 5
