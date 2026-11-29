@@ -139,7 +139,7 @@ public struct TerminalConnectingView: View {
 /// offline, the page says what is going on in words with Retry, and tries the attach again by
 /// itself after each of ``retryDelays`` (the last one repeating) while the cover is up.
 enum TerminalLoadWatch {
-    /// How long the skeleton shows before the page offers Retry.
+    /// How long the skeleton shows before the page says it is still connecting.
     static let bound: Duration = .seconds(8)
     /// The waits between the page's own retries of the attach, the first after ``bound``.
     static let retryDelays: [Duration] = [.seconds(8), .seconds(15), .seconds(30), .seconds(60)]
@@ -153,7 +153,7 @@ enum TerminalLoadWatch {
     enum Stage: Equatable {
         /// The skeleton (or the Mac's screen text): the rows are on their way.
         case loading
-        /// Retry, with failure details only when the connection has failed or is offline.
+        /// Words and Retry, no gray bars (``TerminalLoadStalledPanel/notice(_:linkStatus:)``).
         case stalled
     }
 
@@ -185,8 +185,9 @@ public struct TerminalLoadStalledPanel: View {
         self.retry = retry
     }
 
-    /// Keep failure copy with the action that resolves it; an ongoing attach has no notice.
+    /// What the panel says: what is going on, and what Retry does about it (nil: attached).
     static func notice(_ state: TerminalConnectionState, linkStatus: String? = nil) -> (title: String, detail: String)? {
+        func named(_ mac: String?) -> String { mac.flatMap { $0.isEmpty ? nil : $0 } ?? "your Mac" }
         // "Offline" alone repeats the title: the generic reason stays.
         let status = linkStatus.flatMap { $0.isEmpty || $0 == "Offline" ? nil : $0 }
         switch state {
@@ -194,15 +195,15 @@ public struct TerminalLoadStalledPanel: View {
             return ("Can't reach this terminal", status ?? "Check that the Mac is on and cmux is open.")
         case .offline:
             return (state.quietLine ?? "Your Mac is offline", status ?? "The terminal opens when it is back.")
-        case .attached, .connecting, .reattaching:
+        case .connecting(let mac), .reattaching(let mac):
+            return ("Still connecting to \(named(mac))", "Trying again.")
+        case .attached:
             return nil
         }
     }
 
-    /// Whether the panel draws Retry: for every state it can show in, words or none. A
-    /// connecting or reattaching page says nothing (``notice(_:linkStatus:)`` is nil) yet
-    /// still has its way out (Leo, 2026-11-27: "Hidden-error changes keep Retry tested.";
-    /// held by `HiddenWordsKeepRetryTests`).
+    /// Whether the panel draws Retry: for every state it can show in (Leo, 2026-11-27:
+    /// "Hidden-error changes keep Retry tested."; held by `HiddenWordsKeepRetryTests`).
     static func offersRetry(_ state: TerminalConnectionState) -> Bool { !state.isAttached }
 
     public var body: some View {
