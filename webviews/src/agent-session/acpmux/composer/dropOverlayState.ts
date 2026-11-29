@@ -119,7 +119,11 @@ export function stepDropOverlay(
     ? memo.summary(event?.dataTransfer ?? null, allowImages)
     : summarizeDrag(event?.dataTransfer ?? null, allowImages);
   // A dragenter's point is where the drag came in; a dragover's is the pointer.
-  const inside = event ? (memo ? memo.inside(zone, event.clientX, event.clientY) : pointInside(zone, event.clientX, event.clientY)) : true;
+  const inside = event
+    ? memo
+      ? memo.inside(zone, event.clientX, event.clientY)
+      : pointInside(zone, event.clientX, event.clientY)
+    : true;
   const next = dragOverlayState(summary, inside);
   if (event?.dataTransfer) event.dataTransfer.dropEffect = next.phase === "refused" ? "none" : "copy";
   return sameDropState(current, next) ? current : next;
