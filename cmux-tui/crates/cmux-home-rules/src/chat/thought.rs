@@ -38,15 +38,17 @@ pub fn headline(thought: &str) -> Option<String> {
         .map(trim_spaces)
         .filter(|line| line.chars().any(|c| !"*-_".contains(c) && !c.is_whitespace()))
         .collect();
-    let heading = lines.iter().rev().find(|line| {
+    // The last `**heading**` line with something between its marks, else the last sentence.
+    let heading = lines.iter().rev().find_map(|line| {
         let g: Vec<&str> = line.graphemes(true).collect();
-        g.len() > 4 && g[..2] == ["*", "*"] && g[g.len() - 2..] == ["*", "*"]
+        match g.as_slice() {
+            ["*", "*", mid @ .., "*", "*"] if !mid.is_empty() => Some(mid.concat()),
+            _ => None,
+        }
     });
-    let raw = if let Some(heading) = heading {
-        let g: Vec<&str> = heading.graphemes(true).collect();
-        g[2..g.len() - 2].concat()
-    } else {
-        last_sentence(lines.last()?)
+    let raw = match heading {
+        Some(heading) => heading,
+        None => last_sentence(lines.last()?),
     };
     let plain = raw.replace("**", "").replace('`', "");
     let plain = plain.trim_matches(|c: char| "*_#> ".contains(c) || is_space(c));
@@ -57,20 +59,22 @@ pub fn headline(thought: &str) -> Option<String> {
     if g.len() <= LIMIT {
         return Some(plain.to_owned());
     }
-    Some(format!("{}…", trim_spaces(&g[..LIMIT - 1].concat())))
+    let kept: String = g.iter().take(LIMIT.saturating_sub(1)).copied().collect();
+    Some(format!("{}…", trim_spaces(&kept)))
 }
 
 /// The last sentence of `line` (after its last ". ", then "! ", then "? "), or the line.
 fn last_sentence(line: &str) -> String {
     let trimmed = trim_spaces(line);
+    // The last grapheme only: a "." carrying a combining mark is not a sentence end.
     let body = match trimmed.graphemes(true).next_back() {
-        Some(last @ ("." | "!" | "?")) => &trimmed[..trimmed.len() - last.len()],
+        Some("." | "!" | "?") => trimmed.strip_suffix(['.', '!', '?']).unwrap_or(trimmed),
         _ => trimmed,
     };
     let mut rest = body;
     for end in [". ", "! ", "? "] {
-        if let Some(at) = rest.rfind(end) {
-            rest = &rest[at + end.len()..];
+        if let Some((_, after)) = rest.rsplit_once(end) {
+            rest = after;
         }
     }
     let sentence = trim_spaces(rest);
