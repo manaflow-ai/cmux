@@ -601,8 +601,7 @@ public final class AddressBarView: NSView {
             backdrop.opensUpward = toolbarOpensUpward
             updateBackdropReach()
         }
-        let site = PageInfoSite(url: state.pageURL, security: security)
-        chip.indicator = PageInfoIndicator.resolve(site: site, chip: OmnibarPresentation(state).chip)
+        chip.indicator = PageInfoIndicator.omnibar(state, security: security)
         updateStarVisibility()
         updateQuietIcons(fade: nil)
     }
