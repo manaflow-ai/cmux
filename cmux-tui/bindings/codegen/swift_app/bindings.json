@@ -1669,6 +1669,24 @@
             "approve"
           ],
           "response": "hand-written"
+        },
+        "set-personal-terminal": {
+          "name": "SetPersonalTerminalRequest",
+          "doc": [
+            "`set-personal-terminal` (`personal-terminals-v1`): sets or (nil `theme`) clears one terminal's own theme;",
+            "`theme` always encodes, JSON null clears."
+          ],
+          "order": [
+            "session_id",
+            "terminal_key",
+            "theme"
+          ],
+          "fields": {
+            "theme": {
+              "encode": "always"
+            }
+          },
+          "response": "EmptyResponse"
         }
       },
       "objects": {
@@ -2152,7 +2170,7 @@
       }
     },
     "Tabs": {
-      "$comment": "Hand-written still: set-terminal-keep, set-terminal-tail-pin, terminal-last-command and terminal-resume-command (an enum target), create-terminal {detached} (constant fields), new-frontend-browser-tab, new-remote-terminal-tab and terminal-resources (their inits do work), process-info (a failable init), SetFrontendBrowserTabProfileRequest (a second type for update-frontend-browser-tab).",
+      "$comment": "Hand-written still, with the emitter feature each needs: set-terminal-keep, set-terminal-tail-pin, terminal-last-command and terminal-resume-command (a request that takes exactly one of several targets: a one-of target enum with a custom encode), create-terminal {detached} (constant fields), new-frontend-browser-tab (a bound TabPlace wire type and the owner and transaction fields), terminal-resources (a request-level custom init that filters its arguments, and a private(set) field), SetFrontendBrowserTabProfileRequest (a deliberate second type for update-frontend-browser-tab, beside the generated UpdateFrontendBrowserTabRequest).",
       "requests": {
         "close-surface": {
           "name": "CloseTabRequest",
@@ -2375,6 +2393,50 @@
             }
           },
           "response": "CloseTabsResult"
+        },
+        "process-info": {
+          "name": "TerminalProcessInfoRequest",
+          "doc": [
+            "`process-info {surface}`: the PTY's child and its foreground process.",
+            "Used to ask before closing a workspace whose terminals run something."
+          ],
+          "order": [
+            "surface"
+          ],
+          "fields": {
+            "surface": {
+              "type": "SurfaceID"
+            }
+          },
+          "response": "hand-written"
+        },
+        "new-remote-terminal-tab": {
+          "name": "NewRemoteTerminalTabRequest",
+          "doc": [
+            "`new-remote-terminal-tab`: a remote-terminal tab in `pane` (default: the",
+            "active pane of the active workspace)."
+          ],
+          "order": [
+            "session_id",
+            "terminal_id",
+            "session_name",
+            "pane",
+            "title",
+            "cols",
+            "rows"
+          ],
+          "fields": {
+            "terminal_id": {
+              "type": "TerminalID"
+            },
+            "cols": {
+              "type": "Int"
+            },
+            "rows": {
+              "type": "Int"
+            }
+          },
+          "response": "hand-written"
         }
       },
       "enums": {
@@ -2608,7 +2670,7 @@
       }
     },
     "TerminalIO": {
-      "$comment": "Hand-written still: set-attach-visibility, clear-history, the clipboard subscribe and reply, cancel-creating-input, release-attached-view-size, set-size-counts, detach-attached-view, resize-attached-view and snapshot (the schema adds a capability the app lacks); set-size-policy (nested Policy); send (two Swift types share it, and SendInputRequest's public Data field needs public import Foundation); attach-surface (its init does work).",
+      "$comment": "Hand-written still: the clipboard subscribe and reply, release-attached-view-size, set-size-counts, detach-attached-view, resize-attached-view and snapshot (the schema adds a capability the app lacks); set-size-policy (nested Policy); send (two Swift types share it, and SendInputRequest's public Data field needs public import Foundation); attach-surface (its init does work).",
       "enums": {},
       "requests": {
         "send-key": {
@@ -2784,6 +2846,68 @@
             "url"
           ],
           "response": "generate"
+        },
+        "set-attach-visibility": {
+          "name": "SetAttachVisibilityRequest",
+          "allow_unadvertised_capability": "attach-visibility-v1",
+          "doc": [
+            "`set-attach-visibility` (`attach-visibility-v1`): this connection's snapshot attach of `surface` shows the terminal",
+            "or not. A hidden viewer gets its output once per wall-clock second (all hidden viewers on the same second), at once",
+            "when shown again (SWITCH FRAMES SF-5: each hidden busy terminal woke the app per output frame).",
+            "The app sent it before the daemon advertised the capability; it stays ungated."
+          ],
+          "order": [
+            "surface",
+            "visible"
+          ],
+          "fields": {
+            "surface": {
+              "type": "SurfaceID"
+            }
+          },
+          "response": "generate"
+        },
+        "cancel-creating-input": {
+          "name": "CancelCreatingInputRequest",
+          "allow_unadvertised_capability": "creating-input-cancel-v1",
+          "doc": [
+            "The person closed the pane of a terminal this connection is still creating",
+            "(`creating-input-cancel-v1`): the daemon drops the input this connection queued for it with no",
+            "give-back, writes none of it to the new terminal, and refuses later input by this id until the",
+            "creation ends and for a short time after. The creation itself goes on; its close is a",
+            "separate request. Only the connection that asked for the terminal can cancel. It stays ungated, as before."
+          ],
+          "fields": {
+            "terminal_id": {
+              "name": "terminalID"
+            }
+          },
+          "response": "generate"
+        },
+        "clear-history": {
+          "name": "ClearHistoryRequest",
+          "allow_unadvertised_capability": "clear-history-v1",
+          "doc": [
+            "`clear-history`: Cmd-K (Clear Screen and Scrollback) in the daemon, which owns the terminal",
+            "state. The daemon erases the primary screen's rows before the shell prompt and the retained",
+            "history, and every attached view gets the same erase; an alternate-screen program is left",
+            "untouched, or gets `fallbackKey` encoded with the terminal's own keyboard modes. It fails",
+            "without a change when it cannot restore the cursor exactly, and with",
+            "``fallbackUnrepresentable`` when the program's keyboard mode has no encoding for the key. Ungated, as before."
+          ],
+          "order": [
+            "surface",
+            "fallback_key"
+          ],
+          "fields": {
+            "surface": {
+              "type": "SurfaceID"
+            },
+            "fallback_key": {
+              "type": "DaemonKeyInput"
+            }
+          },
+          "response": "EmptyResponse"
         }
       },
       "objects": {
@@ -2806,7 +2930,7 @@
       }
     },
     "Workspace": {
-      "$comment": "Hand-written still: create (the schema gates it on workspace-registry-v1, which the app does not check before sending), put-blob (its init base64-encodes).",
+      "$comment": "Hand-written still: create (the schema gates it on workspace-registry-v1, which the app does not check before sending). put-blob is generated; its Data init base64-encodes in an extension.",
       "enums": {},
       "requests": {
         "get-blob": {
@@ -2895,6 +3019,18 @@
             }
           },
           "response": "WorkspaceMetadataResult"
+        },
+        "put-blob": {
+          "name": "PutBlobRequest",
+          "doc": [
+            "`put-blob`: `data` is the asset's bytes in standard base64 (`init(mediaType:data:)` over `Data` encodes it)."
+          ],
+          "order": [
+            "media_type",
+            "data"
+          ],
+          "fields": {},
+          "response": "IconAssetBlob"
         },
         "close-workspace": {
           "name": "CloseWorkspaceRequest",
