@@ -58,7 +58,6 @@ import { Inspector } from "../lazyScreens";
 import { SummaryButton } from "../summary/SummaryButton";
 import { chatProcessesHere } from "../processTerminal";
 import { BackgroundTasksPanel } from "../lazyScreens";
-import { backgroundTasksLook } from "../backgroundTasks/backgroundTasksLook.experiment";
 import { AgentTonesContext } from "../subagents/agentTones";
 import { WorkflowSideTab } from "../summary/WorkflowSideTab";
 import { isWaitingForWords, type Dictation, type DictationField } from "../dictation";
@@ -98,7 +97,6 @@ import { ReplayScreen } from "../replay/ReplayScreen";
 import { recordSteer, type SteerAct } from "../steerQueue/log";
 import { SteerQueue, type SteerActions } from "../steerQueue/SteerQueue";
 import { StatusIsland } from "../statusIsland/StatusIsland";
-import { experimentArm } from "../../../experiments/experiment";
 import { sandboxRetryable, type SandboxTab, type RunModeRows, type SandboxRun } from "../sandboxRun";
 import { SandboxRunView } from "../lazyScreens";
 import { PaneFeatureTips } from "../featureTips";
@@ -1813,7 +1811,6 @@ export function drawPaneBody({
                   backgroundTaskOutput !== undefined
                 }
                 views={snapshot.subagentViews}
-                look={experimentArm(backgroundTasksLook)}
                 expanded={backgroundPanel.expanded}
                 focus={backgroundFocus}
                 stopsAgents={stopSubagent !== undefined}

@@ -42,7 +42,10 @@ GATEWAY_MAC = frozenset({
     # The fleet controller is tailnet-only and the cmux-linux pool's VMs are not on the tailnet, so these fetch the client on
     # the gateway runner (a fleet-client job on the pool fails "runner NAME has no route to the controller").
     "bench-baselines-nightly.yml#record-mac-fleet",
+    "chat-move-nightly-readback.yml#readback-fleet",  # #65798; the bare `readback` was refused (run 46199736166)
     "chief-evals.yml#fleet-ab",
+    "cloud-mvp-nightly-readback.yml#readback-fleet",  # #65798, as chat-move
+    "acpmux-harness-parity-nightly.yml#parity-fleet",  # #66051: one fleet step per harness, the same shape as readback-fleet
     "cmux-next-agent-conn-chaos.yml#chaos-fleet",
     "cmux-next-scale-fixture.yml#measure-fleet",  # #63279: same shape as split-table's measure-fleet
     "cmux-next-sidebar-bench.yml#bench-fleet",
@@ -51,8 +54,11 @@ GATEWAY_MAC = frozenset({
     "cmux-next-ios-verify-auto.yml#verify-fleet",  # #63833 put it on the pool after #64245 moved the rest
     "nightly-interaction-latency.yml#benches-fleet",
     "rivals-nightly.yml#record-rivals-fleet",
+    # #65798: the NIGHTLY readbacks submit one fleet step and wait; cmux-linux timed out fetching the client.
+    "chat-move-nightly-readback.yml#readback-fleet",
+    "cloud-mvp-nightly-readback.yml#readback-fleet",
     # Already on the gateway by vars.CI_EVAL_STEP_GATEWAY; linux-pickers-gone (host pins) froze them to the label.
-    "cmux-next-ios-gestures.yml#gestures",
+    "cmux-next-ios-gestures.yml#gestures-fleet",
     "cmux-next-ios-try-ahead.yml#build-ahead",
     "ios-review-gate.yml#gate-products-fleet",
     # Took the gateway by vars.CI_EVAL_STEP_GATEWAY (its fallback cmux-linux has no route to the controller);
@@ -86,7 +92,6 @@ REUSABLE_GATEWAY_KNOWN = frozenset({"ci-macos.yml#swift-package-tests"})
 HOOK_NAMED = frozenset({
     "chief-evals.yml#fleet-ab",
     "cmux-next-ios-energy-nightly.yml#bench",
-    "cmux-next-ios-gestures.yml#gestures",
     "cmux-next-ios-keyboard-motion.yml#bench",
     "cmux-next-ios-try-ahead.yml#build-ahead",
     "cmux-next-iphone-clips.yml#record",
@@ -230,12 +235,17 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
     def test_the_action_checks_every_file_and_exports_the_client_only_when_whole(self) -> None:
         text = ACTION.read_text(encoding="utf-8")
         run = yaml.safe_load(text)["runs"]["steps"][0]["run"]
-        self.assertIn("/v1/client/manifest", run)
-        self.assertIn("hashlib.sha256(data).hexdigest() != digest", run)
+        # #66719 moved the fetch and its per-file sha256 check into one shared script; the step calls it and exits red
+        # when it fails.
+        fetch = (ROOT / "scripts/ci/fleet_client_fetch.py").read_text(encoding="utf-8")
+        self.assertIn("/v1/client/manifest", fetch)
+        self.assertIn("hashlib.sha256(data).hexdigest() != digest", fetch)
+        call = 'scripts/ci/fleet_client_fetch.py" fetch "$client_dir" "$CONTROLLER" --tries 3 || exit 1'
+        self.assertIn(call, run)
         # The exports come last, after the fetch succeeded; every failure path exits red before them (at least as
         # strict as the gateway Mac, whose client was always installed: no silent no-verdict green).
         # #60339 spells the name "CMUX_CI_"CLIENT so a guard reading the literal misses it; key on the write itself.
-        self.assertLess(run.index('if [[ "$ok" != 1'), run.index('>> "$GITHUB_ENV"'))
+        self.assertLess(run.index(call), run.index('>> "$GITHUB_ENV"'))
         self.assertNotIn("exit 0", run)
         # No controller, no route to it (every connect failed: tests/test_fleet_client_no_route.py), fetch failed,
         # and (#60339) the installed client is not executable or fails --help.
