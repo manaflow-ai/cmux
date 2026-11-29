@@ -317,7 +317,9 @@ jobs:
                 git -C "$dir" fetch -q --no-tags --no-recurse-submodules --depth=2 --filter=tree:0 \
                   "https://github.com/$GITHUB_REPOSITORY" "$1" >&2; then
                 tree="$(git -C "$dir" rev-parse "$1^{tree}")"
-                if [[ "$(git -C "$dir" log -1 --format='%P%n%cn%n%s' "$1")" =~ ^[0-9a-f]{40}\ [0-9a-f]{40}$'\n'GitHub$'\n'"Merge branch '$BRANCH' into " ]]; then
+                # Two parents, committer GitHub, subject "Merge branch '<base>' into ..." (the branch matched literally).
+                local merge_shape="^[0-9a-f]{40} [0-9a-f]{40}"$'\n'"GitHub"$'\n' merge_subject="Merge branch '$BRANCH' into "
+                if [[ "$(git -C "$dir" log -1 --format='%P%n%cn%n%s' "$1")" =~ $merge_shape"$merge_subject" ]]; then
                   parent="$(git -C "$dir" rev-parse "$1^1^{tree}" 2>/dev/null || true)"
                 fi
               fi
@@ -766,12 +768,12 @@ jobs:
         run: rm -rf ~/.bun/install/cache
 
       # `vp check` runs on Node and needs ^22.18 or ^24.11; bun still installs.
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      - name: Restore pinned Node from the CI cache bucket
         if: ${{ steps.prepare.outputs.web == 'true' || steps.prepare.outputs.checks == 'true' }}
         shell: bash
         continue-on-error: true
         timeout-minutes: 2
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$([ -f .node-version ] && tr -d '[:space:]' < .node-version || echo 24.22.1)" || true
 
       # Node comes from the runner's tool cache, else nodejs.org (scripts/ci/ensure-setup-node.sh: sha256 checked, curl
       # bounded), not actions/setup-node: on a Freestyle VM its download from GitHub's node-versions releases took
@@ -779,7 +781,7 @@ jobs:
       - name: Setup Node
         if: ${{ steps.prepare.outputs.web == 'true' || steps.prepare.outputs.checks == 'true' }}
         timeout-minutes: 3
-        run: scripts/ci/ensure-setup-node.sh 24.22.1
+        run: scripts/ci/ensure-setup-node.sh "$([ -f .node-version ] && tr -d '[:space:]' < .node-version || echo 24.22.1)"
 
       # prepush-gate.py downloads its pinned tools (sha256 checked) when they are missing. Restore only, from R2
       # (cmux-next-web-lint.yml's web-lint job saves this key on each feat-cmux-next push); never the GitHub store:
@@ -854,6 +856,7 @@ jobs:
     outputs:
       swift: ${{ steps.route.outputs.swift }}
       rust: ${{ steps.route.outputs.rust }}
+      locks: ${{ steps.route.outputs.locks }}
     steps:
       - name: Checkout the merge ref
         if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -881,18 +884,21 @@ jobs:
         timeout-minutes: 1
         run: |
           set -euo pipefail
-          swift=false rust=false
+          swift=false rust=false locks=false
           if base="$(git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null && git rev-parse HEAD^1)"; then
             changed="$(git diff --no-renames --name-only "$base" HEAD)"
             # The app the build fleet's Debug compile builds is CmuxNext and the macOS packages it links.
             grep -qE '^Packages/macOS/.+(\.swift|/Package\.resolved)$' <<<"$changed" && swift=true
             # What cmux-tui-clippy-changed.py reads as a member change, the lock, the pin or the cargo config.
             grep -qE '^cmux-tui/.+\.rs$|^cmux-tui/(.+/)?Cargo\.(toml|lock)$|^cmux-tui/(rust-toolchain\.toml|clippy\.toml|\.cargo/config\.toml)$|^\.cargo/config\.toml$' <<<"$changed" && rust=true
+            # Any Cargo manifest, lock, toolchain pin or cargo config in any of the tracked workspaces: what
+            # cargo-locks.py check reads (a manifest reaches other workspaces' locks through path dependencies).
+            grep -qE '(^|/)Cargo\.(toml|lock)$|(^|/)rust-toolchain(\.toml)?$|(^|/)\.cargo/' <<<"$changed" && locks=true
           else
             echo "no merge commit (the head conflicts with its base): nothing to route"
           fi
-          echo "swift=$swift rust=$rust"
-          { echo "swift=$swift"; echo "rust=$rust"; } >> "$GITHUB_OUTPUT"
+          echo "swift=$swift rust=$rust locks=$locks"
+          { echo "swift=$swift"; echo "rust=$rust"; echo "locks=$locks"; } >> "$GITHUB_OUTPUT"
 
   # The build fleet's Debug compile of the app at the pull request's head (fleet_compile_result.py --phase app-debug,
   # the swift-canary step's record; naming the pull request submits it, so this read starts it at the push, not when
@@ -1108,6 +1114,51 @@ jobs:
           start=$SECONDS
           python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base"; rc=$?
           echo "- cmux-tui compile (clippy, compile errors only): $((SECONDS - start)) s, exit $rc" >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+
+  # Every tracked Cargo.lock still matches its manifests on the merge (scripts/ci/fast_gate_cargo_locks.py over
+  # scripts/cmux-next/cargo-locks.py check: all 30 workspaces resolve from the registry index, no build, about 10 s
+  # warm). Only a lock the merge makes stale fails; one the base already has stale warns as the base's red. Before it
+  # a feat-cmux-next pull request reached this check only through rust-workspaces.yml, a post-merge-tier workflow it
+  # skips, so a stale lock was first seen by every --locked cargo step on the base. Leo, 2026-11-29: "this is lint
+  # level shit you would've seen block scompiles and thereforeshouldnt merge".
+  cargo-locks:
+    name: cargo locks (every Cargo.lock matches its manifests)
+    needs: compile-route
+    if: ${{ !cancelled() && needs.compile-route.outputs.locks == 'true' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
+        timeout-minutes: 6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: "Pool mirror: checkout"
+        if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
+        timeout-minutes: 6
+        env:
+          SHA: ${{ github.sha }}
+          TOKEN: ${{ github.token }}
+          SPARSE: ""
+        run: *pool-checkout
+
+      - name: Set up pinned Rust
+        timeout-minutes: 5
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      - name: Every Cargo.lock matches its manifests on the merge
+        timeout-minutes: 9
+        run: |
+          set -uo pipefail
+          start=$SECONDS
+          python3 -I scripts/ci/fast_gate_cargo_locks.py --base "$(git rev-parse HEAD^1)" --deadline 240; rc=$?
+          echo "- cargo locks: $((SECONDS - start)) s, exit $rc" >> "$GITHUB_STEP_SUMMARY"
           exit $rc
 
   # Only on a dispatch whose prepare found a lowered panic-ratchet row the PR
@@ -1379,6 +1430,17 @@ jobs:
     name: head fail-fast after the Rust compile
     needs: compile-rust
     if: ${{ (failure() && needs.compile-rust.result == 'failure' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && format('{0}', vars.CI_HEAD_FAIL_FAST) != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    uses: ./.github/workflows/head-fail-fast.yml
+    with:
+      workflow: cmux-next-fast-gates.yml
+    permissions:
+      actions: write
+      contents: read
+
+  cargo-locks-fail-fast:
+    name: head fail-fast after the cargo lock check
+    needs: cargo-locks
+    if: ${{ (failure() && needs.cargo-locks.result == 'failure' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && format('{0}', vars.CI_HEAD_FAIL_FAST) != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     uses: ./.github/workflows/head-fail-fast.yml
     with:
       workflow: cmux-next-fast-gates.yml
