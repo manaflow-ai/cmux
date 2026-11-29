@@ -3059,7 +3059,7 @@ const GUEST_RESTART_WATCH = [
   "  for p in $(pgrep -f '^[^ ]*(acpmux|cmux)[^ ]* (acp )?daemon (restart|shutdown)' 2>/dev/null); do",
   "    grep -q \"^$p \" /tmp/restart-watch 2>/dev/null && continue",
   "    { printf '%s %s' \"$p\" \"$(date +%s%3N)\"; q=$p; while [ \"$q\" -gt 1 ] 2>/dev/null; do",
-  "        printf ' <- %s:%s:%s' \"$q\" \"$(stat -c %U /proc/$q 2>/dev/null)\" \"$(tr '\\0\\n' '  ' </proc/$q/cmdline 2>/dev/null | cut -c1-160)\"",
+  "        printf ' <- %s:%s:%s' \"$q\" \"$(stat -c %U /proc/$q 2>/dev/null)\" \"$(tr '\\0\\n' '  ' </proc/$q/cmdline 2>/dev/null | cut -c1-3000)\"",
   "        q=$(awk '{print $4}' /proc/$q/stat 2>/dev/null); done; echo; } >>/tmp/restart-watch",
   "  done; sleep 0.1",
   "done",
@@ -8376,7 +8376,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     if (process.env.CMUX_JOURNEY_RESTART_WATCH === "1") {
       await J.step("guest restart watch", async () => {
         const r = await exec("cat /tmp/restart-watch 2>/dev/null | head -n 8; true");
-        return { value: null, detail: r.stdout.trim().slice(0, 2000) || "no daemon restart or shutdown process seen" };
+        return { value: null, detail: r.stdout.trim().slice(0, 8000) || "no daemon restart or shutdown process seen" };
       });
     }
 
