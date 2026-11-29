@@ -475,6 +475,7 @@ fn state_and_pending_round_trip() {
         cmux_tui_hook: OLD_HOOK.to_owned(),
         old_cmux_tui: OLD_TUI.to_owned(),
         started_at: 9,
+        turns_at_restart: None,
     };
     record_rollback(&mut state, &pending);
     record_rollback(&mut state, &pending);
