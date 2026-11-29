@@ -283,6 +283,30 @@ fn a_machine_outside_the_staged_rollout_keeps_its_build_until_pct_covers_it() {
 }
 
 #[test]
+fn an_internal_machine_takes_the_internal_share_before_customers_leave_zero() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = image(dir.path());
+    with_host_id(&paths, crate::config::BOUND_INSTANCE_FILE, "instance-a");
+    let state = State::default();
+    let first = staged(json!({"pct": 0, "rings": {"internal": {"pct": 100}}}), &[]);
+    // No ring file: a customer, held at the customer share.
+    assert_eq!(rollout_ring(&paths), cmux_rollout::Ring::Customer);
+    let held = decide(&paths, &state, &first, TARGET).unwrap();
+    assert!(matches!(held, Decision::Staged(_)), "{held:?}");
+    // The platform marks the machine internal: it reads the internal share.
+    with_host_id(&paths, cmux_rollout::RING_FILE, "internal");
+    assert_eq!(rollout_ring(&paths), cmux_rollout::Ring::Internal);
+    let taken = decide(&paths, &state, &first, TARGET).unwrap();
+    assert!(matches!(taken, Decision::Update(_)), "{taken:?}");
+    // A one-ring file reads `pct` on an internal machine too.
+    let one = decide(&paths, &state, &staged(json!({"pct": 0}), &[]), TARGET).unwrap();
+    assert!(matches!(one, Decision::Staged(_)), "{one:?}");
+    // Unknown text is a customer.
+    with_host_id(&paths, cmux_rollout::RING_FILE, "canary");
+    assert!(matches!(decide(&paths, &state, &first, TARGET).unwrap(), Decision::Staged(_)));
+}
+
+#[test]
 fn a_machine_with_no_id_waits_for_every_machine() {
     let dir = tempfile::tempdir().unwrap();
     let paths = image(dir.path());
