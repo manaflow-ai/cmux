@@ -16,6 +16,13 @@ export type CloudLastPick = { harness: string; model?: string; effort?: string }
 const STORAGE_KEY = "cmux.acpmux.cloudLastPick";
 
 const listeners = new Set<() => void>();
+/// One subscribe for every render: a new one each render made React resubscribe on every commit.
+function subscribeListeners(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
 
 function parse(value: unknown): CloudLastPick | undefined {
   const pick = value as Partial<CloudLastPick> | null;
@@ -106,10 +113,7 @@ export function clearCloudLastPick(): void {
 /** `cloudLastPick()`, drawn again when a pick is remembered or the app's copy arrives. */
 export function useCloudLastPick(): CloudLastPick | undefined {
   const key = useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
+    subscribeListeners,
     () => JSON.stringify(cloudLastPick() ?? null),
     () => "null",
   );
