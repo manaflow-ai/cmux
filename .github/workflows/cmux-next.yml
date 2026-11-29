@@ -2950,7 +2950,7 @@ jobs:
         id: client
         env:
           # A Linux waiter holds no Mac, so it waits out a full fleet queue instead of handing the suites to one.
-          QUEUE_WAIT: ${{ runner.os == 'Linux' && 2400 || 1200 }}
+          QUEUE_WAIT: 1200
           # Why: note-192
           REF: ${{ github.sha }}
           # Why: note-193

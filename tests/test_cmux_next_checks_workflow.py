@@ -4100,9 +4100,6 @@ class BuildFleetGatewayJobsFallBack(unittest.TestCase):
             "github.base_ref": "feat-cmux-next",
             # Every macOS label full or dead: the fast tier is listed for its build-fleet client.
             "needs.macos-placement.outputs.fleet_jobs": " fast-tier ",
-            # fast-tier-fleet-mac on the gateway Mac, the route this guard covers; by default it waits on
-            # Linux (#67656, GatewayRunsOnlyTheFleetClient).
-            "vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX": "0",
         }
         if reading is not None:
             for placement in ("macos-placement", "app-compile-placement"):
@@ -4551,11 +4548,10 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
                 "test", "shift", "break", "continue", ":", "case"}
 
     # This attempt's re-run reading first (fast-tier-rerun-placement), else macos-placement's.
-    # #67656: a Linux waiter by default (vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0'); '0' is the gateway Mac this
-    # suite guards (2026-11-29-fast-tier-fleet-mac-linux.md).
-    LINUX_WAITER = "vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0'"
-    CLIENT_RUNS_ON = ("${{ vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0' && (vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux') "
-                      "|| needs.fast-tier-rerun-placement.outputs.gateway_attempt == format('{0}', github.run_attempt) "
+    # The gateway Mac placement reads; no variable moves it to a Linux waiter (goal linux-pickers-gone,
+    # 2026-11-29-fast-tier-fleet-mac-linux.md). The waiter steps run only where runner.os is Linux.
+    LINUX_WAITER = "runner.os == 'Linux'"
+    CLIENT_RUNS_ON = ("${{ needs.fast-tier-rerun-placement.outputs.gateway_attempt == format('{0}', github.run_attempt) "
                       "&& needs.fast-tier-rerun-placement.outputs.gateway_runner "
                       "|| needs.macos-placement.outputs.gateway_runner }}")
 
@@ -4598,7 +4594,7 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
                 for step in job["steps"]:
                     if self.LINUX_WAITER in str(step.get("if", "")):
                         # The Linux waiter's checkout and fleet-client action: off on the gateway route ('0').
-                        self.assertFalse(evaluate(step["if"], {"vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX": "0"}))
+                        self.assertFalse(evaluate(step["if"], {"runner.os": "macOS"}))
                         continue
                     self.assertEqual(set(step) - {"name", "id", "env", "run", "if"}, set(),
                                      "a client step is a run step: no uses, no shell override")
@@ -4760,20 +4756,15 @@ esac
                 "needs.push-head-preflight.outputs.current": "true", "needs.path_route.outputs.macos": "true",
                 "needs.macos-placement.outputs.fleet_jobs": fleet,
                 "needs.macos-placement.outputs.gateway_attempt": gateway[0],
-                "needs.macos-placement.outputs.gateway_runner": gateway[1],
-                # The gateway route this suite guards; the default Linux waiter is checked on its own (#67656).
-                "vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX": "0"})
+                "needs.macos-placement.outputs.gateway_runner": gateway[1]})
 
     def test_the_client_runs_only_when_placement_listed_its_tier_with_an_idle_gateway(self):
         job = self.jobs()["fast-tier-fleet-mac"]
         push = self.context(event="push")
         self.assertTrue(evaluate(job["if"], push))
         self.assertEqual(evaluate(one_runs_on(job), push), "glaeda-gateway-xcode-26.6")
-        # #67656: by default the client is a Linux waiter, never the gateway Mac.
-        linux = {**push, "vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX": ""}
-        self.assertTrue(evaluate(job["if"], linux))
-        self.assertEqual(evaluate(one_runs_on(job), linux), "cmux-linux")
-        self.assertEqual(evaluate(one_runs_on(job), {**linux, "vars.CI_EVAL_STEP_GATEWAY": "cmux-eval"}), "cmux-eval")
+        # Goal linux-pickers-gone: no variable picks this job's runner.
+        self.assertNotIn("vars.", one_runs_on(job))
         for why, context in (("not listed", self.context(event="push", fleet="")),
                              ("another tier", self.context(event="push", fleet=" swift-canary ")),
                              ("no idle gateway", self.context(event="push", gateway=("1", ""))),
@@ -4929,12 +4920,10 @@ esac
         jobs = self.jobs()
         client, tier = jobs["fast-tier-fleet-mac"], jobs["fast-tier"]
         self.assertIn('--queue-timeout "${QUEUE_WAIT:-1200}" ', self.client_step()["run"])
-        # The gateway Mac waits 1200 s; the default Linux waiter holds no Mac and waits 2400 s (#67656).
-        for value, wait in (("0", 1200), ("", 2400)):
-            context = {"vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX": value}
-            with self.subTest(on_linux=value):
-                self.assertEqual(int(evaluate(self.client_step()["env"]["QUEUE_WAIT"], context)), wait)
-                self.assertGreaterEqual(int(evaluate(client["timeout-minutes"], context)) * 60, wait + 1500 + 300)
+        # The gateway Mac waits 1200 s, inside the job's 50 minutes with the suites' run after it.
+        wait = int(self.client_step()["env"]["QUEUE_WAIT"])
+        self.assertEqual(wait, 1200)
+        self.assertGreaterEqual(int(client["timeout-minutes"]) * 60, wait + 1500 + 300)
         status, output, log = self.run_client({"FAKE_HOME": "queued", "FAKE_NEXT": "pass"})
         self.assertEqual((status, self.verdict(output)), (0, "queued"), log)
         self.assertIn("runs the Swift suites itself", log)
