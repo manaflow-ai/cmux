@@ -1393,6 +1393,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cleanup_stale_runs.py
 
+      - name: Validate dead-label reaper eligibility
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_dead_label_reaper.py
+
       - name: Validate stale agent PR verdicts
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_stale_agent_prs.py
@@ -2122,6 +2126,10 @@ jobs:
       - name: Validate only ios-e2e.yml joins through the ios-e2e tailnet identity
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_tailnet_oidc_identity_scope.py
+
+      - name: Validate tailscale actions keep a fleet runner's own tailnet node
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_tailscale_action_keeps_host_identity.py
 
       - name: Validate triage radar scoring
         if: ${{ !cancelled() && matrix.group == 'ci' }}

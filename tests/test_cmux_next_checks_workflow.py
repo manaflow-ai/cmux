@@ -3400,6 +3400,41 @@ class ReleaseCompileOnCmuxNextSwiftPullRequests(unittest.TestCase):
         fork["needs.compile-status.outputs.state"] = "pass"
         self.assertTrue(self.runs(fork))
 
+    def test_a_cef_shim_change_takes_the_mac_after_a_fleet_pass(self):
+        """docs/ci/cmux-next-workflow-notes/2026-11-29-cef-shim-pr-compile.md: no Swift compile reads the CEF shim's
+        sources, so the fleet's pass says nothing about them (#66874) and the Mac job's shim steps still run."""
+        shim = "Packages/macOS/CmuxNext/CEFShim/src/shim_history_actor.mm"
+        for changed in ([shim], ["Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h"],
+                        ["scripts/cmux-next/build-cef-shim.sh"], ["scripts/cmux-next/cef-manifest.json"],
+                        [shim, "Packages/macOS/CmuxNext/Sources/CmuxNextApp/WorkspaceSpawn.swift"]):
+            with self.subTest(changed=changed):
+                context = self.context(changed)
+                context["github.event.pull_request.base.ref"] = "feat-cmux-next"
+                self.assertTrue(self.runs(context))  # the fleet said pass
+                context["needs.compile-status.outputs.state"] = "pass"
+                self.assertTrue(self.runs(context))
+                labeled = self.context(changed, labels=("full-ci",))
+                labeled.update({"github.event.pull_request.base.ref": "feat-cmux-next",
+                                "needs.app-compile-fleet.outputs.verdict": "",
+                                "needs.compile-status.outputs.state": "pass"})
+                self.assertTrue(self.runs(labeled))
+                # Already red, or not handed to land yet: no Mac.
+                for verdict in ("fail", "awaiting_land"):
+                    context["needs.app-compile-fleet.outputs.verdict"] = verdict
+                    self.assertFalse(self.runs(context))
+        # A Swift-only head the fleet compiled still takes no Mac.
+        swift = self.context(["Packages/macOS/CmuxNext/Package.swift"])
+        swift["github.event.pull_request.base.ref"] = "feat-cmux-next"
+        self.assertFalse(self.runs(swift))
+        # The engine is fetched on whichever Mac took the job, and an unreadable engine is red, not a notice.
+        fetch = next(step for step in self.job()["steps"] if step.get("id") == "cef")
+        self.assertIn("needs.path_route.outputs.cef_shim == 'true'", fetch["if"])
+        self.assertEqual(fetch["env"]["CEF_SHIM_CHANGED"], "${{ needs.path_route.outputs.cef_shim }}")
+        script = (ROOT / "scripts/ci/cmux-next-steps/release-compile-fetch-the-chromium-engine.sh").read_text(encoding="utf-8")
+        self.assertRegex(script, r'(?s)CEF_SHIM_CHANGED:-\}" == true \]\]; then.*::error.*exit 1\nelse')
+        outputs = load_yaml(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["path_route"]["outputs"]
+        self.assertEqual(outputs["cef_shim"], "${{ steps.route.outputs.cef_shim }}")
+
     def test_fast_gate_is_the_first_compile_path_and_has_no_single_host_reservation(self):
         jobs = load_yaml(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
         fast = jobs["release-compile-fast"]
