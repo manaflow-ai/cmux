@@ -25,6 +25,8 @@ struct InProcess {
     refuse: Option<String>,
     /// The executable its workers watch (None: the test binary, never replaced).
     executable: Option<PathBuf>,
+    /// Where its workers draw the agent cursor (None: no cursor).
+    cursor: Option<Arc<dyn cmux_computer_use::cursor::CursorSink>>,
 }
 
 impl Launcher for InProcess {
@@ -36,9 +38,17 @@ impl Launcher for InProcess {
         let (in_r, in_w) = std::io::pipe().map_err(|e| e.to_string())?;
         let (out_r, out_w) = std::io::pipe().map_err(|e| e.to_string())?;
         let executable = self.executable.clone();
+        let cursor = self.cursor.clone();
+        let platform = move || {
+            let mut platform = fake()?;
+            if let Some(cursor) = cursor {
+                platform.cursor = cursor;
+            }
+            Ok(platform)
+        };
         let worker = std::thread::spawn(move || {
             let wait = Duration::from_secs(10);
-            worker::run_watching(BufReader::new(in_r), out_w, fake, wait, executable)
+            worker::run_watching(BufReader::new(in_r), out_w, platform, wait, executable)
         });
         Ok(WorkerProcess {
             input: Box::new(in_w),
@@ -126,6 +136,70 @@ fn endpoint_starts_the_worker_once_and_agents_reach_it() {
     .unwrap();
     assert_eq!(recv(&mut r)["result"]["is_error"], false);
     assert_eq!(f.host.status()["state"], "ready");
+}
+
+/// The cursor events a worker drew.
+#[derive(Default)]
+struct Drawn(Mutex<Vec<cmux_computer_use::cursor::CursorEvent>>);
+
+impl cmux_computer_use::cursor::CursorSink for Drawn {
+    fn show(&self, event: cmux_computer_use::cursor::CursorEvent) {
+        lock(&self.0).push(event);
+    }
+}
+
+impl Drawn {
+    fn hides(&self) -> Vec<String> {
+        lock(&self.0)
+            .iter()
+            .filter_map(|event| match event {
+                cmux_computer_use::cursor::CursorEvent::Hide { session } => Some(session.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+// #65900: a Release or NIGHTLY worker (the helper's) never heard an agent's turn end, so
+// its cursor stayed on screen after the agent was done.
+#[test]
+fn a_turn_end_hides_the_cursor_of_the_running_worker_and_never_starts_one() {
+    let drawn = Arc::new(Drawn::default());
+    let launcher = InProcess { cursor: Some(drawn.clone()), ..InProcess::default() };
+    let f = fixture("turnend", Mode::FullAccess, launcher);
+    // No worker runs: a turn end starts none.
+    assert_eq!(f.host.turn_ended("s", false).unwrap(), json!({"ended": []}));
+    assert_eq!(f.launcher.launches.load(Ordering::SeqCst), 0);
+
+    let endpoint = f.host.endpoint(ENDPOINT_WAIT);
+    let (mut w, mut r) = agent(&endpoint);
+    // A click at a point glides the cursor there (a click by element is a background
+    // accessibility action that draws none); the screenshot gives the point its geometry.
+    let calls = [
+        ("screenshot", json!({"window_id": "1"})),
+        ("click", json!({"window_id": "1", "x": 10, "y": 100})),
+    ];
+    for (id, (name, arguments)) in calls.into_iter().enumerate() {
+        writeln!(
+            w,
+            "{}",
+            json!({"id": id, "method": "tools/call", "name": name, "session": "terminal:T1:42",
+            "arguments": arguments, "call_id": format!("c{id}")})
+        )
+        .unwrap();
+        assert_eq!(recv(&mut r)["result"]["is_error"], false, "{name}");
+    }
+    let moved = lock(&drawn.0)
+        .iter()
+        .any(|e| matches!(e, cmux_computer_use::cursor::CursorEvent::Move { .. }));
+    assert!(moved, "the click drew the cursor: {:?}", lock(&drawn.0));
+    assert!(drawn.hides().is_empty());
+
+    // The terminal's agent turn ended (the daemon's prefix form): its cursor hides.
+    let ended = f.host.turn_ended("terminal:T1:", true).unwrap();
+    assert_eq!(ended, json!({"ended": ["terminal:T1:42"]}));
+    assert_eq!(drawn.hides(), vec!["terminal:T1:42".to_string()]);
+    assert_eq!(f.launcher.launches.load(Ordering::SeqCst), 1);
 }
 
 #[test]

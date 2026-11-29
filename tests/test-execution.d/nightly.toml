@@ -35,6 +35,15 @@ path = "tests/test_nightly_builder.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_cargo_net_retry.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_cef_job_cache.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_cef_job_cache.py"
+
+[[test]]
 path = "tests/test_nightly_chief_cache_repair.py"
 lane = "linux-guard"
 
@@ -77,6 +86,11 @@ lane = "linux-guard"
 path = "tests/test_nightly_fallback_covers.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_fallback_covers.py"
+
+[[test]]
+path = "tests/test_nightly_fallback_predicate_agree.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_fallback_predicate_agree.py"
 
 [[test]]
 path = "tests/test_nightly_ghostty_helper_cache.py"
@@ -290,6 +304,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_next_train_drive_pin.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_next_variant_from_r2.py"
 lane = "linux-guard"
 
 [[test]]

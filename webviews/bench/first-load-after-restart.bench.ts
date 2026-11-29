@@ -99,6 +99,7 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { chromium, webkit } from "./browsers";
+import { type HostLoad, loadedRounds, readHostLoad } from "./hostBusy";
 import type { Browser, Page } from "playwright";
 import {
   PAGE_STYLE_ID,
@@ -113,7 +114,7 @@ import { installPaintedFrames } from "../test/support/paintedFrames";
 import { PAPERCUT_CHAT, papercutEvents } from "../test/support/papercutChat";
 import { classifyFrames, type FrameMetrics, type FrameRail, type FrameRecord } from "./firstLoadFrames";
 import { perfRow } from "./perfRow";
-import { newestPage } from "./daemonPage";
+import { kindsMatch, newestPage } from "./daemonPage";
 import { connectDelay, LinkPipe, linkProfile } from "./linkModel";
 import { goneRows, liveTurnLine, restartSettled } from "./restartSettled";
 import { longRun } from "../src/agent-session/acpmux/sim/scenarios";
@@ -479,7 +480,7 @@ const session: Record<string, unknown> = NO_MODES ? listedBase : { ...listedRow,
 /// The newest page before `beforeSeq`, oldest first, and whether older ones remain: the page the daemon
 /// answers an attach or an older-history read with, cut by count and by `maxBytes` (daemonPage.ts).
 const newest = (limit: number, beforeSeq = Infinity, maxBytes?: unknown, kinds?: unknown) =>
-  newestPage(Array.isArray(kinds) ? events.filter((event) => kinds.includes(event.kind)) : events, {
+  newestPage(Array.isArray(kinds) ? events.filter((event) => kindsMatch(kinds, event)) : events, {
     limit,
     beforeSeq,
     maxBytes,
@@ -546,6 +547,8 @@ const answer = (method: string, params: Record<string, unknown> = {}): unknown =
     case "_acpmux/watch":
       return { sessions: [listedRow] };
     case "_acpmux/attach": {
+      // A hold (attach-hold-v1, ROWS_WINDOW) reads no log, as the daemon's does (server/requests.rs): no events.
+      if (params.hold === true) return { session, lastSeq: events.at(-1)?.seq ?? 0, hold: true };
       // As the daemon does: the newest `limit` events within `maxBytes`, and hasMore while older ones remain.
       const { page, hasMore } = newest(Number(params.limit ?? 400), Infinity, params.maxBytes);
       return {
@@ -751,7 +754,10 @@ function installHost({
   refuseUntilMs,
   bridge,
   rows,
+  trace,
 }: {
+  /// WIRE_TRACE=1: every call the page makes to its host and the answer's first 200 characters, to the console.
+  trace: boolean;
   tail: unknown;
   readyDelayMs: number;
   refuseUntilMs: number;
@@ -814,13 +820,22 @@ function installHost({
         if (!handler || (readyDelayMs <= 0 && refuseUntilMs <= 0 && !bridge && !rows)) continue;
         const post = handler.postMessage.bind(handler);
         const envelope = name === "cmuxPage";
-        handler.postMessage = async (request: {
+        type HostRequest = {
           t?: string;
           id?: unknown;
           method?: string;
           op?: string;
           params?: Record<string, unknown>;
-        }) => {
+        };
+        handler.postMessage = async (request: HostRequest) => {
+          const reply = await answerHost(request);
+          if (trace && !(request.method ?? request.op ?? "").endsWith("transport.send"))
+            console.log(
+              `benchhost ${performance.now().toFixed(0)} ms ${name} ${request.t ?? ""} ${request.method ?? request.op ?? ""} ${JSON.stringify(request.params ?? {}).slice(0, 120)} -> ${String(JSON.stringify(reply)).slice(0, 200)}`,
+            );
+          return reply;
+        };
+        const answerHost = async (request: HostRequest) => {
           if (envelope && request.t !== "call") return post(request);
           const method = (request.method ?? request.op ?? "").replace(/^cmux\.agent\./, "");
           const own = rowsCall(method, request.params) ?? transport(method, request.params);
@@ -1776,20 +1791,6 @@ try {
   releases.push(["browser", () => browser.close()]);
   /// The reopen modes' warm renderer: one context with another chat page open in it for the whole run.
   let warmContext: Awaited<ReturnType<Browser["newContext"]>> | undefined;
-  if (MODES.some(isReopen)) {
-    warmContext = await browser.newContext({ viewport: VIEWPORT });
-    const other = await warmContext.newPage();
-    await other.goto(url);
-    // A chat whose last turn never ended (ROWS_ENDED) streams its last message on this page, which has no
-    // host of the bench's, so it may never draw it whole: a drawn row is enough to keep the renderer warm.
-    await other.waitForFunction(
-      ({ text, anyRow }) =>
-        (document.body.textContent?.includes(text) ?? false) ||
-        (anyRow && document.querySelector(".acpmux-row[data-row-id]") !== null),
-      { text: LATEST, anyRow: !!ROWS_ENDED },
-      { timeout: 120_000, polling: 200 },
-    );
-  }
 
   /// The app host's side of the bridge (Swift AgentPaneTransport) for `page`: `transport.open` opens a
   /// socket to the stand-in from this process and answers once it is open, or `transport.connect_failed`
@@ -1892,6 +1893,7 @@ try {
       readyDelayMs,
       refuseUntilMs,
       bridge: BRIDGE,
+      trace: WIRE_TRACE,
       rows: ROWS_WINDOW
         ? { window: ROWS_WINDOW, delayMs: LINK.rttMs, ended: ends ? ROWS_ENDED : null, endedMs: ROWS_ENDED_MS }
         : null,
@@ -1900,6 +1902,25 @@ try {
     await page.addInitScript({ content: hostScript });
     await page.addInitScript(recordFrames, { windowMs, latest: LATEST, hostTag: SNAPSHOT_HOST_TAG });
   };
+
+  // After `prepare`: the warm page is a chat page like the others, with the bench's host. Since the bundle
+  // loads main as the app does (#60624), the host is the init script's only, and a page without it never
+  // opens its socket to the stand-in: it drew the composer alone and every reopen mode waited out 120 s.
+  if (MODES.some(isReopen)) {
+    warmContext = await browser.newContext({ viewport: VIEWPORT });
+    const other = await warmContext.newPage();
+    await prepare(other, null, 600_000);
+    await other.goto(url);
+    // A chat whose last turn never ended (ROWS_ENDED) streams its last message on this page, so it may
+    // never draw it whole: a drawn row is enough to keep the renderer warm.
+    await other.waitForFunction(
+      ({ text, anyRow }) =>
+        (document.body.textContent?.includes(text) ?? false) ||
+        (anyRow && document.querySelector(".acpmux-row[data-row-id]") !== null),
+      { text: LATEST, anyRow: !!ROWS_ENDED },
+      { timeout: 120_000, polling: 200 },
+    );
+  }
 
   /// TRACE=1: the boxes in the page's bottom band (from the composer's top down), by class, so a composer
   /// that sits elsewhere in the copy than on the live page names what stands under or over it.
@@ -1927,23 +1948,63 @@ try {
     try {
       const page = await context.newPage();
       await prepare(page, null, 120_000);
-      await page.goto(url);
-      await page.waitForFunction(
-        (quietMs) => {
-          const recording = (window as unknown as BenchWindow).__firstLoad;
-          return (
-            recording.latestAt > 0 && performance.now() - Math.max(recording.latestAt, recording.changedAt) > quietMs
-          );
-        },
-        SETTLE_QUIET_MS,
-        { timeout: 120_000, polling: 100 },
+      // What the page said while it loaded, printed only when the load never settles: a timeout alone
+      // names no cause.
+      const said: string[] = [];
+      page.on("pageerror", (error) => said.push(`pageerror ${error.message}`));
+      page.on("console", (message) => {
+        if (message.type() === "error" || message.type() === "warning" || message.text().startsWith("benchhost "))
+          said.push(`${message.type()} ${message.text()}`);
+      });
+      page.on("requestfailed", (request) =>
+        said.push(`requestfailed ${request.url()} ${request.failure()?.errorText ?? ""}`),
       );
+      await page.goto(url);
+      await page
+        .waitForFunction(
+          (quietMs) => {
+            const recording = (window as unknown as BenchWindow).__firstLoad;
+            return (
+              recording.latestAt > 0 && performance.now() - Math.max(recording.latestAt, recording.changedAt) > quietMs
+            );
+          },
+          SETTLE_QUIET_MS,
+          { timeout: Number(process.env.WARM_TIMEOUT_MS ?? 120_000), polling: 100 },
+        )
+        .catch(async (error: unknown) => {
+          const state = await page
+            .evaluate(() => {
+              const recording = (window as unknown as BenchWindow).__firstLoad;
+              const root = document.querySelector<HTMLElement>("#root");
+              return {
+                latestAt: recording?.latestAt ?? null,
+                changedAt: recording?.changedAt ?? null,
+                now: performance.now(),
+                rows: document.querySelectorAll(".acpmux-row[data-row-id]").length,
+                root: root ? `${root.childElementCount} children, hidden=${root.hidden}` : "no #root",
+                text: (document.body.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 400),
+                hash: location.hash.slice(0, 200),
+                launch:
+                  (
+                    window as unknown as { cmuxAcpmuxDebug?: { perfStats(): { launch: unknown } } }
+                  ).cmuxAcpmuxDebug?.perfStats().launch ?? null,
+              };
+            })
+            .catch((failed: unknown) => `page state unreadable: ${String(failed)}`);
+          console.log(`WARM never settled: ${JSON.stringify(state)}`);
+          for (const line of said.slice(0, 200)) console.log(`WARM page ${line.slice(0, 600)}`);
+          throw error;
+        });
       await page.addScriptTag({ content: captureScript });
       const written = await page.evaluate((theme) => {
         const w = window as unknown as BenchWindow;
         w.__firstLoad.stop();
         const snapshot = w.captureSnapshot(document, theme);
-        return { snapshot: snapshot ?? null, miss: snapshot ? "" : w.captureMiss() };
+        // As the page's put does (App.tsx `watchChatSnapshot`): a copy written while the host's store answered
+        // says so, and the next document's first attach is then the hold (rows/chatSource.ts `rememberedOn`).
+        const opened = (window as unknown as { __benchHost?: { rowsOpens: number } }).__benchHost?.rowsOpens ?? 0;
+        const remembered = snapshot && opened > 0 ? { ...snapshot, rows: "on" as const } : snapshot;
+        return { snapshot: remembered ?? null, miss: snapshot ? "" : w.captureMiss() };
       }, THEME);
       if (TRACE) console.log(`warm bottom band:\n  ${(await page.evaluate(bottomBand)).join("\n  ")}`);
       if (TRACE)
@@ -2362,10 +2423,13 @@ try {
   };
 
   const byMode = new Map<Mode, Round[]>(MODES.map((mode) => [mode, []]));
+  const hostLoads = new Map<Mode, HostLoad[]>(MODES.map((mode) => [mode, []]));
   for (let round = 0; round < ROUNDS; round += 1)
     // Each relaunch draws the copy its own warm load wrote; modes alternate order so drift hits each alike.
     for (const mode of round % 2 ? [...MODES].reverse() : MODES) {
       const copy = await warm();
+      // What else this machine is doing, read just before the relaunch (bench/hostBusy.ts).
+      hostLoads.get(mode)!.push(await readHostLoad());
       byMode.get(mode)!.push(await relaunch(mode, copy));
     }
 
@@ -2502,6 +2566,7 @@ try {
     // Restart to settled (bench/restartSettled.ts), what scripts/measure/restart-settled-linux.sh sets beside the
     // terminal's reattach under the same LINK: medians over the rounds.
     const settled = rounds.map((r) => restartSettled(r.frames, r.metrics, r.liveLatestMs, OPEN_ENDS_MS > 0));
+    const loads = hostLoads.get(mode) ?? [];
     const settledRow = {
       link: LINK_NAME,
       mode,
@@ -2528,6 +2593,14 @@ try {
       zlib: LINK_ZLIB,
       rowStore: rounds.every((r) => r.rowsTaken > 0),
       settledEach: settled.map((one) => one.settledMs),
+      // The machine beside the rounds (bench/hostBusy.ts): a loaded round is not this change's time.
+      browser: browser.version(),
+      cores: os.cpus().length,
+      firstContentEach: settled.map((one) => one.firstContentMs),
+      hostBusyCoresEach: loads.map((one) => (one.busyCores === null ? null : Math.round(one.busyCores * 100) / 100)),
+      hostStealPctMax: max(loads.map((one) => one.stealPct).filter((v): v is number => v !== null)),
+      spinMsEach: loads.map((one) => Math.round(one.spinMs * 10) / 10),
+      loadedRounds: loadedRounds(loads, os.cpus().length),
     };
     console.log(`RESTART_SETTLED_JSON ${JSON.stringify(settledRow)}`);
     json[`${mode}.settled`] = settledRow;

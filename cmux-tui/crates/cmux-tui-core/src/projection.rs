@@ -58,6 +58,7 @@
 //!   mounted, so the agent's first reads find their bytes here. `{"files", "bytes",
 //!   "fetched_bytes", "failed", "first_error", "away"}`. A daemon older than this answers it
 //!   unknown, and the Mac lets it go.
+//! - `{"id", "cmd": "projection.sync_status", "name", "paths"?}`: see `projection_sync_status.rs`.
 //!
 //! `pins` is one `{"path", "files", "bytes", "local_bytes", "present", "complete"}` per pin, and
 //! `pinned_bytes` the bytes kept on disk for them; a mount's answer carries both too.
@@ -157,6 +158,10 @@ pub const WARM_MAX_BYTES: u64 = 32 * 1024 * 1024;
 /// What the agent changed that Bring Back would carry, and what stays on the machine, as counts
 /// (module docs).
 pub const UNSYNCED: &str = "projection.unsynced";
+/// How much of the folder this machine holds (module docs).
+pub const SYNC_STATUS: &str = "projection.sync_status";
+#[path = "projection_sync_status.rs"]
+mod sync_status;
 /// How long after the daemon starts the first reaper pass runs (acpmux starts beside it).
 const REAP_FIRST_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
 /// How often the reaper runs.
@@ -397,6 +402,7 @@ pub fn frame_command(line: &str) -> Option<&'static str> {
     let cmd = object.get("cmd")?.as_str()?;
     [SERVE, LAYER, FILES, DROP, BROUGHT_BACK, RELEASE, DETACH, PIN, UNPIN, PINS, WARM, UNSYNCED]
         .into_iter()
+        .chain([SYNC_STATUS])
         .find(|known| *known == cmd)
 }
 
@@ -782,6 +788,7 @@ fn way_back_answer(
         BROUGHT_BACK | RELEASE => Ok((free(cmd, &line, &state)?, WayBackBody::None)),
         DETACH => Ok((detach(&line, &state)?, WayBackBody::None)),
         PIN | UNPIN | PINS | WARM => Ok((pin_answer(cmd, &line)?, WayBackBody::None)),
+        SYNC_STATUS => Ok((sync_status::answer(&line)?, WayBackBody::None)),
         _ => {
             end(
                 &mut projections().lock().unwrap_or_else(PoisonError::into_inner),
@@ -1166,7 +1173,7 @@ impl cmux_projection::reap::Live for DaemonMounts {
 pub fn reap_once(acpmux_socket: Option<&Path>) -> cmux_projection::reap::Report {
     use cmux_projection::reap;
     let chats = acpmux_socket.map_or_else(reap::Chats::unread, |socket| {
-        crate::server::machine_chats(socket, CHATS_WITHIN)
+        (crate::server_hooks::server_hooks().machine_chats)(socket, CHATS_WITHIN)
     });
     let started = std::time::Instant::now();
     let places = reap::Places {
@@ -1204,9 +1211,11 @@ pub fn reap_once(acpmux_socket: Option<&Path>) -> cmux_projection::reap::Report 
     report
 }
 
-/// One aging pass over every mounted projection's content store
+/// One aging pass over every projection's content store
 /// (`cmux_projection::overlay::content::Content::age`: unread bytes go cold, then are deleted
-/// unless pinned), then the machine's held number (`cmux_projection::hold::held`) written to
+/// unless pinned): a mounted one through its overlay, an unmounted one through
+/// `cmux_projection::overlay::age_unmounted` (its persisted pins; compress-only when they cannot
+/// be read), with the projection table locked so no mount opens that store meanwhile. Then the machine's held number (`cmux_projection::hold::held`) written to
 /// `projection-held.json` in the workspace state folder for NOW's now-bytes source. Logs both.
 pub fn age_once() -> Option<cmux_projection::hold::Held> {
     let started = std::time::Instant::now();
@@ -1220,11 +1229,10 @@ pub fn age_once() -> Option<cmux_projection::hold::Held> {
             .iter()
             .map(|(name, projected)| (name.clone(), projected.clone()))
             .collect();
-        for (name, projected) in live {
-            let Some(report) = projected.overlay.age(now, &aging) else { continue };
+        let log = |name: &str, how: &str, report: &cmux_projection::overlay::content::AgeReport| {
             if report.went_cold_blobs + report.deleted_blobs > 0 {
                 eprintln!(
-                    "cmux projection aging: {name}: {} blobs cold ({} bytes, {} saved), {} \
+                    "cmux projection aging: {name}{how}: {} blobs cold ({} bytes, {} saved), {} \
                      deleted ({} bytes freed); holds {} bytes",
                     report.went_cold_blobs,
                     report.went_cold_bytes,
@@ -1233,6 +1241,25 @@ pub fn age_once() -> Option<cmux_projection::hold::Held> {
                     report.deleted_stored_bytes,
                     report.held_bytes()
                 );
+            }
+        };
+        for (name, projected) in live {
+            let Some(report) = projected.overlay.age(now, &aging) else { continue };
+            log(&name, "", &report);
+        }
+        let states = crate::platform::workspace_state_dir().map(|dir| dir.join("projections"));
+        for entry in states.iter().flat_map(std::fs::read_dir).flatten().filter_map(Result::ok) {
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else { continue };
+            // Held across the pass: a mount of this name waits for it (`mount` opens the store
+            // with the table locked), as the reaper's frees do.
+            let table = projections().lock().unwrap_or_else(PoisonError::into_inner);
+            if table.contains_key(&name) {
+                continue;
+            }
+            let report = cmux_projection::overlay::age_unmounted(&entry.path(), now, &aging);
+            drop(table);
+            if let Some(report) = report {
+                log(&name, " (unmounted)", &report);
             }
         }
     }

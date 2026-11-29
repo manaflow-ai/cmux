@@ -1110,6 +1110,27 @@ so a prompt carrying an image reaches acpmux whole. A frame sequence that is
 not JSON closes the channel with `bad_request`. This adds no new method and
 does not change acpmux's own guard.
 
+## `acpmux`: one zstd stream per channel (`zstd-stream-v1`, 2026-11-24)
+
+A phone that lists `zstd-stream-v1` in the channel's `compressions` gets every
+acpmux message from the Mac through one zstd stream kept for the channel's
+life (PROTOCOL.md "acpmux compression"). It adds no method and changes no
+policy: hostd compresses only what `acpmux_policy` already let through to this
+phone, after filtering. Two things to know:
+
+- **Size hints across messages.** Like WebSocket permessage-deflate's context
+  takeover, a message that repeats something earlier on the channel comes out
+  smaller. The plaintext and the sizes of the compressed messages are only
+  visible inside the WireGuard tunnel, which is end to end between the phone
+  and the Mac; outside it, datagram sizes were already content-dependent with
+  per-message deflate. The stream carries only the Mac's messages to the
+  phone, so the phone cannot mix chosen text with the Mac's secrets in one
+  context (the CRIME/BREACH shape), and no relay or Worker sees either.
+- **Decoder bounds.** The phone's decoder (Rust, `ZstdStreamDecoder`) refuses a
+  window over 1 MiB, a text over 64 MiB and any envelope that does not decode
+  to exactly its stated length; a refusal closes the channel. Before the
+  pairing check the joiner's held-byte budget still bounds what it keeps.
+
 ## `upload`: phone attachments into this Mac
 
 `upload {name, size, cwd?}` writes the bytes that follow into one new file
@@ -1459,7 +1480,10 @@ Mobile removal work as for any paired phone. Recommendation filed on #13742.
 
 Its other half holds in every build and only removes prompts: a request from a dev iPhone app
 (`dev.cmux.mobile.<tag>`) to any Mac but its own tag's dev build (NIGHTLY, release, another tag)
-shows no prompt, banner or Dock bounce; it waits in Settings > Mobile, where the person can still
+shows no prompt, banner or Dock bounce, except an app with no build space (cmux Dev
+`dev.cmux.mobile.dev`, Production `.prod`, Demo `.demo`) on a NIGHTLY, RC or release Mac, which is
+that app's own Mac and shows the usual "Allow … to connect?" prompt (2026-11-28: cmux Dev only waited
+quietly on the person's NIGHTLY, so it never connected). A quiet request waits in Settings > Mobile, where the person can still
 allow it. Quiet requests have their own few places (`MobileHostPairPrompts.quietLimit`, the oldest
 going first) and never take one of the places that cap real prompts, so dev phones can never block
 the next real phone's prompt. A signed-in phone dials the Macs it lists, which can be another build on the same

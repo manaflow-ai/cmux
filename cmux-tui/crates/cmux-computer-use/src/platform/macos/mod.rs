@@ -18,6 +18,7 @@ mod idle;
 mod input;
 mod key_focus;
 mod keymap;
+mod locked_keys;
 mod menus;
 pub mod overlay;
 mod readback;
@@ -95,12 +96,28 @@ impl MacDesktop {
         title: &str,
         resolve: &dyn Fn(&str) -> Option<Vec<String>>,
     ) -> roles::ItemCheck {
+        if self.guard().is_none() {
+            return roles::ItemCheck::Allowed;
+        }
+        self.menu_item_check_in(ax::menu_context(item).as_ref(), title, resolve)
+    }
+
+    /// [`Self::menu_item_check_with`] with the item's place in the menus
+    /// already read (None: it could not be). No AX read: usable inside a
+    /// key-in-app scope, to hold an item's new title to the deny list with
+    /// the place read before the scope opened.
+    fn menu_item_check_in(
+        &self,
+        place: Option<&ax::MenuContext>,
+        title: &str,
+        resolve: &dyn Fn(&str) -> Option<Vec<String>>,
+    ) -> roles::ItemCheck {
         let Some(guard) = self.guard() else { return roles::ItemCheck::Allowed };
         // Without its place in the menus (its own chain could not be read)
         // the item is still checked by name (protected apps count with
         // nothing denied); while something is denied it is blocked: an item
         // above it cannot be read.
-        let Some((top_index, depth, siblings)) = ax::menu_context(item) else {
+        let Some((top_index, depth, siblings)) = place else {
             if guard.denies_any() {
                 return roles::ItemCheck::Unplaced;
             }
@@ -117,8 +134,14 @@ impl MacDesktop {
         // inference from them; the launch-list rule applies while something
         // is denied (fail closed).
         let launch = siblings.is_none().then(|| guard.denies_any());
-        let siblings = siblings.unwrap_or_default();
-        let ctx = roles::MenuItemContext { title, top_index, depth, siblings: &siblings, launch };
+        let siblings: &[String] = siblings.as_deref().unwrap_or_default();
+        let ctx = roles::MenuItemContext {
+            title,
+            top_index: *top_index,
+            depth: *depth,
+            siblings,
+            launch,
+        };
         roles::menu_item_check(&*guard, &ctx, resolve)
     }
 
@@ -678,6 +701,23 @@ impl Desktop for MacDesktop {
         // SAFETY: event is a live CGEvent.
         let at = unsafe { sys::CGEventGetLocation(event.ptr()) };
         Some(Point { x: at.x, y: at.y })
+    }
+
+    /// The window server's on-screen windows front to back at the pointer:
+    /// the first of the target's app says over, the first normal window of
+    /// another app says covered. Windows above normal ones (the menu bar,
+    /// the Dock, this process's agent cursor, click-through overlays) are
+    /// passed over: most let the pointer through or sit outside the frame.
+    fn pointer_over(&self, window: &Window) -> bool {
+        let Some(p) = self.pointer() else { return false };
+        if !window.frame.contains(p) {
+            return false;
+        }
+        cgwindows::on_screen()
+            .into_iter()
+            .filter(|w| w.alpha > 0.0 && w.frame.contains(p))
+            .find(|w| w.pid == window.pid as i32 || w.is_app_window())
+            .is_none_or(|w| w.pid == window.pid as i32)
     }
 
     fn app_name(&self, window: &Window) -> Option<String> {

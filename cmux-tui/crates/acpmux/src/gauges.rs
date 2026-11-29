@@ -96,6 +96,7 @@ impl Gauges {
             "uptimeMs": millis(self.born.elapsed()),
             "startup": phases,
             "memory": memory(),
+            "coldRehydrates": cold_rehydrates().status(),
             "peerLists": peer_lists().status(),
             "peerNotices": peer_notices().status(),
             "recordWrites": record_writes().status(),
@@ -170,6 +171,48 @@ pub struct PeerNotices {
     pub snapshot_reads: AtomicU64,
     /// Loaded copies unloaded to keep the store's memory bound (`Store::trim_memory`).
     pub snapshot_unloads: AtomicU64,
+    /// Where a run of changed rows (`hub/peers/changes.rs`) spends its time, by stage: each
+    /// notice's wait in its shard's queue, then per run the rows built before the writer lock,
+    /// the wait for that lock, its hold, and the announcements after it. A fan-out round whose
+    /// last reply grows with its send order is one of these queues (sessions-2000-attached).
+    pub stages: NoticeStages,
+}
+
+/// [`PeerNotices::stages`]: one ring per stage, and the runs' count and rows.
+#[derive(Default)]
+pub struct NoticeStages {
+    /// The notice loop's waits on a full shard queue (every other shard waits with it).
+    pub dispatch_blocked: Latencies,
+    pub shard_wait: Latencies,
+    pub build: Latencies,
+    pub lock_wait: Latencies,
+    pub lock_hold: Latencies,
+    pub announce: Latencies,
+    pub run: Latencies,
+    pub runs: AtomicU64,
+    pub run_rows: AtomicU64,
+}
+
+impl NoticeStages {
+    /// A run of `rows` changed rows was applied.
+    pub fn ran(&self, rows: usize) {
+        self.runs.fetch_add(1, Ordering::Relaxed);
+        self.run_rows.fetch_add(rows as u64, Ordering::Relaxed);
+    }
+
+    fn status(&self) -> Value {
+        json!({
+            "dispatchBlocked": self.dispatch_blocked.status(),
+            "shardWait": self.shard_wait.status(),
+            "build": self.build.status(),
+            "lockWait": self.lock_wait.status(),
+            "lockHold": self.lock_hold.status(),
+            "announce": self.announce.status(),
+            "run": self.run.status(),
+            "runs": self.runs.load(Ordering::Relaxed),
+            "runRows": self.run_rows.load(Ordering::Relaxed),
+        })
+    }
 }
 
 const KINDS_KEPT: usize = 64;
@@ -220,6 +263,7 @@ impl PeerNotices {
             "kindsMs": kinds.iter().map(|(k, (_, us))| (k.clone(), us / 1000)).collect::<std::collections::BTreeMap<_, _>>(),
             "snapshotReads": self.snapshot_reads.load(Ordering::Relaxed),
             "snapshotUnloads": self.snapshot_unloads.load(Ordering::Relaxed),
+            "stages": self.stages.status(),
         })
     }
 }
@@ -518,12 +562,12 @@ impl FanoutClock {
     }
 
     /// One connection's fan-out task queued the event; the last one records the sample.
-    pub fn taken(&self) {
-        self.taken_into(fanout_latency());
+    /// Returns whether it was the last one (the event's rows can go: `EventRow::release`).
+    pub fn taken(&self) -> bool {
+        self.taken_into(fanout_latency())
     }
 
     /// Connections' fan-out tasks yet to take the event.
-    #[cfg(test)]
     pub fn owed(&self) -> usize {
         self.left.load(Ordering::Acquire)
     }
@@ -533,14 +577,16 @@ impl FanoutClock {
         self.sent_ns.load(Ordering::Relaxed) > 0
     }
 
-    fn taken_into(&self, ring: &Latencies) {
+    fn taken_into(&self, ring: &Latencies) -> bool {
         let less = |left: usize| left.checked_sub(1);
         if self.left.fetch_update(Ordering::AcqRel, Ordering::Acquire, less) == Ok(1) {
             let sent = Duration::from_nanos(self.sent_ns.load(Ordering::Relaxed));
             if !sent.is_zero() {
                 ring.record(global().born.elapsed().saturating_sub(sent));
             }
+            return true;
         }
+        false
     }
 }
 
@@ -605,14 +651,22 @@ fn host_overloaded() -> bool {
     false
 }
 
+/// This host's cores, read once: `available_parallelism` walks the cgroup's `cpu.max` files up
+/// to the root on Linux (a file open per level), too dear for a check a timer runs.
+#[cfg(unix)]
+fn host_cores() -> usize {
+    static CORES: OnceLock<usize> = OnceLock::new();
+    *CORES
+        .get_or_init(|| std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get))
+}
+
 /// This host now: its 1-minute load average against its cores (`getloadavg`, one sysctl).
 #[cfg(unix)]
 fn host_overloaded() -> bool {
     let mut load = [0f64; 1];
     // SAFETY: `load` holds the one sample asked for.
     let got = unsafe { libc::getloadavg(load.as_mut_ptr(), 1) } == 1;
-    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-    overloaded(got.then_some(load[0]), cores)
+    overloaded(got.then_some(load[0]), host_cores())
 }
 
 /// The span `gauges.workerLag` summarizes, in seconds.
@@ -764,13 +818,19 @@ async fn canary_from(
             tokio::time::sleep(period).await;
             asked.elapsed().saturating_sub(period)
         };
+        // The workers' busy time is read at the wake, before this task's own work below: the
+        // load probe a late wake runs cost 3 ms of cgroup reads on Linux (8 file opens for
+        // `available_parallelism`), read as the runtime working, so a late wake kept the canary
+        // at 10 ms for good and an idle daemon woke about 60 times a second (fs-agent-lane-12,
+        // 2026-11-27).
+        let worked = busy().saturating_sub(busy_before);
         ring.record(late);
         ring.period_ms
             .store(u64::try_from(period.as_millis()).unwrap_or(u64::MAX), Ordering::Relaxed);
         // The load is read only for a wake late enough to count (a sysctl, not every wake).
         let judged =
             if late > CANARY_TIMER_SLACK { canary_late(late, host_overloaded()) } else { late };
-        (period, quiet) = canary_next(period, judged, busy().saturating_sub(busy_before), quiet);
+        (period, quiet) = canary_next(period, judged, worked, quiet);
     }
 }
 
@@ -903,6 +963,48 @@ pub fn memory() -> Value {
         "peakRssBytes": peak_rss_bytes(),
         "closedRows": closed_rows().status(),
     })
+}
+
+/// The cold archive's churn (`hub/cold_archive.rs` `Recent`): chats brought back from their
+/// archive, how many the hub remembers as brought back lately and its bound, the ones it let go
+/// to stay under it, and the archives the automatic passes held back for a chat brought back
+/// lately, since the daemon started.
+pub fn cold_rehydrates() -> &'static ColdRehydratesGauge {
+    static COLD: OnceLock<ColdRehydratesGauge> = OnceLock::new();
+    COLD.get_or_init(ColdRehydratesGauge::default)
+}
+
+#[derive(Default)]
+pub struct ColdRehydratesGauge {
+    rehydrates: AtomicU64,
+    recent: AtomicU64,
+    cap: AtomicU64,
+    evicted: AtomicU64,
+    held_back: AtomicU64,
+}
+
+impl ColdRehydratesGauge {
+    pub fn rehydrated(&self, recent: usize, cap: usize, evicted: u64) {
+        let n = |v: usize| u64::try_from(v).unwrap_or(u64::MAX);
+        self.rehydrates.fetch_add(1, Ordering::Relaxed);
+        self.recent.store(n(recent), Ordering::Relaxed);
+        self.cap.store(n(cap), Ordering::Relaxed);
+        self.evicted.fetch_add(evicted, Ordering::Relaxed);
+    }
+
+    pub fn held_back(&self, chats: u64) {
+        self.held_back.fetch_add(chats, Ordering::Relaxed);
+    }
+
+    fn status(&self) -> Value {
+        json!({
+            "rehydrates": self.rehydrates.load(Ordering::Relaxed),
+            "recent": self.recent.load(Ordering::Relaxed),
+            "cap": self.cap.load(Ordering::Relaxed),
+            "evicted": self.evicted.load(Ordering::Relaxed),
+            "heldBack": self.held_back.load(Ordering::Relaxed),
+        })
+    }
 }
 
 /// The closed rows' cached bytes (`hub/closed_rows.rs`): the forms kept, their bytes, their

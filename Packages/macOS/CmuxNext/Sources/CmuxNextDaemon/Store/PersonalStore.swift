@@ -21,8 +21,16 @@ public final class PersonalStore {
     /// other fields moving (`last_seen_ms`, names, capabilities) no longer wake the sidebar's pass, which walked and
     /// sorted every workspace on main for each `list-personal` that touched any session record.
     public private(set) var sessionIcons: [SessionIcon] = [] {
-        didSet { sessionIconIndex = Dictionary(sessionIcons.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) }
+        didSet {
+            sessionIconIndex = Dictionary(sessionIcons.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            sessionIDsByKey = nil
+        }
     }
+    /// `sessionIcons` by the key `sessionID(keyedBy:_:)` reads from each (the first record wins), built once per set
+    /// of the list: hang-watch 371c4a73e0 (cmuxterm-hq#26883) was each sidebar pass scanning every record per machine.
+    @ObservationIgnored private var sessionIDsByKey: [String: String]?
+    /// How many times `sessionIDsByKey` was built (tests read it).
+    @ObservationIgnored public private(set) var sessionIDsByKeyBuilds = 0
     /// Sessions each room follows.
     public internal(set) var follows: [ProfileID: Set<String>] = [:]
     public internal(set) var pins: [WorkspacePin] = [] {
@@ -55,6 +63,7 @@ public final class PersonalStore {
                     ? (offsets[Self.orderKey($0)] ?? .max) < (offsets[Self.orderKey($1)] ?? .max)
                     : $0.index < $1.index
             }
+            workspaceOrderBySession = Dictionary(grouping: workspaceOrder, by: \.sessionID)
         }
     }
     /// Per-terminal themes, keyed `session_id` then terminal key.
@@ -75,6 +84,9 @@ public final class PersonalStore {
     /// `workspaces` by personal position, sorted once when the list is set: the sidebar's pass reads it on every run
     /// instead of sorting every personal row of every session each time.
     @ObservationIgnored private var workspaceOrder: [PersonalWorkspace] = []
+    /// `workspaceOrder` split by session (each keeps its personal order), built with it: a machine's sidebar order walks its own
+    /// rows, not every row of every machine (580 machines x every row was Leo's NIGHTLY main thread, 2026-11-29).
+    @ObservationIgnored private var workspaceOrderBySession: [String: [PersonalWorkspace]] = [:]
     /// `sessions` by id, rebuilt when the list is set.
     @ObservationIgnored private var sessionIndex: [String: SessionRecord] = [:]
     /// `sessionIcons` by id, rebuilt when the list is set.
@@ -101,6 +113,17 @@ public final class PersonalStore {
     public func sessionIcon(_ id: String) -> SessionIcon? {
         _ = sessionIcons
         return sessionIconIndex[id]
+    }
+    /// The id of the first session whose icon record `key` maps to `value`; observes `sessionIcons` only. `key` is
+    /// one function for the store's life (the app's machine id of a transport): its index is kept until the list moves.
+    public func sessionID(keyedBy key: (SessionIcon) -> String?, _ value: String) -> String? {
+        let icons = sessionIcons
+        if let built: [String: String] = sessionIDsByKey { return built[value] }
+        var fresh: [String: String] = [:]
+        for record in icons { if let k = key(record), fresh[k] == nil { fresh[k] = record.id } }
+        sessionIDsByKey = fresh
+        sessionIDsByKeyBuilds += 1
+        return fresh[value]
     }
     public func group(_ id: WorkspaceGroupID) -> WorkspaceGroupModel? { groups.first { $0.id == id } }
     /// The group the sidebar-document group item `id` names, as the daemon reads it: `itm_g_<id>` first.
@@ -175,6 +198,12 @@ public final class PersonalStore {
     public var workspacesInOrder: [PersonalWorkspace] {
         _ = workspaces
         return workspaceOrder
+    }
+
+    /// `session`'s rows by personal position: `workspacesInOrder` filtered to that session, without walking the other sessions' rows.
+    public func workspacesInOrder(session: String) -> [PersonalWorkspace] {
+        _ = workspaces
+        return workspaceOrderBySession[session] ?? []
     }
 
     /// The final personal index (`workspace.place`) that puts the row of `key` on `session` right after the last row of
