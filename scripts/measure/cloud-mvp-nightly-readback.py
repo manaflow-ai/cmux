@@ -62,6 +62,20 @@ def prepare(app: Path, config: Path, out: Path) -> int:
     print(f"CMR settings {' '.join(f'{k}={json.dumps(v)}' for k, v in SETTINGS.items())} in the copy's own cmux-next.json")
     sys.path.insert(0, str(ROOT / "scripts" / "ci"))
     import cmux_next_pair_e2e as e2e  # noqa: E402  (the Mac token store's path and format)
+    with open(app / "Contents" / "Info.plist", "rb") as handle:
+        bundle = plistlib.load(handle)["CFBundleIdentifier"]
+    # The copy's own file keychain, before its first launch. A fleet step runs with its own empty HOME, so the
+    # copy (launched with that HOME) has no default keychain; its install key's first Keychain add, made with no
+    # UI, then answered -25308 (errSecInteractionNotAllowed) and the Cloud machine list failed credential.mint_failed
+    # (run 46226940184, NIGHTLY 4621784168701: "no Runs On control"). The pair rig met the same and keeps a
+    # keychain of its own (RigKeychain); the readback takes it. A person's own shell (the account's HOME) keeps the
+    # account's keychains, as before.
+    if os.path.realpath(os.path.expanduser("~")) != os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir):
+        try:
+            print(f"CMR keychain: {rig_keychain(e2e, app, bundle).start()}")
+        except SystemExit as stop:
+            print(f"CMR FAIL rig: keychain: {stop.code}")
+            return 3
     try:
         session = e2e.signin_session()
         if session is None:
@@ -81,6 +95,24 @@ def prepare(app: Path, config: Path, out: Path) -> int:
     (out / "token-store-path").write_text(store + "\n")
     print(f"CMR sign-in: the step's agent session in the copy's own token store ({session['email'].split('@')[-1]} account)")
     return 0
+
+
+def rig_keychain(e2e, app: Path, bundle: str):
+    """The copy's own keychain (cmux_next_pair_e2e.RigKeychain), in a folder next to the copy."""
+    return e2e.RigKeychain(str(app), bundle=bundle, label="cloudmvp")
+
+
+def keychain_end(app: Path) -> int:
+    """The copy's keychain goes and the step HOME's search list and default come back (a no-op when prepare set
+    none up); before the copy's folder is removed."""
+    sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+    import cmux_next_pair_e2e as e2e  # noqa: E402
+    try:
+        with open(app / "Contents" / "Info.plist", "rb") as handle:
+            bundle = plistlib.load(handle)["CFBundleIdentifier"]
+    except (OSError, KeyError, plistlib.InvalidFileException):
+        return 0  # no copy, so prepare never made its keychain
+    return 0 if rig_keychain(e2e, app, bundle).end() else 1
 
 
 BLOCKED = ["Sign In to Use Cloud", "Start Free Trial", "Set Up Cloud", "Cloud Hours Used Up", "Trial Ended",
@@ -616,7 +648,7 @@ def run(args) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["prepare", "run"])
+    parser.add_argument("mode", choices=["prepare", "run", "keychain-end"])
     parser.add_argument("--app", required=True)
     parser.add_argument("--config", required=True)
     parser.add_argument("--out", required=True)
@@ -629,6 +661,8 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     if args.mode == "prepare":
         return prepare(Path(args.app), Path(args.config), out)
+    if args.mode == "keychain-end":
+        return keychain_end(Path(args.app))
     return run(args)
 
 
