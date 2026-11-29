@@ -101,19 +101,6 @@ impl std::fmt::Display for Refused {
 pub use crate::github_connect::CONNECT_GITHUB;
 
 impl Refused {
-    /// The code in brackets, with the deny reason when there is one.
-    pub fn tag(&self) -> String {
-        match &self.reason {
-            Some(reason)
-                if !reason.is_empty()
-                    && reason.chars().all(|c| c.is_ascii_lowercase() || c == '_') =>
-            {
-                format!("[{} {reason}]", self.code)
-            }
-            _ => format!("[{}]", self.code),
-        }
-    }
-
     /// What is wrong with `subject` (a repository, or "GitHub") and, when the person can fix
     /// it, the one line that says how: the cmux GitHub App not installed, the repository not
     /// granted to it, the team's GitHub connection or this machine's Cloud sign-in to renew.
@@ -196,7 +183,7 @@ impl Refused {
             "owner_not_connected" => (
                 format!(
                     "{lead}: {owner} has no cmux GitHub App installation connected to this cmux \
-                     team, so the team's GitHub grant does not cover it."
+                     team (the repository belongs to an account the team has not connected)."
                 ),
                 Some(format!(
                     "If you own {owner}, {CONNECT_GITHUB} and install the App on {owner}; if you \
@@ -266,12 +253,10 @@ impl Refused {
         })
     }
 
-    /// [`Refused::explain`] as the one line stderr shows: what is wrong, then the fix. One
-    /// line, so the chat that shows the agent's command can show it to the person too (the
-    /// webviews' `githubConnect.ts` reads it).
+    /// [`Refused::explain`] as the one or two lines stderr shows.
     pub fn explained(&self, subject: &str) -> String {
         match self.explain(subject) {
-            (what, Some(fix)) => format!("{what} {fix}"),
+            (what, Some(fix)) => format!("{what}\n{fix}"),
             (what, None) => what,
         }
     }
@@ -692,10 +677,8 @@ pub fn credential_get(
 /// brackets. The code is the stable part: the app's setup probe (CmuxNextApp
 /// `CloudGitHubSetup.unboundProbe`) reads `policy.denied` there to tell a working path (the
 /// agent reached the API, which refused a repository no team has) from a broken one.
-/// A `policy.denied` with a reason carries it after the code (`[policy.denied
-/// owner_not_connected]`), so the chat can tell an owner with no installation from the rest.
 fn refusal_note(e: &Refused, repo: &str) -> String {
-    format!("{} {}", e.explained(repo), e.tag())
+    format!("{} [{}]", e.explained(repo), e.code)
 }
 
 /// What `gh` runs with: the repo, whether to ask for write, and gh's own
@@ -1350,11 +1333,9 @@ fn gh_auto(args: &[String]) -> u8 {
                 }
                 Err(e) => match e.explain(&repo) {
                     (what, Some(fix)) => {
-                        eprintln!("cmux github gh: {what} gh runs without one. {fix} {}", e.tag());
+                        eprintln!("cmux github gh: {what} gh runs without one.\n{fix}");
                     }
-                    (what, None) => {
-                        eprintln!("cmux github gh: {what} gh runs without one. {}", e.tag());
-                    }
+                    (what, None) => eprintln!("cmux github gh: {what} gh runs without one."),
                 },
             }
         }
@@ -1379,7 +1360,7 @@ fn gh(args: &[String]) -> u8 {
     let minted = match ask_retrying(Path::new(AGENT_SOCKET), &gh_ask(&plan.repo, plan.write)) {
         Ok(minted) => minted,
         Err(e) => {
-            eprintln!("cmux github gh: {}", refusal_note(&e, &plan.repo));
+            eprintln!("cmux github gh: {}", e.explained(&plan.repo));
             return 1;
         }
     };
@@ -1554,12 +1535,12 @@ mod tests {
         assert!(
             note.starts_with(
                 "cmux could not get a GitHub token for o/r: the cmux GitHub App is not installed \
-                 for this cmux team. To install it, in cmux choose Connect GitHub"
+                 for this cmux team.\nTo install it, in cmux choose Connect GitHub"
             ),
             "{note}"
         );
         assert!(note.contains("`cmux accounts github-connect`"), "{note}");
-        assert_eq!(note.lines().count(), 1, "{note}");
+        assert_eq!(note.lines().count(), 2, "{note}");
         assert!(!note.contains(SECRET));
     }
 
@@ -1581,12 +1562,8 @@ mod tests {
             );
             assert_eq!(out, "");
             let note = note.unwrap();
-            let tag = match reason {
-                Some(reason) => format!(" [policy.denied {reason}]"),
-                None => " [policy.denied]".to_owned(),
-            };
-            assert!(note.ends_with(&tag), "{note}");
-            assert_eq!(note.lines().count(), 1, "{note}");
+            assert!(note.ends_with(" [policy.denied]"), "{note}");
+            assert_eq!(note.lines().count(), 2, "{note}");
         }
     }
 
@@ -1771,7 +1748,7 @@ mod tests {
     }
 
     #[test]
-    fn each_refusal_the_person_can_fix_says_what_is_wrong_and_what_to_do_in_one_line() {
+    fn each_refusal_the_person_can_fix_says_what_is_wrong_and_what_to_do_in_two_lines() {
         let lines = |e: &Refused| e.explained("acme/web");
         let not_installed = lines(&refused("integration.not_found", "no GitHub connection"));
         assert!(not_installed.contains("the cmux GitHub App is not installed"), "{not_installed}");
@@ -1802,7 +1779,7 @@ mod tests {
             assert!(signin.contains("Reconnect this machine"), "{code}: {signin}");
         }
         for text in [not_installed, plain, with_page, renew] {
-            assert_eq!(text.lines().count(), 1, "{text}");
+            assert_eq!(text.lines().count(), 2, "{text}");
         }
         assert_eq!(
             lines(&refused("integration.unavailable", "")),
@@ -1966,7 +1943,6 @@ mod tests {
         // A repository of an account the team has not connected: its owner installs the App.
         let other = denied("owner_not_connected", None);
         assert!(other.contains("acme has no cmux GitHub App installation connected"), "{other}");
-        assert!(other.contains("the team's GitHub grant does not cover it"), "{other}");
         assert!(other.contains("ask its owner to install the cmux GitHub App on acme"), "{other}");
         assert!(other.contains("If you own acme, in cmux choose Connect GitHub"), "{other}");
         // Not in the installation: its page, then connect again so the team's list has it.
@@ -2013,7 +1989,7 @@ mod tests {
         );
         assert!(workflows.contains("Ask a team admin to allow workflow changes"), "{workflows}");
         for text in [other, selected, missing, no_page, allowlist, access, workflows] {
-            assert_eq!(text.lines().count(), 1, "{text}");
+            assert_eq!(text.lines().count(), 2, "{text}");
             assert!(text.starts_with("cmux could not get a GitHub token for acme/web"), "{text}");
         }
         // A reason this build does not know reads as before.
