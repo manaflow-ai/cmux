@@ -79,6 +79,9 @@
 #                       the keychain that the profile authorizes)
 #   CMUX_MOBILE_BUILDS_ROOT     output root (default ~/cmux-mobile-builds)
 #   CMUX_MOBILE_SPM_CACHE       Swift package clones, kept between builds (default <root>/.cache/spm)
+#   CMUX_MOBILE_RUST_TARGET     cargo target dir for an xcframework build, kept between builds
+#                       (default <root>/.cache/cmux-mobile-rust-target); cleared first once it
+#                       passes CMUX_MOBILE_RUST_TARGET_MAX_GB (default 30)
 #   CMUX_MOBILE_XCFRAMEWORK     use this CmuxMobileLinkFFI.xcframework instead of the cache or a build
 #
 #   CMUX_MOBILE_CI_ASC=1        CI only (.github/workflows/ios-internal-nightly.yml): App Store
@@ -203,6 +206,7 @@ out="$root/$name"
 work="$root/.work/$name"
 cache="$root/.cache"
 spm_cache=${CMUX_MOBILE_SPM_CACHE:-$cache/spm}
+rust_target=${CMUX_MOBILE_RUST_TARGET:-$cache/cmux-mobile-rust-target}
 private=$(mktemp -d); chmod 700 "$private"
 trap 'rm -rf "$private"' EXIT
 
@@ -503,8 +507,19 @@ elif seed_ffi "$xcf_dest"; then
   cp -R "$xcf_dest" "$cache/xcframework/$key/"
 else
   log "xcframework: building (key $key)"
-  mkdir -p "$cache/cmux-mobile-rust-target"
-  ln -s "$cache/cmux-mobile-rust-target" "$work/src/cmux-next-ios/rust/target"
+  # A kept target dir makes a seed miss an incremental build: registry crates stay compiled and cargo's
+  # fingerprints rebuild only what changed (cargo's lock serializes two builds on one Mac). Hosted
+  # fallback roots live in RUNNER_TEMP, so the workflow points this under $HOME; before, each of those
+  # misses built cold (241-296 s in runs 46226935956, 46224781727, 46220316355).
+  if [ -d "$rust_target" ]; then
+    rust_target_kb=$(du -sk "$rust_target" 2>/dev/null | awk '{print $1}')
+    if (( ${rust_target_kb:-0} > ${CMUX_MOBILE_RUST_TARGET_MAX_GB:-30} * 1024 * 1024 )); then
+      log "xcframework: cargo target $rust_target is ${rust_target_kb} KB, past ${CMUX_MOBILE_RUST_TARGET_MAX_GB:-30} GB; clearing it"
+      rm -rf "$rust_target"
+    fi
+  fi
+  mkdir -p "$rust_target"
+  ln -s "$rust_target" "$work/src/cmux-next-ios/rust/target"
   # Bounded. A cold build takes 4.6 min on a 6-vCPU Blacksmith Mac (run 45871646299), but on fleet Macs the
   # step before "xcodebuild archive" ran 65-70 min (runs 45752138226, 45760129544) and run 45875722526 sat
   # 70+ min, holding every later INTERNAL dispatch behind the builder's one-run concurrency group until the

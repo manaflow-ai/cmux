@@ -325,6 +325,8 @@ jobs:
           # runner's home so repeated INTERNAL archives do not fetch the same pins from GitHub.
           if [ "$HOSTED_FALLBACK" = true ]; then
             export CMUX_MOBILE_SPM_CACHE="$HOME/Library/Caches/cmux-mobile-internal/spm"
+            # Same for the cargo target dir, so an R2 seed miss builds the xcframework incrementally.
+            export CMUX_MOBILE_RUST_TARGET="$HOME/Library/Caches/cmux-mobile-internal/rust-target"
           fi
           cmux-next-ios/scripts/testflight-build.sh --ref "$SHA" --unsigned --no-asc \
             --marketing-version "$MARKETING" --build-number "$BUILD_NUMBER"
