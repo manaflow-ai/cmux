@@ -89,6 +89,8 @@ export interface KrlNotice {
   readonly at: number
   /** A server install (vm, team-vm, daemon): its notice also signs the host out of its team, so past the TTL it still reaches that team (krlNoticeTeams). */
   readonly server?: true
+  /** A server install's host team (its bound_team when revoked), so the notice still knows it after MAX_REVOKED_INSTALLS prunes the install's record. */
+  readonly host?: string
 }
 
 /**
@@ -101,6 +103,14 @@ export interface KrlNotice {
 export const KRL_NOTICE_TTL_MS = 24 * 60 * 60_000
 
 /**
+ * How long a server notice whose host team is unknown (written before KrlNotice.host, its install record since
+ * pruned by MAX_REVOKED_INSTALLS) keeps every team. Past it, it reaches none: well past every certificate's life
+ * and TeamDO's own 24 h memory of a revoked install. Without it such notices waited on every team for good, and
+ * the probe account's head, mostly pruned VM installs' notices, stayed full after cmux#68502.
+ */
+export const KRL_NOTICE_HOSTLESS_MS = 7 * 24 * 60 * 60_000
+
+/**
  * The teams a notice still has to reach. Within KRL_NOTICE_TTL_MS, every team it names. Past it, a client
  * install's notice reaches none (above). A server install's reaches only the team its host was enrolled in
  * (the install's bound_team): that team alone holds the host the notice signs out, and every other team's
@@ -111,9 +121,9 @@ export const KRL_NOTICE_TTL_MS = 24 * 60 * 60_000
 export const krlNoticeTeams = (state: UserState, install: string, n: KrlNotice, now: number): ReadonlyArray<string> => {
   if (n.at >= now - KRL_NOTICE_TTL_MS) return n.teams
   if (n.server !== true) return []
-  // An install whose host team is not known (no record, no bound team) keeps every team: none is known safe to skip.
-  const host = state.installs[install]?.bound_team
-  if (!host) return n.teams
+  // A host team not known (no host on the notice, no record, no bound team) keeps every team until KRL_NOTICE_HOSTLESS_MS.
+  const host = n.host ?? state.installs[install]?.bound_team
+  if (!host) return n.at < now - KRL_NOTICE_HOSTLESS_MS ? [] : n.teams
   return n.teams.includes(host) ? (n.teams.length === 1 ? n.teams : [host]) : []
 }
 
@@ -131,7 +141,9 @@ export const dropStaleKrlNotices = (state: UserState, now: number): UserState =>
     if (teams === n.teams) kept[install] = n
     else {
       changed = true
-      if (teams.length > 0) kept[install] = { ...n, teams }
+      // A narrowed server notice keeps its host on it, so the install's record may be pruned after.
+      const host = n.server === true ? (n.host ?? state.installs[install]?.bound_team) : undefined
+      if (teams.length > 0) kept[install] = { ...n, teams, ...(host ? { host } : {}) }
     }
   }
   return changed ? { ...state, ssh_revoke_pending: kept } : state
@@ -379,7 +391,7 @@ const revokeOne = (state: UserState, cur: typeof Install.Type, now: number): Red
   // Every team whose CA may have signed for it (cx-44j.50): the personal team, the bound team, the team whose SSO
   // authorized it, and every team the user belongs to (any member may get a team certificate from any install).
   const teams = state.user ? [...new Set([state.user.personal_team, ...(cur.bound_team ? [cur.bound_team] : []), ...(cur.sso_team ? [cur.sso_team] : []), ...Object.keys(state.team_index ?? {})])] : []
-  const notice: KrlNotice | undefined = teams.length > 0 && state.user ? { user: state.user.id, teams, at: now, ...(SERVER_INSTALL_KINDS.has(cur.kind) ? { server: true as const } : {}) } : undefined
+  const notice: KrlNotice | undefined = teams.length > 0 && state.user ? { user: state.user.id, teams, at: now, ...(SERVER_INSTALL_KINDS.has(cur.kind) ? { server: true as const, ...(cur.bound_team ? { host: cur.bound_team } : {}) } : {}) } : undefined
   const kept = dropStaleKrlNotices(state, now).ssh_revoke_pending
   const pending = notice ? { ...kept, [cur.id]: notice } : kept
   return {
