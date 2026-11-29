@@ -4233,13 +4233,12 @@ function steeredLiveTurn(
   }
   // A copy: the shape `liveTurnShapes` notes stays as the live pass drew it.
   const going = [
-    ...shapedLiveTurn(steer, rows.slice(resumes), [
-      clockOffset,
-      trayAgents,
-      sentAt,
-      false,
-      expanded.has(turnHeaderId(steer.id)),
-    ]),
+    ...shapedLiveTurn(
+      steer,
+      rows.slice(resumes),
+      [clockOffset, trayAgents, sentAt, false, expanded.has(turnHeaderId(steer.id))],
+      drawnTurn(expanded, true),
+    ),
   ];
   // The agent's wrap-up card draws where the ended turn draws it: under the turn's answer, keyed by
   // the stretch the answer is in. An answer before the message takes it up there, over the message,
