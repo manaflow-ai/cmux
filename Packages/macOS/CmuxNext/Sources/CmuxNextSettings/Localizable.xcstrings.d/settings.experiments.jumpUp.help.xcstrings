@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.experiments.jumpUp.help" : {
+      "comment" : "Settings > Advanced > Experiments row help: what the Jump Up switch turns on in agent chats.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعرض المحادثات زر القفز للأعلى بجانب القفز إلى الأحدث. يعيدك إلى سطر غير المقروء أو إلى المكان الذي توقفت عنده."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Razgovori prikazuju dugme za skok gore pored skoka na najnovije. Vraća vas na nepročitanu liniju ili tamo gdje ste stali."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chats viser en Hop op-knap ved siden af Hop til seneste. Den fører tilbage til den ulæste linje eller dér, hvor du slap."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chats zeigen neben „Zum Neuesten springen“ eine Hochspringen-Taste. Sie führt zurück zur ungelesenen Zeile oder dorthin, wo du aufgehört hast."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chats show a Jump Up button beside Jump to latest. It goes back to the unread line or where you stopped."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los chats muestran un botón de saltar arriba junto a saltar al último. Vuelve a la línea sin leer o al punto donde lo dejaste."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les discussions affichent un bouton Remonter à côté de Aller au dernier. Il ramène à la ligne non lue ou à l’endroit où vous vous étiez arrêté."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le chat mostrano un pulsante Vai su accanto a Vai all’ultimo. Riporta alla riga non letta o al punto in cui ti eri fermato."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チャットに、最新へジャンプの横に上へジャンプボタンが表示されます。未読の行、または前回読んでいた位置に戻ります。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ការជជែកបង្ហាញប៊ូតុងលោតឡើងលើ នៅជាប់នឹងលោតទៅចុងក្រោយ។ វាត្រឡប់ទៅបន្ទាត់មិនទាន់អាន ឬកន្លែងដែលអ្នកបានឈប់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "채팅에 최신으로 이동 옆에 위로 이동 버튼이 표시됩니다. 읽지 않은 줄이나 멈춘 위치로 돌아갑니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chatter viser en Hopp opp-knapp ved siden av Hopp til siste. Den går tilbake til den uleste linjen eller dit du slapp."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Czaty pokazują przycisk skoku w górę obok skoku do najnowszych. Wraca do nieprzeczytanego wiersza lub miejsca, w którym skończono czytać."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os chats mostram um botão de pular para cima ao lado de pular para o mais recente. Ele volta à linha não lida ou ao ponto onde você parou."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В чатах рядом с «К последнему» появляется кнопка «Вверх». Она возвращает к непрочитанной строке или к месту, где вы остановились."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แชตจะแสดงปุ่มข้ามขึ้นไปข้างปุ่มข้ามไปล่าสุด ปุ่มนี้พากลับไปยังบรรทัดที่ยังไม่ได้อ่านหรือจุดที่คุณหยุดไว้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sohbetler, En Yeniye Atla düğmesinin yanında bir Yukarı Atla düğmesi gösterir. Okunmamış satıra ya da kaldığınız yere geri götürür."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У чатах поруч із «До останнього» з’являється кнопка «Угору». Вона повертає до непрочитаного рядка або до місця, де ви зупинилися."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuộc trò chuyện hiển thị nút nhảy lên cạnh nút nhảy đến mới nhất. Nút này quay lại dòng chưa đọc hoặc nơi bạn đã dừng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聊天中会在“跳到最新”旁显示“向上跳转”按钮，可回到未读行或你上次停下的位置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聊天中會在「跳到最新」旁顯示「向上跳轉」按鈕，可回到未讀行或你上次停下的位置。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
