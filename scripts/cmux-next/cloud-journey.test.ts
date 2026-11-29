@@ -1257,6 +1257,15 @@ describe("Api owner.unreachable retry (cmux-platform#1442)", () => {
     });
   });
 
+  test("a refused keyed op names its idempotency key, so the platform's create log can be read for it (run 46207098688)", async () => {
+    await withAnswers([unreachable], async () => {
+      await expect(api().op("cloud.machine.create", { name: "n" }, "tag-create-0")).rejects.toThrow(/HTTP 503 .*owner\.unreachable.* \(idempotency_key tag-create-0\)$/);
+    });
+    await withAnswers([{ status: 400, body: { ok: false, error: { code: "bad" } } }], async () => {
+      await expect(api().op("cloud.machine.list", {})).rejects.toThrow(/HTTP 400 \{"code":"bad"\}$/);
+    });
+  });
+
   test("op() asks a keyed op again under its key after the client timeout, and an unkeyed op not at all", async () => {
     const real = globalThis.fetch;
     const sent: any[] = [];
