@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "build": "4624093607501",
+  "notes": "notes/4624093607501.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 66481,
+      "title": "cloud: CloudMachine.running_seconds_period, seconds a machine ran this usage period",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66461,
+      "title": "Agent chat: acpmux's surge digest folds as a call, not an empty Worked for 0s",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/66461/hv-14d25cef89da-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 66228,
+      "title": "cmux-projection: per-chat sync status (ready / full-sync progress) + sync bench",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66450,
+      "title": "fix: composer-hat-done-check measures the time-to-check gap at the glyphs' ink centre after #53245",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/66450/hv-5c892ed177af-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 66699,
+      "title": "cmux-vm: a create retry whose ownership record conflicts is the key's final refusal, named, not a retryable 503",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66618,
+      "title": "acpmux: send --no-wait never waits for a hub probe (hubslow send p99 521 ms)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66959,
+      "title": "journey: print the agent home pull's note and the warm session flag on the guest start line",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66730,
+      "title": "Theme reload timeline in debug.themes: watcher, main, read, applied, slots stamps",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/66730/hv-fdc234a50d14-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 66993,
+      "title": "cloud image bake: a layered system layer stops after configureRoles (rolls 46226656246, 46237335587, 46239711674, 46244589136)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
