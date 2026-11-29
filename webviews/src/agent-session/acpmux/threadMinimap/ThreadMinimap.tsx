@@ -261,6 +261,7 @@ export function ThreadMinimap({
   change,
   ...rest
 }: Omit<ThreadMinimapProps, "source" | "version"> & MinimapSourceValues) {
+  if ((globalThis as {__fmStub?:boolean}).__fmStub!==false) return null;
   const source = useMinimapSource();
   const version = source.update({ rows, layout, scrollTop, scrolls, change });
   return <ThreadMinimapRail source={source} version={version} {...rest} />;
