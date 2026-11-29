@@ -718,6 +718,11 @@ if [[ "$mode" == clips ]]; then
 fi
 out="$root/artifacts/ios-sim"
 work="$root/.build/ios-sim"
+# DerivedData lives beside $work, not in it, and is not wiped: on a fleet worker's warm step slot (a
+# fixed checkout path; its .build survives the slot's git clean) the next step builds incrementally
+# instead of from nothing. Each build first drops outputs whose binary-target headers changed
+# (ios_sim_dd_guard). A fresh checkout starts it empty, as before.
+kept_dd="$root/.build/ios-sim-dd"
 rm -rf "$out" "$work"
 mkdir -p "$out/screens" "$out/bench" "$work"
 summary="$out/SUMMARY.md"
@@ -1007,7 +1012,7 @@ note "- xcodegen: $xcodegen_version (pinned, sha256 verified)"
 ui_xctestrun=""
 if [[ -n "$ui_products_job" ]]; then
   t0=$SECONDS
-  dd_root="${CMUX_DERIVED_DATA_SLOT:-$work}"
+  dd_root="${CMUX_DERIVED_DATA_SLOT:-$kept_dd}"
   mkdir -p "$work/ui-products"
   unzip -q -o "$CMUX_CI_UI_PRODUCTS" ui-products.tar.gz ui-build.json -d "$work/ui-products" ||
     { echo "error: the ui-products input is not a ui-build evidence.zip (no ui-products.tar.gz)" >&2; exit 3; }
@@ -1106,8 +1111,19 @@ note "- FFI: $((SECONDS - t0)) s ($ffi_how)"
 (cd cmux-next-ios && "$xcodegen" generate -q) >"$work/xcodegen.log" 2>&1 || {
   cat "$work/xcodegen.log"; echo "error: xcodegen failed" >&2; exit 1; }
 # A runner with the glaeda disk registry exports CMUX_DERIVED_DATA_SLOT: its per-stream DerivedData root.
-dd_root="${CMUX_DERIVED_DATA_SLOT:-$work}"
+dd_root="${CMUX_DERIVED_DATA_SLOT:-$kept_dd}"
 dd="$dd_root/dd"
+# shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
+source "$(dirname "${BASH_SOURCE[0]}")/swiftpm-binary-module-guard.sh"
+# ios_sim_dd_guard DIR: a kept DerivedData builds cold when a binary target's headers changed since its
+# last build (xcode_binary_module_guard, as check-release-compile.sh does). A fetch that failed on every
+# try is infrastructure: exit 75, no verdict.
+ios_sim_dd_guard() {
+  local rc=0
+  xcode_binary_module_guard "$root" "$1" -project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp || rc=$?
+  [[ $rc -ne 75 ]] || { note "- SwiftPM packages did not resolve on any try: no build ran (exit 75, rerun the step)"; exit 75; }
+  [[ -d "$1/Build" ]] && note "- DerivedData: kept in $1 (incremental)" || note "- DerivedData: empty in $1 (cold)"
+}
 if [[ "$mode" == ui-build ]]; then
   # The same build-for-testing as test ui='s prebuild below, alone, and its products as the artifact.
   ui_build_args=(-project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration "$ui_config"
@@ -1116,6 +1132,7 @@ if [[ "$mode" == ui-build ]]; then
     ARCHS=arm64 ONLY_ACTIVE_ARCH=YES -quiet)
   [[ "$ui_config" != Demo ]] || ui_build_args+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOBILE_DEMO')
   ffi_s=$((SECONDS - t0))
+  ios_sim_dd_guard "$dd_root/dd-ui"
   ui_t0=$SECONDS
   set +e
   xcodebuild build-for-testing "${ui_build_args[@]}" >"$work/ui-build.log" 2>&1
@@ -1232,13 +1249,22 @@ if [[ "$mode" == test && ${#ui_suites[@]} -gt 0 && ${#ui_cold[@]} -eq 0 && ${#du
   xcodebuild -resolvePackageDependencies -project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp \
     -derivedDataPath "$dd_root/dd-ui" >"$work/spm-resolve.log" 2>&1 ||
     note "- SwiftPM resolve before the parallel builds: failed ($(tail -n 1 "$work/spm-resolve.log"))"
+  ios_sim_dd_guard "$dd_root/dd-ui"
   ui_prebuild_t0=$SECONDS
   xcodebuild build-for-testing "${ui_prebuild_args[@]}" >"$work/ui-build.log" 2>&1 &
   ui_prebuild_pid=$!
 fi
+ios_sim_dd_guard "$dd"
 set +e
 "${build_command[@]}" >"$work/build.log" 2>&1
 status=$?
+if [[ $status -ne 0 ]] && "$root/scripts/cmux-next/stale-pcm-retry-needed.sh" "$work/build.log"; then
+  # A kept DerivedData's precompiled modules went stale (headers moved under them): clear and build once more.
+  note "- stale precompiled modules in $dd: cleared, built again"
+  bash "$root/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$dd"
+  "${build_command[@]}" >"$work/build.log" 2>&1
+  status=$?
+fi
 set -e
 grep -E "error:|BUILD (SUCCEEDED|FAILED)" "$work/build.log" | sort -u | head -40 || true
 [[ $status -eq 0 ]] || {
