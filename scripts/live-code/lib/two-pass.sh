@@ -49,7 +49,51 @@ live_code_list() { # BIN OUT
   [[ -z "$dylibs" ]] || echo "live-code build: the executable loads its modules from another image (a dynamic product, not linked in):"$'\n'"$dylibs" >&2
   echo "live-code build: dyld_info -exports, its first lines:" >&2
   xcrun dyld_info -exports "$bin" 2>&1 | sed -n 1,6p >&2 || true
+  live_code_why_unexported "$bin" "$out" >&2 || true
   return 1
+}
+
+# Which of the reasons an empty list has: the module's symbols not in the binary at all (another image,
+# or stripped), in it but private external (hidden: an export list or a visibility flag at link or
+# compile time), or exported under names live_code_ours does not read. And the flags the link took.
+live_code_why_unexported() { # BIN OUT
+  local bin="$1" out="$2" pat
+  pat="$(live_code_module_pattern)"
+  echo "live-code build: export trie: $(xcrun dyld_info -exports "$bin" 2>/dev/null | grep -c '0x') entries, not weak-def: $(xcrun dyld_info -exports "$bin" 2>/dev/null | grep '0x' | grep -vc 'weak-def')"
+  xcrun dyld_info -exports "$bin" 2>/dev/null | grep '0x' | grep -v 'weak-def' | sed -n 1,5p
+  local nmout="$out/nm-m.txt"
+  nm -m "$bin" 2>/dev/null | grep -E '_\$s' | grep -E "$pat" > "$nmout" || true
+  echo "live-code build: symbol table: $(wc -l < "$nmout" | tr -d ' ') module Swift symbols; external $(grep -c ') external ' "$nmout"), private external $(grep -c 'private external' "$nmout")"
+  sed -n 1,3p "$nmout"
+  local log="$out/xcodebuild.log"
+  [[ -f "$log" ]] || return 0
+  echo "live-code build: the executable's link (its flags, paths cut):"
+  grep -E '(clang|swiftc|ld)[^ ]* .*-o [^ ]*/cmux-next-exe( |$)' "$log" | tail -1 | tr ' ' '\n' \
+    | grep -E '^-' | grep -vE '^-(L|F|I|iframework|isystem)' | sort | uniq -c | sort -rn | sed -n 1,60p | tr '\n' ' '
+  echo
+  grep -E '(clang|swiftc|ld)[^ ]* .*-o [^ ]*/cmux-next-exe( |$)' "$log" | tail -1 | grep -oE -- '-(exported_symbol|exported_symbols_list|unexported_symbol|no_exported_symbols|dead_strip|x|S|static|fvisibility)[^ ]*( [^ -][^ ]*)?' | sort | uniq -c
+  grep -E '^(Ld|Libtool|CreateUniversalBinary) ' "$log" | sed -n 1,10p
+  # Bitcode inputs make the link an LTO link, which internalizes a main executable's globals unless
+  # -export_dynamic is on it (live_code_xcodebuild_args passes it): how many the link file list holds.
+  local filelist
+  filelist="$(grep -E '(clang|swiftc|ld)[^ ]* .*-o [^ ]*/cmux-next-exe( |$)' "$log" | tail -1 | grep -oE -- '-filelist [^ ]+' | sed -n '1s/^-filelist //p')"
+  [[ -n "$filelist" && -f "$filelist" ]] || return 0
+  python3 -I -c '
+import sys
+paths = [line.strip() for line in open(sys.argv[1]) if line.strip()]
+def kind(path):
+    try:
+        head = open(path, "rb").read(4)
+    except OSError:
+        return "unreadable"
+    return "bitcode" if head in (b"BC\xc0\xde", b"\xde\xc0\x17\x0b") else "object"
+kinds = [kind(p) for p in paths]
+bitcode, unreadable = kinds.count("bitcode"), kinds.count("unreadable")
+print("live-code build: link file list: %d inputs, %d LLVM bitcode (an LTO link), %d unreadable" % (len(paths), bitcode, unreadable))
+for p, k in zip(paths, kinds):
+    if "CmuxNextApp" in p:
+        print("  %s: %s" % (k, p.rsplit("/", 1)[-1]))
+' "$filelist"
 }
 
 # dyld_info -fixups prints a bind's target as "<this-image>/NAME" in 4096 bytes, so a name longer
