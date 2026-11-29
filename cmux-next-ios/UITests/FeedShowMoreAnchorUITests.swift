@@ -6,6 +6,10 @@ import XCTest
 /// Before the fix, the list kept the row *below* the toggled one in place, so when the toggled row
 /// was the first on screen (its top under the bar), expanding it pushed its top and the text being
 /// read up by the new height: the viewport jumped on the tap.
+///
+/// It also holds for 3 s after the tap and walks the whole accessibility tree once (as VoiceOver does):
+/// the toggle used to leave the rows above the screen at a flat 140 pt estimate, and that walk grew
+/// them back about 2.5 s later, moving the row by hundreds of points.
 final class FeedShowMoreAnchorUITests: XCTestCase {
     @MainActor
     func testShowMoreAndShowLessKeepTheRowInPlace() {
@@ -75,6 +79,12 @@ final class FeedShowMoreAnchorUITests: XCTestCase {
         settle(row)
         attach(app, "after-show-more")
         XCTAssertEqual(row.frame.minY, restTop, accuracy: 1, "Show more moved the row's top")
+        // The window watched, not synchronization: nothing should move in it, nor on the walk after it.
+        _ = XCTWaiter.wait(for: [XCTestExpectation(description: "3 s with nothing moving")], timeout: 3)
+        _ = app.debugDescription
+        settle(row)
+        attach(app, "after-show-more-3s")
+        XCTAssertEqual(row.frame.minY, restTop, accuracy: 1, "the row moved in the 3 s after Show more, once the rows above were measured again")
 
         // Show less with the row's top still under the bar: the row's end stays near where the person
         // tapped, so its Show more is back on screen (not left far above it).

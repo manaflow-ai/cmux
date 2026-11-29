@@ -352,7 +352,7 @@
       "title": "Reply on a Feed row shows its reply field above the keyboard, moving the list only as far as it must",
       "source": ["regression:22"],
       "kit": ["CmuxMobileLiveTests/FeedReplyRevealTests"],
-      "ui": ["FeedReplyKeyboardUITests"],
+      "ui": ["FeedReplyKeyboardUITests", "FeedShowMoreAnchorUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedReplyReveal.swift",
