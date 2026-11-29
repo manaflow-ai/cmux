@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
+  carryAllowances,
   findTokenOnlyViolations,
+  fixStylesheet,
+  isFixableMotionStep,
+  isPinnedToken,
   hasRawColor,
   inlineStyleFindings,
   isOutsideScale,
@@ -10,6 +14,8 @@ import {
   tokenOnlyKind,
   tsTokenCopies,
   scriptMotionFindings,
+  motionLiteralsInText,
+  motionScaleMatchers,
 } from "../scripts/check-design-tokens";
 import { designTokenValue, designTokens, tokenFor } from "../scripts/design-token-values";
 
@@ -90,6 +96,11 @@ describe("design token ratchet", () => {
     ["animation-duration", "0s", undefined],
     ["animation-timing-function", "cubic-bezier(0.2, 0.8, 0.2, 1)", "easing"],
     ["transition", "transform var(--cmux-motion-standard) linear", undefined],
+    ["transition", "all var(--cmux-motion-micro) var(--cmux-ease-out)", "transition-all"],
+    ["transition", "opacity var(--cmux-motion-micro), all var(--cmux-motion-micro)", "transition-all"],
+    ["transition-property", "all", "transition-all"],
+    ["transition-property", "opacity, transform", undefined],
+    ["transition", "background-color var(--cmux-motion-micro) var(--cmux-ease-out)", undefined],
   ] as const)("token literal %s: %s", (property, value, kind) => {
     expect(tokenLiteralKind(property, value)).toBe(kind);
   });
@@ -135,6 +146,31 @@ describe("design token ratchet", () => {
       [3, "string", "0.08s"], // motion-allow: fixture
       [3, "string", "cubic-bezier(0.16, 1, 0.3, 1)"], // motion-allow: fixture
       [4, "number", "240"],
+    ]);
+  });
+
+  // cmux#44271 review: the detector hard-coded 80/120/180/240 and the two curves, so a scale change in
+  // motion-scale.json left it flagging retired values and missing new ones. It reads the JSON now.
+  test("the motion-literal values follow motion-scale.json, not a copy in the detector", () => {
+    const moved = motionScaleMatchers({
+      steps: [{ ms: 90 }, { ms: 140 }],
+      easeOut: [0.2, 0, 0.4, 1],
+      settle: { ms: 200, bezier: [0.1, 0.9, 0.2, 1] },
+      send: { ms: 0, ease: [0.1, 0.9, 0.2, 1] },
+    });
+    const text = [
+      "90ms 0.14s 200 ms",
+      "180ms 0ms", // motion-allow: a retired step, which the moved scale no longer flags
+      "cubic-bezier(0.2, 0, 0.4, 1) cubic-bezier(0.1,0.9,0.2,1)",
+      "cubic-bezier(0, 0, 0.58, 1)", // motion-allow: the retired ease-out, no longer flagged
+    ].join(" ");
+    expect([...moved.ms].sort((a, b) => a - b)).toEqual([90, 140, 200]);
+    expect(motionLiteralsInText(text, moved)).toEqual([
+      "90ms",
+      "0.14s",
+      "200 ms",
+      "cubic-bezier(0.2, 0, 0.4, 1)",
+      "cubic-bezier(0.1,0.9,0.2,1)",
     ]);
   });
 
@@ -233,5 +269,67 @@ describe("token copies (a px/ms literal a named token already holds)", () => {
     const errors = ratchetErrors(new Map([[id, 1]]), new Map(), [finding!]);
     expect(errors[0]).toContain("new design token violation");
     expect(errors[1]).toContain('designTokenValue("--grid-half-step")');
+  });
+});
+
+describe("design token --fix", () => {
+  // The step values come from the tokens, so this file holds no motion literal of its own.
+  const micro = designTokenValue("--cmux-motion-micro");
+  const ms = (token: string) => Number.parseFloat(designTokenValue(token));
+  const standardSeconds = `.${ms("--cmux-motion-standard") / 10}s`;
+  const settle = `${ms("--cmux-motion-standard")}ms`;
+
+  test("a motion step becomes its token, its fallback written as the scale writes it; px literals stay", () => {
+    const sheet = [
+      `.row { transition: opacity ${micro} ease, transform ${standardSeconds} ease-out; }`,
+      ".card { border-radius: 10px; }",
+      `.settle { transition: transform ${settle} var(--cmux-ease-settle); }`,
+      `.gap { gap: 10px; transition: opacity var(--x, ${micro}) ease; }`,
+      `@keyframes spin { from { transition: opacity ${micro}; } }`,
+    ].join("\n");
+    const { text, swaps } = fixStylesheet(sheet);
+    expect(swaps).toBe(2);
+    expect(text.split("\n")).toEqual([
+      `.row { transition: opacity var(--cmux-motion-micro, ${micro}) ease, transform var(--cmux-motion-standard, ${designTokenValue("--cmux-motion-standard")}) ease-out; }`,
+      ".card { border-radius: 10px; }",
+      `.settle { transition: transform ${settle} var(--cmux-ease-settle); }`,
+      `.gap { gap: 10px; transition: opacity var(--x, ${micro}) ease; }`,
+      `@keyframes spin { from { transition: opacity ${micro}; } }`,
+    ]);
+  });
+
+  test("tokens a density scale, a look or a component sets again are never written in", () => {
+    // A look may tune a motion step (#56348) and the scale restates it under off/reduced: not pinned, still fixable.
+    expect(isPinnedToken("--cmux-motion-micro")).toBe(false);
+    expect(isFixableMotionStep("--cmux-motion-micro")).toBe(true);
+    expect(isFixableMotionStep("--cmux-motion-settle")).toBe(false);
+    expect(isPinnedToken("--surface-card-radius")).toBe(true);
+    for (const token of ["--grid-half-step", "--ds-radius-card", "--cmux-focus-ring-width", "--cmux-motion-settle"])
+      expect(isPinnedToken(token)).toBe(false);
+  });
+
+  test("a rewritten declaration's allowance moves to its new value one for one", () => {
+    const at = (kind: "duration" | "easing", value: string) => ({
+      file: "a.css",
+      kind,
+      selector: ".a",
+      property: "transition",
+      value,
+      line: 3,
+    });
+    const oldValue = `opacity ${micro} ease`;
+    const newValue = `opacity var(--cmux-motion-micro, ${micro}) ease`;
+    const id = (kind: string, value: string) => ["a.css", kind, "transition", value].join("\t");
+    const moved = carryAllowances(
+      new Map([[id("duration", oldValue), 2]]),
+      [at("duration", oldValue)],
+      [at("easing", newValue)],
+    );
+    expect([...moved]).toEqual([
+      [id("duration", oldValue), 1],
+      [id("easing", newValue), 1],
+    ]);
+    // No allowance to carry: nothing is added.
+    expect(carryAllowances(new Map(), [at("duration", oldValue)], [at("easing", newValue)]).size).toBe(0);
   });
 });

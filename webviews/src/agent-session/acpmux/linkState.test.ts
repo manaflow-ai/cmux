@@ -5,7 +5,7 @@
 // mapping as the sidebar (`cmux-layout-reducer` `sidebar_bridge::link::peer_link`), and the row says the
 // cause when acpmux knows it.
 import { expect, test } from "bun:test";
-import { linkWords } from "./MachineLinkStatus";
+import { linkWords } from "./linkWords";
 import { translate } from "./i18n";
 import { ACPMUX_LINKS, readPeerLinkDetail, type AcpmuxLink } from "./linkState";
 import { PEER_LINKS, peerLink } from "./peerLink";
@@ -25,6 +25,7 @@ const ROWS: [AcpmuxLink, string | null, string, boolean][] = [
   ["authFailed", "offline", "Sign-in needed", false],
   ["updateRequired", "offline", "Update required", false],
   ["paused", null, "", false],
+  ["idle", "connected", "Connected", false],
 ];
 
 test("the renderer draws every acpmux link state, one dot each", () => {
@@ -67,10 +68,19 @@ test("a note's whole state is read field by field, and a word acpmux never sends
       link: "restarting",
       carrier: "ssh",
       cause: "peerDown",
+      downReason: "pathChanged",
       since: 3,
       nextRetryAt: 9,
     }),
-  ).toEqual({ link: "restarting", carrier: "ssh", cause: "peerDown", since: 3, nextRetryAt: 9 });
+  ).toEqual({
+    link: "restarting",
+    carrier: "ssh",
+    cause: "peerDown",
+    downReason: "pathChanged",
+    since: 3,
+    nextRetryAt: 9,
+  });
+  expect(readPeerLinkDetail({ link: "reconnecting", downReason: "gremlins" })).toEqual({ link: "reconnecting" });
   expect(readPeerLinkDetail({ state: "connected" })).toEqual({ link: "connected" });
   expect(readPeerLinkDetail({ link: "sideways", carrier: "pigeon" })).toBeUndefined();
 

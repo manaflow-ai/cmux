@@ -7,7 +7,7 @@
 import type { KeyboardEvent, MouseEvent } from "react";
 import { useContext, useEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
-import { translate, useT } from "../i18n";
+import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { rowIconSize } from "../icons/iconSize";
 import {
@@ -15,14 +15,14 @@ import {
   appendOutput,
   chipDueAt,
   decodeChunk,
-  firstMachine,
   nextReadDelay,
   useHostRelays,
   useRun,
   type RunElsewhere as Runs,
-  type RunPlan,
   type RunState,
 } from "./runElsewhereModel";
+import { WithFacts } from "../chips/FactsHoverCard";
+import { afterPlan, afterPlanError } from "./runElsewherePlan";
 
 const CHIP_ICON = rowIconSize(12);
 /** The untracked paths the panel names; the rest are counted. */
@@ -49,34 +49,6 @@ function usePast(due: number | undefined, now: () => number = Date.now): boolean
     return () => clearTimeout(timer);
   }, [due, now]);
   return past;
-}
-
-/** What a plan's answer leaves under the row: the panel when a machine can take the run, else one
- * quiet line that says why it stays here (nothing to press: the line is the whole answer). */
-export function afterPlan(plan: RunPlan, last?: string): RunState {
-  if (!plan.eligible) return { phase: "note", text: translate("runElsewhere.stays", { why: plan.why ?? "" }) };
-  // A machine connected later can take it: the chip stays, beside the line, to ask again.
-  if (plan.machines.length === 0) return { phase: "note", text: translate("runElsewhere.noMachine"), retry: true };
-  return { phase: "choosing", plan, machine: firstMachine(plan.machines, last), send: [] };
-}
-
-/** What a failed plan leaves under the row. The pane's host refusing to relay it (not on its relay
- * allowlist, `transport.method_refused`: acpmux never saw the ask) means this build cannot move
- * commands at all, so the chip goes from every row; any other transport error (a dropped
- * connection) passes. acpmux's own refusal says its reason. */
-export function afterPlanError(runs: Runs, error: unknown): RunState {
-  if ((error as { code?: unknown } | null)?.code === "transport.method_refused") {
-    runs.store.hostRefused();
-    return { phase: "note", text: translate("runElsewhere.unavailable") };
-  }
-  const why = String((error as Error)?.message ?? error);
-  // acpmux's refusal (a JSON-RPC code) names why the command stays; anything else (this chat lost
-  // its connection) is its own sentence.
-  const fromAcpmux = typeof error === "object" && error !== null && "code" in error;
-  // A lost connection passes: the chip stays to ask again once the chat is back.
-  return fromAcpmux
-    ? { phase: "note", text: translate("runElsewhere.stays", { why }) }
-    : { phase: "note", text: why, retry: true };
 }
 
 /** Opens the panel: reads what would go, then shows it. */
@@ -130,21 +102,26 @@ export function RunElsewhereChip({
     openPanel(runs, toolCallId, command);
   };
   return (
-    <span
-      className="cv-run-elsewhere-chip"
-      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a <button> may not sit in the row's <button>
-      role="button"
-      tabIndex={0}
-      title={t("runElsewhere.chipHint")}
-      data-find-skip
-      onClick={open}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") open(event);
-      }}
-    >
-      <Icon name="machine.remote" size={CHIP_ICON} row fit />
-      <span className="cv-run-elsewhere-chip__label">{t("runElsewhere.chip")}</span>
-    </span>
+    // retry-prompt-ok: runs the command again on another machine, a command with side effects.
+    <WithFacts facts={[{ value: t("runElsewhere.chipHint") }]}>
+      {(facts) => (
+        <span
+          {...facts}
+          className="cv-run-elsewhere-chip"
+          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a <button> may not sit in the row's <button>
+          role="button"
+          tabIndex={0}
+          data-find-skip
+          onClick={open}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") open(event);
+          }}
+        >
+          <Icon name="machine.remote" size={CHIP_ICON} row fit />
+          <span className="cv-run-elsewhere-chip__label">{t("runElsewhere.chip")}</span>
+        </span>
+      )}
+    </WithFacts>
   );
 }
 
@@ -167,7 +144,7 @@ export function RunElsewhereBelow({ toolCallId, command }: { toolCallId: string;
  * no control: the line is the answer, and the row goes on as it was. */
 function RunElsewhereLine({ text, busy }: { text: string; busy?: boolean }) {
   return (
-    <output className="cv-run-elsewhere-line" aria-busy={busy || undefined} title={text} data-find-skip>
+    <output className="cv-run-elsewhere-line" aria-busy={busy || undefined} data-find-skip>
       {text}
     </output>
   );
@@ -231,20 +208,19 @@ function RunElsewherePanel({
       <div className="cv-run-elsewhere__head">
         <span className="cv-run-elsewhere__title">{t("runElsewhere.title")}</span>
         {tree && (
-          <span className="cv-run-elsewhere__base" title={tree.origin}>
-            {t("runElsewhere.base", { commit: tree.base.slice(0, 9) })}
-          </span>
+          <WithFacts facts={[{ value: tree.origin, code: true }]}>
+            {(facts) => (
+              <span {...facts} className="cv-run-elsewhere__base">
+                {t("runElsewhere.base", { commit: tree.base.slice(0, 9) })}
+              </span>
+            )}
+          </WithFacts>
         )}
       </div>
       {plan.machines.length > 0 && (
         <div className="cv-run-elsewhere__machines" role="radiogroup" aria-label={t("runElsewhere.machine")}>
           {plan.machines.map((m) => (
-            <label
-              key={m.name}
-              className="cv-run-elsewhere__machine"
-              data-checked={m.name === machine || undefined}
-              title={m.ok ? undefined : m.why}
-            >
+            <label key={m.name} className="cv-run-elsewhere__machine" data-checked={m.name === machine || undefined}>
               <input
                 type="radio"
                 aria-label={m.name}
@@ -256,6 +232,8 @@ function RunElsewherePanel({
               />
               <Icon name="machine.remote" size={CHIP_ICON} row fit />
               <span>{m.name}</span>
+              {/* Why it cannot run here, as text: a disabled choice gets no hover (Chief, 2026-11-21). */}
+              {!m.ok && m.why && <span className="cv-run-elsewhere__why">{m.why}</span>}
             </label>
           ))}
         </div>
