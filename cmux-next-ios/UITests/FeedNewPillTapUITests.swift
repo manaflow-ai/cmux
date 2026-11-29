@@ -119,6 +119,12 @@ final class FeedNewPillTapUITests: XCTestCase {
         _ = XCTWaiter.wait(for: [live], timeout: 4)
         XCTAssertEqual(all.frame.minY, topFrame.minY, accuracy: 1,
                        "\(what): pushed off the top by new events\n\(app.tables["feed.list"].value as? String ?? "")")
+        // A full accessibility walk asks every row's frame, so the table asks heights it had only
+        // estimated: rows it had reset to the 140 pt estimate grew back in it with no offset kept, and
+        // the list jumped (cmux#66322). The list is still at its top after one.
+        _ = app.debugDescription
+        XCTAssertEqual(all.frame.minY, topFrame.minY, accuracy: 1,
+                       "\(what): moved off the top by an accessibility walk\n\(app.tables["feed.list"].value as? String ?? "")")
         XCTAssertTrue(app.navigationBars["Feed"].exists, "\(what): a row opened instead of the Feed staying shown")
         // Back to the Feed for the next round when a row opened.
         let back = app.navigationBars.buttons.firstMatch
