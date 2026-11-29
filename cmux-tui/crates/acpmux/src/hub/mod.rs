@@ -46,7 +46,6 @@ pub(crate) mod auto_evacuate;
 mod auto_give;
 // What Auto mode asks of a chat (`auto_session/`): its work, its record, its freeze.
 mod auto_hold;
-// What a chat waits on that wakes it by itself (the working shelf's count).
 pub(crate) mod auto_resume;
 // Chats settle alone: a merged or closed PR, idle days
 pub(crate) mod auto_settle;
@@ -1292,7 +1291,7 @@ pub struct Hub {
     pub(super) list_order: list_order::ListOrder,
     /// Client requests every connection serves now, each holding its work slot
     /// (`server/in_flight.rs`, `Hub::requests_in_flight`).
-    pub(crate) requests_in_flight: Arc<std::sync::atomic::AtomicUsize>,
+    pub(crate) requests_in_flight: Arc<AtomicUsize>,
     /// Each chat's spend and context as its harness recorded them (`usage_view.rs`).
     pub(crate) usage_stats: usage_view::UsageCache,
     /// `_acpmux/usage`'s last answer, kept by its list position (`usage_answer.rs`).
@@ -1302,7 +1301,7 @@ pub struct Hub {
     /// `_acpmux/models` replies now asking peers for theirs
     /// (`server/models_fanout.rs`): a remote asker meanwhile gets this
     /// daemon's own catalog, so mutual peers cannot ping-pong.
-    pub models_fanouts: std::sync::atomic::AtomicUsize,
+    pub models_fanouts: AtomicUsize,
     /// The sessions that may hold an ask, and those with pull requests (`review_queue.rs`).
     pub(crate) review_index: review_queue::Index,
     /// The approvals audit trail (`audit_log.rs`).
@@ -1320,7 +1319,7 @@ pub struct Hub {
     pub(crate) ws_shutdown: crate::server::WsShutdown,
     /// Set only by an explicit daemon restart/update handoff. Ordinary stops
     /// close clients normally so they do not immediately reconnect to a dead daemon.
-    pub(crate) restart_requested: std::sync::atomic::AtomicBool,
+    pub(crate) restart_requested: AtomicBool,
     /// Raised when a supervised task cannot go on: the daemon stops for a restart
     /// (`crate::supervise`).
     pub(crate) fatal: crate::supervise::Fatal,
@@ -1380,7 +1379,7 @@ pub struct Hub {
     pub(super) peer_notice_projection_hook: StdMutex<Option<Arc<peers::PeerNoticeProjectionHook>>>,
     /// Moves on with each `peer_add` (under the config lock): a reload whose file read began
     /// before one leaves the saved peers' boundaries and GitHub lending as that add left them.
-    pub(super) peer_config_gen: std::sync::atomic::AtomicU64,
+    pub(super) peer_config_gen: AtomicU64,
     /// The config's `usageWarnings` thresholds, set at start and on each reload
     /// (`catalog_reload.rs`): a summary reads them here, so a writer holding the config lock never
     /// swaps the configured rules for the defaults (`usage_warnings.rs`).
@@ -1439,7 +1438,7 @@ pub struct Hub {
     /// When each live list's probe last started (`hub/live_ages.rs`): a read probes an old one again.
     pub(super) live_ages: StdMutex<live_ages::LiveAges>,
     /// A check of the live lists' programs is running (`revalidate_live_models`): one at a time.
-    pub(super) live_binary_check: std::sync::atomic::AtomicBool,
+    pub(super) live_binary_check: AtomicBool,
     /// (harness, model) pairs whose backend refused them, with its message (model_availability.rs).
     pub(super) refused_models: StdMutex<HashMap<(String, String), String>>,
     /// False while the daemon finishes startup work (login environment,
@@ -1746,17 +1745,17 @@ pub struct Hub {
     pub(super) subsession_runs: Arc<subsession_runs::Runs>,
     /// `_acpmux/wait` requests subscribed and not yet answered (`server/wait.rs`), shown
     /// as `_acpmux/status` `openWaits`.
-    pub(crate) open_waits: std::sync::atomic::AtomicUsize,
+    pub(crate) open_waits: AtomicUsize,
     /// `session/update` lines built for attached connections since start (`server::deliver`): each
     /// copies, merges and encodes the record's params. HOT PATH AUDIT area F, row A4: once per record,
     /// not once per connection.
-    pub(crate) session_update_encodes: std::sync::atomic::AtomicU64,
+    pub(crate) session_update_encodes: AtomicU64,
     /// Session rows a watcher's delivery built (`server::deliver`): with N watchers, one per
     /// record, not N.
-    pub(crate) watcher_row_builds: std::sync::atomic::AtomicU64,
+    pub(crate) watcher_row_builds: AtomicU64,
     /// `_acpmux/wait` row evaluations since start (`server/wait.rs`): each builds the summaries of
     /// the chats it waits on. A streamed token must cost none (HOT PATH AUDIT area F, row A1).
-    pub(crate) wait_evaluations: std::sync::atomic::AtomicU64,
+    pub(crate) wait_evaluations: AtomicU64,
     /// Failed subagents waiting to be resumed, by chat (`subagent_retry.rs`).
     pub(super) subagent_retries: subagent_retry::Retries,
     /// Each chat's top-level subagents and their briefs, for a Resume (`subagent_resume.rs`).
@@ -1981,13 +1980,13 @@ impl Hub {
             usage_stats,
             usage_answers: Default::default(),
             ledger,
-            models_fanouts: std::sync::atomic::AtomicUsize::new(0),
+            models_fanouts: AtomicUsize::new(0),
             review_index: Default::default(),
             audit,
             shutdown: Notify::new(),
             scope: cmux_scope::Scope::new("acpmux hub"),
             ws_shutdown: Default::default(),
-            restart_requested: std::sync::atomic::AtomicBool::new(false),
+            restart_requested: AtomicBool::new(false),
             fatal: crate::supervise::Fatal::default(),
             started_at: now_ms(),
             peers: Default::default(),
@@ -2019,7 +2018,7 @@ impl Hub {
             cache_test_flush_pause: StdMutex::new(None),
             #[cfg(test)]
             peer_notice_projection_hook: StdMutex::new(None),
-            peer_config_gen: std::sync::atomic::AtomicU64::new(0),
+            peer_config_gen: AtomicU64::new(0),
             github_owners: Default::default(),
             channels: Default::default(),
             github_app: Default::default(),
@@ -2041,7 +2040,7 @@ impl Hub {
             known_efforts: StdMutex::new(HashMap::new()),
             live_rechecks: StdMutex::new(HashMap::new()),
             live_ages: StdMutex::new(live_ages::LiveAges::default()),
-            live_binary_check: std::sync::atomic::AtomicBool::new(false),
+            live_binary_check: AtomicBool::new(false),
             refused_models: StdMutex::new(HashMap::new()),
             startup_ready: tokio::sync::watch::channel(true).0,
             local_ready: tokio::sync::watch::channel(start_peers).0,
@@ -2568,7 +2567,7 @@ impl Hub {
         work: impl Fn(&Arc<Session>) + Sync,
     ) {
         let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8);
-        let next = std::sync::atomic::AtomicUsize::new(0);
+        let next = AtomicUsize::new(0);
         std::thread::scope(|scope| {
             for _ in 0..workers.min(sessions.len()) {
                 scope.spawn(|| {
@@ -2687,7 +2686,7 @@ impl Hub {
             bg_notifying: std::sync::atomic::AtomicU32::new(0),
             held_messages: StdMutex::new(std::collections::VecDeque::new()),
             unread_after_work: AtomicBool::new(false),
-            asks_in_flight: std::sync::atomic::AtomicUsize::new(0),
+            asks_in_flight: AtomicUsize::new(0),
             asks_landed: Notify::new(),
             rehydrate: AtomicBool::new(rehydrate),
             resume_cut_ask: AtomicBool::new(false),
@@ -2752,9 +2751,9 @@ impl Hub {
             state_seq: AtomicU64::new(0),
             summary_gen: AtomicU64::new(0),
             parent_print: AtomicU64::new(parent_print),
-            attached: std::sync::atomic::AtomicUsize::new(0),
-            hidden: std::sync::atomic::AtomicUsize::new(0),
-            idle: std::sync::atomic::AtomicUsize::new(0),
+            attached: AtomicUsize::new(0),
+            hidden: AtomicUsize::new(0),
+            idle: AtomicUsize::new(0),
             turn_ended_seq: AtomicU64::new(0),
             stderr_tail: StdMutex::new(std::collections::VecDeque::new()),
             exit_line: StdMutex::new(Default::default()),
@@ -2794,7 +2793,7 @@ impl Hub {
             wake_cause: StdMutex::new(None),
             policy_refusal: Default::default(),
             launch_backoff: Default::default(),
-            agent_requests: std::sync::atomic::AtomicUsize::new(0),
+            agent_requests: AtomicUsize::new(0),
             web_control_ended: AtomicBool::new(false),
             floor: Default::default(),
             subagents: Default::default(),
