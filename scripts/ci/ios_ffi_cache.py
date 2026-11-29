@@ -633,7 +633,7 @@ SEED_KEY_SECONDS = 60
 def seed_key(root):
     """ios_link_ffi_key.py's key of ROOT's HEAD and its input paths, or (None, why)."""
     script = pathlib.Path(__file__).resolve().with_name("ios_link_ffi_key.py")
-    # It needs tomllib (3.11+); a worker's python3 may be macOS's 3.9 (cmux28, 2026-11-29) beside Homebrew's.
+    # It needs tomllib (3.11+); a worker's python3 may be macOS's 3.9 (a fleet Mac, 2026-11-29) beside Homebrew's.
     python = sys.executable
     if sys.version_info < (3, 11):
         python = next((p for p in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3") if os.access(p, os.X_OK)),
