@@ -163,6 +163,8 @@ SWIFT_JOB_INPUTS = (
     "tests/test_check_app_personalities.sh",
     ".github/actions/setup-cmux-tui-rust/",
     ".github/actions/runner-cargo-home/",
+    # The warm target dir the sidebar layout reducer's cargo test sources on a self-hosted Mac (#66891).
+    "scripts/ci/fleet-rust-cache.sh",
     # check-app-ffi-pin.sh's sources (the pinned CCmuxAppFFI release) and the
     # sidebar layout reducer's cargo test.
     "cmux-tui/crates/cmux-app-ffi/",
@@ -204,6 +206,10 @@ SWIFT_JOB_INPUTS = (
     # CmuxNextAgentPane's relay policy tables are generated from it at build time (AgentPanePolicyPlugin).
     "cmux-tui/crates/cmux-agent-pane-policy/policy.json",
     "scripts/cmux-next/gen-agent-pane-policy-swift.py",
+    # CmuxNextWindowRules' FFI wire types are generated from its Rust source at build time
+    # (WindowRulesWireTypesPlugin), so a Rust type edit changes the Swift build without a repin.
+    "cmux-tui/crates/cmux-window-rules/src/",
+    "cmux-tui/bindings/codegen/swift_ffi/",
     "cmux-tui/rust-toolchain.toml",
     "scripts/cmux-next/build-app-ffi.sh",
 )
@@ -311,6 +317,8 @@ BUNDLE_INPUTS = (
     "scripts/cmux-next/build-agent-activity-web.sh",
     "scripts/cmux-next/build-optchat-inspector-web.sh",
     "scripts/cmux-next/build-web-bundles.sh", "scripts/cmux-next/web-bundle-key.py",
+    # The Node pin the bundles build on (web-bundle-key.py INPUTS).
+    ".node-version",
     # Files outside webviews/ that webviews sources import (web-bundle-key.py --inputs;
     # tests/test_web_bundle_key_inputs.sh keeps this list complete).
     "web/data/model-catalog/*", "Resources/markdown-viewer/viewer-navigation.js", "config/vite-plus/*",
@@ -319,6 +327,8 @@ BUNDLE_INPUTS = (
     "schemas/layout-grid/layout-grid.json",
     # The cloud catalog's wire types the Cloud page imports (src/pages/cloud/ops.ts).
     "clients/ts/cloud/src/generated.ts",
+    # The upstream-error vocabulary the failure card imports (src/agent-session/acpmux/failureCopy.ts, #62023).
+    "web/services/upstreamError.ts",
     "schemas/type-scale/type-scale.json",
     # The design scale the shared tooltip tokens import (src/ui/tooltipTokens.ts).
     "schemas/design-scale/design-scale.json",
@@ -415,6 +425,8 @@ NATIVE_SCRIPT_INPUTS = (
     "scripts/ci/macho_minos.py", "scripts/ci/cmux_tui_tree_key.py",
     "scripts/ci/lib/signing-runtime-guard.sh", "scripts/ci/signing-keychain.sh",
     "scripts/ci/nightly_version.py", "scripts/ci/swift_incremental_diagnostics.py",
+    # The job deadline pin-cmux-tui.sh sources for its rate-limit waits (#67214).
+    "scripts/ci/job_deadline.sh",
     # The app's daemon capability list, which a build phase checks the bundled daemon against (also a
     # daemon input), and the Rust cache helper the Chief build phase runs.
     "plans/cmux-next/daemon-capabilities.json", "scripts/ci/fleet-rust-cache.sh",

@@ -27,7 +27,7 @@ enum PersonalSidebar {
                                  newRows: newRows(daemon, machines, doc, session))
         }
         let rows = rows(of: session, personal)
-        let ordered = order(workspaces, ranks: personal.workspaceRanks(session: session))
+        let ordered = order(workspaces, rows: rows, orderedRows: personal.workspacesInOrder(session: session))
         let known = Set(groups.map(\.id))
         let group = { (workspace: WorkspaceModel) in rows[workspace.key?.rawValue ?? workspace.id]?.group }
         var sections = [SidebarSection(group: nil, workspaces: ordered.filter { group($0).map { !known.contains($0) } ?? true })]
@@ -54,7 +54,8 @@ enum PersonalSidebar {
                                  newRows: newRows(daemon, machines, doc, session))
                 .flatMap(\.workspaces).map(\.id)
         }
-        return order(daemon.store.workspaces, ranks: personal.workspaceRanks(session: session)).map(\.id)
+        return order(daemon.store.workspaces, rows: rows(of: session, personal),
+                     orderedRows: personal.workspacesInOrder(session: session)).map(\.id)
     }
 
     /// The daemon's mixed order (`sidebar_workspace_ids` in cmux-tui
@@ -70,7 +71,7 @@ enum PersonalSidebar {
                               personal: PersonalStore, keepsEmptyGroups: Bool, newRows: NewRows = { _, _ in (.last, true) }) -> [SidebarSection] {
         let all = personal.workspacesInOrder // sorted once per change of the list, not on every pass
         let rows = rows(of: session, personal)
-        let ordered = order(workspaces, ranks: personal.workspaceRanks(session: session))
+        let ordered = order(workspaces, rows: rows, orderedRows: personal.workspacesInOrder(session: session))
         let known = Set(groups.map(\.id))
         let byKey = Dictionary(ordered.map { (rowKey($0), $0) }, uniquingKeysWith: { first, _ in first })
         // One pass each (O(n + groups)), not a scan of every workspace per group or of every group per row.
@@ -135,28 +136,30 @@ enum PersonalSidebar {
         let personal = machines.local.store.personal
         guard personal.isLoaded, let session = daemon.store.registryID else { return workspaces }
         let rows = rows(of: session, personal)
-        let ordered = order(workspaces, ranks: personal.workspaceRanks(session: session))
+        let ordered = order(workspaces, rows: rows, orderedRows: personal.workspacesInOrder(session: session))
         let fresh = ordered.filter { rows[rowKey($0)] == nil }, place = newRows(daemon, machines, doc, session)(ordered, fresh).place
         guard place != .last, !fresh.isEmpty else { return ordered }
         return SidebarDocSections.insertNew(fresh, place, into: ordered.filter { rows[rowKey($0)] != nil })
     }
 
     /// Rowed workspaces by personal position, then the rest in daemon order.
-    /// `ranks` (`PersonalStore.workspaceRanks(session:)`) is built once when personal state changes, so a pass costs
-    /// O(k log k) in the k workspaces it orders. Walking every personal row of every session instead made each call
-    /// O(all rows), and the sidebar calls it per section and per unplaced batch: a 2.8 s main-thread hang in
-    /// `reconcileMembership` (cmuxterm-hq#40729).
-    static func order(_ workspaces: [WorkspaceModel], ranks: [String: Int]) -> [WorkspaceModel] {
+    /// `PersonalStore.workspacesInOrder` is sorted once when personal state changes. Walking that
+    /// projection makes each sidebar pass O(n), instead of reading each tracked workspace key in
+    /// an O(n log n) comparator (260-280 ms per reconcile at 1,000 workspaces).
+    static func order(_ workspaces: [WorkspaceModel], rows: [String: PersonalWorkspace],
+                      orderedRows: [PersonalWorkspace]) -> [WorkspaceModel] {
         guard !workspaces.isEmpty else { return [] }
-        var seen = Set<String>(), rowed: [(rank: Int, workspace: WorkspaceModel)] = [], rest: [WorkspaceModel] = []
-        for workspace in workspaces {
-            let key = rowKey(workspace)
-            // A second workspace with a placed key lists once, as before; unranked rows keep the daemon's order.
-            if let rank = ranks[key] {
-                if seen.insert(key).inserted { rowed.append((rank, workspace)) }
-            } else { rest.append(workspace) }
+        var byKey = Dictionary(workspaces.map { (rowKey($0), $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        var ordered: [WorkspaceModel] = []
+        ordered.reserveCapacity(workspaces.count)
+        for personal in orderedRows {
+            let key = personal.workspaceKey.rawValue
+            guard let row = rows[key], row == personal, seen.insert(key).inserted, let workspace = byKey.removeValue(forKey: key) else { continue }
+            ordered.append(workspace)
         }
-        rowed.sort { $0.rank < $1.rank } // one rank per key: no ties
-        return rowed.map(\.workspace) + rest
+        // Rows with no personal position retain the daemon's order.
+        ordered.append(contentsOf: workspaces.filter { byKey[rowKey($0)] != nil })
+        return ordered
     }
 }

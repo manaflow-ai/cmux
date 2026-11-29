@@ -21,13 +21,13 @@ fn send(mux: &Arc<Mux>, client: u64, line: &str) -> Value {
     let (writer, outbound) = writer();
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
-    let transport = mux.control_clients.transport_of(client).unwrap();
+    let transport = mux.control_clients().transport_of(client).unwrap();
     handle_connection_frame(mux, client, transport, line, &writer, &scheduler);
     serde_json::from_str(&outbound.try_pop().expect("a reply")).unwrap()
 }
 
 fn role(mux: &Mux, client: u64) -> Option<Option<VmKind>> {
-    mux.control_clients.state.lock().unwrap().clients.get(&client).unwrap().native_vm_kind
+    mux.control_clients().state.lock().unwrap().clients.get(&client).unwrap().native_vm_kind
 }
 
 #[test]
@@ -38,7 +38,7 @@ fn a_stamped_team_or_roleless_stream_cannot_start_on_the_callers_owner_word() {
         (None, Err(Refusal::HostUnverified)),
     ] {
         let mux = mux();
-        let client = mux.control_clients.register(ClientTransport::Unix, writer().0);
+        let client = mux.control_clients().register(ClientTransport::Unix, writer().0);
         let reply = send(&mux, client, &cmux_link::carrier_role::line(stamped));
         assert_eq!(reply["ok"], json!(true), "{stamped:?}: {reply}");
         assert_eq!(reply["id"], json!(cmux_link::carrier_role::REQUEST_ID));
@@ -51,7 +51,7 @@ fn a_stamped_team_or_roleless_stream_cannot_start_on_the_callers_owner_word() {
 #[test]
 fn the_persons_bytes_after_the_stamp_cannot_replace_it() {
     let mux = mux();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer().0);
+    let client = mux.control_clients().register(ClientTransport::Unix, writer().0);
     assert_eq!(
         send(&mux, client, &cmux_link::carrier_role::line(Some(VmKind::Team)))["ok"],
         json!(true)
@@ -68,7 +68,7 @@ fn the_persons_bytes_after_the_stamp_cannot_replace_it() {
 #[test]
 fn an_unstamped_local_connection_keeps_the_callers_word() {
     let mux = mux();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer().0);
+    let client = mux.control_clients().register(ClientTransport::Unix, writer().0);
     assert_eq!(role(&mux, client), None);
     assert_eq!(mux.agent_host_gate(client, Some("owner")), Ok(()));
     assert_eq!(mux.agent_host_gate(client, None), Err(Refusal::HostUnverified));
@@ -77,7 +77,7 @@ fn an_unstamped_local_connection_keeps_the_callers_word() {
 #[test]
 fn a_malformed_stamp_binds_nothing() {
     let mux = mux();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer().0);
+    let client = mux.control_clients().register(ClientTransport::Unix, writer().0);
     for bad in [
         r#"{"cmd":"carrier-role","id":1}"#,
         r#"{"cmd":"carrier-role","id":1,"vmk":"admin"}"#,
@@ -92,7 +92,7 @@ fn a_malformed_stamp_binds_nothing() {
 #[test]
 fn only_a_unix_connection_takes_a_stamp() {
     let mux = mux();
-    let client = mux.control_clients.register(ClientTransport::WebSocket, writer().0);
+    let client = mux.control_clients().register(ClientTransport::WebSocket, writer().0);
     let reply = send(&mux, client, &cmux_link::carrier_role::line(Some(VmKind::Owner)));
     assert_eq!(reply["ok"], json!(false), "{reply}");
     assert_eq!(role(&mux, client), None);
@@ -104,7 +104,7 @@ fn only_a_unix_connection_takes_a_stamp() {
 #[test]
 fn an_unknown_commands_reply_fits_the_session_hosts_read_bound() {
     let mux = mux();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer().0);
+    let client = mux.control_clients().register(ClientTransport::Unix, writer().0);
     let (writer, outbound) = writer();
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
