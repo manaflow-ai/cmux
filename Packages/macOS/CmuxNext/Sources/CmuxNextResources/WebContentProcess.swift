@@ -9,7 +9,7 @@ public struct WebContentProcess {
     /// The process id; nil before the first load or after the process ended.
     @MainActor
     public static func identifier(of webView: WKWebView) -> Int32? {
-        guard let pid = (CheckedKVC.get("_webProcessIdentifier", of: webView) as? NSNumber)?.int32Value, pid > 0 else { return nil }
+        guard let pid = (webView.checkedValue(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value, pid > 0 else { return nil }
         return pid
     }
 }

@@ -10,28 +10,28 @@ import WebKit
     @Test func webViewKeysResolve() {
         let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
         for key in ["drawsBackground", "addsVisitedLinks", "overrideDeviceScaleFactor"] {
-            #expect(CheckedKVC.hasSetter(webView, forKey: key), "WKWebView has no KVC setter for \(key)")
+            #expect(webView.hasKVCSetter(forKey: key), "WKWebView has no KVC setter for \(key)")
         }
         for key in ["addsVisitedLinks", "_webProcessIdentifier", "_webProcessIsResponsive"] {
-            #expect(CheckedKVC.hasGetter(webView, forKey: key), "WKWebView has no KVC getter for \(key)")
+            #expect(webView.hasKVCGetter(forKey: key), "WKWebView has no KVC getter for \(key)")
         }
         // The key that crashed Nightly: KVC's setter search for it finds nothing.
-        #expect(!CheckedKVC.hasSetter(webView, forKey: "_addsVisitedLinks"))
+        #expect(!webView.hasKVCSetter(forKey: "_addsVisitedLinks"))
     }
 
     @Test func preferenceKeysResolve() {
         let preferences = WKPreferences()
         for key in ["developerExtrasEnabled", "allowsPictureInPictureMediaPlayback"] {
-            #expect(CheckedKVC.hasSetter(preferences, forKey: key), "WKPreferences has no KVC setter for \(key)")
+            #expect(preferences.hasKVCSetter(forKey: key), "WKPreferences has no KVC setter for \(key)")
         }
     }
 
     /// A bare web view's default depends on its process (off outside an app); the switch sets both ways.
     @Test func theVisitedLinksSwitchSetsBothWays() {
         let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
-        #expect(CheckedKVC.set("addsVisitedLinks", to: true, on: webView))
-        #expect((CheckedKVC.get("addsVisitedLinks", of: webView) as? NSNumber)?.boolValue == true)
-        #expect(CheckedKVC.set("addsVisitedLinks", to: false, on: webView))
-        #expect((CheckedKVC.get("addsVisitedLinks", of: webView) as? NSNumber)?.boolValue == false)
+        #expect(webView.setCheckedValue(true, forKey: "addsVisitedLinks"))
+        #expect((webView.checkedValue(forKey: "addsVisitedLinks") as? NSNumber)?.boolValue == true)
+        #expect(webView.setCheckedValue(false, forKey: "addsVisitedLinks"))
+        #expect((webView.checkedValue(forKey: "addsVisitedLinks") as? NSNumber)?.boolValue == false)
     }
 }

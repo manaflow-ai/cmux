@@ -48,7 +48,7 @@ public struct PageTermination: Equatable, Sendable {
     /// the first load, after the process ended, or on a WebKit without the SPI.
     @MainActor
     public static func webContentPid(of webView: WKWebView) -> Int32 {
-        guard let pid = (CheckedKVC.get("_webProcessIdentifier", of: webView) as? NSNumber)?.int32Value, pid > 0 else { return 0 }
+        guard let pid = (webView.checkedValue(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value, pid > 0 else { return 0 }
         return pid
     }
 }

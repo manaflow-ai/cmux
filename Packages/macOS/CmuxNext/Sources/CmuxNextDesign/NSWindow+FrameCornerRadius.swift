@@ -10,7 +10,7 @@ extension NSWindow {
     /// a Chromium page masks itself to it, and a floating pane's corners follow it.
     public var frameCornerRadius: CGFloat {
         if styleMask.contains(.fullScreen) || !styleMask.contains(.titled) { return 0 }
-        let reported = (CheckedKVC.get("_cornerRadius", of: self) as? NSNumber).map { CGFloat($0.doubleValue) }
+        let reported = (self.checkedValue(forKey: "_cornerRadius") as? NSNumber).map { CGFloat($0.doubleValue) }
         return Metrics.drawnWindowCornerRadius(reported: reported, macOSMajor: Self.runningMacOSMajor)
     }
 

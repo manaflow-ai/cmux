@@ -33,7 +33,7 @@ final class SystemWebAuthRequest: WebAuthSessionRequest {
     static func callback(of callback: ASWebAuthenticationSession.Callback?) -> WebAuthCallback {
         guard let object = callback as NSObject? else { return .none }
         func string(_ key: String) -> String? {
-            guard let value = CheckedKVC.get(key, of: object) as? String,
+            guard let value = object.checkedValue(forKey: key) as? String,
                   !value.isEmpty else { return nil }
             return value
         }

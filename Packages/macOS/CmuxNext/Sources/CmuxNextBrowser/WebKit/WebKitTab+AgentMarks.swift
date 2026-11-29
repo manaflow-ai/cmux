@@ -27,12 +27,12 @@ enum WebKitVisitedLinks {
     static let key = "addsVisitedLinks"
 
     static func stopAdding(_ webView: WKWebView) {
-        CheckedKVC.set(key, to: false, on: webView)
+        webView.setCheckedValue(false, forKey: key)
     }
 
     /// Whether `webView` adds its loads as visited links (nil: this WebKit has no switch).
     static func adds(_ webView: WKWebView) -> Bool? {
-        guard CheckedKVC.hasSetter(webView, forKey: key) else { return nil }
-        return (CheckedKVC.get(key, of: webView) as? NSNumber)?.boolValue
+        guard webView.hasKVCSetter(forKey: key) else { return nil }
+        return (webView.checkedValue(forKey: key) as? NSNumber)?.boolValue
     }
 }

@@ -47,16 +47,16 @@ enum FrameTree {
     /// `infos` (the record's url is read from the info itself); a node without an info or a frame
     /// id has none, and Rust drops it with its children.
     private static func node(_ node: AnyObject, into infos: inout [WKFrameInfo]) -> [String: Any] {
-        guard let node = node as? NSObject, let info = CheckedKVC.get("info", of: node) as? WKFrameInfo,
+        guard let node = node as? NSObject, let info = node.checkedValue(forKey: "info") as? WKFrameInfo,
               let id = frameID(info) else { return [:] }
         infos.append(info)
-        let children = ((CheckedKVC.get("childFrames", of: node) as? [AnyObject]) ?? []).map { self.node($0, into: &infos) }
+        let children = ((node.checkedValue(forKey: "childFrames") as? [AnyObject]) ?? []).map { self.node($0, into: &infos) }
         return ["frameId": id, "url": String(infos.count - 1), "children": children]
     }
 
     static func frameID(_ info: WKFrameInfo) -> String? {
-        guard let handle = CheckedKVC.get("_handle", of: info) as? NSObject,
-              let id = CheckedKVC.get("frameID", of: handle) as? NSNumber else { return nil }
+        guard let handle = info.checkedValue(forKey: "_handle") as? NSObject,
+              let id = handle.checkedValue(forKey: "frameID") as? NSNumber else { return nil }
         return String(id.uint64Value)
     }
 }

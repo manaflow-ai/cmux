@@ -36,8 +36,8 @@ class RawKVC(unittest.TestCase):
 
     def test_checked_kvc_comments_and_strings_pass(self):
         text = (
-            "CheckedKVC.set(\"drawsBackground\", to: false, on: webView)\n"
-            "let pid = CheckedKVC.get(\"_webProcessIdentifier\", of: webView)\n"
+            "webView.setCheckedValue(false, forKey: \"drawsBackground\")\n"
+            "let pid = webView.checkedValue(forKey: \"_webProcessIdentifier\")\n"
             "// webView.setValue(false, forKey: \"drawsBackground\")\n"
             "let js = \"el.value(forKey: x)\"\n"
             "dict.object(forKey: \"k\"); defaults.set(1, forKey: \"k\")\n"

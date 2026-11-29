@@ -32,7 +32,7 @@ public extension WKPreferences {
         let selector = NSSelectorFromString("_features")
         let type: AnyObject = WKPreferences.self
         guard type.responds(to: selector), let features = type.perform(selector)?.takeUnretainedValue() as? [NSObject] else { return nil }
-        return features.first { CheckedKVC.get("key", of: $0) as? String == key }
+        return features.first { $0.checkedValue(forKey: "key") as? String == key }
     }
 }
 

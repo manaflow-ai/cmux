@@ -34,7 +34,7 @@ public struct WebKitInspector {
     /// Whether the inspector is shown.
     public var isVisible: Bool {
         guard let inspector else { return false }
-        return CheckedKVC.get("visible", of: inspector) as? Bool ?? false
+        return inspector.checkedValue(forKey: "visible") as? Bool ?? false
     }
 
     /// Shows the inspector; with `panel`, on that tab when WebKit can
@@ -52,7 +52,7 @@ public struct WebKitInspector {
     /// (Safari's Develop > Start Element Selection).
     public func inspectElement() {
         call("show")
-        let active = inspector.flatMap { CheckedKVC.get("elementSelectionActive", of: $0) as? Bool } ?? false
+        let active = inspector.flatMap { $0.checkedValue(forKey: "elementSelectionActive") as? Bool } ?? false
         if !active { call("toggleElementSelection") }
     }
 

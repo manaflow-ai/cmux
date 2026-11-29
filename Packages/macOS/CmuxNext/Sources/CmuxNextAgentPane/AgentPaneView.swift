@@ -365,7 +365,7 @@ public final class AgentPaneView: NSView {
         // macOS has no public switch, so this uses WebKit's
         // `_setDrawsBackground:` SPI through checked KVC (as `WebKitTab`
         // does); without it the pane keeps WebKit's backing.
-        CheckedKVC.set("drawsBackground", to: false, on: webView)
+        webView.setCheckedValue(false, forKey: "drawsBackground")
         // Web Inspector and profiling for the pane in every build (Inspect Element, Cmd-Opt-I).
         webView.isInspectable = true
         model.onSaveFile = { [weak self] save in try await self?.savePanel.save(save, window: self?.window) ?? false }

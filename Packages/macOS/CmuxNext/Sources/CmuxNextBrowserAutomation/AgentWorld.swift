@@ -33,8 +33,8 @@ enum AgentWorld {
               (WKContentWorld.self as AnyObject).responds(to: make) else {
             return .world(name: name)
         }
-        CheckedKVC.set("allowAccessToClosedShadowRoots", to: true, on: config)
-        CheckedKVC.set("name", to: name, on: config)
+        config.setCheckedValue(true, forKey: "allowAccessToClosedShadowRoots")
+        config.setCheckedValue(name, forKey: "name")
         guard let world = (WKContentWorld.self as AnyObject).perform(make, with: config)?.takeUnretainedValue() as? WKContentWorld else {
             return .world(name: name)
         }

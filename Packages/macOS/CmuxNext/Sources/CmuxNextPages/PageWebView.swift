@@ -609,7 +609,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// Makes `webView` transparent: WebKit's opaque backing would hide the window's backdrop.
     /// macOS has no public switch, so this uses `_setDrawsBackground:` through checked KVC.
     static func clearBackground(of webView: WKWebView) {
-        CheckedKVC.set("drawsBackground", to: false, on: webView)
+        webView.setCheckedValue(false, forKey: "drawsBackground")
         webView.underPageBackgroundColor = .clear
     }
 

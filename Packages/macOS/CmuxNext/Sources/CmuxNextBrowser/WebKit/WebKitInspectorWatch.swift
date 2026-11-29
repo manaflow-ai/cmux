@@ -44,7 +44,7 @@ public final class WebKitInspectorWatch: NSObject {
     }
 
     private func read() {
-        let visible = Self.inspector(of: webView).map { CheckedKVC.get("visible", of: $0) as? Bool ?? false } ?? false
+        let visible = Self.inspector(of: webView).map { $0.checkedValue(forKey: "visible") as? Bool ?? false } ?? false
         if visible != isVisible { isVisible = visible }
     }
 

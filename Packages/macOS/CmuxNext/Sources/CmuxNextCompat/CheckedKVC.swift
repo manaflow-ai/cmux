@@ -12,51 +12,51 @@ public import Foundation
 /// exactly the selectors of KVC's own accessor search (NSKeyValueCoding.h, "Accessor Search Patterns"),
 /// and skip the call when none exists. `scripts/cmux-next/check-crash-safety.sh` fails on raw KVC in
 /// CmuxNext's sources outside this file.
-public enum CheckedKVC {
-    /// The value of `key`, or nil when `object` has no getter KVC would find for it.
-    public static func get(_ key: String, of object: NSObject) -> Any? {
-        guard hasGetter(object, forKey: key) else { return nil }
-        // crash-allow: KVC calls one of the getters hasGetter just found on the object, so no NSUnknownKeyException.
-        return object.value(forKey: key)
+public extension NSObject {
+    /// The value of `key`, or nil when the receiver has no getter KVC would find for it.
+    func checkedValue(forKey key: String) -> Any? {
+        guard hasKVCGetter(forKey: key) else { return nil }
+        // crash-allow: KVC calls one of the getters hasKVCGetter just found on the object, so no NSUnknownKeyException.
+        return value(forKey: key)
     }
 
-    /// Sets `key` on `object` when it has a setter KVC would call for it; false (nothing set) otherwise.
+    /// Sets `key` on the receiver when it has a setter KVC would call for it; false (nothing set) otherwise.
     @discardableResult
-    public static func set(_ key: String, to value: Any?, on object: NSObject) -> Bool {
-        guard hasSetter(object, forKey: key) else { return false }
-        // crash-allow: KVC calls one of the setters hasSetter just found on the object, so no NSUnknownKeyException.
-        object.setValue(value, forKey: key)
+    func setCheckedValue(_ value: Any?, forKey key: String) -> Bool {
+        guard hasKVCSetter(forKey: key) else { return false }
+        // crash-allow: KVC calls one of the setters hasKVCSetter just found on the object, so no NSUnknownKeyException.
+        setValue(value, forKey: key)
         return true
     }
 
-    /// Whether `object` has one of the getters KVC's `valueForKey:` tries for `key`:
+    /// Whether the receiver has one of the getters KVC's `valueForKey:` tries for `key`:
     /// `get<Key>`, `<key>`, `is<Key>`, `_<key>`.
-    public static func hasGetter(_ object: NSObject, forKey key: String) -> Bool {
-        getterNames(forKey: key).contains { object.responds(to: selector($0)) }
+    func hasKVCGetter(forKey key: String) -> Bool {
+        Self.kvcGetterNames(forKey: key).contains { responds(to: Self.kvcSelector($0)) }
     }
 
-    /// Whether `object` has one of the setters KVC's `setValue:forKey:` tries for `key`:
+    /// Whether the receiver has one of the setters KVC's `setValue:forKey:` tries for `key`:
     /// `set<Key>:`, `_set<Key>:`.
-    public static func hasSetter(_ object: NSObject, forKey key: String) -> Bool {
-        setterNames(forKey: key).contains { object.responds(to: selector($0)) }
+    func hasKVCSetter(forKey key: String) -> Bool {
+        Self.kvcSetterNames(forKey: key).contains { responds(to: Self.kvcSelector($0)) }
     }
 
-    static func getterNames(forKey key: String) -> [String] {
-        let upper = capitalized(key)
+    internal static func kvcGetterNames(forKey key: String) -> [String] {
+        let upper = kvcCapitalized(key)
         return ["get\(upper)", key, "is\(upper)", "_\(key)"]
     }
 
-    static func setterNames(forKey key: String) -> [String] {
-        let upper = capitalized(key)
+    internal static func kvcSetterNames(forKey key: String) -> [String] {
+        let upper = kvcCapitalized(key)
         return ["set\(upper):", "_set\(upper):"]
     }
 
     /// KVC upper-cases only the key's first character; `_x` stays `_x` (so `set_x:`, not `_setX:`).
-    private static func capitalized(_ key: String) -> String {
+    private static func kvcCapitalized(_ key: String) -> String {
         key.prefix(1).uppercased() + key.dropFirst()
     }
 
-    private static func selector(_ name: String) -> Selector {
+    private static func kvcSelector(_ name: String) -> Selector {
         // crash-allow: making a selector from a string never raises; it is only passed to responds(to:).
         NSSelectorFromString(name)
     }

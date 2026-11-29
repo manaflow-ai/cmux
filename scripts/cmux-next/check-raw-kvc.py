@@ -83,7 +83,7 @@ def violations(root: str, rels: list[str]) -> list[str]:
         if len(found) > allowed:
             for line in found:
                 failures.append(f"{rel}:{line}: raw KVC (setValue/value forKey:) can raise NSUnknownKeyException; "
-                                "use CheckedKVC.set(_:to:on:) / CheckedKVC.get(_:of:)")
+                                "use object.setCheckedValue(_:forKey:) / object.checkedValue(forKey:)")
     return failures
 
 

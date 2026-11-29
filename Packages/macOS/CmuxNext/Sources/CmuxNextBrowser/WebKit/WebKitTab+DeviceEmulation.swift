@@ -29,6 +29,6 @@ extension WebKitTab: BrowserEmulating {
     /// 0 clears the override (the window's backing scale again).
     private func setOverrideDeviceScaleFactor(_ factor: CGFloat) {
         // KVC finds the private _setOverrideDeviceScaleFactor:; a WebKit without it is skipped.
-        CheckedKVC.set("overrideDeviceScaleFactor", to: factor, on: webView)
+        webView.setCheckedValue(factor, forKey: "overrideDeviceScaleFactor")
     }
 }

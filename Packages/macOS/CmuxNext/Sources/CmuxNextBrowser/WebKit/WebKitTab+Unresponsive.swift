@@ -66,6 +66,6 @@ extension WebKitTab: BrowserHangAnswering {
 
     /// Whether the page's web content process answers now (WebKit's `_webProcessIsResponsive`).
     var webProcessIsResponsive: Bool {
-        (CheckedKVC.get("_webProcessIsResponsive", of: webView) as? Bool) ?? true
+        (webView.checkedValue(forKey: "_webProcessIsResponsive") as? Bool) ?? true
     }
 }

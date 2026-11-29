@@ -45,7 +45,7 @@ public final class AgentActivityHostView: NSView {
         webView.autoresizingMask = [.width, .height]
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsLinkPreview = false
-        CheckedKVC.set("drawsBackground", to: false, on: webView)
+        webView.setCheckedValue(false, forKey: "drawsBackground")
         // Web Inspector in every build (Inspect Element, Cmd-Opt-I).
         webView.isInspectable = true
         bridge.view = self
