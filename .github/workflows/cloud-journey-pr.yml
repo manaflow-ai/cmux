@@ -285,7 +285,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           LABELED: ${{ contains(github.event.pull_request.labels.*.name, 'repo-seed') }}
         run: |
-          if [ "$LABELED" = true ] || gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename' 2>/dev/null | grep -qx 'scripts/cmux-next/cloud-journey-repo-seed.ts'; then
+          if [ "$LABELED" = true ] || gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename' 2>/dev/null | grep -x 'scripts/cmux-next/cloud-journey-repo-seed.ts' >/dev/null; then
             echo runs=3 >> "$GITHUB_OUTPUT"
           fi
       - name: Cloud journey (staging, this pull request's CLI)
