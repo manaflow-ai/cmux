@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # iOS e2e terminal driver: the six-step terminal script of the PR e2e gate.
 #
-# Runs against an ALREADY signed-in, paired, connected tagged pair: the pair
-# the ios-e2e workflow launches. (The local source, the app-rpc modes of
-# scripts/run-iroh-release-gate.sh, is refused: the cmux-next Mac app no
-# longer runs the iroh phone listener.) This script only drives and
+# Runs against an ALREADY signed-in, paired, connected pair: cmux NEXT on the
+# Mac and cmux NEXT on iPhone (cmux-next-ios), as the pair-e2e rig leaves them
+# (scripts/ci/cmux_next_pair_e2e.py --terminal, which the ios-e2e workflow's
+# mac-ios-e2e job runs through `cmux-next-ios-sim.sh pair-e2e terminal`). With
+# --socket the Mac side is read from that app's control socket
+# (`debug.surfaces` with its viewport text); without it, from the tagged
+# debug socket through scripts/cmux-debug-cli.sh. This script only drives and
 # asserts; it never builds, signs in, or pairs.
 #
 # Every step asserts BOTH sides of the transport:
 #   - phone side: simulator screenshot + Vision OCR (what actually rendered)
-#   - Mac side:   tagged debug socket (what the real shell actually received)
+#   - Mac side:   the Mac app's own terminal text (what the real shell actually received)
 # One side alone can lie (an echo can render locally without reaching the
 # Mac; the Mac can accept input the phone never repaints after).
 #
@@ -35,10 +38,13 @@ STEP_TIMEOUT=45
 BACKGROUND_SECONDS="${CMUX_E2E_BACKGROUND_SECONDS:-0}"
 VIDEO_PATH="${CMUX_E2E_VIDEO:-}"
 VIDEO_PID=""
+SIM_SET=""
+MAC_SOCKET=""
 
 usage() {
   cat <<'EOF'
 Usage: scripts/e2e/ios-e2e-run.sh --tag <tag> --sim-udid <udid> --evidence-dir <dir>
+       [--sim-set <dir>] [--socket <cmux NEXT control socket>]
        [--bundle-id <id>] [--workspace-id <id>] [--surface-id <id>]
        [--step-timeout <seconds>] [--background-seconds <seconds>]
        [--video <path>]
@@ -50,6 +56,8 @@ while [[ $# -gt 0 ]]; do
     --tag) TAG="${2:-}"; shift 2 ;;
     --sim-udid) SIM_UDID="${2:-}"; shift 2 ;;
     --evidence-dir) EVIDENCE_DIR="${2:-}"; shift 2 ;;
+    --sim-set) SIM_SET="${2:-}"; shift 2 ;;
+    --socket) MAC_SOCKET="${2:-}"; shift 2 ;;
     --bundle-id) BUNDLE_ID="${2:-}"; shift 2 ;;
     --workspace-id) WORKSPACE_ID="${2:-}"; shift 2 ;;
     --surface-id) SURFACE_ID="${2:-}"; shift 2 ;;
@@ -69,8 +77,11 @@ done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-SOCKET="/tmp/cmux-debug-${TAG}.sock"
+SOCKET="${MAC_SOCKET:-/tmp/cmux-debug-${TAG}.sock}"
 AXE="${CMUX_E2E_AXE:-axe}"
+# The rig's simulators live in their own device set (simctl --set).
+SIMCTL=(xcrun simctl)
+[[ -n "$SIM_SET" ]] && SIMCTL+=(--set "$SIM_SET")
 mkdir -p "$EVIDENCE_DIR"
 
 cleanup() {
@@ -92,7 +103,7 @@ PY
 
 if [[ -n "$VIDEO_PATH" ]]; then
   mkdir -p "$(dirname "$VIDEO_PATH")"
-  xcrun simctl io "$SIM_UDID" recordVideo --codec=h264 "$VIDEO_PATH" >/dev/null 2>&1 &
+  "${SIMCTL[@]}" io "$SIM_UDID" recordVideo --codec=h264 "$VIDEO_PATH" >/dev/null 2>&1 &
   VIDEO_PID=$!
 fi
 
@@ -106,6 +117,11 @@ TIMINGS_FILE="$EVIDENCE_DIR/steps.jsonl"
 fail() {
   echo "E2E FAIL step=$STEP_NAME: $*" >&2
   shot "failure"
+  # What the Mac app's panes showed at the failure (cmux NEXT: debug.surfaces with text).
+  if [[ -n "$MAC_SOCKET" ]]; then
+    mac_rpc debug.surfaces '{"text":true}' > "$EVIDENCE_DIR/mac-surfaces.json" 2>/dev/null || true
+  fi
+  "$AXE" describe-ui --udid "$SIM_UDID" > "$EVIDENCE_DIR/phone-ui.json" 2>/dev/null || true
   # Keep a stable final line for CI result parsers and failure attribution.
   echo "E2E FAIL step=$STEP_NAME" >&2
   exit 1
@@ -127,7 +143,7 @@ step_done() {
 }
 
 shot() {
-  xcrun simctl io "$SIM_UDID" screenshot \
+  "${SIMCTL[@]}" io "$SIM_UDID" screenshot \
     "$EVIDENCE_DIR/$(printf '%02d' "$STEP_INDEX")-$STEP_NAME-$1.png" 2>/dev/null || true
 }
 
@@ -140,12 +156,54 @@ ocr_build() {
 
 phone_text() {
   local png="$EVIDENCE_DIR/.probe.png"
-  xcrun simctl io "$SIM_UDID" screenshot "$png" >/dev/null 2>&1 || return 1
+  "${SIMCTL[@]}" io "$SIM_UDID" screenshot "$png" >/dev/null 2>&1 || return 1
   "$OCR_BIN" "$png" 2>/dev/null || true
 }
 
+# One call on the cmux NEXT control socket (a JSON line in, a JSON line out): its result, or
+# nothing when the app does not answer.
+mac_rpc() {
+  local params="${2:-}"
+  [[ -n "$params" ]] || params='{}'
+  /usr/bin/python3 - "$SOCKET" "$1" "$params" <<'PY_RPC'
+import json, socket, sys
+path, method, params = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+try:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+        conn.settimeout(20)
+        conn.connect(path)
+        conn.sendall((json.dumps({"id": 1, "method": method, "params": params}) + "\n").encode())
+        buf = b""
+        while not buf.endswith(b"\n"):
+            chunk = conn.recv(1 << 20)
+            if not chunk:
+                break
+            buf += chunk
+    reply = json.loads(buf)
+except (OSError, ValueError):
+    sys.exit(1)
+if not reply.get("ok"):
+    sys.exit(1)
+print(json.dumps(reply.get("result")))
+PY_RPC
+}
+
 mac_text() {
-  if [[ -n "$WORKSPACE_ID" ]]; then
+  if [[ -n "$MAC_SOCKET" ]]; then
+    # Every terminal pane's viewport text on the Mac (debug.surfaces, text: true): the
+    # rig's Mac has one terminal workspace, the one the phone opened.
+    mac_rpc debug.surfaces '{"text":true}' 2>/dev/null | /usr/bin/python3 -c '
+import json, sys
+try:
+    report = json.load(sys.stdin) or {}
+except ValueError:
+    sys.exit(0)
+for window in report.get("windows") or []:
+    for pane in window.get("panes") or []:
+        if isinstance(pane, dict) and isinstance(pane.get("text"), str):
+            print(pane["text"])
+' || true
+  elif [[ -n "$WORKSPACE_ID" ]]; then
     CMUX_TAG="$TAG" "$REPO_ROOT/scripts/cmux-debug-cli.sh" read-screen \
       --workspace "$WORKSPACE_ID" --surface "$SURFACE_ID" --lines 40 \
       2>/dev/null || true
@@ -183,13 +241,19 @@ wait_mac_output() {
   fail "mac shell: output of '$needle' not observed within ${STEP_TIMEOUT}s"
 }
 
-# Terminal input goes through the app's own input accessory: one tap on the
-# keyboard toggle attaches the terminal as first responder (HID events land
-# nowhere before that), and the accessory return/^C buttons are the app's own
-# input path, more deterministic than raw HID keycodes.
+# The app's accessibility contract (cmux-next-ios): the terminal surface is
+# `terminal.surface`, the keyboard toggle `terminal.keyboardToggle` (toolbar;
+# the key bar's is `terminal.key.keyboard`), labeled "Show Keyboard" while the
+# keyboard is down, `terminal.typingTarget`'s value says where typed keys go
+# ("terminal" once the surface has them, else "composer"), and a workspace row
+# is `workspace.row.<id>`.
+#
+# Terminal input goes through the app's own keyboard toggle: with the surface
+# the last input target, the toggle makes it first responder (HID events land
+# nowhere before that).
 ensure_terminal_keyboard() {
   if "$AXE" describe-ui --udid "$SIM_UDID" 2>/dev/null | grep -qF "Show Keyboard"; then
-    "$AXE" tap --id terminal.inputAccessory.hideKeyboard --udid "$SIM_UDID"
+    "$AXE" tap --id terminal.keyboardToggle --udid "$SIM_UDID"
     wait_keyboard_up
   fi
 }
@@ -206,15 +270,34 @@ wait_keyboard_up() {
   return 0
 }
 
-# After a tap on the terminal surface: until it is first responder, which shows its input accessory bar
-# (the hide/show keyboard button). Best-effort: input_ready's typed self-check below retries the tap.
+# After a tap on the terminal surface: until typed keys go to it (`terminal.typingTarget` is "terminal",
+# not the composer). Best-effort: input_ready's typed self-check below retries the tap.
+typing_target() {
+  "$AXE" describe-ui --udid "$SIM_UDID" 2>/dev/null | /usr/bin/python3 -c '
+import json, sys
+try:
+    tree = json.load(sys.stdin)
+except ValueError:
+    sys.exit(0)
+nodes = tree if isinstance(tree, list) else [tree]
+while nodes:
+    node = nodes.pop()
+    if not isinstance(node, dict):
+        continue
+    if node.get("AXUniqueId") == "terminal.typingTarget":
+        print(node.get("AXValue") or "")
+        break
+    nodes.extend(node.get("children") or [])
+' || true
+}
+
 wait_terminal_focus() {
   local deadline=$(( $(date +%s) + 10 ))
   while (( $(date +%s) < deadline )); do
-    "$AXE" describe-ui --udid "$SIM_UDID" 2>/dev/null | grep -qF "terminal.inputAccessory.hideKeyboard" && return 0
+    [[ "$(typing_target)" == "terminal" ]] && return 0
     sleep 0.25
   done
-  echo "warn: the terminal's input accessory bar never showed within 10s of the tap" >&2
+  echo "warn: typed keys did not go to the terminal (terminal.typingTarget) within 10s of the tap" >&2
   return 0
 }
 
@@ -225,7 +308,7 @@ wait_terminal_focus() {
 # whichever workspace happened to be selected by an earlier workload.
 terminal_surface_visible() {
   "$AXE" describe-ui --udid "$SIM_UDID" 2>/dev/null \
-    | grep -qF "MobileTerminalSurface"
+    | grep -qF "terminal.surface"
 }
 
 ensure_terminal_surface() {
@@ -235,7 +318,8 @@ ensure_terminal_surface() {
     # The real-use phase supplies a specific Codex workspace/surface. Always
     # return to the list before selecting its row so a prior workload's
     # visible terminal cannot satisfy this check or receive input instead.
-    "$AXE" tap --id MobileWorkspaceBackButton --udid "$SIM_UDID" \
+    # The navigation bar's system back button (UIKit's `BackButton` id).
+    "$AXE" tap --id BackButton --udid "$SIM_UDID" \
       --wait-timeout 15 --poll-interval 0.25 >/dev/null 2>&1 \
       || fail "targeted workspace is already open but cannot return to the workspace list"
     local list_deadline=$(( $(date +%s) + STEP_TIMEOUT ))
@@ -250,7 +334,7 @@ ensure_terminal_surface() {
 
   local row_id
   if [[ -n "$WORKSPACE_ID" ]]; then
-    row_id="MobileWorkspaceRow-$WORKSPACE_ID"
+    row_id="workspace.row.$WORKSPACE_ID"
     local ui_dump
     row_id=""
     # The workload creates multiple workspaces, so the target can be below
@@ -258,23 +342,23 @@ ensure_terminal_surface() {
     # workspace suffix appears, preserving any U+001F Mac namespace for AXe.
     for _ in {1..12}; do
       ui_dump="$($AXE describe-ui --udid "$SIM_UDID" 2>/dev/null || true)"
-      if grep -qF "MobileWorkspaceRow-$WORKSPACE_ID" <<<"$ui_dump"; then
-        row_id="MobileWorkspaceRow-$WORKSPACE_ID"
+      if grep -qF "workspace.row.$WORKSPACE_ID" <<<"$ui_dump"; then
+        row_id="workspace.row.$WORKSPACE_ID"
         break
       fi
-      row_id="$(grep -oE 'MobileWorkspaceRow-[^"[:space:]]+' <<<"$ui_dump" \
+      row_id="$(grep -oE 'workspace\.row\.[^"[:space:]]+' <<<"$ui_dump" \
         | grep -F -- "$WORKSPACE_ID" | head -1 || true)"
       [[ -n "$row_id" ]] && break
       "$AXE" gesture scroll-up --udid "$SIM_UDID" >/dev/null 2>&1 || true
       sleep 1
     done
-    [[ -n "$row_id" ]] || fail "target workspace row is not visible: MobileWorkspaceRow-$WORKSPACE_ID"
+    [[ -n "$row_id" ]] || fail "target workspace row is not visible: workspace.row.$WORKSPACE_ID"
   else
     row_id="$("$AXE" describe-ui --udid "$SIM_UDID" 2>/dev/null \
-      | grep -oE 'MobileWorkspaceRow-[A-Za-z0-9._:-]+' \
+      | grep -oE 'workspace\.row\.[^"[:space:]]+' \
       | head -1 || true)"
   fi
-  [[ -n "$row_id" ]] || fail "workspace list is visible but no MobileWorkspaceRow was exposed"
+  [[ -n "$row_id" ]] || fail "workspace list is visible but no workspace.row.* was exposed"
   echo "opening workspace row: $row_id"
   "$AXE" tap --id "$row_id" --wait-timeout 15 --poll-interval 0.25 \
     --udid "$SIM_UDID" >/dev/null
@@ -284,14 +368,14 @@ ensure_terminal_surface() {
     terminal_surface_visible && return 0
     sleep 1
   done
-  fail "workspace row opened but MobileTerminalSurface did not appear within ${STEP_TIMEOUT}s"
+  fail "workspace row opened but terminal.surface did not appear within ${STEP_TIMEOUT}s"
 }
 
 wait_for_app_ready_trace() {
   local target_surface="$1"
   local start_offset="${2:-0}"
   local data_container
-  data_container="$(xcrun simctl get_app_container "$SIM_UDID" "$BUNDLE_ID" data 2>/dev/null || true)"
+  data_container="$("${SIMCTL[@]}" get_app_container "$SIM_UDID" "$BUNDLE_ID" data 2>/dev/null || true)"
   [[ -n "$data_container" ]] || return 1
   local log_path="$data_container/Library/Application Support/cmux-debug.log"
   local surface_prefix="${target_surface:0:8}"
@@ -348,14 +432,19 @@ type_line() {
 
 step "preflight"
 ocr_build
-[[ -S "$SOCKET" ]] || fail "tagged Mac debug socket missing: $SOCKET"
-CMUX_TAG="$TAG" "$REPO_ROOT/scripts/cmux-debug-cli.sh" identify >/dev/null \
-  || fail "tagged Mac app did not answer identify on $SOCKET"
-xcrun simctl list devices | grep -F "$SIM_UDID" | grep -q "(Booted)" \
+if [[ -n "$MAC_SOCKET" ]]; then
+  [[ -S "$SOCKET" ]] || fail "cmux NEXT control socket missing: $SOCKET"
+  mac_rpc debug.focus >/dev/null || fail "the cmux NEXT Mac app did not answer debug.focus on $SOCKET"
+else
+  [[ -S "$SOCKET" ]] || fail "tagged Mac debug socket missing: $SOCKET"
+  CMUX_TAG="$TAG" "$REPO_ROOT/scripts/cmux-debug-cli.sh" identify >/dev/null \
+    || fail "tagged Mac app did not answer identify on $SOCKET"
+fi
+"${SIMCTL[@]}" list devices | grep -F "$SIM_UDID" | grep -q "(Booted)" \
   || fail "simulator $SIM_UDID is not booted"
 if [[ -z "$BUNDLE_ID" ]]; then
   # The tagged dev app is the only dev.cmux.* bundle on this isolated sim.
-  BUNDLE_ID="$(xcrun simctl listapps "$SIM_UDID" 2>/dev/null \
+  BUNDLE_ID="$("${SIMCTL[@]}" listapps "$SIM_UDID" 2>/dev/null \
     | grep -oE 'dev\.cmux[A-Za-z0-9\.-]*' | sort -u | head -1)"
   [[ -n "$BUNDLE_ID" ]] || fail "no dev.cmux bundle installed on simulator"
 fi
@@ -375,12 +464,12 @@ input_ready() {
   return 1
 }
 ensure_terminal_surface
-"$AXE" tap --id MobileTerminalSurface --udid "$SIM_UDID" >/dev/null 2>&1 || true
+"$AXE" tap --id terminal.surface --udid "$SIM_UDID" >/dev/null 2>&1 || true
 wait_terminal_focus
 ensure_terminal_keyboard
 if ! input_ready; then
-  "$AXE" tap --id MobileTerminalSurface --udid "$SIM_UDID" >/dev/null 2>&1 || true
-  "$AXE" tap --id terminal.inputAccessory.hideKeyboard --udid "$SIM_UDID" >/dev/null 2>&1 || true
+  "$AXE" tap --id terminal.surface --udid "$SIM_UDID" >/dev/null 2>&1 || true
+  "$AXE" tap --id terminal.keyboardToggle --udid "$SIM_UDID" >/dev/null 2>&1 || true
   wait_keyboard_up
   input_ready || fail "terminal input never became ready (two attempts)"
 fi
@@ -475,24 +564,24 @@ fi
 FOREGROUND_STARTED="$(monotonic_seconds)"
 TRACE_LOG_PATH=""
 TRACE_START_OFFSET=0
-DATA_CONTAINER="$(xcrun simctl get_app_container "$SIM_UDID" "$BUNDLE_ID" data 2>/dev/null || true)"
+DATA_CONTAINER="$("${SIMCTL[@]}" get_app_container "$SIM_UDID" "$BUNDLE_ID" data 2>/dev/null || true)"
 if [[ -n "$DATA_CONTAINER" ]]; then
   TRACE_LOG_PATH="$DATA_CONTAINER/Library/Application Support/cmux-debug.log"
   if [[ -f "$TRACE_LOG_PATH" ]]; then
     TRACE_START_OFFSET="$(wc -c < "$TRACE_LOG_PATH" | tr -d ' ')"
   fi
 fi
-xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID" >/dev/null
+"${SIMCTL[@]}" launch "$SIM_UDID" "$BUNDLE_ID" >/dev/null
 wait_phone "$MARKC"   # session replay re-renders the pre-background history
 # Relaunch resets first responder exactly like a cold boot; re-establish
 # input with the same tap + typed self-check used in preflight.
 ensure_terminal_surface
-"$AXE" tap --id MobileTerminalSurface --udid "$SIM_UDID" >/dev/null 2>&1 || true
+"$AXE" tap --id terminal.surface --udid "$SIM_UDID" >/dev/null 2>&1 || true
 wait_terminal_focus
 ensure_terminal_keyboard
 if ! input_ready; then
-  "$AXE" tap --id MobileTerminalSurface --udid "$SIM_UDID" >/dev/null 2>&1 || true
-  "$AXE" tap --id terminal.inputAccessory.hideKeyboard --udid "$SIM_UDID" >/dev/null 2>&1 || true
+  "$AXE" tap --id terminal.surface --udid "$SIM_UDID" >/dev/null 2>&1 || true
+  "$AXE" tap --id terminal.keyboardToggle --udid "$SIM_UDID" >/dev/null 2>&1 || true
   wait_keyboard_up
   input_ready || fail "terminal input never recovered after relaunch"
 fi
