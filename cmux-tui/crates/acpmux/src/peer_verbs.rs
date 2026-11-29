@@ -19,9 +19,9 @@
 //! the oldest `cmux-tui` acpmux supports serves it or acpmux gates it here. The detector
 //! (`peer_verbs_tests.rs`) fails a verb added to acpmux's calls without either.
 
+use cmux_process::{Command, Stdio};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use cmux_process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 

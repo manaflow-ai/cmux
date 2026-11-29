@@ -94,7 +94,7 @@ fn every_called_verb_is_served_by_the_oldest_peer_or_gated() {
     let called: Vec<&str> = CALLED_VERBS.iter().map(|v| v.name).collect();
     assert_eq!(listed, called, "spec/peer-verbs.json and CALLED_VERBS list different verbs");
     let sources = [
-        ("src/hub/lifecycle.rs", include_str!("hub/lifecycle.rs")),
+        ("src/hub/tools.rs", include_str!("hub/tools.rs")),
         ("src/agent_tools.rs", include_str!("agent_tools.rs")),
     ];
     for row in rows {
