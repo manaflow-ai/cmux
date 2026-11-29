@@ -98,7 +98,10 @@ for n in "${nlist[@]}"; do
   if [[ -n "$pid" ]]; then
     start_ticks="$(cpu_of "$pid")"
     if [[ "$have_perf" == 1 ]]; then
-      sudo -n "$perf_bin" record -F 499 -g -p "$pid" -o "$run/perf.data" >/dev/null 2>&1 &
+      # Bounded by root's own timeout: a later `sudo kill -INT` of the sudo PID is not relayed to perf, so perf
+      # was torn down by the job's process-group kill and left a perf.data with no finished header (0 samples).
+      sudo -n timeout -s INT -k 30 "$((seconds > 10 ? seconds - 5 : seconds))" \
+        "$perf_bin" record -F 499 -g -p "$pid" -o "$run/perf.data" >"$run/perf-record.log" 2>&1 &
       perf_pid=$!
     fi
     # Sample until the daemon exits; keep the last readable per-thread table. Halfway through, list the
@@ -123,7 +126,7 @@ for n in "${nlist[@]}"; do
     done
   fi
   wait "$drive_pid"; drc=$?
-  [[ -n "$perf_pid" ]] && { sudo -n kill -INT "$perf_pid" 2>/dev/null; wait "$perf_pid" 2>/dev/null; }
+  [[ -n "$perf_pid" ]] && wait "$perf_pid" 2>/dev/null
   "$sim" report "$run/drive" >"$run/report.json" 2>"$run/report.log" || true
   python3 -I - "$n" "$run" "${start_ticks:-0}" "${last_ticks:-0}" "$hz" "$start_ts" "${end_ts:-$start_ts}" "$drc" <<'PY'
 import json, os, sys, collections
