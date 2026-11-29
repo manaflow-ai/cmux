@@ -227,7 +227,30 @@ fn registry_path() -> Option<(PathBuf, bool)> {
 
 /// The last registry read well, and where: it keeps the cap's warning while the registry
 /// cannot be read, or while no copy is there at all (`read_registry`).
-static LAST: StdMutex<Option<(PathBuf, Value)>> = StdMutex::new(None);
+static LAST: StdMutex<Option<Kept>> = StdMutex::new(None);
+
+/// A registry read well: where from, the file's (mtime, length) when read, and the parse.
+/// A registry can run to megabytes, and `_acpmux/peers` (`acpmux machine ls`), each wake's
+/// placement and each create read it, so an unchanged file answers this copy after one stat
+/// instead of a read, a parse and a deep clone.
+#[derive(Debug)]
+pub(super) struct Kept {
+    path: PathBuf,
+    stamp: Option<(std::time::SystemTime, u64)>,
+    value: std::sync::Arc<Value>,
+}
+
+/// The file's (mtime, length), what says it changed since [`Kept::stamp`].
+fn stamp_of(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread parsed a registry file (tests count it).
+    static PARSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
 
 /// Where the registry is read from: `registry_path`, else, with no copy there
 /// (a refresh that renames or rewrites it), where the last good copy came from,
@@ -235,7 +258,7 @@ static LAST: StdMutex<Option<(PathBuf, Value)>> = StdMutex::new(None);
 pub(super) fn registry_source() -> (PathBuf, bool) {
     registry_path().unwrap_or_else(|| {
         let last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-        (last.as_ref().map(|(p, _)| p.clone()).unwrap_or_default(), false)
+        (last.as_ref().map(|k| k.path.clone()).unwrap_or_default(), false)
     })
 }
 
@@ -244,26 +267,37 @@ pub(super) fn registry_source() -> (PathBuf, bool) {
 /// the last copy read from the same path, so a bad read never drops the cap's
 /// warning; with none it is unreadable, which is logged. A `set` path
 /// (`FLEET_REGISTRY`) that is missing is unreadable too.
-pub(super) fn read_registry(source: &Path, set: bool) -> (Option<Value>, bool) {
+pub(super) fn read_registry(source: &Path, set: bool) -> (Option<std::sync::Arc<Value>>, bool) {
     read_registry_in(&mut LAST.lock().unwrap_or_else(|e| e.into_inner()), source, set)
 }
 
 /// [`read_registry`] with its last good copy kept in `last`.
 fn read_registry_in(
-    last: &mut Option<(PathBuf, Value)>,
+    last: &mut Option<Kept>,
     source: &Path,
     set: bool,
-) -> (Option<Value>, bool) {
+) -> (Option<std::sync::Arc<Value>>, bool) {
+    let stamp = stamp_of(source);
+    if let Some(k) = last.as_ref()
+        && stamp.is_some()
+        && k.stamp == stamp
+        && k.path == source
+    {
+        return (Some(k.value.clone()), false);
+    }
+    #[cfg(test)]
+    PARSES.with(|n| n.set(n.get() + 1));
     let read = std::fs::read(source)
         .map_err(|e| e.to_string())
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).map_err(|e| e.to_string()));
     match read {
         Ok(registry) => {
-            *last = Some((source.to_owned(), registry.clone()));
-            (Some(registry), false)
+            let value = std::sync::Arc::new(registry);
+            *last = Some(Kept { path: source.to_owned(), stamp, value: value.clone() });
+            (Some(value), false)
         }
         Err(e) => {
-            let kept = last.as_ref().filter(|(p, _)| p == source).map(|(_, r)| r.clone());
+            let kept = last.as_ref().filter(|k| k.path == source).map(|k| k.value.clone());
             let there =
                 set || (!source.as_os_str().is_empty() && source.try_exists().unwrap_or(true));
             if there {
@@ -437,7 +471,7 @@ impl Hub {
             };
             let verdict = check(&Inputs {
                 flag: flag.as_deref(),
-                registry: registry.as_ref(),
+                registry: registry.as_deref(),
                 unreadable,
                 source: &source,
                 machine: machine.as_deref(),
@@ -484,12 +518,13 @@ impl Hub {
         );
         // The connected peers as the placement engine weighs them, once for the move
         // and the warning.
-        let warm_spare =
-            super::admission_scale_up::warm_spare_on(registry.as_ref(), |k| std::env::var(k).ok());
+        let warm_spare = super::admission_scale_up::warm_spare_on(registry.as_deref(), |k| {
+            std::env::var(k).ok()
+        });
         let mut peers = (reason.is_some()
             || verdict.over.is_some()
             || (warm_spare && verdict.last_slot.is_some()))
-        .then(|| self.peer_verdict(registry.as_ref()));
+        .then(|| self.peer_verdict(registry.as_deref()));
         let peer_room = peers
             .as_ref()
             .is_some_and(|verdict| super::admission_scale_up::room_elsewhere(verdict).is_some());
@@ -520,7 +555,7 @@ impl Hub {
             // Subscribe before triggering the provider so a fast join cannot be missed.
             let peer_states = self.peer_states();
             let states = peer_states.subscribe();
-            let (trigger, result) = self.scale_up_wait(over, registry.as_ref(), held.as_deref());
+            let (trigger, result) = self.scale_up_wait(over, registry.as_deref(), held.as_deref());
             scaling_up = trigger.scaling();
             if scaling_up && let Some(result) = result {
                 // Tell the caller now that a machine is being added and its start waits for it.
@@ -535,7 +570,7 @@ impl Hub {
                 )
                 .await;
                 if joined {
-                    let refreshed = self.peer_verdict(registry.as_ref());
+                    let refreshed = self.peer_verdict(registry.as_deref());
                     if super::admission_scale_up::room_elsewhere(&refreshed).is_some() {
                         peers = Some(refreshed);
                         auto_joined = true;
@@ -547,7 +582,7 @@ impl Hub {
                 .as_ref()
                 .is_some_and(|verdict| super::admission_scale_up::room_elsewhere(verdict).is_none())
         {
-            let (trigger, _) = self.scale_up_wait(over, registry.as_ref(), held.as_deref());
+            let (trigger, _) = self.scale_up_wait(over, registry.as_deref(), held.as_deref());
             scaling_up = trigger.scaling();
         } else if let Some(last) = verdict.last_slot.as_ref()
             && super::admission_scale_up::wants_warm_spare(warm_spare, true, peer_room)
@@ -556,7 +591,7 @@ impl Hub {
             // connected host has room, so one machine is asked for now, ahead of the next
             // start. The run's single flight and cooldown keep it to one; once it joins, a
             // peer has room and nothing more is asked.
-            let (trigger, _) = self.scale_up_wait(last, registry.as_ref(), held.as_deref());
+            let (trigger, _) = self.scale_up_wait(last, registry.as_deref(), held.as_deref());
             tracing::info!(
                 live = last.live,
                 max = last.max,
@@ -999,6 +1034,29 @@ mod tests {
             why.contains("cannot be read") && why.contains("first-read-truncated.json"),
             "{why}"
         );
+    }
+
+    /// `acpmux machine ls` asks `_acpmux/peers`, which reads the registry each call: an
+    /// unchanged file is parsed once, not once per call, and a rewrite is parsed again.
+    #[test]
+    fn an_unchanged_registry_is_parsed_once() {
+        let dir = std::env::temp_dir().join(format!("acpmux-reg-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("machines.json");
+        std::fs::write(&path, br#"{"machines":{"m":{"max_lanes":1}}}"#).unwrap();
+        let mut last = None;
+        let before = PARSES.with(|n| n.get());
+        let first = read_registry_in(&mut last, &path, true).0.unwrap();
+        for _ in 0..99 {
+            let again = read_registry_in(&mut last, &path, true).0.unwrap();
+            assert!(Arc::ptr_eq(&first, &again), "an unchanged registry shares its one parse");
+        }
+        assert_eq!(PARSES.with(|n| n.get()) - before, 1, "100 reads, 1 parse (was 100)");
+        std::fs::write(&path, br#"{"machines":{"m":{"max_lanes":2},"n":{}}}"#).unwrap();
+        let rewritten = read_registry_in(&mut last, &path, true).0.unwrap();
+        assert_eq!(rewritten["machines"]["m"]["max_lanes"], 2);
+        assert_eq!(PARSES.with(|n| n.get()) - before, 2, "a rewrite is read again");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

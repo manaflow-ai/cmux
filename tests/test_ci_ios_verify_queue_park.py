@@ -39,7 +39,7 @@ class DispatchStepTest(unittest.TestCase):
     def dispatch(self, step: dict, code: int, queue_timeout: int, signed: str | None = None):
         seen = {}
 
-        def stream(cmd, name):
+        def stream(cmd, name, env=None):
             seen["cmd"] = cmd
             return code, "step 0123456789abcdef01234567 queued"
 
