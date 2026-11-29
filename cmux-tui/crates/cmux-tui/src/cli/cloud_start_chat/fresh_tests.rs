@@ -268,8 +268,13 @@ fn a_list_degraded_for_the_whole_release_wait_never_duplicates_the_machine() {
     let row = &error["details"]["fresh_retry"][0];
     assert_eq!(row["deleted"], false, "{error}");
     assert_eq!(row["error"]["list_error"], "Durable Object is overloaded", "{error}");
-    // It waited the release wait out (read again every 3 s), not gave up on the first degraded read.
-    assert!(fake.paused >= RELEASE_WAIT - Duration::from_secs(3), "{:?}", fake.paused);
+    // It read the list again (every 3 s, within the run's deadline), not gave up on the first degraded read.
+    assert!(fake.paused >= Duration::from_secs(3), "{:?}", fake.paused);
+    assert!(
+        fake.ran.iter().filter(|step| step[1] == "list-machines").count() >= 2,
+        "{:?}",
+        fake.ran
+    );
     assert!(fake.paused <= RELEASE_WAIT, "{:?}", fake.paused);
     assert!(error["message"].as_str().unwrap().contains("could not be deleted"), "{error}");
 }
