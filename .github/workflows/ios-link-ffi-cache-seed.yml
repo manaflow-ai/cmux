@@ -129,7 +129,7 @@ jobs:
 
       - name: Save CmuxMobileLinkFFI.xcframework
         id: save
-        if: steps.build.outputs.built == 'true'
+        if: steps.build.outputs.built == 'true' && github.ref == 'refs/heads/feat-cmux-next'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
@@ -185,6 +185,8 @@ jobs:
           fi
 
       - name: Save CmuxMobileLinkFFI.xcframework (fleet entry)
+        # A seed: only feat-cmux-next's entry is read by other refs (a lane's dispatch saves nothing).
+        if: github.ref == 'refs/heads/feat-cmux-next'
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -193,6 +195,8 @@ jobs:
           key: ${{ steps.key.outputs.fleet_key }}
 
       - name: Save CmuxMobileLinkFFI.xcframework (this Xcode's entry)
+        # A seed: only feat-cmux-next's entry is read by other refs (a lane's dispatch saves nothing).
+        if: github.ref == 'refs/heads/feat-cmux-next'
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
