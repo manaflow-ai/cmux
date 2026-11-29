@@ -2068,8 +2068,8 @@ export function paneSnapshotEffect({
           const queued =
             change.op === "update"
               ? change.text
-              : change.op === "send_now"
-                ? // Send Now also releases the steers still waiting to be read: each is its own message.
+              : change.op === "send_now" || change.op === "steer"
+                ? // Send Now (and Steer) also releases the steers still waiting to be read: each is its own message.
                   [
                     trustRouteSnapshot.current?.queue.find((entry) => entry.id === String(promptId))?.prompt ?? "",
                     ...client.waitingSteerTexts(),
