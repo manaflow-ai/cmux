@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 
 /// Your Devices' rows, built only where the page shows them once the list is long (Leo 2026-11-29: "i seemed to
 /// beachball extremely hard on the scren sharing screen like there were so many hosts and it just lagged
@@ -56,7 +57,6 @@ final class MacScreenLazyRows: NSView {
     private var heights: [Int: CGFloat] = [:]
     private var kindHeights: [String: CGFloat] = [:]
     private var measuredWidth: CGFloat = 0
-    private weak var watchedClip: NSClipView?
     private var filling = false
 
     private init(_ items: [Item], separator: (() -> NSView)?, paint: @escaping (NSView) -> Void, resized: @escaping () -> Void) {
@@ -84,16 +84,27 @@ final class MacScreenLazyRows: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let watchedClip { NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: watchedClip) }
-        watchedClip = nil
-        guard window != nil, let clip = enclosingScrollView?.contentView else { return }
-        clip.postsBoundsChangedNotifications = true
-        NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: clip)
-        watchedClip = clip
+        // The page's clip tells the rows it scrolled (``scrollView()``): no notification observer per row list.
+        (enclosingScrollView?.contentView as? Clip)?.scrolled = { [weak self] in self?.fill() }
         needsLayout = true
     }
 
-    @objc private func scrolled() { fill() }
+    /// The page's scroll view: its clip calls the rows in it when it scrolls, so they build what comes into view.
+    static func scrollView() -> OverlayScrollView {
+        let scroll = OverlayScrollView()
+        scroll.contentView = Clip()
+        return scroll
+    }
+
+    /// A clip that says when its origin moved (a scroll, live or programmatic).
+    final class Clip: NSClipView {
+        var scrolled: (() -> Void)?
+
+        override func setBoundsOrigin(_ newOrigin: NSPoint) {
+            super.setBoundsOrigin(newOrigin)
+            scrolled?()
+        }
+    }
 
     override func layout() {
         super.layout()
