@@ -2581,6 +2581,8 @@ impl Hub {
     pub(super) fn make_session(&self, mut meta: SessionMeta) -> Arc<Session> {
         // Hibernated before a restart: marked again; a turn, not an open, wakes it (`wake_for`).
         let hibernated_at = if meta.hibernated_ms != 0 { self.clock_now().max(1) } else { 0 };
+        // Its gaps between turns, kept across the restart (`residency.rs` `Rhythm`).
+        let idle_rhythm = self.restored_rhythm(&meta);
         // A Claude chat saved without `steering` (an older build) still steers once adopted.
         meta.steering |= crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
         let steering = meta.steering;
@@ -2785,7 +2787,7 @@ impl Hub {
             evict_tried_at: AtomicU64::new(0),
             start_for: std::sync::atomic::AtomicU8::new(0),
             hibernated_at: AtomicU64::new(hibernated_at),
-            idle_rhythm: StdMutex::new(Default::default()),
+            idle_rhythm: StdMutex::new(idle_rhythm),
             wake_cause: StdMutex::new(None),
             policy_refusal: Default::default(),
             launch_backoff: Default::default(),
