@@ -1,4 +1,9 @@
 name: cmux-next fast gates
+# A dispatch is titled with its PR: GitHub gives a workflow_dispatch run no pull_requests, so without it nothing outside
+# the run can tell which PR a red dispatch gated. cmuxterm-hq base_red_watch reads `pr=N` from this title to count a red
+# that every PR's dispatch shares as a base red (2026-11-29: the webviews checks went red on the feat-cmux-next tip and
+# failed each PR's dispatch for hours, and no detector read a dispatch). The workflow's name stays the same.
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('cmux-next fast gates pr={0}', inputs.pr) || 'cmux-next fast gates' }}
 
 # Four push-time checks, in fail mode, on a pull request merged with its base
 # (scripts/ci/cmux_next_fast_gates.py). On 2026-10-21 four base reds landed
@@ -1137,6 +1142,27 @@ jobs:
           shared-key: cmux-tui-pr-clippy-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           save-if: false
 
+      # The clippy base seed (below) is built under the fleet step's CARGO_HOME, and Cargo fingerprints a registry
+      # crate by its absolute source path: under ~/.cargo the seed's registry units would all recheck, so read it under
+      # the seed's path (the seed writer's step, cmux-tui-clippy-seed.yml). Before the R2 key: the registry lands there.
+      - name: Build under the clippy seed's CARGO_HOME
+        if: ${{ github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          want="$(bash scripts/ci/clippy-base-seed.sh cargo-home)"
+          have="${CARGO_HOME:-$HOME/.cargo}"
+          if [[ ! -e "$want" ]]; then
+            mkdir -p "$want" 2>/dev/null || { sudo -n mkdir -p "$want" && sudo -n chown "$(id -u):$(id -g)" "$want"; } || true
+          fi
+          if [[ ! -d "$want" || ! -w "$want" ]]; then echo "$want is not writable here; the seed is skipped"; exit 0; fi
+          for name in config.toml config credentials.toml; do
+            if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then ln -s "$have/$name" "$want/$name"; fi
+          done
+          echo "CARGO_HOME=$want" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$want (was $have)"
+
       # The GitHub cache is over its 10 GB cap and holds no cmux-tui-pr-clippy entry, and the pool's warm target is
       # per runner slot (32 of 35 sampled jobs on 2026-11-29 drew a new slot), so this job built cold: 14.6 min median
       # over 48 green runs, 20 min on job 141391262898. cmux-tui-spec.yml's clippy job saves its target to R2 under
@@ -1187,10 +1213,34 @@ jobs:
           key: ${{ steps.r2-cargo-key.outputs.registry-key }}
           restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
 
-      - name: Compile the changed cmux-tui crates and their dependents
-        timeout-minutes: 25
+      # The R2 entry above is dependencies only (cargo_target_strip.py), so every run still rebuilt the workspace
+      # crates: 14.7-18.1 min median compile step per hour 15-18Z 2026-11-29 after #68260 (timing feed, ~100 jobs an
+      # hour, 19.5 runner-min per merged PR 13-17Z). cmux-tui-clippy-seed.yml writes the base's whole-workspace clippy
+      # build (dependencies plus the workspace delta with source mtimes) on feat-cmux-next, as cmux-tui-spec.yml's
+      # clippy job and the fleet's clippy-changed step read it: cargo then rechecks only what the change touched and
+      # its dependents. A miss leaves the compile on cmux-tui/target as before.
+      - name: Seed the compile target from the base's clippy build
+        id: clippy-seed
+        if: ${{ github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true' }}
+        timeout-minutes: 6
+        continue-on-error: true
         run: |
           set -uo pipefail
+          dir="$GITHUB_WORKSPACE/.build/cmux-tui-clippy-target"
+          CARGO_INCREMENTAL=0 bash scripts/ci/clippy-base-seed.sh restore "$dir" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ -n "$(find "$dir" -maxdepth 4 -type d -name .fingerprint -print -quit 2>/dev/null)" ]]; then
+            echo "dir=$dir" >> "$GITHUB_OUTPUT"
+          else
+            echo "clippy base seed: miss; the compile builds in cmux-tui/target" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Compile the changed cmux-tui crates and their dependents
+        timeout-minutes: 25
+        env:
+          CLIPPY_SEED_DIR: ${{ steps.clippy-seed.outputs.dir }}
+        run: |
+          set -uo pipefail
+          if [[ -n "$CLIPPY_SEED_DIR" ]]; then export CARGO_TARGET_DIR="$CLIPPY_SEED_DIR" CARGO_INCREMENTAL=0; fi
           base="$(git rev-parse HEAD^1)"
           start=$SECONDS
           python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base"; rc=$?

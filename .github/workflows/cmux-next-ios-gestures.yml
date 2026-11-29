@@ -86,7 +86,9 @@ jobs:
       DETACH: ${{ vars.CI_IOS_GESTURES_DETACH || '1' }}
       REPORT_CHECK: Gesture conflicts (fleet simulator verdict)
     steps:
-      # Only the composite action's folder: the step runs on a fleet Mac, not here.
+      # The composite action and the scripts the step starts: the suite runs on a fleet Mac or an ios-live slot,
+      # not here. #67988 started scripts/ci/ios_sim_run.py without adding it, and every run that reached the step
+      # failed with "can't open file" (46288636077); tests/test_ci_sparse_checkout_runs.py holds the class.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
@@ -94,6 +96,8 @@ jobs:
             .github/actions/fleet-client
             .gitmodules
             scripts/ci/fleet_client_fetch.py
+            scripts/ci/ios_sim_run.py
+            scripts/ios-live/
           sparse-checkout-cone-mode: false
 
       # A gateway Mac's own ~/.local/bin/cmux-ci can predate --detach; the controller's client
