@@ -1283,6 +1283,16 @@ extension LiveCoordinator {
         phaseChanged(session)
     }
 
+    /// Why a dial failed, from the link's display reason (``LinkController/reason(_:)``), for
+    /// ``AppStore/macFailure``.
+    nonisolated static func failure(waitingReason reason: String) -> MacLinkFailure {
+        switch reason {
+        case LinkController.reason(LinkError(code: "not_admitted", message: "")): .notAllowed
+        case LinkController.reason(LinkError(code: LinkError.unauthorized, message: "")): .authRequired
+        default: .hostUnreachable
+        }
+    }
+
     /// The stall's line (``updateMacStalled(_:down:)``).
     static let stalledLine = "Not responding"
 
@@ -1293,14 +1303,13 @@ extension LiveCoordinator {
     /// A Mac whose link stays down while the phone keeps redialing it (frozen, overloaded, or a
     /// socket the service still holds open, so it lists the Mac online): past ``macStallAfter`` its
     /// view says the Mac didn't answer (``MacReachability/noAnswer``) with Retry, instead of the service's "Online" for as long
-    /// as the redials last (cmux#52200 walk: a frozen Mac read "Online" for 5 minutes). Not while a
-    /// Retry runs: that has its own steps and deadline. A connected link clears it (`updateMacState`).
+    /// as the redials last (cmux#52200 walk: a frozen Mac read "Online" for 5 minutes). A connected
+    /// link clears it (`updateMacState`).
     private func updateMacStalled(_ session: MacSession, down: Duration) {
         session.stallTask?.cancel()
         session.stallTask = nil
         let macID = session.macID
-        guard case .connecting(_, let attempt) = session.link.phase, session.linkDownSince != nil,
-              store.macRecovery[macID]?.isRunning != true else { return }
+        guard case .connecting(_, let attempt) = session.link.phase, session.linkDownSince != nil else { return }
         let bound = attempt <= 1 ? Self.macStallAfter * 2 : Self.macStallAfter
         guard down < bound else {
             if store.macConnection[macID] == .connecting { store.macConnection[macID] = .failed(Self.stalledLine) }

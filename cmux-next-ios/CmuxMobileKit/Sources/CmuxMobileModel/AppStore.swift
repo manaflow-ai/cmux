@@ -59,8 +59,6 @@ public final class AppStore {
     public var macConnection: [String: MacConnection] = [:] { didSet { markLinkedMacs() } }
     /// Live mode: why this phone's last try at each Mac failed (``MacReachability``); nil once it works.
     public var macFailure: [String: MacLinkFailure] = [:]
-    /// Live mode: a Retry from a Mac's view, step by step (``MacRecoveryAttempt``).
-    public var macRecovery: [String: MacRecoveryAttempt] = [:]
     /// What each Mac's host said it does (`version` service `capabilities`), for
     /// Macs this phone has linked to. Absent: unknown (older host, or never linked).
     public var macCapabilities: [String: Set<String>] = [:]

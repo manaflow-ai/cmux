@@ -294,14 +294,7 @@ public struct WorkspacesList: View {
     /// release bar read-back's "Workspaces stale: no connection text").
     private var subtitle: String {
         if let mac = scopedMac {
-            let now = MinuteClock.shared.now
-            let reach = store.macReachability(mac)
-            // A dial under way adds no words: the Mac's presence stays (Leo, 2026-11-23: "stop showing
-            // that bullshit fucking connecting messages. they are way too long and unactionable").
-            let line = reach == .connecting
-                ? RelativeStamp(now: now).presence(isOnline: mac.isOnline, lastSeenAt: mac.lastSeenAt)
-                : reach.statusText(now: now)
-            return "\(displayName(mac)) · " + line
+            return "\(displayName(mac)) · " + RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: mac.isOnline, lastSeenAt: mac.lastSeenAt)
         }
         // A refresh of rows already on screen says nothing: the rows update in place, in the
         // background (Leo, 2026-11-24: "they dont need to know that it's updating before they KNOW it's updating").
@@ -522,8 +515,6 @@ public struct WorkspacesList: View {
         var unfolded: Set<String>
         var searching: Bool
         var scopeMacID: String?
-        /// The filtered Mac when its view shows what is wrong and Retry (``MacRecoveryHeader``).
-        var recoveryMacID: String?
         var typeSize: DynamicTypeSize
         var canReconnect: Bool
         var sameNames: MacNameDisambiguation
@@ -549,7 +540,6 @@ public struct WorkspacesList: View {
         let input = ListModelInput(inboxBuild: inboxMemo.builds, names: macNames(), rights: rights,
                                    pending: store.pendingWorkspaceIDs, tracks: store.tracksMacData, compact: compactList, attentionMark: attentionMark,
                                    grouping: grouping, unfolded: unfolded, searching: !query.isEmpty, scopeMacID: scope.macID,
-                                   recoveryMacID: scopedMac.flatMap { showsRecovery($0) ? $0.id : nil },
                                    typeSize: typeSize, canReconnect: reconnect != nil, sameNames: sameNames,
                                    groupsRevision: creator.groupsRevision, macGroups: macGroups,
                                    returningWorkspaceID: returnHighlight.flashing)
@@ -577,7 +567,6 @@ public struct WorkspacesList: View {
                                                                         tracks: tracks, isReturning: ws.id == input.returningWorkspaceID)))
             }
         }
-        if let id = input.recoveryMacID, !input.searching { add("recovery", [("recovery.\(id)", .recovery(id))]) }
         // Every Mac asleep: over rows it heads the list; with no row the page's empty state says
         // it, never both (cmux#52200 walk drew two, one over the other).
         if inbox.allAsleep && !input.searching && !inbox.isEmpty { add("asleep", [("asleep", .asleep)]) }
@@ -653,8 +642,6 @@ public struct WorkspacesList: View {
             AnyView(SectionTitle(title: title))
         case .asleep:
             AnyView(asleepHeader)
-        case let .recovery(macID):
-            AnyView(OnMinute { now in recoveryPanel(macID, now: now) })
         case let .group(header):
             AnyView(groupHeader(header))
         case let .folder(header):
@@ -915,7 +902,7 @@ public struct WorkspacesList: View {
         let detail = switch fold.reason {
         case .offline: RelativeStamp(now: now).presence(isOnline: false, lastSeenAt: fold.mac.lastSeenAt)
         case .notConnected: "Not connected"
-        case .failed: store.macReachability(fold.mac).statusText(now: now)
+        case .failed: "Can't connect"
         }
         let tap = Self.foldTap(fold.reason, isForcedOpen: fold.isForcedOpen, canReconnect: reconnect != nil)
         return Group {
@@ -1056,41 +1043,6 @@ public struct WorkspacesList: View {
     /// "can't take new workspaces" while the phone is still linking it.
     @ViewBuilder private func scopedEmptyState(_ mac: MacDevice) -> some View {
         let canCreate = target != nil
-        if showsRecovery(mac) {
-            // Scrolls: at the largest text sizes the panel is taller than the page, and its Retry
-            // must stay reachable above the tab bar (cmux#52200 walk, step 5).
-            ScrollingPanel { OnMinute { now in recoveryPanel(mac.id, now: now) } }
-                .accessibilityIdentifier("workspaces.empty.recovery")
-        } else {
-            scopedEmptyStateCases(mac, canCreate: canCreate)
-        }
-    }
-
-    /// Whether the Mac's view says what is wrong and offers Retry: a Mac the phone can't use
-    /// (``MacReachability/offersRetry``), signed out, or one whose Retry is under way or ended
-    /// without connecting. Live mode only: mock data has nothing to retry.
-    func showsRecovery(_ mac: MacDevice) -> Bool {
-        guard store.tracksMacData else { return false }
-        let reach = store.macReachability(mac)
-        if reach.offersRetry || reach == .authRequired { return true }
-        guard reach != .connected, let attempt = store.macRecovery[mac.id] else { return false }
-        return attempt.result != .connected
-    }
-
-    /// The Mac's state, its last-seen time, the Retry and its steps (cmux#52200).
-    private func recoveryPanel(_ macID: String, now: Date) -> some View {
-        let found = mac(macID)
-        return MacRecoveryPanel(
-            macName: found.map(displayName) ?? "Your Mac",
-            reach: found.map { store.macReachability($0) } ?? .offline(lastSeenAt: nil),
-            attempt: store.macRecovery[macID],
-            now: now,
-            retry: reconnect.map { reconnect in { theme.haptics.impactLight(); reconnect(macID) } },
-            signIn: openAccount
-        )
-    }
-
-    @ViewBuilder private func scopedEmptyStateCases(_ mac: MacDevice, canCreate: Bool) -> some View {
         switch MacEmptyState.resolve(isOnline: mac.isOnline, list: listState(mac.id), connection: store.macConnection[mac.id],
                                      tracksLive: store.tracksMacData, reach: linking?.reach(mac.id) ?? .none, canCreate: canCreate) {
         case .offline:
