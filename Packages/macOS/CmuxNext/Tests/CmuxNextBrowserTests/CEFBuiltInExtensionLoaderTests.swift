@@ -81,17 +81,25 @@ import Testing
     @Test func theLoadsCountPerProfileAndPerStart() {
         var loads = CEFBuiltInExtensionLoads()
         let key = CEFPaneKey(pane: BrowserPaneID(rawValue: "p"), profile: .default)
-        #expect(loads.gate(key, contextKey: "a") == .open, "nothing to load before a start")
+        let gate1 = loads.gate(key, contextKey: "a")
+        #expect(gate1 == .open, "nothing to load before a start")
         loads.started(folders: ["x", "y"])
-        #expect(loads.gate(key, contextKey: "a") == .start(["x", "y"]))
-        #expect(loads.gate(key, contextKey: "a") == .waiting)
-        #expect(!loads.answered(contextKey: "a", generation: loads.generation))
-        #expect(loads.answered(contextKey: "a", generation: loads.generation), "the last folder's answer opens the profile")
-        #expect(loads.gate(key, contextKey: "a") == .open)
-        #expect(loads.gate(key, contextKey: "b") == .start(["x", "y"]), "each profile loads its own")
+        let gate2 = loads.gate(key, contextKey: "a")
+        #expect(gate2 == .start(["x", "y"]))
+        let gate3 = loads.gate(key, contextKey: "a")
+        #expect(gate3 == .waiting)
+        let firstAnswer = loads.answered(contextKey: "a", generation: loads.generation)
+        #expect(!firstAnswer)
+        let lastAnswer = loads.answered(contextKey: "a", generation: loads.generation)
+        #expect(lastAnswer, "the last folder's answer opens the profile")
+        let gate4 = loads.gate(key, contextKey: "a")
+        #expect(gate4 == .open)
+        let gate5 = loads.gate(key, contextKey: "b")
+        #expect(gate5 == .start(["x", "y"]), "each profile loads its own")
         let old = loads.generation
         loads.started(folders: ["x"])
-        #expect(!loads.answered(contextKey: "b", generation: old), "an earlier Chromium's answer changes nothing")
+        let staleAnswer = loads.answered(contextKey: "b", generation: old)
+        #expect(!staleAnswer, "an earlier Chromium's answer changes nothing")
     }
 
     // MARK: Helpers
