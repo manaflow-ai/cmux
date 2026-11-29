@@ -76,11 +76,11 @@ private final class EchoAcpmuxChannel: LinkChannel, @unchecked Sendable {
 
     func send(_ data: Data) async throws {
         let text = String(decoding: data, as: UTF8.self)
-        guard let request = try? JSONDecoder().decode(JSONValue.self, from: data), let id = request["id"]?.numberValue else {
+        guard let request = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let id = (request["id"] as? NSNumber)?.intValue else {
             lock.withLock { frames.append(text) }
             return
         }
-        deliver(Data(#"{"jsonrpc":"2.0","id":\#(Int(id)),"result":{}}"#.utf8), sent: text)
+        deliver(Data(#"{"jsonrpc":"2.0","id":\#(id),"result":{}}"#.utf8), sent: text)
     }
 
     private func deliver(_ reply: Data, sent: String) {
