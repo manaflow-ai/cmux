@@ -707,7 +707,8 @@ class GateScriptTests(unittest.TestCase):
     """launch-smoke-gate.sh against a stub harness: only a crash with launch evidence fails."""
 
     def run_gate(self, plan: list[str], attempt_seconds: str = "60", stale: dict | None = None,
-                 stale_folder: bool = False, summary: str = "summary.md") -> tuple[int, str, Path]:
+                 stale_folder: bool = False, summary: str = "summary.md",
+                 soak: int | None = 0) -> tuple[int, str, Path]:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             ci = root / "scripts" / "ci"
@@ -794,6 +795,12 @@ class GateScriptTests(unittest.TestCase):
                 " 'daemon-down': 1, 'seeded-daemon-down': 1, 'daemon-other': 0, 'daemon-silent': 0,"
                 " 'seeded-daemon-silent': 0, 'daemon-unasked': 0, 'daemon-reconnected': 0,"
                 " 'cannot-run': 3}[kind])\n")
+            # The stub acpmux soak (acpmux_soak.py) exits SOAK; None: the tooling has no soak.
+            if soak is not None:
+                (ci / "acpmux_soak.py").write_text(
+                    "import sys\n"
+                    "assert sys.argv[1] == '--dmg' and '--out' in sys.argv, sys.argv\n"
+                    f"sys.exit({soak})\n")
             dmg = root / "app.dmg"
             dmg.write_bytes(b"dmg")
             (root / "runner").mkdir()
@@ -815,6 +822,21 @@ class GateScriptTests(unittest.TestCase):
     def test_a_pass_passes(self) -> None:
         self.assertEqual(self.run_gate(["pass"])[0], 0)
         self.assertEqual(self.run_gate(["crash", "pass"])[0], 0)
+
+    def test_a_launch_that_passes_with_an_acpmux_that_stalls_under_the_soak_holds_the_build(self) -> None:
+        # cmux#65717: NIGHTLY 4614691423701 launched and connected its daemon, and its acpmux deadlocked on the
+        # first read of a chat with an agent message after the update's restart.
+        status, output, _ = self.run_gate(["pass"], soak=1)
+        self.assertEqual(status, 1, output)
+        self.assertIn("acpmux soak", output)
+        self.assertIn("not published", output)
+        self.assertIn("stall", self.summary)
+
+    def test_an_acpmux_soak_that_could_not_run_or_is_missing_never_holds_the_build(self) -> None:
+        for soak in (3, None):
+            status, output, _ = self.run_gate(["pass"], soak=soak)
+            self.assertEqual(status, 0, output)
+            self.assertIn("::warning title=nightly-next acpmux soak::", output)
 
     def test_a_crash_on_both_attempts_holds_the_build(self) -> None:
         status, output, _ = self.run_gate(["crash", "crash"])
