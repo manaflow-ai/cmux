@@ -535,10 +535,25 @@ fn the_app_card_request_reads_and_answers_by_kind_and_index() {
     }))
     .expect("the app's card request decodes");
     let reply = serde_json::to_value(respond(&request)).expect("encodes");
-    let kinds: Vec<&str> = reply["facts"].as_array().unwrap().iter().map(|f| f["kind"].as_str().unwrap()).collect();
+    let kinds: Vec<&str> =
+        reply["facts"].as_array().unwrap().iter().map(|f| f["kind"].as_str().unwrap()).collect();
     assert_eq!(
         kinds,
-        ["needsInput", "muted", "runningWork", "freed", "presence", "command", "branch", "pullRequest", "machine", "status", "status", "status", "more"]
+        [
+            "needsInput",
+            "muted",
+            "runningWork",
+            "freed",
+            "presence",
+            "command",
+            "branch",
+            "pullRequest",
+            "machine",
+            "status",
+            "status",
+            "status",
+            "more"
+        ]
     );
     let facts = reply["facts"].as_array().unwrap();
     assert_eq!(facts[0]["text"], "Allow edit?");
@@ -562,19 +577,36 @@ fn the_app_preview_and_folder_requests_answer_as_it_reads_them() {
         let request: Request = serde_json::from_value(value).expect("decodes");
         serde_json::to_value(respond(&request)).expect("encodes")
     };
-    let workspace = serde_json::json!({"title": "web", "last_message": " done ", "unread": 0, "freed": 0});
+    let workspace =
+        serde_json::json!({"title": "web", "last_message": " done ", "unread": 0, "freed": 0});
     assert_eq!(
         ask(serde_json::json!({"rule": "preview", "workspace": workspace, "shows_git": true})),
         serde_json::json!({"preview": "message", "message": "done"})
     );
     let blank = serde_json::json!({"title": "web"});
-    assert_eq!(ask(serde_json::json!({"rule": "preview", "workspace": blank, "shows_git": false})), serde_json::json!({"preview": "empty"}));
-    let waits = serde_json::json!({"title": "web", "waits_for_person": true});
-    assert_eq!(ask(serde_json::json!({"rule": "preview", "workspace": waits, "shows_git": true})), serde_json::json!({"preview": "needs_you"}));
     assert_eq!(
-        ask(serde_json::json!({"rule": "meaningful_folder", "directory": "~/src/cmux", "home": "/Users/leo"})),
+        ask(serde_json::json!({"rule": "preview", "workspace": blank, "shows_git": false})),
+        serde_json::json!({"preview": "empty"})
+    );
+    let waits = serde_json::json!({"title": "web", "waits_for_person": true});
+    assert_eq!(
+        ask(serde_json::json!({"rule": "preview", "workspace": waits, "shows_git": true})),
+        serde_json::json!({"preview": "needs_you"})
+    );
+    assert_eq!(
+        ask(
+            serde_json::json!({"rule": "meaningful_folder", "directory": "~/src/cmux", "home": "/Users/leo"})
+        ),
         serde_json::json!({"folder": "cmux"})
     );
-    assert_eq!(ask(serde_json::json!({"rule": "meaningful_folder", "directory": "/home/leo", "home": "/Users/leo"})), serde_json::json!({"folder": null}));
-    assert_eq!(ask(serde_json::json!({"rule": "meaningful_folder", "home": "/Users/leo"})), serde_json::json!({"folder": null}));
+    assert_eq!(
+        ask(
+            serde_json::json!({"rule": "meaningful_folder", "directory": "/home/leo", "home": "/Users/leo"})
+        ),
+        serde_json::json!({"folder": null})
+    );
+    assert_eq!(
+        ask(serde_json::json!({"rule": "meaningful_folder", "home": "/Users/leo"})),
+        serde_json::json!({"folder": null})
+    );
 }

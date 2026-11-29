@@ -8054,6 +8054,7 @@ CmuxNextDesign	struct	GroupChipGlass	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sourc
 CmuxNextDesign	struct	GroupGlassPaint	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/GroupGlass/GroupGlassPaint.swift	group glass paint compositing
 CmuxNextDesign	struct	GroupHoverCardStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/HoverCards/GroupHoverCardStrings.swift	AppKit/SwiftUI view, drawing, styling, tokens or window plumbing
 CmuxNextDesign	struct	GroupHoverCardSummary	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/HoverCards/GroupHoverCardSummary.swift	group hover card content: counts, status block, joined unique values
+CmuxNextDesign	enum	GroupHoverSummaryWire	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/HoverCards/GroupHoverSummaryWire.swift	wire structs of the Rust group_hover_summary op and its FFI call
 CmuxNextDesign	struct	HairlineDivider	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/HairlineDivider.swift	AppKit/SwiftUI view, drawing, styling, tokens or window plumbing
 CmuxNextDesign	struct	HoverCardBody	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/HoverCards/HoverCardSource.swift	from struct HoverCardHit:5: AppKit/SwiftUI view, drawing, styling, tokens or window plumbing
 CmuxNextDesign	struct	HoverCardGallery	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/HoverCards/HoverCardGallery.swift	from struct HoverCardGallery:9: AppKit/SwiftUI view, drawing, styling, tokens or window plumbing
