@@ -208,7 +208,7 @@ jobs:
           unshallow=()
           if [ "$(git rev-parse --is-shallow-repository)" = true ]; then unshallow=(--unshallow); fi
           for try in 1 2 3; do
-            git -c protocol.version=2 fetch --no-tags --no-recurse-submodules --filter=blob:none "${unshallow[@]}" origin \
+            git -c protocol.version=2 fetch --no-tags --no-recurse-submodules --filter=blob:none ${unshallow[@]+"${unshallow[@]}"} origin \
               +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next && exit 0
             echo "history fetch try $try failed; retrying"; sleep $((try * 15))
           done
@@ -341,7 +341,7 @@ jobs:
           unshallow=()
           if [ "$(git rev-parse --is-shallow-repository)" = true ]; then unshallow=(--unshallow); fi
           for try in 1 2 3; do
-            git -c protocol.version=2 fetch --no-tags --no-recurse-submodules --filter=blob:none "${unshallow[@]}" origin \
+            git -c protocol.version=2 fetch --no-tags --no-recurse-submodules --filter=blob:none ${unshallow[@]+"${unshallow[@]}"} origin \
               +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next && exit 0
             echo "history fetch try $try failed; retrying"; sleep $((try * 15))
           done
@@ -450,7 +450,7 @@ jobs:
           platform_args=()
           if [ -n "$PLATFORM_CHECKOUT" ]; then platform_args+=(--platform-checkout "$PLATFORM_CHECKOUT"); fi
           images/cmux-vm/image-roll-push.sh roll --candidate "$RUNNER_TEMP/candidate.json" --revision "$REVISION" \
-            --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --pin "$PIN" --message-file "$RUNNER_TEMP/message.txt" $DRY_RUN "${platform_args[@]}" \
+            --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --pin "$PIN" --message-file "$RUNNER_TEMP/message.txt" $DRY_RUN ${platform_args[@]+"${platform_args[@]}"} \
             --platform-wrangler "$GITHUB_WORKSPACE/cmux-platform-pins/wrangler.jsonc" | tee "$RUNNER_TEMP/push.out"
           tail -1 "$RUNNER_TEMP/push.out" | sed 's/^/Promotion: /' >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the roll commit's diff

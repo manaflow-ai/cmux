@@ -253,7 +253,7 @@ jobs:
               ;;
           esac
           keep=()
-          for step in "${picked[@]}"; do
+          for step in ${picked[@]+"${picked[@]}"}; do
             case "$step" in
               # A draft runs only split-plan; the rest run when it is marked ready (ready_for_review).
               review-link|swift-logic|pr-size|ui-review) [ "$DRAFT" != true ] || continue ;;

@@ -152,4 +152,4 @@ jobs:
           fi
           python3 scripts/ci/classic_api_guard.py --base "$BASE" \
             --body-file "$RUNNER_TEMP/body.md" --paths-file "$RUNNER_TEMP/paths.txt" \
-            --expected-files "$CHANGED_FILES" "${listed[@]}"
+            --expected-files "$CHANGED_FILES" ${listed[@]+"${listed[@]}"}
