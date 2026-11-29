@@ -343,7 +343,7 @@ pub fn call(name: &str, request: &Value) -> OpResult {
                 "nextDay": next_day(r.t, &r.zone),
             }))
         }
-        "dailyRotation" => reply(&ROTATION),
+        "dailyRotation" => reply(&ROTATION.as_slice()),
         "dailyStride" => {
             #[derive(Deserialize)]
             struct R {

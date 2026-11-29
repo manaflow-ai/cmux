@@ -49,7 +49,7 @@ pub fn is_media(path: &str) -> bool {
 /// too (`isDownloadedArt`, BackdropUserImages.swift:96-99).
 pub fn is_downloaded_art(path: &str) -> bool {
     let id = stem(path);
-    extension(path) == "avif" && (art::named(id).is_some() || art::is_removed(id))
+    extension(path) == "avif" && (art::named(&id).is_some() || art::is_removed(&id))
 }
 
 /// `appendingPathComponent(name).path` on a folder path.
