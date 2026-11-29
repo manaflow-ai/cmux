@@ -129,7 +129,10 @@ jobs:
           python3 tests/test_ext_prompt_composer.py
           python3 tests/test_ext_prompt_palette.py
       - name: Install Claude Code
-        run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.284
+        # A per-job prefix: the one-shot VMs' /opt/node is root-owned (EACCES on mkdir lib/node_modules).
+        run: |
+          npm install --global --prefix "$RUNNER_TEMP/npm-global" --no-fund --no-audit @anthropic-ai/claude-code@2.1.284
+          echo "$RUNNER_TEMP/npm-global/bin" >> "$GITHUB_PATH"
       - name: Reach the Claude login pool
         id: pool
         continue-on-error: true
