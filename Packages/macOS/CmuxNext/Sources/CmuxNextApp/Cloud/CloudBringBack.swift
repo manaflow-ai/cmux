@@ -185,8 +185,11 @@ struct CloudBringBack {
         let place = services.cloud.place, flow = toMachine ? nil : entry.session
         place.begin(session: flow, toCloud: false, trigger: invocation["trigger"]?.stringValue, from: services.machines.machineName(entry.machineID) ?? "",
                     to: CloudPlaceFlows.thisMac, cargo: CloudPlaceFlows.Cargo.read(tab: tab, session: entry.session, services: services, invocation: invocation))
-        guard let machine = await services.cloud.confirmedSession(entry.machineID) else {
-            // Gone from the loaded machine list: deleted, so a Retry could never reach it and none is kept.
+        let lookup = await services.cloud.confirmedLookup(entry.machineID)
+        guard case .held(let machine) = lookup else {
+            // An unread record is not a deleted machine: say why, and keep the Retry.
+            if case .unread(let reason) = lookup { throw Failure(message: reason, retry: again) }
+            // Gone by its own record: deleted, so a Retry could never reach it and none is kept.
             if services.cloud.hasLoadedCurrentMachines { throw Failure(message: CloudMoveStrings.machineDeleted, retry: pinned.map { _ in again }) }
             throw Failure(message: CloudMoveStrings.noSuchMachine(entry.machineID), retry: again)
         }
