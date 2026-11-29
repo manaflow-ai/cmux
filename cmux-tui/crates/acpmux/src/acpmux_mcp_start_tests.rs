@@ -109,7 +109,8 @@ async fn new_runs_its_cli_with_the_chats_scoped_caller_token() {
         vec!["-c".into(), script.into(), "sh".into()],
     );
     let env = std::collections::HashMap::from([(token.to_owned(), "chat-token".to_owned())]);
-    let out = crate::tool_env::scope(env, run_cli(&me, &[], None, Duration::from_secs(10))).await;
+    let out =
+        crate::tool_env::scope(env, run_cli(&me, &[], None, Duration::from_secs(10), None)).await;
     let Ok(out) = out else { panic!("the child did not run") };
     assert_eq!(out, "chat-token", "the child ran without the chat's caller token");
 }
