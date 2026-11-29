@@ -218,7 +218,11 @@ jobs:
           # the acpmux lib's rustc alone still lost to the 14 GiB cap at CARGO_BUILD_JOBS=1, nothing else running
           # (cmux-machine-channel-cargo-seed run 46176740958, aarch64 job 141077770866, OOM rerun 19:03-19:19Z),
           # so neither the giant lock (#65281) nor a lone rerun fits it in a slot.
-          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || '' }}
+          # The thin legs take cmux-gcp-build-jit-x64 (cmuxterm-hq runner_pool.py BUILD_JIT_LABEL): a VM of their own, never a
+          # one-shot. On cmux-gcp-nightly-jit-x64 the runner pool ran them as one-shots beside a busy pool VM's slots when no
+          # nj VM was spare: 32-35 min a leg against 17 on an nj VM (cmux-machine-channel, 2026-11-29 04:39-05:19Z), and the
+          # Cloud machine channel fell 64 min behind (goal fix-running-cloud-channel, bound 60).
+          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' && 'cmux-gcp-nightly-jit-x64' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && 'cmux-gcp-build-jit-x64') || '' }}
           LINUX_ARM64_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04-arm' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404-arm' || (inputs.linux_arm64_runner != '' && inputs.linux_arm64_runner || vars.LINUX_ARM64_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_arm64) }}
           VERIFY_LINUX_ARM64: ${{ inputs.verify_linux_arm64 }}
           LTO: ${{ inputs.lto }}
@@ -1048,9 +1052,6 @@ jobs:
           [[ "$LTO" != thin ]] || disk=/home/runner/machine-channel-warm
           ../scripts/ci/machine-channel-warm-target.sh restore "$disk" "$t" \
             || echo "warning: warm target restore failed; building as is" >&2
-          # The shipping features (hub carrier) for acpmux-standalone, which passes them to acpmux.
-          # The script prints one `--features=...` argument or nothing.
-          acpmux_features="$(../scripts/ci/acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml "$t")"
           # With build_cmux_rd, cmux-rd (its own Cargo workspace) is one more group: a glibc
           # binary for the leg's gnu triple (it loads Cisco's OpenH264 with dlopen) with the
           # release features, and its notices (crates/cmux-rd-host/scripts/build-channel.sh).
@@ -1060,32 +1061,31 @@ jobs:
           if [[ "$BUILD_CMUX_RD" == true ]]; then
             rd=("?cmux-rd ?cmux-rd-notices.md" "CARGO_ZIGBUILD_CACHE_DIR=$RUNNER_TEMP/cargo-zigbuild-7 crates/cmux-rd-host/scripts/build-channel.sh $t || echo '::warning title=no cmux-rd::the cmux-rd build failed (its cargo group log above); this leg stages no cmux-rd'")
           fi
-          # lto=thin (the machine channel): acpmux-standalone builds in group 1, with cmux-tui, so the
-          # acpmux crate compiles once. In its own group it compiled twice at once on the same cores,
-          # 491.5 s in group 1 and 515.8 s in group 5, and the leg waited on both (job 139694138575,
-          # run 45755061586, x86_64, 2026-11-26). One cargo unifies features: cmux-tui's resolution is
-          # unchanged (cargo tree -e features, alone vs both: 0 packages differ), and acpmux-standalone
-          # gets cmux-tui's additive dependency features, the same acpmux build that cmux-tui's own
-          # `acpmux` multicall name runs. The fat legs (the shipped bytes) keep their own group 5.
-          lead_bins="cmux-tui cmux-tui-hook cmux-tui-host"
+          # acpmux-standalone builds in group 1, with cmux-tui, so the acpmux crate compiles once, thin and fat.
+          # Thin: in its own group it compiled twice at once on the same cores, 491.5 s in group 1 and 515.8 s in
+          # group 5 (job 139694138575, run 45755061586, x86_64, 2026-11-26). Fat (the shipped musl legs): its own
+          # group 5 compiled acpmux a second time, and as a second fat-LTO giant it ran after group 1 on a
+          # few tokens: x86_64 job 141207511991 group 1 1003 s then group 5 931 s (acpmux 606 s + its bin 251 s),
+          # aarch64 job 141193164034 group 1 1805 s then group 5 2338 s at CARGO_BUILD_JOBS=1, 82 min in all, and at
+          # 04:00Z both legs died at the 40-min cap mid group 5 (2026-11-29), so no tree published. One cargo unifies
+          # features: cmux-tui's resolution is unchanged (cargo tree -e normal,build, x86_64 musl, alone vs both:
+          # 0 of 748 packages differ) and the acpmux lib keeps exactly hub-carrier; acpmux-standalone takes
+          # cmux-tui's additive dependency features (32 of 638 packages, e.g. clap env), the same acpmux build that
+          # cmux-tui's own `acpmux` multicall name runs. Fat legs lock the two bins' fat-LTO rustc
+          # (GIANT_LOCK_ON_REQUEST in scripts/ci/cargo-groups.sh), so they never link at once.
+          lead_bins="cmux-tui cmux-tui-hook cmux-tui-host acpmux-standalone"
           lead="$(zb 1) -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host"
-          acpmux_group=("acpmux-standalone" "$(zb 5) -p acpmux-standalone --bin acpmux-standalone $acpmux_features")
-          if [[ "$LTO" == thin ]]; then
-            lead_bins+=" acpmux-standalone"
-            # In the combined command the features are package-qualified (cargo picks them per package).
-            lead+=" -p acpmux-standalone --bin acpmux-standalone $(../scripts/ci/acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml "$t" acpmux-standalone)"
-            acpmux_group=()
+          # In the combined command the features are package-qualified (cargo picks them per package).
+          lead+=" -p acpmux-standalone --bin acpmux-standalone $(../scripts/ci/acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml "$t" acpmux-standalone)"
+          # Fat legs: group 1 is the one fat-LTO giant group (cmux-tui, acpmux, cmux-tui-core, both bins).
+          if [[ "$LTO" != thin ]]; then
+            export CARGO_GROUPS_HEAVY="1" CARGO_GROUPS_LOCK_GIANTS=1 CARGO_GROUPS_GIANTS="cmux_tui acpmux_standalone"
           fi
-          # Fat legs: group 1 (cmux-tui, with acpmux and cmux-tui-core) and group 5 (acpmux again) each compile a
-          # release fat-LTO giant; under a small memory budget they run one after another
-          # (HEAVY_GROUPS_ONE_AT_A_TIME in scripts/ci/cargo-groups.sh).
-          if [[ "$LTO" != thin ]]; then export CARGO_GROUPS_HEAVY="1 5"; fi
           ../scripts/ci/cargo-groups.sh "$PWD/target" "$t" \
             "$lead_bins" "$lead" \
             "cmux-app-host" "$(zb 2) -p cmux-app-host --bin cmux-app-host" \
             "cmux-relay" "$(zb 3) -p cmux-relay --bin cmux-relay" \
             "chatmux-relay" "$(zb 4) -p chatmux-relay --bin chatmux-relay" \
-            ${acpmux_group[@]+"${acpmux_group[@]}"} \
             "cmux-agent-screen-detection" "$(zb 6) --manifest-path bindings/examples/rust-agent-screen-detection/Cargo.toml" \
             ${rd[@]+"${rd[@]}"}
           # acpmux-standalone is the acpmux program with its build id stamped in the binary
