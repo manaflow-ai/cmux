@@ -417,7 +417,13 @@ path = "tests/hub_carrier_rehome.rs"
 required-features = ["hub-carrier"]
 
 # Open Terminal and Run Command on a Windows PC: the session circuit end to end, ConPTY PowerShell.
+
+# RFD 0181 B7: a manifest chat's `session move --send-env` over the team hub, two hubs and a relay.
 [[test]]
 name = "windows_session_circuit"
 path = "tests/windows_session_circuit.rs"
+required-features = ["hub-carrier"]
+[[test]]
+name = "hub_move_manifest_e2e"
+path = "tests/hub_move_manifest_e2e.rs"
 required-features = ["hub-carrier"]

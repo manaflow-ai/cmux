@@ -351,6 +351,7 @@ jobs:
           # cargo's output is kept so a stale Cargo.lock is named as such, not as a broken
           # Windows build (cargo-locks.py explain).
           log="$RUNNER_TEMP/windows-check.log"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           # The tests too, not only the libraries and bins: a unix-only test (std::os::unix,
           # libc::mkfifo) with no cfg landed through this check because it never compiled test
           # code, and then broke the Windows jobs that do (2026-11-16: cmux-tui.yml's test
