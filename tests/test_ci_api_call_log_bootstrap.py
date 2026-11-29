@@ -66,10 +66,10 @@ class Bootstrap(unittest.TestCase):
         self.temp.mkdir()
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        # the fallback fetches only in 2026-11-29 06:00-14:00 UTC (env.sh logs then too): a date pinned inside that
+        # the fallback fetches only in 2026-11-30 06:00-14:00 UTC (env.sh logs then too): a date pinned inside that
         # window, so these tests check the hook rather than today's clock. The switch-off tests write their own.
         self.write_exe("date", f"""#!/bin/sh
-            [ "$*" = "-u +%Y%m%d%H" ] && {{ echo 2026112910; exit 0; }}
+            [ "$*" = "-u +%Y%m%d%H" ] && {{ echo 2026113010; exit 0; }}
             exec {shutil.which("date")} "$@"
             """)
         self.curl_log = self.root / "curl.log"
