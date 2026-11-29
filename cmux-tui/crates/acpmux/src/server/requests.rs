@@ -918,10 +918,7 @@ async fn new_on_peer(
             "credentials start an agent on this machine only, never on a peer",
         ));
     }
-    // A machine only the mesh hub reaches starts it through the hub's start control
-    // (`mesh_control_send.rs`), as `acpmux session start --machine` does, so a placed
-    // `new`, or the app's "New Agent Chat on" that machine, lands there instead of being
-    // refused as no peer (`hub_start_admits`).
+    // A machine only the mesh hub reaches starts it through the hub (`hub_start_admits`).
     if hub.peer_by_name(peer_name).is_none()
         && super::mesh_control_send::hub_start_admits(conn.origin, conn.auth, params)
         && hub.mesh.get().is_some()
