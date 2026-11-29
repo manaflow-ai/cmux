@@ -7424,6 +7424,7 @@ jobs:
       - *x25
       - *restore-bun-web-bundles
       - *x26
+      - *x26node
       - *restore-node-web-bundles
       - *x27
       - *x28
