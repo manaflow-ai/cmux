@@ -341,6 +341,12 @@ pub trait SessionGate: Send + Sync + 'static {
     /// The socket a circuit from the machine whose hub `daemonId` is `from` reaches, or why it
     /// may not. `from` is the dialer's key as the Noise handshake proved it.
     async fn admit(&self, from: &str) -> Result<std::path::PathBuf, ServiceRefusal>;
+
+    /// Where an admitted circuit's terminal requests are recorded (`session_audit.rs`); none
+    /// records nothing.
+    fn audit(&self, _from: &str) -> Option<crate::session_audit::Sink> {
+        None
+    }
 }
 
 /// Whether this machine runs calls for another of the person's machines
@@ -2645,6 +2651,10 @@ impl Incoming {
             // A session circuit reaches the cmux-tui session socket; the acpmux listener's
             // connection closes unused.
             drop(listener);
+            let audit = match (self.carrier.session_gate(), from.as_deref()) {
+                (Some(gate), Some(from)) => gate.audit(from),
+                _ => None,
+            };
             let admitted = self.admit_session(from).await;
             let local = match admitted {
                 Ok(socket) => connect_session(&socket).await.map_err(|e| {
@@ -2669,7 +2679,13 @@ impl Incoming {
                 return;
             }
             self.carrier.stats.accepted.fetch_add(1, Ordering::Relaxed);
-            pump(Box::new(link), local, &self.carrier.stats).await;
+            match audit {
+                Some(sink) => {
+                    let local = crate::session_audit::Tapped::new(local, sink);
+                    pump(Box::new(link), local, &self.carrier.stats).await;
+                }
+                None => pump(Box::new(link), local, &self.carrier.stats).await,
+            }
             return;
         }
         if named_service(&first) == Some(Ok(CircuitService::Echo)) {
