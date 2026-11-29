@@ -172,6 +172,15 @@ SWIFT_SCENES = {
     "CmuxNextSettingsWindow": ("density-overlay",),
     "CmuxNextCloudUI": ("env-secrets",),
 }
+# A Swift module whose screen is a bundled web page (build-web-bundles.sh copies webviews/ into its Resources): the
+# page is the module's picture, so a push to it gets that page's gallery entries (touched.ts over these web files),
+# not a needs_build miss. AgentActivityHostView is a WKWebView over webviews/src/agent-activity; its Swift is the
+# socket source, the model and the bridge. The gallery draws the page over fixtures, so a Swift-only change shows
+# the screen it feeds with no visible change, which the note says (web_page_of). CmuxNextPages bundles many pages,
+# one per file name: not tabled until a file-to-page map exists.
+SWIFT_WEB_PAGES = {
+    "CmuxNextAgentActivity": ("webviews/src/agent-activity/agent-activity.gallery.tsx",),
+}
 # A host that links CmuxNext's CmuxGhosttyKit binary target needs the prebuilt GhosttyKit.xcframework at the tree's
 # root (HomeEngine's, AgentPane's, MacScreen's, Browser's and Layout's closures do not).
 GHOSTTY_PRODUCTS: set[str] = set()
@@ -525,6 +534,8 @@ def plan(files: list[str]) -> dict:
     web = False
     needs_build: list[str] = []
     nothing: list[str] = []
+    web_pages: list[str] = []
+    web_page_of: list[str] = []
     for path in files:
         if path.startswith(WEB_PREFIXES):
             web = True
@@ -535,6 +546,10 @@ def plan(files: list[str]) -> dict:
             module = path[len(SWIFT_ROOT):].split("/", 1)[0]
             if module in SWIFT_SCENES:
                 swift.extend(SWIFT_SCENES[module])
+            elif module in SWIFT_WEB_PAGES:
+                web = True
+                web_pages.extend(SWIFT_WEB_PAGES[module])
+                web_page_of.append(module)
             elif module in SHELL_LINKED:
                 nothing.append(path)
             elif path.endswith(".swift") or "/" in path[len(SWIFT_ROOT):]:
@@ -544,8 +559,12 @@ def plan(files: list[str]) -> dict:
             (needs_build if path.endswith("Package.swift") else nothing).append(path)
         else:
             nothing.append(path)
-    return {"swift": [s for s in ALL_SWIFT_SCENES if s in swift], "web": web, "needs_build": needs_build,
-            "nothing": nothing}
+    out = {"swift": [s for s in ALL_SWIFT_SCENES if s in swift], "web": web, "needs_build": needs_build,
+           "nothing": nothing}
+    if web_pages:
+        out["web_pages"] = list(dict.fromkeys(web_pages))
+        out["web_page_of"] = list(dict.fromkeys(web_page_of))
+    return out
 
 
 def screen_map(files: list[str]) -> dict:
@@ -1897,6 +1916,7 @@ class Worker:
                             g.stop()
                             g.stop_shooter()
                         web_files = [f for f in req["ui_files"] if f.startswith(WEB_PREFIXES)]
+                        web_files += [f for f in planned.get("web_pages", []) if f not in web_files]
                         touched = g.scene_plan(web_files, base=base)
                         entries = touched["entries"]
                         if not entries and any(EVERY_SCREEN.match(f) for f in web_files):
@@ -2090,6 +2110,11 @@ class Worker:
             lines.append(f"- {s['kind']} {s['scene']}{mark}: before {before}  after {after}")
             if s.get("diff"):
                 lines.append(f"  diff: {diff_text(s['diff'])}")
+        page_of = (receipt.get("plan") or {}).get("web_page_of")
+        if page_of:
+            lines.append(f"{', '.join(page_of)} draws a bundled web page: its web scenes are that page over the "
+                         "gallery's fixtures, so Swift-only changes there (source, model, bridge) show no visible "
+                         "change.")
         if receipt.get("error"):
             lines.append(f"Partly: {receipt['error']}")
         if receipt.get("swift_late") and not receipt.get("swift_sent_to") and all(s["kind"] != "swift" for s in scenes):
