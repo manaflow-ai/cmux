@@ -257,7 +257,7 @@ fn the_card_says_what_the_agent_can_get_and_how_to_ask() {
     assert!(text.contains("up to 5 Cloud machines at once (160 vCPU on Max)"), "{text}");
     assert!(text.contains("No Mac or GPU Cloud machines yet."), "{text}");
     assert!(text.contains("`cmux machine request --vcpu N --mem M [--fanout K] [--kind mac|gpu] --for \"why\" --until ...`"), "{text}");
-    assert!(text.contains("is not on this build yet"), "{text}");
+    assert!(!text.contains("is not on this build yet"), "{text}");
     assert!(!text.contains("start_session, worktree: true"), "no forks here: {text}");
     let can = text.find("What you can get").unwrap();
     assert!(can < text.find("This machine now:").unwrap(), "{text}");
@@ -301,7 +301,7 @@ fn capabilities_lists_every_size_with_its_price() {
         serde_json::from_str(&cli("capabilities", true, Path::new("/"))).unwrap();
     assert_eq!(json["can_get"]["largest"]["vcpus"], 32);
     assert_eq!(json["can_get"]["gpu"]["available"], false);
-    assert_eq!(json["can_get"]["request"]["on_this_build"], false);
+    assert_eq!(json["can_get"]["request"]["on_this_build"], true);
     assert_eq!(json["can_get"]["sizes"].as_array().unwrap().len(), 6);
 }
 
