@@ -15,7 +15,7 @@ CARGO_TARGET_DIR=$(cd "$CARGO_TARGET_DIR" && pwd)
 work=$(mktemp -d)
 source_worktrees=()
 cleanup() {
-  for tree in "${source_worktrees[@]}"; do git -C "$root" worktree remove "$tree"; done
+  for tree in ${source_worktrees[@]+"${source_worktrees[@]}"}; do git -C "$root" worktree remove "$tree"; done
   python3 -I -c "import shutil,sys; shutil.rmtree(sys.argv[1])" "$work"
 }
 trap cleanup EXIT
