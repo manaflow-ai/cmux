@@ -254,11 +254,10 @@ public nonisolated struct CloudHybridGUIStart {
     /// What the app knows of its Cloud send (cmux-cloud-start-core `hybrid_gui::Send`).
     public struct Send: Sendable {
         public var plan: String?, signedIn: Bool, cloudDisabled: Bool
-        public var folder: Bool, repository: Bool, team: Bool, replacesChat: Bool, environment: Bool
+        public var folder: Bool, repository: Bool, team: Bool, replacesChat: Bool, environment: Bool, attachments: Bool
         public var harness: String?
         /// This Mac's acpmux `_acpmux/harnesses` answer, JSON; nil: it did not answer.
         public var catalog: Data?
-        public var attachments: Bool  // the send's prompt carries files
         public init(plan: String?, signedIn: Bool, cloudDisabled: Bool, folder: Bool, repository: Bool, team: Bool,
                     replacesChat: Bool, environment: Bool, harness: String?, catalog: Data?, attachments: Bool = false) {
             self.plan = plan; self.signedIn = signedIn; self.cloudDisabled = cloudDisabled; self.folder = folder
