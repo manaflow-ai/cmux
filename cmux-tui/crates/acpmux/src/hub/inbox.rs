@@ -207,8 +207,6 @@ pub const WAKE_DEBOUNCE_MS: u64 = 2_000;
 pub const WARM_HOLD_MS: u64 = 5 * 60 * 1000;
 /// A notice the chat refused is tried again no sooner than this.
 pub const REFUSED_RETRY_MS: u64 = 30_000;
-/// How long a message that wakes no one waits in an idle chat, or FYIs alone wait for a running
-/// turn, before a notice brings them anyway.
 /// The minimum interval between turns started solely to carry FYIs. Keeping the
 /// interval at fifteen minutes bounds a quiet coordinator to at most four
 /// notice turns per hour while urgent classes still wake immediately.
@@ -233,10 +231,7 @@ const NEWEST_BYTES: usize = 8 * 1024;
 const NEWEST_TOTAL_BYTES: usize = 32 * 1024;
 /// Messages a chat keeps in memory; the oldest read ones go first (the log keeps them all).
 pub(super) const KEEP: usize = 500;
-/// The text bytes a chat keeps in memory across its messages: past it the oldest read and answered
-/// ones go, as past [`KEEP`]. Counted alone, 500 messages of a coordinator's reports held up to
-/// 19 MB of text a chat (its saved inbox point), and the restore of every chat's inbox at a start
-/// held them all at once.
+/// Message text bytes a chat keeps in memory, as [`KEEP`].
 pub(super) const KEEP_BYTES: usize = 2 * 1024 * 1024;
 /// The client a notice goes under.
 const CLIENT: &str = "acpmux";
@@ -1978,11 +1973,10 @@ fn answered_record(msg: &Value) -> Option<(String, super::queue::Answer)> {
     Some((notice, Err(error)))
 }
 
-/// Keeps at most [`KEEP`] messages and [`KEEP_BYTES`] of their text: the oldest read and noticed
-/// ones go first.
+/// Keeps at most [`KEEP`] messages and [`KEEP_BYTES`] of text: the oldest read ones go first.
 fn trim(inbox: &mut Inbox) {
     let weight = |i: &Item| i.text.len();
-    let mut bytes: usize = inbox.items.iter().map(weight).sum();
+    let mut bytes = inbox.items.iter().map(weight).sum::<usize>();
     if inbox.items.len() <= KEEP && bytes <= KEEP_BYTES {
         return;
     }
@@ -1998,11 +1992,10 @@ fn trim(inbox: &mut Inbox) {
         i.surge_held
             || (i.read && i.noticed && i.answered.is_some() && !carried.contains(&i.prompt_id))
     };
-    // The oldest `excess` messages that may go, in one pass. One `Vec::remove` each moved every
-    // later message, so restoring a long inbox cost its length squared.
+    // The oldest messages that may go, in one pass (`Vec::remove` each was quadratic).
     let mut excess = inbox.items.len().saturating_sub(KEEP);
     let items = std::mem::take(&mut inbox.items);
-    let mut kept = Vec::with_capacity(items.len().saturating_sub(excess));
+    let mut kept = Vec::with_capacity(items.len());
     for item in items {
         if (excess > 0 || bytes > KEEP_BYTES) && gone(&item) {
             excess = excess.saturating_sub(1);
