@@ -241,6 +241,8 @@ mod vm_exec_input;
 #[cfg(unix)]
 mod vm_gcp;
 #[cfg(unix)]
+mod vm_logout;
+#[cfg(unix)]
 mod vm_ready;
 #[cfg(unix)]
 mod vm_short;
@@ -1201,6 +1203,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| repro::run_if_requested(args))
         .or_else(|| search::run_if_requested(args))
         .or_else(|| migrate::run_if_requested(args))
+        .or_else(|| vm_logout::run_if_requested(args))
         .or_else(|| vm::run_if_requested(args))
         .or_else(|| vnc::run_if_requested(args))
         .or_else(|| cloud_environment::run_if_requested(args))
