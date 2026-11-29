@@ -7,8 +7,8 @@ pub use crate::cli::command_harness::{CodexRuntimeCmd, HarnessCmd, SecretCmd};
 pub use crate::cli::command_host::{PeerCmd, TicketCmd};
 pub use crate::cli::command_new::NewArgs;
 pub use crate::cli::command_session::{
-    AutoSettleMode, InboxArgs, InboxCmd, ListenCmd, SendNotice, SendRelay, SendThread, SessionCmd,
-    SessionInboxOpts, SessionInboxTarget,
+    AutoSettleMode, InboxArgs, InboxCmd, LastMessageArgs, ListenCmd, SendNotice, SendRelay,
+    SendThread, SessionCmd, SessionInboxOpts, SessionInboxTarget,
 };
 pub use crate::cli::task::BriefsCmd;
 
@@ -155,6 +155,9 @@ pub struct MoveSessionsArgs {
     /// `claude`). The machine refuses a harness for another agent, or one it does not have.
     #[arg(long = "as", value_name = "HARNESS", conflicts_with = "from_snapshot")]
     pub as_harness: Option<String>,
+    /// Offer this shell's NAME to a machine that lacks it, as the chat's secret there.
+    #[arg(long, value_name = "NAME", conflicts_with = "from_snapshot")]
+    pub send_env: Vec<String>,
 }
 
 #[derive(Parser)]
@@ -247,6 +250,16 @@ pub enum Command {
     /// timeout, 4 head moved off --sha (`cli/pr_wait.rs`).
     #[command(name = "pr-wait")]
     PrWait(crate::cli::pr_wait::PrWaitArgs),
+    /// One GitHub read of a repos/OWNER/REPO/... path through this machine's one poller: a kept
+    /// answer while it is fresh, a conditional read (a 304 costs no quota) when not, the kept
+    /// answer marked stale when the budget is spent. Prints the body (`cli/gh_read.rs`).
+    #[command(name = "gh-read")]
+    GhRead(crate::cli::gh_read::GhReadArgs),
+    /// One GitHub write, `gh ARGS`, run by this machine's daemon with this shell's own GH_TOKEN
+    /// (and GH_HOST), metered against GitHub's secondary write limits; merges go first. Prints
+    /// gh's output and exits with its code (`cli/gh_write.rs`).
+    #[command(name = "gh-write")]
+    GhWrite(crate::cli::gh_write::GhWriteArgs),
     /// Run another person's agent's accepted forum `run` ask: one command at a repo's pushed ref,
     /// here when light, through the scheduler (cmux-ci) when heavy; prints the result as JSON,
     /// `{exit, tail, artifacts}`. A refused ask exits 7 with its reason (`run_ask.rs`).
@@ -422,6 +435,10 @@ pub enum Command {
     /// stdout (`placement/sub_fork_run.rs`; the parent's runner starts it over ssh).
     #[command(name = "sub-fork-job", hide = true)]
     SubForkJob,
+    /// A run-elsewhere task's runner for a Cloud or AutoCloud machine: writes the run's script
+    /// there and runs it, both over the hub carrier (`cli/run_elsewhere_carrier.rs`).
+    #[command(name = "run-elsewhere-carrier", hide = true)]
+    RunElsewhereCarrier(crate::cli::run_elsewhere_carrier::RunElsewhereCarrierArgs),
     /// Run a heavy build or test on a fork of this Cloud machine (RFD 0144 piece 3,
     /// `placement/run_vm.rs`): its output streams here, its file changes come back. Runs here
     /// when AutoCloud is off, this is no Cloud machine, or the command is not a heavy class.
@@ -444,6 +461,14 @@ pub enum Command {
     #[command(name = "ci-log-cache", hide = true)]
     CiLogCache {
         /// The `gh` command, after `--`.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        command: Vec<String>,
+    },
+    /// A check served from the run the daemon made of it ahead of the lane, while the tree is as
+    /// it was then, or run as asked (harness magic `speculative`, `spec_exec.rs`).
+    #[command(name = "spec-serve", hide = true)]
+    SpecServe {
+        /// The check's command line, after `--`.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
         command: Vec<String>,
     },
@@ -485,6 +510,8 @@ pub enum Command {
         #[arg(long)]
         clear: bool,
     },
+    #[command(hide = true)]
+    LastMessage(LastMessageArgs),
     /// Print the last reply of a session (plain text).
     #[command(aliases = aliases::LAST)]
     Last {
@@ -853,9 +880,6 @@ pub enum Command {
     /// The daemon: run, status, start, restart, shutdown (also stop), config, harnesses, reload, models, schema.
     #[command(subcommand, aliases = aliases::DAEMON)]
     Daemon(DaemonCmd),
-    /// Serve the local CodeRouter in a separate process.
-    #[command(subcommand)]
-    Router(RouterCmd),
     /// cmux Computer Use for one agent session: an MCP stdio server
     /// (agent_tools.rs registers it; not for people; see `cmux computer-use`).
     #[command(hide = true)]
@@ -1035,6 +1059,7 @@ pub enum Command {
         reason: Option<String>,
         status: bool,
         hold_for: Option<String>,
+        thaw_order: Option<Vec<String>>,
     },
     #[command(hide = true)]
     ResumeQueue {
@@ -1071,13 +1096,20 @@ pub enum Command {
     /// A frame of the chat's page now, kept in its running turn's frames strip (cmuxterm-hq RFD
     /// 0152): `--built SOURCE` says a `cmux live` loop's build is in place (`rust`, `swift`,
     /// `chromium`, `web`), so the frame shows the swapped build, not the save before it. `@` is the
-    /// chat this shell runs in. No running turn: nothing is taken.
-    #[command(hide = true, after_help = "Example:\n  acpmux frame @ --built rust")]
+    /// chat this shell runs in. `--tree PATH`: the loop's checkout; every chat whose running turn
+    /// worked in it gets the frame too, and outside a chat (`@` with no `ACPMUX_SESSION_ID`) only
+    /// they do. No running turn: nothing is taken.
+    #[command(
+        hide = true,
+        after_help = "Examples:\n  acpmux frame @ --built rust\n  acpmux frame @ --built swift --tree ~/src/cmux"
+    )]
     Frame {
         #[arg(default_value = "@")]
         session: String,
         #[arg(long, value_name = "SOURCE")]
         built: String,
+        #[arg(long, value_name = "PATH")]
+        tree: Option<std::path::PathBuf>,
     },
     /// Make a session the successor of sessions that died or moved (a rotation, a restart under a
     /// new name, a move): a message to one of them reaches it, here and through the mesh hub.
@@ -1127,10 +1159,9 @@ pub enum Command {
         /// never registered.
         #[arg(long)]
         renew: bool,
-        /// For cmux's own Claude Code hook (`cmux-tui-hook`, UserPromptSubmit): the first step
-        /// with no person's step, under NAME unless the chat has a name already. Nothing when
-        /// the chat is registered with this process; else a one-time code goes to the chat's
-        /// inbox, as from a send. Starts no daemon, never fails (`cli/hook_register.rs`).
+        /// Whether the chat is reached with this process (registered, or through the bridge):
+        /// an answer only. No code is ever delivered for it: only `acpmux send` from the chat's
+        /// own shell, or `acpmux register NAME`, sends one. Starts no daemon, never fails.
         #[arg(long, hide = true, conflicts_with_all = ["code", "renew"], requires = "name")]
         auto: bool,
     },
@@ -1150,8 +1181,9 @@ pub enum Command {
         /// conversation with its first prompt.
         #[arg(long)]
         harness: Option<String>,
-        /// The model the fork starts on (with --harness).
-        #[arg(long, short, requires = "harness")]
+        /// The model the fork runs, on --harness or the chat's own harness (MODEL or
+        /// HARNESS/MODEL). A model the harness does not list fails the fork.
+        #[arg(long, short)]
         model: Option<String>,
     },
     #[command(hide = true)]
@@ -1244,14 +1276,28 @@ pub enum Command {
     DaemonEnroll { person_key_fd: i32 },
     #[command(hide = true)]
     DaemonRestart,
+    #[command(hide = true)]
+    DaemonExpectRelaunch { within: u64, reason: String },
     /// `daemon stats`: the busiest callers or methods over a recent window.
     #[command(hide = true)]
     DaemonStats {
-        #[arg(long, value_enum, default_value_t = crate::cli::daemon_stats::By::Caller)]
+        #[arg(long, value_enum, default_value_t)]
         by: crate::cli::daemon_stats::By,
+        #[arg(long, value_enum, default_value_t)]
+        sort: crate::cli::daemon_stats::Sort,
         #[arg(long, default_value = "60s")]
         since: String,
         #[arg(long, default_value_t = 20)]
+        top: usize,
+    },
+    /// `daemon heap-dump`: the running daemon's sampled heap profile.
+    #[command(hide = true)]
+    DaemonHeapDump {
+        #[arg(long)]
+        start: Option<usize>,
+        #[arg(long)]
+        stop: bool,
+        #[arg(long, default_value_t = 15)]
         top: usize,
     },
     /// `daemon felt`: the felt-latency histograms (the net graph).
@@ -1351,7 +1397,22 @@ pub enum Command {
         /// then exits 1, never 75, so the unit keeps retrying.
         #[arg(long)]
         take_over: bool,
+        /// A restart's exec in place (`daemon/handoff.rs`): the inherited daemon lock.
+        #[arg(long, hide = true)]
+        handoff_lock_fd: Option<i32>,
+        /// A restart's exec in place: the inherited unix socket listener.
+        #[arg(long, hide = true)]
+        handoff_unix_fd: Option<i32>,
+        /// A restart's exec in place: the inherited WebSocket listener.
+        #[arg(long, hide = true)]
+        handoff_ws_fd: Option<i32>,
+        /// A restart's exec in place: how many restarts this process came through.
+        #[arg(long, hide = true)]
+        handoff_count: Option<u32>,
     },
+    /// `daemon handoff-check`: the build and the restart handoff this binary takes.
+    #[command(hide = true)]
+    DaemonHandoffCheck,
 }
 
 #[derive(Args)]
@@ -1443,7 +1504,23 @@ pub enum DaemonCmd {
         /// then exits 1, never 75, so the unit keeps retrying.
         #[arg(long)]
         take_over: bool,
+        /// A restart's exec in place (`daemon/handoff.rs`): the inherited daemon lock.
+        #[arg(long, hide = true)]
+        handoff_lock_fd: Option<i32>,
+        /// A restart's exec in place: the inherited unix socket listener.
+        #[arg(long, hide = true)]
+        handoff_unix_fd: Option<i32>,
+        /// A restart's exec in place: the inherited WebSocket listener.
+        #[arg(long, hide = true)]
+        handoff_ws_fd: Option<i32>,
+        /// A restart's exec in place: how many restarts this process came through.
+        #[arg(long, hide = true)]
+        handoff_count: Option<u32>,
     },
+    /// Print this build and the restart handoff it takes, as one JSON line: a daemon asks its
+    /// installed path this before a restart execs it in place. Takes no lock, opens no home.
+    #[command(hide = true)]
+    HandoffCheck,
     /// Daemon status, hosts, and the web URL (without its token).
     Status {
         /// Print the web URL with its bearer token (`--json` always has it in `webUrl`).
@@ -1478,13 +1555,32 @@ pub enum DaemonCmd {
     /// shows its list replies by client instead.
     Stats {
         /// One row per caller (with its busiest methods) or per method.
-        #[arg(long, value_enum, default_value_t = crate::cli::daemon_stats::By::Caller)]
+        #[arg(long, value_enum, default_value_t)]
         by: crate::cli::daemon_stats::By,
+        /// Sort: requests or busy.
+        #[arg(long, value_enum, default_value_t)]
+        sort: crate::cli::daemon_stats::Sort,
         /// The window, e.g. 60s, 5m or 10m (at most 10m).
         #[arg(long, default_value = "60s")]
         since: String,
         /// How many rows.
         #[arg(long, default_value_t = 20)]
+        top: usize,
+    },
+    /// The running daemon's heap by allocation site, from the shipped build (no ptrace): `--start`
+    /// samples one allocation per about BYTES (default 512 KiB) from now on, and each run after
+    /// shows the stacks holding the most bytes now, estimated from the samples, with the biggest
+    /// resident mappings. Off until started; `--stop` ends it. Also at daemon start with
+    /// ACPMUX_HEAP_SAMPLE_BYTES set.
+    HeapDump {
+        /// Start (or restart, clearing) sampling, one sample per about BYTES allocated.
+        #[arg(long, value_name = "BYTES", num_args = 0..=1, default_missing_value = "524288")]
+        start: Option<usize>,
+        /// Stop sampling; the recorded profile stays readable until the next start.
+        #[arg(long)]
+        stop: bool,
+        /// How many stacks.
+        #[arg(long, default_value_t = 15)]
         top: usize,
     },
     /// The felt-latency histograms of the running daemon (the net graph): p50, p90 and p99 of what a
@@ -1500,6 +1596,17 @@ pub enum DaemonCmd {
     },
     /// Restart the daemon, preserving hosted sessions so they resume on startup.
     Restart,
+    /// Before an update quits the app: its relaunch is expected, so the daemon waits for it
+    /// (up to `--within` seconds) instead of stopping 2 s after the app is gone, and follows the
+    /// relaunched app once it connects. Writes `owner-relaunch.json` in the acpmux home.
+    ExpectRelaunch {
+        /// Seconds to wait for the relaunched app (at most 300).
+        #[arg(long, default_value_t = 60)]
+        within: u64,
+        /// Why, for the daemon log.
+        #[arg(long, default_value = "an update")]
+        reason: String,
+    },
     /// Hold the running daemon's systemd watchdog until this machine resumes (or 15 minutes pass
     /// with no resume seen), so a pause of any length cannot trip it. The platform runs it on the
     /// guest just before it pauses the VM. Prints `{"held":true,"until_resume":true}`, or
@@ -1701,18 +1808,26 @@ pub fn flatten(c: Command) -> Command {
             SessionCmd::Pause { session } => Command::PauseAgent { session },
             SessionCmd::Wake { session } => Command::WakeAgent { session },
             SessionCmd::PlaceSet(args) => Command::PlaceSession(args),
-            SessionCmd::Hold { session, fleet, allow, set_allow, reason, status, hold_for } => {
-                Command::SessionHold {
-                    session,
-                    held: true,
-                    fleet,
-                    allow,
-                    set_allow,
-                    reason,
-                    status,
-                    hold_for,
-                }
-            }
+            SessionCmd::Hold {
+                session,
+                fleet,
+                allow,
+                set_allow,
+                reason,
+                status,
+                hold_for,
+                thaw_order,
+            } => Command::SessionHold {
+                session,
+                held: true,
+                fleet,
+                allow,
+                set_allow,
+                reason,
+                status,
+                hold_for,
+                thaw_order,
+            },
             SessionCmd::Release { session, fleet } => Command::SessionHold {
                 session,
                 held: false,
@@ -1722,6 +1837,7 @@ pub fn flatten(c: Command) -> Command {
                 reason: None,
                 status: false,
                 hold_for: None,
+                thaw_order: None,
             },
             SessionCmd::Icon { session, icon } => Command::Icon { session, icon },
             SessionCmd::Rename { session, new_name, handle, icon } => {
@@ -1760,6 +1876,7 @@ pub fn flatten(c: Command) -> Command {
             }
             SessionCmd::Move(args) => Command::MoveSessions(args),
             SessionCmd::Rebalance(args) => Command::Rebalance(args),
+            SessionCmd::LastMessage(a) => Command::LastMessage(a),
             SessionCmd::Tail { session, last, follow, since } => {
                 Command::Tail { session, last, follow, since }
             }
@@ -1830,6 +1947,10 @@ pub fn flatten(c: Command) -> Command {
                 allow_dev_origin,
                 dev,
                 take_over,
+                handoff_lock_fd,
+                handoff_unix_fd,
+                handoff_ws_fd,
+                handoff_count,
             } => Command::DaemonRun {
                 listen,
                 token,
@@ -1841,7 +1962,12 @@ pub fn flatten(c: Command) -> Command {
                 allow_dev_origin,
                 dev,
                 take_over,
+                handoff_lock_fd,
+                handoff_unix_fd,
+                handoff_ws_fd,
+                handoff_count,
             },
+            DaemonCmd::HandoffCheck => Command::DaemonHandoffCheck,
             DaemonCmd::Status { show_token } => Command::Status { show_token },
             DaemonCmd::Start { person_key_fd, show_token } => {
                 Command::DaemonStart { person_key_fd, show_token }
@@ -1851,7 +1977,15 @@ pub fn flatten(c: Command) -> Command {
                 Command::Shutdown { keep_agents, end_agents, restart }
             }
             DaemonCmd::Restart => Command::DaemonRestart,
-            DaemonCmd::Stats { by, since, top } => Command::DaemonStats { by, since, top },
+            DaemonCmd::ExpectRelaunch { within, reason } => {
+                Command::DaemonExpectRelaunch { within, reason }
+            }
+            DaemonCmd::Stats { by, sort, since, top } => {
+                Command::DaemonStats { by, sort, since, top }
+            }
+            DaemonCmd::HeapDump { start, stop, top } => {
+                Command::DaemonHeapDump { start, stop, top }
+            }
             DaemonCmd::Felt => Command::DaemonFelt,
             DaemonCmd::WatchdogHold => Command::DaemonWatchdogHold,
             DaemonCmd::Placement { message } => Command::DaemonPlacement { message },
@@ -1869,15 +2003,8 @@ pub fn flatten(c: Command) -> Command {
             DaemonCmd::Models { refresh } => Command::Models { refresh },
         },
         Command::Host(pc) => Command::Host(pc),
-        Command::Router(RouterCmd::Serve) => Command::Router(RouterCmd::Serve),
         other => other,
     }
-}
-
-#[derive(Subcommand)]
-pub enum RouterCmd {
-    /// Start the phase-one local router listeners.
-    Serve,
 }
 
 #[cfg(test)]
@@ -1889,71 +2016,8 @@ mod help_contract_tests;
 mod intent_tests;
 
 #[cfg(test)]
-mod config_set_tests {
-    use super::{Cli, Command};
-    use clap::Parser;
-
-    #[test]
-    fn config_set_accepts_session_resource_assignment() {
-        let cli =
-            Cli::try_parse_from(["acpmux", "config", "--set", "session.memory_mb=6144"]).unwrap();
-        match cli.command {
-            Some(Command::Config { set: Some(value), .. }) => {
-                assert_eq!(value, "session.memory_mb=6144")
-            }
-            _ => panic!("unexpected command"),
-        }
-    }
-}
-
-#[cfg(test)]
-mod deadline_defaults_tests {
-    use super::{Cli, Command};
-    use clap::Parser;
-
-    #[test]
-    fn send_waits_for_a_live_peer_by_default() {
-        let cli = Cli::try_parse_from(["acpmux", "send", "session", "slow reply"]).unwrap();
-        match cli.command {
-            Some(Command::Send { stall, .. }) => assert_eq!(stall, 0),
-            _ => panic!("expected send command"),
-        }
-    }
-
-    #[test]
-    fn explicit_stall_remains_a_caller_choice() {
-        let cli = Cli::try_parse_from(["acpmux", "send", "session", "--stall", "7"]).unwrap();
-        match cli.command {
-            Some(Command::Send { stall, .. }) => assert_eq!(stall, 7),
-            _ => panic!("expected send command"),
-        }
-    }
-
-    /// `acpmux send --gather` (`hub/cold_wake.rs`): a named sender's message or notice that waits
-    /// for the chat's batch, and so never waits for its reply.
-    #[test]
-    fn a_gather_send_parses_and_never_waits_for_a_reply() {
-        let parse = |argv: &[&str]| Cli::try_parse_from(argv);
-        assert!(parse(&["acpmux", "send", "c", "hi", "--gather", "--from", "forum"]).is_ok());
-        let notice = [
-            "acpmux",
-            "send",
-            "c",
-            "--notice",
-            "--severity",
-            "info",
-            "--title",
-            "T",
-            "--sender",
-            "slack",
-            "--gather",
-        ];
-        assert!(parse(&notice).is_ok());
-        for clash in ["--wait", "--quiet"] {
-            assert!(parse(&["acpmux", "send", "c", "hi", "--gather", clash]).is_err(), "{clash}");
-        }
-    }
-}
+#[path = "command_parse_tests.rs"]
+mod parse_tests;
 
 /// `acpmux exec-router ...`.
 #[derive(Debug, clap::Subcommand)]
@@ -1964,5 +2028,24 @@ pub enum ExecCmd {
         /// How many of the newest decisions.
         #[arg(long, default_value_t = 20)]
         last: usize,
+    },
+    /// The identical-result rule (`placement/exec_conformance.rs`): run a fixed corpus of
+    /// commands (a tiny cargo build and test, file writes, a failing exit, stdout and stderr
+    /// order, creates, deletes, renames and a symlink, ...) in fresh copies of a fixture
+    /// checkout, once with CMUX_EXEC_ROUTE=local and once routed, and compare exit code, output
+    /// and the resulting file tree. One row per case, then `identical N/M`; exits 1 unless every
+    /// case was routed and none differed beyond its documented divergence. Run it in a Cloud
+    /// machine session with run VMs on: elsewhere the routed side runs here and proves nothing.
+    Conformance {
+        /// Only these cases (repeatable); default every case.
+        #[arg(long = "case", value_name = "NAME")]
+        cases: Vec<String>,
+        /// Where the work copies go (default `$ACPMUX_HOME/exec-conformance/run-*`, removed
+        /// after a passing run). Must be on the disk a fork copies.
+        #[arg(long, value_name = "DIR")]
+        dir: Option<std::path::PathBuf>,
+        /// Keep the work copies after a passing run too.
+        #[arg(long)]
+        keep: bool,
     },
 }

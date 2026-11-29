@@ -136,7 +136,7 @@ impl Hub {
         }
         let hosted = Self::live_host_sessions();
         let mut sessions = self.session_handles();
-        sessions.sort_by_key(|s| std::cmp::Reverse(s.meta().updated_at));
+        sessions.sort_by_key(|s| std::cmp::Reverse(s.read_meta(|m| m.updated_at)));
         let newest: std::collections::HashSet<String> =
             sessions.iter().take(KEEP_NEWEST).map(|s| s.id.clone()).collect();
         sessions.reverse();

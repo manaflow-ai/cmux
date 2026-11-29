@@ -225,10 +225,8 @@ impl Facts {
         let mut out = self.answer();
         out.detail = one_sentence(&out.detail);
         if matches!(out.state, State::SignedOut | State::Expired | State::RouteAuthNeeded) {
-            // The route's kind names the party before the error's words do: a 401 on the cmux
-            // model router is the cmux account whatever the agent printed.
+            // The route's kind names the party before the error's words do.
             out.credential = match route_kind {
-                Some(routes::RouteKind::CmuxRouter) => Some(Credential::Cmux),
                 Some(routes::RouteKind::DirectApiKey) => Some(Credential::ApiKey),
                 _ if out.state == State::RouteAuthNeeded => None,
                 _ => out.credential.or(Some(Credential::Login)),
@@ -375,17 +373,42 @@ impl Hub {
                 "the login agent does not match the chat's harness",
             ));
         }
+        let provider_route =
+            || RpcError::invalid_params("this chat uses a provider route; sign in to that route");
+        if family == "claude" {
+            if super::spawn::launch_requires_claude_team(&meta) {
+                return Err(provider_route());
+            }
+            if super::spawn::launch_requires_claude_machine_login(&meta) {
+                profile.env = crate::server::claude_machine_login_env(&cfg).ok_or_else(|| {
+                    super::spawn::claude_route_unavailable("claude.auth.no_machine_login")
+                })?;
+                return Ok((profile, None));
+            }
+        }
         let defaults = cfg.defaults_for(&meta.harness).env;
         let (dir, state) = routes::places(&cfg);
         drop(cfg);
-        let bindings = routes::bindings(&state);
-        let route = route_of(&bindings, dir.as_deref(), &meta, &harness_family, &profile.env)
-            .map_err(|e| RpcError::invalid_params(e.to_string()))?;
-        if route.as_ref().is_some_and(|(r, _)| r.file.kind != routes::RouteKind::DirectSubscription)
-        {
-            return Err(RpcError::invalid_params(
-                "this chat uses a provider route; sign in to that route",
-            ));
+        // The delivered credential uses the chat's profile and home without a guest route.
+        let route = if family == "claude" && self.has_delivered_credential(session) {
+            None
+        } else {
+            route_of(
+                &routes::bindings(&state),
+                dir.as_deref(),
+                &meta,
+                &harness_family,
+                &profile.env,
+            )
+            .map_err(|e| RpcError::invalid_params(e.to_string()))?
+        };
+        if route.as_ref().is_some_and(|(r, _)| {
+            !matches!(
+                r.file.kind,
+                routes::RouteKind::DirectSubscription | routes::RouteKind::ClaudeToken
+            )
+        }) {
+            return Err(provider_route());
         }
         let picked = route.as_ref().map(|(r, scope)| (r, *scope));
         let home = self.home_of(&meta, family, &defaults, picked).await;
@@ -412,6 +435,9 @@ impl Hub {
             return Ok(());
         }
         for session in self.sessions() {
+            if self.has_delivered_credential(&session) {
+                continue;
+            }
             let Ok((profile, current_route)) = self.login_profile(&session, family).await else {
                 continue;
             };
@@ -565,7 +591,7 @@ impl Hub {
                 let source_turn_id = self
                     .resolve(id)
                     .ok()
-                    .and_then(|s| s.meta().last_turn)
+                    .and_then(|s| s.read_meta(|m| m.last_turn.clone()))
                     .and_then(|v| v.get("turnId").and_then(Value::as_str).map(str::to_owned));
                 if let Ok(changed_session) = self.resolve(id) {
                     let current = {
@@ -674,7 +700,9 @@ impl Hub {
         let dir = routes::places(&*self.config.read().await).0;
         let mut best: Option<(String, TurnEvidence)> = None;
         for s in self.sessions() {
-            if s.meta().harness != harness || like.cwd != Some(s.meta().cwd.as_path()) {
+            if s.read_meta(|m| m.harness.clone()) != harness
+                || like.cwd != Some(s.read_meta(|m| m.cwd.clone()).as_path())
+            {
                 continue;
             }
             // A chat whose log is not read yet (a deferred start) has only its summary.

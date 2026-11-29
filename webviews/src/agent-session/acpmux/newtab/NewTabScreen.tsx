@@ -18,12 +18,13 @@ import React, {
   useSyncExternalStore,
 } from "react";
 import { useScrollEdges } from "../../../ui/scrollEdges";
-import { useKeyStyleSettings, useListKeys } from "../../../ui/useListKeys";
+import { MODIFIER_KEYS, useKeyStyleSettings, useListKeys } from "../../../ui/useListKeys";
 import type { ConnectKind } from "../environments";
-import { githubFolder, githubFolderRepo } from "../githubRepos";
+import { githubFolder, githubFolderRepo, isCloneFolder } from "../githubRepos";
 import { useSendAfterCheckout } from "../sendAfterCheckout";
 import { cloudRepositoryPick } from "../sourcePickerModel";
 import type { CloudMachine } from "../cloudMachines";
+import { cloudStartEnvironment } from "../cloudEnvironmentChoice";
 import { CloudChatHint } from "../CloudChatHint";
 import { isActive, type Dictation, type DictationField } from "../dictation";
 import { FOCUS_LOCATION_EVENT, type NewTabHost } from "../newTabModel";
@@ -45,7 +46,8 @@ import {
 } from "../sessionList";
 import { leaders } from "../leads";
 import { WorktreeFailure } from "../startFolder";
-import { NewProjectName, NewProjectFailure, NewProjectUnsupported } from "./NewProjectName";
+import { NewProjectName, NewProjectFailure } from "./NewProjectName";
+import { NewProjectUnsupported } from "./newProjectUnsupported";
 import {
   awaitProjectPreview,
   forgetProjectPreview,
@@ -95,11 +97,9 @@ import { listingWanted, omnibarFolders, omnibarFolder } from "./launchRows";
 import { type CompleteFolder, useFolderListing } from "./omnibarReads";
 import { useRecentlyClosed } from "./recentlyClosed";
 import { initialRecentProject } from "./recentProject";
-import { startedProjectChoices, cloudPickChoices, rememberCloudPick } from "./startedProject";
+import { startedProjectChoices, cloudPickChoices, rememberCloudPick, rememberStartedProject } from "./startedProject";
 import { callNative } from "../callNative";
 import {
-  attachedRows,
-  commandRows,
   exactMatch,
   canonicalAddress,
   defaultSelection,
@@ -115,8 +115,11 @@ import {
   type ScreenRow,
   pageChatCards,
   returnRow,
+  attachedRows,
+  commandRows,
 } from "./screenModel";
-import { SuggestionGlyph, rowGlyphName } from "./RowGlyph";
+import { SuggestionGlyph } from "./RowGlyph";
+import { rowGlyphName } from "./rowGlyphNames";
 import { Icon } from "../icons/Icon";
 import { useNoEntryMotion } from "./noEntryMotion";
 import { EnvironmentCard, SuggestionsCard } from "./StageCards";
@@ -150,8 +153,8 @@ import { StashedChip } from "../composer/StashedChip";
 import { isStashKey, useDraftStash } from "../composer/useDraftStash";
 import { ComposerListAnchor, ComposerListLayer } from "../backdropLayer";
 import { mentionQuery } from "../mentionMenuModel";
-import { toolMentionsIn, isToolCommand } from "../toolMentions";
-import { withFolderCommands, skillsFirst, folderChats } from "./folderCommands";
+import { toolMentionsIn, slashMenuCommands } from "../toolMentions";
+import { withFolderCommands, folderChats } from "./folderCommands";
 import {
   applyCommand,
   insertsText,
@@ -159,11 +162,11 @@ import {
   shownName,
   slashMatches,
   useSlashNames,
-  usesCommand,
   withSkillDollars,
   type SlashCommand,
   type SlashTrigger,
   matchCommands,
+  usesCommand,
 } from "../slashCommands";
 import { useNewTabCommand, type NewTabCommandActions } from "./useNewTabCommand";
 import { useHarnessesListed } from "../catalog";
@@ -203,7 +206,7 @@ export type NewTabScreenActions = NewTabCommandActions & {
     model?: string,
     noProject?: boolean,
     attachments?: ComposerAttachment[],
-    saved?: { peer?: string },
+    saved?: { peer?: string; cloudEnvironment?: string },
   ): unknown;
   /// A lone GitHub issue URL starts the core fix-from-link flow in a new worktree. `cwd` is the
   /// project the person picked on this page, when there is one; it must win over the tab's
@@ -360,7 +363,7 @@ type Props = NewTabScreenActions & {
   /// can copy it (cloud.startChat copies only the pane's own folders, AgentPaneHandOff), while the
   /// Return that sends keeps its own gesture for the start.
   onProjectPicked?(cwd: string): void;
-  onCloudMachinePicked?(machine: CloudMachine | undefined): void;
+  onCloudMachinePicked?(machine: CloudMachine | undefined, peer?: string | null): void;
   /// The machine acpmux lists that the person last picked for a new chat (lastNewChatPlace.ts,
   /// cmux#46019): the page starts there, as if picked, until a place is picked here.
   startMachine?: string;
@@ -371,6 +374,9 @@ type Props = NewTabScreenActions & {
   /// (newtab/startedProject.ts; this run's own copy wins): where a tab with no folder of its own
   /// starts, before the newest chat's folder (which agents move).
   startedProject?: string;
+  /// The page's chats start on another machine (newTabModel `startsRemote`): a folder picked here is that
+  /// machine's, never this Mac's next default.
+  startsRemote?: boolean;
   /// The app's copy of the folder the person last started a Cloud chat in (newtab/startedProject.ts; this run's own
   /// copy wins): where a page with Cloud picked starts, kept across launches.
   cloudStartedProject?: string;
@@ -558,10 +564,14 @@ export function NewTabScreen(props: Props) {
   /// A place was picked on this page (a machine, a folder, New project, a run mode): the last pick's
   /// machine (`startMachine`) no longer replaces it, even when acpmux lists that machine only later.
   const placePicked = useRef(false);
+  const pickPeerForCloud = (peer: string | undefined) =>
+    props.onCloudMachinePicked?.(undefined, peer && snapshot.peerKinds?.[peer] === "ssh" ? null : peer);
+  const pickInitialPeerForCloud = useEffectEvent(pickPeerForCloud);
   useEffect(() => {
     if (!props.startMachine || placePicked.current) return;
     placePicked.current = true;
     setMachine({ peer: props.startMachine });
+    pickInitialPeerForCloud(props.startMachine);
   }, [props.startMachine]);
   const folderless = !props.cwd || props.cwd === home || isAgentHome(props.cwd);
   // A temporary folder (the tab beside a scratch chat or terminal in /tmp, which the app also proposes
@@ -683,6 +693,7 @@ export function NewTabScreen(props: Props) {
     place: (chips, kind) => inlinePlace.current?.(chips, kind),
     allowImages: snapshot.summary?.promptCapabilities?.image !== false,
     dropZone: () => fieldElement()?.closest(".acpmux-main") ?? null,
+    dropTarget: () => fieldElement()?.closest(".nt-box") ?? null,
     locked: () => props.cloudStarting === true,
     // Shell mode turns the page into a terminal, which takes no attachment: the paste stays text.
     pasteTarget: (target) => (!shell && fieldElement()?.contains(target) ? { uploads: false } : undefined),
@@ -872,7 +883,7 @@ export function NewTabScreen(props: Props) {
   // A remembered folder of this Mac counts only while the host's project list still has it (removed or deleted
   // gives way to the next pick, then `started`, as cmux#51272); a GitHub repository stays as it is.
   const cloudKnown = cloudRemembered.find(
-    (folder) => githubFolderRepo(folder) || firstProject([folder], undefined, props.knownProjects) !== undefined,
+    (folder) => isCloneFolder(folder) || firstProject([folder], undefined, props.knownProjects) !== undefined,
   );
   const cloudDefault = !picked && !none ? (cloudKnown ?? started) : undefined;
   // The default is the person's pick from before: the host grants it here too, so the Cloud start can copy it.
@@ -881,7 +892,7 @@ export function NewTabScreen(props: Props) {
     grantDefault.current = props.onProjectPicked;
   });
   const cloudDefaultHere =
-    cloudMode && cloudDefault !== undefined && !githubFolderRepo(cloudDefault) ? cloudDefault : undefined;
+    cloudMode && cloudDefault !== undefined && !isCloneFolder(cloudDefault) ? cloudDefault : undefined;
   // The host can grant only while Cloud is offered (PaneBody passes onProjectPicked then): a Cloud that becomes
   // offerable after the page mounts grants the default then.
   const canGrantDefault = props.onProjectPicked !== undefined;
@@ -901,7 +912,7 @@ export function NewTabScreen(props: Props) {
     cloud: string | undefined;
   }>(undefined);
   const pickedHereFolder =
-    picked && project !== undefined && localAskFolder === project && !githubFolderRepo(project) && !checkedOutRepo
+    picked && project !== undefined && localAskFolder === project && !isCloneFolder(project) && !checkedOutRepo
       ? project
       : undefined;
   const cloudFolder =
@@ -913,7 +924,7 @@ export function NewTabScreen(props: Props) {
         props.projects?.find((candidate) => candidate.cwd === localAskFolder)?.repo?.github,
     ) ??
     (picked && project !== undefined && localAskFolder === project ? project : undefined);
-  const askFolder = cloudMode ? cloudFolder : githubFolderRepo(localAskFolder) ? undefined : localAskFolder;
+  const askFolder = cloudMode ? cloudFolder : isCloneFolder(localAskFolder) ? undefined : localAskFolder;
   // A GitHub repository picked with This Mac picked, not checked out yet: the chip names it, Return checks it out.
   const pendingGitHubFolder = !cloudMode && githubFolderRepo(localAskFolder) ? localAskFolder : undefined;
   // Where the chips' picks start the chat (a harness or model pick, the slash command list): a real
@@ -925,7 +936,7 @@ export function NewTabScreen(props: Props) {
   // Issue fixes must never treat the tab's home or private agent-home as a checkout pick. An
   // absent folder lets the host search only its approved local checkout roots.
   const fixFolder = [project, askFolder].find(
-    (folder) => folder && !homeOrAbove(folder) && !isAgentHome(folder) && !githubFolderRepo(folder),
+    (folder) => folder && !homeOrAbove(folder) && !isAgentHome(folder) && !isCloneFolder(folder),
   );
   // The environment card checks the project the chat starts in: the chip's folder, else the tab's
   // own project (never the home ~ or a private agent-home folder it inherited).
@@ -979,7 +990,7 @@ export function NewTabScreen(props: Props) {
     // Back on This Mac with Cloud's folder as Cloud left it: This Mac's own folder from before, never Cloud's last
     // pick carried over nor No folder (cmux#53226). A folder picked while on Cloud stays as above.
     // A GitHub repository picked on Cloud has no folder here either: This Mac's comes back too.
-    if (mode === "persistent" && cloudMode && before && (project === before.cloud || githubFolderRepo(project))) {
+    if (mode === "persistent" && cloudMode && before && (project === before.cloud || isCloneFolder(project))) {
       saved.pick(undefined);
       setMachine(undefined);
       setPicked(before.picked);
@@ -988,7 +999,7 @@ export function NewTabScreen(props: Props) {
       props.runMode?.onMode(mode);
       return;
     }
-    if (mode === "cloud" || (cloudMode && githubFolderRepo(localAskFolder))) {
+    if (mode === "cloud" || (cloudMode && isCloneFolder(localAskFolder))) {
       const next = mode === "cloud" ? cloudFolder : undefined;
       if (mode === "cloud" && !cloudMode) localBeforeCloud.current = { picked, none, seeded, cloud: next };
       saved.pick(undefined);
@@ -1161,6 +1172,11 @@ export function NewTabScreen(props: Props) {
         sentAttachments.length ? sentAttachments : undefined,
         {
           peer: machine.peer,
+          ...(cloudMode
+            ? {
+                cloudEnvironment: cloudStartEnvironment(undefined, props.runMode?.environment?.current),
+              }
+            : {}),
         },
       );
     if (sentAttachments.length > 0)
@@ -1276,10 +1292,7 @@ export function NewTabScreen(props: Props) {
   const [keptRead, setKeptRead] = useState<{ key: string; commands: SlashCommand[] }>();
   const keptCommands = keptRead?.key === keptKey ? keptRead.commands : undefined;
   const slashCommands = useMemo(
-    () =>
-      skillsFirst(
-        withFolderCommands(snapshot.commands ?? [], keptCommands).filter((command) => !isToolCommand(command)),
-      ),
+    () => slashMenuCommands(withFolderCommands(snapshot.commands ?? [], keptCommands)),
     [snapshot.commands, keptCommands],
   );
   // The names the field draws blue. A `/name` among them is the agent's, never a file at the disk's
@@ -2161,6 +2174,8 @@ export function NewTabScreen(props: Props) {
     submit();
   };
   const keyDown = (event: KeyboardEvent) => {
+    // Showing shortcut hints is not input: the host refreshes its lists at first use.
+    if (MODIFIER_KEYS.has(event.key)) return;
     touch();
     if (composing.current || event.isComposing || event.keyCode === 229) return;
     if (isPasteAsPlainTextKey(event)) pastedChips.plainPaste();
@@ -2359,6 +2374,18 @@ export function NewTabScreen(props: Props) {
     setNewProject((before) => before ?? {});
     requestAnimationFrame(() => field.current?.focus());
   };
+  /// A folder the person picked (the folder chip, Add folder…, a widget card): the next New Tab starts there,
+  /// as the folder a chat started in does (newtab/startedProject.ts). A worktree New Worktree made, No folder
+  /// and a GitHub repository are no default (rememberStartedProject keeps only a project folder of this Mac).
+  const rememberPick = (cwd: string) => {
+    // Only a page of this Mac: another machine's folders (an SSH or Cloud tab's page) are never its default.
+    if (props.startsRemote || (snapshot.origin !== undefined && snapshot.origin !== "local")) return;
+    if (!githubFolderRepo(cwd)) rememberStartedProject(cwd, callNative);
+  };
+  const pickProjectByPerson = (cwd?: string) => {
+    pickProject(cwd);
+    if (cwd) rememberPick(cwd);
+  };
   const pickProject = (cwd?: string, repository?: string) => {
     placePicked.current = true;
     setLocalGitHubPick(cwd && repository ? { cwd, name: repository } : undefined);
@@ -2381,7 +2408,7 @@ export function NewTabScreen(props: Props) {
     setNone(cwd === undefined);
     setProject(cwd);
     // With Cloud picked too: the host grants it on this click, so the Cloud start can copy it (cmux#53226).
-    if (cwd && !githubFolderRepo(cwd)) props.onProjectPicked?.(cwd);
+    if (cwd && !isCloneFolder(cwd)) props.onProjectPicked?.(cwd);
     if (!cwd) setCloudFolderWaiting(false);
     field.current?.focus();
     // The folder menu hands focus back to its button as it closes: the field takes it after that,
@@ -2401,8 +2428,7 @@ export function NewTabScreen(props: Props) {
     setNewProject(undefined);
     // A folder made for a start that failed is New project's only while it stays the choice.
     newProjectMade.current = undefined;
-    // Choosing a local or SSH machine replaces an account Cloud target for this draft.
-    props.onCloudMachinePicked?.(undefined);
+    pickPeerForCloud(next?.peer);
     saved.pick(undefined);
     touch();
     // A machine picked with a folder there (the location row picks its first known folder) is a
@@ -2550,7 +2576,7 @@ export function NewTabScreen(props: Props) {
         if (choice !== projectChoice.current) return undefined;
         if (typeof cwd !== "string" || cwd.length === 0) return cwd;
         if (request?.deferPick) return cwd;
-        pickProject(cwd);
+        pickProjectByPerson(cwd);
         return cwd;
       })
       .then(undefined, (error: unknown) => {
@@ -2648,11 +2674,14 @@ export function NewTabScreen(props: Props) {
         {...(snapshot.peerLinks ? { peerLinks: snapshot.peerLinks } : {})}
         {...(props.onRefreshMachines ? { onRefreshMachines: props.onRefreshMachines } : {})}
         onComputer={(computer) => pickMachine(computer === "local" ? undefined : { peer: computer })}
-        {...(props.onCloudMachinePicked ? { onCloudMachinePicked: props.onCloudMachinePicked } : {})}
+        onCloudMachinePicked={(machine) => {
+          if (machine) props.onCloudMachinePicked?.(machine);
+        }}
         {...(props.machineName ? { localName: props.machineName } : {})}
         projectChoices={props.projects ?? NO_PROJECTS}
         pickedBefore={cloudDefault ?? (picked && !checkedOutRepo ? project : undefined)}
         onProject={(cwd, peer) => (peer ? pickMachine({ peer, folder: cwd }) : pickProject(cwd))}
+        onFolderPicked={rememberPick}
         onNoProject={() => pickProject(undefined)}
         onCloudFolderWaiting={setCloudFolderWaiting}
         sourceRepository={localGitHubPick?.cwd ? { name: localGitHubPick.name, cwd: localGitHubPick.cwd } : undefined}
@@ -3211,7 +3240,7 @@ export function NewTabScreen(props: Props) {
           {...(envFolder ? { current: envFolder } : {})}
           noProject={none}
           {...(props.machineName ? { machineName: props.machineName } : {})}
-          onPick={(cwd) => pickProject(cwd)}
+          onPick={(cwd) => pickProjectByPerson(cwd)}
           onNoProject={() => pickProject(undefined)}
           {...(props.onBrowseProject ? { onBrowse: browseProject } : {})}
         />
