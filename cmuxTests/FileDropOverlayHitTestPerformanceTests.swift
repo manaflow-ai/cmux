@@ -19,13 +19,31 @@ struct FileDropOverlayHitTestPerformanceTests {
         }
     }
 
+    /// Counts the editable-text-view walks: each walk asks `isEditable` once.
+    private final class CountingTextView: NSTextView {
+        var isEditableReadCount = 0
+
+        override var isEditable: Bool {
+            get {
+                isEditableReadCount += 1
+                return super.isEditable
+            }
+            set { super.isEditable = newValue }
+        }
+    }
+
     private final class MockDraggingInfo: NSObject, NSDraggingInfo {
         let draggingDestinationWindow: NSWindow?
         let draggingSourceOperationMask: NSDragOperation = .copy
         var draggingLocation: NSPoint
         let draggedImageLocation: NSPoint
         let draggedImage: NSImage? = nil
-        nonisolated(unsafe) let draggingPasteboard: NSPasteboard
+        nonisolated(unsafe) let pasteboard: NSPasteboard
+        nonisolated(unsafe) var pasteboardReadCount = 0
+        var draggingPasteboard: NSPasteboard {
+            pasteboardReadCount += 1
+            return pasteboard
+        }
         nonisolated(unsafe) let draggingSource: Any? = nil
         let draggingSequenceNumber = 7811
         var draggingFormation: NSDraggingFormation = .default
@@ -37,7 +55,7 @@ struct FileDropOverlayHitTestPerformanceTests {
             draggingDestinationWindow = window
             draggingLocation = location
             draggedImageLocation = location
-            draggingPasteboard = pasteboard
+            self.pasteboard = pasteboard
         }
 
         func slideDraggedImage(to screenPoint: NSPoint) {}
@@ -120,6 +138,76 @@ struct FileDropOverlayHitTestPerformanceTests {
         #expect(
             contentView.hitTestCallCount == 80,
             "The 80-event issue repro should walk the underlying AppKit hierarchy no more than once per event"
+        )
+    }
+
+    @Test("A drag reads its pasteboard once, and each move walks to the text view once")
+    func eightyDragUpdatesReadThePasteboardOnceAndLookUpEachTargetOnce() throws {
+        _ = NSApplication.shared
+        let defaults = UserDefaults.standard
+        let savedBehavior = defaults.object(forKey: FileDropBehaviorSettings.defaultBehaviorKey)
+        defaults.set(FileDropDefaultBehavior.text.rawValue, forKey: FileDropBehaviorSettings.defaultBehaviorKey)
+        defer {
+            if let savedBehavior {
+                defaults.set(savedBehavior, forKey: FileDropBehaviorSettings.defaultBehaviorKey)
+            } else {
+                defaults.removeObject(forKey: FileDropBehaviorSettings.defaultBehaviorKey)
+            }
+        }
+
+        let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 340))
+        let window = NSWindow(
+            contentRect: contentView.bounds,
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = contentView
+        defer {
+            NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: window)
+            window.orderOut(nil)
+        }
+
+        let textView = CountingTextView(frame: NSRect(x: 80, y: 70, width: 260, height: 170))
+        textView.isEditable = true
+        contentView.addSubview(textView)
+
+        let themeFrame = try #require(contentView.superview)
+        let overlay = FileDropOverlayView(frame: contentView.frame)
+        themeFrame.addSubview(overlay, positioned: .above, relativeTo: contentView)
+
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("cmux.test.drag.lookups.\(UUID().uuidString)"))
+        pasteboard.clearContents()
+        #expect(
+            pasteboard.writeObjects([URL(fileURLWithPath: "/tmp/attach-drag-lag.txt") as NSURL]),
+            "Expected a file URL drag payload"
+        )
+        let dragInfo = MockDraggingInfo(
+            window: window,
+            location: textView.convert(NSPoint(x: 10, y: textView.bounds.midY), to: nil),
+            pasteboard: pasteboard
+        )
+
+        textView.isEditableReadCount = 0
+        for index in 0..<80 {
+            let progress = CGFloat(index) / 79
+            dragInfo.draggingLocation = textView.convert(
+                NSPoint(x: 10 + progress * (textView.bounds.width - 20), y: textView.bounds.midY),
+                to: nil
+            )
+            let operation = index == 0
+                ? overlay.draggingEntered(dragInfo)
+                : overlay.draggingUpdated(dragInfo)
+            #expect(operation == .copy)
+        }
+
+        #expect(
+            dragInfo.pasteboardReadCount == 1,
+            "A drag's pasteboard types don't change in flight: read them once per drag, not per move"
+        )
+        #expect(
+            textView.isEditableReadCount == 80,
+            "Each move should look up the editable text view under the pointer once, not once per question"
         )
     }
 }

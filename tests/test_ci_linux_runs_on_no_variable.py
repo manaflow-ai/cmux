@@ -40,15 +40,7 @@ WRAPPED = re.compile(r"^\$\{\{\s*(.*?)\s*}}$", re.S)
 
 # file -> Linux runs-on values that still read a variable on main. Only shrinks.
 REMAINING: dict[str, int] = {
-    "ci-queue-janitor-watchdog.yml": 1,  # CI_QUEUE_JANITOR_ON_FLEET: the sweep's repair lever
-    "ci-queue-janitor.yml": 1,
-    "cla-policy-guard.yml": 1,  # CI_TRUSTED_RUNNER, pinned by scripts/ci/validate-cla-policy.rb
-    "cla.yml": 1,
-    "classic-pr-build.yml": 1,  # CI_EVAL_STEP_GATEWAY
-    "cmux-tui-build-package.yml": 2,  # inputs.linux_runner ahead of the overflow switch
-    "fleet-compile-check.yml": 1,  # CI_COMPILE_CHECK_GATEWAY
-    "nightly.yml": 4,  # CI_NIGHTLY_NEXT_BUILD_RUNNER, CI_CLASSIC_NIGHTLY_MINI with RUNNER_POOLS
-    "rfd0135-gates.yml": 1,  # RUNNER_POOLS
+    "cla.yml": 1,  # CI_TRUSTED_RUNNER; a policy PR, since the validator refuses guard and policy in one PR
 }
 
 
@@ -180,7 +172,9 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
         self.assertFalse(is_linux(fork + "vars.MACOS_RUNNER_26 || 'cmux-mac' }}"))
         self.assertTrue(is_linux(fork + "vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}"))
-        self.assertGreater(sum(linux_variable_lines().values()), 0)
+        # The scan reads real workflows: at REMAINING == {} it must still see Linux runs-on lines to judge.
+        seen = sum(is_linux(v) for f in WORKFLOWS.glob("*.y*ml") for v in runs_on_values(f.read_text()))
+        self.assertGreater(seen, 0)
 
     def test_a_matrix_runner_is_read_once_per_value(self) -> None:
         text = """jobs:
