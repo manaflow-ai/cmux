@@ -12,6 +12,8 @@ pub(super) use resolve::{RemoteName, remote_closed, remote_match};
 #[cfg(test)]
 pub(super) use resolve::{names_remote, remote_segment};
 #[cfg(test)]
+mod rewound_tests;
+#[cfg(test)]
 mod test_hooks;
 #[cfg(test)]
 pub(crate) use test_hooks::PeerNoticeProjectionHook;
@@ -70,10 +72,6 @@ pub(crate) const PEER_PERMISSION_PENDING: &str = "peer_permission_pending";
 /// A peer left events out of this daemon's link (`_acpmux/lagged`, `Conn::send`): each client
 /// reading one of that peer's chats here reads it again from its last record.
 pub(crate) const PEER_LAGGED: &str = "peer_lagged";
-/// A peer's journal of one chat went back below what this daemon relayed of it
-/// (`_acpmux/rewound`, `peer.rs` `replay_chat`): each client reading it here drops its records
-/// past the journal's new end and reads on from there.
-pub(crate) const PEER_REWOUND: &str = "peer_rewound";
 
 /// The event that tells watchers one of `peer`'s rows appeared, changed (`status`) or left
 /// (`purged`); None for a summary with no `sessionId`.
@@ -1331,7 +1329,7 @@ impl Hub {
                             seq: 0,
                             at: now_ms(),
                             dir: "peer".into(),
-                            kind: PEER_REWOUND.into(),
+                            kind: crate::peer::PEER_REWOUND.into(),
                             msg: json!({"sessionId": id, "lastSeq": last}),
                             host_seq: None,
                         }),

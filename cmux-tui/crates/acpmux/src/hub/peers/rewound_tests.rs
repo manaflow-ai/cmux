@@ -32,7 +32,7 @@ fn a_peer_journal_that_went_backwards_reaches_the_chat_readers() {
     );
     let ev = events.try_recv().expect("the rewind is relayed");
     assert_eq!(ev.session_id, "s");
-    assert_eq!(ev.record.kind, PEER_REWOUND);
+    assert_eq!(ev.record.kind, crate::peer::PEER_REWOUND);
     assert_eq!(ev.record.dir, "peer");
     assert_eq!(ev.record.seq, 0, "never a record of the chat's own");
     assert_eq!(ev.record.msg, json!({"sessionId": "s", "lastSeq": 3}));

@@ -38,7 +38,7 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
         }
         return;
     }
-    if ev.record.kind == crate::hub::PEER_REWOUND {
+    if ev.record.kind == crate::peer::PEER_REWOUND {
         if conn.sub_opts(&ev.session_id).is_some() {
             let mut params = ev.record.msg.clone();
             if let (Some(remote), Some(fields)) = (&ev.remote, params.as_object_mut()) {
