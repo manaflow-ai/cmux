@@ -506,6 +506,20 @@ class Bench:
 
     def busy_argv(self):
         rate = self.args.busy_rate
+        if self.args.busy_style == "agent":
+            # An agent TUI (Claude Code, Codex) while it works: a synchronized
+            # redraw of a spinner and status block in place, cursor up, erase
+            # line, styled text, about `rate` frames a second, no new lines.
+            return [
+                "perl",
+                "-CS",
+                "-e",
+                r'$|=1; my @s=("\x{2722}","\x{2733}","\x{2736}","\x{273b}","\x{273d}"); my $n=0; '
+                r'print "\e[?25l"; while (1) { my $t=$n/' + f"{rate:.4f}" + '; '
+                r'print "\e[?2026h\e[6A"; '
+                r'for my $k (0..5) { printf "\e[2K\e[1G\e[38;5;%dm%s\e[0m \e[1mWorking\x{2026}\e[22m (%.0fs \xb7 \x{2191} %d tokens \xb7 esc to interrupt) line %d\r\n", 170+$k, $s[($n+$k)%5], $t, $n*7, $k; } '
+                r'print "\e[?2026l"; $n++; select(undef,undef,undef,' + f"{1.0 / rate:.4f}" + '); }',
+            ]
         line = "x" * max(1, self.args.busy_line_bytes - 20)
         return [
             "perl",
@@ -757,7 +771,15 @@ class Bench:
             a = self.snapshot(detail=True)
             sa = self.procs.system()
             ta = time.time()
+            perf = None
+            if self.args.perf_out and target == counts[-1] and IS_LINUX:
+                perf = subprocess.Popen(["perf", "record", "-F", "499", "-g", "-p", str(self.daemon.pid), "-o", self.args.perf_out, "--", "sleep", str(self.args.idle_seconds)], stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
             time.sleep(self.args.idle_seconds)
+            if perf:
+                try:
+                    perf.wait(timeout=60)
+                except subprocess.TimeoutExpired:
+                    perf.terminate()
             b = self.snapshot(detail=True)
             tb = time.time()
             window = tb - ta
@@ -820,6 +842,8 @@ def main():
     p.add_argument("--busy-fraction", type=float, default=0.05)
     p.add_argument("--busy-rate", type=float, default=10.0, help="lines per second per busy terminal")
     p.add_argument("--busy-line-bytes", type=int, default=80)
+    p.add_argument("--busy-style", choices=["lines", "agent"], default="lines", help="lines: a scrolling log; agent: an agent TUI redrawing its spinner and status in place")
+    p.add_argument("--perf-out", help="Linux: perf record the daemon over the last step's window into this file")
     p.add_argument("--per-workspace", type=int, default=200)
     p.add_argument("--fill", choices=["round-robin", "sequential"], default="round-robin")
     p.add_argument("--create-concurrency", type=int, default=8)

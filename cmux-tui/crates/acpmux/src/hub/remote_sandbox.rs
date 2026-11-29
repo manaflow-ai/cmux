@@ -459,6 +459,8 @@ fn own_dir(dir: &Path, uid: u32) -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 mod accounts;
+#[path = "fleet/remote_sandbox_sr2.rs"]
+mod sr2; // fleet-only-ok: reached only when the person's own harness is the sr2 launcher, as subrouter_plan is for `sr claude proxy`; it runs Claude Code where sr2 hangs
 
 /// Ok when no one but `uid` can write `path` or any folder above it up to
 /// `boundary` (a sticky `boundary` such as `/tmp` excepted when
@@ -510,16 +512,59 @@ fn linux_secure_path_with(
     reached.then_some(()).ok_or_else(|| format!("{} is outside its trusted root", path.display()))
 }
 
+/// Why a remote chain refused a start, by whose fault: the machine's own state (its sandbox
+/// canary, keeper, bwrap, platform), which every later start there meets too, or the start's own
+/// inputs (its folder, session id, a profile argument or env value, `sr` options), which every
+/// machine refuses the same way. The pickers record only the first against the machine
+/// (`start_refusals.rs`) and end a start at once on the second.
+#[derive(Debug)]
+pub(super) enum Refused {
+    Host(String),
+    Start(String),
+}
+
+impl From<String> for Refused {
+    fn from(why: String) -> Self {
+        Refused::Host(why)
+    }
+}
+
+impl From<&str> for Refused {
+    fn from(why: &str) -> Self {
+        Refused::Host(why.to_owned())
+    }
+}
+
+impl Refused {
+    pub(super) fn why(&self) -> &str {
+        match self {
+            Refused::Host(why) | Refused::Start(why) => why,
+        }
+    }
+
+    /// The start's error: `remote chain refused:` (`remote.sandbox_refused`) for the machine's
+    /// state, `remote start refused:` (`remote.start_refused`) for the start's own inputs.
+    pub(super) fn error(&self) -> RpcError {
+        let (said, reason) = match self {
+            Refused::Host(_) => ("remote chain refused", crate::start_refusals::REASON),
+            Refused::Start(_) => ("remote start refused", crate::start_refusals::START_REASON),
+        };
+        RpcError::new(-32000, format!("{said}: {}", self.why()))
+            .with_data(json!({"reason": reason}))
+    }
+}
+
 impl Bound {
     /// The bound for a session folder, its own temporary folder created
     /// (named for `session_id`); refused off macOS/Linux and for a folder that is
-    /// not a project folder (`refused_folder`).
+    /// not a project folder (`refused_folder`). The folder and the session id are the start's
+    /// own (`Refused::Start`); the rest is the machine's.
     #[cfg(unix)]
     pub(super) fn for_session(
         cwd: &Path,
         session_id: &str,
         endpoint: Option<Endpoint>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Refused> {
         let linux = cfg!(target_os = "linux");
         if !cfg!(target_os = "macos") && !linux {
             return Err(
@@ -535,7 +580,7 @@ impl Bound {
             crate::linux_sandbox::bwrap::probe(Path::new("/usr/bin/bwrap"))
                 .map_err(|e| format!("bwrap unavailable: {e}"))?;
         }
-        let cwd = canon(cwd)?;
+        let cwd = canon(cwd).map_err(Refused::Start)?;
         let path_dirs: Vec<PathBuf> = crate::chats::login_var("PATH")
             .unwrap_or_default()
             .split(':')
@@ -544,12 +589,12 @@ impl Bound {
             .map(|d| std::fs::canonicalize(d).unwrap_or_else(|_| PathBuf::from(d)))
             .collect();
         if let Some(why) = refused_folder(&cwd, &home, &shared_tmp, &path_dirs) {
-            return Err(format!("a remote chain does not run here: {why}"));
+            return Err(Refused::Start(format!("a remote chain does not run here: {why}")));
         }
         let safe: String =
             session_id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
         if safe.is_empty() {
-            return Err("a remote chain needs a session id".into());
+            return Err(Refused::Start("a remote chain needs a session id".into()));
         }
         let tmp = shared_tmp.join(format!("acpmux-remote-{safe}"));
         crate::home_fs::create_dir_all(&tmp, 0o700)
@@ -577,7 +622,8 @@ impl Bound {
             own_dir(&claude_project, uid)?;
             own_dir(&claude_project.join("memory"), uid)?;
             let cwd_boundary = if cwd.starts_with(&home) { &home } else { &shared_tmp };
-            linux_secure_path(&cwd, cwd_boundary, uid, cwd_boundary == &shared_tmp)?;
+            linux_secure_path(&cwd, cwd_boundary, uid, cwd_boundary == &shared_tmp)
+                .map_err(Refused::Start)?;
             linux_secure_path(&tmp, &shared_tmp, uid, true)?;
             linux_secure_path(&claude_tmp_project, &shared_tmp, uid, true)?;
             linux_secure_path(&claude_project, &home, uid, false)?;
@@ -598,7 +644,7 @@ impl Bound {
         _cwd: &Path,
         _session_id: &str,
         _endpoint: Option<Endpoint>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Refused> {
         Err("a remote chain runs Claude Code only inside the macOS Seatbelt sandbox, and this platform has none".into())
     }
 
@@ -688,7 +734,7 @@ fn linux_credential_file(home: &Path) -> Result<Option<String>, String> {
 fn boundary_plan(
     profile: &HarnessProfile,
     plan: crate::claude_stdio::SpawnPlan,
-) -> Result<crate::claude_stdio::SpawnPlan, String> {
+) -> Result<crate::claude_stdio::SpawnPlan, Refused> {
     let user_settings = dirs::home_dir().and_then(|home| user_settings_endpoint(&home));
     let endpoint = endpoint(
         profile.env.get("ANTHROPIC_BASE_URL").map(String::as_str),
@@ -715,7 +761,7 @@ pub(super) fn wrap(
     profile: &HarnessProfile,
     program: String,
     args: Vec<String>,
-) -> Result<(String, Vec<String>), String> {
+) -> Result<(String, Vec<String>), Refused> {
     let args = claude_args(bound.endpoint.as_ref(), profile, args)?;
     let mut out = bound.sandbox_args();
     out.push("/usr/bin/env".into());
@@ -760,20 +806,26 @@ fn refused_arg(argv: &[String]) -> Option<&String> {
     None
 }
 
+/// The chain's Claude arguments; a refused profile argument or env value is the start's own
+/// (`Refused::Start`).
 fn claude_args(
     endpoint: Option<&Endpoint>,
     profile: &HarnessProfile,
     mut args: Vec<String>,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, Refused> {
     if let Some(bad) = refused_arg(&profile.argv) {
-        return Err(format!("a remote chain never runs Claude Code with {bad}"));
+        return Err(Refused::Start(format!("a remote chain never runs Claude Code with {bad}")));
     }
     #[cfg(target_os = "linux")]
     if let Some(bad) = profile.env.keys().find(|k| k.as_str() != "TMPDIR" && loader_env_key(k)) {
-        return Err(format!("a remote chain never runs Claude Code with {bad} set"));
+        return Err(Refused::Start(format!(
+            "a remote chain never runs Claude Code with {bad} set"
+        )));
     }
     if let Some(bad) = REFUSED_ENV.iter().find(|k| profile.env.contains_key(**k)) {
-        return Err(format!("a remote chain never runs Claude Code with {bad} set"));
+        return Err(Refused::Start(format!(
+            "a remote chain never runs Claude Code with {bad} set"
+        )));
     }
     args.push("--settings".into());
     let settings = claude_settings(endpoint.map(|e| e.url.as_str()));
@@ -879,8 +931,8 @@ fn linux_wrap(
     profile: &HarnessProfile,
     program: String,
     args: Vec<String>,
-) -> Result<(String, Vec<String>), String> {
-    linux_keeper_args(bound, program, claude_args(bound.endpoint.as_ref(), profile, args)?)
+) -> Result<(String, Vec<String>), Refused> {
+    Ok(linux_keeper_args(bound, program, claude_args(bound.endpoint.as_ref(), profile, args)?)?)
 }
 
 /// The canary's shell: $1 a file outside the allowed folders, $2 a 127.0.0.1
@@ -1323,7 +1375,8 @@ impl Hub {
     ) -> Result<(), String> {
         #[cfg(target_os = "linux")]
         {
-            let bound = Bound::for_session(&cwd, "integration-canary", None)?;
+            let bound = Bound::for_session(&cwd, "integration-canary", None)
+                .map_err(|r| r.why().to_owned())?;
             return canary(&exec, &bound, true).await;
         }
         #[cfg(not(target_os = "linux"))]
@@ -1351,13 +1404,10 @@ impl Hub {
         plan: crate::claude_stdio::SpawnPlan,
     ) -> Result<(crate::claude_stdio::SpawnPlan, std::borrow::Cow<'p, HarnessProfile>), RpcError>
     {
-        if !session.meta().remote_origin {
+        if !session.read_meta(|m| m.remote_origin) {
             return Ok((plan, std::borrow::Cow::Borrowed(profile)));
         }
-        let refused = |why: String| {
-            RpcError::new(-32000, format!("remote chain refused: {why}"))
-                .with_data(json!({"reason": "remote.sandbox_refused"}))
-        };
+        let refused = |why: Refused| why.error();
         let (plan, mut profile) = if crate::config::is_subrouter_proxy(&profile.argv) {
             let claude = self
                 .config
@@ -1376,8 +1426,35 @@ impl Hub {
                     .or_else(|| crate::login_env::var("SUBROUTER_URL"));
                 crate::config::subrouter_route(env.as_deref(), &servers)
             };
+            let refused = |why| refused(Refused::Start(why));
             let (program, args, routed) =
                 subrouter_plan(profile, plan.args, claude, route).map_err(refused)?;
+            (crate::claude_stdio::SpawnPlan { program, args }, routed)
+        } else if sr2::is_sr2(&profile.argv) {
+            // fleet-only-ok: only an sr2 harness
+            // fleet-only-ok: sr2 blocks before its main in the sandbox (`fleet/remote_sandbox_sr2.rs`).
+            let claude = self
+                .config
+                .read()
+                .await
+                .harnesses
+                .get("claude")
+                .filter(|c| c.kind == crate::config::HarnessKind::ClaudeStdio)
+                // fleet-only-ok: still the sr2 branch; a `claude` profile that runs sr2 (behind a wrapper too) names no Claude Code.
+                .filter(|c| !sr2::is_sr2(&c.argv))
+                .and_then(|c| c.argv.first().cloned());
+            let route = sr2::route(profile); // fleet-only-ok: see the branch above
+            let (program, args, routed) = sr2::sr2_plan(profile, plan.args, claude, route)
+                .map_err(|why| {
+                    self.append(session, "mux", "remote_sandbox", json!({"refused": why}));
+                    refused(Refused::Start(why))
+                })?;
+            self.append(
+                session,
+                "mux",
+                "remote_sandbox",
+                json!({"sr2": "claude on the sr2 gateway", "program": program}), // fleet-only-ok: see the branch above
+            );
             (crate::claude_stdio::SpawnPlan { program, args }, routed)
         } else {
             (plan, profile.clone())
@@ -1389,9 +1466,10 @@ impl Hub {
         // A chat moved here in full access (a transfer keeps its mode)
         // starts in Claude's asking default instead.
         if let Some(i) = plan.args.iter().position(|a| a == "--permission-mode")
-            && plan.args.get(i + 1).is_some_and(|m| m == "bypassPermissions")
+            && let Some(mode) = plan.args.get_mut(i.saturating_add(1))
+            && mode == "bypassPermissions"
         {
-            plan.args[i + 1] = "default".into();
+            *mode = "default".into();
         }
         let credential = claude_credential(&profile).await.map_err(|why| {
             RpcError::new(-32000, format!("remote chain refused: {why}"))
@@ -1403,7 +1481,10 @@ impl Hub {
         // Whatever supplied the plan (including `sr claude proxy`), the
         // inner program is frozen before the sandbox runs it.
         plan.program = super::resolve::remote_executable(&plan.program)?;
-        super::resolve::refuse_remote_cwd_executable(&plan.program, &session.meta().cwd)?;
+        super::resolve::refuse_remote_cwd_executable(
+            &plan.program,
+            &session.read_meta(|m| m.cwd.clone()),
+        )?;
         // Every host sandboxes, a Cloud VM included: nothing on the machine (its
         // `/etc/cmux/vm-kind`, `/srv/team`, config.json's `vmHost`) skips the probe
         // and canary below, since the agent can write all of them (`vm_host.rs`).
@@ -1411,7 +1492,7 @@ impl Hub {
         // Bypass mode stays off (above); the session's policy answers Claude's prompts.
         if self.vm_boundary_unsandboxed(&session.meta()).await {
             let plan = boundary_plan(&profile, plan).map_err(|why| {
-                self.append(session, "mux", "remote_sandbox", json!({"refused": why}));
+                self.append(session, "mux", "remote_sandbox", json!({"refused": why.why()}));
                 refused(why)
             })?;
             scrub_env(&mut profile, false);
@@ -1453,7 +1534,8 @@ impl Hub {
                 crate::linux_sandbox::bwrap::probe(&path)
                     .map_err(|e| format!("bwrap unavailable: {e}"))?;
             }
-            let bound = Bound::for_session(&session.meta().cwd, &session.id, endpoint)?;
+            let bound =
+                Bound::for_session(&session.read_meta(|m| m.cwd.clone()), &session.id, endpoint)?;
             let plan = if linux {
                 #[cfg(target_os = "linux")]
                 {
@@ -1461,7 +1543,7 @@ impl Hub {
                 }
                 #[cfg(not(target_os = "linux"))]
                 {
-                    return Err("the Linux sandbox is unavailable on this platform".into());
+                    return Err(Refused::from("the Linux sandbox is unavailable on this platform"));
                 }
             } else {
                 wrap(&exec, &bound, profile, program, args)?
@@ -1478,7 +1560,7 @@ impl Hub {
             #[cfg(not(target_os = "linux"))]
             let canary_exec = exec.clone();
             canary(&canary_exec, &bound, linux).await?;
-            Ok::<_, String>(plan)
+            Ok::<_, Refused>(plan)
         }
         .await;
         match result {
@@ -1496,10 +1578,9 @@ impl Hub {
                 Ok(plan)
             }
             Err(why) => {
-                tracing::warn!(session = %session.id, "remote chain sandbox refused: {why}");
-                self.append(session, "mux", "remote_sandbox", json!({"refused": why}));
-                Err(RpcError::new(-32000, format!("remote chain refused: {why}"))
-                    .with_data(json!({"reason": "remote.sandbox_refused"})))
+                tracing::warn!(session = %session.id, "remote chain sandbox refused: {why:?}");
+                self.append(session, "mux", "remote_sandbox", json!({"refused": why.why()}));
+                Err(why.error())
             }
         }
     }
