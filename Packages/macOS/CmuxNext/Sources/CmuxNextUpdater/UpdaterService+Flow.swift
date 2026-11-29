@@ -167,9 +167,9 @@ extension UpdaterService {
             // The newest build of the ring, not a stale staged one (one click, one relaunch); then the
             // staged build's pre-warm, bounded, so its first launch is pre-warmed for a click that came
             // right after the update staged (Leo's NIGHTLY: 3 s).
-            stagedRefresh.beforeInstall(updater: self) { [weak self] in
-                self?.installAfterPrewarm { [weak self] in self?.installStagedNow() }
-            }
+            // No wait for the pre-warm either: the relaunch starts at the click (Leo 2026-11-29: "go restart to
+            // update asap"); a pre-warm still running is stopped for the install (``stopPrewarmForInstall()``).
+            stagedRefresh.beforeInstall(updater: self) { [weak self] in self?.installStagedNow() }
         case .download:
             log.append("gate: downloading the available update")
             acceptAvailable()
