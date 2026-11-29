@@ -1141,7 +1141,10 @@ impl Store for JournalStore {
             let _order = self.inner.order.lock_or_recover();
             Store::seal(&self.inner.local);
         }
+        let t = std::time::Instant::now();
         self.inner.last_checkpoint();
+        tracing::warn!("LOCALT last_checkpoint {:?}", t.elapsed());
+        let t = std::time::Instant::now();
         // Its threads end on their own (the drop joins them): the checkpointer and the folder
         // syncer have nothing left to do once the last checkpoint synced the logs and folders.
         self.inner.timer.lock_or_recover().stop = true;
@@ -1150,7 +1153,9 @@ impl Store for JournalStore {
         // The writer's end at the handover is the seal's, not a failure (`WriterEnded`).
         self.inner.ending.store(true, std::sync::atomic::Ordering::SeqCst);
         let order = self.inner.order.lock_or_recover();
-        if let Err(error) = self.inner.journal.seal(SEAL_WAIT) {
+        let r = self.inner.journal.seal(SEAL_WAIT);
+        tracing::warn!("LOCALT journal.seal {:?} (incl stop/order {:?})", r.as_ref().map(|_| ()), t.elapsed());
+        if let Err(error) = r {
             tracing::error!("seal the event journal: {error}");
             // Fail closed: a frozen store's record may not be durable.
             let frozen = order.frozen;
