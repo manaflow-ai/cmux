@@ -134,7 +134,12 @@ import {
   restoredPrompt,
   onDraftActionsChanged,
 } from "./composerDraft";
-import { RESTORED_CHAT_EVENT, replacedRestoredDraft, restoredDraft } from "./chatSnapshot/restoredDraft";
+import {
+  RESTORED_CHAT_EVENT,
+  replacedRestoredDraft,
+  restoredDraft,
+  restoredStripSlot,
+} from "./chatSnapshot/restoredDraft";
 import type { MarkdownFieldHandle, MarkdownFieldProps } from "./MarkdownField";
 import { useT } from "./i18n";
 import { sendsHeldForHost } from "./sendWhenReady";
@@ -1210,6 +1215,8 @@ function ComposerFrame({
     },
     allowImages,
     dropZone: () => composerBox.current?.closest(".acpmux-main") ?? null,
+    // Parked under New Tab (App.tsx `parked`) the card is unseen: New Tab's box takes the drag.
+    dropTarget: () => composerBox.current,
     // A Cloud start is out: the host carries the started chat's text, not its chips, so a file
     // pasted, dropped or picked now is refused with this note rather than lost with this tab.
     refusal: () => attachRefusal ?? (cloudStarting ? t("composer.cloudStartingAttach") : undefined),
@@ -2935,6 +2942,8 @@ function ComposerFrame({
     session: locationKey,
     queued: ownQueue(snapshot.queue).length > 0,
     stackAbove,
+    // The relaunch copy drew the slot: the live composer keeps it too, so the swap moves nothing.
+    restored: locationSlot.session === undefined && !locationVisible && restoredStripSlot(locationKey),
   });
   // The slot as the last render left it: kept until its session changes (a new object every render).
   if (stripNow.slot.session !== locationSlot.session) setLocationSlot(stripNow.slot);
