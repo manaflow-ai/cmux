@@ -80,7 +80,7 @@ export const sockOf = (ws: WebSocket): Sock => {
     until: async (pred) => {
       const deadline = waitDeadline()
       while (!pred(s)) {
-        if (Date.now() > deadline) throw new Error(`timed out; frames: ${JSON.stringify(s.frames)}`)
+        if (Date.now() > deadline) throw new Error(`timed out; frames: ${JSON.stringify(s.frames)}; binary frames (bytes): ${JSON.stringify(s.binary.map((b) => b.length))}`)
         await new Promise<void>((r) => {
           waiters.push(r)
           setTimeout(r, 50)
