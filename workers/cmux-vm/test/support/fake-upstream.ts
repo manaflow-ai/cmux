@@ -39,6 +39,8 @@ export interface UpstreamCall {
   readonly search: URLSearchParams;
   readonly json: unknown;
   readonly bytes: Uint8Array | null;
+  /** The request's x-freestyle-background-after-secs, or null. */
+  readonly backgroundAfter?: string | null;
 }
 
 export type UpstreamOperation =
@@ -126,7 +128,9 @@ export function makeFakeUpstream(apiKey: string) {
      */
     slowCreates: number;
     slowCreatePolls: number;
-  } = { slowCreates: 0, slowCreatePolls: 2, lostCreateResponses: 0, lostSnapshotResponses: 0, hideCreateNetworks: false, splitCreateNetworks: false, createDebug: undefined };
+    /** The next creates make their VM but none of the TLS rules their body carried (production run 46234525670). */
+    rulelessCreates: number;
+  } = { rulelessCreates: 0, slowCreates: 0, slowCreatePolls: 2, lostCreateResponses: 0, lostSnapshotResponses: 0, hideCreateNetworks: false, splitCreateNetworks: false, createDebug: undefined };
   /**
    * Private networks belong to mesh-fakes.ts, which sets this: a create that names a network joins it here. Answers the
    * VM's attachments, or null when the account has no such network (the create is then refused, as the provider's).
@@ -241,7 +245,9 @@ export function makeFakeUpstream(apiKey: string) {
         }
         vms.set(created.id, created);
         const tls = read("tls");
-        const inline = typeof tls === "object" && tls !== null && "rules" in tls && Array.isArray(tls.rules) ? tls.rules : [];
+        const ruleless = faults.rulelessCreates > 0;
+        if (ruleless) faults.rulelessCreates--;
+        const inline = ruleless ? [] : typeof tls === "object" && tls !== null && "rules" in tls && Array.isArray(tls.rules) ? tls.rules : [];
         for (const value of inline) {
           if (typeof value !== "object" || value === null) continue;
           const id = `tls-${crypto.randomUUID()}`;
@@ -500,7 +506,7 @@ export function makeFakeUpstream(apiKey: string) {
     const raw = request.body === null ? null : new Uint8Array(await request.clone().arrayBuffer());
     let json: unknown = null;
     if (raw !== null && contentType.includes("application/json")) json = JSON.parse(new TextDecoder().decode(raw));
-    calls.push({ method: request.method, path: url.pathname, search: url.searchParams, json, bytes: raw });
+    calls.push({ method: request.method, path: url.pathname, search: url.searchParams, json, bytes: raw, backgroundAfter: request.headers.get("x-freestyle-background-after-secs") });
     if (request.headers.get("authorization") !== `Bearer ${apiKey}`) {
       return Response.json({ code: "UNAUTHORIZED", message: "bad key" }, { status: 401 });
     }

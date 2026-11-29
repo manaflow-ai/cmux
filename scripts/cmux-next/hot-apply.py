@@ -207,7 +207,7 @@ COMMIT_BASE = os.environ.get("CMUX_HOT_APPLY_COMMIT_BASE") or TUI_BASE.rsplit("/
 # The executables the app bundles beside bin/cmux from the same build (bundle-cmux-tui.sh
 # place_companion): (the published artifact, the file in bin/). The daemon runs each sibling of
 # its own executable, so they go in with bin/cmux, or go away when the build has none, as there.
-COMPANIONS = (("app-host", "cmux-app-host"), ("cloud-server", "cmux-cloud"), ("browser-host", "cmux-browser-host"),
+COMPANIONS = (("app-host", "cmux-app-host"), ("cloud-server", "cmux-cloud-plugin"), ("browser-host", "cmux-browser-host"),
               ("host", "cmux-tui-host"), ("holder", "cmux-holder"),
               ("agent-screen-detection", "cmux-agent-screen-detection"))
 WEB_BASE = os.environ.get("CMUX_WEB_BUNDLES_BASE") or "https://files.cmux.com/cmux-next-web"
@@ -313,14 +313,16 @@ def git(repo: Path, *args: str, check: bool = True) -> str:
 
 
 def have_commit(repo: Path, sha: str) -> bool:
-    """SHA is in REPO, fetched from origin when it is not yet."""
+    """SHA is in REPO, fetched when it is not yet: from origin, else the public repository (fetch_remotes), one commit
+    deep in a shallow checkout. A fleet step's source is shallow with no origin, so an origin-only fetch never found
+    a commit there (ui-proof-look.sh, 2026-11-29); a fetch without a depth into it pulls the whole history behind SHA."""
     def present() -> bool:
         return subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{sha}^{{commit}}"],
                               capture_output=True).returncode == 0
     if present():
         return True
-    git_fetch(repo, "origin", sha)
-    return present()
+    depth = ["--depth=1"] if git(repo, "rev-parse", "--is-shallow-repository", check=False) == "true" else []
+    return any(git_fetch(repo, "--no-tags", *depth, remote, sha) and present() for remote in fetch_remotes(repo))
 
 
 def is_ancestor(repo: Path, older: str, newer: str) -> bool:
@@ -482,9 +484,12 @@ BUNDLE_COMMIT_FILES = ("cmux-tui.version", "acpmux.version")
 
 def git_fetch(repo: Path, *args: str) -> bool:
     """`git fetch -q ARGS` in REPO, bounded by FETCH_SECONDS: False when it failed or hung. Not `fetch`: that name is
-    the HTTP read fetch_kept uses, and a second def of it replaced the first (tests/test_hot_apply_fetch_names.py)."""
+    the HTTP read fetch_kept uses, and a second def of it replaced the first (tests/test_hot_apply_fetch_names.py).
+    Auto-gc off: a fetch's detached `gc --auto` rewrites a shallow checkout's .git/shallow while the caller's next
+    fetch reads it, which then dies "shallow file has changed since we read it" (scripts/measure/fetch-commit.sh)."""
     try:
-        return subprocess.run(["git", "-C", str(repo), "fetch", "-q", *args], capture_output=True,
+        return subprocess.run(["git", "-C", str(repo), "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+                               "fetch", "-q", *args], capture_output=True,
                               timeout=FETCH_SECONDS).returncode == 0
     except subprocess.TimeoutExpired:
         return False
@@ -502,6 +507,17 @@ def bundle_commit(app: Path, short: str) -> str | None:
             if key.strip() == "commit" and SHA.fullmatch(value.strip()) and value.strip().startswith(short):
                 return value.strip()
     return None
+
+
+PUBLIC_REPO_URL = "https://github.com/manaflow-ai/cmux.git"
+
+
+def fetch_remotes(repo: Path) -> list[str]:
+    """Where a bounded fetch of feat-cmux-next is tried, in order: REPO's origin when it has one, then the public
+    repository (CMUX_PUBLIC_REPO_URL overrides it), each once."""
+    remotes = ["origin"] if git(repo, "remote", "get-url", "origin", check=False) else []
+    public = os.environ.get("CMUX_PUBLIC_REPO_URL") or PUBLIC_REPO_URL
+    return remotes + ([public] if public not in remotes else [])
 
 
 def resolve_app_commit(app: Path, repo: Path = ROOT, may_fetch: bool = True) -> dict:
@@ -528,11 +544,16 @@ def resolve_app_commit(app: Path, repo: Path = ROOT, may_fetch: bool = True) -> 
         return {"commit": recorded, "resolved": True, "via": "bundle"}
     # A short sha cannot be fetched by itself: the branch the nightly was cut from can. A nightly is at most a
     # day of merges behind it (LIVE_FROM_MAX), so a shallow checkout deepens by that much, not --unshallow.
+    # A fleet step's source has no origin remote at all (step cf62c1fe, 2026-11-29: "'origin' does not appear to
+    # be a git repository"), so the public repository is the second place to fetch the branch from.
     shallow = git(repo, "rev-parse", "--is-shallow-repository", check=False) == "true"
-    fetched = may_fetch and git_fetch(repo, *([f"--depth={LIVE_FROM_MAX}"] if shallow else []), "origin", "feat-cmux-next")
-    full = resolve()
-    if SHA.fullmatch(full):
-        return {"commit": full, "resolved": True, "via": "fetch"}
+    fetched = False
+    for remote in fetch_remotes(repo) if may_fetch else ():
+        if git_fetch(repo, *([f"--depth={LIVE_FROM_MAX}"] if shallow else []), remote, "feat-cmux-next"):
+            fetched = True
+            full = resolve()
+            if SHA.fullmatch(full):
+                return {"commit": full, "resolved": True, "via": "fetch"}
     where = "a shallow checkout" if shallow else "this checkout"
     tried = ("the fetch of feat-cmux-next brought no such commit" if fetched else
              f"feat-cmux-next could not be fetched within {FETCH_SECONDS} s" if may_fetch else "no fetch was asked")
@@ -731,7 +752,7 @@ def hot_keys(repo: Path, sha: str, web: str | None = None) -> dict:
     web_strings, swift_strings = web_catalogs(repo, sha, files.get("strings", []))
     shell = files.get("rebuild", []) + files.get("swift-live", []) + swift_strings
     daemon = files.get("daemon", [])
-    abi = json.loads(git(repo, "show", f"{sha}:webviews/src/web-abi.json"))["abi"]
+    abi = abi_needed(repo, sha)
     return {"schema": HOT_KEYS_SCHEMA, "commit": sha, "tree_key": _tree_key(repo, sha),
             # `web` decides, `web_key` fetches: the source key also covers files no bundle ships (tests).
             "web": set_digest(blobs, files.get("web-live", []) + web_strings),
@@ -942,12 +963,52 @@ def command_live_from(args) -> int:
     return 0
 
 
+WEB_ABI_PATH = "webviews/src/web-abi.json"
+# Waits between tries of a web-abi.json read that failed: a blob-less clone fetches the blob from GitHub, which
+# answers 503 at times ("RPC failed; HTTP 503").
+ABI_READ_RETRY_SECONDS = (2, 5)
+
+
+class AbiReadError(RuntimeError):
+    """COMMIT's web-abi.json is in its tree and could not be read: an infra failure (the blob fetch failed), not
+    "no ABI". A plan that took it for None compared None with the app's ABI and planned a build (PR 57082 at
+    6c31c0584c7d, abi 9 like its app: a 503 on the worker's blob fetch planned needs_build, a 40-minute look lost)."""
+
+
 def abi_at(repo: Path, commit: str) -> int | None:
-    """The web ABI of COMMIT's tree (--base: no app to read it from)."""
-    try:
-        return json.loads(git(repo, "show", f"{commit}:webviews/src/web-abi.json"))["abi"]
-    except (RuntimeError, ValueError, KeyError):
-        return None
+    """The web ABI of COMMIT's tree (--base: no app to read it from). None only when COMMIT's tree has no
+    web-abi.json, or one with no integer `abi`. A read that fails (the blob fetch of a blob-less clone, a missing
+    commit) is retried, then raises AbiReadError: it never comes back as None."""
+    failures = []
+    for wait in (*ABI_READ_RETRY_SECONDS, None):
+        listed = subprocess.run(["git", "-C", str(repo), "ls-tree", "-z", commit, "--", WEB_ABI_PATH],
+                                capture_output=True, text=True, errors="replace")
+        if listed.returncode == 0 and not listed.stdout.strip("\0"):
+            return None  # the tree has no web-abi.json
+        if listed.returncode == 0:
+            shown = subprocess.run(["git", "-C", str(repo), "show", f"{commit}:{WEB_ABI_PATH}"],
+                                   capture_output=True, text=True, errors="replace")
+            if shown.returncode == 0:
+                try:
+                    abi = json.loads(shown.stdout)["abi"]
+                except (ValueError, KeyError, TypeError):
+                    return None
+                return abi if type(abi) is int else None
+            failures.append(f"git show: {shown.stderr.strip()[-300:]}")
+        else:
+            failures.append(f"git ls-tree: {listed.stderr.strip()[-300:]}")
+        if wait is not None:
+            time.sleep(wait)
+    raise AbiReadError(f"infra: could not read {commit}:{WEB_ABI_PATH} in {repo} after {len(failures)} tries "
+                       f"(not a missing ABI): {failures[-1]}")
+
+
+def abi_needed(repo: Path, commit: str) -> int:
+    """COMMIT's web ABI, where its tree must have one: AbiReadError on a read failure, RuntimeError when absent."""
+    abi = abi_at(repo, commit)
+    if abi is None:
+        raise RuntimeError(f"{commit} has no web ABI in {WEB_ABI_PATH}")
+    return abi
 
 
 def _plan(repo: Path, app: Path, sha: str, branch: bool, given_base: str | None, unsigned: bool = False) -> dict:
@@ -989,7 +1050,7 @@ def _plan(repo: Path, app: Path, sha: str, branch: bool, given_base: str | None,
         # A branch's web is not published: try-pr.sh serves it from the branch (web-overlay.sh follow).
         out["left"]["web (not published for a branch)"] = web
     elif web:
-        want = json.loads(git(repo, "show", f"{sha}:webviews/src/web-abi.json"))["abi"]
+        want = abi_needed(repo, sha)
         have = abi_at(repo, base) if given_base else app_abi(app)
         if have == want:
             out["parts"].append("web")

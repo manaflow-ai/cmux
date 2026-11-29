@@ -86,6 +86,8 @@ public final class AgentPaneView: NSView {
     var remoteApprovalsNotice: AgentPaneNotice?
     /// "The Cloud chat ended" on a Mac tab whose Cloud chat went (``showCloudChatEnded(machine:promptBack:)``, cmux#55066).
     var cloudChatEndedNotice: AgentPaneNotice?
+    /// A credential refusal for this chat, with the Settings action supplied by the app.
+    var modelConnectionNotice: AgentPaneNotice?
     var remoteApprovals: AgentPaneRemoteApprovals?
     /// Why the notice says a peer of this Mac's daemon did not count this Mac's allow (peer-route
     /// approvals); nil for no notice or another one.
@@ -361,11 +363,9 @@ public final class AgentPaneView: NSView {
         // The page paints its own background with the theme's opacity;
         // WebKit's opaque backing would hide a translucent window's backdrop.
         // macOS has no public switch, so this uses WebKit's
-        // `_setDrawsBackground:` SPI through KVC, checked first (as
-        // `WebKitTab` does); without it the pane keeps WebKit's backing.
-        if webView.responds(to: NSSelectorFromString("_setDrawsBackground:")) {
-            webView.setValue(false, forKey: "drawsBackground")
-        }
+        // `_setDrawsBackground:` SPI through checked KVC (as `WebKitTab`
+        // does); without it the pane keeps WebKit's backing.
+        CheckedKVC.set("drawsBackground", to: false, on: webView)
         // Web Inspector and profiling for the pane in every build (Inspect Element, Cmd-Opt-I).
         webView.isInspectable = true
         model.onSaveFile = { [weak self] save in try await self?.savePanel.save(save, window: self?.window) ?? false }
@@ -381,6 +381,7 @@ public final class AgentPaneView: NSView {
         model.paneShown = { [weak self] in self.map { $0.window != nil && !$0.isHidden } ?? false }
         model.onTabKeyChange = { [weak self] in self?.announceTab() }
         model.onPaintReport = { [weak self] in self?.documentCoverPaintReported() }
+        model.onRenderFailed = { [weak self] in self?.pageRenderFailed() }
         model.onRenderRate = { [weak self] full in
             guard let self, self.renderRate == .adaptive else { return }
             self.rendersAtFullRate = full

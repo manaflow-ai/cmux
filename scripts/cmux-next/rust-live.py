@@ -87,8 +87,8 @@ APP_OWNER_SECS = 35
 # package -> (binary cargo builds, the name the app bundles it under)
 DAEMONS = {"cmux-tui": ("cmux-tui", "cmux-tui"), "acpmux": ("acpmux", "cmux-tui-acpmux")}
 # The measurement's one-line edit: a field in the daemon's `identify` answer,
-# in cmux-tui-core (a library crate, not the binary's own).
-EDIT_FILE = "cmux-tui/crates/cmux-tui-core/src/server/cmd_server.rs"
+# which lives in the cmux-tui binary crate, a leaf (cmux-tui-core server/identify_reply.rs).
+EDIT_FILE = "cmux-tui/crates/cmux-tui/src/bin/cmux-tui/identify.rs"
 EDIT_ANCHOR = '        "daemon_handoff": 1,\n'
 
 
@@ -380,8 +380,22 @@ def run(argv: list[str], **kwargs) -> subprocess.CompletedProcess:
 PROFILE = os.environ.get("CMUX_RUST_LIVE_PROFILE") or "dev"
 
 
+# Codegen units for the two crates a cmux-tui-core edit rebuilds, in this build only (RFD 0174 slice 5).
+# At 1024 instead of the dev profile's 256, an edit's incremental rebuild has less to redo per unit:
+# 28.65 s -> 27.86 s p50 (fleet Linux, 32 cores, 12 edits per arm in two interleaved runs, job
+# e8cd7525058d39c377835ce2; scripts/measure/tui-core-edit-levers.py). 16 units took 92.7 s. Passed as
+# --config, so [profile.dev] and every other dev build keep their settings, and dependencies keep
+# their build. The first rust-live build after a plain `cargo build` redoes these two crates once.
+# CMUX_RUST_LIVE_CODEGEN_UNITS="" leaves the profile's own.
+CODEGEN_UNITS = os.environ.get("CMUX_RUST_LIVE_CODEGEN_UNITS", "1024")
+EDITED_CRATES = ("cmux-tui-core", "cmux-tui")
+
+
 def cargo_args(daemons: list[str], target: str | None) -> list[str]:
     argv = ["cargo", "build", "--message-format=short", "--profile", PROFILE]
+    if CODEGEN_UNITS:
+        for crate in EDITED_CRATES:
+            argv += ["--config", f'profile.{PROFILE}.package."{crate}".codegen-units={int(CODEGEN_UNITS)}']
     if target:
         argv += ["--target", target]
     for package in daemons:
@@ -568,6 +582,31 @@ class Builder:
 # ---------------------------------------------------------------- swapping
 
 
+def executable_of(pid: int) -> Path | None:
+    """The file process `pid` runs, or None. Linux: /proc. macOS: libproc's proc_pidpath, a system call
+    (lsof, the fallback, took seconds on a loaded fleet Mac: it walks every open file of the process)."""
+    try:
+        # Linux names a file renamed over since the process started "PATH (deleted)", as an app's
+        # owner's is right after a swap renames the new build over it; the owner still runs PATH's.
+        exe = Path(os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)"))
+    except OSError:
+        exe = None
+        if sys.platform == "darwin":
+            try:
+                libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+                buf = ctypes.create_string_buffer(4096)  # PROC_PIDPATHINFO_MAXSIZE
+                if libproc.proc_pidpath(int(pid), buf, ctypes.sizeof(buf)) > 0:
+                    exe = Path(os.fsdecode(buf.value))
+            except (AttributeError, OSError):
+                exe = None
+        if exe is None:
+            # lsof names the process's executable (its "txt" file) by full path.
+            out = run(["lsof", "-a", "-p", str(pid), "-d", "txt", "-Fn"])
+            names = [line[1:] for line in out.stdout.splitlines() if line.startswith("n/")]
+            exe = Path(names[0]) if names else None
+    return exe if exe and exe.is_absolute() and exe.is_file() else None
+
+
 class Swapper:
     """Swaps a session's running daemons for new builds, keeping their work."""
 
@@ -613,7 +652,15 @@ class Swapper:
 
     def owner(self, cli: Path, timeout: float = 60) -> tuple[int, Path] | None:
         """The running owner's pid and executable, from `server status`; None when none answers in
-        `timeout` seconds."""
+        `timeout` seconds. Once the owner's socket is known (`owner_sock`), its own `identify` names the pid,
+        a millisecond: `server status` is a CLI start of a debug cmux-tui, and on macOS the executable then
+        came from lsof, together 2.7 s of a 7.1 s swap p50 (dev-loop-ceiling step 2e5202168283826e8d6f9ade,
+        a fleet Mac at load 12.6)."""
+        if self.owner_sock:
+            pid = self.identify_pid(self.owner_sock, min(timeout, 1.0))
+            exe = executable_of(pid) if pid else None
+            if pid and exe:
+                return pid, exe
         try:
             # JSON: the text form pads its columns (`pid         4242`), and its layout is not a contract.
             status = self.cli(cli, "--json", "server", "status", timeout=max(timeout, 0.1))
@@ -628,16 +675,8 @@ class Swapper:
             sock = sock.group(1) if sock else self.sock
             if sock and self.identify_pid(sock, 1.0) == int(pid):
                 self.owner_sock = sock
-        try:
-            # Linux names a file renamed over since the process started "PATH (deleted)", as an app's
-            # owner's is right after a swap renames the new build over it; the owner still runs PATH's.
-            exe = Path(os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)"))
-        except OSError:
-            # macOS has no /proc: lsof names the process's executable (its "txt" file) by full path.
-            out = run(["lsof", "-a", "-p", pid, "-d", "txt", "-Fn"])
-            names = [line[1:] for line in out.stdout.splitlines() if line.startswith("n/")]
-            exe = Path(names[0]) if names else Path("")
-        return (int(pid), exe) if exe.is_absolute() and exe.is_file() else None
+        exe = executable_of(int(pid))
+        return (int(pid), exe) if exe else None
 
     @staticmethod
     def identify_pid(sock: str, timeout: float) -> int | None:
@@ -804,6 +843,7 @@ class Swapper:
                 self.previous = new
                 return self.swap_acpmux(built, steps)
             restart = self.cli(new, "server", "restart")
+            self.marks["restarted"] = time.monotonic()
             if restart.returncode == 0:
                 steps["cmux-tui"] = "server restart"
             else:
@@ -819,6 +859,14 @@ class Swapper:
                                        + ("; the previous build is back" if back and back.returncode == 0 else ""))
                 steps["cmux-tui"] = "server stop + ensure"
             steps["cmux-tui_secs"] = round(time.monotonic() - t0, 3)
+            # Where the swap's time went (owner lookup, then the new build's first runs): a new executable's
+            # first exec on macOS waits for its malware scan, about 5 ms per MB (scripts/measure/macos-first-exec.sh).
+            self.marks["done"] = time.monotonic()
+            steps["trace"] = self.handoff_trace()
+            try:
+                steps["cmux-tui_bytes"] = new.stat().st_size
+            except OSError:
+                pass
             self.previous = new
         return self.swap_acpmux(built, steps)
 
@@ -876,13 +924,23 @@ class Loop:
                     pass
         return found
 
+    def restat(self, found: dict[str, int], paths: list[str]) -> dict[str, int]:
+        """`found` with `paths` (keys of `scan`, relative to cmux-tui/) stat'ed again; a path gone is dropped."""
+        later = dict(found)
+        for rel in paths:
+            try:
+                later[rel] = os.stat(self.root / rel).st_mtime_ns
+            except OSError:
+                later.pop(rel, None)
+        return later
+
     def record(self, entry: dict) -> None:
         self.state.mkdir(parents=True, exist_ok=True)
         (self.state / "last.json").write_text(json.dumps(entry, indent=2) + "\n")
         with open(self.state / "history.jsonl", "a") as history:
             history.write(json.dumps(entry) + "\n")
         if entry.get("outcome") == "swapped" and not self.on_swap:
-            live_frames.built("rust")  # the chat's frames show the swapped daemon, not the save
+            live_frames.built("rust", tree=self.tree)  # the chat's frames show the swapped daemon, not the save
         if self.on_swap:
             self.on_swap(entry)
 
@@ -954,10 +1012,13 @@ class Loop:
             changed, removed = changes(files, now)
             if not (changed or removed):
                 continue
-            # An editor's save can be several writes: wait for them to settle.
+            # An editor's save can be several writes: wait for them to settle. Only the changed files are
+            # looked at again (a stat each), not the tree: a whole scan is 13,000 files, 0.4 s on a loaded
+            # 8 vCPU lane VM, and it was a second scan on every save (the daemon loop's fs_event stage,
+            # 459 ms against a 12 ms floor on a fleet Mac). A file saved meanwhile is the next scan's.
             while True:
                 time.sleep(SETTLE_SECS)
-                later = self.scan()
+                later = self.restat(now, changed)
                 if later == now:
                     break
                 now = later

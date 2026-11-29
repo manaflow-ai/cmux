@@ -36,7 +36,31 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::internal::bounded::PAST_DEADLINE;
-use super::{Deadline, Outcome, Ran, Request, Runner, at, failed, run_once, step_result, words};
+use super::{
+    Deadline, Machine, Outcome, Ran, Request, Runner, at, failed, lists_name, run_once,
+    step_result, words,
+};
+
+/// The machine this run makes for itself: a fresh name's, or a `--name` no listed machine or create has yet (a
+/// product Cloud lane's `lane-NAME` on its first start). Either is bounded and, stuck, deleted and made again.
+/// AutoCloud, 2026-11-27 after 21:00Z: `start-chat --name lane-X` answered the app's "Machine `lane-X` didn't
+/// connect, so no agent started" with no retry, because only an unnamed start's machine was bounded, though the
+/// named one was just as new. A listed or still-creating name is the caller's and is never deleted.
+pub(super) fn own(
+    fresh: Option<&String>,
+    request: &Request,
+    machine: &Machine,
+    listed: &Value,
+) -> Option<String> {
+    fresh.cloned().or_else(|| match (&request.environment, machine) {
+        (None, Machine::Named(name))
+            if at(listed, "loaded").as_bool() != Some(false) && !lists_name(listed, name) =>
+        {
+            Some(name.clone())
+        }
+        _ => None,
+    })
+}
 
 /// The longest a `cloud start-session` on a machine this run made may take before the machine is given up, when the
 /// machine is running by then (a claimed spare); one still booting then is waited on ([`Boot`], [`COLD_BOUND`]).
@@ -51,7 +75,7 @@ pub(super) const START_BOUND: Duration = Duration::from_secs(90);
 pub(super) const FRESH_RETRIES: usize = 1;
 
 /// The code of a start whose new machine never came up ([`stuck`]); after the retries, the run's answer.
-pub(super) const STUCK_CODE: &str = "cloud.machine_stuck";
+pub(super) const STUCK_CODE: &str = cmux_cloud_start_core::recover::STUCK_CODE;
 
 /// The app's words for a start whose machine never came up (CloudStartSessionStrings `notConnected`) or whose
 /// agent never answered in time (`agentFailed` with a timed-out reason, e.g. `timed out: identify`). The app sends
@@ -102,6 +126,12 @@ enum Seen {
     Booting,
     /// Listed as running.
     Running,
+    /// Listed as deleting or deleted: the app gave the machine up itself (its start refused it, e.g. Claude's model
+    /// route not on the machine) and is about to answer why. Production, 2026-11-29 03:30Z (cmuxterm-hq
+    /// `cloud-chat-replies-production`, run 46217072103): the run gave up here and answered `cloud.machine_stuck`
+    /// ("last seen: deleting"), cutting off the app's own `route.unavailable` answer, which every other failed row
+    /// that hour carried. So it waits for that answer, read again every [`BOOT_EVERY`], within the same cap.
+    Deleting,
     /// Anything else (paused, failed, not listed, the list not read): nothing to wait on.
     Other,
 }
@@ -141,6 +171,7 @@ impl Boot {
                 self.booting = false;
                 now + UP_BOUND
             }
+            Seen::Deleting => now + BOOT_EVERY,
             Seen::Running | Seen::Other => return None,
         };
         let next = next.min(self.cap);
@@ -172,6 +203,7 @@ impl Boot {
                 // The app lists a create's machine as provisioning until its daemon connects or the list
                 // says otherwise (CloudMachineSession `effectiveStatus`); starting is a machine on its way up.
                 Some("provisioning" | "starting" | "unknown") => Seen::Booting,
+                Some("deleting" | "deleted") => Seen::Deleting,
                 _ => Seen::Other,
             };
         }

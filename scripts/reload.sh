@@ -784,7 +784,7 @@ Options:
                          ONLY_ACTIVE_ARCH=YES), the app and its bundled helpers,
                          instead of Release's universal arm64 + x86_64. For an app
                          that only runs here: benches and local Release dogfood.
-                         The default in a fleet measurement step; CMUX_RELOAD_NATIVE_ARCH=1
+                         The default in any fleet step (CMUX_CI_STEP_CLASS set); CMUX_RELOAD_NATIVE_ARCH=1
                          turns it on, CMUX_RELOAD_NATIVE_ARCH=0 off. Shipped builds
                          never use reload.sh, so they stay universal.
   --no-global-cli-links  Do not update /tmp/cmux-cli, /tmp/cmux-last-cli-path,
@@ -908,6 +908,14 @@ tagged_derived_data_path() {
 # in it past 30 min (step 24ab613d).
 reload_is_measurement_step() {
   [[ "${CMUX_CI_STEP_CLASS:-}" == exclusive ]]
+}
+
+# Any fleet step (cmux-ci run, either class) builds an app only to run it on this Mac, so it builds this Mac's
+# architecture alone. A light step built universal: launch-tti at b2db2d59 (step 8775fd97, --class light) failed
+# its Release link of CmuxNextApp for x86_64 after 2074 s, on the CCmuxAppFFI xcframework that has no x86_64 slice.
+# CMUX_RELOAD_NATIVE_ARCH=0 still asks one for universal.
+reload_is_fleet_step() {
+  [[ -n "${CMUX_CI_STEP_CLASS:-}" ]]
 }
 
 # A measurement step's DerivedData sits in the checkout's .build, which the build worker keeps between
@@ -1300,7 +1308,7 @@ if [[ -z "$NATIVE_ARCH" ]]; then
   case "${CMUX_RELOAD_NATIVE_ARCH:-}" in
     1) NATIVE_ARCH=1 ;;
     0) NATIVE_ARCH=0 ;;
-    *) if reload_is_measurement_step; then NATIVE_ARCH=1; else NATIVE_ARCH=0; fi ;;
+    *) if reload_is_fleet_step; then NATIVE_ARCH=1; else NATIVE_ARCH=0; fi ;;
   esac
 fi
 
@@ -1864,6 +1872,23 @@ if [[ "${CMUX_LIVE_CODE_BUILD:-0}" == "1" ]]; then
     live_code_xcodebuild_args "$BUILD_CONFIGURATION" "${CMUX_LIVE_CODE_INTERPOSABLE_LIST:-}")
   SWIFT_OTHER_FLAGS+=" $(live_code_swift_flags)"
   echo "==> live code build: $(live_code_targets | wc -l | tr -d ' ') CmuxNext targets at -Onone, testable and a file at a time${CMUX_LIVE_CODE_INTERPOSABLE_LIST:+, interposable as listed in $CMUX_LIVE_CODE_INTERPOSABLE_LIST}"
+fi
+if [[ "${CMUX_LINK_ORDER_PROBE:-0}" == "1" ]]; then
+  # The link order probe build (scripts/measure/link-order.sh): every Swift, C and Objective-C function calls a
+  # coverage guard on its first run (Packages/macOS/CmuxNext/Sources/CmuxNextLinkOrder). Swift takes coverage only
+  # beside a sanitizer: undefined adds no checks to Swift code. The framework defines and exports the guards
+  # (Package.swift reads CMUX_LINK_ORDER_PROBE too); every other image links them as dynamic lookups. Symbols stay
+  # in the binary so link-order.py can name each address. Never a build anyone runs as their app.
+  [[ "$BUILD_CONFIGURATION" == "Release" ]] || { echo "error: CMUX_LINK_ORDER_PROBE=1 needs a Release build (--release or --config bench)" >&2; exit 2; }
+  SWIFT_OTHER_FLAGS+=" -sanitize=undefined -sanitize-coverage=func,trace-pc-guard"
+  # shellcheck disable=SC2016 # Xcode expands $(inherited)
+  XCODEBUILD_ARGS+=(
+    'OTHER_CFLAGS=$(inherited) -DCMUX_LINK_ORDER_PROBE=1 -fsanitize-coverage=func,trace-pc-guard'
+    # -Xlinker, not -Wl,: SwiftPM product frameworks (CmuxNextApp) link through swiftc, which rejects -Wl,.
+    'OTHER_LDFLAGS=$(inherited) -Xlinker -U -Xlinker ___sanitizer_cov_trace_pc_guard -Xlinker -U -Xlinker ___sanitizer_cov_trace_pc_guard_init'
+    STRIP_INSTALLED_PRODUCT=NO COPY_PHASE_STRIP=NO DEPLOYMENT_POSTPROCESSING=NO
+  )
+  echo "==> link order probe build: coverage guards on every function's first call"
 fi
 if [[ "$SWIFT_FRONTEND_WORKAROUND" -eq 1 || "${CMUX_SWIFT_FRONTEND_WORKAROUND:-}" == "1" || "${CMUX_SWIFT_DISABLE_GLOBAL_ISEL:-}" == "1" ]]; then
   SWIFT_FRONTEND_WORKAROUND_EFFECTIVE=1
@@ -2485,6 +2510,14 @@ if [[ "$LAUNCH" -eq 1 ]]; then
   # that chat is closed (issue 55842).
   if [[ -n "${TAG_SLUG:-}" && -n "${ACPMUX_SESSION_ID:-}" ]]; then
     python3 "$SCRIPT_DIR/dev-build.py" claim --tag "$TAG_SLUG" --quiet || true
+  fi
+  # Every launch also ends the other tags nobody uses any more: an app whose chat closed or has
+  # been idle for CMUX_DEV_BUILD_IDLE_HOURS, or helpers whose app is gone (issue 63351: nothing
+  # ran the sweep, and a Mac kept a 42-hour-idle chat's build and its 83 processes). --detach runs
+  # it in its own session and returns at once (log: ~/.local/state/cmux/dev-builds/sweep.log), so
+  # the launch never waits on it. CMUX_DEV_BUILD_SWEEP=0 skips it.
+  if [[ -n "${TAG_SLUG:-}" && "${CMUX_DEV_BUILD_SWEEP:-1}" != 0 ]]; then
+    python3 "$SCRIPT_DIR/dev-build.py" stop --all-idle --except "$TAG_SLUG" --detach </dev/null || true
   fi
   if [[ -z "$TAG" ]]; then
     # Non-tag mode: kill any running instance (across any DerivedData path) to avoid socket conflicts.

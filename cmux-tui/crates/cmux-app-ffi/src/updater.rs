@@ -18,6 +18,9 @@
 //!   `{build, marker}` → whether it was written / named `build` and was taken.
 //! - `rollback.decide`, `rollback.previous`: which kept build going back picks,
 //!   or why it refuses (src/updater/rollback.rs).
+//! - `web_updates.read_pointer`, `web_updates.tree_digest`,
+//!   `web_updates.archive_digest`: a web update's pointer, tree and archive
+//!   checks (src/updater/web_updates.rs).
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -30,9 +33,11 @@ pub mod rollback;
 pub mod staged_prewarm;
 /// cbindgen:ignore
 pub mod update_flow;
+/// cbindgen:ignore
+pub mod web_updates;
 
 /// Bumped on any change to a type, a function or an op.
-pub const CMUX_UPDATER_ABI_VERSION: u32 = 3;
+pub const CMUX_UPDATER_ABI_VERSION: u32 = 4;
 /// The op ran; `*out` holds its reply.
 pub const CMUX_UPDATER_OK: i32 = 0;
 /// A null pointer where one is required.
@@ -90,6 +95,12 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
         root: std::path::PathBuf,
     }
     #[derive(Deserialize)]
+    struct Unlink {
+        executable: std::path::PathBuf,
+        links: u64,
+        timeout_ms: u64,
+    }
+    #[derive(Deserialize)]
     struct Exit {
         executable: std::path::PathBuf,
         status: i32,
@@ -104,6 +115,11 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
         "staged_prewarm.read_pages" => {
             let Root { root } = de(request)?;
             Ok(json!(staged_prewarm::read_pages(&root)))
+        }
+        "staged_prewarm.await_unlinked" => {
+            let Unlink { executable, links, timeout_ms } = de(request)?;
+            let timeout = std::time::Duration::from_millis(timeout_ms);
+            Ok(json!(staged_prewarm::await_unlinked(&executable, links, timeout)))
         }
         "staged_prewarm.describe_exit" => {
             let Exit { executable, status } = de(request)?;
@@ -131,6 +147,7 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
             Ok(json!(flow.footer_pill(silent)))
         }
         op if op.starts_with("rollback.") => rollback::call(op, request),
+        op if op.starts_with("web_updates.") => web_updates::call(op, request),
         _ => Err(OpError::Unknown),
     }
 }

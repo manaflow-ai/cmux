@@ -45,21 +45,17 @@ pub(crate) struct RouteRace {
 }
 
 impl RouteRace {
-    /// The shortest stagger: RFC 8305's recommended connection attempt delay.
-    pub(crate) const FLOOR: Duration = Duration::from_millis(250);
-    /// The longest: a slow route remembered from a bad network never holds the next one back
-    /// longer than this.
-    pub(crate) const CEILING: Duration = Duration::from_secs(2);
+    /// The stagger with no connect time to go by (`cmux_braid_path::STAGGER_UNKNOWN`).
+    pub(crate) const UNKNOWN: Duration = cmux_braid_path::race::STAGGER_UNKNOWN;
 
-    /// The race for a dial whose leading route last connected in `lead` (`None`: not known).
-    /// The stagger is `max(250 ms, 1.5 × lead)`, at most [`Self::CEILING`]: a route that took
-    /// 400 ms over a long path last time gets 600 ms before the next one starts beside it,
-    /// one on a LAN gets the floor. A connect takes several round trips, so this is never
-    /// shorter than 1.5 round trips.
+    /// The race for a dial whose leading route last connected in `lead` (`None`: not known),
+    /// on Braid's one stagger rule (RFD 0164 A2, `cmux_braid_path::stagger_for`, the same as
+    /// cmux-remote's redial): 1.5 times `lead`, at least the floor, at most
+    /// `cmux_braid_path::race::STAGGER_CEILING` (2 s); [`Self::UNKNOWN`] with no `lead`. A route
+    /// that took 400 ms over a long path last time gets 600 ms before the next one starts beside
+    /// it, one on a LAN gets the floor.
     pub(crate) fn after(lead: Option<Duration>) -> Self {
-        let stagger =
-            lead.map_or(Self::FLOOR, |lead| lead.mul_f64(1.5).clamp(Self::FLOOR, Self::CEILING));
-        Self { stagger }
+        Self { stagger: cmux_braid_path::stagger_for(lead) }
     }
 }
 
@@ -69,17 +65,25 @@ impl RouteRace {
 pub(crate) struct RouteOrder {
     pub(crate) first: Option<usize>,
     pub(crate) race: Option<RouteRace>,
+    /// The routes broken on this network (a bit per index): dialed after every other route,
+    /// never skipped ([`super::route_last_good::LastGoodRoute::late`]).
+    pub(crate) late: u64,
 }
 
 impl RouteOrder {
     /// One route at a time, `first` before the rest.
     pub(crate) fn serial(first: Option<usize>) -> Self {
-        Self { first, race: None }
+        Self { first, race: None, late: 0 }
     }
 
     /// Raced, `first` leading.
     pub(crate) fn raced(first: Option<usize>, race: RouteRace) -> Self {
-        Self { first, race: Some(race) }
+        Self { first, race: Some(race), late: 0 }
+    }
+
+    /// The same order with the routes in `late` dialed last.
+    pub(crate) fn with_late(self, late: u64) -> Self {
+        Self { late, ..self }
     }
 }
 
@@ -208,8 +212,14 @@ fn tallied<E>(tally: &Mutex<Tally<E>>, position: usize, failure: String) -> io::
 }
 
 /// The order of a pass's dials: `first`, then the rest by index.
-fn pass_sequence(routes: usize, first: Option<usize>) -> Vec<usize> {
-    first.into_iter().chain((0..routes).filter(|&index| Some(index) != first)).collect()
+fn pass_sequence(routes: usize, first: Option<usize>, late: u64) -> Vec<usize> {
+    let is_late = |index: usize| index < 64 && late & (1 << index) != 0;
+    let rest = (0..routes).filter(|&index| Some(index) != first);
+    first
+        .into_iter()
+        .chain(rest.clone().filter(|&index| !is_late(index)))
+        .chain(rest.filter(|&index| is_late(index)))
+        .collect()
 }
 
 /// [`select_routes`] on Braid's racer.
@@ -234,7 +244,7 @@ async fn select_routes_braid<T: Send, E: RouteFailure>(
     }
     let first = order.first.filter(|&first| !upgrade && first < routes.len());
     let race = order.race.filter(|_| !upgrade);
-    let sequence = pass_sequence(routes.len(), first);
+    let sequence = pass_sequence(routes.len(), first, if upgrade { 0 } else { order.late });
     let positions: Vec<usize> = (0..sequence.len()).collect();
     let tally = Tally::new(sequence.len());
     let tally = &tally;
@@ -344,7 +354,7 @@ async fn select_routes_own<T: Send, E: RouteFailure>(
     }
     let first = order.first.filter(|&first| !upgrade && first < routes.len());
     let race = order.race.filter(|_| !upgrade);
-    let sequence = pass_sequence(routes.len(), first);
+    let sequence = pass_sequence(routes.len(), first, if upgrade { 0 } else { order.late });
     // Each route's failure at its place in the order, so the error lists them as dialed.
     let mut failures: Vec<Option<String>> = vec![None; sequence.len()];
     let mut last: Option<(usize, E)> = None;
