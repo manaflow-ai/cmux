@@ -431,6 +431,7 @@ jobs:
           fetch-depth: 1
           sparse-checkout: |
             scripts/ci/fleet_client_fetch.py
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
       - name: Fetch the fleet client from the controller
         env:

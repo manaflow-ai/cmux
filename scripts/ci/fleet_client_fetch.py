@@ -23,8 +23,11 @@ import socket
 import sys
 import time
 import urllib.error
-import urllib.request
 from pathlib import Path
+
+# python3 -I leaves this file's folder off the path; deadline_http.py ships beside it in every sparse checkout.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import deadline_http  # noqa: E402
 
 NO_ROUTE = 7
 
@@ -42,8 +45,8 @@ def _no_route(exc: BaseException) -> bool:
 
 
 def _get(url: str, timeout: float) -> bytes:
-    with urllib.request.urlopen(url, timeout=timeout) as resp:
-        return resp.read()
+    # One deadline for the whole call (urlopen's timeout bounded each socket wait, not the fetch).
+    return deadline_http.request(url, timeout, raise_errors=True)[1]
 
 
 def fetch_once(root: Path, controller: str, timeout: float) -> None:
