@@ -791,8 +791,7 @@ async fn a_fork_of_a_credentialed_chat_starts_on_its_credential() {
     };
     let parent = hub.new_session(req).await.unwrap();
     hub.child_for(&parent).await.unwrap();
-    let fork =
-        hub.fork(&parent, None, None, Default::default(), None, None, false).await.unwrap();
+    let fork = hub.fork(&parent, None, None, Default::default(), None, None, false).await.unwrap();
     assert_eq!(*fork.credential.lock().unwrap(), Some(credential(FIRST)));
     hub.child_for(&fork).await.unwrap();
     assert_eq!(launched(&fork).get(CLAUDE_OAUTH).map(String::as_str), Some(FIRST));
@@ -805,12 +804,9 @@ async fn a_fork_of_a_credentialed_chat_starts_on_its_credential() {
         .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() })
         .await
         .unwrap();
-    let fork =
-        hub.fork(&plain, None, None, Default::default(), None, None, true).await.unwrap();
+    let fork = hub.fork(&plain, None, None, Default::default(), None, None, true).await.unwrap();
     assert!(fork.credential.lock().unwrap().is_none());
-    assert!(
-        !fork.read_meta(|m| m.owner_credential) && !plain.read_meta(|m| m.owner_credential)
-    );
+    assert!(!fork.read_meta(|m| m.owner_credential) && !plain.read_meta(|m| m.owner_credential));
     // One the Mac sends later marks the chat too.
     hub.update_credential(&plain.id, credential(SECOND), false).await.unwrap();
     assert!(plain.read_meta(|m| m.owner_credential));
