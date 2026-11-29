@@ -1412,13 +1412,19 @@ def theme_file_leg(simctl, udid, bundle_id, phone_env, phone_log, mac_log, phone
     for what, text in bad:
         mark = time.monotonic()
         write_theme_file(themes_dir, text)
-        toasts, deadline = set(), time.monotonic() + THEME_FILE_HOLD
+        toasts, others, deadline = set(), set(), time.monotonic() + THEME_FILE_HOLD
+        windows, last_reply = 0, None
         while time.monotonic() < deadline:
             reply = rpc("debug.toast", {}, timeout=5)
-            for window in (reply.get("windows") or []) if isinstance(reply, dict) else []:
+            last_reply = reply
+            found = (reply.get("windows") or []) if isinstance(reply, dict) else []
+            windows = max(windows, len(found))
+            for window in found:
                 for toast in window.get("toasts") or []:
                     if file_label in str(toast.get("message", "")):
                         toasts.add(str(toast.get("message")))
+                    else:
+                        others.add(str(toast.get("message", ""))[:120])
             time.sleep(0.5)
         moved = phone_log.wait_at(other, 0, since=mark)
         kept = moved is None
@@ -1426,7 +1432,11 @@ def theme_file_leg(simctl, udid, bundle_id, phone_env, phone_log, mac_log, phone
         seen |= toasts
         fallback_ok = fallback_ok and kept and bool(named)
         results.append(f"{what}: phone {'kept ' + good if kept else 'MOVED to ' + moved[1].group(0)[-7:]} for "
-                       f"{THEME_FILE_HOLD} s; Mac notice {('names it: ' + repr(named[0][:160])) if named else 'NAMES NO FILE'}")
+                       f"{THEME_FILE_HOLD} s; Mac notice {('names it: ' + repr(named[0][:160])) if named else 'NAMES NO FILE'}"
+                       # A miss says what the Mac showed instead: no window (the toast waits for a key
+                       # window), other toasts, or the reply itself.
+                       + ("" if named else f" ({windows} window(s); other toasts {sorted(others)[:3]}; "
+                                           f"last debug.toast {json.dumps(last_reply)[:200]})"))
     write_theme_file(themes_dir, theme_file_text(looks[current]))  # the last good look again
     note(f"- theme-file fallback {'PASS' if fallback_ok else 'FAIL'}: " + "; ".join(results))
     return ok and fallback_ok
