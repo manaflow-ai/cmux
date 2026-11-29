@@ -13,7 +13,7 @@
 use super::Strings;
 use super::engine::{Snapshot, titles};
 use super::model_menu::{Entry, release_of};
-use super::names::official_title;
+use super::names::{Pick, official_title};
 use crate::ops::{self, OpError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -97,13 +97,6 @@ pub fn model_pick(value: Option<&str>, shown: Option<&Snapshot>, strings: &Strin
 
 // MARK: Pickers
 
-/// One picker value and its title.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Pick {
-    pub value: String,
-    pub title: String,
-}
-
 /// One picker item after the "Default" item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -181,7 +174,11 @@ pub struct ComputerWords {
 
 impl Default for ComputerWords {
     fn default() -> Self {
-        Self { this_mac: "This Mac".into(), own: "Its Own Computer".into(), new: "New Cloud Computer…".into() }
+        Self {
+            this_mac: "This Mac".into(),
+            own: "Its Own Computer".into(),
+            new: "New Cloud Computer…".into(),
+        }
     }
 }
 
@@ -216,7 +213,11 @@ pub struct ComputerPicker {
 /// The Computer picker for `computer` (engine.json's `machine:<id>` or `chief:<id>`; nil: this Mac): this
 /// Mac, the machines, the Chief's own computer or a machine the list no longer has (by its id), then
 /// New Cloud Computer….
-pub fn computer_items(computer: Option<&str>, machines: &[Machine], words: &ComputerWords) -> ComputerPicker {
+pub fn computer_items(
+    computer: Option<&str>,
+    machines: &[Machine],
+    words: &ComputerWords,
+) -> ComputerPicker {
     let item = |title: &str, target: Option<&str>| ComputerItem::Item {
         title: title.into(),
         target: target.map(str::to_owned),
@@ -246,7 +247,9 @@ pub fn computer_items(computer: Option<&str>, machines: &[Machine], words: &Comp
         items,
         selected,
         cloud: computer.is_some(),
-        attached_machine: computer.and_then(|computer| computer.strip_prefix("machine:")).map(str::to_owned),
+        attached_machine: computer
+            .and_then(|computer| computer.strip_prefix("machine:"))
+            .map(str::to_owned),
     }
 }
 
@@ -282,7 +285,11 @@ pub struct PrimaryRow {
 /// The switch for `primary` (nil: a Chief with no account record, the row hidden). Only a Chief that is not
 /// primary can be made primary.
 pub fn primary_row(primary: Option<bool>) -> PrimaryRow {
-    PrimaryRow { hidden: primary.is_none(), on: primary == Some(true), enabled: primary == Some(false) }
+    PrimaryRow {
+        hidden: primary.is_none(),
+        on: primary == Some(true),
+        enabled: primary == Some(false),
+    }
 }
 
 // MARK: Profile Computer tab
@@ -429,7 +436,11 @@ pub fn gate_note(state: &GateState) -> GateNote {
             ProvisionAsk::LocalLimit => GateLabel::LocalLimit,
             ProvisionAsk::Failed => GateLabel::ProvisionFailed,
             ProvisionAsk::Idle | ProvisionAsk::Asking => {
-                if state.provision_failed { GateLabel::ProvisionFailed } else { GateLabel::ProvisionNote }
+                if state.provision_failed {
+                    GateLabel::ProvisionFailed
+                } else {
+                    GateLabel::ProvisionNote
+                }
             }
         };
         note(
@@ -457,7 +468,9 @@ pub fn gate_note(state: &GateState) -> GateNote {
         Some(Gate::PlanUnreadable) => {
             note(GateLabel::PlanUnreadable, Some(GateButton::RetryPlan), false)
         }
-        None => GateNote { label: None, button: None, button_hidden: None, move_hidden, default_button },
+        None => {
+            GateNote { label: None, button: None, button_hidden: None, move_hidden, default_button }
+        }
     }
 }
 
@@ -600,7 +613,11 @@ pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "modelMenuSelected" => {
             let parsed: MenuRequest = ops::parse(request)?;
-            ops::reply(&model_menu_selected(&parsed.entries, parsed.current.as_deref(), &parsed.strings))
+            ops::reply(&model_menu_selected(
+                &parsed.entries,
+                parsed.current.as_deref(),
+                &parsed.strings,
+            ))
         }
         "computerItems" => {
             let parsed: ComputerRequest = ops::parse(request)?;
