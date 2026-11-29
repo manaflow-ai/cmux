@@ -31,7 +31,7 @@ import Testing
         daemon.pasteSubmit = pasteSubmit
         daemon.sendKeys = pasteSubmit
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession(surface: 7) {
+        let session = DaemonTerminalSession.patient(surface: 7) {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels.append(channel)
             return DaemonClient(channel: channel)
