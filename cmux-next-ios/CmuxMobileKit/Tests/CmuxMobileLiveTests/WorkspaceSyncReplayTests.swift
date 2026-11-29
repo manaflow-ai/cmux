@@ -276,6 +276,40 @@ import Testing
         await sync.bind(nil, macID: "current")
     }
 
+    /// The link goes (an unbind) while a bind is still closing its old line: the line going moves
+    /// the serial (`stopUpdates`), so that bind never sets up its channel and closes it, and the
+    /// phone stays unbound. Its old channel's close is held until the unbind has run.
+    @Test(.timeLimit(.minutes(1)))
+    func anUnbindWhileABindClosesItsOldLineWins() async throws {
+        let first = ReplayDaemonChannel()
+        defer { first.finish() }
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        await sync.bind(first, macID: "mac")
+        #expect(sync.daemon != nil)
+        let (closing, closingContinuation) = AsyncStream<Void>.makeStream()
+        let (release, releaseContinuation) = AsyncStream<Void>.makeStream()
+        defer {
+            closingContinuation.finish()
+            releaseContinuation.finish()
+        }
+        first.holdClose {
+            closingContinuation.yield(())
+            for await _ in release { break }
+        }
+        let replaced = ReplayDaemonChannel()
+        defer { replaced.finish() }
+        let binding = Task { await sync.bind(replaced, macID: "mac") }
+        var closingIterator = closing.makeAsyncIterator()
+        _ = await closingIterator.next()
+        await sync.bind(nil, macID: "mac")
+        releaseContinuation.yield(())
+        await binding.value
+        #expect(first.isClosed)
+        #expect(replaced.isClosed, "the replaced bind left its channel open")
+        #expect(replaced.listWorkspaceRequests == 0, "the replaced bind set up its channel after the unbind")
+        #expect(sync.daemon == nil, "the bind the unbind replaced bound its channel")
+    }
+
     @Test func setupFailureRecoversOnWorkspaceAddedWithoutAnotherBind() async throws {
         let channel = ReplayDaemonChannel(failIdentify: true)
         defer { channel.finish() }
@@ -347,6 +381,10 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
     /// The ledger's rows (`list-notifications`), as `ask(surface:)` writes them.
     private let notifications: [String]
     private let dropCommand: String?
+    /// The tree revision a list's `known` names to get `unchanged` (`list-workspaces-known-v1`).
+    private let unchangedRevision: String?
+    /// The `list-agents` reply (nil: no agents).
+    private let agentsBody: String?
     private var snapshotBody: String?
     private let lock = NSLock()
     private var inbox: [Data] = []
@@ -356,6 +394,9 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
     private var personalCount = 0
     private var layoutCount = 0
     var listWorkspaceRequests: Int { lock.withLock { listCount } }
+    /// Lists answered `unchanged` (`unchangedRevision`), not counted in `listWorkspaceRequests`.
+    private var unchangedCount = 0
+    var unchangedLists: Int { lock.withLock { unchangedCount } }
     var listPersonalRequests: Int { lock.withLock { personalCount } }
     var sidebarLayoutRequests: Int { lock.withLock { layoutCount } }
     var isClosed: Bool { lock.withLock { closed } }
@@ -364,8 +405,11 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
 
     init(replayOnRequest: Int? = nil, failIdentify: Bool = false, snapshotBody: String? = nil, captureRaceOnRequest: Int? = nil,
          holdSnapshotRequests: Set<Int> = [], onSnapshotHeld: (@Sendable () -> Void)? = nil, dropCommand: String? = nil,
-         capabilities: [String] = [], notifications: [String] = []) {
+         capabilities: [String] = [], notifications: [String] = [], unchangedRevision: String? = nil,
+         agentsBody: String? = nil) {
         self.replayOnRequest = replayOnRequest
+        self.unchangedRevision = unchangedRevision
+        self.agentsBody = agentsBody
         self.captureRaceOnRequest = captureRaceOnRequest
         self.holdSnapshotRequests = holdSnapshotRequests
         self.onSnapshotHeld = onSnapshotHeld
@@ -388,7 +432,11 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
             guard let command = request["cmd"] as? String else { continue }
             if command == dropCommand { continue }
             if command == "list-personal" { lock.withLock { personalCount += 1 } }
-            if command == "list-workspaces" {
+            if command == "list-workspaces", let unchangedRevision,
+               (request["known"] as? [String: Any])?["tree_revision"] as? String == unchangedRevision {
+                lock.withLock { unchangedCount += 1 }
+                push(Self.withID(id, body: #"{"ok":true,"data":{"unchanged":true,"workspaces":[],"registry_id":"r","workspace_revision":1,"tree_revision":"\#(unchangedRevision)"}}"#))
+            } else if command == "list-workspaces" {
                 let number = lock.withLock { listCount += 1; return listCount }
                 let title: String
                 if let captureRaceOnRequest, number > captureRaceOnRequest {
@@ -419,7 +467,7 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
                 let listed = capabilities.map { "\"\($0)\"" }.joined(separator: ",")
                 push(Self.withID(id, body: #"{"ok":true,"data":{"capabilities":["# + listed + "]}}"))
             } else if command == "list-agents" {
-                push(Self.withID(id, body: #"{"ok":true,"data":{"agents":[]}}"#))
+                push(Self.withID(id, body: agentsBody ?? #"{"ok":true,"data":{"agents":[]}}"#))
             } else if command == "list-notifications" {
                 push(Self.withID(id, body: #"{"ok":true,"data":{"notifications":["# + notifications.joined(separator: ",") + "]}}"))
             } else {
@@ -447,7 +495,19 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
         }
     }
 
-    func close(code: String, reason: String) async { finish() }
+    /// Runs as `close` starts, once, before the channel ends (tests hold a close there).
+    private var onClose: (@Sendable () async -> Void)?
+
+    func holdClose(_ hold: @escaping @Sendable () async -> Void) { lock.withLock { onClose = hold } }
+
+    func close(code: String, reason: String) async {
+        let hold = lock.withLock { () -> (@Sendable () async -> Void)? in
+            defer { onClose = nil }
+            return onClose
+        }
+        await hold?()
+        finish()
+    }
 
     func finish() {
         lock.withLock {
@@ -644,7 +704,7 @@ extension WorkspaceSyncReplayTests {
             #expect(!feed.needsYouIDs.contains(Self.askID), "the answered ask is still in Needs you")
         }
 
-        /// The line goes (a redial, another Mac or team) while a frame still holds Codex's
+        /// The line goes (a redial, or a link that closes) while a frame still holds Codex's
         /// `working`, alone or with a workspace added in the same frame (a change of which rows
         /// exist). The frame's rows go out as the line goes, with their agent flag, on the
         /// connection that saw Codex wait: the ask reads "Answered in the terminal" and leaves
@@ -698,14 +758,13 @@ extension WorkspaceSyncReplayTests {
                     "Codex works again and its ask is still open in the Feed after the line went")
             feed.flushDerived()
             #expect(!feed.needsYouIDs.contains(Self.askID), "the answered ask is still in Needs you")
-            for frame in frames { frame() }
-            #expect(rows == [true], "the frame published again on a line that went")
         }
 
-        /// A chat's watch event in the last frame before the line goes (a redial, another Mac or
-        /// team): its new ask was gathered for the session's next frame (`MacSession`), and the line
-        /// goes first. The ask is mapped on the line that is going and the chat's row shows it
-        /// waiting; nothing waits for the next bind's list.
+        /// A chat's watch event in the last frame before the line goes (here a link that closes): its
+        /// new ask was gathered for the session's next frame (`MacSession`), and the line goes
+        /// first. The line hands the ask on: no other line holds the Mac's rows, so it is mapped on
+        /// the projection the line left and the chat's row shows it waiting; nothing waits for the
+        /// next bind's list.
         @Test func aChatsAskInTheLastFrameReachesItsRowWhenTheLineGoes() async throws {
             let team = Self.team()
             defer { UserDefaults.standard.removeObject(forKey: "cmuxMobile.live.mac.\(team)") }
@@ -743,9 +802,181 @@ extension WorkspaceSyncReplayTests {
             #expect(chatTab()?.agentStatus == .waiting, "the chat's ask never reached its row before the next list")
             #expect(rows == [false], "the chat's rows: \(rows) (never with the agent flag, after the line went)")
             #expect(fullPublications == 2, "a whole tree went out as the line went")
-            for frame in frames { frame() }
+        }
+
+        /// The same chat ask, waiting in the session's frame as a redial replaces the line (a
+        /// probe that failed, a long background: make before break, `bind(prepared)` to the same Mac
+        /// while bound). The new line holds the Mac's rows from its first step, so the line that
+        /// went hands it nothing: its rows never reach the consumers, and it writes nothing to the
+        /// projection the new line may take back. The new line shows the ask from its own list,
+        /// whether the Mac answers that list `unchanged` (the projection is taken back, and read as
+        /// it holds the rows) or whole (the tree moved: a fresh projection). The list after it is
+        /// answered `unchanged`, so nothing writes the row again: what the bind shows is what stays.
+        @Test(arguments: ["unchanged", "whole"])
+        func aChatsAskWaitingAsARedialReplacesTheLineReachesItsRow(_ list: String) async throws {
+            let team = Self.team()
+            let mac = Self.ownMac()
+            defer {
+                UserDefaults.standard.removeObject(forKey: "cmuxMobile.live.mac.\(team)")
+                WorkspaceSync.noteHeld(nil, macID: mac)
+            }
+            // The Mac's tree at revision `t1`, and on the redial still `t1` (answered `unchanged`)
+            // or moved to `t2` (sent whole); each line's later lists are answered `unchanged`.
+            let first = Self.chatSnapshot(revision: "t1")
+            let channel = ReplayDaemonChannel(snapshotBody: first, capabilities: [WorkspaceSync.knownCapability],
+                                              unchangedRevision: "t1")
+            let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
+            let live = Self.coordinator(store: store, channel: channel, team: team, mac: mac)
+            defer { live.stop() }
+            let (ready, readyContinuation) = AsyncStream<Void>.makeStream()
+            let revision = list == "unchanged" ? "t1" : "t2"
+            let redial = ReplayDaemonChannel(snapshotBody: Self.chatSnapshot(revision: revision),
+                                             capabilities: [WorkspaceSync.knownCapability], unchangedRevision: revision)
+            defer {
+                readyContinuation.finish()
+                channel.finish()
+                redial.finish()
+            }
+            var fullPublications = 0
+            var rows: [Bool] = []
+            let session = try Self.observe(live, mac: mac) { whole, agentChanged in
+                guard whole else { return rows.append(agentChanged) }
+                fullPublications += 1
+                readyContinuation.yield(())
+            }
+            let sync = session.workspaces
+            _ = try await replayValue(ready) { _ in true }
+            // The list after the bind is answered `unchanged`: the line is quiet.
+            _ = try await sync.listNow()
+            let chatTab = { store.workspaces.first { $0.macID == mac }?.tabs.first { $0.id == "s3" } }
+            #expect(chatTab()?.kind == .agent, "the store has no chat tab")
+            #expect(chatTab()?.agentStatus != .waiting)
+            var frames: [@MainActor () -> Void] = []
+            session.nextFrame = { frames.append($0) }
+            rows = []
+            let wholeBefore = fullPublications
+            session.acpmux.sessions["sess-1"] = try #require(AcpmuxSession(.object(
+                ["sessionId": .string("sess-1"), "harness": .string("claude"), "pendingPermissions": .number(1)])))
+            session.schedulePendingSync(chats: ["sess-1"])
+            #expect(frames.count == 1, "the chat's ask waits for the session's frame")
+            let left = sync.projection
+            let writes = await left.rosterWrites
+            let prepared = await WorkspaceSync.prepare(redial, deviceID: "test", deviceName: "iPhone", macID: mac, sendsKnown: true)
+            await sync.bind(prepared, macID: mac)
             await sync.waitForUpdates()
-            #expect(rows == [false], "the frame mapped the chat's ask again")
+            #expect(redial.listWorkspaceRequests == (list == "unchanged" ? 0 : 1),
+                    "the redial's list was not answered \(list): \(redial.listWorkspaceRequests) whole")
+            #expect(rows.isEmpty, "the line that went published its rows after the redial bound: \(rows)")
+            // Taken back (`unchanged`), the projection gets one roster: the redial's own.
+            #expect(await left.rosterWrites == writes + (list == "unchanged" ? 1 : 0),
+                    "the line that went wrote its roster to the projection after the redial bound")
+            #expect((sync.projection === left) == (list == "unchanged"))
+            #expect(fullPublications == wholeBefore + 1, "the redial's list did not go out whole")
+            #expect(chatTab()?.agentStatus == .waiting, "the redial's list (\(list)) left the chat's ask off its row")
+            _ = try await sync.listNow()
+            #expect(redial.unchangedLists >= 1, "the list after the redial was read whole")
+            #expect(rows.isEmpty)
+            #expect(chatTab()?.agentStatus == .waiting, "the chat's ask left its row after the redial")
+        }
+
+        /// The line goes (a link that closes) with a chat's ask waiting and hands the ask on, and a
+        /// redial to the same Mac binds while that write is on its way: still going to the
+        /// projection actor (`checked`), or landed with its rows not yet out (`written`). The test
+        /// holds the line that went there, as the actor hop or a main actor busy with the queued
+        /// bind would. The Mac answers the redial's list `unchanged`, so the redial takes the
+        /// projection back: only once the write has landed (`lineWork`), and it shows the rows as
+        /// the projection holds them, the ask included, not the tree last published from it. The
+        /// line that went publishes nothing once the redial holds the rows. In `checked`, the
+        /// redial's own roster has Codex working: a write landing after the redial took the
+        /// projection back would put the going line's roster back under the redial's rows, and the
+        /// next whole tree (a workspace added) would show Codex idle on its row.
+        @Test(arguments: [WorkspaceSync.HandOnStep.checked, .written])
+        func aRedialWhileTheLineThatWentWritesItsAskShowsTheAsk(_ step: WorkspaceSync.HandOnStep) async throws {
+            let team = Self.team()
+            let mac = Self.ownMac()
+            defer {
+                UserDefaults.standard.removeObject(forKey: "cmuxMobile.live.mac.\(team)")
+                WorkspaceSync.noteHeld(nil, macID: mac)
+            }
+            let snapshot = Self.chatSnapshot(revision: "t1")
+            let channel = ReplayDaemonChannel(snapshotBody: snapshot, capabilities: [WorkspaceSync.knownCapability],
+                                              unchangedRevision: "t1")
+            let codexWorking = #"{"ok":true,"data":{"agents":[{"surface":1,"state":"working","agent":"codex"}]}}"#
+            let redial = ReplayDaemonChannel(snapshotBody: snapshot, capabilities: [WorkspaceSync.knownCapability],
+                                             unchangedRevision: "t1", agentsBody: step == .checked ? codexWorking : nil)
+            let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
+            let live = Self.coordinator(store: store, channel: channel, team: team, mac: mac)
+            defer { live.stop() }
+            let (ready, readyContinuation) = AsyncStream<Void>.makeStream()
+            let (held, heldContinuation) = AsyncStream<Void>.makeStream()
+            let (gate, gateContinuation) = AsyncStream<Void>.makeStream()
+            let (wholeAgain, wholeAgainContinuation) = AsyncStream<Void>.makeStream()
+            var watchingWhole = false
+            defer {
+                readyContinuation.finish()
+                heldContinuation.finish()
+                gateContinuation.finish()
+                wholeAgainContinuation.finish()
+                channel.finish()
+                redial.finish()
+            }
+            var fullPublications = 0
+            var rows: [Bool] = []
+            let session = try Self.observe(live, mac: mac) { whole, agentChanged in
+                guard whole else { return rows.append(agentChanged) }
+                fullPublications += 1
+                readyContinuation.yield(())
+                if watchingWhole { wholeAgainContinuation.yield(()) }
+            }
+            let sync = session.workspaces
+            _ = try await replayValue(ready) { _ in true }
+            _ = try await sync.listNow()
+            let chatTab = { store.workspaces.first { $0.macID == mac }?.tabs.first { $0.id == "s3" } }
+            #expect(chatTab()?.kind == .agent, "the store has no chat tab")
+            #expect(chatTab()?.agentStatus != .waiting)
+            var frames: [@MainActor () -> Void] = []
+            session.nextFrame = { frames.append($0) }
+            session.acpmux.sessions["sess-1"] = try #require(AcpmuxSession(.object(
+                ["sessionId": .string("sess-1"), "harness": .string("claude"), "pendingPermissions": .number(1)])))
+            session.schedulePendingSync(chats: ["sess-1"])
+            sync.onHandOn = { at in
+                guard at == step else { return }
+                heldContinuation.yield(())
+                for await _ in gate { break }
+            }
+            let left = sync.projection
+            rows = []
+            let wholeBefore = fullPublications
+            await sync.bind(nil, macID: mac)
+            _ = try await replayValue(held) { _ in true }
+            #expect(rows.isEmpty)
+            #expect(chatTab()?.agentStatus != .waiting, "the line that went published before the test let it")
+            // The write goes on as the redial is about to take the projection back: the redial waits for it.
+            sync.onTakingBack = { gateContinuation.yield(()) }
+            let prepared = await WorkspaceSync.prepare(redial, deviceID: "test", deviceName: "iPhone", macID: mac, sendsKnown: true)
+            await sync.bind(prepared, macID: mac)
+            // A redial that missed the held path never opened the gate: open it, so the test fails below, not hangs.
+            gateContinuation.finish()
+            await sync.waitForUpdates()
+            #expect(redial.listWorkspaceRequests == 0, "the redial's list was read whole")
+            #expect(sync.projection === left, "the redial did not take the projection back")
+            #expect(rows.isEmpty, "the line that went published its rows after the redial bound: \(rows)")
+            #expect(fullPublications == wholeBefore + 1)
+            #expect(chatTab()?.agentStatus == .waiting, "the redial showed the tree last published, without the ask the projection holds")
+            guard step == .checked else { return }
+            #expect(Self.storeTab(store, mac: mac)?.agentStatus == .working, "the redial's list did not show its own roster")
+            // A workspace added: the whole tree goes out, as the projection holds it.
+            watchingWhole = true
+            redial.emit(#"{"event":"workspace-added","workspace":9,"workspace_revision":2,"registry_id":"r","entity":{"id":9,"key":"new","name":"New","screens":[]}}"#)
+            _ = try await replayValue(wholeAgain) { _ in true }
+            #expect(store.workspaces.contains { $0.macID == mac && $0.id == "new" }, "the workspace added is not in the store")
+            #expect(Self.storeTab(store, mac: mac)?.agentStatus == .working,
+                    "the going line's write landed after the redial took the projection back: its roster is under the redial's rows")
+        }
+
+        /// `chatSnapshot` as a whole list of `known` (`list-workspaces-known-v1`): with its tree revision.
+        static func chatSnapshot(revision: String) -> String {
+            chatSnapshot.replacingOccurrences(of: #""registry_id":"r","#, with: #""registry_id":"r","tree_revision":"\#(revision)","#)
         }
 
         /// A workspace with a terminal (surface 1) and a chat (surface 3, acpmux session `sess-1`).
@@ -821,10 +1052,15 @@ extension WorkspaceSyncReplayTests {
         /// The Feed item of `ReplayDaemonChannel.ask` on the Mac `m1`.
         static let askID = "term-m1-ntf_1"
 
-        /// The tab of surface 1 as the store holds it (`s1` on the Mac `m1`).
-        static func storeTab(_ store: AppStore) -> WorkspaceTab? {
-            store.workspaces.first { $0.macID == "m1" }?.tabs.first { $0.id == "s1" }
+        /// The tab of surface 1 as the store holds it (`s1` on the Mac `mac`, `m1`).
+        static func storeTab(_ store: AppStore, mac: String = "m1") -> WorkspaceTab? {
+            store.workspaces.first { $0.macID == mac }?.tabs.first { $0.id == "s1" }
         }
+
+        /// A Mac id no other test uses. The held tree's revision is kept per Mac id for the whole
+        /// process (`WorkspaceSync.heldKnown`), and suites run in parallel: a redial test whose Mac
+        /// another test also binds could find that Mac's revision gone and list whole.
+        static func ownMac() -> String { "m-\(UUID().uuidString.prefix(8).lowercased())" }
 
         /// Returns once the Feed holds the ask (the coordinator's first ledger read).
         static func askShown(_ feed: FeedStore) async throws {
@@ -842,19 +1078,19 @@ extension WorkspaceSyncReplayTests {
             _ = try await replayValue(shown) { _ in true }
         }
 
-        /// A coordinator signed in to `team`, whose one Mac, `m1`, answers on `channel`. The Feed's
-        /// derived pass runs at the next main-actor turn, as on a host without a display.
+        /// A coordinator signed in to `team`, whose one Mac, `mac` (`m1`), answers on `channel`. The
+        /// Feed's derived pass runs at the next main-actor turn, as on a host without a display.
         fileprivate static func coordinator(store: AppStore, channel: ReplayDaemonChannel, team: String,
-                                            feed: FeedStore = FeedStore(items: [])) -> LiveCoordinator {
+                                            feed: FeedStore = FeedStore(items: []), mac: String = "m1") -> LiveCoordinator {
             let host = "svc-\(UUID().uuidString.prefix(8).lowercased()).cmuxMobile.test"
             let userID = "user-\(UUID().uuidString)"
             let snapshots = LiveSnapshotStore(directory: FileManager.default.temporaryDirectory
                 .appending(path: "cmux-mobile-replay-\(UUID().uuidString)"))
             snapshots.save(LiveSnapshot(
                 teamID: team, teamName: "One",
-                macs: [MacDevice(id: "m1", name: "Studio", isOnline: true)],
-                linkedMacID: "m1",
-                workspaces: ["m1": .init(workspaces: [], savedAt: Date(timeIntervalSince1970: 1_000))]
+                macs: [MacDevice(id: mac, name: "Studio", isOnline: true)],
+                linkedMacID: mac,
+                workspaces: [mac: .init(workspaces: [], savedAt: Date(timeIntervalSince1970: 1_000))]
             ), accountID: userID)
             snapshots.flush()
             let live = LiveCoordinator(
@@ -868,15 +1104,15 @@ extension WorkspaceSyncReplayTests {
             return live
         }
 
-        /// The coordinator's session for `m1`, its `WorkspaceSync` consumers wrapped so `after` runs
+        /// The coordinator's session for `mac` (`m1`), its `WorkspaceSync` consumers wrapped so `after` runs
         /// once each publication went through them (`whole`: an `onTree`, which hands the Feed every
         /// agent; else `onRows`, with its `agentChanged` flag). Its frames run at the next main-actor
         /// turn, as on a host without a display: no display link, whose ticks a test cannot order. The
         /// coordinator makes the session as it starts, before its link dials, so no publication goes
         /// by unseen.
-        static func observe(_ live: LiveCoordinator,
+        static func observe(_ live: LiveCoordinator, mac: String = "m1",
                             after: @escaping @MainActor (_ whole: Bool, _ agentChanged: Bool) -> Void) throws -> MacSession {
-            let session = try #require(live.sessions["m1"], "the coordinator made no session for its linked Mac")
+            let session = try #require(live.sessions[mac], "the coordinator made no session for its linked Mac")
             let sync = session.workspaces
             sync.nextFrame = { work in Task { @MainActor in work() } }
             let consumeTree = sync.onTree

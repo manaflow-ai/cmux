@@ -23,16 +23,30 @@ import UIKit
     /// In the background (or on a locked screen) a display link never ticks, and the link to the
     /// Mac stays up there: the work runs at the next main-actor turn, with no link left waiting
     /// for a tick that would come only once the app is active again.
+    /// It still runs after the caller, which goes on gathering until then: run inside `schedule`,
+    /// each caller would publish once per event in the background.
     @Test func inTheBackgroundTheWorkRunsWithoutALink() async throws {
         let (frames, _) = Self.scheduler(background: true)
+        var returned = false
+        var ranBeforeReturn: Bool?
         let (ran, continuation) = AsyncStream<Void>.makeStream()
         frames.schedule {
+            ranBeforeReturn = !returned
             continuation.yield(())
             continuation.finish()
         }
+        returned = true
         #expect(frames.waitingCount == 0, "a frame scheduled in the background waits for a display link")
         var runs = ran.makeAsyncIterator()
         #expect(await runs.next() != nil, "the background frame never ran")
+        #expect(ranBeforeReturn == false, "the background frame ran inside schedule, before its caller went on")
+    }
+
+    /// The app's scheduler follows UIKit's own app-state posts, on the default center (each test
+    /// here posts on its own). Its background check reads `UIApplication`, which a test host
+    /// without an app cannot set: that one is the app's constant.
+    @Test func theAppsSchedulerFollowsUIKitsPosts() {
+        #expect(NextDisplayFrame.Scheduler.shared.center === NotificationCenter.default)
     }
 
     /// A frame scheduled in the foreground waits for its link. The app leaving the foreground

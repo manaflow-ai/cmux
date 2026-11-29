@@ -40,7 +40,8 @@ final class NextDisplayFrame: NSObject {
     final class Scheduler {
         static let shared = Scheduler(center: .default) { UIApplication.shared.applicationState == .background }
 
-        private let center: NotificationCenter
+        /// Where the app-state posts come from (`shared`: the default center, UIKit's).
+        let center: NotificationCenter
         private let isInBackground: @MainActor () -> Bool
         private var waiting: [NextDisplayFrame] = []
         private var observers: [any NSObjectProtocol] = []
@@ -71,9 +72,10 @@ final class NextDisplayFrame: NSObject {
 
         private func observeLeavingTheForeground() {
             guard observers.isEmpty else { return }
-            // UIKit posts these on the main thread; with no queue the frames run before the post returns.
+            // On the main queue: a post from the main thread (UIKit's) runs the frames before it
+            // returns, and one from another thread hops to main instead of trapping.
             for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification] {
-                observers.append(center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                     MainActor.assumeIsolated { self?.runWaiting() }
                 })
             }
