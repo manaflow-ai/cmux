@@ -1,5 +1,26 @@
 use super::*;
 
+#[test]
+fn a_snapshot_record_keeps_its_snapshot_and_old_records_still_load() {
+    let old = r#"{"request_id":"r1","verb":"pause","body":"vm-1","vm_id":"vm-1","at_ms":5}"#;
+    let r: Record = serde_json::from_str(old).unwrap();
+    assert_eq!(r.snapshot_id, None);
+    assert!(!serde_json::to_string(&r).unwrap().contains("snapshot_id"));
+    let snap = Record {
+        request_id: "r2".into(),
+        verb: Verb::Snapshot,
+        body: digest(&SnapshotKey { vm_id: "vm-1", name: Some("autocloud@2x4096") }),
+        vm_id: "vm-1".into(),
+        at_ms: 6,
+        snapshot_id: Some("snap-1".into()),
+    };
+    let back: Record = serde_json::from_str(&serde_json::to_string(&snap).unwrap()).unwrap();
+    assert_eq!(back.verb, Verb::Snapshot);
+    assert_eq!(back.snapshot_id.as_deref(), Some("snap-1"));
+    // Another name under the same request id is another body: a conflict, not a replay.
+    assert_ne!(back.body, digest(&SnapshotKey { vm_id: "vm-1", name: None }));
+}
+
 // Run 45882763507 (2026-11-26): a default 2x4096 create on the bare `autocloud` template, snapshotted
 // at 4x8192, came back 4x8192 and the platform claimed it as a default-size spare.
 fn snap(id: &str, vcpus: u8, mem_mib: u32) -> SnapshotMeta {
@@ -83,6 +104,7 @@ fn prune_drops_oldest() {
                 body: String::new(),
                 vm_id: "v".into(),
                 at_ms: i as u64,
+                snapshot_id: None,
             },
         );
     }

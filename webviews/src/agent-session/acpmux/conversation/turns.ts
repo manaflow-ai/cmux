@@ -2378,6 +2378,23 @@ function shapeTurn(
 ): AcpmuxRow[] {
   const end = turn.findIndex((row) => row.kind === "turnSummary");
   if (end < 0) {
+    // The person sent a message into the running turn: what ran before it is a finished stretch, and
+    // the turn goes on under it (cmux#66217, `steeredLiveTurn`).
+    if (live && !concluding) {
+      const steered = steeredLiveTurn(
+        user,
+        turn,
+        expanded,
+        foldOpen,
+        last,
+        clockOffset,
+        agentFamily,
+        trayAgents,
+        endedBackground,
+        turnStartedAtMs,
+      );
+      if (steered) return steered;
+    }
     const final = turn.find(isFinalAnswer);
     if (final) {
       // The final answer starts the folded presentation before turn_result. Reuse the settled
@@ -2469,7 +2486,6 @@ function shapeTurn(
   const inOrder = style.conclusion && experimentArm(turnFoldSteered) === "in-order";
   const segments = foldSegments(user, body, inOrder);
   const answer = segments.find((segment) => segment.takeaway)?.takeaway;
-  const firstFinal = body.find(isFinalAnswer);
   // The turn's one clock (`turnClock`): the "Worked for" reads what its "Working for" read, from the
   // same start to the same end.
   // Its timed work, once: the clock reads its spans and the footer's Timeline draws them.
@@ -2673,7 +2689,14 @@ function shapeTurn(
         ? workedDurationMs
         : first && user.kind !== "user"
           ? undefined
-          : Math.max(0, (segment.until ?? firstFinal?.at ?? summary.at) - segment.anchor.at);
+          : // The last fold ends at its own final answer: the turn's first one, before a steer, read
+            // "Worked for 0s" under the steer (cmux#66217).
+            Math.max(
+              0,
+              (segment.until ??
+                body.find((row) => isFinalAnswer(row) && row.at >= segment.anchor.at)?.at ??
+                summary.at) - segment.anchor.at,
+            );
     // A fold with no time and nothing counted would read "0 tool calls" over, say, a subagent's end
     // alone: it draws no fold, its rows in place (`outside`), nor does a turn of subagents alone with
     // no recorded time. A quick one keeps its fold, "Worked for 0s" (`turnSpan`): the "Working for"
@@ -4021,6 +4044,122 @@ function compactedSteer(drawn: readonly AcpmuxRow[]): AcpmuxRow | undefined {
   return compacted ? steer : undefined;
 }
 
+/// The person's own message into the running turn, where the turn's fold splits (`foldSegments`
+/// `inOrder`): a steer acpmux recorded, landed or still waiting for the agent to read it, or the
+/// pane's own row of one still on its way (`sentSteer`).
+const ownSteerIn = (row: AcpmuxRow) =>
+  row.kind === "user" &&
+  isOwnSteer(row) &&
+  !row.failed &&
+  row.incoming?.kind !== "hidden" &&
+  !isVisiblyEmptyMessage(row) &&
+  (continuesTurn(row) || sentSteer(row));
+
+/// A running turn the person sent a message into, drawn as it will end (cmux#66217). The ended turn
+/// folds in order (turnFoldSteered.experiment.ts `in-order`): a closed "Worked for" over the work
+/// before the message, the reply before it in sight, the message, then the work after it under a
+/// "Worked for" of its own. Drawn as one running turn instead, the work before the message stood
+/// under a "Working for" over the message, and with the agent's final answer before it the turn took
+/// the concluding projection: "Worked for 0s" under the message while the agent went on, and the
+/// pane's own row of a message still on its way not drawn at all ("is it normal to have this here as
+/// well", on "Working for 3m 25s ›" over a message sent mid-turn). So the stretch before
+/// the person's latest message is shaped as the ended turn shapes it, up to that message, and what
+/// came after it as a running turn of its own: "Working for" under the message, timed from it, the
+/// same row (`turnHeaderId` of the message) its "Worked for" becomes at the end, so the end only
+/// changes its words. Undefined when the turn is no such turn: the person sent nothing into it, the
+/// family draws no "Worked for", another arm folds it, or the agent's final answer came after the
+/// message (the concluding projection draws that turn whole).
+function steeredLiveTurn(
+  user: AcpmuxRow,
+  turn: AcpmuxRow[],
+  expanded: Folds,
+  foldOpen: boolean,
+  last: boolean,
+  clockOffset: number,
+  agentFamily: string | undefined,
+  trayAgents: number,
+  endedBackground: ReadonlySet<string>,
+  turnStartedAtMs: number | undefined,
+): AcpmuxRow[] | undefined {
+  if (!turnFoldStyle(agentFamily).conclusion || !foldsInOrder()) return undefined;
+  let at = -1;
+  // ES2022 has no findLastIndex (tsconfig `lib`).
+  for (let index = turn.length - 1; index >= 0 && at < 0; index -= 1) if (ownSteerIn(turn[index]!)) at = index;
+  if (at < 0) return undefined;
+  // A call still going when the person sent stays in the stretch it started in, folded where the
+  // ended turn keeps it: moved under the message (`afterSends`), it went back up at the end.
+  const rows = turn;
+  if (rows.slice(at + 1).some(isFinalAnswer)) return undefined;
+  const steer = rows[at]!;
+  // A compaction that ended under the message stays over its "Working for" (`compactedSteer`).
+  let resumes = at + 1;
+  // ends: `resumes` rises by one each pass, to rows.length at most
+  while (resumes < rows.length && rows[resumes]!.kind === "compaction") resumes += 1;
+  const sentAt = sentTime(steer, clockOffset);
+  const before = rows.slice(0, at);
+  // The ended turn's answer (`foldSegments`): its card goes under it, keyed by the stretch it is in.
+  const takeaway = foldSegments(user, rows, true).find((segment) => segment.takeaway);
+  let ended: AcpmuxRow[] = [];
+  if (before.length) {
+    // The stretch ends where the message came in: a provisional summary there, as the concluding
+    // projection puts one at the final answer, and its footer goes (the stretch's own is drawn over the
+    // message, `supersededFooters`).
+    // Its time is the ended turn's first fold's, from the prompt to the message (`segment.until`).
+    const provisional: AcpmuxRow = {
+      id: `concluding-${user.id}`,
+      version: 1,
+      at: steer.at,
+      kind: "turnSummary",
+      status: "completed",
+      ...(turnStartedAtMs !== undefined && { turnStartedAtMs }),
+      durationMs: Math.max(0, steer.at - user.at),
+    };
+    ended = shapeTurn(
+      user,
+      [...before, provisional],
+      expanded,
+      foldOpen,
+      true,
+      last,
+      false,
+      false,
+      clockOffset,
+      agentFamily,
+      trayAgents,
+      endedBackground,
+      turnStartedAtMs,
+      before.some(isFinalAnswer),
+    ).filter((row) => row.id !== provisional.id);
+    // Its "Worked for" reads what the ended turn's first fold reads, from the prompt to the message
+    // (`segment.until`): one fold alone here, its clock widened to a call that ran on past the send
+    // read longer while the turn ran than at its end (24s, then 35s, then 24s again).
+    const header = ended.findIndex((row) => row.id === turnHeaderId(user.id) && row.durationMs !== undefined);
+    if (header >= 0 && user.kind === "user")
+      ended[header] = { ...ended[header]!, durationMs: Math.max(0, steer.at - user.at) };
+  }
+  // A copy: the shape `liveTurnShapes` notes stays as the live pass drew it.
+  const going = [
+    ...shapedLiveTurn(steer, rows.slice(resumes), [
+      clockOffset,
+      trayAgents,
+      sentAt,
+      false,
+      expanded.has(turnHeaderId(steer.id)),
+    ]),
+  ];
+  // The agent's wrap-up card draws where the ended turn draws it: under the turn's answer, keyed by
+  // the stretch the answer is in. An answer before the message takes it up there, over the message,
+  // so the end carries it past no steer.
+  const card = going.findIndex((row) => row.kind === NEXT_STEP);
+  const answer = takeaway?.takeaway;
+  const under = card >= 0 && answer && takeaway.anchor !== steer ? ended.findIndex((row) => row.id === answer.id) : -1;
+  if (under >= 0) {
+    ended.splice(under + 1, 0, { ...going[card]!, id: `${NEXT_STEP}-${takeaway!.anchor.id}` });
+    going.splice(card, 1);
+  }
+  return [...ended, steer, ...rows.slice(at + 1, resumes), ...going];
+}
+
 /// Whether the running turn draws its "Working for" over its work (`shapeLiveRows`). Only once the
 /// person's turn has work, which its end folds under "Worked for" in this place: a turn of only a
 /// reply ends with no fold line, and a line drawn over it would leave and move the reply up. Work the
@@ -4048,7 +4187,10 @@ function livesUnderHeader(
   // first call) or going at the end moves what is under it (Leo, 2026-11-22: "accounting for space for the
   // worked for/working heading should always be there anyways so it disappearing means there's multiple
   // problems"). Its end draws the "Worked for" in the same place (shapedTurn `holdsHeader`).
-  return foldsPrompt || headsOwnTurn(user) || worked;
+  // The person's message into the running turn holds no slot of its own: the ended turn draws a
+  // "Worked for" under it only over work (`holdsHeader` is the prompt's), so with only a reply after it
+  // a line drawn from the send would go at the end and pull the reply up (cmux#66217).
+  return foldsPrompt || (headsOwnTurn(user) && !ownSteerIn(user)) || worked;
 }
 
 /// A turn's header (`shapeLiveTurn`, `shapeTurn`), keyed by the turn's prompt: its "Working for"
@@ -4086,8 +4228,12 @@ export function turnClock(
   );
   // Running, the clock holds at the answer once it came, so it never runs backwards at the end:
   // the ended clock reads at least as much (its end is the turn's last event).
+  // An answer the person sent a message after is no longer the turn's last word: the turn goes on,
+  // and a clock held there read as a frozen "Working for" (cmux#66217).
   if (!summary) {
-    const answer = rows.find((row) => isFinalAnswer(row) && row.at >= start);
+    const answered = rows.findIndex((row) => isFinalAnswer(row) && row.at >= start);
+    const answer = answered >= 0 && !rows.slice(answered + 1).some(ownSteerIn) ? rows[answered] : undefined;
+
     return answer ? { start, durationMs: Math.max(0, answer.at - start), answered: true } : { start, answered: false };
   }
   const timed = summary.durationMs !== undefined;
