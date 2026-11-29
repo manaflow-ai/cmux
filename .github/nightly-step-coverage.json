@@ -210,6 +210,9 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
         "Note the red webview checks as a stale part": {"nightly_only": "runs only when the nightly's own webview checks fail and writes the run's stale-part note (scripts/ci/nightly-steps/stale-part.sh); tests/test_nightly_component_fallbacks.py runs the script on fixtures"},
         "Webview checks on the tip commit": {"pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly publishes no red webview tree and no known-bad commit", "note": "the same fast_gate_webviews_checks.py pieces run on every feat-cmux-next pull request in ci-web.yml react-apps-check; this job runs them on the tip before the signer (#50866; tests/test_nightly_early_webviews.py)"}},
+      "nightly-next-variant-from-r2": {
+        "Rebuild the variant artifact from R2": {"nightly_only": "rebuilds the variant artifact from this nightly's R2 uploads with the release credentials; no pull request publishes to R2", "note": "tests/test_nightly_next_variant_from_r2.py checks scripts/ci/nightly-steps/variant-from-r2.sh"}
+      },
       "resolve-nightly-cmux-tui-client": {
         "Pack the build source for later jobs": {"plumbing": true},
         "Pack this workflow commit's scripts": {"plumbing": true},
