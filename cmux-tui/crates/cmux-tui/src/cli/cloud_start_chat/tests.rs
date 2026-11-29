@@ -172,6 +172,7 @@ fn parse_takes_the_prompt_and_defaults_to_claude_on_a_new_machine() {
             wait: false,
             timeout: Duration::from_secs(900),
             make_room: false,
+            topic: None,
             bounded: false,
             until: None,
             allow_large: false,
@@ -3317,6 +3318,7 @@ fn a_prompt_to_a_running_chat_on_a_vm_sends_and_waits_without_a_start() {
         wait: true,
         timeout: Duration::from_secs(60),
         make_room: false,
+        topic: None,
         bounded: false,
         until: None,
         allow_large: false,
@@ -3362,6 +3364,7 @@ fn a_send_to_a_running_chat_past_its_deadline_sends_nothing_and_says_how_to_send
         wait: true,
         timeout: Duration::from_secs(secs),
         make_room: false,
+        topic: None,
         bounded: false,
         until: None,
         allow_large: false,
@@ -4484,4 +4487,17 @@ fn a_forced_chat_name_takes_the_first_free_suffix() {
     let Outcome::Done(answer) = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
     assert_eq!(answer["chat_name"], "fix-login-2");
     assert!(fake.ran[2][5].contains("for m in fix-login fix-login-2"), "{:?}", fake.ran[2]);
+}
+
+/// Probe cloud-chat-replies-production, 2026-11-29 11:30Z and 12:42Z: the gateway's whole Claude
+/// pool was spent and said so with a 429. The guest's acpmux continues that turn as a capacity
+/// outage, so start-chat waits for the continuation instead of answering `chat.turn_failed`.
+#[test]
+fn a_pool_exhausted_429_is_waited_out_like_a_503() {
+    let error =
+        "API Error: Request rejected (429) \u{b7} no non-exhausted claude accounts available";
+    let wait = capacity_wait(error, None, &json!({})).expect("a capacity wait");
+    assert_eq!(wait["failed_turns"], 1, "{wait}");
+    let own = "API Error: Request rejected (429) \u{b7} This request would exceed your account's rate limit";
+    assert!(capacity_wait(own, None, &json!({})).is_none());
 }
