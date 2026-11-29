@@ -352,15 +352,7 @@ pub async fn setup(slot: &Slot, egress: &Egress) -> Result<()> {
          addr add {GATEWAY_IP6}/64 dev tap0 nodad\n\
          link set tap0 up\n"
     );
-    // tap0 forwards only the guest's own addresses; a spoofed source would skip the source NAT
-    // below and leave the host carrying it.
-    let ns_nat = format!(
-        "table inet vmdns {{\n  chain fwd {{\n    type filter hook forward priority 0; policy accept;\n    \
-         iifname \"tap0\" ip saddr != {GUEST_IP} drop\n    \
-         iifname \"tap0\" ip6 saddr != {GUEST_IP6} drop\n  }}\n  chain post {{\n    type nat hook postrouting priority 100; policy accept;\n    \
-         oifname \"{nif}\" ip saddr {GUEST_IP} snat ip to {nip}\n    \
-         oifname \"{nif}\" ip6 saddr {GUEST_IP6} snat ip6 to {nip6}\n  }}\n}}\n"
-    );
+    let ns_nat = ns_ruleset(&nif, &nip, &nip6);
     let result = async {
         ip_batch(&host_side, None, false).await?;
         ip_batch(&ns_side, Some(&ns), false).await?;
@@ -386,6 +378,20 @@ pub async fn setup(slot: &Slot, egress: &Egress) -> Result<()> {
     Ok(())
 }
 
+/// The namespace's own ruleset: tap0 forwards only the guest's own addresses (a spoofed source
+/// would skip the source NAT and leave the host carrying it), and the guest's traffic leaves
+/// with the namespace's address. Chain names are ones nft's parser takes as names: `fwd` is a
+/// statement keyword and fails the whole script, so no machine could be created.
+fn ns_ruleset(nif: &str, nip: &str, nip6: &str) -> String {
+    format!(
+        "table inet vmdns {{\n  chain forward {{\n    type filter hook forward priority 0; policy accept;\n    \
+         iifname \"tap0\" ip saddr != {GUEST_IP} drop\n    \
+         iifname \"tap0\" ip6 saddr != {GUEST_IP6} drop\n  }}\n  chain post {{\n    type nat hook postrouting priority 100; policy accept;\n    \
+         oifname \"{nif}\" ip saddr {GUEST_IP} snat ip to {nip}\n    \
+         oifname \"{nif}\" ip6 saddr {GUEST_IP6} snat ip6 to {nip6}\n  }}\n}}\n"
+    )
+}
+
 /// Remove `slot`'s namespace (which takes the veth pair and tap with it) and its policy.
 pub async fn teardown(slot: &Slot) -> Result<()> {
     let (chain, ifname) = (slot.chain(), slot.host_if());
@@ -398,6 +404,20 @@ pub async fn teardown(slot: &Slot) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// Every chain in the scripts this module feeds nft has a name a real nft parsed: a keyword
+    /// (`fwd`, `dup`, `queue`, ...) as a chain name fails the whole script on a real host, which
+    /// unit tests without nft never see (the real-VM drill did, #67658).
+    #[test]
+    fn nft_chain_names_are_ones_nft_parses() {
+        const PARSED_ON_A_REAL_HOST: &[&str] = &["forward", "input", "postrouting", "post"];
+        for script in [host_table(), ns_ruleset("vmdg1", "10.201.0.6", "fd01:cafe:1::2")] {
+            for name in script.lines().filter_map(|l| l.trim().strip_prefix("chain ")) {
+                let name = name.trim_end_matches(" {").trim();
+                assert!(PARSED_ON_A_REAL_HOST.contains(&name), "chain {name:?} in:\n{script}");
+            }
+        }
+    }
+
     #[test]
     fn guest_port_rule_opens_one_port_from_guest_veths_only() {
         let r = guest_port_rule(7071);
