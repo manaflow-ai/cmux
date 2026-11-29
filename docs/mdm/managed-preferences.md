@@ -85,6 +85,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `updates.keepPreviousVersions` | real | `1` | 0 to 5 | Keep Previous Versions. Earlier builds kept so you can roll back. Uses almost no disk until files change. |
 | `updates.showWhatsNew` | boolean | `true` |  | Show What's New After Updates. A sidebar card links to What's New after an update. |
 | `updates.showFeatureTips` | boolean | `false` |  | Show Feature Tips. A small tip now and then points at a feature an update added. |
+| `updates.checkExtensions` | boolean | `false` |  | Check for Extension Updates. Checks your installed extensions for new versions every few hours and sends a notification when one is available. |
 | `updates.idleInstallMaxWaitSeconds` | real | `600` | 60 to 7200 | Install Within. A nightly installs when you are idle, and never waits longer than this. |
 | `updates.idleInstallQuietSeconds` | real | `60` | 5 to 600 | Quiet Time Before Installing. How long you must be idle before a nightly installs. |
 | `announcements.enabled` | boolean | `true` |  | Show Announcements. Short cards from the cmux team above Settings, shown when the pointer is over the sidebar. |
