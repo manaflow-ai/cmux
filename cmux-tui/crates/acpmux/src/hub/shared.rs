@@ -1,14 +1,10 @@
 //! A record's encodings its connections share while one sends them (`server::deliver`).
 
-use serde_json::Value;
 use std::sync::Arc;
 
-/// One record's row ([`super::EventRow`]): a full row carries up to 512 time spans, the tools and
-/// the MCP servers as `Value`s; a lane VM's ring held 1.6 million spans in 6.4 GB after 6 hours.
-pub type SharedRow = Shared<Value>;
-
-/// What one record's connections share as they send it (its row, its `session/update` line, its
-/// `_acpmux/event` params), held only while one of them does: a weak share. The event ring and
+/// What one record's connections share as they send it (its `session/update` line, its
+/// `_acpmux/event` params), held only while one of them does: a weak share. Its row is a
+/// [`super::SharedRow`], also held for the connections still owed it. The event ring and
 /// every connection's queue keep up to 8,192 events each (`Events::new`) whatever their size, and
 /// an encoding each event kept stayed until 8,192 later records pushed it out: a held row grew
 /// huge-blue's daemon about 1.1 GB an hour (cmuxterm-hq#14649), and the line and params, a copy of
