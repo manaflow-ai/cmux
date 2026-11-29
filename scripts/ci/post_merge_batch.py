@@ -917,7 +917,8 @@ def tick(args: argparse.Namespace) -> int:
                               waiting=lambda run_id: waiting_on_runner(jobs_of(run_id), now))
     for r in stalled:
         age = (now - parse_time(r["created_at"])).total_seconds() / 60
-        bound = stall if age < max(stall, RUNNING_STALL_MINUTES) else max(stall, RUNNING_STALL_MINUTES)
+        # A batch with a job waiting on a runner is bounded by stall at any age; else by the running bound.
+        bound = stall if waiting_on_runner(jobs_of(r["id"]), now) else max(stall, RUNNING_STALL_MINUTES)
         how = "force-cancel" if age >= bound + FORCE_CANCEL_AFTER_MINUTES else "cancel"
         print(f"supersede: batch run {r.get('id')} on {str(r.get('head_sha'))[:11]} is {r.get('status')} {age:.0f} min "
               f"with no judge started (bound {stall} min with a job waiting on a runner, else "
