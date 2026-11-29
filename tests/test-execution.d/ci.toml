@@ -1349,6 +1349,10 @@ path = "tests/test_ci_tree_result.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tui_build_first_attempt_cap.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_tui_rerun_leg_rereads_pool.py"
 lane = "linux-guard"
 

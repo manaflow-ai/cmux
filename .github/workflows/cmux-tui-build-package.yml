@@ -387,9 +387,15 @@ jobs:
     # one pending), so a build whose runner died (outside shutdown signal, job still 'in_progress') holds the
     # channel's only build slot until this timeout. 2026-11-29: run 46213756130 (window 02:00Z) sat in its three
     # build jobs (141193163998, 141193164034, 141196300186) past 100 min while that branch's builds end in 5-10
-    # min; the cli channel stayed on b18fd87 (deploy_lag cli 108 min over 60). The first attempt gets 40 min;
+    # min; the cli channel stayed on b18fd87 (deploy_lag cli 108 min over 60). The first attempt gets 90 min;
     # a re-run (attempt > 1, retry runners) and every other ref keep 120.
-    timeout-minutes: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1) && 40 || 120 }}
+    # 90, not 40: a fat-LTO musl leg on an 8-core runner builds heavy cargo groups 1 and 5 one at a time (29 GiB
+    # holds one 16 GiB group), 15-25 min each, with a warm workspace delta. 2026-11-29 windows: 02:00Z x86
+    # 141193163998 60 min, aarch64 141193164034 82 min; 03:00Z x86 141207511991 40m02s, aarch64 141207511954
+    # 47 min; 04:00Z both legs (141221334699, 141221334566) killed at 40 min mid group 5, no tui tree published,
+    # and the nightly tick refused the window. 90 covers the slowest measured leg and still frees a hung slot
+    # before 120 (tests/test_ci_tui_build_first_attempt_cap.py).
+    timeout-minutes: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1) && 90 || 120 }}
     permissions:
       contents: read
     strategy:
