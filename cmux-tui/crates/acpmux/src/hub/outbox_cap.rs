@@ -41,8 +41,11 @@ impl Book {
                 continue;
             }
             kept.sort_unstable();
-            let drop: Vec<String> =
-                kept[..kept.len() - cap].iter().map(|(_, id)| (*id).clone()).collect();
+            let drop: Vec<String> = kept
+                .iter()
+                .take(kept.len().saturating_sub(cap))
+                .map(|(_, id)| (*id).clone())
+                .collect();
             dropped += drop.len();
             for id in drop {
                 self.deliveries.remove(&id);
@@ -58,11 +61,12 @@ impl Book {
     /// past the count gate, so the classes' room is what spares it a walk on every change.
     pub(super) fn cap_room(&self) -> usize {
         let room = |count: usize, cap: usize| (cap + cap / 10 + 1).saturating_sub(count);
-        let mut counts = [0usize; 2];
+        let (mut settled, mut receipts) = (0usize, 0usize);
         for d in self.deliveries.values().filter(|d| d.settled() && !d.open_on_peer) {
-            counts[usize::from(d.is_team_receipt())] += 1;
+            let count = if d.is_team_receipt() { &mut receipts } else { &mut settled };
+            *count = count.saturating_add(1);
         }
-        room(counts[0], MAX_SETTLED).min(room(counts[1], MAX_SETTLED_RECEIPTS))
+        room(settled, MAX_SETTLED).min(room(receipts, MAX_SETTLED_RECEIPTS))
     }
 }
 
