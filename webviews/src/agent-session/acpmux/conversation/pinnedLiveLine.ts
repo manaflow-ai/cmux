@@ -154,7 +154,7 @@ function playingOn(thread: HTMLElement, rows: Pinned): Map<Element, Animation[]>
   const out = new Map<Element, Animation[]>();
   if (typeof thread.getAnimations !== "function") return out;
   const listed = rows.listed;
-  for (const animation of thread.getAnimations({ subtree: true })) {
+  for (const animation of threadAnimations(thread)) {
     const effect = animation.effect as KeyframeEffect | null;
     const target = effect?.target;
     if (!target || effect.pseudoElement) continue;
@@ -178,6 +178,31 @@ function playingOn(thread: HTMLElement, rows: Pinned): Map<Element, Animation[]>
     else out.set(target, [animation]);
   }
   return out;
+}
+
+/// Off unless `cmux.acpmux.flatStreamFrames` is "1" (a new behavior stays flagged until tried on a real phone): each
+/// chase frame reads the document's animations instead of the thread's subtree's. `getAnimations({ subtree: true })`
+/// walks every element under the thread each frame, so a streamed frame cost what the rows on screen hold: a grown
+/// chat's 72 mounted rows (850 elements) took 26.6 ms a second of the shown page's main thread against an empty chat's
+/// 6.9 (10 rows, 103 elements; chat-100k-flat grown_x2 at 2,000 rows, PROFILE=1). The document's list is the playing
+/// animations themselves (8 to 10 while a reply streams), and `playingOn` keeps only those on the thread's own rows.
+let flatFrames: boolean | undefined;
+export function flatStreamFrames(): boolean {
+  if (flatFrames !== undefined) return flatFrames;
+  try {
+    flatFrames = globalThis.localStorage?.getItem("cmux.acpmux.flatStreamFrames") === "1";
+  } catch {
+    flatFrames = false;
+  }
+  return flatFrames;
+}
+
+/// The animations `playingOn` reads: the thread's subtree's, or with `flatStreamFrames` the document's (O(playing),
+/// not O(elements)); either way only those on the thread's own rows are kept.
+function threadAnimations(thread: HTMLElement): readonly Animation[] {
+  const doc = thread.ownerDocument;
+  if (flatStreamFrames() && typeof doc.getAnimations === "function") return doc.getAnimations();
+  return thread.getAnimations({ subtree: true });
 }
 
 /// Draws the pinned live line of `thread` against the thread's offset `x`: the chase's frame calls

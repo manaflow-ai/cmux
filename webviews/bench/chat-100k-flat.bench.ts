@@ -478,6 +478,14 @@ try {
           localStorage.setItem("cmux.acpmux.hiddenComposerClaim", "1");
         } catch {}
       });
+    // Each chase frame reads the document's animations, not the thread subtree's (pinnedLiveLine.ts, off by default):
+    // BENCH_FLAT_FRAMES=0 measures without it.
+    if (process.env.BENCH_FLAT_FRAMES !== "0")
+      await context.addInitScript(() => {
+        try {
+          localStorage.setItem("cmux.acpmux.flatStreamFrames", "1");
+        } catch {}
+      });
     // BENCH_CSS=RULES: a style sheet each page takes before its first paint (an experiment on what the pages draw).
     if (process.env.BENCH_CSS)
       await context.addInitScript((css: string) => {
@@ -1307,7 +1315,14 @@ try {
                   const k = `${a.playState}:${(a as CSSAnimation).animationName ?? a.constructor.name}:${t?.className?.toString().split(" ")[0] ?? "?"}`;
                   kinds[k] = (kinds[k] ?? 0) + 1;
                 }
+                const scroller = thread?.closest(".acpmux-scroll")?.getBoundingClientRect();
+                const shown = [...(thread?.children ?? [])].filter((row) => {
+                  const box = row.getBoundingClientRect();
+                  return scroller && box.height > 0 && box.bottom > scroller.top && box.top < scroller.bottom;
+                }).length;
                 return {
+                  view: scroller ? [Math.round(scroller.width), Math.round(scroller.height)] : undefined,
+                  shown,
                   rows: thread?.children.length,
                   threadNodes: thread?.getElementsByTagName("*").length,
                   nodes: document.getElementsByTagName("*").length,
@@ -1316,6 +1331,12 @@ try {
                 };
               }),
             )}`,
+          );
+        // BENCH_PROBE_JS=FILE: an expression (a page-side experiment) evaluated in the shown page once the first streaming
+        // window ends, its result printed.
+        if (process.env.BENCH_PROBE_JS && round === 0)
+          console.log(
+            `  ${name}: probe_js ${JSON.stringify(await pages.at(-1)!.page.evaluate(fs.readFileSync(process.env.BENCH_PROBE_JS, "utf8")))}`,
           );
         if (stopStreamTrace) {
           fs.mkdirSync(process.env.TRACE_STREAM!, { recursive: true });
