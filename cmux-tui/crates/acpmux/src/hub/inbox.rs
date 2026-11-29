@@ -233,6 +233,11 @@ const NEWEST_BYTES: usize = 8 * 1024;
 const NEWEST_TOTAL_BYTES: usize = 32 * 1024;
 /// Messages a chat keeps in memory; the oldest read ones go first (the log keeps them all).
 pub(super) const KEEP: usize = 500;
+/// The text bytes a chat keeps in memory across its messages: past it the oldest read and answered
+/// ones go, as past [`KEEP`]. Counted alone, 500 messages of a coordinator's reports held up to
+/// 19 MB of text a chat (its saved inbox point), and the restore of every chat's inbox at a start
+/// held them all at once.
+pub(super) const KEEP_BYTES: usize = 2 * 1024 * 1024;
 /// The client a notice goes under.
 const CLIENT: &str = "acpmux";
 
@@ -1973,9 +1978,12 @@ fn answered_record(msg: &Value) -> Option<(String, super::queue::Answer)> {
     Some((notice, Err(error)))
 }
 
-/// Keeps at most [`KEEP`] messages: the oldest read and noticed ones go first.
+/// Keeps at most [`KEEP`] messages and [`KEEP_BYTES`] of their text: the oldest read and noticed
+/// ones go first.
 fn trim(inbox: &mut Inbox) {
-    if inbox.items.len() <= KEEP {
+    let weight = |i: &Item| i.text.len();
+    let mut bytes: usize = inbox.items.iter().map(weight).sum();
+    if inbox.items.len() <= KEEP && bytes <= KEEP_BYTES {
         return;
     }
     // A message a notice carries that has not gone in yet may be new again: never trimmed.
@@ -1992,12 +2000,13 @@ fn trim(inbox: &mut Inbox) {
     };
     // The oldest `excess` messages that may go, in one pass. One `Vec::remove` each moved every
     // later message, so restoring a long inbox cost its length squared.
-    let mut excess = inbox.items.len() - KEEP;
+    let mut excess = inbox.items.len().saturating_sub(KEEP);
     let items = std::mem::take(&mut inbox.items);
-    let mut kept = Vec::with_capacity(items.len() - excess);
+    let mut kept = Vec::with_capacity(items.len().saturating_sub(excess));
     for item in items {
-        if excess > 0 && gone(&item) {
-            excess -= 1;
+        if (excess > 0 || bytes > KEEP_BYTES) && gone(&item) {
+            excess = excess.saturating_sub(1);
+            bytes = bytes.saturating_sub(weight(&item));
             // The archive reader and resend ledger still resolve an evicted held post.
             if item.surge_held {
                 inbox.archive_pending.push(fold::archive_line(&item));
