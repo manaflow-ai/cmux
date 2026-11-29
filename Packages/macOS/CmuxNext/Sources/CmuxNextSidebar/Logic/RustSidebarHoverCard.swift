@@ -61,6 +61,10 @@ nonisolated enum RustSidebarHoverCard {
 
     static func card(_ request: Request) -> Card? { RustSidebarClient.call("sidebar_hover_card_rules", request, as: Card.self) }
     static func call(_ request: Request) -> Reply? { RustSidebarClient.call("sidebar_hover_card_rules", request, as: Reply.self) }
+    static func wire(_ item: SidebarPullRequestItem) -> PrItem {
+        PrItem(state: item.state.rawValue, number: item.number, title: item.title, additions: item.additions,
+               deletions: item.deletions, repository: item.repository)
+    }
     /// A Swift case name (`updateAvailable`) as the Rust enums spell it (`update_available`).
     static func snake(_ name: String) -> String {
         name.reduce(into: "") { out, c in out += c.isUppercase ? "_" + c.lowercased() : String(c) }
