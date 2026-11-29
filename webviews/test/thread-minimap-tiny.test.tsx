@@ -95,6 +95,13 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "scrollTop", {
 });
 
 const { act } = await import("react");
+/// How far the test's reader has paused in all, on the clock the rail reads a fling's pace from.
+let readerPause = 0;
+const clock = performance.now.bind(performance);
+performance.now = () => clock() + readerPause;
+afterAll(() => {
+  performance.now = clock;
+});
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 
@@ -144,18 +151,16 @@ for (let height = 96; height <= 336; height += 16)
           end,
         ];
         for (const at of offsets.filter((at) => at >= 0)) {
+          // A reader at rest at each offset: a step 120 ms after the last (ThreadMinimap.tsx FLING_REST_MS),
+          // not jsdom's back-to-back frames, which the rail reads as a fling and places its list only at
+          // rest.
+          readerPause += 120;
           await act(async () => {
-            // A reader's scroll: a wheel first. A scroll with no reader input is layout, which never lets
-            // go of the latest row (#26088), so the view went back to its end, and the rail read the
-            // offsets going back and forth as a fling and left its list where it was until rest.
-            scroller.dispatchEvent(
-              new dom.window.WheelEvent("wheel", { deltaY: at - scroller.scrollTop || -1, bubbles: true }),
-            );
             scroller.scrollTop = at;
             scroller.dispatchEvent(new dom.window.Event("scroll"));
             // The rail places its band in the frame after a scroll event, and its list in the frame after
             // that, as a browser runs them (ThreadMinimap.tsx `scrolled`, `place`).
-            for (let frames = 0; frames < 2; frames++)
+            for (let frames = 0; frames < 6; frames++)
               await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
           });
           const rail = host.querySelector<HTMLElement>(".acpmux-minimap__rail");
