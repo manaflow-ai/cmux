@@ -547,7 +547,7 @@ fn version_build(version: &str) -> Option<&str> {
 /// <date>)` is one string in it (acpmux-build-id's `STAMP`). Without that
 /// marker (a binary from before it), the first `<version> (<build id>)`, but
 /// never rustc's own `rustc version <version> (<hash> <date>)`.
-fn embedded_build(bytes: &[u8]) -> Option<String> {
+pub(crate) fn embedded_build(bytes: &[u8]) -> Option<String> {
     let mut first = None;
     let mut from = 0;
     while let Some(i) = bytes[from..].windows(2).position(|w| w == b" (") {

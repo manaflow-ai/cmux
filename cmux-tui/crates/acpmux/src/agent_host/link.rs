@@ -22,8 +22,17 @@ impl HostLauncher {
     /// (`exe` without Linux's ` (deleted)`: [`SelfCommand::current`]).
     ///
     /// [`SelfCommand::current`]: crate::self_command::SelfCommand::current
+    ///
+    /// When the small host binary ([`SIBLING`]) sits next to it and carries the same build,
+    /// that instead (memory-per-chat cut 3): one host runs per chat, and each relocates the
+    /// pages of the binary it runs at load, 3.6 MB a host for the whole acpmux against 0.35 MB
+    /// for the host alone (Linux, 2026-11-29).
     pub fn current() -> Result<Self> {
         let this = crate::self_command::SelfCommand::current()?;
+        let sibling = this.exe.parent().map(|dir| dir.join(SIBLING));
+        if let Some(sibling) = sibling.filter(|s| sibling_usable(s, crate::build_info::build())) {
+            return Ok(Self { exe: sibling, prefix: Vec::new() });
+        }
         Ok(Self { exe: this.exe, prefix: this.prefix })
     }
 
@@ -35,6 +44,41 @@ impl HostLauncher {
     fn program(&self) -> PathBuf {
         crate::self_command::program(&self.exe)
     }
+}
+
+/// The agent host alone (`src/bin/agent_host.rs`), next to the acpmux executable.
+pub const SIBLING: &str = "acpmux-agent-host";
+
+/// Off with `ACPMUX_AGENT_HOST_SIBLING=0`: every host runs from the acpmux binary again.
+pub const SIBLING_ENV: &str = "ACPMUX_AGENT_HOST_SIBLING";
+
+/// Whether `path` may serve as the host: it is a file carrying build `mine`, so a host from
+/// a half-applied update or a stale dev build never meets a daemon of another build. An
+/// unstamped build cannot tell, so it keeps its own binary. The answer is kept per file
+/// length and mtime: the stamp is read from the file's bytes once, not on every start.
+fn sibling_usable(path: &std::path::Path, mine: &str) -> bool {
+    if mine == "unstamped" || std::env::var_os(SIBLING_ENV).is_some_and(|v| v == "0") {
+        return false;
+    }
+    let Ok(meta) = std::fs::metadata(path) else { return false };
+    if !meta.is_file() {
+        return false;
+    }
+    let key = (path.to_path_buf(), meta.len(), meta.modified().ok());
+    static SEEN: std::sync::Mutex<Option<((PathBuf, u64, Option<std::time::SystemTime>), bool)>> =
+        std::sync::Mutex::new(None);
+    let mut seen = SEEN.lock_or_recover();
+    if let Some((k, usable)) = seen.as_ref()
+        && *k == key
+    {
+        return *usable;
+    }
+    let usable = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| crate::cli::hosts::host_update::embedded_build(&bytes))
+        .is_some_and(|build| build == mine);
+    *seen = Some((key, usable));
+    usable
 }
 
 /// Start a host for `spec` and return its record once the harness runs.
