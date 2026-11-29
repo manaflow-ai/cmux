@@ -51,8 +51,12 @@ await requireBrowserLane("composer-grow-motion-off.test.ts", async () => {
       await page.keyboard.press("Control+End");
       const moving = () =>
         page.evaluate((selector) => document.querySelector(selector)!.getAnimations().length > 0, FIELD);
-      const rest = () =>
-        page.waitForFunction((selector) => document.querySelector(selector)!.getAnimations().length === 0, FIELD);
+      // Two frames first: an edit's growth starts a frame after it (#48134), so a read inside the
+      // key's frame finds no animation yet and would call the field at rest.
+      const rest = async () => {
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        await page.waitForFunction((selector) => document.querySelector(selector)!.getAnimations().length === 0, FIELD);
+      };
       await rest();
       // A second line first: Codex's look (the default since #42247) holds two lines' room at rest
       // (composerLook.css --acpmux-codex-editor-min), so only the third line grows the field.
@@ -61,6 +65,12 @@ await requireBrowserLane("composer-grow-motion-off.test.ts", async () => {
       await rest();
 
       await page.keyboard.press("Shift+Enter");
+      // The growth starts from the field's ResizeObserver, a frame after the key (#48134, Leo: "we
+      // need typing in the gui to be fast too"), not inside the keypress: wait for it to start.
+      await page.waitForFunction((selector) => document.querySelector(selector)!.getAnimations().length > 0, FIELD, {
+        polling: "raf",
+        timeout: 5_000,
+      });
       expect(await moving()).toBe(true);
       await page.evaluate(() => document.documentElement.setAttribute("data-cmux-motion", "off"));
       // The gate changed: the growth lands within a frame or two, with no edit to wake it.
