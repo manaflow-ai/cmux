@@ -73,8 +73,10 @@ import {
   rootCtx,
   serializerCtx,
 } from "@milkdown/kit/core";
-import { commonmark } from "@milkdown/kit/preset/commonmark";
 import { gfm } from "@milkdown/kit/preset/gfm";
+// The commonmark preset with its heading id and list order syncs walking only the edited blocks, not
+// the whole draft on every key (goal typing-latency); the Markdown viewer's editor runs the same.
+import { boundedCommonmark } from "../../pages/markdown/commonmarkSync";
 import { history } from "@milkdown/kit/plugin/history";
 import { clipboard } from "@milkdown/kit/plugin/clipboard";
 import { baseKeymap, chainCommands, lift, selectAll } from "@milkdown/kit/prose/commands";
@@ -779,6 +781,8 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
   // When Paste as Plain Text last started (⌘⇧V or `plainPaste`): the next paste goes in plain.
   const plainPasteAt = useRef(-Infinity);
   // The paste event whose edits are one undo step now (`beginPasteStep`).
+  /// The markdown this field reported through `onChange` that the `value` has not come back as yet.
+  const echoes = useRef<string[]>([]);
   const pasteStep = useRef<PasteStep>({ event: undefined, timer: undefined });
   // Set when a chip's node went out for what takes its place (`removeInline` with `caret`: Edit in
   // Prompt, Keep as .txt): the next insert is in the same undo step, so an undo brings the chip back.
@@ -1485,6 +1489,8 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                 // A value applied from outside comes back unchanged: not the user's edit.
                 if (markdown === known.current) return;
                 known.current = markdown;
+                echoes.current.push(markdown);
+                if (echoes.current.length > 8) echoes.current.shift();
                 if (!touched.current) {
                   touched.current = true;
                   latest.current.onFirstInput?.();
@@ -1649,7 +1655,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
         // The field's height moves to its text's on one motion; a value from outside lands at once.
         .use($prose(() => fieldGrowth(() => applyingValue.current)))
         .use(blockKeys)
-        .use(commonmark)
+        .use(boundedCommonmark)
         .use(gfm)
         .use(history)
         .use(clipboard)
@@ -1763,7 +1769,19 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
 
   // A value from outside (a send cleared it, the menu wrote a command) replaces the document.
   useLayoutEffect(() => {
-    if (value === known.current) return;
+    if (value === known.current) {
+      echoes.current.length = 0;
+      return;
+    }
+    // The render of an earlier edit of this field arriving after a later one (a paste's text, then its
+    // chip put in the same task): the value is that edit's echo, not an outside write, and writing it
+    // back would take the chip out again.
+    const echoed = echoes.current.indexOf(value);
+    if (echoed >= 0) {
+      echoes.current.splice(0, echoed + 1);
+      return;
+    }
+    echoes.current.length = 0;
     // Before the editor exists the new value becomes its default content.
     known.current = value;
     if (editor.current) return setDocument(value);

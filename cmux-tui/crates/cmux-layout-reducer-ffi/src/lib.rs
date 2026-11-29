@@ -10,9 +10,11 @@
 //! checks, `cmux-focus-core`'s per-key rules, `imessage`, `mobile_host`), and every other op,
 //! which belongs to an op module: a file in `src/` with `handles` and `respond`, whose own
 //! `//!` says which ops it answers and which crate's rules they are (such as
-//! `cmux-window-rules`' first-run step rules and external open router
-//! (`onboarding_steps_*`: the Computer Use and Agents steps, where a URL or
-//! file macOS hands cmux goes)).
+//! `cmux-window-rules`' first-run rules (`onboarding_first_run_*`: the
+//! project scan's order, the Set Up card's route and form, the classic
+//! migration's next step) and its first-run step rules and external open
+//! router (`onboarding_steps_*`: the Computer Use and Agents steps, where a
+//! URL or file macOS hands cmux goes)).
 //!
 //! Adding a module is adding its file: build.rs writes every module's `mod` line and the op
 //! modules' dispatch, so no list in this file grows (see build.rs).
@@ -257,6 +259,13 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 serde_json::to_vec(&sidebar_region_layout::respond(&request))
                     .map_err(|_| ERR_INVALID)?
             }
+            b"sidebar_region_drop" => {
+                use cmux_layout_reducer::sidebar_region_layout;
+                let request: sidebar_region_layout::DropRequest =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_region_layout::respond_drop(&request))
+                    .map_err(|_| ERR_INVALID)?
+            }
             b"sidebar_band_heights" => {
                 use cmux_layout_reducer::sidebar_region_layout;
                 let request: sidebar_region_layout::BandHeights =
@@ -282,6 +291,13 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 let request: sidebar_layout_fold::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
                 serde_json::to_vec(&sidebar_layout_fold::respond(&request))
+                    .map_err(|_| ERR_INVALID)?
+            }
+            b"sidebar_rail_layout" => {
+                use cmux_layout_reducer::sidebar_rail_layout;
+                let request: sidebar_rail_layout::Request =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_rail_layout::respond(&request))
                     .map_err(|_| ERR_INVALID)?
             }
             b"sidebar_section_customization" => {
@@ -503,6 +519,21 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
                 serde_json::to_vec(&cmux_cloud_start_core::recover::pane_step(&failure))
                     .map_err(|_| ERR_INVALID)?
+            }
+            b"cloud_start_pane_surface" => {
+                #[derive(serde::Deserialize)]
+                struct Request {
+                    #[serde(default)]
+                    code: String,
+                    #[serde(default)]
+                    message: String,
+                }
+                let request: Request = serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&cmux_cloud_start_core::surface::surface(
+                    &request.code,
+                    &request.message,
+                ))
+                .map_err(|_| ERR_INVALID)?
             }
             b"cloud_start_list_wait" => {
                 #[derive(serde::Deserialize)]

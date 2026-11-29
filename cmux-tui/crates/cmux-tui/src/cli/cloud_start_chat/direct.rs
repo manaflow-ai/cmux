@@ -526,6 +526,9 @@ impl Runner for DirectRunner<'_> {
     fn stage(&mut self, name: &str) {
         self.inner.stage(name);
     }
+    fn step_begins(&mut self, step: &str, at_ms: u128) {
+        self.inner.step_begins(step, at_ms);
+    }
     /// No app answers on this route.
     fn app(&mut self, _: &str, _: Value, _: Duration) -> Option<Result<Value, Value>> {
         None
@@ -546,8 +549,8 @@ impl Runner for DirectRunner<'_> {
         &mut self,
         _socket: &str,
         _surface: u64,
-        _prompt_id: &str,
-        _text: &str,
+        _settings: &[link_wait::Setting],
+        _prompt: Option<(&str, &str)>,
         _wait: Duration,
     ) -> Result<Value, link_wait::SendFailure> {
         Err(link_wait::SendFailure::NotSent("no app link on the direct route".into()))

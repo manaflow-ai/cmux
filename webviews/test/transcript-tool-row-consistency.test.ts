@@ -67,7 +67,7 @@ await requireBrowserLane("transcript-tool-row-consistency.test.ts", async () => 
   };
 
   for (const theme of THEMES) {
-    test(`a failed call draws no failure word and keeps it for screen readers (${theme.file})`, async () => {
+    test(`a failed call draws its failure word on its row (${theme.file})`, async () => {
       const page = await open("agent-pane.tool-errors", "long-label", theme.name);
       try {
         const rows = await page.evaluate(() =>
@@ -86,13 +86,14 @@ await requireBrowserLane("transcript-tool-row-consistency.test.ts", async () => 
         );
         expect(rows.length).toBeGreaterThanOrEqual(3);
         for (const row of rows)
-          expect(row).toEqual({ word: true, position: "absolute", clip: "inset(50%)", cut: true });
+          // Drawn in the row's flow (Leo, 2026-11-29: failed commands' folds read "weird" with it hidden).
+          expect(row).toEqual({ word: true, position: "static", clip: "none", cut: true });
       } finally {
         await page.close();
       }
     });
 
-    test(`a failed Read and a failed command step both say "Failed" to a screen reader only (${theme.file})`, async () => {
+    test(`a failed Read and a failed command step both say "Failed" on their rows (${theme.file})`, async () => {
       const page = await open("agent-pane.tool-errors", "failed-step-mixed", theme.name, 760);
       try {
         const tags = await page.evaluate(() =>
@@ -110,8 +111,8 @@ await requireBrowserLane("transcript-tool-row-consistency.test.ts", async () => 
         expect(tags.length).toBe(2);
         for (const tag of tags) {
           expect(tag.text.toLowerCase()).toBe("failed");
-          expect(tag.position).toBe("absolute");
-          expect(tag.clip).toBe("inset(50%)");
+          expect(tag.position).toBe("static");
+          expect(tag.clip).toBe("none");
         }
       } finally {
         await page.close();

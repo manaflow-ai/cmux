@@ -387,6 +387,8 @@ mod session_move_follow;
 mod session_move_history;
 #[path = "transfer_cli/session_move_live.rs"]
 mod session_move_live;
+#[path = "transfer_cli/session_move_manifest_e2e.rs"]
+mod session_move_manifest_e2e;
 #[path = "transfer_cli/session_move_reachable.rs"]
 mod session_move_reachable;
 #[path = "transfer_cli/session_move_return_send.rs"]

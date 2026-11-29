@@ -115,6 +115,12 @@
   padding: var(--grid-base) var(--grid-gap);
   border-radius: var(--ds-radius-control);
 }
+
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS OVER A PICTURE): a button read under 4.5:1 on the busy picture. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .cmux-app-scene-button {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing);
+}
 .cmux-app-scene-divider {
   width: 100%;
   border-top: var(--cmux-hairline, 0.5px) solid var(--agent-border);

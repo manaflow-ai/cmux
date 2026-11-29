@@ -20,11 +20,21 @@ pub enum By {
     Method,
 }
 
+/// Row order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
+pub enum Sort {
+    /// Most requests first.
+    #[default]
+    Requests,
+    /// Most handler busy time first.
+    Busy,
+}
+
 /// `acpmux daemon stats`.
-pub async fn run(by: By, since: &str, top: usize, json_out: bool) -> Result<()> {
+pub async fn run(by: By, sort: Sort, since: &str, top: usize, json_out: bool) -> Result<()> {
     let since_secs = crate::cli::run::ls::parse_duration_ms(since)?.div_ceil(1000).max(1);
     let client = crate::daemon::connect(false).await?;
-    let params = json!({"sinceSecs": since_secs, "top": top});
+    let params = json!({"sinceSecs": since_secs, "top": top, "by": if sort == Sort::Busy { "busy" } else { "requests" }});
     match client.request(method::MUX_CALLERS, params).await {
         Ok(v) => {
             if json_out {
@@ -89,22 +99,47 @@ pub(crate) fn render(v: &Value, by: By) -> String {
         u(v, "maxEntries"),
         u(v, "evicted"),
     );
+    if let Some(rt) = v.get("runtime").filter(|r| r.is_object()) {
+        let _ = writeln!(
+            out,
+            "runtime: {} workers, {} alive tasks, global queue {}, workers busy {} ms in total",
+            u(rt, "workers"),
+            u(rt, "aliveTasks"),
+            u(rt, "globalQueueDepth"),
+            u(rt, "workerBusyMs"),
+        );
+    }
     if rows.is_empty() {
         out.push_str("no requests in the window\n");
         return out;
     }
+    let f = |row: &Value, key: &str| row.get(key).and_then(Value::as_f64).unwrap_or(0.0);
     let per_minute = |row: &Value| row.get("perMinute").and_then(Value::as_f64).unwrap_or(0.0);
     match by {
         By::Caller => {
             let _ = writeln!(
                 out,
-                "{:>8} {:>7} {:>10} {:>10}  {:<6} {:>7}  {:<28} {:<22} TOP METHODS",
-                "REQ/MIN", "REQS", "IN", "OUT", "ORIGIN", "PID", "CLIENT", "SESSION"
+                "{:>8} {:>7} {:>9} {:>9} {:>10} {:>10}  {:<6} {:>7}  {:<28} {:<22} TOP METHODS",
+                "REQ/MIN",
+                "REQS",
+                "BUSY MS",
+                "MAX MS",
+                "IN",
+                "OUT",
+                "ORIGIN",
+                "PID",
+                "CLIENT",
+                "SESSION"
             );
             for row in rows {
                 let pid =
                     row.get("pid").and_then(Value::as_u64).map_or("-".into(), |p| p.to_string());
                 let client = row.get("client").and_then(Value::as_str).filter(|c| !c.is_empty());
+                // A peer link names its machine (`caller_stats::PEER_MACHINE_FIELD`).
+                let client = match (client, row.get("host").and_then(Value::as_str)) {
+                    (Some(c), Some(h)) => Some(format!("{c}@{h}")),
+                    (c, _) => c.map(str::to_owned),
+                };
                 let session = row.get("session").and_then(Value::as_str).map_or_else(
                     || "-".to_owned(),
                     |s| {
@@ -127,14 +162,16 @@ pub(crate) fn render(v: &Value, by: By) -> String {
                     .collect();
                 let _ = writeln!(
                     out,
-                    "{:>8.1} {:>7} {:>10} {:>10}  {:<6} {:>7}  {:<28} {:<22} {}",
+                    "{:>8.1} {:>7} {:>9.1} {:>9.1} {:>10} {:>10}  {:<6} {:>7}  {:<28} {:<22} {}",
                     per_minute(row),
                     u(row, "requests"),
+                    f(row, "busyMs"),
+                    f(row, "maxMs"),
                     human(u(row, "requestBytes")),
                     human(u(row, "replyBytes")),
                     row.get("origin").and_then(Value::as_str).unwrap_or("?"),
                     pid,
-                    client.unwrap_or("(unnamed)"),
+                    client.as_deref().unwrap_or("(unnamed)"),
                     session,
                     methods.join(", "),
                 );
@@ -143,15 +180,18 @@ pub(crate) fn render(v: &Value, by: By) -> String {
         By::Method => {
             let _ = writeln!(
                 out,
-                "{:>8} {:>7} {:>10} {:>10} {:>7}  METHOD",
-                "REQ/MIN", "REQS", "IN", "OUT", "CALLERS"
+                "{:>8} {:>7} {:>9} {:>9} {:>9} {:>10} {:>10} {:>7}  METHOD",
+                "REQ/MIN", "REQS", "BUSY MS", "WALL MS", "MAX MS", "IN", "OUT", "CALLERS"
             );
             for row in rows {
                 let _ = writeln!(
                     out,
-                    "{:>8.1} {:>7} {:>10} {:>10} {:>7}  {}",
+                    "{:>8.1} {:>7} {:>9.1} {:>9.1} {:>9.1} {:>10} {:>10} {:>7}  {}",
                     per_minute(row),
                     u(row, "requests"),
+                    f(row, "busyMs"),
+                    f(row, "wallMs"),
+                    f(row, "maxMs"),
                     human(u(row, "requestBytes")),
                     human(u(row, "replyBytes")),
                     u(row, "callers"),

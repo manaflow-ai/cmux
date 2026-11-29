@@ -74,7 +74,7 @@ cmux's own values back.
 | A sheet, drawer, Settings open, the chat switch | 0.3 s (relaxed duration) | `--cmux-motion-large: 300ms` |
 | A fold opening or closing | 0.24 s on `cubic-bezier(0.22, 1, 0.36, 1)` (disclosure rows) | `--cmux-motion-settle: 240ms`, `--cmux-ease-settle` |
 | A selection that travels | the snappy `linear()` spring (20 stops) | `--cmux-ease-spring` |
-| Working line shine | one band half the line wide, -100% to 250% in 2 s, `steps(48)` | `agentPane.display.thinking.shimmer: continuous`, `shimmerPeriod: 2000`, `shimmerBand: 0`. Gap: cmux's band eases, the reference steps |
+| Working line shine | one band half the line wide, -100% to 250% in 2 s, `steps(48)` | `agentPane.display.thinking.shimmer: continuous`, `shimmerPeriod: 2000`, `shimmerBand: 0`, `shimmerSteps: 48`: the band steps 48 times a pass, as the reference's |
 | Streaming text reveal | each new word fades in over 0.7 s on `cubic-bezier(0.37, 0.55, 0.86, 0.88)`, no stagger, while live; 0.15 s with a 24 ms stagger (at most 0.8 s) otherwise | `--cmux-motion-stream: 600ms` (the look bound; 0.1 s short of the reference), `--cmux-ease-stream` on its curve |
 | Send button morph (send, stop, voice) | 0.48 to 0.52 s keyframes, the stop square turning 90 degrees | `--cmux-motion-morph: 480ms`, `--cmux-ease-morph` (easeOutCubic). The glyph's shape is the Send and Stop morph setting (Crossfade + scale by default; Rotate is the reference's quarter turn) |
 | Sent prompt and the thread's rise | a 0.5 s spring, no bounce | left to `../send-parity` (the send placement is still being chosen) |
