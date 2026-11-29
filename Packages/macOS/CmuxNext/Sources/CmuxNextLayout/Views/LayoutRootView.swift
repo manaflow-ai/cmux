@@ -607,7 +607,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         }
         // Reduce Motion (or the no-animation switch) turned on mid-flight: the final layout now, no more frames but a drag's.
         if context.reduceMotion {
-            // A snap waiting on a commit surface needs the next tick (bound: `commitBound`, at most `longestCommitWait`).
+            // A snap awaiting a commit surface needs the next tick (bound `commitBound`, at most `longestCommitWait`).
             let snapWaits = landMotion(waitsForContent: true)
             return dragging || snapWaits
         }
