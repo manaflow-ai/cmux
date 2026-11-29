@@ -572,6 +572,9 @@ pub struct Conn {
     caller: std::sync::OnceLock<String>,
     /// The session a first unix `initialize` named with a token that did not prove it.
     pub(super) unproven_caller: std::sync::OnceLock<String>,
+    /// The machine name a peer link's `initialize` declared (`caller_stats::peer_machine`):
+    /// a stats label only, never a proof.
+    pub(super) peer_machine: std::sync::OnceLock<String>,
     /// What a first unix `initialize` declared about its caller (`cli_caller.rs`); unset for a
     /// client that is no acpmux CLI and declared nothing.
     declared: std::sync::OnceLock<crate::cli_caller::Declared>,
@@ -865,6 +868,7 @@ impl Conn {
             pid,
             proven: session.as_ref().is_some_and(|(_, proven)| *proven),
             session: session.map(|(id, _)| id),
+            host: self.peer_machine.get().cloned(),
         }
     }
 
