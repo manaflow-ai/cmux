@@ -556,7 +556,7 @@ fn release_once(
         return released;
     }
     // The agent machine's delete may already have taken the rest: what the list still names is deleted here.
-    let mut left: Vec<String> = found[1..].iter().map(|(id, _)| id.clone()).collect();
+    let mut left: Vec<String> = found.iter().skip(1).map(|(id, _)| id.clone()).collect();
     if let Ok(listed) = list_machines(runner) {
         let still = titled(at(&listed, "machines").as_array().cloned().unwrap_or_default(), name);
         let still: Vec<&str> =

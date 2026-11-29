@@ -576,9 +576,8 @@ async fn dispatch_brief(
         );
         crate::hub::cmux_tools_answer::stamp(&mut params, answer);
         let sent = peer.request_on(method::MUX_DISPATCH, params, epoch).await;
-        // As for a forwarded `session/new`: the dispatch's start there is refused by that
-        // machine's own remote chain, or worked (`start_refusals.rs`).
-        hub.start_refusals.note(&peer_name, &sent, crate::store::now_ms());
+        // As for `session/new` (`start_refusals.rs`); a durable dispatch's Ok clears no record.
+        hub.start_refusals.note_answer(&peer_name, &sent, !durable, crate::store::now_ms());
         let mut result = match sent {
             Ok(result) => result,
             Err(e) => {
@@ -1920,8 +1919,8 @@ async fn dispatch_method(
                 crate::hub::Hub::prompt_provenance(&params, conn.origin, conn.is_trigger())?;
             // The caller's own provenance: a `cmux agent message`, never an inbox item.
             let given_provenance = provenance.is_some();
-            // A person's prompt (`author.rs`): the hub stamps who sent it, also for a peer's.
-            let author = crate::author::of_prompt(&params)?;
+            // A person's prompt (`author.rs`): the hub stamps who sent it, peers' too.
+            let author = crate::author::of_person_prompt(&params)?;
             // A tool's notice (`prompt_provenance::notice_of`): never a Web client's, and a named
             // sender's message, never the person's, whatever else the prompt says.
             let notice = crate::prompt_provenance::notice_checked(&params)?;
@@ -2715,7 +2714,6 @@ async fn dispatch_method(
             Ok(json!({"policy":policy.to_string()}))
         }
         "_acpmux/peers" => Ok(json!({"peers": hub.peers()})),
-        "_acpmux/host_overload" => Ok(crate::host_overload::current().to_json()),
         "_acpmux/host_health" => Ok(super::peer_status::host_health(hub, conn.origin).await),
         crate::peer::wg_learn::ADMIT => {
             super::peer_status::wireguard_admit(hub, conn.origin, &params).await

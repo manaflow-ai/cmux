@@ -97,7 +97,7 @@ jobs:
           TABLE_JOB: ${{ matrix.job }}
         run: |
           recorded=""
-          if timeout 60 git fetch --quiet --no-tags --depth=1 origin "refs/cmux-ci/base-$TABLE_JOB-tip/$GITHUB_REF_NAME" 2>/dev/null; then
+          if timeout 60 git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin "refs/cmux-ci/base-$TABLE_JOB-tip/$GITHUB_REF_NAME" 2>/dev/null; then
             recorded="$(git show FETCH_HEAD:tip 2>/dev/null | head -c 40 || true)"
           fi
           if [[ "$recorded" =~ ^[0-9a-f]{40}$ ]]; then
@@ -135,7 +135,7 @@ jobs:
             since="$PUSH_BEFORE"
             from="tip before this push (the last green run could not be read)"
           fi
-          if [[ "$since" =~ ^[0-9a-f]{40}$ ]] && git fetch --quiet --no-tags --depth=1 origin "$since"; then
+          if [[ "$since" =~ ^[0-9a-f]{40}$ ]] && git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin "$since"; then
             git diff --name-only --no-renames -z "$since" HEAD > "$RUNNER_TEMP/changed-paths.txt"
             echo "PATHS_FILE=$RUNNER_TEMP/changed-paths.txt" >> "$GITHUB_ENV"
             echo "SINCE_SHA=$since" >> "$GITHUB_ENV"
@@ -177,12 +177,30 @@ jobs:
           fi
           echo "::notice::Failed once, running once more: $again"
           export CI_ALONE_DEADLINE=$(( start + 78 * 60 ))
-          if ci/run run --job "$TABLE_JOB" ${PATHS_FILE:+--paths-file "$PATHS_FILE"} "${only[@]}"; then
+          set +e
+          ci/run run --job "$TABLE_JOB" ${PATHS_FILE:+--paths-file "$PATHS_FILE"} "${only[@]}" 2>&1 | tee "$RUNNER_TEMP/linux-second.log"
+          second="${PIPESTATUS[0]}"
+          set -e
+          if [[ "$second" -eq 0 ]]; then
             echo "::warning title=Flaky on the base::Failed once and passed when run again, so the base is not red: $again"
             echo "Failed once and passed when run again (flaky, the base is not red): $again" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          echo "::error::Failed twice on this tip: $again"
+          # Only the steps that failed on the second pass too are red. Run 46298104797 (11-29 20:09Z) failed 20 steps
+          # first and 11 again, yet named all 20 here, so 9 timeouts under the first pass's load read as red.
+          twice="$(sed -n 's/^::error .*::step \([^ ]*\) \(exited\|ran past\) .*/\1/p' "$RUNNER_TEMP/linux-second.log" | sort -u | paste -sd, -)"
+          if [[ -z "$twice" ]] || grep -qE '^::error .*::step (setup|tool) \(' "$RUNNER_TEMP/linux-second.log"; then
+            # The second pass failed in setup or named no step: every step it was to run counts as failed twice.
+            twice="$again"
+          elif [[ ${#only[@]} -gt 0 ]]; then
+            flaky="$(comm -23 <(tr , '\n' <<<"$again" | sort -u) <(tr , '\n' <<<"$twice" | sort -u) | paste -sd, -)"
+            if [[ -n "$flaky" ]]; then
+              echo "::warning title=Flaky on the base::Failed once and passed when run again, so they are not red: $flaky"
+              echo "Failed once and passed when run again (flaky, not red): $flaky" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "::error::Failed twice on this tip: $twice"
+          echo "Failed twice on this tip (the base is red): $twice" >> "$GITHUB_STEP_SUMMARY"
           exit 1
       # The record job learns which legs passed from these markers, not from the REST jobs list: that read
       # shares the installation's hourly quota and answered HTTP 403 on all 4 tries in run 46206931100
@@ -191,14 +209,20 @@ jobs:
       - name: Mark this leg green for the record job
         if: success()
         timeout-minutes: 3
-        run: printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/green-tip"
+        # The file carries the leg's name: the record job's download puts a lone artifact's files straight into its
+        # path (run 46291399110, 11-29 18:57Z: "Starting download of artifact to: .../green", no base-green-JOB/
+        # directory), so a name held only by the artifact's directory was lost and the green web-browser tip
+        # went unrecorded as "No leg passed on this tip".
+        run: printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/green-tip-$TABLE_JOB"
+        env:
+          TABLE_JOB: ${{ matrix.job }}
       - name: Upload the green marker
         if: success()
         timeout-minutes: 3
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: base-green-${{ matrix.job }}
-          path: ${{ runner.temp }}/green-tip
+          path: ${{ runner.temp }}/green-tip-${{ matrix.job }}
           retention-days: 1
           if-no-files-found: error
       - name: Name the merges since the last green tip
@@ -254,6 +278,8 @@ jobs:
         with:
           pattern: base-green-*
           path: green
+          # One layout for one leg or two: every marker lands as green/green-tip-JOB.
+          merge-multiple: true
       - name: Write each green leg's tip under refs/cmux-ci/base-JOB-tip
         env:
           GH_TOKEN: ${{ github.token }}
@@ -261,12 +287,14 @@ jobs:
           # Before, the legs were read from the REST jobs list, which answered HTTP 403 (the installation's
           # shared quota) in 2 of 3 runs on 11-28 (46147369726, 46154621189) and on all 4 tries in 46206931100.
           green=""
-          for marker in green/base-green-*/green-tip; do
+          for marker in green/green-tip-*; do
             [[ -f "$marker" ]] || continue
             [[ "$(head -c 40 "$marker")" == "$GITHUB_SHA" ]] || { echo "::warning::$marker names another tip; skipped"; continue; }
-            job="${marker#green/base-green-}"
-            green+="${job%/green-tip} "
+            green+="${marker#green/green-tip-} "
           done
+          if [[ -z "$green" && -d green ]] && find green -type f | grep -q .; then
+            echo "::warning::Markers downloaded but none matched green/green-tip-JOB: $(find green -type f | tr '\n' ' ')"
+          fi
           [[ -n "$green" ]] || { echo "::notice::No leg passed on this tip; nothing to record."; exit 0; }
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           for job in $green; do

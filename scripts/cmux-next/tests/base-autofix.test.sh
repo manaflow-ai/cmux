@@ -218,6 +218,7 @@ cat > "$tmp/cargobin/cargo" <<'SH'
 #!/bin/sh
 printf '%s\n' "$PWD $ACPMUX_PROTOCOL_BLESS $*" > "$CARGO_ARGS"
 echo new > crates/acpmux/spec/acpmux-protocol.json
+[ -z "$SLOW" ] || exec sleep 60
 if [ -n "$ABI_BREAK" ]; then
   echo "thread 'protocol::tests::protocol_abi_breaks_have_rules' panicked at crates/acpmux/src/protocol/tests.rs:266:5:"
   exit 101
@@ -231,6 +232,13 @@ CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt "$i
 ABI_BREAK=1 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed when the bless fails"
 [[ -z "$(git -C "$ir" status --porcelain)" ]] || fail "an uncovered ABI break must leave both files as they were"
 grep -q '^left: acpmux protocol tests fail with ACPMUX_PROTOCOL_BLESS=1 .*panicked at' "$tmp/out" || fail "an uncovered ABI break must be reported"
+# A cold bless past CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S is stopped and left like a failed one (run 46301641807: 32
+# minutes compiling acpmux's tests on a JIT runner).
+start=$(date +%s)
+SLOW=1 CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S=2 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed when the bless runs past its budget"
+(( $(date +%s) - start < 20 )) || fail "a bless past its budget must be stopped"
+[[ -z "$(git -C "$ir" status --porcelain)" ]] || fail "a bless past its budget must leave both files as they were"
+grep -q '^left: acpmux protocol tests fail with ACPMUX_PROTOCOL_BLESS=1 .*ran past its 2s budget' "$tmp/out" || fail "a bless past its budget must be reported: $(cat "$tmp/out")"
 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed blessing the IR"
 grep -qx "$ir/cmux-tui 1 test --locked -p acpmux --lib -- protocol::" "$tmp/cargo-args" || fail "the bless must be acpmux's protocol tests in cmux-tui: $(cat "$tmp/cargo-args")"
 for f in acpmux-protocol.json acpmux-abi.surface.json; do

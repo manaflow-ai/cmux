@@ -233,7 +233,7 @@ import { editableTarget, wheelScrollsDown } from "./conversation/wheelChain";
 import { heightLeftAbove, type NewerReserve, newerReserve, rowsReplaced } from "./conversation/newerReserve";
 import { OlderAhead } from "./conversation/olderAhead";
 import { type OlderReserve, olderReserve } from "./conversation/olderReserve";
-import { floorEnd, type HeldRoom, roomUnder } from "./conversation/roomUnder";
+import { floorEnd, type HeldRoom, roomUnder, type TailBase } from "./conversation/roomUnder";
 import { type ChatOpen, type ChatRows, drawnKey, happenedAfterOpen, openChat } from "./conversation/openBreakpoint";
 import { hasPromptTops, keepPromptTops, knownPromptTop } from "./conversation/transcriptHeights";
 import { pageDrawn } from "../../pages/shared/drawnAway";
@@ -1124,10 +1124,18 @@ function TranscriptView({
   /// mounted as that frame began (`ids`, every commit in it measures what enters against them, so the
   /// fold's own follow-up commits in one task take no more), and the rows the last commit mounted.
   const [aboveFrame, setAboveFrame] = useState(0);
-  const mountedForAbove = useRef<{ frame: number; ids: ReadonlySet<string>; next: ReadonlySet<string> }>({
+  const mountedForAbove = useRef<{
+    frame: number;
+    ids: ReadonlySet<string>;
+    next: ReadonlySet<string>;
+    /// The last commit let the history above the view in (`history`), so it came in before. The first history (the commit after
+    /// `deferHistory`) mounts in full, as that wait promises; only rows entering over history are clipped.
+    above: boolean;
+  }>({
     frame: 0,
     ids: new Set(),
     next: new Set(),
+    above: false,
   });
   /// The frame guard (conversation/frameGuard.ts, `armFrameGuard` below) and the offset it last read and
   /// the one it handled. Made in the first render (one guard for the transcript's life), before the rows'
@@ -1798,6 +1806,9 @@ function TranscriptView({
   /// own height as of the last pass, which tells a pass whose rows grew.
   const foldBase = useRef(0);
   const rowsSeen = useRef(0);
+  /// The running turn's tail as the last pass drew it, and the room held for what it gave back
+  /// (conversation/roomUnder.ts `tailHoldFor`).
+  const tailBase = useRef<TailBase | undefined>(undefined);
   /// A queued prompt left the bottom stack this frame: a sent one is about to come in as the latest
   /// row; a withdrawn one (deleted from the queue) never does.
   const queueLeft = useRef(false);
@@ -2221,6 +2232,9 @@ function TranscriptView({
   }, []);
   const pendingDrawn = useRef(new Map<string, DrawnHeight>());
   const pendingMeasures = useRef(new Map<HTMLElement, () => void>());
+  // Rows committed by an observer's synchronous catch-up join that observer's post-commit read.
+  // Ordinary token commits still defer their height to ResizeObserver without a layout read.
+  const observerCatchUpRows = useRef<Set<HTMLElement> | undefined>(undefined);
   /// This render draws a scroll that outruns the warm rows (a fling: `warmOutrun` below). Its rows
   /// are measured by their observer in the browser's own layout pass, not read in the commit: about
   /// 30 rows a frame came in new, and the commit's read restyled and laid them all out inside the
@@ -2714,8 +2728,10 @@ function TranscriptView({
           Boolean(known.actions) === Boolean(actions) &&
           known.status === (status || undefined) &&
           (row === undefined || (known.open ?? "") === rowOpenState(sessionId, row))
-        )
+        ) {
+          observerCatchUpRows.current?.add(node);
           return noQueue;
+        }
       }
       const measure = () => {
         if (!node.isConnected || node.dataset.rowId !== id) return;
@@ -2739,7 +2755,7 @@ function TranscriptView({
   );
   // All of a commit's reports land in one update, before the frame paints.
   /// Rows whose drawn height changed since the last placement, which places again from the first.
-  const changedDrawn = useRef(new Set<string>());
+  const changedDrawn = useRef(new Map<string, DrawnHeight | undefined>());
   /// The last placement, and the mounted range it was drawn with.
   const lastPlaced = useRef<
     | {
@@ -2779,7 +2795,7 @@ function TranscriptView({
       let changes: Map<string, DrawnHeight> | undefined;
       for (const [id, entry] of updates) {
         if (sameDrawn(current.get(id), entry)) continue;
-        changedDrawn.current.add(id);
+        changedDrawn.current.set(id, entry);
         changes = changes ?? new Map();
         changes.set(id, entry);
       }
@@ -3054,20 +3070,6 @@ function TranscriptView({
     },
     [readMounted],
   );
-  // Every commit while the rows flow moves their anchor with what it mounted; one that cannot flow
-  // (another chat, a held row, a second range) ends the flow and places the rows after it.
-  useLayoutEffect(() => {
-    const live = liveResize.current;
-    if (live.flow !== undefined) {
-      if (live.flowSession !== sessionId || !anchorFlow()) endFlow(true);
-      else holdFlow();
-      return;
-    }
-    if (readAfterSettle.current && !renderedFlowing.current) {
-      readAfterSettle.current = false;
-      readMounted();
-    }
-  });
   // A transcript that unmounts mid-drag leaves no flow (the box's effect cleared the settle's timer).
   // The render's copy goes with it, for a transcript whose effects stop and start again.
   useEffect(
@@ -3097,8 +3099,9 @@ function TranscriptView({
             // heights are read once, when the width holds (`endFlow`).
             if (liveResize.current.flow !== undefined || renderedFlowing.current) return;
             const targets = (entries ?? []).map((entry) => entry.target as HTMLElement);
+            const measuredTargets = new Set(targets);
             const measure = () => {
-              for (const target of targets) reportRow(target);
+              for (const target of measuredTargets) if (target.isConnected) reportRow(target);
             };
             measure();
             discardEstimatedReports();
@@ -3162,10 +3165,24 @@ function TranscriptView({
                   flushDrawn();
                   break;
                 }
-                acpmuxPerf.timed("flush.drawn", () => flushSync(placeAndCatchUp));
+                // Catch-up can grow a different reply than the entries delivered this frame.
+                // Its observer cannot necessarily deliver again before paint. Collect its skipped
+                // token measurement during the commit and read it with this bounded observer pass.
+                observerCatchUpRows.current = measuredTargets;
+                try {
+                  acpmuxPerf.timed("flush.drawn", () => flushSync(placeAndCatchUp));
+                } finally {
+                  observerCatchUpRows.current = undefined;
+                }
                 measure();
               }
             } else flushDrawn();
+            // A synchronous placement can grow another row before its observer entry arrives.
+            // Refresh only the active glide's bounded clearance span before this frame paints.
+            tailGlide.current?.refresh(thread.current, () => ref.current?.getBoundingClientRect());
+            // The pinned live line owns its own clearance, outside the tail glide. Re-read only its
+            // active span after observation; ordinary token commits keep their cached geometry.
+            refreshPinned(thread.current, true);
           }),
     [reportRow, discardEstimatedReports, flushDrawn, catchUpLive],
   );
@@ -3264,7 +3281,7 @@ function TranscriptView({
         if (!current.has(id)) continue;
         changes = changes ?? new Map();
         changes.set(id, undefined);
-        changedDrawn.current.add(id);
+        changedDrawn.current.set(id, undefined);
       }
       return changes ? current.with(changes) : current;
     });
@@ -4092,8 +4109,7 @@ function TranscriptView({
     const last = lastPlaced.current;
     // The ids flushed into `drawn` since the last placement; kept until `drawn` itself changes.
     const drawnChanged = drawn !== last?.drawn;
-    const changed = drawnChanged ? changedDrawn.current : new Set<string>();
-    if (drawnChanged) changedDrawn.current = new Set();
+    const changed = drawnChanged ? changedDrawn.current : new Map<string, DrawnHeight | undefined>();
     // Rows before the first that changed (by object, or by drawn height) keep their places. A
     // drawn height comes from a mounted row, so its index is looked for around the mounted range.
     let kept = 0;
@@ -4212,14 +4228,15 @@ function TranscriptView({
         : 0;
     // A rail jump made another page the held window (direct.ts `jumpWindow`): no row is the last pass's, so the
     // room above is estimated again for the rows there now.
+    let nextOlderRoom = olderRoom.current;
     if (last && last.sessionId === sessionId && canLoadNewer && rowsReplaced(last.rows, rows))
-      olderRoom.current = undefined;
-    else if (leftAbove > 0 && olderRoom.current)
-      olderRoom.current = {
-        ...olderRoom.current,
-        room: olderRoom.current.room + leftAbove,
-        end: olderRoom.current.end + leftAbove,
-        height: olderRoom.current.height,
+      nextOlderRoom = undefined;
+    else if (leftAbove > 0 && nextOlderRoom)
+      nextOlderRoom = {
+        ...nextOlderRoom,
+        room: nextOlderRoom.room + leftAbove,
+        end: nextOlderRoom.end + leftAbove,
+        height: nextOlderRoom.height,
         unseeded: undefined,
       };
     // Gone until a page lands above the first row (a new first row): then estimated again, from the
@@ -4238,7 +4255,7 @@ function TranscriptView({
           reserve: Math.max(gone.room, gone.end - (placed.totalHeight - placedOrigin)),
           state: undefined,
         }
-      : olderReserve(olderRoom.current, {
+      : olderReserve(nextOlderRoom, {
           sessionId,
           rows,
           rowTop: (index) => placed.geometry.topAt(index) - placedOrigin,
@@ -4253,7 +4270,6 @@ function TranscriptView({
             ? (row) => knownPromptTop(sessionId, rowWidth, row.id)
             : undefined,
         });
-    olderRoom.current = reserved.state;
     // A first page shorter than the view, with older history still to load, sits at the view's foot
     // from its first paint, where the view pinned to the end puts it once the older room arrives:
     // drawn from the top, every visible row dropped by the slack when the room came (22 px in
@@ -4262,9 +4278,9 @@ function TranscriptView({
     const rowsHeight = placed.totalHeight - placedOrigin;
     const footFill = canLoadOlder && height > 0 ? Math.max(0, height - rowsHeight) : 0;
     // Only the part over the held room is the foot's: `giveRoomNearTop` never gives it up.
-    footRoom.current = Math.max(0, footFill - reserved.reserve);
+    const nextFootRoom = Math.max(0, footFill - reserved.reserve);
     const layout = placedWithOrigin(placed, Math.max(reserved.reserve, footFill));
-    lastPlaced.current = {
+    const placement = {
       rows,
       drawn,
       layout,
@@ -4281,6 +4297,9 @@ function TranscriptView({
     };
     return {
       layout,
+      placement,
+      olderRoom: reserved.state,
+      footRoom: nextFootRoom,
       ms: acpmuxPerf.enabled ? performance.now() - layoutStart : 0,
     };
   }, [
@@ -4301,6 +4320,25 @@ function TranscriptView({
     canLoadNewer,
     draggedHeight,
   ]);
+  useLayoutEffect(() => {
+    // A render can suspend after placing its rows. Only a committed placement may seed the next
+    // pass: an urgent append must not reuse a shorter height from an abandoned render (CMUX-896).
+    const drawnCommitted = lastPlaced.current?.drawn !== measured.placement.drawn;
+    lastPlaced.current = measured.placement;
+    olderRoom.current = measured.olderRoom;
+    footRoom.current = measured.footRoom;
+    // Keep corrections skipped by an urgent commit. React can reuse an eagerly computed updater
+    // result later without running its dirty-ID write again.
+    if (drawnCommitted)
+      for (const [id, expected] of changedDrawn.current)
+        if (
+          expected === undefined
+            ? !measured.placement.drawn.has(id)
+            : expected.sessionId !== measured.placement.sessionId ||
+              sameDrawn(measured.placement.drawn.get(id), expected)
+        )
+          changedDrawn.current.delete(id);
+  }, [measured]);
   // A chat held whole keeps each prompt's measured place (transcriptHeights.ts), so the next open on
   // its tail holds exactly the older history's room. In idle time, once the rows stop changing for
   // PROMPT_TOPS_QUIET_MS: one pass over the rows per placement that settles, never per frame. Each
@@ -4409,8 +4447,10 @@ function TranscriptView({
   // change since the room last took it). The room takes it once the rows move anyway: the next pass
   // whose rows grow (a reply streaming on, a send) gives it all (what opened) or as far as they grew
   // (what folded, whose room the rows fill), and Jump to latest or the reader's wheel past the end
-  // gives it at once (`takeRoom`, `giveTrayRoom`). A line that joins or leaves the tray, and the
-  // tray coming or going, make room as before; scrolled up the room is held anyway.
+  // gives it at once (`takeRoom`, `giveTrayRoom`). A line that joins the tray, and the tray coming,
+  // make room as before; a line that leaves on its own, and the tray going, keep their room under the
+  // last row until the rows move anyway, so a background command that ends and the next that runs move
+  // no row (issue 66758); scrolled up the room is held anyway.
   // The rows' own growth: room taken or given above them for older history is none.
   // Never over the running turn's live line, though: while it is the last row, what the reader opens
   // lies over at most half the line's rest gap, and the rows make room for the rest at once, so the
@@ -4519,6 +4559,8 @@ function TranscriptView({
       cardRest: cardRest.current,
       notice: noticeBase,
     },
+    running: working === true,
+    tailBase: tailBase.current,
   });
   const { room, lifted, lifting, lift, rowsHeight, rowsEnd, kept: readerKept } = under;
   rowsEndRef.current = rowsEnd;
@@ -4721,11 +4763,12 @@ function TranscriptView({
   const aboveBase =
     mountedForAbove.current.frame === aboveFrame ? mountedForAbove.current.ids : mountedForAbove.current.next;
   const enteringAbove =
-    renderFollowing && !sessionSwitched && !sessionChanged
+    renderFollowing && !sessionSwitched && !sessionChanged && mountedForAbove.current.above
       ? clipEnteringAbove(rangesWanted, onScreen.first, (index) => rows[index]?.id, aboveBase)
       : undefined;
   const scrolledRanges = enteringAbove ?? rangesWanted;
   const aboveWaiting = enteringAbove !== undefined;
+  const historyOpen = history !== undefined;
   useEffect(() => {
     if (!aboveWaiting) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -4798,14 +4841,15 @@ function TranscriptView({
         if (id !== undefined) ids.add(id);
       }
     }
+    const above = historyOpen;
     const kept = mountedForAbove.current;
     mountedForAbove.current = !aboveWaiting
-      ? { frame: aboveFrame, ids, next: ids }
+      ? { frame: aboveFrame, ids, next: ids, above }
       : kept.frame !== aboveFrame
-        ? { frame: aboveFrame, ids: aboveBase, next: ids }
-        : { ...kept, next: ids };
+        ? { frame: aboveFrame, ids: aboveBase, next: ids, above }
+        : { ...kept, next: ids, above };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- keyed on the ranges' contents (mountedRangeKey).
-  }, [mountedRangeKey, rows, aboveWaiting, aboveFrame, aboveBase]);
+  }, [mountedRangeKey, rows, aboveWaiting, aboveFrame, aboveBase, historyOpen]);
   // The live line is mounted: a call's row entering beside it waits the line's roll out (conversation.css
   // `data-live-line`). A mark the render writes, not `.acpmux-scroll:has(.acpmux-row[data-row-id=...])`: a
   // `:has()` on the scroller over its whole subtree is checked again for every node a commit inserts into
@@ -4814,11 +4858,26 @@ function TranscriptView({
   const liveLineMounted = mountedIndexOf(rows, mountedRanges, LIVE_THINKING) >= 0;
   // The scrolled rows only: a held row far from the view would widen every drawn-height search
   // (`measured`) to the rows between them. The held rows are looked up by index instead.
-  if (lastPlaced.current) {
+  useLayoutEffect(() => {
+    if (!lastPlaced.current) return;
     lastPlaced.current.first = scrolledRanges[0]?.first ?? 0;
     lastPlaced.current.last = scrolledRanges.at(-1)?.last ?? 0;
     lastPlaced.current.held = heldIndices;
-  }
+  });
+  // Run after publishing the committed layout and mounted range: the flow's anchor must describe
+  // the rows this commit mounted, including a held row or a second range that ends the flow.
+  useLayoutEffect(() => {
+    const live = liveResize.current;
+    if (live.flow !== undefined) {
+      if (live.flowSession !== sessionId || !anchorFlow()) endFlow(true);
+      else holdFlow();
+      return;
+    }
+    if (readAfterSettle.current && !renderedFlowing.current) {
+      readAfterSettle.current = false;
+      readMounted();
+    }
+  });
   // A session can reuse row ids. Until the reset effect commits, render the new session as a
   // fresh transcript so a stale focus or range never flashes on its first paint.
   const effectiveActiveRowId = sessionChanged ? rows[0]?.id : activeRowId;
@@ -5043,6 +5102,9 @@ function TranscriptView({
     // A streamed chunk that moved no row: nothing to place. Run, its reads of the scroller (`live`, the
     // pinned line's top) laid the page out again in every chunk's commit, ahead of the key typed in it.
     if (unmovedPass()) {
+      // Unchanged virtual tops do not imply unchanged DOM heights: streamed content can settle
+      // before its observer publishes a placement. Keep existing motion clear on this fast path.
+      tailGlide.current?.refresh(thread.current, () => ref.current?.getBoundingClientRect());
       acpmuxPerf.render("transcript:anchor-skipped");
       return;
     }
@@ -5803,7 +5865,11 @@ function TranscriptView({
       Boolean(lastRow.below) &&
       turnEndCapture.current === undefined &&
       !thread.current?.hasAttribute(TURN_END_ATTR) &&
-      !(sends !== seenSends.current || performance.now() < sendRiseUntil.current);
+      // Only while the send's own motion plays (its rows rise with the line): the reply's first
+      // words landing after it, still inside the 1 s window `sendRiseUntil` keeps for late rows,
+      // left the line unpinned, and it jumped 30 px down and crept back (send-motion contract,
+      // chromium latest message).
+      !(sends !== seenSends.current || performance.now() < sendClockUntil.current);
     const carry = pinLiveLine(thread.current, pinLive, !followingRef.current);
     // The glide reads where the rows lie from this placement (each frame's `top` is set from it), not
     // from every mounted row's box. Rows that flow (a live resize) lie where the page puts them: read.
@@ -5822,7 +5888,9 @@ function TranscriptView({
       tailGlides && chasing,
       tailAnchor,
       chasing && followingRef.current,
-      pinLive ? LIVE_THINKING : undefined,
+      // A requested pin can decline a still-gliding line, or remain held after the request stops.
+      // Exclude only its actual owner; otherwise the glide must keep clearing the line's path.
+      pinnedLiveRow(thread.current)?.dataset.rowId,
       carry,
       placedRows,
       // The scroller's box: a row that moves out of the view is drawn at its place, unseen.
@@ -5979,6 +6047,7 @@ function TranscriptView({
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- runs after every commit on purpose (it stores what this pass gave the room); its one setState call is guarded by the compare with noticeBase.
   useLayoutEffect(() => {
     const next = under.next.bases;
+    tailBase.current = under.next.tail;
     foldBase.current = next.tray;
     cardBase.current = next.card;
     if (following || dockSpace <= 0) {
@@ -8242,7 +8311,7 @@ function TranscriptView({
     earlier,
     canLoadNewer,
     canLoadOlder,
-    footRoom: footRoom.current,
+    footRoom: measured.footRoom,
     loading,
     later,
     promptCount,

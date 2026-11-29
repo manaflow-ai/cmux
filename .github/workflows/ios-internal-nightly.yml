@@ -144,6 +144,8 @@ jobs:
         /scripts/select-ci-xcode.sh
         /scripts/ci/xcode-pins.txt
         /scripts/ci/ios_internal_builder.py
+        /scripts/ci/fleet-compilation-cache.sh
+        /scripts/ci/lib/fleet-cache-fallback.sh
         /scripts/cmux-next/check-app-store-rules.py
         /cmux-next-ios/
         !/cmux-next-ios/verify/**
@@ -203,7 +205,7 @@ jobs:
           git config remote.origin.promisor true
           git config remote.origin.partialclonefilter blob:none
           git sparse-checkout set --no-cone --stdin <<< "$ARCHIVE_PATHS"
-          git fetch \
+          git fetch --no-recurse-submodules \
             --no-tags --no-recurse-submodules --depth=1 --filter=blob:none origin "$SHA"
           git checkout -q --detach "$SHA"
           [[ "$(git rev-parse HEAD)" == "$SHA" && ! -e "$mirror/glaeda-repair-pending" ]]
@@ -318,6 +320,8 @@ jobs:
         timeout-minutes: 40
         env:
           CMUX_INTERNAL_SPARSE_ARCHIVE: '1'
+          # Xcode's compilation cache (testflight-build.sh): the fleet CAS on a fleet Mac. IOS_INTERNAL_COMPILATION_CACHE=0 turns it off.
+          CMUX_MOBILE_COMPILATION_CACHE: ${{ (vars.IOS_INTERNAL_COMPILATION_CACHE || '0') == '0' && '0' || '1' }}
           MARKETING: ${{ steps.stamp.outputs.marketing }}
           BUILD_NUMBER: ${{ steps.stamp.outputs.build_number }}
         run: |
@@ -363,6 +367,20 @@ jobs:
           retention-days: 3
           if-no-files-found: error
           compression-level: 0  # the archive is already a ditto zip; deflating it again cost ~10 s
+
+      # The signer's wait learns from this marker that no archive is coming (it reads no job list). A cancelled
+      # job posts it too, or the signer holds its Mac to the 90 min deadline.
+      - name: Tell the signer no archive is coming
+        if: failure() || cancelled()
+        run: echo "failed" > "$RUNNER_TEMP/archive-failed.txt"
+
+      - name: Hand the failure to the signer
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cnx-ios-internal-archive-failed-${{ github.run_id }}
+          path: ${{ runner.temp }}/archive-failed.txt
+          retention-days: 3
 
       - name: Clear the hand-off and checkout copies
         if: always()
@@ -458,7 +476,7 @@ jobs:
           # feat-cmux-next's history without blobs, not fetch-depth 0's every
           # branch and tag (205 s of this job, job 141000547805); then the build's commit.
           scripts/ci/fetch_branch_history.sh feat-cmux-next
-          git fetch -q --no-tags --filter=blob:none origin "$SHA"
+          git fetch --no-recurse-submodules -q --no-tags --filter=blob:none origin "$SHA"
           mkdir -p "$RUNNER_TEMP/notes"
           python3 -I scripts/ci/ios_internal_notes.py notes --sha "$SHA" --base "$BASE" --asc-ref "$ASC_REF" \
             --out "$RUNNER_TEMP/notes/what-to-test.txt"
@@ -471,6 +489,19 @@ jobs:
           path: ${{ runner.temp }}/notes/what-to-test.txt
           retention-days: 3
           if-no-files-found: ignore
+
+      # The signer's wait learns from this marker that no note is coming (it reads no job list).
+      - name: Tell the signer no note is coming
+        if: failure() || cancelled()
+        run: echo "failed" > "$RUNNER_TEMP/note-failed.txt"
+
+      - name: Hand the failure to the signer
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cnx-ios-internal-notes-failed-${{ github.run_id }}
+          path: ${{ runner.temp }}/note-failed.txt
+          retention-days: 3
 
   # The signer starts with the run, not after the archive: its Blacksmith queue (0.4-2 min) and
   # setup (checkout, Xcode, asc, key, certificate, profiles: ~35 s) overlap the archive build, and
@@ -485,7 +516,6 @@ jobs:
     environment: release
     permissions:
       contents: read
-      actions: read  # this run's job list, for "Wait for the archive"
     outputs:
       marketing: ${{ steps.upload.outputs.marketing }}
       build_number: ${{ steps.upload.outputs.build_number }}
@@ -524,7 +554,7 @@ jobs:
       - name: Fetch the built commit
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin "$SHA"
+          git fetch --no-recurse-submodules --no-tags --depth=1 origin "$SHA"
           git cat-file -e "$SHA^{commit}"
 
       - name: Check the builder branch carries the signing script
@@ -546,14 +576,20 @@ jobs:
       - name: Install asc
         run: brew list asc >/dev/null 2>&1 || brew install asc
 
-      # Polls this run's job list (20 s while the archive builds, 5 s once its Archive step ended;
-      # about 20 reads a run); fails when the archive job ends without handing the archive off.
-      # The note then gets 90 s. Before the key and the certificate, so the keychain's idle lock starts after the wait.
+      # Reads this run's artifact list every 5 s; returns when the archive artifact is finalized, fails on
+      # the archive job's failure marker. The note then gets 90 s. Before the key and the certificate, so
+      # the keychain's idle lock starts after the wait. A JavaScript step, so the wait has the job's
+      # runtime token (the artifact service download-artifact uses, outside the repository's shared REST
+      # budget; run 46284261962 lost 20 min to HTTP 403 job-list reads), and no REST read at all.
+      # github-script hands its environment to the child process only, never to $GITHUB_ENV, and no
+      # signing material exists yet.
       - name: Wait for the archive
         timeout-minutes: 90
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python3 -I scripts/ci/ios_internal_wait_handoff.py --deadline-minutes 88
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const run = require('child_process').spawnSync('python3', ['-I', 'scripts/ci/ios_internal_wait_handoff.py', '--deadline-minutes', '88'], {stdio: 'inherit'})
+            if (run.status !== 0) core.setFailed(`ios_internal_wait_handoff.py exited ${run.status ?? run.signal}`)
 
       - name: Download the archive
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0

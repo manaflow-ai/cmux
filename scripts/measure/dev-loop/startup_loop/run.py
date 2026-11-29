@@ -535,10 +535,14 @@ class Loop:
     @staticmethod
     def terminal_tabs(top, workspace):
         """The terminal tabs in snapshot.get's topology: those of the workspace whose key or id is WORKSPACE first,
-        then the rest (tab ids, in order)."""
+        then the rest (tab ids, in order). A terminal tab is `kind` "terminal" (ControlTopologyMapper.tab; its `page` is
+        null, set only for store page tabs), as graceful-swap-fleet.py and snappy-bench.py read it. 2026-11-29 steps
+        ddd764d90218285b1de77de4 and 6c9bd8912ee55f7425ec399e: matching `page == "terminal"` found none in a restored
+        session, so floor1 failed "no terminal tab restored" whenever the relaunch renamed the seeded tab."""
         def tabs(node):
             if isinstance(node, dict):
-                if str(node.get("id", "")).startswith("tab_") and node.get("page") == "terminal":
+                if (str(node.get("id", "")).startswith("tab_") and node.get("kind") == "terminal"
+                        and not node.get("page") and not node.get("dead")):
                     yield node["id"]
                 for value in node.values():
                     yield from tabs(value)
@@ -549,6 +553,13 @@ class Loop:
         for ws in top.get("workspaces") or []:
             (ours if workspace and workspace in (ws.get("key"), ws.get("id")) else rest).extend(tabs(ws))
         return ours + rest
+
+    @staticmethod
+    def tab_census(ws):
+        """A workspace's tabs as snapshot.get shows them (screens > panes > tabs): id, kind, page, dead, for a failure."""
+        return {"key": ws.get("key"), "tabs": [{k: t.get(k) for k in ("id", "kind", "page", "dead")}
+                                               for screen in ws.get("screens") or [] for pane in screen.get("panes") or []
+                                               for t in pane.get("tabs") or []]}
 
     def seeder(self):
         """launch-ready-seed.py's Seed on this app's control socket, for its front() and action()."""
@@ -579,8 +590,7 @@ class Loop:
         if self.front_tab not in tabs:
             if not tabs:
                 raise RuntimeError("launch %s: no terminal tab restored to keep in front (front %s; workspaces %s)" % (
-                    label, json.dumps(front), json.dumps([{"key": w.get("key"), "panes": w.get("panes")}
-                                                          for w in top.get("workspaces") or []])[:600]))
+                    label, json.dumps(front), json.dumps([self.tab_census(w) for w in top.get("workspaces") or []])[:900]))
             drift["retargeted"] = {"from": self.front_tab, "to": tabs[0]}
             self.front_tab = tabs[0]
             if front.get("tab") == self.front_tab and not front.get("home"):

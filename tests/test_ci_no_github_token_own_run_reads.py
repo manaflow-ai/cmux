@@ -89,22 +89,7 @@ BASELINE: set[str] = {
 # GitHub's message and X-RateLimit-* headers through scripts/ci/github_refusal.py. SWALLOWS lists the readers that
 # did not when this check started (2026-11-29); like BASELINE it may only shrink.
 NAMES_REFUSAL = re.compile(r"\bgithub_refusal\b")
-SWALLOWS: set[str] = {
-    "scripts/ci/app_ffi_rescue.py",
-    "scripts/ci/base_red_skip.py",
-    "scripts/ci/ci_receipt.py",
-    "scripts/ci/ci_timing_readout.py",
-    "scripts/ci/cmux_next_tree_notify.py",
-    "scripts/ci/docs_only_paths.py",
-    "scripts/ci/ffi_build_supersede.py",
-    "scripts/ci/head_fail_fast.py",
-    "scripts/ci/manual_dispatch_guard.py",
-    "scripts/ci/next_batch.py",
-    "scripts/ci/nightly_next_hedge_verdict.py",
-    "scripts/ci/post_merge_batch.py",
-    "scripts/ci/pr_router.py",
-    "scripts/ci/stable_next_slack.py",
-}
+SWALLOWS: set[str] = set()
 
 
 def step_reads_own_run(step: dict, job: dict, workflow: dict, scripts: Scripts) -> bool:
