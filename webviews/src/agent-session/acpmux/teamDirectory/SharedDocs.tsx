@@ -136,7 +136,11 @@ function OpenDoc({ page, act }: { page: DocPage; act(action: Record<string, unkn
                 >
                   {t("teamDirectory.doc.approve")}
                 </Button>
-                <Button size="sm" variant="ghost" onClick={() => act({ action: "decline", principalId: r.principalId })}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => act({ action: "decline", principalId: r.principalId })}
+                >
                   {t("teamDirectory.doc.decline")}
                 </Button>
               </li>
