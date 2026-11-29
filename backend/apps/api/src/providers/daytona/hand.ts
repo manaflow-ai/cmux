@@ -39,6 +39,8 @@ const waitStarted = async (env: Env, id: string, boundMs: number, stepMs: number
 
 export const daytonaHands: SandboxProvider & { startStepMs: number } = {
   id: "daytona",
+  keyVar: "HAND_DAYTONA_API_KEY",
+  probe: async (env) => { const res = await daytona(env, "GET", "/sandbox"); return { ok: Boolean(res?.ok), status: res ? res.status : null } },
   startStepMs: 2000,
   ready: (env) => Boolean(env.HAND_DAYTONA_API_KEY),
   canManage: (env) => Boolean(env.HAND_DAYTONA_API_KEY),
