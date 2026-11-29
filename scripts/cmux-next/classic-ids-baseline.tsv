@@ -483,3 +483,4 @@ scripts/cmux-next/autocloud-sync-probe.ts	.config/cmux	2	keep	dev harness: seeds
 scripts/cmux-next/autocloud-sync-probe.ts	join(home, ".config", "cmux")	2	keep	dev harness: seeds the throwaway HOME the daemon under test reads (scripts ship in no build)
 scripts/cmux-next/autocloud-sync-probe.ts	join(home, "bin", "cmux")	1	keep	dev harness: seeds the throwaway HOME the daemon under test reads (scripts ship in no build)
 scripts/cmux-next/update-e2e.py	/tmp/cmux-nightly.sock	2	keep	dev harness: the installed NIGHTLY's ControlSocketPath link (scripts ship in no build)
+cmux-tui/crates/cmux-window-rules/src/onboarding_first_run.rs	com.cmuxterm.app"	1	keep	the Classic importer lists Classic's shipping bundle ids (Rust port of AppOnboardingServices+ClassicMigration.swift)

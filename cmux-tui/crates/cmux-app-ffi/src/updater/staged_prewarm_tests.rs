@@ -46,7 +46,10 @@ fn scan_finds_the_build_two_folders_down_and_plans_its_runs() {
         .runs
         .iter()
         .map(|r| {
-            (r.executable.file_name().unwrap().to_string_lossy().into_owned(), r.arguments.clone())
+            (
+                r.executable.file_name().unwrap().to_string_lossy().into_owned(),
+                r.arguments.clone(),
+            )
         })
         .collect();
     assert_eq!(
@@ -57,8 +60,32 @@ fn scan_finds_the_build_two_folders_down_and_plans_its_runs() {
             ("cmux NEXT Helper (Renderer)".into(), vec!["--version".into()]),
             ("cmux NEXT Helper".into(), vec!["--version".into()]),
             ("cmux NEXT".into(), vec![CHROMIUM_ARGUMENT.into()]),
+            ("cmux NEXT".into(), vec![ARGUMENT.into()]),
         ]
     );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn await_unlinked_returns_once_the_extra_link_is_gone() {
+    let root = temp("unlinked");
+    let file = root.join("exe");
+    exe(&file);
+    let quick = await_unlinked(&file, 1, Duration::from_secs(5));
+    assert!(quick.unlinked && quick.links == 1 && quick.waited_ms < 1000, "{quick:?}");
+    let clone = root.join("clone");
+    fs::hard_link(&file, &clone).unwrap();
+    let unlink = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300)); // wakeup-allow: the test's clone cleanup, once
+        fs::remove_file(&clone).unwrap();
+    });
+    let waited = await_unlinked(&file, 1, Duration::from_secs(5));
+    unlink.join().unwrap();
+    if cfg!(target_os = "macos") {
+        assert!(waited.unlinked && waited.links == 1 && waited.waited_ms >= 200, "{waited:?}");
+    } else {
+        assert!(waited.waited_ms < 200, "{waited:?}");
+    }
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -79,8 +106,9 @@ fn scan_without_the_build_is_none_and_no_executable_means_no_app_runs() {
 
 #[test]
 fn describe_exit_reads_a_helpers_255_as_loaded() {
-    let helper =
-        Path::new("/A.app/Contents/Frameworks/A Helper (GPU).app/Contents/MacOS/A Helper (GPU)");
+    let helper = Path::new(
+        "/A.app/Contents/Frameworks/A Helper (GPU).app/Contents/MacOS/A Helper (GPU)",
+    );
     assert_eq!(describe_exit(helper, 255), "exit 255 (framework loaded)");
     assert_eq!(describe_exit(helper, 1), "exit 1");
     assert_eq!(describe_exit(Path::new("/A.app/Contents/MacOS/A"), 255), "exit 255");
