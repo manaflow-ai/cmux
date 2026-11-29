@@ -65,16 +65,24 @@ enum BrowserSystemCaptureStatus: Equatable, Sendable {
         guard captures.contains(where: { access.status($0) != .granted }) else { return proceed() }
         let access = access
         // task-owner: one wait on macOS's own camera/microphone alert; the page's request waits on it, nothing to cancel
-        Task {
-            for capture in captures {
-                switch access.status(capture) {
-                case .granted: continue
-                case .notDetermined: if await access.requestDevice(capture) { continue }
-                case .denied: break
-                }
-                Self(access: access).tell(capture, pending: prompts(), notify: notify)
-            }
+        Task { @MainActor in
+            await Self.askThenTell(captures, access: access, pending: prompts, notify: notify)
             proceed()
+        }
+    }
+
+    /// The loop behind `prepareDevices`, as a main-actor function rather than inline in the Task:
+    /// swift-frontend 6.3.3's SendNonSendable pass crashed (signal 6) on the inline closure, which
+    /// broke the cmux-next app compile on feat-cmux-next.
+    private static func askThenTell(_ captures: [BrowserSystemCapture], access: any BrowserSystemCaptureAccess,
+                                    pending prompts: @MainActor () -> [BrowserPrompt], notify: Notify) async {
+        for capture in captures {
+            switch access.status(capture) {
+            case .granted: continue
+            case .notDetermined: if await access.requestDevice(capture) { continue }
+            case .denied: break
+            }
+            Self(access: access).tell(capture, pending: prompts(), notify: notify)
         }
     }
 
