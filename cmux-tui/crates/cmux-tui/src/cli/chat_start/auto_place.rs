@@ -3,7 +3,8 @@
 //! acpmux's placement says it has room, as before; when it is busy and AutoCloud is on here
 //! (`cloud.autoCloud`, default off), a machine its owner enrolled in AutoCloud that is idle
 //! (`autocloud_enroll.rs`); else a new Cloud VM (the hybrid start where it is on). Never a
-//! machine that is not enrolled. With Cloud off or signed out, or no answer from acpmux, the
+//! machine that is not enrolled. With AutoCloud on, the new Cloud VM is the person's agent VM,
+//! the one their login is on (`agent_vm.rs`), so new chats reuse that login. With Cloud off or signed out, or no answer from acpmux, the
 //! chat starts here as before. The same `place_mode::decide` as acpmux's `_acpmux/chat_place`,
 //! from the same verdict (its host rows carry `autoCloud` since chat_place v2).
 
@@ -13,6 +14,7 @@ use serde_json::Value;
 
 use super::super::cloud_start_chat::Machine;
 use super::super::{GlobalArgs, OutputMode};
+use super::agent_vm::{self, AgentVm};
 use super::{Route, Start, hybrid_start};
 
 /// The `--on` word that asks for Auto by name.
@@ -60,6 +62,32 @@ pub(super) fn pick(
     }
 }
 
+/// With AutoCloud on, Auto's new Cloud VM becomes the person's agent VM, the one their login is
+/// on ([`agent_vm`]): two chats in a row land on one VM, and a VM still being made keeps the
+/// chat here rather than making a second. `listed` (the app's `cloud list-machines`) is read
+/// only then. Off, or any other route: as `pick` gave it.
+pub(super) fn on_agent_vm(
+    route: Option<Route>,
+    why: String,
+    auto_cloud: bool,
+    listed: impl FnOnce() -> Result<Value, Value>,
+) -> (Option<Route>, String) {
+    if !auto_cloud || route != Some(Route::Cloud(Machine::New)) {
+        return (route, why);
+    }
+    let pick = listed().map_or(AgentVm::On(Machine::New), |listed| agent_vm::pick(&listed));
+    match pick {
+        AgentVm::On(Machine::Target(id)) => {
+            (Some(Route::Cloud(Machine::Target(id))), format!("{why}; on your agent VM"))
+        }
+        AgentVm::On(machine) => (Some(Route::Cloud(machine)), why),
+        AgentVm::Making => (
+            None,
+            "this Mac is busy, and your agent VM is still being made, so it starts here".into(),
+        ),
+    }
+}
+
 /// The route Auto gives `start`, or `Route::Here`. A Cloud route says why on stderr.
 pub(super) fn route(global: &GlobalArgs, start: &Start) -> Route {
     if !applies(start) {
@@ -69,7 +97,10 @@ pub(super) fn route(global: &GlobalArgs, start: &Start) -> Route {
     // hybrid start's own read, so none here.
     let account = || hybrid_start::account_now(global);
     let verdict = super::super::agents::chat::chat_place_verdict(global);
-    let (route, why) = pick(verdict, account, acpmux::placement::auto_cloud_on());
+    let auto_cloud = acpmux::placement::auto_cloud_on();
+    let (route, why) = pick(verdict, account, auto_cloud);
+    let listed = || super::super::cloud_start_chat::app_machines(global);
+    let (route, why) = on_agent_vm(route, why, auto_cloud, listed);
     match route {
         Some(route) => {
             if global.output == OutputMode::Human {
@@ -146,6 +177,51 @@ mod tests {
         // An older acpmux's verdict (no autoCloud on any row): as before.
         let (route, _) = pick(Ok(verdict(true)), signed_in, true);
         assert_eq!(route, Some(Route::Cloud(Machine::New)));
+    }
+
+    fn machines() -> Result<Value, Value> {
+        Ok(json!({"loaded": true, "account": {"signed_in": true, "user": "user_me"},
+            "machines": [{"machine_id": "m_agent", "title": "cloud-chats", "status": "running",
+                "created_by": "user_me", "last_active_at": "2026-11-29T09:00:00Z"}]}))
+    }
+
+    /// AutoCloud on: two Auto starts from a busy Mac land on the one agent VM, never a new VM
+    /// each. Off: a new VM as before, and the list is never read.
+    #[test]
+    fn two_auto_starts_with_autocloud_on_land_on_the_same_agent_vm() {
+        let start = || {
+            let (route, why) = pick(Ok(verdict(true)), signed_in, true);
+            on_agent_vm(route, why, true, machines)
+        };
+        let (first, why) = start();
+        assert_eq!(first, Some(Route::Cloud(Machine::Target("m_agent".into()))), "{why}");
+        assert!(why.ends_with("on your agent VM"), "{why}");
+        assert_eq!(start().0, first);
+        let (route, why) = pick(Ok(verdict(true)), signed_in, false);
+        let off = on_agent_vm(route, why, false, || panic!("read the list with AutoCloud off"));
+        assert_eq!(off.0, Some(Route::Cloud(Machine::New)));
+        // Room here: here, and the list is never read.
+        let (route, why) = pick(Ok(verdict(false)), || panic!("account"), true);
+        assert_eq!(on_agent_vm(route, why, true, || panic!("list")).0, None);
+        // An enrolled peer stays the peer.
+        let (route, why) = pick(Ok(verdict_enrolled()), signed_in, true);
+        let peer = on_agent_vm(route, why, true, || panic!("list"));
+        assert_eq!(peer.0, Some(Route::Peer("studio".into())));
+    }
+
+    /// AutoCloud on and the agent VM still being made: the chat starts here, not on a second VM.
+    /// A list Auto cannot read: a new VM as before (the Cloud start refuses it with its reason).
+    #[test]
+    fn an_agent_vm_being_made_keeps_the_chat_here() {
+        let making =
+            || Ok(json!({"loaded": true, "machines": [], "creating": [{"status": "creating"}]}));
+        let (route, why) = pick(Ok(verdict(true)), signed_in, true);
+        let (route, why) = on_agent_vm(route, why, true, making);
+        assert_eq!(route, None);
+        assert!(why.contains("still being made"), "{why}");
+        let (route, why) = pick(Ok(verdict(true)), signed_in, true);
+        let unread = on_agent_vm(route, why, true, || Err(json!({"code": "app.unavailable"})));
+        assert_eq!(unread.0, Some(Route::Cloud(Machine::New)));
     }
 
     /// Auto weighs only a start a Cloud VM runs the same: no target named, nothing of this
