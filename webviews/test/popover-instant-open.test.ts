@@ -268,10 +268,6 @@ const WEB_ANIMATIONS: Record<string, { count: number; what: string }> = {
   "src/agent-session/acpmux/changes/treeMotionDom.ts": { count: 4, what: "the changes tree's rows move and tint" },
   "src/agent-session/acpmux/changes/treeTitles.ts": { count: 2, what: "a long tree title's marquee" },
   "src/agent-session/acpmux/conversation/fold.ts": { count: 2, what: "a transcript block folds" },
-  "src/agent-session/acpmux/conversation/compoundScenarios.tsx": {
-    count: 1,
-    what: "the gallery's compound-motion scenarios grow the composer field",
-  },
   "src/agent-session/acpmux/conversation/motionTransaction.ts": {
     count: 1,
     what: "one motion for the thread when several movers shift its rows at once",
