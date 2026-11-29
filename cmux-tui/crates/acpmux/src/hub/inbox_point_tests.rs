@@ -242,3 +242,40 @@ fn a_point_that_names_another_record_is_not_read() {
     store.points.lock().unwrap().insert(ID.into(), serde_json::to_vec(&point).unwrap());
     assert!(hub.read_inbox_point(&s).is_none());
 }
+
+/// cmux#65717: NIGHTLY 4614691423701 shipped a daemon whose first read of a chat's inbox after a
+/// start never returned. `Session::inbox` restores the inbox under `inbox_load` (a std mutex,
+/// not reentrant), and the restore aged the inbox through `session.inbox()` again, which waited
+/// on that same lock forever; every later reader of the chat (a list, a send, a wait) parked a
+/// runtime worker behind it until the daemon ran no task at all. The lazy read runs only with
+/// the hub's self-reference, which a hub gets inside a runtime: the `#[test]`s above restore
+/// through `load_session_log` and never took this path. The read runs on its own thread so a
+/// deadlock fails the test instead of hanging it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_first_inbox_read_after_a_start_restores_without_reentering_its_own_load() {
+    let store = PointStore::new(true);
+    let (hub, s) = store.start();
+    for i in 0..3 {
+        message(&hub, &s, &format!("m{i}"));
+    }
+    hub.save_meta(&s);
+    drop((hub, s));
+    let (hub, s) = store.start();
+    assert!(s.hub_ref.get().is_some(), "a hub made in a runtime reads a chat's inbox lazily");
+    // As a start leaves a chat that no reader looked at yet: its log read, its inbox not.
+    s.log_loaded.store(true, Ordering::SeqCst);
+    s.inbox_loaded.store(false, Ordering::Release);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = Arc::clone(&s);
+    std::thread::spawn(move || {
+        let ids: Vec<String> = reader.inbox().items.iter().map(|i| i.prompt_id.clone()).collect();
+        let _ = tx.send(ids);
+    });
+    // timeout: a deadlock never answers; a restore of three messages takes milliseconds
+    let ids = rx
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the first inbox read after a start deadlocked on the chat's own inbox load");
+    assert_eq!(ids, ["m0", "m1", "m2"], "the lazy read restores the logged messages");
+    assert!(s.inbox_loaded.load(Ordering::Acquire));
+    drop(hub);
+}

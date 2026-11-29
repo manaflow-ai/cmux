@@ -592,7 +592,10 @@ final class AgentTabStore {
             (views[tabKey], kept.customization, kept.shortcuts) = (kept, customization.current, shortcuts)
             pageSettings.apply(to: kept)
             customization.start()
-            if let turn = pendingTurns.removeValue(forKey: tabKey) { kept.revealTurn(turn) }
+            let turn = pendingTurns.removeValue(forKey: tabKey)
+            // An open on a subagent moves the kept page to it; with none, the page and its record stay as they were.
+            if let opened = AgentPaneShownSubagent(reveal: turn, session: session) { kept.model.shownSubagent = opened }
+            if let turn { kept.revealTurn(turn) }
             wire(kept.model, key: key, machine: tabKey.machine)
             track(key, in: store, machine: tabKey.machine)
             onPageBuilt?(key)
