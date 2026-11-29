@@ -265,7 +265,7 @@ test("row observation refreshes pinned clearance even when placement stays uncha
     const observed = dom.window.document.querySelector<HTMLElement>('.acpmux-row[data-row-id="t38-answer"]')!;
     expect(observer!.targets.has(observed)).toBe(true);
     await act(async () => {
-      observer!.callback([{ target: observed } as ResizeObserverEntry]);
+      observer!.callback([{ target: observed } as unknown as ResizeObserverEntry]);
       expect(upper.style.clipPath).toBe("inset(-4096px -4096px 56px -4096px)");
       expect(live.style.translate).toBe("0 -28.283092px");
     });

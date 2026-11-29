@@ -51,7 +51,7 @@ await requireBrowserLane("painted-frames-post-task.test.ts", async () => {
                   const samples: Sample[] = [];
                   const observers: ResizeObserver[] = [];
                   const loopErrors: string[] = [];
-                  addEventListener("error", (event) => {
+                  addEventListener("error", (event: ErrorEvent) => {
                     if (event.message.includes("ResizeObserver")) loopErrors.push(event.message);
                   });
                   let currentFrame = 0;
