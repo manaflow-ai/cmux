@@ -33,7 +33,7 @@ fn ios_verify_runs_off_macos_and_in_release_builds() {
 }
 
 fn git(dir: &std::path::Path, args: &[&str]) -> String {
-    let out = Command::new("git")
+    let out = std::process::Command::new("git")
         .arg("-C")
         .arg(dir)
         .args(args)
