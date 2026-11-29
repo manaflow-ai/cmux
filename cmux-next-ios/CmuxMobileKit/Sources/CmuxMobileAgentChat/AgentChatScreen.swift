@@ -687,8 +687,11 @@ struct AgentChatLoadingState: View {
 }
 
 /// Kept rows show while the chat is away from the Mac or catches up with it; after
-/// ``QuietStatusGate/threshold`` one quiet line by the composer says so
-/// (``AgentChatStore/connectionLine``). Never a pill over the rows.
+/// ``QuietStatusGate/threshold`` a small chip floats just above the composer
+/// (``AgentChatStore/connectionLine`` is its VoiceOver sentence). An overlay, never
+/// in the stack, so it pushes nothing up (Leo, 2026-11-21: "these messages should
+/// not be pushing up the text ... a symbol or short thing, not a sentence. stop
+/// layout shifting").
 struct AgentChatConnectionLine: View {
     let store: AgentChatStore
 

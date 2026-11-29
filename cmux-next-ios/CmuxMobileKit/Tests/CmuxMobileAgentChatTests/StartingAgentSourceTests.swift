@@ -119,8 +119,7 @@ import Testing
         #expect(store.loadingText == "Loading chat…")
         #expect(!store.loadingTextShows)
         // A slow history on a live link never says so, even past the threshold: only the link
-        // being down feeds the gate (#54838 took history loading out of it), and a waiting word
-        // is the limbo Leo asked to drop (2026-11-24).
+        // being down feeds the gate (#54838 took history loading out of it).
         #expect(!AgentChatStore(source: Slow(), quietStatus: QuietStatusGate(delay: .zero)).loadingTextShows)
     }
 
