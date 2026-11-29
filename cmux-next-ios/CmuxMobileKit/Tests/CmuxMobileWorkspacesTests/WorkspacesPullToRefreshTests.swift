@@ -65,13 +65,40 @@ import UIKit
         return Host(window: window, navigation: navigation, list: list, view: view)
     }
 
-    /// Gives the main run loop time (its display link draws the frames) until `done`, for at most 10 s.
-    /// A sleep, not `Task.yield()`: a main actor that only yields keeps the main queue hot, and a
-    /// loaded CI simulator left the slot open past the old 3 s bound (2026-11-27).
+    /// Counts the display frames the main run loop delivers, the clock the slot's slide runs on.
+    @MainActor
+    final class FrameCount: NSObject {
+        private(set) var count = 0
+        private var link: CADisplayLink?
+
+        override init() {
+            super.init()
+            let link = CADisplayLink(target: self, selector: #selector(tick))
+            link.add(to: .main, forMode: .common)
+            self.link = link
+        }
+
+        @objc private func tick() { count += 1 }
+
+        func stop() {
+            link?.invalidate()
+            link = nil
+        }
+    }
+
+    /// Gives the main run loop time (its display link draws the frames) until `done`, for at most
+    /// 600 delivered display frames (5 to 10 s of drawing; the slide settles in under 1 s).
+    /// The bound counts frames, not wall time: in the full kit run other suites hold the main actor
+    /// for seconds at a time, and a wall-clock bound ran out while no frame was drawn, catching the
+    /// slot halfway closed (38 of 60 pt, batch 46246862008, 2026-11-29; the 3 s bound before it,
+    /// 2026-11-27). A sleep, not `Task.yield()`: a main actor that only yields keeps the main queue
+    /// hot. 120 s of wall time stops a run whose display never draws.
     private func frames(until done: () -> Bool) async {
-        let deadline = CACurrentMediaTime() + 10
-        while !done(), CACurrentMediaTime() < deadline {
-            try? await Task.sleep(for: .milliseconds(10)) // test: polls the slide until a deadline
+        let drawn = FrameCount()
+        defer { drawn.stop() }
+        let cap = CACurrentMediaTime() + 120
+        while !done(), drawn.count < 600, CACurrentMediaTime() < cap {
+            try? await Task.sleep(for: .milliseconds(10)) // test: polls the slide until a frame bound
         }
     }
 
