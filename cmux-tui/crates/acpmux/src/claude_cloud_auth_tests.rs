@@ -416,16 +416,17 @@ fn no_plane_drops_nothing() {
     assert!(env.is_empty());
 }
 
-/// The files the cmux-vm image writes, byte for byte (`testdata/cmux_vm_image`, pinned to
+/// The cmux-vm image's managed settings, byte for byte, and the route lines of its model plane
+/// (`testdata/cmux_vm_image`; not the whole generated file, which stays out of git), pinned to
 /// `web/scripts/cmux-vm-image/bake.ts` `agentModelRouteFiles` and `vmGuestModelPlaneEnv` by
-/// `web/tests/vm-image-cmux-vm-model-route.test.ts`): an explicit Cloud Claude start on that
+/// `web/tests/vm-image-cmux-vm-model-route.test.ts`: an explicit Cloud Claude start on that
 /// image takes the team route. #54956's gate refused exactly this pair for 20+ h of production
 /// probes (2026-11-28 05:20Z on) while each side's own tests passed; a bake change or a gate
 /// change that refuses it again fails here, before an image ships.
 #[tokio::test]
 async fn the_cmux_vm_images_own_managed_route_is_a_team_start() {
     const MANAGED: &str = include_str!("testdata/cmux_vm_image/managed-settings.json");
-    const PLANE: &str = include_str!("testdata/cmux_vm_image/model-plane.env");
+    const PLANE: &str = include_str!("testdata/cmux_vm_image/model-plane-route.env");
     for kind in ["owner", "team"] {
         let m = machine(kind);
         std::fs::write(m.root.join("etc/cmux/model-plane.env"), PLANE).unwrap();
