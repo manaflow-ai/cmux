@@ -255,6 +255,66 @@ class StaleTestedBase(unittest.TestCase):
         self.assertIsNone(excuse.tested_base_of("HEAD is now at 74bb99df Some commit", HEAD))
 
 
+class StaleTestedBaseIsWordingOnly(unittest.TestCase):
+    """stale_tested_base changes only a refusal's text: every input gives the same excused/refused outcome as the code
+    before it (stale_tested_base always None), including when its compare read fails or is unreadable."""
+
+    @staticmethod
+    def outcome(gh, before):
+        """('excused', lines) or ('refused', text) for judge on GH; BEFORE: as the code was without stale_tested_base."""
+        patch = (unittest.mock.patch.object(excuse, "stale_tested_base", lambda *a: None) if before
+                 else unittest.mock.patch.object(excuse, "stale_tested_base", excuse.stale_tested_base))
+        with patch:
+            try:
+                return "excused", excuse.judge(REPO, "feat-cmux-next", HEAD, [10], gh)
+            except excuse.Refused as refused:
+                return "refused", str(refused)
+
+    @staticmethod
+    def compare_answers(answer):
+        """A StaleTestedBaseGitHub whose compare of the tested base with the base pass returns or raises ANSWER."""
+        gh = StaleTestedBaseGitHub()
+        json = gh.json
+
+        def answered(route, *, paginate=False):
+            if f"/compare/{STALE_TESTED_BASE}...{NEW_BASE_SHA}" in route:
+                if isinstance(answer, BaseException):
+                    raise answer
+                return answer
+            return json(route, paginate=paginate)
+        gh.json = answered
+        return gh
+
+    CASES = {
+        "stale tested base": lambda: StaleTestedBaseGitHub(),
+        "no merge-ref line": lambda: StaleTestedBaseGitHub(merge_line=False),
+        "compare refused": lambda: StaleTestedBaseIsWordingOnly.compare_answers(excuse.Refused("REST quota spent")),
+        "compare errors": lambda: StaleTestedBaseIsWordingOnly.compare_answers(RuntimeError("HTTP 502")),
+        "compare not a dict": lambda: StaleTestedBaseIsWordingOnly.compare_answers(["unreadable"]),
+        "compare no status": lambda: StaleTestedBaseIsWordingOnly.compare_answers({}),
+        "compare behind": lambda: StaleTestedBaseIsWordingOnly.compare_answers({"status": "behind"}),
+        "excused red (FakeGitHub)": lambda: FakeGitHub(),
+    }
+
+    def test_every_case_keeps_its_verdict_and_only_the_stale_one_changes_its_words(self):
+        for name, make in self.CASES.items():
+            before, after = self.outcome(make(), before=True), self.outcome(make(), before=False)
+            with self.subTest(case=name):
+                self.assertEqual(before[0], after[0])
+                if name == "stale tested base":
+                    self.assertEqual(after[0], "refused")
+                    self.assertIn("tested a stale base", after[1])
+                    self.assertIn("is not red on", before[1])
+                else:
+                    self.assertEqual(before, after)
+
+    def test_a_failed_compare_keeps_the_old_refusal(self):
+        for name in ("compare refused", "compare errors", "compare not a dict", "compare no status"):
+            with self.subTest(case=name):
+                verdict, said = self.outcome(self.CASES[name](), before=False)
+                self.assertEqual(verdict, "refused")
+                self.assertIn(f"'{SWIFT}' is not red on feat-cmux-next run 20", said)
+
 class TwoWorkflowGitHub(FakeGitHub):
     """FakeGitHub with a second workflow (8, its head run 11), GraphQL refused, and glaeda-gh's sweep guard on job-list
     reads: past GUARD distinct lists read live it refuses as glaeda-gh does. live_lists: the run ids read live."""

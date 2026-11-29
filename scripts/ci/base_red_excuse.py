@@ -10222,7 +10222,13 @@ def stale_tested_base(repo: str, tested_base: str | None, base_run: dict, github
     if (tested_base is None or not re.fullmatch(r"[0-9a-f]{40}", tested_base)
             or not re.fullmatch(r"[0-9a-f]{40}", tested) or tested == tested_base):
         return None
-    if github.json(f"repos/{repo}/compare/{tested_base}...{tested}?per_page=1").get("status") != "ahead":
+    # Wording only: this runs where the red is refused anyway, so a compare that fails or reads as anything but a
+    # dict keeps the old refusal; it never turns that refusal into an error, a quota stop or an excuse.
+    try:
+        compared = github.json(f"repos/{repo}/compare/{tested_base}...{tested}?per_page=1")
+    except Exception:  # noqa: BLE001 (any failure: the old refusal stands)
+        return None
+    if not isinstance(compared, dict) or compared.get("status") != "ahead":
         return None
     return f"{tested_base[:12]}, behind {tested[:12]}, the commit base run {base_run['id']} passed it at"
 
