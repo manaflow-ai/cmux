@@ -445,6 +445,14 @@ typedef struct CmuxRdClipboard CmuxRdClipboard;
 
 /* The largest clipboard text, UTF-8 bytes (1 MiB). */
 #define CMUX_RD_CLIPBOARD_MAX_TEXT 1048576u
+/* The largest image, or files together, in bytes (16 MiB; added in ABI 9, additive). */
+#define CMUX_RD_CLIPBOARD_MAX_MEDIA 16777216u
+/* An item's kind (cap "clipboard.media"): UTF-8 text, PNG bytes, or files in a container of,
+   per file, a big-endian u16 name length, the UTF-8 name (one path component),
+   a big-endian u64 data length and the data. */
+#define CMUX_RD_CLIPBOARD_KIND_TEXT 0u
+#define CMUX_RD_CLIPBOARD_KIND_PNG 1u
+#define CMUX_RD_CLIPBOARD_KIND_FILES 2u
 /* A pop_frame buffer this large always holds one framed part. */
 #define CMUX_RD_CLIPBOARD_FRAME_MAX 16645u
 
@@ -474,6 +482,22 @@ int32_t cmux_rd_clipboard_on_control(CmuxRdClipboard *clipboard, const uint8_t *
                                      const uint8_t **text, size_t *text_len);
 /* Texts and parts refused so far, both directions (0 for NULL). */
 uint64_t cmux_rd_clipboard_dropped(const CmuxRdClipboard *clipboard);
+/* Cap "clipboard.media" (images and files, same control-only rule).
+   Turns media on when welcome lists "clipboard.media"; call once right after
+   cmux_rd_clipboard_new (it starts a fresh sync). CMUX_RD_OK. */
+int32_t cmux_rd_clipboard_set_media(CmuxRdClipboard *clipboard, bool media);
+/* The viewer's clipboard holds an item of kind (CMUX_RD_CLIPBOARD_KIND_*): 1
+   queued, 0 the host has it, CMUX_RD_ERR_TOO_LARGE over its bound (counted),
+   CMUX_RD_ERR_INVALID for malformed bytes, an unknown kind, or media while off. */
+int32_t cmux_rd_clipboard_offer_item(CmuxRdClipboard *clipboard, uint32_t kind,
+                                     const uint8_t *bytes, size_t len);
+/* Like on_control, for any item: 1 when one completed, with *kind and
+   *bytes/*bytes_len set (valid until the next call on this handle); 0 for a
+   part or another message; CMUX_RD_ERR_TOO_LARGE or CMUX_RD_ERR_INVALID for a
+   refused part. on_control (text only) takes a completed image or files as
+   received and returns 0. */
+int32_t cmux_rd_clipboard_on_control_item(CmuxRdClipboard *clipboard, const uint8_t *json, size_t len,
+                                          uint32_t *kind, const uint8_t **bytes, size_t *bytes_len);
 
 /* ---- Remote browser tab client (cmux.rb/1 viewer reducer, ABI 2) ----
    One client per rb session of a remote tab: make a new one for each rb.open
