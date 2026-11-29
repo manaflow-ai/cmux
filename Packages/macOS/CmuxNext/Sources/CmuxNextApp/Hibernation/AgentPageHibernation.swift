@@ -391,9 +391,10 @@ extension AgentPageHibernation {
             let storage = key.relaunchStorageKey(duplicateIDs: duplicates)
             let newTab = view.model.newTab != nil || tabs.newTabPages[key] != nil
             let reserved = tabs.tabStores[key] === services.daemon.store && tabs.tabStores[key]?.reservedWorkspace?.tabKey == key.key && view.isUntouchedNewTab
+            let capture = AgentPaneHibernationCapture(view: view)
             byBrowser[browser] = CEFChatRendererRecycle.tabPage(
                 key: storage, newTab: newTab, reservedUntouched: reserved,
-                exemption: newTab ? nil : agentPages.recycleExemption(storage), shown: AgentPaneHibernationCapture(view: view).isOnScreen)
+                exemption: newTab ? nil : agentPages.recycleExemption(storage), shown: capture.isOnScreen, inSight: capture.isInSight)
         }
         for view in services.newTabSpares.spares + tabs.retirer.keptPages.map({ $0.view }) {
             if let browser = Self.recycleBrowserID(of: view) { byBrowser[browser] = .spare }
