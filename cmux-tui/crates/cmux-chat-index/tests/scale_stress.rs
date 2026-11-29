@@ -611,22 +611,33 @@ fn at_scale_budgets() {
     const BIG_ROW_TEXT: usize = 10_500;
     let started = Instant::now();
 
-    // A rescan with nothing changed: a stat per chat, so its CPU per chat at 10,789 chats stays
-    // within 3x of that at 1,079 (a rescan that reads, parses or sorts per pair grows past it).
-    let warm_ms_per_chat = |chats: usize| {
+    // A rescan with nothing changed: a stat per chat and no read, so its CPU per chat at 10,789
+    // chats stays within 5x of that at 1,078. Both corpora stay built and are timed in turns, best
+    // of 5 each, so a cache or a neighbour warms both alike. Kernel time is in it (a stat is mostly
+    // kernel): runs on one machine put the ratio at 1.1-3.3x; a rescan that reads each transcript
+    // again, or does per-chat work for every chat (n squared), is 10x or more.
+    let build = |chats: usize| {
         let home = tempfile::tempdir().unwrap();
         let corpus = Corpus::build(home.path(), chats);
         let mut index = ChatIndex::new(corpus.roots());
         index.rescan_all();
         assert_eq!(index.len(), chats);
-        let bytes = bytes_read(|| assert!(index.rescan_all().is_empty()));
-        let ms = best_cpu_ms(3, || assert!(index.rescan_all().is_empty()));
-        (ms / chats as f64, bytes, home, corpus, index)
+        (home, corpus, index)
     };
-    let (small_ms, _, _small_home, _, _) = warm_ms_per_chat(CHATS / 10);
-    eprintln!("small corpus: {:.1} s", started.elapsed().as_secs_f64());
-    let (big_ms, warm_bytes, home, corpus, mut index) = warm_ms_per_chat(CHATS);
-    eprintln!("{CHATS} chats built, scanned, rescanned: {:.1} s", started.elapsed().as_secs_f64());
+    let (_small_home, _, mut small) = build(CHATS / 10);
+    let (home, corpus, mut index) = build(CHATS);
+    eprintln!(
+        "{CHATS} and {} chats built and scanned: {:.1} s",
+        CHATS / 10,
+        started.elapsed().as_secs_f64()
+    );
+    let warm_bytes = bytes_read(|| assert!(index.rescan_all().is_empty()));
+    let (mut small_ms, mut big_ms) = (f64::INFINITY, f64::INFINITY);
+    for _ in 0..5 {
+        small_ms = small_ms.min(best_cpu_ms(1, || assert!(small.rescan_all().is_empty())));
+        big_ms = big_ms.min(best_cpu_ms(1, || assert!(index.rescan_all().is_empty())));
+    }
+    let (small_ms, big_ms) = (small_ms / (CHATS / 10) as f64, big_ms / CHATS as f64);
     eprintln!(
         "warm rescan: {:.1} us/chat at {} chats, {:.1} us/chat at {CHATS}, {warm_bytes} bytes read",
         small_ms * 1e3,
@@ -639,13 +650,14 @@ fn at_scale_budgets() {
          unchanged transcripts, not read them"
     );
     assert!(
-        big_ms <= small_ms * 3.0 + 0.002,
+        big_ms <= small_ms * 5.0 + 0.002,
         "a rescan with nothing changed took {:.1} us CPU per chat at {CHATS} chats, {:.1} at {}: \
          its cost per chat grows with the corpus",
         big_ms * 1e3,
         small_ms * 1e3,
         CHATS / 10
     );
+    drop(small);
 
     // The first page All chats reads: the page, not the corpus.
     let page_ms = best_cpu_ms(20, || assert_eq!(first_page(&index).len(), PAGE));
@@ -656,10 +668,8 @@ fn at_scale_budgets() {
     let big = 9_999_999;
     let big_file = claude_file(&corpus.projects, big);
     {
-        let mut out = std::io::BufWriter::with_capacity(
-            1 << 20,
-            std::fs::File::create(&big_file).unwrap(),
-        );
+        let mut out =
+            std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&big_file).unwrap());
         let prompt = claude_line(big, "user", "the one big chat ✓");
         let answer = claude_line(big, "assistant", &"z".repeat(BIG_ROW_TEXT));
         writeln!(out, "{prompt}").unwrap();
