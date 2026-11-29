@@ -16,16 +16,6 @@ import { chromium, type Browser, type Page } from "playwright";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 
-// Fonts loaded and every transition but the marquee finished, then two frames: a condition, not a clock.
-const settled = (page: Page) =>
-  page
-    .waitForFunction(
-      () =>
-        document.fonts.status === "loaded" &&
-        document.getAnimations().every((a) => a.id === "cmux-ambient:marquee" || a.playState !== "running"),
-    )
-    .then(() => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
-
 await requireBrowserLane("received-line-align.test.ts", async () => {
   setDefaultTimeout(180_000);
   const ENTRY = "agent-pane.remote-sender";
@@ -52,6 +42,13 @@ await requireBrowserLane("received-line-align.test.ts", async () => {
   });
 
   const LINE = ".cv-received > .cv-agentmsg__line";
+  // Fonts loaded and every transition but the marquee finished: a condition, not a clock.
+  const settled = (page: Page) =>
+    page.waitForFunction(
+      () =>
+        document.fonts.status === "loaded" &&
+        document.getAnimations().every((a) => a.id === "cmux-ambient:marquee" || a.playState !== "running"),
+    );
 
   const open = async (variant: string, width: number): Promise<Page> => {
     const port = (server.httpServer!.address() as { port: number }).port;
@@ -149,16 +146,11 @@ await requireBrowserLane("received-line-align.test.ts", async () => {
       expect(cut).toBeGreaterThan(2);
       await host.hover();
       // The tabs' clock (ui/titleFade.ts MOTION_MARQUEE): 0.6s at rest, then 40px/s; wait until it has moved.
-      await host.evaluate(
+      await page.waitForFunction(
         (node) =>
-          new Promise<void>((done) => {
-            const tick = () =>
-              (node as HTMLElement).dataset.marquee !== undefined &&
-              (Number.parseFloat(getComputedStyle(node).textIndent) || 0) < -2
-                ? done()
-                : requestAnimationFrame(tick);
-            tick();
-          }),
+          (node as HTMLElement).dataset.marquee !== undefined &&
+          (Number.parseFloat(getComputedStyle(node as HTMLElement).textIndent) || 0) < -2,
+        await host.elementHandle(),
       );
       const moving = await host.evaluate((node) => ({
         marquee: (node as HTMLElement).dataset.marquee !== undefined,
@@ -172,13 +164,9 @@ await requireBrowserLane("received-line-align.test.ts", async () => {
       // Off the line: 30px above or below it.
       const line = (await page.locator(LINE).first().boundingBox())!;
       await page.mouse.move(2, line.y > 40 ? line.y - 30 : line.y + line.height + 30);
-      await host.evaluate(
-        (node) =>
-          new Promise<void>((done) => {
-            const tick = () =>
-              (node as HTMLElement).dataset.marquee === undefined ? done() : requestAnimationFrame(tick);
-            tick();
-          }),
+      await page.waitForFunction(
+        (node) => (node as HTMLElement).dataset.marquee === undefined,
+        await host.elementHandle(),
       );
       const back = await host.evaluate((node) => ({
         marquee: (node as HTMLElement).dataset.marquee !== undefined,
