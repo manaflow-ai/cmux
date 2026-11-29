@@ -135,6 +135,15 @@ def rust_enum_variants(source: str, name: str) -> set[str]:
     )
 
 
+def wire_enum_variants(source: str, name: str) -> set[str]:
+    """A wire enum's variants without a tolerant reader's unit `Unknown` (cmux#67458: the
+    catch-all for a name a newer peer sends, never a name of the protocol itself)."""
+    variants = rust_enum_variants(source, name)
+    if re.search(r"(?m)^    Unknown[ \t]*,?[ \t]*(?://.*)?$", rust_enum_body(source, name)):
+        variants.discard("Unknown")
+    return variants
+
+
 def camel_to_kebab(name: str) -> str:
     return re.sub(r"(?<!^)(?=[A-Z])", "-", name).lower()
 
@@ -1259,14 +1268,13 @@ def secondary_protocols() -> dict[str, object]:
     )
     provider_requests = {
         camel_to_snake(name)
-        for name in rust_enum_variants(provider_source, "ProviderRequest")
+        for name in wire_enum_variants(provider_source, "ProviderRequest")
     }
     # `Unknown` is how a reader takes an event a newer provider sends (#67458), not an event on
     # the wire.
     provider_events = {
         camel_to_snake(name)
-        for name in rust_enum_variants(provider_source, "ProviderEvent")
-        if name != "Unknown"
+        for name in wire_enum_variants(provider_source, "ProviderEvent")
     }
 
     agent_source = strip_rust_comments(
@@ -1274,7 +1282,7 @@ def secondary_protocols() -> dict[str, object]:
     )
     agent_messages = {
         camel_to_snake(name)
-        for name in rust_enum_variants(agent_source, "Message")
+        for name in wire_enum_variants(agent_source, "Message")
     }
 
     management_source = strip_rust_comments(
