@@ -106,8 +106,8 @@ final class CEFLayerHosting {
     /// Off: no resize waits on a page (``ResizeNeverWaitsTests``); `CMUX_CEF_RESIZE_FENCE=1` is a measured arm.
     nonisolated static let resizeFenceAllowed = ProcessInfo.processInfo.environment["CMUX_CEF_RESIZE_FENCE"] == "1"
     /// The GPU's deadline for a page's frame at its new size, in ms (`CMUX_CEF_RESIZE_FENCE_MS`); 0 takes one refresh of
-    /// the fastest display, at least 8 ms. The window's commit waits at most this and one refresh more, in the render
-    /// server, never on the main thread.
+    /// the fastest display, at least 8 ms. The window's commit waits in the render server at most this and one refresh
+    /// more, and the next step's drawing waits on the main thread for it (`CABackingStoreSynchronize`): why it is off.
     /// `CMUX_CEF_LIVE_RESIZE_SYNC_MS` / `CMUX_CEF_DRAG_RESIZE_SYNC_MS`: how long a page waits for its frame at the new
     /// size in a window's live resize / a divider drag (an A/B on one build; 0, the default, never waits).
     nonisolated static let liveResizeSyncOverrideMs = Int32(ProcessInfo.processInfo.environment["CMUX_CEF_LIVE_RESIZE_SYNC_MS"] ?? "") ?? 0

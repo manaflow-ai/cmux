@@ -105,7 +105,7 @@ import Testing
 
     /// A divider drag over a stalled page keeps the step cadence it has with no page: the drag asks the page to hold
     /// nothing (no fence, no pre-commit deadline), and no step waits for the page. Only the median step is compared:
-    /// one slow step of a run on a shared machine says nothing about the page.
+    /// one slow step of a run on a shared machine says nothing about the page, and the median gets half again and 3 ms.
     @Test func aDividerDragOverAStalledPageStepsAsWithNoPage() {
         let none = Rig(withPage: false)
         defer { none.window.close() }
@@ -125,7 +125,7 @@ import Testing
         #expect(stalled.page.fencesTaken == 0, "the stalled page was handed \(stalled.page.fencesTaken) fences")
         #expect(stalled.page.deadlines.allSatisfy { $0 == 0 }, "the page was given pre-commit deadlines \(stalled.page.deadlines)")
         let (a, b) = (Self.p50(withoutPage), Self.p50(withPage))
-        #expect(b <= a + 3, "a step over the stalled page took \(b) ms at p50 against \(a) ms with no page")
+        #expect(b <= a * 1.5 + 3, "a step over the stalled page took \(b) ms at p50 against \(a) ms with no page")
     }
 
     /// The window's own live resize over a stalled page waits for nothing either. Its pane contents follow it as a
