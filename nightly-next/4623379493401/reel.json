@@ -1,0 +1,1101 @@
+{
+  "version": 1,
+  "build": "4623379493401",
+  "notes": "notes/4623379493401.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 66407,
+      "title": "Cloud chats keep their drawn rows when the machine comes back before it lists the chat",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66190,
+      "title": "cmux-rd release: make the tag with an App token that has workflows: write",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66956,
+      "title": "Show a Cloud machine's desktop as a plain pane with the cloud icon",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66736,
+      "title": "webviews: a person's adjacent messages keep the turn gap, room for each one's icons (c-098931f460)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66776,
+      "title": "tests: broker allowlist copy matches hq graphql-allowlist.json (baseRef, mode, message fields)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65323,
+      "title": "acpmux chat text: a short query reads one message per chat, and skips chats without its bytes",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66814,
+      "title": "fix(composer): tray band keeps its height in a capped floating dock; hat-line-gap and persistent-scrollbar tests follow the borderless card",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66815,
+      "title": "cmux-vm image: a failing agent-tools-link check names itself",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66110,
+      "title": "transcript-long-chat-updates: its ResizeObserver delivers the initial observation, as the browser's does",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/66110/hv-566f8dd4a348-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 66806,
+      "title": "ci: billing test-mode secrets: a missing Stripe key skips the push check with its reason; the comment says no environment holds the key",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66817,
+      "title": "cargo-groups: a giant's ThinLTO bin takes the giant lock too",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66719,
+      "title": "ci: one python fetch for the fleet client, no curl, loud on failure",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66527,
+      "title": "acpmux: ssh paths stand by while an owned transport carries (184 ssh procs → 0)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 64632,
+      "title": "fix(next): field hang 08eb54bd9c: daemon(forTab:) builds no machine list; the symbol map names Swift from the dSYM",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66054,
+      "title": "fix: cmux-mobile-ffi calls its release workflow instead of dispatching it (403 rate limit)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 64715,
+      "title": "cmux-tui-core: surface/worker admission below server (RFD 0174 server cycle step 3)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66772,
+      "title": "ci: default-on switches read unset as on; ios-fast test expects agent-cli-hybrid kept",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66812,
+      "title": "relaunch-restore: read the chat page's own marks on a round that never got usable",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 39287,
+      "title": "webviews: delete dead prototypes, design boards and orphan modules",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/39287/hv-ff13ac1f7448-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 66723,
+      "title": "CI router: search each helper token once, and bound the walk",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 57412,
+      "title": "agent pane: new chats keep the last permission mode, one bucket for Cloud + Auto and one for This Mac",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66095,
+      "title": "acpmux tests: env-cluster base reds (ssh master, bwrap scratch, ls states, cloud auth, liveness budgets, codex args, token race)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66305,
+      "title": "ci(superseded cancel): spend the CI pool Apps' hours, hold github.token at a floor",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66596,
+      "title": "acpmux: restart the agent before a repeated refused-connection retry",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 58084,
+      "title": "ci: fix guard-group base reds (edit events, bounded checks, short timeouts, noclobber, step table)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66647,
+      "title": "chat-size ladder: read rssIdle after the daemon's quiet trim, keep rssAfterAttach",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66847,
+      "title": "ci: base linux guard reds: rollout-step runner matches its main twin; step-table test reads #66085 and #66350",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66562,
+      "title": "acpmux: a joined machine's 401 is the route's, waited out and continued",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66741,
+      "title": "iOS kit tests: cap Swift Testing width at the cores on every CI run",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66643,
+      "title": "ci: fleet test-compile runs once at the land handoff, not on each push of a labeled head",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66311,
+      "title": "acpmux: every socket uid check survives a peer that already closed (the rest of #65889's class)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66879,
+      "title": "ci: swift-test-compile says no verdict after 180 s of no record, not 600 s",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66182,
+      "title": "Cloud start: the CLI message names which acpmux check refused a Claude route",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66651,
+      "title": "cmux-host updater: report turns_lost on the swap (turns its restarts cut)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66856,
+      "title": "rust-workspaces: a test binary silent for 10 min ends red instead of at the 45-min timeout",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66713,
+      "title": "cmux-vmd: POST /v1/vms/{id}/snapshot on the own-host contract",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66645,
+      "title": "cmux fs stranded --json: the work on a machine no other tier holds (RFD 0218 step 1)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66733,
+      "title": "nightly: read NIGHTLY_NEXT_WRITER again on a transient network error",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66341,
+      "title": "acpmux: the usage pass keeps each chat's launch env instead of rebuilding it every pass (daemon CPU spin)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66725,
+      "title": "ci(cmux-tui): raise feat-cmux-next first-attempt build cap from 40 to 75 min",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65403,
+      "title": "ios-fast: count the Linux app build's shadow agreement for the route 9 cutover (RFD 0051)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66868,
+      "title": "cmux-next media: the clips' clock reads the tour job's 180 min cap without PyYAML",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66581,
+      "title": "base red fix: CmuxScreenKitTests declared name-first; web OTA test reads cas.json as the last upload",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66680,
+      "title": "ci: App Store shelf keeps its own cargo seed; machine channel journey ends by a deadline",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66129,
+      "title": "cmux-remote: make-before-break for a suspected link (RFD 0164 A4)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 64900,
+      "title": "acpmux: a move asks its target for the chat's recorded env (RFD 0181 B7 step 7)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65048,
+      "title": "vault-env: daemon op for Settings › Environment (RFD 0222 (c)1)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66648,
+      "title": "acpmux: read JSON members with get, not indexing, so the panic ratchet is back under its baseline",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66686,
+      "title": "fix: hat-composer-icon-grid follows the one-size composer glyphs and the stacked hat mark",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65331,
+      "title": "infinite chats: offscreenMotion reads motions once a frame, not once a commit (fling p95 66.6 -> 50.1 ms at 100k)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/65331/hv-de49f3764b13-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 66851,
+      "title": "chat-move readback: a fresh chat name per start try, every try's answer kept",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66789,
+      "title": "ui-proof-look: resolve the nightly's short CMUXCommit before fetching it",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66702,
+      "title": "measure: replay-qos-sweep runs every --load-qos arm in one step",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 63388,
+      "title": "acpmux mcp: inbox_read of an unknown thread id errors or reads its one same-shape thread",
+      "author": "quota-goblin-9012[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 64608,
+      "title": "egress: gate the five base sites; run the new-sites check on every PR head",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66660,
+      "title": "cmux-machine-channel: the ring gate holds a build whose swaps cut turns (census turns_lost)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66205,
+      "title": "device-hub: document our own TURN relay settings (TURN_SELF_*) as secrets",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66655,
+      "title": "cmux NEXT Cloud: a repository chat's remote approvals run beside its clone",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66676,
+      "title": "base red fix: cmux-next guards (release profile, CI wiring)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66601,
+      "title": "cmux-vm: create-queue read carries the address census as counts",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66497,
+      "title": "cmux NEXT updates: under Notify Only a found update shows the sidebar card (cmux#66319)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66867,
+      "title": "Cloud chat: a credential read this Mac misses for a moment is retried, not a 'temporarily unavailable' dead end (cmux#66354)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66602,
+      "title": "cloud journey: the reserved home chat waits for a named spare, so warm-home runs",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 47189,
+      "title": "cnx iPhone: coalesce and memoize the subagent transcript and Event Inspector lists",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66532,
+      "title": "Fix: failed commands say so again on their rows and folds",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 61503,
+      "title": "Settings: read appearance.fontSmoothing before launch in one Rust call",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66606,
+      "title": "ci guards: fix feat-cmux-next guard reds (actionlint, Xcode, green marker, fleet client, compile cache, runner pool, cache keys, trigger paths)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 46410,
+      "title": "Artifacts: file text and revision changes are selectable and copyable, as chat text is",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/46410/hv-303695cfdea9-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 66522,
+      "title": "Agent chat: a turn's start and end draw the pane and the composer once each",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66802,
+      "title": "chat move readback: print the zstd level each link class learned",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65502,
+      "title": "First-run setup: the Classic import waits for a card Meet Chief holds back",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/65502/hv-fe504517582b-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 66220,
+      "title": "acpmux: an explicit Cloud Claude start takes the image's managed edge route instead of refusing it",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 61705,
+      "title": "Follow a chat's rename in the workspace its name pinned",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/61705/hv-0b5bd9846ae7-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 66582,
+      "title": "fix(cmux-pty): a write past its room wait still never ends after an ESC",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66689,
+      "title": "ci: CI_PR_FULL_AT_LAND=1 gives web-browser, ios and mac linux's one-shot land rule (unset: as before)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 64180,
+      "title": "gallery health: queued-user-footer and model-picker account card reds on base",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/64180/hv-5e616e676b94-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 66550,
+      "title": "perf cron: a 401 token does not end the read walk; cloud-claim reads walk the pool tokens",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 63855,
+      "title": "Fix Cloud chat start failures: name what failed (machine, clone, usage, sign-in) and the next step instead of raw host text",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66575,
+      "title": "Agent chat: a message sent mid-turn folds the stretch before it, the turn goes on under it",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66617,
+      "title": "cmux-tui: a Cloud chat person counts as a person attach for wake echo",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66837,
+      "title": "acpmux parity gate: allow the cmux tools' measured cost on codex and opencode",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66832,
+      "title": "screen-share-replay: when the tab has no window, open one and replay into a tab that reports a window",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66039,
+      "title": "projection: a scroll-up step costs the new rows, not everything loaded (45 ms -> 6 ms at 100k rows)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66613,
+      "title": "side-instance: the copy's CLI talks to the copy, in every measure script",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66826,
+      "title": "Cloud resume: dial on the first started record and release a waking send on the link (cmux#66354)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66332,
+      "title": "fix(next): Linux action exporter lists ActionCatalogRust.swift; a guard fails a PR that breaks the list",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66792,
+      "title": "web: split parkRow and restoreVm under the complexity limit",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66652,
+      "title": "Agent chat: a parked chat tab keeps its rows drawn (no blank transcript on switch back)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 57832,
+      "title": "Cloud folder menu: after Connect GitHub, Add project opens again on the repositories (#55104)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65970,
+      "title": "docs/privacy.md: list byo_endpoint.rs provider hosts, drop duplicate host rows (base red)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66490,
+      "title": "webviews tests: eight turn and thread files green on feat-cmux-next",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66731,
+      "title": "test(pr_status): set GH_TOKEN when CI passes it empty",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 61059,
+      "title": "AutoCloud move card: refresh on setting change, already count, honest apply progress (#59280 follow-ups)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65978,
+      "title": "launch recorder: paint Chromium pages over the window server's blank page areas",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65918,
+      "title": "app FFI macOS cross shadow: one export list, strip leftover bitcode (fix base red)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66774,
+      "title": "dev-loop startup_loop: let the console-session app bind its socket",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66304,
+      "title": "CmuxNext tests: read the phone's Cloud links through MobileCloudLinksReader (pr-pipeline-mac base red, #58953)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66222,
+      "title": "cmux-history: url_stats for the omnibox seed, two-letter words through the trigram index (RFD 0189)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66636,
+      "title": "cloud-chat-proof: the Claude connect waits for the app's acpmux daemon",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65459,
+      "title": "Chat launch probe: let the composer echo a typed-ahead key",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66599,
+      "title": "cmux-vmd: resume a paused machine on its next guest call; opt-in idle pause",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 61725,
+      "title": "iOS kit tests: match shipped connection, composer and tab behavior; wait on conditions, not fixed time",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66717,
+      "title": "measure: build at a commit keeps exclude-only sparse patterns (step-source omit)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 63787,
+      "title": "ci: workflow-shape guards run on PRs and landing heads (base-red escape bucket)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66712,
+      "title": "ci: the base names the merges that take a cmux-tui crate over its panic-ratchet row",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65178,
+      "title": "Gallery health fix: centre the live count's mark in the glyph slot; ready-time rows",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/65178/hv-b24b96be1f27-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 65799,
+      "title": "iOS chat: pin RFD 0215 arrival order and queue dock",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65788,
+      "title": "acpmux: hold the daemon's own scale-up while the sr2 pool sheds with no Codex room (RFD 0205 3.6, flag off)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66665,
+      "title": "acpmux: session info --fields reads a peer chat's mirrored row when it holds the fields",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66744,
+      "title": "Browser: ask macOS for Screen Recording before a Chromium screen share, and say how to turn capture grants on",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65414,
+      "title": "webviews: fix surface-bypass red on base (HatHeadDeck tooltips, unused backdrop rule)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66752,
+      "title": "tab-readback: startup AX read waits up to 45 s and keeps raw driver replies",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66472,
+      "title": "fix(sidebar): Cmd-Shift-T draws the reopened workspace once, at its old place (#66274)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65862,
+      "title": "cmux-mobile-link: the dev network switches turn off the direct LAN, tailnet and hub racers too",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66637,
+      "title": "fix(composer): location chips' chevron sits 3-8 px after its words",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66523,
+      "title": "acpmux: name each peer machine in daemon stats",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 58245,
+      "title": "egress: seeded-secret capture tests for 9 cli sites, none rows for 2",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 63139,
+      "title": "Generate local conversation history and snapshot requests",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66649,
+      "title": "webviews test: make real-acpmux's state dir owner-only whatever the umask",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65790,
+      "title": "acpmux: offer_now(command): an install is offered another machine at once (download bridge gap 3, Rust half)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66057,
+      "title": "Agent chat: reply stays whole after Worked for when a notice lands mid-reply; no hyphen wraps in inline code",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/66057/hv-6dfe404a61f2-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 66671,
+      "title": "chat: the Normal level draws no thoughts, for every harness",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66603,
+      "title": "fix(chat snapshot): the live placeholder hides while the copy's prompt field holds text",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66471,
+      "title": "Session Info: every Sources link opens (web, local, file, cmux://)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65379,
+      "title": "ios-fast: the app build on the build fleet's Linux pool (RFD 0051 route 9), shadow by default",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66739,
+      "title": "cloud-journey: time the agent's start and first-text observer on the preminted client session under --cmux too",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66537,
+      "title": "acpmux new: an agent's --cwd/-w on a person's machine is refused with the next step",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66628,
+      "title": "cmux-remote: dial a relay's last good addresses while its name will not resolve",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66696,
+      "title": "fix(agent pane): a file drag rings only the composer that takes the drop, never the chat parked under New Tab (#66531)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66589,
+      "title": "cueval: record system alerts seen during a trial",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66551,
+      "title": "screen-share-vs-pair-launch: pass your own lease; take dotted fleet names",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65961,
+      "title": "readback: a display-queue timeout (exit 75) is reported as the queue, not as a worker failure",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66726,
+      "title": "Agent chat: a running turn's row write reads only the calls it did not have for PR links",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66517,
+      "title": "fix: wrap-clean-frames waits out the deferred growth before reading rest",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66692,
+      "title": "base red fix: cascade, runner label policy and runs-on label guards follow the deliberate runner changes",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66610,
+      "title": "ci: swift-linux listed group fetches the fleet client with python3, not curl (move build to fleet pool)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66690,
+      "title": "Model picker: a harness switch opens the menu on the harness the chip names (#66540)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66622,
+      "title": "fix(picker): Cloud pickers list only what the Cloud machine runs",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66012,
+      "title": "cloud chat status: a failed turn answers why (message)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66235,
+      "title": "Generate resize-attached-view and snapshot-request from the schema",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66130,
+      "title": "transcript: New since you looked rides the closest Worked for, also between steers",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/66130/hv-ba9071fe19da-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 66691,
+      "title": "fix(new tab): the split field's one-line floor reads the line it draws",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66257,
+      "title": "acpmux test: replies carried across a compact turn and a steered notice go to their own turns",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66298,
+      "title": "base red: cmux-tui-lib takes reqwest form; lib-deps check compares features",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66697,
+      "title": "ci: ios verify (auto) keeps one run-name (base fix: every dispatch 422s)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65612,
+      "title": "webviews: retried first reply keeps its own clock; live-line tests follow #62398 and #50146",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66046,
+      "title": "Swift-out slice C: sidebar_rules (join hold, insert motion, labels, seed, needs-you, folds)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66666,
+      "title": "fix: composer-grow-motion-off waits for the growth a frame after the key (#48134)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66072,
+      "title": "browser.page.screenshot: CI test builds may capture loopback pages",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/66072/hv-971ea8e8f184-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 64350,
+      "title": "Fix Cloud chat start: name a Cloud chat that never draws in a minute, with Retry",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/64350/hv-ff5862a295e8-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 63807,
+      "title": "RFD 0062: Chromium page host pushes call one fixed function with their data (-27% renderer push growth)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/63807/hv-f502b317276e-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 65808,
+      "title": "ci: run the browser-host Linux notices check on pull requests",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 64801,
+      "title": "cmux-tui-core: move machine_state_push out of server (RFD 0174 step 3b)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66073,
+      "title": "Agent chat: a streamed reply no longer restyles later siblings through the focus-ring gate (Lucas #44727 on fresh base)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/66073/hv-b2fcc850bc09-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 66629,
+      "title": "Model picker: a launcher harness's chats name the composer's default account, never \"SR2 token\" (#66547)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66197,
+      "title": "Cloud GitHub: VMs use the person's own GitHub login by default; the App links every installation they reach (#66109)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66181,
+      "title": "Cloud: explicit --provider through Rust start-chat (carries #63026 onto feat-cmux-next)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65412,
+      "title": "acpmux: read a slow login shell again in the background, so a bake's restart caches login-env.json",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66598,
+      "title": "cloud: a chat's credential read enrolls an unproven own acpmux instead of failing every start",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66404,
+      "title": "Base guard reds: list palette_coverage_gate.py as a check path; nightly step coverage for the R2 variant rebuild",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66684,
+      "title": "ci: ios verify (auto) has one run-name (base red: 'run-name' is already defined)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 62116,
+      "title": "acpmux-book: the daemon's display-group rule, with cases the page shares (step 9, part 1)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 57665,
+      "title": "cmux-design-core tokens (1/2): density, metrics, frame tone, group, two-tone, corner flush, plus button, omnibar ink, sidebar toggle rules in Rust",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66664,
+      "title": "cmux-mobile-host: try_pr tests write try.sh through cp (ETXTBSY exit 126 flake)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66526,
+      "title": "screen-stream-eval: read the marker's refresh-hz line, name the Hz on the gate's Screen row",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66313,
+      "title": "cmux-rd release: fall back to GraphQL createRef when the REST tag create 5xxs",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66694,
+      "title": "cmux-vm: log a start's provider-slot wait apart from the start call",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66688,
+      "title": "web: next build sizes its workers to a cgroup memory cap (web-instant-navigation SIGKILL)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66624,
+      "title": "ui-proof: a look carries across a base merge that edits a PR file outside the PR's own hunks (cmux#65423)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66451,
+      "title": "debug.motion record: the display filter lists ordered-out windows too, so floating panels are filmed",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66534,
+      "title": "Fix: an out-of-turn compaction draws as the live shimmer line, not a spinner row",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66600,
+      "title": "ci(guards): run the iOS verify at-land guard",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 57839,
+      "title": "cmux-next: move the sidebar row rules to Rust (step A)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66591,
+      "title": "cmux-platform-prod-logs: keep cmux-vm's address census, without network ids or slugs",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66567,
+      "title": "cmux-pty: the lone-ESC test reads well inside the input queue's wait",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66352,
+      "title": "nightly: the bundle step's tree wait counts from the prefetch, beside the compile",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66673,
+      "title": "base red fix: spec inventory reads agent-session-host-call as attach wire family",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66356,
+      "title": "acpmux: name the gate behind each Claude route refusal",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66577,
+      "title": "ci: cmux-tui-sdks and windows-check paths cover schemas/window-registry-store/vectors.json",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
