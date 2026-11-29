@@ -94,6 +94,9 @@ mod fanout;
 #[cfg(test)]
 #[path = "fanout_encode_tests.rs"]
 mod fanout_encode_tests;
+#[cfg(test)]
+#[path = "fanout_row_tests.rs"]
+mod fanout_row_tests;
 // Which connections a hub event wakes, and what that costs at 4, 16 and 64 connections.
 #[cfg(test)]
 #[path = "fanout_interest_tests.rs"]
@@ -235,6 +238,7 @@ pub(crate) mod shutdown_drain;
 #[cfg(test)]
 #[path = "shutdown_drain_tests.rs"]
 mod shutdown_drain_tests;
+mod shutdown_reason;
 mod sign_in_follow;
 #[cfg(test)]
 #[cfg(unix)]
@@ -1303,6 +1307,7 @@ impl Conn {
         true
     }
     /// This daemon's own chats this connection is attached to.
+    #[allow(dead_code)]
     fn local_attached_ids(&self) -> Vec<String> {
         let subs = self.subs.lock_or_recover();
         subs.iter().filter(|(_, opts)| !opts.remote).map(|(id, _)| id.clone()).collect()
@@ -1426,11 +1431,23 @@ pub(crate) fn serve_accepted(
 ) {
     // The socket's mode admits this user only; the peer's uid says so again (one
     // getsockopt, its pid read from the same answer below).
-    let cred = stream.peer_cred().ok();
+    let cred = stream.peer_cred();
+    // On macOS tokio reads the pid (LOCAL_PEERPID) in the same call, so a pid it cannot read lost
+    // the uid too and refused a peer that is this user (a Nightly's customize chat never started:
+    // "refused a socket peer that is not this user uid=None"). The uid alone decides.
+    let uid = match &cred {
+        Ok(c) => Some(c.uid()),
+        Err(_) => {
+            use std::os::fd::AsRawFd;
+            unix_bind::peer_uid(stream.as_raw_fd())
+        }
+    };
+    let cred_err = cred.as_ref().err().map(|e| e.to_string());
+    let cred = cred.ok();
     // SAFETY: geteuid has no preconditions and cannot fail.
     let own = unsafe { libc::geteuid() };
-    if !peer_uid_allowed(cred.map(|c| c.uid()), own) {
-        tracing::warn!(uid = ?cred.map(|c| c.uid()), "refused a socket peer that is not this user");
+    if !peer_uid_allowed(uid, own) {
+        tracing::warn!(uid = ?uid, cred_err = ?cred_err, "refused a socket peer that is not this user");
         return;
     }
     tokio::spawn(async move {
