@@ -88,10 +88,12 @@ const TAKES_VALUE: &[&str] = &[
     "--environment",
     "--provider",
     "--account",
+    "--connection",
     "--name",
     "--chat-name",
     "--target",
     "--timeout",
+    "--topic",
 ];
 
 /// Which machine the chat starts on.
@@ -133,6 +135,7 @@ pub(super) struct Request {
     /// nothing starts unless the app is signed in to that account, and the prompt goes only to a
     /// machine that account's list shows. The daemon's sandboxed Runs pass the Run's own.
     pub account: Option<String>,
+    pub connection: Option<String>,
     pub machine: Machine,
     pub wait: bool,
     pub timeout: Duration,
@@ -142,6 +145,8 @@ pub(super) struct Request {
     /// `--make-room`: at a machine cap, free the machine the refusal offers (cap.rs [`cap::room`])
     /// and start again once.
     pub make_room: bool,
+    /// `--topic T`: the address (`topic:T`) it claims once started (chat_start/topic.rs).
+    pub topic: Option<String>,
     /// A deadline a caller already holds (the carrier fault drill's one `--timeout`): every step is bounded by it,
     /// with or without a prompt and `--wait`. `None`: [`Deadline::of`] reads `--timeout` from the run's start.
     pub until: Option<Instant>,
@@ -227,7 +232,9 @@ pub(super) fn start(global: &GlobalArgs, request: &Request) -> i32 {
     }
     // A folder's size never stops a start: one past what a copy sends whole goes as a first pass
     // (`size_cap`; Leo, 2026-11-15: "why are you guys still blocking on these?").
-    let mut runner = SelfRunner::new(global);
+    // The machine list the caller just read (`cmux chat --on vm:NAME`, chat_start.rs) is this start's first read.
+    let listed = recent_list(&mut lock_list(), Instant::now(), true);
+    let mut runner = SelfRunner::new(global).listed(listed);
     // No app named and a cmux credential in the environment: the cmux API answers the app's
     // verbs (direct.rs), so a machine with no signed-in app starts the same chat.
     let outcome = match direct::Route::choose(global, |key| std::env::var(key).ok()) {
@@ -266,10 +273,12 @@ pub(super) fn send_existing(
         environment: None,
         provider: None,
         account: None,
+        connection: None,
         machine: Machine::Target(machine_id.to_owned()),
         wait,
         timeout: timeout.unwrap_or(DEFAULT_TIMEOUT).min(MAX_TIMEOUT),
         make_room: false,
+        topic: None,
         bounded: false,
         until: None,
         allow_large: false,
@@ -387,7 +396,9 @@ pub(super) fn wait_on(
         wait: true,
         timeout: timeout.min(MAX_TIMEOUT),
         make_room: false,
+        topic: None,
         account: None,
+        connection: None,
         bounded: false,
         until: None,
         allow_large: false,
@@ -467,10 +478,53 @@ pub(super) fn app_signed_in(global: &GlobalArgs) -> bool {
         .is_ok_and(|listed| listed.pointer("/account/signed_in") != Some(&Value::Bool(false)))
 }
 
-/// The app's `cloud list-machines` answer, or its error.
+/// The app's `cloud list-machines` answer, or its error. A list this process read within [`LIST_REUSE`] answers
+/// again (`cmux chat --on cloud` asks whether it is signed in, then for its VMs: one read).
 pub(super) fn app_machines(global: &GlobalArgs) -> Result<Value, Value> {
+    let now = Instant::now();
+    if let Some(ran) = recent_list(&mut lock_list(), now, false) {
+        return step_result(&ran);
+    }
     let mut runner = SelfRunner::new(global);
-    step_result(&runner.cmux(&words(&["cloud", "list-machines", "--json"])))
+    let ran = runner.cmux(&list_machines());
+    if ran.code == 0 {
+        *lock_list() = Some((now, ran.clone()));
+    }
+    step_result(&ran)
+}
+
+/// `cloud list-machines --json`, the step every start reads first.
+fn list_machines() -> Vec<String> {
+    words(&["cloud", "list-machines", "--json"])
+}
+
+/// The app's machine list this process read last with [`app_machines`], and when it asked.
+static LAST_LIST: std::sync::Mutex<Option<(Instant, Ran)>> = std::sync::Mutex::new(None);
+
+/// How long a list [`app_machines`] read stands for the app's list: `cmux chat --on vm:NAME` reads it to find the
+/// VM and starts at once, and that start takes it as its own first read ([`start`]) instead of a second
+/// `cloud list-machines` child (up to 1.7 s measured). The app's list moves on a refresh, which this short a reuse
+/// races no more than a second read would.
+pub(super) const LIST_REUSE: Duration = Duration::from_secs(2);
+
+fn lock_list() -> std::sync::MutexGuard<'static, Option<(Instant, Ran)>> {
+    LAST_LIST.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The list `kept` holds when it was asked within [`LIST_REUSE`] of `now`; `take` leaves none behind, so it
+/// answers one start once.
+pub(super) fn recent_list(
+    kept: &mut Option<(Instant, Ran)>,
+    now: Instant,
+    take: bool,
+) -> Option<Ran> {
+    let fresh =
+        kept.as_ref().is_some_and(|(asked, _)| now.saturating_duration_since(*asked) < LIST_REUSE);
+    match (fresh, take) {
+        (false, _) => None,
+        (true, true) => kept.take().map(|(_, ran)| ran),
+        (true, false) => kept.as_ref().map(|(_, ran)| ran.clone()),
+    }
 }
 
 /// One app Cloud verb run as this binary's own `--json` step: its `result`, or its error object
@@ -573,10 +627,12 @@ pub(super) fn parse(
     let mut environment = None;
     let mut provider = None;
     let mut account = None;
+    let mut connection = None;
     let mut name = None;
     let mut target = None;
     let mut wait = false;
     let mut make_room = false;
+    let mut topic = None;
     let mut allow_large = false;
     let mut timings = false;
     let mut no_focus = false;
@@ -616,10 +672,12 @@ pub(super) fn parse(
             "--environment" => environment = Some(value()?),
             "--provider" => provider = Some(provider_word(&value()?)?),
             "--account" => account = Some(value()?),
+            "--connection" => connection = Some(connection_word(value()?)?),
             "--name" => name = Some(value()?),
             "--chat-name" => chat_name = Some(value()?),
             "--force" => force = true,
             "--target" => target = Some(value()?),
+            "--topic" => topic = Some(super::chat_start::topic::address(&value()?)?),
             "--timeout" => {
                 timeout = super::chat_send::timeout_value(&value()?)?.min(MAX_TIMEOUT);
                 timeout_given = true;
@@ -741,10 +799,12 @@ pub(super) fn parse(
         environment,
         provider,
         account,
+        connection,
         machine,
         wait,
         timeout,
         make_room,
+        topic,
         bounded: timeout_given,
         until: None,
         allow_large,
@@ -755,41 +815,9 @@ pub(super) fn parse(
 }
 
 /// Refused: `--no-folder` with a folder.
-pub(super) const NO_FOLDER_WITH_FOLDER: &str = "--no-folder starts the chat in a fresh folder of its own on the machine; not with --cwd or \
-     --from-folder";
-
-/// `--effort`'s or `--mode`'s word: 1 to 64 letters, digits, `.`, `_` or `-`, not starting with
-/// `-` (the ids harnesses give their efforts and modes: `high`, `xhigh`, `acceptEdits`, `plan`).
-pub(super) fn setting_word(flag: &str, word: &str) -> Result<String, UsageError> {
-    let value = word.trim();
-    let ok = (1..=64).contains(&value.len())
-        && !value.starts_with('-')
-        && value.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
-    if ok {
-        Ok(value.to_owned())
-    } else {
-        let example = if flag == "--effort" { "low, medium, high, xhigh or max" } else { "plan" };
-        Err(UsageError::new(format!("{flag} {word:?}: a value such as {example}")))
-    }
-}
-
-/// `--model`'s word, checked as the machine's daemon checks `agent-session-start`'s `model`
-/// (cmux-tui-core agent_session_start.rs): 1 to 200 bytes, not starting with `-`, no space,
-/// control character, quote, backslash, `$` or brace.
-pub(super) fn model_word(word: &str) -> Result<String, UsageError> {
-    let model = word.trim();
-    let ok = (1..=200).contains(&model.len())
-        && !model.starts_with('-')
-        && !model.chars().any(|c| c.is_whitespace() || c.is_control())
-        // 0x22 and 0x27 are the double and single quote (as bytes: a quote character literal
-        // reads as an open string to check-resource-api-boundary.py's CLI literal scan).
-        && !model.bytes().any(|b| matches!(b, b'{' | b'}' | b'$' | b'\\' | 0x22 | 0x27));
-    if ok {
-        Ok(model.to_owned())
-    } else {
-        Err(UsageError::new(format!("--model {word:?}: a model id such as claude-haiku-5-5")))
-    }
-}
+pub(super) use setting_words::{
+    NO_FOLDER_WITH_FOLDER, connection_word, model_word, setting_word, shell_quote,
+};
 
 /// One run of this binary: its exit code and what it printed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -864,16 +892,17 @@ pub(super) trait Runner {
     ) -> Result<Value, link_wait::Failure> {
         link_wait::observe(std::path::Path::new(socket), surface, after, wait)
     }
-    /// The first prompt to a chat tab over the machine's link stream `socket` ([`link_wait::send`]).
+    /// `settings`, then the first prompt (its id and text), to a chat tab over the machine's link stream `socket`
+    /// ([`link_wait::send`]).
     fn send_link(
         &mut self,
         socket: &str,
         surface: u64,
-        prompt_id: &str,
-        text: &str,
+        settings: &[link_wait::Setting],
+        prompt: Option<(&str, &str)>,
         wait: Duration,
     ) -> Result<Value, link_wait::SendFailure> {
-        link_wait::send(std::path::Path::new(socket), surface, prompt_id, text, wait)
+        link_wait::send(std::path::Path::new(socket), surface, settings, prompt, wait)
     }
     /// The copy of `folder` (a `--from-folder`), estimated and decided (whole, first pass or seed)
     /// before any machine is made for it (link/sync_cli/estimate.rs): `null` when it could not be
@@ -890,11 +919,26 @@ pub(super) struct SelfRunner {
     exe: Option<std::path::PathBuf>,
     /// [`Runner::until`]: `None` for every caller but the carrier fault drill, which runs each step as before.
     until: Option<Instant>,
+    /// The app's machine list just read for this start ([`app_machines`]): the answer to the start's first
+    /// `cloud list-machines`, once, with no child. Every later read asks the app.
+    listed: Option<Ran>,
 }
 
 impl SelfRunner {
     pub(super) fn new(global: &GlobalArgs) -> Self {
-        Self { globals: forwarded_globals(global), global: global.clone(), exe: None, until: None }
+        Self {
+            globals: forwarded_globals(global),
+            global: global.clone(),
+            exe: None,
+            until: None,
+            listed: None,
+        }
+    }
+
+    /// The same runner, whose first `cloud list-machines` answers `listed` ([`SelfRunner::listed`]).
+    pub(super) fn listed(mut self, listed: Option<Ran>) -> Self {
+        self.listed = listed;
+        self
     }
 
     /// The same runner, each of whose steps ends by `until` ([`Runner::until`]).
@@ -933,6 +977,9 @@ impl SelfRunner {
 
 impl Runner for SelfRunner {
     fn cmux(&mut self, args: &[String]) -> Ran {
+        if self.listed.is_some() && args == list_machines().as_slice() {
+            return self.listed.take().unwrap_or_default();
+        }
         let mut command = match self.step(args) {
             Ok(command) => command,
             Err(ran) => return ran,
@@ -1119,6 +1166,9 @@ pub(super) fn again_command(request: &Request, machine: &Machine) -> String {
     if let Some(model) = &request.model {
         words.push(format!("--model {}", shell_quote(model)));
     }
+    if let Some(connection) = &request.connection {
+        words.push(format!("--connection {}", shell_quote(connection)));
+    }
     if let Some(effort) = &request.effort {
         words.push(format!("--effort {}", shell_quote(effort)));
     }
@@ -1149,18 +1199,6 @@ pub(super) fn again_command(request: &Request, machine: &Machine) -> String {
     }
     words.push("--json".to_owned());
     words.join(" ")
-}
-
-/// One word for a POSIX shell. A word that starts with `=` is quoted too:
-/// zsh expands a bare `=name` to the path of `name`.
-pub(super) fn shell_quote(text: &str) -> String {
-    if !text.is_empty()
-        && !text.starts_with('=')
-        && text.chars().all(|ch| ch.is_ascii_alphanumeric() || "-_./:@=+,".contains(ch))
-    {
-        return text.to_owned();
-    }
-    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 /// Whether an app error is the cmux account being signed out. A harness's own sign-in (acpmux's `auth.*`
@@ -1752,6 +1790,9 @@ fn steps(
     if let Some(model) = &request.model {
         start.extend(["--model".to_owned(), model.clone()]);
     }
+    if let Some(connection) = &request.connection {
+        start.extend(["--connection".to_owned(), connection.clone()]);
+    }
     if let Some(cwd) = &request.cwd {
         start.extend(["--cwd".to_owned(), cwd.clone()]);
     }
@@ -1861,15 +1902,32 @@ fn steps(
     if let Err(outcome) = machine_on_account(runner, request, machine_id, deadline) {
         return outcome;
     }
-    // The composer's effort and mode picks, on the session before anything is sent to it.
-    match apply_settings(runner, request, machine_id, session, &answer, deadline) {
-        Err(outcome) => return outcome,
-        Ok(Some(name)) => {
-            answer.set("chat_name", json!(name));
-            progress.chat = Some((machine_id.to_owned(), session.to_owned(), answer.clone()));
+    // The composer's effort and mode picks go on the session before anything is sent to it. A start with a prompt
+    // and no `--name` sends them in the prompt's own link round trip ([`send_prompt`]); `--name` (named by the same
+    // exec) or no prompt sets them here.
+    let tab = internal::chat_tab(&started);
+    if request.chat_name.is_some() || request.prompt.is_none() {
+        match apply_settings(runner, request, machine_id, session, tab, &answer, deadline) {
+            Err(outcome) => return outcome,
+            Ok(applied) => {
+                if let Some(route) = applied.route {
+                    answer.set("settings_route", json!(route));
+                }
+                if let Some(name) = applied.chat_name {
+                    answer.set("chat_name", json!(name));
+                    progress.chat = Some((machine_id.to_owned(), session.to_owned(), answer.clone()));
+                }
+            }
         }
-        Ok(None) => {}
     }
+    // `--topic`: claimed on the machine before its first prompt goes (chat_start/topic.rs).
+    super::chat_start::topic::claim(
+        runner,
+        request.topic.as_deref(),
+        machine_id,
+        session,
+        &mut answer,
+    );
 
     let Some(prompt) = request.prompt.as_deref() else {
         // No prompt: the chat is ready once start-session returned; `--wait` has no turn to wait on.
@@ -1894,7 +1952,6 @@ fn steps(
     if deadline.passed(runner) {
         return out_of_time(request, &Machine::Target(machine_id.to_owned()), answer);
     }
-    let tab = internal::chat_tab(&started);
     send_prompt(
         runner,
         request,
@@ -2053,9 +2110,15 @@ fn send_prompt(
     if deadline.passed(runner) {
         return progress.out_of_time(request, &chat, answer);
     }
+    // `--effort` and `--mode` on a chat this run started (`one_exec` is a send to a running chat): set before the
+    // prompt, never after it. A `--name` start set them already, in the exec that named it ([`steps`]).
+    let settings = if one_exec || request.chat_name.is_some() { Vec::new() } else { link_settings(request) };
+    let mut settings_set = settings.is_empty();
+    // The tab a settings-only link round trip may still use: none once the link was tried with the prompt.
+    let mut settings_tab = tab;
     // A chat this run started has its tab on the machine's daemon, and the app already holds the link to it: the
-    // prompt goes there in one round trip, with no `cloud exec` (two processes on the machine). Anything the link
-    // refuses before the prompt is in goes the exec way below.
+    // settings and the prompt go there in one round trip, with no `cloud exec` (two processes on the machine).
+    // Anything the link refuses before the prompt is in goes the exec way below, its settings first.
     if let Some(tab) =
         tab.filter(|_| prompt.len() <= link_wait::PROMPT_BYTES && !prompt.trim().is_empty())
     {
@@ -2064,7 +2127,14 @@ fn send_prompt(
         sending.set("sent", json!(true));
         progress.chat = Some((machine_id.to_owned(), session.to_owned(), sending));
         runner.stage("send");
-        match send_over_link(runner, machine_id, tab, prompt, deadline) {
+        settings_tab = None;
+        let sent = send_over_link(runner, machine_id, tab, &settings, Some(prompt), deadline);
+        // The prompt frame went only once every setting was taken.
+        if !settings.is_empty() && !matches!(sent, Err(link_wait::SendFailure::NotSent(_))) {
+            settings_set = true;
+            answer.set("settings_route", json!("link"));
+        }
+        match sent {
             Ok(()) => {
                 runner.stage("sent");
                 answer.set("sent", json!(true));
@@ -2106,6 +2176,22 @@ fn send_prompt(
                 }
             }
             Err(link_wait::SendFailure::NotSent(_)) => progress.sending = false,
+        }
+    }
+    // Settings the link did not set (no tab, a refusal) or a prompt too long for it: set before the exec send.
+    if !settings_set {
+        let set =
+            apply_settings(runner, request, machine_id, session, settings_tab, &answer, deadline);
+        match set {
+            Ok(applied) => {
+                if let Some(route) = applied.route {
+                    answer.set("settings_route", json!(route));
+                }
+            }
+            Err(outcome) => return outcome,
+        }
+        if deadline.passed(runner) {
+            return progress.out_of_time(request, &chat, answer);
         }
     }
     let quoted = shell_quote(prompt);
@@ -2245,10 +2331,12 @@ pub(super) fn send(
         environment: None,
         provider: None,
         account: None,
+        connection: None,
         machine: Machine::Target(machine_id.to_owned()),
         wait: false,
         timeout: DEFAULT_TIMEOUT,
         make_room: false,
+        topic: None,
         bounded: false,
         until: None,
         allow_large: false,
@@ -3465,9 +3553,10 @@ mod no_connection;
 mod recover;
 use no_connection::app_failure;
 mod refusal;
+mod setting_words;
 use refusal::{machine_not_running, machine_unknown, unknown_machine_again};
 mod settings_exec;
-use settings_exec::{apply_settings, settings_script};
+use settings_exec::{apply_settings, link_settings, settings_script};
 mod chat_name;
 pub(super) use chat_name::ChatName;
 use chat_name::{name_refused, name_script, name_tries};

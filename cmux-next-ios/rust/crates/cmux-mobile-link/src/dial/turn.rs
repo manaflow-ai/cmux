@@ -1867,7 +1867,12 @@ mod tests {
         };
         let kept = TurnCarrier::allocate(&carrier_on(&live)).await.expect("an allocation");
         let lost = TurnCarrier::allocate(&carrier_on(&gone)).await.expect("an allocation");
-        drop(gone);
+        // The server goes silent now, not when a spawned close gets to run:
+        // `drop` only spawns `Server::close`, so under load the dropped
+        // server still answered the first Binding request and the check
+        // (rightly) kept the allocation, a false red with 9 s of slack
+        // (cmux job 141410318885).
+        gone.set_udp_blocked(true);
         // The bound is the product's: dead no earlier than `bound` after the
         // check starts. The wait for it is wall clock on a runtime that
         // shares a pool host with a parallel test binary, so it gets seconds
@@ -1890,6 +1895,7 @@ mod tests {
         assert!(!kept.is_dead(), "a server that answers keeps its allocation");
         tokio::time::sleep(bound).await;
         assert!(!kept.is_dead(), "a server that answers keeps its allocation");
+        drop(gone);
     }
 
     fn ice(urls: &[&str]) -> Vec<IceServer> {

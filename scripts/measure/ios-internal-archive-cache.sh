@@ -11,6 +11,7 @@ xc=""; for a in /Applications/Xcode_27*.app; do [[ -d $a && ! $a =~ [Bb]eta|[Rr]
 export DEVELOPER_DIR="$xc/Contents/Developer"; xcodebuild -version | head -1; hostname; sysctl -n hw.ncpu
 export CMUX_CI_CPU_BUDGET=4
 base=$(mktemp -d "$HOME/fib-measure.XXXX")
+trap 'rm -rf "$base"' EXIT
 run() { # label cache root
   local t0=$SECONDS
   CMUX_MOBILE_COMPILATION_CACHE=$2 CMUX_MOBILE_BUILDS_ROOT="$base/$3" \
@@ -24,4 +25,3 @@ run on-cold 1 b
 run on-warm 1 b
 run on-warm2 1 b
 du -sh "$base" 2>/dev/null
-rm -rf "$base"
