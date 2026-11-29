@@ -39,26 +39,6 @@ public final class FindPillView: NSView {
         return DesignCore.value("overlay.findForwardsArrow", request, as: Bool.self, else: false)
     }
 
-    private struct ArrowRequest: Encodable {
-        let keyCode: UInt16
-        let flags: [String]
-        let hasMarkedText: Bool
-    }
-
-    /// `flags` as the op's names; a device-independent flag without one reads `"other"` (never forwarded).
-    private static func flagNames(_ flags: NSEvent.ModifierFlags) -> [String] {
-        var rest = flags.intersection(.deviceIndependentFlagsMask)
-        var names: [String] = []
-        for (flag, name) in [(NSEvent.ModifierFlags.shift, "shift"), (.option, "option"), (.command, "command"),
-                             (.control, "control"), (.numericPad, "numericPad"), (.function, "function"),
-                             (.capsLock, "capsLock")] where rest.contains(flag) {
-            names.append(name)
-            rest.remove(flag)
-        }
-        if !rest.isEmpty { names.append("other") }
-        return names
-    }
-
     /// Whether `responder` is the field editor currently editing this pill's query.
     public static func ownsFieldEditor(_ responder: NSResponder?) -> Bool {
         guard let editor = responder as? NSTextView, editor.isFieldEditor else { return false }
@@ -299,12 +279,6 @@ public final class FindPillView: NSView {
                                        as: Bool.self, else: canStep ?? true)
         for button in stepButtons where button.isEnabled != enabled { button.isEnabled = enabled }
         applyColors()
-    }
-
-    private struct StepsRequest: Encodable {
-        let text: String
-        let noMatches: Bool
-        let canStep: Bool?
     }
 
     /// Explains the count (the regex's compile error); nil clears it.

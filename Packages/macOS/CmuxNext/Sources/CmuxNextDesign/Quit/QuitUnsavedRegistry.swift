@@ -61,16 +61,16 @@ public final class QuitUnsavedRegistry {
         return ids.compactMap { byID[$0] }
     }
 
-    private struct Weighed: Encodable {
+    private nonisolated struct Weighed: Encodable {
         let id: String
         let hasUnsavedChanges: Bool
     }
 
-    private struct UnsavedRequest: Encodable {
+    private nonisolated struct UnsavedRequest: Encodable {
         let participants: [Weighed]
     }
 
-    private struct DeadlineRequest: Encodable {
+    private nonisolated struct DeadlineRequest: Encodable {
         let participant: Double
         let cap: Double?
     }

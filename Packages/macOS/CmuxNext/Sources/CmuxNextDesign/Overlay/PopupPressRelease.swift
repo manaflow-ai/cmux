@@ -51,20 +51,20 @@ final class PopupPressRelease {
         return verdict.outcome == .closes ? .closes : .none
     }
 
-    private struct Request: Encodable {
+    private nonisolated struct Request: Encodable {
         let moved: Bool
         let start: Point
         let point: Point
         let heldFor: Double
     }
 
-    private struct Point: Encodable {
+    private nonisolated struct Point: Encodable {
         let x: Double
         let y: Double
     }
 
-    private struct Verdict: Decodable {
-        enum Outcome: String, Decodable { case picks, closes, none }
+    private nonisolated struct Verdict: Decodable {
+        nonisolated enum Outcome: String, Decodable { case picks, closes, none }
         let moved: Bool
         let mayPick: Bool
         let outcome: Outcome

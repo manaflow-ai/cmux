@@ -34,7 +34,7 @@ private nonisolated final class MenuTrackingConfinement: NSObject, NSMenuDelegat
 }
 
 /// A rect as cmux-design-core's overlay ops spell it (`x`, `y`, `width`, `height`).
-struct WireRect: Codable, Sendable {
+nonisolated struct WireRect: Codable, Sendable {
     let x: Double
     let y: Double
     let width: Double
@@ -50,7 +50,7 @@ struct WireRect: Codable, Sendable {
     var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }
 
-private struct ConfineRequest: Encodable {
+private nonisolated struct ConfineRequest: Encodable {
     let bounds: WireRect
     let previous: WireRect?
 }

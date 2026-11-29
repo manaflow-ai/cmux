@@ -130,7 +130,7 @@ extension NSMenu {
     }
 }
 
-private struct PointerMenuRequest: Encodable {
+private nonisolated struct PointerMenuRequest: Encodable {
     let frame: WireRect
     let menuWidth: Double
     let menuHeight: Double
@@ -138,8 +138,8 @@ private struct PointerMenuRequest: Encodable {
     let rtl: Bool
 }
 
-private struct PointerMenuReply: Decodable {
-    struct Corner: Decodable {
+private nonisolated struct PointerMenuReply: Decodable {
+    nonisolated struct Corner: Decodable {
         let x: Double
         let y: Double
     }

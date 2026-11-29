@@ -157,17 +157,32 @@ extension NativePopupContent {
         for line in columnsLines.dropFirst(rects.count) { line.isHidden = true }
     }
 
-    /// A row's height in the columns layout: cmux-design-core's `overlay.rowHeight`, kept per
-    /// distinct input (a handful of kinds and slider heights) so layout pays a lookup.
+    /// A row's height in the columns layout and the rail: a slider's own height, else
+    /// cmux-design-core's `overlay.rowHeight` for its kind, read once per kind.
     static func height(of row: NativePopupRow, view: NSView) -> CGFloat {
-        let request = RowHeightRequest(kind: row.kind, hasCaption: row.caption != nil,
-                                       sliderHeight: (view as? NativePopupSliderView).map { Double($0.preferredHeight) },
-                                       standardRowHeight: PopupStyle.standard.rowHeight)
-        return rowHeights.value("overlay.rowHeight", request, as: Double.self,
-                                else: request.sliderHeight ?? request.standardRowHeight)
+        if let slider = view as? NativePopupSliderView { return slider.preferredHeight }
+        return rowHeights[RowHeightKey(kind: row.kind, hasCaption: row.caption != nil)] ?? PopupStyle.standard.rowHeight
     }
 
-    private static let rowHeights = DesignCore.Cache(limit: 256)
+    private struct RowHeightKey: Hashable {
+        let kind: NativePopupRowKind
+        let hasCaption: Bool
+    }
+
+    /// Every kind's height with and without a caption, resolved once (the inputs are a closed set).
+    private static let rowHeights: [RowHeightKey: CGFloat] = {
+        let kinds: [NativePopupRowKind] = [.action, .toggle, .choice, .section, .separator, .text, .slider, .submenu, .textField]
+        var table: [RowHeightKey: CGFloat] = [:]
+        for kind in kinds {
+            for hasCaption in [false, true] {
+                let request = RowHeightRequest(kind: kind.rawValue, hasCaption: hasCaption,
+                                               standardRowHeight: PopupStyle.standard.rowHeight)
+                table[RowHeightKey(kind: kind, hasCaption: hasCaption)] =
+                    DesignCore.value("overlay.rowHeight", request, as: Double.self, else: request.standardRowHeight)
+            }
+        }
+        return table
+    }()
 
     // MARK: Keys
 
@@ -218,33 +233,33 @@ extension NativePopupContent {
     }
 }
 
-private struct RowHeightRequest: Encodable {
-    let kind: NativePopupRowKind
+private nonisolated struct RowHeightRequest: Encodable {
+    /// The `NativePopupRowKind` raw value.
+    let kind: String
     let hasCaption: Bool
-    let sliderHeight: Double?
     let standardRowHeight: Double
 }
 
-private struct KeyRow: Encodable {
+private nonisolated struct KeyRow: Encodable {
     let id: String
     let kind: String
     let disabled: Bool
     let checked: Bool
 }
 
-private struct KeyColumn: Encodable {
+private nonisolated struct KeyColumn: Encodable {
     let rail: Bool
     let rows: [KeyRow]
 }
 
-private struct ColumnKeyRequest: Encodable {
+private nonisolated struct ColumnKeyRequest: Encodable {
     let columns: [KeyColumn]
     var selected: String?
     let key: UInt16
 }
 
-private struct ColumnKeyReply: Decodable {
-    enum Outcome: String, Decodable { case unhandled, stays, moves }
+private nonisolated struct ColumnKeyReply: Decodable {
+    nonisolated enum Outcome: String, Decodable { case unhandled, stays, moves }
     let outcome: Outcome
     let id: String?
 }
