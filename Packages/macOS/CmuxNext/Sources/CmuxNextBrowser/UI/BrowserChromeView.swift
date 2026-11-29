@@ -148,6 +148,8 @@ public final class BrowserChromeView: NSView {
     /// Zoom per site (`SiteZoomLevels`).
     let siteZoom = SiteZoomFollower()
     var toolbarLayout = BrowserToolbarLayout(visiblePinned: ExtensionActionToolbar.maxVisible, showsForward: true)
+    /// How many times the toolbar's collapse was resolved for the chrome's width (``applyToolbarLayout()``; a resize step's tests count it).
+    var toolbarLayoutResolves = 0
 
     /// Omnibar editing boundaries. When set, the App owns focus: the chrome
     /// only loads a committed URL and never moves focus itself. When nil,
