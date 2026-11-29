@@ -174,6 +174,107 @@ async fn settled(hub: &Arc<Hub>, id: &str, within: Duration) -> Delivery {
 
 const BOUND: Duration = Duration::from_millis(500);
 
+fn relay_backlog(hub: &Hub, count: usize) -> Vec<Delivery> {
+    let now = crate::store::now_ms();
+    (0..count)
+        .map(|n| {
+            let mut d = super::retry_delay_tests::delivery(now, false);
+            d.id = format!("delivery-{n}");
+            let key = format!("prompt-{n}");
+            d.request = request(&d.target, &key)["request"].clone();
+            d.attempts = 1;
+            d.relay_post = Some(OutMessage {
+                to: Target { name: Some("lane".into()), ..Default::default() },
+                from: Default::default(),
+                kind: crate::mesh::Kind::Prompt,
+                op: None,
+                body: "from a lane VM".into(),
+                mode: Default::default(),
+                idempotency_key: key,
+            });
+            hub.outbox.add(d).unwrap()
+        })
+        .collect()
+}
+
+/// Replay the backlog while the first eight relay posts hang. Once their deadlines pass,
+/// the same queue must drain, including the timed-out posts on their retry schedule.
+#[tokio::test(start_paused = true)]
+async fn outbox_replay_bounds_stalled_attempts_and_drains() {
+    const COUNT: usize = 547;
+    let (hub, stub) =
+        setup(StubHub { script: Mutex::new(vec![Answer::Stall; 8].into()), ..StubHub::default() });
+    let pending = relay_backlog(&hub, COUNT);
+    resume(&hub, pending);
+    // The paused clock advances when runnable tasks have parked. The relay deadline is 30 s.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(stub.posts.lock().unwrap().len(), 8);
+    assert_eq!(hub.outbox.unsettled(), COUNT);
+    let attempted = (0..COUNT)
+        .filter(|n| hub.outbox.get(&format!("delivery-{n}")).unwrap().attempts > 1)
+        .count();
+    assert_eq!(attempted, 8, "admission must precede the journal write");
+
+    // All eight posts have now timed out. Even while the relay's gate holds the backlog,
+    // each delivery leaves its slot free until its next attempt.
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert!(hub.mesh.gate().shut());
+    assert_eq!(hub.outbox_attempts.available_permits(), 8);
+
+    for n in 0..COUNT {
+        let d = settled(&hub, &format!("delivery-{n}"), Duration::from_secs(120)).await;
+        assert_eq!(d.state, State::Delivered);
+    }
+    assert_eq!(stub.held.lock().unwrap().len(), COUNT);
+}
+
+/// A stalled book makes every active attempt call block_in_place. With a small blocking
+/// pool, unbounded replay exhausts even the replacement worker that should drive timers.
+#[test]
+fn outbox_replay_leaves_a_worker_for_timers_while_the_book_is_held() {
+    use std::sync::mpsc as sync_channel;
+    let (started, starts) = sync_channel::channel();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .max_blocking_threads(12)
+        .on_thread_start(move || {
+            let _ = started.send(());
+        })
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (hub, _) = setup(StubHub::default());
+        let pending = relay_backlog(&hub, 547);
+        let (locked, lock) = sync_channel::channel();
+        let (release, released) = sync_channel::channel();
+        let holder = std::thread::spawn({
+            let hub = hub.clone();
+            move || {
+                hub.outbox.hold_book_for_then(Duration::ZERO, || {
+                    locked.send(()).unwrap();
+                    let _ = released.recv_timeout(Duration::from_secs(15));
+                })
+            }
+        });
+        lock.recv_timeout(Duration::from_secs(5)).unwrap();
+        resume(&hub, pending);
+        // One runtime worker and a replacement for each of the eight blocked attempts.
+        for _ in 0..9 {
+            starts.recv_timeout(Duration::from_secs(5)).expect("replay reached the held book");
+        }
+        let (tick, observed) = sync_channel::channel();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let _ = tick.send(());
+        });
+        let timely = observed.recv_timeout(Duration::from_secs(2));
+        release.send(()).unwrap();
+        holder.join().unwrap();
+        timely.expect("a timer must run while retry attempts are blocked");
+    });
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_hub_503_queues_the_send_and_the_outbox_delivers_it_once() {
     let script = [Answer::Fail(503, "mesh.unavailable"), Answer::Fail(503, "mesh.unavailable")];
@@ -221,6 +322,46 @@ async fn a_stalled_hub_queues_the_send_within_the_bound_and_the_retry_delivers_i
     // The stalled post may have reached the hub; the retry is the same message under its key.
     assert_eq!(stub.held.lock().unwrap().len(), 1);
     assert!(stub.posts.lock().unwrap().iter().all(|m| m.idempotency_key == "prompt-stalled"));
+}
+
+/// A hub that holds every request (`hubslow`): the first send waits [`INLINE_WAIT`] for it and is
+/// queued; a send the instant the gate's window ends is queued at once, with no inline probe, since
+/// the queued delivery's retry is the probe (`mesh_send::post_or_queue`). Before, the first send
+/// after each window drew the probe and paid the whole wait (duress bench, 2026-11-28: hubslow
+/// send p99 513 ms with p50 13 ms).
+#[tokio::test(start_paused = true)]
+async fn a_send_after_a_stalled_hubs_window_is_not_the_probe() {
+    let script = vec![Answer::Stall; 100_000];
+    let (hub, stub) = setup(StubHub { script: Mutex::new(script.into()), ..StubHub::default() });
+    let (first, runtime, _) = timed_send(&hub, request("far-host/lane-a", "prompt-slow-a")).await;
+    assert_eq!(first.unwrap()["status"], "queued");
+    assert!(runtime >= crate::server::mesh_send::INLINE_WAIT, "the first send asked: {runtime:?}");
+    assert!(hub.mesh.gate().shut());
+    // Each send lands the instant a window ends while the retry's own probe still waits on the
+    // hub (the queue's wakes come up to `GATE_JITTER` later). That instant is when a send used to
+    // claim the probe itself and wait the whole `INLINE_WAIT`; at a fixed pace a send hits it
+    // only now and then (the bench: 1 run in 3).
+    let (mut slow, mut at_window_end) = (Vec::new(), 0);
+    for n in 0..300 {
+        let reopens = hub.mesh.gate().reopens_at().filter(|at| *at > tokio::time::Instant::now());
+        match reopens {
+            Some(at) => {
+                tokio::time::sleep_until(at).await;
+                at_window_end += 1;
+            }
+            None => tokio::time::sleep(Duration::from_millis(400)).await,
+        }
+        let params = request(&format!("far-host/lane-{n}"), &format!("prompt-slow-b{n}"));
+        let (answer, runtime, _) = timed_send(&hub, params).await;
+        assert_eq!(answer.unwrap()["status"], "queued");
+        if runtime >= Duration::from_millis(50) {
+            slow.push((n, runtime));
+        }
+    }
+    assert!(at_window_end >= 10, "only {at_window_end} sends landed as a window ended");
+    assert!(slow.is_empty(), "sends that waited on the hub: {slow:?}");
+    // The outbox still probes: the retries asked the hub again, not only the first send.
+    assert!(stub.posts.lock().unwrap().len() > 1, "the queued deliveries' retries probe");
 }
 
 /// A batch to two recipients, one the hub does not know and one while it answers 503: each keeps
@@ -498,4 +639,53 @@ fn only_an_unlisted_name_with_attempts_left_waits() {
     assert!(super::unknown_recipient_waits(&unknown, super::UNKNOWN_RECIPIENT_ATTEMPTS - 1));
     assert!(!super::unknown_recipient_waits(&unknown, super::UNKNOWN_RECIPIENT_ATTEMPTS));
     assert!(!super::unknown_recipient_waits(&hub_status(403, "mesh.forbidden"), 1));
+}
+
+/// A hub that flaps: it fails every post (503), but something else it answers between them opens
+/// its gate every 3 s (a 4xx for one name is not a passing failure, so `mesh_send::note` opens it).
+/// Each opening used to wake every queued delivery for another post at once: on one control host,
+/// 2026-11-28, that was 250-280 outbox requests a minute and the daemon at 154% CPU for an hour.
+/// One wake per back-off step: fifty deliveries cost their own schedules, not fifty per flap.
+#[tokio::test(start_paused = true)]
+async fn a_flapping_hub_gate_wakes_each_delivery_once_per_back_off_not_per_flap() {
+    const SENDS: usize = 50;
+    const FLAP: Duration = Duration::from_secs(3);
+    const SPAN: Duration = Duration::from_secs(600);
+    let (hub, stub) = setup(StubHub::default());
+    *stub.down_until.lock().unwrap() = Some(tokio::time::Instant::now() + SPAN * 2);
+    let mut ids = Vec::new();
+    for n in 0..SENDS {
+        let params = request(&format!("far-host/lane-{n}"), &format!("prompt-flap-{n}"));
+        let (answer, _, _) = timed_send(&hub, params).await;
+        let queued = answer.unwrap();
+        assert_eq!(queued["status"], "queued", "{queued}");
+        ids.push(queued["deliveryId"].as_str().unwrap().to_owned());
+    }
+    let flapper = {
+        let hub = hub.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(FLAP).await;
+                hub.mesh.gate().answered();
+            }
+        })
+    };
+    let before = stub.posts.lock().unwrap().len();
+    tokio::time::sleep(SPAN).await;
+    flapper.abort();
+    let posts = stub.posts.lock().unwrap().len() - before;
+    let flaps = SPAN.as_secs() / FLAP.as_secs();
+    // An attempt is a store write and a request built whether or not the shut gate then keeps it
+    // from the hub, so attempts, not hub posts (the gate already bounds those), are the cost.
+    let attempts: u32 = ids.iter().map(|id| hub.outbox.get(id).unwrap().attempts).sum();
+    println!(
+        "FLAP sends={SENDS} flaps={flaps} attempts_in_{}s={attempts} hub_posts={posts}",
+        SPAN.as_secs()
+    );
+    // Each delivery's own back-off (2, 5, 10, 30, 60, 120, 300 s: about eight in ten minutes),
+    // and a probe or two per flap for the whole queue. Before: every delivery tried on every
+    // flap and every reopening, 20000 attempts.
+    let bound = SENDS * 8 + flaps as usize * 4;
+    assert!(attempts as usize <= bound, "{attempts} attempts in ten minutes (bound {bound})");
+    assert!(ids.iter().all(|id| !hub.outbox.get(id).unwrap().settled()), "all still kept");
 }

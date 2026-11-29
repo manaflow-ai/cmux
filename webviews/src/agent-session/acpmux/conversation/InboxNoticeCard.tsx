@@ -55,7 +55,7 @@ import { NoticeMark } from "./NoticeMark";
 import { noticeRepeatClock } from "./noticeRowModel";
 import { useNoticeRowLook } from "./noticeRowLook";
 import { Markdown } from "./Markdown";
-import { inboxHover } from "./MessageGroupHover";
+import { inboxHover } from "./messageGroupHoverModel";
 import { withoutRelayEnvelope } from "./relayEnvelope";
 import { bareSender } from "./senderIdentity";
 import { SentFromLine } from "./SentFromLine";
@@ -343,7 +343,6 @@ function InboxThreadLine({
         )
       }
       unverified={sender.unverified === true}
-      claimed={name}
       detail={
         <>
           {/* A thread keyed by its sender (`declared:NAME`) is labeled with that name: said once. */}
