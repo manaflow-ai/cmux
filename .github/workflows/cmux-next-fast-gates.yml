@@ -1010,6 +1010,109 @@ jobs:
           echo "- cmux-tui compile (clippy, compile errors only): $((SECONDS - start)) s, exit $rc" >> "$GITHUB_STEP_SUMMARY"
           exit $rc
 
+  # The iPhone app's Rust (cmux-next-ios/rust, CmuxMobileLinkFFI), built on the same merge the gates judge: the pull
+  # request's merge ref, and on a dispatch the pull request merged into feat-cmux-next's current tip (prepare). That
+  # workspace reaches cmux-tui/crates by path, so a PR green on its own base broke only the TestFlight archive when a
+  # base move it never saw met it: #59215 + #58214 (`RacePolicy`), #54075 + #50638 (`dial::Connected`), #58500 +
+  # #56625 (the `url` dependency), #60612 (a duplicate manifest key); 9 TestFlight runs, 11-22..11-29 (lane
+  # ios-compile-breaks-design, part 1). ios-link-ffi-linux builds the push-time merge only, and no merger reruns it.
+  # Its result is part of cmux-next/fast-gates (post), so a merger's fresh dispatch builds it again on the tip.
+  # Skipped (green) when the change reaches none of the workspace's inputs (scripts/ci/ios_rust_reach.py).
+  compile-ios-rust:
+    name: compile (iPhone Rust, merged with the base)
+    needs: [resolve]
+    if: ${{ (!cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.fast_gates != 'false' && (needs.resolve.outputs.receipt_valid != 'true' || needs.resolve.outputs.receipt_audit == 'true')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: Checkout
+        if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
+        timeout-minutes: 6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &ios-rust-sparse |
+            /*
+            !/*/
+            /scripts/
+            /.github/
+            /.cargo/
+            /cmux-tui/
+            /cmux-next-ios/rust/
+
+      - name: "Pool mirror: checkout"
+        if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
+        timeout-minutes: 6
+        env:
+          SHA: ${{ github.sha }}
+          TOKEN: ${{ github.token }}
+          SPARSE: *ios-rust-sparse
+        run: *pool-checkout
+
+      - name: Merge with the base
+        id: merge
+        timeout-minutes: 8
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR: ${{ inputs.pr }}
+          HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
+          BASE: ${{ needs.resolve.outputs.base }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/ios-rust-prepare"
+          if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+            python3 scripts/ci/cmux_next_fast_gates.py prepare --event workflow_dispatch --pr "$PR" --head "$HEAD_SHA" --base "$BASE" --output "$out"
+          else
+            python3 scripts/ci/cmux_next_fast_gates.py prepare --event pull_request --head "$HEAD_SHA" --base "$BASE" --output "$out"
+          fi
+          merge="$(sed -n 's/^merge=//p' "$out")"
+          [[ "$(git rev-parse HEAD)" == "$merge" && "$(git rev-parse HEAD^1)" == "$BASE" ]] || { echo "::error::the checkout is not the merge of $HEAD_SHA into $BASE"; exit 1; }
+          reach="$(python3 -I scripts/ci/ios_rust_reach.py --root . --base "$BASE" --head "$merge")" || true
+          echo "merge $merge of $HEAD_SHA into $BASE; reaches cmux-next-ios/rust: $reach"
+          echo "reach=${reach:-true}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up pinned Rust
+        if: ${{ steps.merge.outputs.reach == 'true' }}
+        timeout-minutes: 5
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      # ios-reliability-matrix's protocol job saves this on each feat-cmux-next push (cargo test --locked --workspace);
+      # `cargo test --no-run` below builds the same artifacts, so a warm entry leaves only the change to compile.
+      - name: Restore the cargo build cache
+        if: ${{ steps.merge.outputs.reach == 'true' }}
+        timeout-minutes: 6
+        continue-on-error: true
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
+          add-rust-environment-hash-key: false
+          cache-bin: false
+          workspaces: cmux-next-ios/rust
+          key: ios-reliability-matrix-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-next-ios/rust/Cargo.lock', '.cargo/config.toml') }}
+          save-if: false
+
+      - name: Compile the cmux-next-ios/rust workspace at the merge
+        if: ${{ steps.merge.outputs.reach == 'true' }}
+        timeout-minutes: 20
+        working-directory: cmux-next-ios/rust
+        run: |
+          set -uo pipefail
+          start=$SECONDS
+          cargo test --locked --workspace --no-run; rc=$?
+          echo "- cmux-next-ios/rust compile at the merge with the base: $((SECONDS - start)) s, exit $rc" >> "$GITHUB_STEP_SUMMARY"
+          if [[ $rc -ne 0 ]]; then
+            echo "::error title=iPhone Rust compile::cmux-next-ios/rust does not compile with this pull request merged into its base; the TestFlight archive would fail the same way. Merge the base into the branch and fix it there."
+          fi
+          exit $rc
+
   # Only on a dispatch whose prepare found a lowered panic-ratchet row the PR
   # changes (cmux_next_fast_gates.py ratchet_needed). The clippy setup is
   # cmux-tui-spec.yml's clippy job's, and its cargo cache is read, never saved.
@@ -1090,7 +1193,7 @@ jobs:
   post:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: post cmux-next/fast-gates
-    needs: [resolve, fast-gates, panic-ratchet]
+    needs: [resolve, fast-gates, panic-ratchet, compile-ios-rust]
     # A valid receipt posted the status itself; an audited one is judged here again by the gates.
     if: ${{ (always() && !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.post == 'true' && (needs.resolve.outputs.receipt_valid != 'true' || needs.resolve.outputs.receipt_audit == 'true')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # A light job that holds a write token (statuses), so the ephemeral-only linux_4 pool on every attempt, never
@@ -1143,6 +1246,7 @@ jobs:
           BASE: ${{ needs.resolve.outputs.base }}
           GATES: ${{ needs.fast-gates.result }}
           RATCHET: ${{ needs.panic-ratchet.result }}
+          IOS_RUST: ${{ needs.compile-ios-rust.result }}
           # The route (resolve) skipped the gates: the pull request touches none of their inputs.
           ROUTED_OUT: ${{ needs.resolve.outputs.fast_gates == 'false' }}
           RECEIPT_AUDIT: ${{ needs.resolve.outputs.receipt_audit }}
@@ -1162,6 +1266,8 @@ jobs:
           fi
           state=failure
           if [[ "$GATES" == success && ( "$RATCHET" == success || "$RATCHET" == skipped ) ]]; then state=success; fi
+          # The iPhone Rust compile of the merge (compile-ios-rust): red is red; skipped is a change it does not reach.
+          if [[ "${IOS_RUST:-skipped}" == failure ]]; then state=failure; fi
           description="base $BASE"
           # Only success and failure are verdicts. A gates job that ended any other way (cancelled or timed
           # out, skipped, abandoned because its placed runner never reported, empty, or a result this step
