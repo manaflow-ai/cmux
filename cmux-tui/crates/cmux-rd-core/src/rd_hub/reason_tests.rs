@@ -24,6 +24,7 @@ fn end_reasons_read_the_protocols_authoritative_reasons() {
         ("failed", EndReason::Failed),
         ("expired", EndReason::Expired),
         ("approve_failed", EndReason::ApproveFailed),
+        ("approve_failed:relay", EndReason::ApproveFailed),
         ("consent_required", EndReason::ConsentRequired),
         ("moved", EndReason::Moved),
         ("bye", EndReason::Other),
