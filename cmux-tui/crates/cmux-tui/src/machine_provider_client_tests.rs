@@ -18,6 +18,8 @@ use cmux_tui_machine_protocol::{
 use cmux_tui_machine_protocol as protocol;
 
 use super::*;
+#[path = "machine_provider_client_lane_vm_samples_tests.rs"]
+mod lane_vm_samples;
 
 static NEXT_SOCKET_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -1236,6 +1238,7 @@ const CONTROL_BOUND_MUTATIONS: &[(&str, &str)] = &[
         "invoke_action",
         "provider actions answer with a notice or URL, not a machine; replayed after a timeout",
     ),
+    ("lane_vm_delete", "the VM stops after answering; replayed after a timeout"),
 ];
 
 /// One request per `ProviderRequest` kind. `request_kind_index` names
@@ -1253,7 +1256,7 @@ fn every_provider_request() -> Vec<ProviderRequest> {
         expected_version: 1,
         mutation_id: id("mutation-1"),
     };
-    let requests = vec![
+    let mut requests = vec![
         ProviderRequest::Hello(HelloParams {
             token: token("provider-secret"),
             client: client_descriptor(),
@@ -1323,13 +1326,14 @@ fn every_provider_request() -> Vec<ProviderRequest> {
         }),
         ProviderRequest::CloseMachine(CloseMachineParams { connection_id: id("connection-1") }),
     ];
+    requests.extend(lane_vm_samples::lane_vm_requests());
     let kinds: std::collections::BTreeSet<usize> =
         requests.iter().map(request_kind_index).collect();
     assert_eq!(kinds.len(), PROVIDER_REQUEST_KINDS, "every request kind needs one sample");
     requests
 }
 
-const PROVIDER_REQUEST_KINDS: usize = 22;
+const PROVIDER_REQUEST_KINDS: usize = 27;
 
 fn request_kind_index(request: &ProviderRequest) -> usize {
     match request {
@@ -1355,6 +1359,7 @@ fn request_kind_index(request: &ProviderRequest) -> usize {
         ProviderRequest::PurgeWorkspace(_) => 19,
         ProviderRequest::InvokeAction(_) => 20,
         ProviderRequest::CloseMachine(_) => 21,
+        lane_vm => lane_vm_samples::lane_vm_kind_index(lane_vm),
     }
 }
 

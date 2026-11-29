@@ -127,6 +127,8 @@ const SEAL_WAIT: Duration = Duration::from_secs(5);
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 /// The longest a repair waits for the lines it journals before it cuts a log.
 const REPAIR_WAIT: Duration = Duration::from_secs(60);
+/// At most this many threads repair the replayed chats' logs at an open (`Inner::repair_all`).
+const REPAIR_THREADS: usize = 8;
 
 /// Tests: the seams of one store's checkpointer (`journal_store/checkpoint.rs`), by the store's
 /// home: under `cargo test` the tests are threads of one process, and each sees only its own.
@@ -1096,6 +1098,9 @@ impl Store for JournalStore {
     }
     fn stop_reason(&self) -> Option<tokio::sync::watch::Receiver<Option<String>>> {
         Some(self.inner.stop.subscribe())
+    }
+    fn appended_lsn(&self) -> Option<u64> {
+        Some(self.inner.journal.last_lsn())
     }
     fn durability(&self) -> Option<Durability> {
         let inner = Arc::downgrade(&self.inner);

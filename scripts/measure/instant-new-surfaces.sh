@@ -70,7 +70,7 @@ cleanup() {
     python3 scripts/cmux-next/new_surface_screen.py --fresh-session "$tag" || true
   fi
   if [[ -n "$vdisplay_pid" ]]; then kill "$vdisplay_pid" 2>/dev/null || true; wait "$vdisplay_pid" 2>/dev/null || true; fi  # the helper this script started
-  rm -rf -- "$out"
+  measure_remove_scratch "$out"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
