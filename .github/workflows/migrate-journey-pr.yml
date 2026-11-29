@@ -195,6 +195,9 @@ jobs:
           restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
       - name: Build this pull request's Linux cmux-tui
         id: build-cmux-tui
+        # Bounded well past a normal build (11 to 18 min, 28 on a busy runner): a runner that compiles several times
+        # slower fails here, named, instead of running into the job's timeout-minutes and being cancelled.
+        timeout-minutes: 30
         working-directory: cmux-tui
         env:
           CARGO_NET_RETRY: "10"
