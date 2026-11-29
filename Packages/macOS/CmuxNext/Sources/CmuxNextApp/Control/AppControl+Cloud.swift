@@ -33,7 +33,11 @@ extension AppControl {
                 let rows: [JSONValue] = services.machines.cloud.map { .object(Self.cloudMachineRow($0, services.machines)) }
                 return .value(.object(["machines": .array(rows), "loaded": .bool(services.cloud.hasLoadedCurrentMachines),
                                        "creations": .array(services.cloud.creations.controlRows),
-                                       "last_error": services.cloud.lastError.map(JSONValue.string) ?? .null]))
+                                       "last_error": services.cloud.lastError.map(JSONValue.string) ?? .null,
+                                       // The last cloud.plan.get answer (plan_state gates AutoCloud and the New Tab page's Runs On), or its failure.
+                                       "plan": .object(["state": services.cloud.planAnswer?.state.map(JSONValue.string) ?? .null,
+                                                        "id": services.cloud.planAnswer?.id.map(JSONValue.string) ?? .null,
+                                                        "read_error": services.cloud.planReadError.map(JSONValue.string) ?? .null])]))
             },
             // `cmux automation --target cloud`, and `cmux app ls|versions` off a Cloud machine: as the signed-in person.
             .cloudRelay("cloud.automation", seconds: 30, disabledFeatures: { services.registry.disabledFeatures }, relay: CloudCLICall(cli: services.bundledCLI).automationRelay(signedIn: services.cloud.auth)),
