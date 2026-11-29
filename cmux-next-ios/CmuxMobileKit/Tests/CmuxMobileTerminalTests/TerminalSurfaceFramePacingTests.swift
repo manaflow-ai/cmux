@@ -111,12 +111,22 @@ import UIKit
         let rate = Double(batches) / seconds(parseTook)
         print("FRAME-PACING batches=\(batches) frames=\(frames) seconds=\(String(format: "%.3f", elapsed)) fps=\(String(format: "%.1f", fps)) display=\(Int(refresh))Hz")
 
-        #expect(rate > refresh * 2, "\(batches) batches in \(seconds(parseTook)) s (\(Int(rate)) per second) do not outrun a \(Int(refresh)) Hz display: the test proves nothing")
         #expect(frames > 0, "busy output drew nothing")
         // One frame per refresh, plus the first frame after idle and a
-        // little scheduling slack.
+        // little scheduling slack. A slow runner only widens this ceiling.
         let budget = UInt64((elapsed * refresh * 1.1).rounded(.up)) + 3
         #expect(frames <= budget, "\(frames) frames in \(elapsed) s (\(Int(fps)) per second) on a \(Int(refresh)) Hz display, \(batches) batches; at most \(budget)")
+        // The ceiling alone proves pacing only when output outran the
+        // display. An unpaced renderer draws one frame per batch, so frames
+        // at most half the batches show the batches were coalesced onto
+        // display refreshes, whatever the runner's speed. A starved simulator
+        // (run 46215961868: 240 batches parsed in 9 s, 26 a second, 4 frames)
+        // cannot outrun 60 Hz, yet its 4 frames for 240 batches still show
+        // the pacing; only a run that neither outran the display nor
+        // coalesced proves nothing.
+        let outran = rate > refresh * 2
+        let coalesced = frames * 2 <= UInt64(batches)
+        #expect(outran || coalesced, "\(frames) frames for \(batches) batches parsed at \(Int(rate)) per second on a \(Int(refresh)) Hz display: output did not outrun the display and was not coalesced, so the test proves nothing")
     }
 }
 #endif
