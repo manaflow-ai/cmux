@@ -407,7 +407,9 @@ impl Hub {
         {
             // Read native Claude transcripts from the store used by the parent's launch.
             let account = crate::server::claude_machine_login_env(&*self.config.read().await)
-                .ok_or_else(super::spawn::claude_route_unavailable)?;
+                .ok_or_else(|| {
+                    super::spawn::claude_route_unavailable("claude.fork.no_machine_login")
+                })?;
             fork_env.remove("CLAUDE_CONFIG_DIR");
             let config_dir = account
                 .get("CLAUDE_CONFIG_DIR")
@@ -1318,7 +1320,7 @@ impl Hub {
             // the fork's own `forked` record below.
             self.ledger.suppress(&new.id);
             let order = new.append_lock.lock().unwrap_or_else(|e| e.into_inner());
-            self.catch_up_locked(&new);
+            self.catch_up_locked(&new, false);
             let copied = self.scan_kinds_off(&session.id, COPIED, &mut |e: EventRecord| {
                 if empty || e.seq > fork_seq {
                     return false;
