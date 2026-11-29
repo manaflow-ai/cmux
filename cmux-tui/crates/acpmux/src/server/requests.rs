@@ -2545,7 +2545,8 @@ async fn dispatch_method(
         }
         // One build shared by the asks of `STATUS_REUSE` (`views/status_share.rs`); `fresh` builds anew.
         method::MUX_STATUS => {
-            let fresh = params.get(crate::hub::views::status_share::FRESH) == Some(&Value::Bool(true));
+            let fresh =
+                params.get(crate::hub::views::status_share::FRESH) == Some(&Value::Bool(true));
             Ok(hub.status_shared(fresh).await)
         }
         // A heap profile (`heap_profile.rs`); the local socket only.

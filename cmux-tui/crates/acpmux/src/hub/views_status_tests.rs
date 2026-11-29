@@ -36,3 +36,22 @@ async fn status_answers_while_a_chat_holds_its_child_lock() {
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Asks within `STATUS_REUSE` share one build, asks at once wait for the one being built, and
+/// `fresh` builds anew: status costs one build per window whatever the number of callers (Leo's
+/// Mac, 2026-11-29: one pane asked 548 times in 10 min, 358 s of daemon time).
+#[tokio::test]
+async fn status_asks_share_one_build_until_fresh() {
+    let dir = std::env::temp_dir().join(format!("acpmux-status-share-{}", uuid::Uuid::now_v7()));
+    let hub = hub_in(&dir);
+    let asks: Vec<_> = (0..8).map(|_| hub.status_shared(false)).collect();
+    let answers = futures::future::join_all(asks).await;
+    let last = &answers.last().unwrap()["statusShare"];
+    assert_eq!(last["builds"], 1, "asks at once built more than once: {last}");
+    assert_eq!(last["shared"], 7, "{last}");
+    assert_eq!(answers[0]["pid"], answers[7]["pid"]);
+    let fresh = hub.status_shared(true).await;
+    assert_eq!(fresh["statusShare"]["builds"], 2, "fresh reused a build: {}", fresh["statusShare"]);
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
