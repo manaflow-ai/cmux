@@ -63,6 +63,15 @@ nonisolated struct SystemSettingsWindow {
         return pick(list, owners: ownerNames())
     }
 
+    /// Whether System Settings owns a window, on screen or not: it is running. It quits when its last
+    /// window closes, so a window-list read answers this without listing processes
+    /// (check-no-process-scan; macOS's prompt may be in front of a window that is still there).
+    @concurrent static func ownsAnyWindow() async -> Bool {
+        let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let owners = ownerNames()
+        return list.contains { ($0[kCGWindowOwnerName as String] as? String).map(owners.contains) ?? false }
+    }
+
     /// The window `id` now. One window's entry only: about 70 us a read (p50, p99
     /// 0.23 ms; the full on-screen list is about 0.46 ms), measured on macOS 26.6.
     @concurrent static func state(of id: CGWindowID) async -> SettingsWindowState {
