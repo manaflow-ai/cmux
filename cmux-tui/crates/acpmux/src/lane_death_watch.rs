@@ -54,6 +54,10 @@ pub const WINDOW_MS: u64 = 60 * 60 * 1000;
 /// dropped (76 of 144 peers reconnecting, its dialer faulting under load 80) and the watch told
 /// four lanes dead whose machines answered `reach` from another host.
 pub const OUTAGE_MIN_HOSTS: usize = 4;
+/// Why an `unreachable` row reads dead: what this daemon saw, which cannot tell a down machine
+/// from a down route (see [`dead_why`]).
+pub const UNREACHABLE_WHY: &str =
+    "this daemon has not heard from its machine (the machine or the route to it is down)";
 /// The provenance kind of the notice.
 pub const KIND: &str = "lane_death";
 
@@ -94,8 +98,12 @@ pub fn dead_why(row: &Value, now_ms: u64, grace_ms: u64) -> Option<Dead> {
         }
         "unreachable" => {
             let since = ms(&row["lastSeen"]).unwrap_or(0);
+            // An `unreachable` row is this daemon's peer link gone stale, not a reading of the
+            // machine: fs-agent-lane-19 (2026-11-29 06:2xZ) was up 1d1h with its mesh connected and
+            // its carrier answering other hosts while cosmic-gray's watch told its lanes "its
+            // machine does not answer". The notice says what was read, and recovery checks which.
             return past(since).then_some(Dead {
-                why: "its machine does not answer",
+                why: UNREACHABLE_WHY,
                 since_ms: since,
                 host_down: true,
             });
@@ -171,7 +179,9 @@ pub fn step_line(route: &Route, at: &str) -> String {
             "start it again from its briefs on a healthy host.".into()
         }
         Route::Respawn { to, .. } => format!("start it again from its briefs on {to}."),
-        Route::StartHost => "start its machine again; it resumes in place.".into(),
+        Route::StartHost => "read its machine over another route: if it is down, start it again \
+(it resumes in place); if it answers, repair this daemon's route to it, not the machine."
+            .into(),
         Route::Move { to, .. } => format!("`acpmux session move {at} --host {to}`."),
         Route::MoveFromCopy { to } => {
             format!("`acpmux session move {at} --from-snapshot --host {to}`.")
@@ -646,13 +656,23 @@ mod tests {
 
     #[test]
     fn a_machine_down_within_the_grace_asks_it_to_start() {
-        let dead =
-            Dead { why: "its machine does not answer", since_ms: NOW - 11 * MIN, host_down: true };
+        let dead = Dead { why: UNREACHABLE_WHY, since_ms: NOW - 11 * MIN, host_down: true };
         // Past the 10 min watch grace but within the 20 min host grace recovery uses.
         let r = route_of("k", "vm-1", &dead, NOW, 20 * MIN, 1, MAX_DEATHS);
         // `route_of` reads a down host as startable (#61428), so within the grace the starter
         // is told to start it, not "nothing to do"; #61325 had expected `Route::None` for the
         // code before #61428, and the two merged into a red.
         assert_eq!(r, Route::StartHost);
+    }
+
+    #[test]
+    fn an_unreachable_row_does_not_say_its_machine_is_down() {
+        let row = serde_json::json!({"status": "unreachable", "lastSeen": NOW - 11 * MIN});
+        let dead = dead_why(&row, NOW, GRACE_MS).expect("past the grace");
+        assert!(dead.host_down);
+        assert!(!dead.why.contains("does not answer"), "{}", dead.why);
+        assert!(dead.why.contains("route"), "{}", dead.why);
+        let step = step_line(&Route::StartHost, "vm-1/lane");
+        assert!(step.contains("repair") && step.contains("route"), "{step}");
     }
 }
