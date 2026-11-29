@@ -119,9 +119,9 @@ extension ScreenContentView {
     ///
     /// It never waits for a terminal's program (the user's rule, 2026-11-28: "resizing windows or panes should never be
     /// blocked by waiting for something for any reason"; it supersedes RESIZE P0 20 and 21, where a key press's snap
-    /// waited for each full-screen program's redraw at its new grid, up to 4 refreshes). A key press's grid still goes to
-    /// each resized terminal's program with its size drawn ahead in the key's turn, so the program can redraw before the
-    /// tick. One that has not by then trails its pane, as in a divider drag: its presenter keeps the program's last picture
+    /// waited for each full-screen program's redraw at its new grid, up to 4 refreshes). A key press's grid goes to
+    /// each resized terminal's program with its size drawn ahead in the key's turn, so the program can redraw by the
+    /// tick. One that has not trails its pane, as in a divider drag: its presenter keeps the program's last picture
     /// at its old size, top-left, until the redraw (``TerminalSurfaceView/programHoldTicks``).
     func heldSnapAwaitsContent() -> Bool {
         guard frameInput.snapWaitsForContent, window != nil, !isHiddenOrHasHiddenAncestor else { return false }
