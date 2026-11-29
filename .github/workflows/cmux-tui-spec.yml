@@ -600,6 +600,12 @@ jobs:
         working-directory: cmux-tui
         run: cargo run --locked -p cmux-api-compat --bin api-compat-check -- --acpmux
 
+      # spec/api-registry.json: one row per daemon surface (hq RFD versioned-method-registry).
+      # Fails when a spec's methods drift from its row or a method-list spec has no row.
+      - name: Every daemon surface is in the API registry
+        working-directory: cmux-tui
+        run: cargo run --locked -p cmux-api-compat --bin api-compat-check -- --registry
+
   # spec/acpmux-protocol.json is generated from acpmux's protocol registry, and
   # webviews' build generates its TS types from that committed IR. Only
   # cmux-tui.yml (dispatch) ran `protocol_ir_is_current`, so #27050 added
