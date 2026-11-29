@@ -21,6 +21,12 @@ Scenarios (MATRIX_SCENARIOS), each once a round, in the measured workspace with 
   tab-move               the chat tab moved to the right pane, then back (moveSurfaceToPaneRight / Left; 2 a round)
   unsplit                closePane of the right pane
   window-resize          zoomWindow, then zoomWindow again (2 a round)
+  resize-hidden          the measured workspace hidden behind another (a scale workspace, warm), the window zoomed:
+                         what the resize costs with the parked workspaces behind it (cpu_s: the app's process tree)
+  resized-away-return    then back to the measured workspace: changed_after_first is the frames it re-laid out after
+                         its first frame (Leo, 2026-11-29: "i leave a tab then resize another tab and then i go back and
+                         then it re-renders instead of simply already being at hte new position"); the window then
+                         zooms back, shown
   pane-to-window         a scratch pane (splitRight) moved to a new window (pane.moveToNewWindow), then closed
   chat-10k-open          a 10,000-row chat opened as a tab of the measured pane (agent.openSessionTab)
   chat-10k-return        the terminal shown, then that chat again
@@ -43,7 +49,7 @@ import tab_switch_settle as settle
 from state_wait import wait_until
 
 MATRIX_SCENARIOS = ("switch-workspace-cold", "switch-workspace-warm", "new-workspace", "new-chat", "split",
-                    "resize-split", "tab-move", "unsplit", "window-resize", "pane-to-window", "chat-10k-open",
+                    "resize-split", "tab-move", "unsplit", "window-resize", "resize-hidden", "resized-away-return", "pane-to-window", "chat-10k-open",
                     "chat-10k-return", "launch-restore")
 SCALES = {"leo": (10789, 206)}  # sessions, workspaces (Leo's daemon and sidebar, 2026-11-18)
 BUDGET_MS = 150.0
@@ -129,6 +135,7 @@ def add_region_settle(h, switch, frames, window, leave, mark, end):
         # A region the action never changed was settled at the trigger: 0, not never.
         switch[f"{name}_settled_ms"] = 0.0 if unchanged else st.get("settled_ms")
         switch[f"{name}_first_change_ms"] = st.get("first_change_ms")
+        switch[f"{name}_changed_after_first"] = 0 if unchanged else st.get("changed_after_first")
         if st.get("settle_note") and not unchanged:
             switch[f"{name}_settle_note"] = st["settle_note"]
 
@@ -136,17 +143,62 @@ def add_region_settle(h, switch, frames, window, leave, mark, end):
 # ---------------------------------------------------------------------------------------------------------------
 # Driving: each step flips `<label>:leave` and `:mark` just before its trigger and `:end` once it recorded.
 
+def tree_cpu_s(pid):
+    """CPU seconds the process `pid` and its descendants used so far (ps), or None when ps cannot say."""
+    try:
+        out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,time="], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    kids, spent = {}, {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) != 3:
+            continue
+        try:
+            child, parent = int(parts[0]), int(parts[1])
+        except ValueError:
+            continue
+        kids.setdefault(parent, []).append(child)
+        spent[child] = parse_cpu_time(parts[2])
+    if pid not in spent:
+        return None
+    total, todo = 0.0, [pid]
+    while todo:
+        p = todo.pop()
+        total += spent.get(p) or 0.0
+        todo.extend(kids.get(p, ()))
+    return total
+
+
+def parse_cpu_time(text):
+    """ps `time` ([dd-][hh:]mm:ss[.cc]) in seconds."""
+    days, _, clock = text.rpartition("-")
+    seconds = 0.0
+    for part in clock.split(":"):
+        try:
+            seconds = seconds * 60 + float(part)
+        except ValueError:
+            return 0.0
+    return seconds + (int(days) * 86400 if days.isdigit() else 0)
+
+
 def step(h, name, load, r, trigger, record=None, n=None):
-    """One timed action: flips, `trigger()` (an action.run reply), the record time, the end flip. The item to judge."""
+    """One timed action: flips, `trigger()` (an action.run reply), the record time, the end flip. The item to judge,
+    with the CPU seconds the app's process tree spent from the trigger to the end flip (cpu_s)."""
     label = f"{name}/{load} round {r}" + (f" {n}" if n else "")
     seconds = record if record is not None else h.args.record
     perf = chat_perf_start(h, seconds)
     h.flip3(label)
+    pid = getattr(getattr(getattr(h, "app", None), "process", None), "pid", None)
+    cpu0 = tree_cpu_s(pid) if pid else None
     reply = trigger() or {}
     time.sleep(seconds)  # sleep-ok: the recording window after the trigger (--record)
     h.rec.flip(f"{label}:end")
+    cpu1 = tree_cpu_s(pid) if cpu0 is not None else None
     error = reply.get("error") if isinstance(reply, dict) else None
     item = {"label": label, "kind": "settled", "strip": "sidebar", "error": f"{name}: {error}" if error else None}
+    if cpu1 is not None:
+        item["cpu_s"] = round(cpu1 - cpu0, 3)
     if perf is not None:
         perf[0].join(timeout=seconds + 20)
         item["chat_perf"] = chat_perf_summary(perf[1].get("result"))
@@ -215,6 +267,7 @@ def matrix_round(h, load, r, scenarios, agents):
     section(("new-chat",), lambda: new_chat(h, load, r, pane0))
     section(("split", "resize-split", "tab-move", "unsplit"), lambda: split_steps(h, load, r, scenarios, pane0))
     section(("window-resize",), lambda: window_resize(h, load, r))
+    section(("resize-hidden", "resized-away-return"), lambda: resized_away_return(h, load, r, scenarios))
     section(("pane-to-window",), lambda: pane_to_window(h, load, r, pane0))
     if agents is not None:
         section(("chat-10k-open", "chat-10k-return"), lambda: chat_10k(h, load, r, scenarios, agents, pane0))
@@ -252,6 +305,34 @@ def prepare_10k(h, agents, log):
     log(f"10k-row chat {session} in {round(time.monotonic() - started, 1)} s")
     h.chat_10k_session = session
     return session
+
+
+def resized_away_return(h, load, r, scenarios):
+    """The measured workspace hidden behind a warm one, the window zoomed (resize-hidden), then the measured workspace
+    shown again (resized-away-return: what it re-lays out after its first frame), and the window zoomed back."""
+    out = []
+    ws0 = h.workspace_id
+    others = [w for w in (getattr(h, "scale_workspaces", None) or []) + h.workspace_ids() if w != ws0]
+    if not others:
+        h.matrix_notes = getattr(h, "matrix_notes", {})
+        for name in ("resize-hidden", "resized-away-return"):
+            h.matrix_notes.setdefault((name, load), "no other workspace (--scale none)")
+        return out
+    other = others[-1]
+    h.c.action("goToWorkspace", workspace=other)
+    h.wait_workspace(other, "the workspace the measured one hides behind")
+    time.sleep(h.args.settle)  # sleep-ok: --settle, the recorded span before the next step's leave flip
+    item = step(h, "resize-hidden", load, r, lambda: h.c.action("zoomWindow"))
+    if "resize-hidden" in scenarios:
+        out.append(item)
+    time.sleep(h.args.settle)  # sleep-ok: --settle, as above
+    item = step(h, "resized-away-return", load, r, lambda: h.c.action("goToWorkspace", workspace=ws0))
+    if "resized-away-return" in scenarios:
+        out.append(item)
+    h.wait_workspace(ws0, "the measured workspace shown after the resize")
+    time.sleep(h.args.settle)  # sleep-ok: --settle, as above
+    h.c.action("zoomWindow")  # back to its frame, shown: the next round starts where this one did
+    return out
 
 
 def workspace_switches(h, load, r, scenarios):
@@ -420,6 +501,12 @@ def table(rows):
             line[key.replace("_ms", "_p50")] = settle.percentile(vals, 50)
             line[key.replace("_ms", "_p95")] = settle.percentile(vals, 95)
             line[key.replace("_ms", "_never")] = sum(1 for x in s if x.get(key) is None and not x.get("error"))
+        stale = [x.get("page_changed_after_first", x.get("changed_after_first")) for x in s if not x.get("error")]
+        stale = [v for v in stale if v is not None]
+        line["stale_frames_p50"] = settle.percentile(stale, 50) if stale else None
+        line["stale_frames_max"] = max(stale) if stale else None
+        cpu = [x.get("cpu_s") for x in s if x.get("cpu_s") is not None]
+        line["cpu_s_p50"] = settle.percentile(cpu, 50) if cpu else None
         line["errors"] = sum(1 for x in s if x.get("error"))
         p95 = line["settled_p95"]
         line["over_budget"] = p95 is None or p95 > BUDGET_MS
@@ -433,14 +520,17 @@ def table_markdown(lines):
     def ms(v):
         return "-" if v is None else f"{v:.0f}"
     head = ("| scenario | load | n | window settled p50 / p95 ms | page settled p50 / p95 ms | "
-            f"sidebar settled p50 / p95 ms | never settled | under {BUDGET_MS:.0f} ms p95 |\n"
-            "|---|---|---|---|---|---|---|---|\n")
+            f"sidebar settled p50 / p95 ms | frames changed after the first p50 / max | CPU-s p50 | never settled | "
+            f"under {BUDGET_MS:.0f} ms p95 |\n"
+            "|---|---|---|---|---|---|---|---|---|---|\n")
     body = []
     for x in lines:
         never = x["settled_never"] + x["errors"]
         note = f" ({x['notes'][:60]})" if x.get("notes") and not x["n"] else ""
         body.append(f"| {x['scenario']} | {x['load']} | {x['n']}{note} | {ms(x['settled_p50'])} / {ms(x['settled_p95'])} | "
                     f"{ms(x['page_settled_p50'])} / {ms(x['page_settled_p95'])} | "
-                    f"{ms(x['sidebar_settled_p50'])} / {ms(x['sidebar_settled_p95'])} | {never} | "
+                    f"{ms(x['sidebar_settled_p50'])} / {ms(x['sidebar_settled_p95'])} | "
+                    f"{ms(x.get('stale_frames_p50'))} / {ms(x.get('stale_frames_max'))} | "
+                    f"{'-' if x.get('cpu_s_p50') is None else format(x['cpu_s_p50'], '.2f')} | {never} | "
                     f"{'no' if x['over_budget'] else 'yes'} |")
     return head + "\n".join(body) + "\n"
