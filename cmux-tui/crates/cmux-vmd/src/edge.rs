@@ -255,6 +255,14 @@ pub struct Edge {
     client: reqwest::Client,
 }
 
+fn ca_params() -> Result<CertificateParams> {
+    let mut params = CertificateParams::new(Vec::<String>::new())?;
+    params.distinguished_name.push(DnType::CommonName, "cmux-vmd edge CA");
+    params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+    params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+    Ok(params)
+}
+
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
@@ -283,26 +291,21 @@ impl Edge {
         std::fs::create_dir_all(&dir)?;
         std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
         let (cert_path, key_path) = (dir.join("ca.pem"), dir.join("ca.key"));
-        let (ca_pem, issuer) =
+        // The issuer is the CA's subject, key usages and key: rebuilt from the same params, so a
+        // restart signs leaves the guest's copy of the CA still verifies.
+        let params = ca_params()?;
+        let (ca_pem, key) =
             match (std::fs::read_to_string(&cert_path), std::fs::read_to_string(&key_path)) {
-                (Ok(pem), Ok(key)) => {
-                    let key = KeyPair::from_pem(&key).context("edge CA key")?;
-                    let issuer = Issuer::from_ca_cert_pem(&pem, key).context("edge CA cert")?;
-                    (pem, issuer)
-                }
+                (Ok(pem), Ok(key)) => (pem, KeyPair::from_pem(&key).context("edge CA key")?),
                 _ => {
-                    let mut params = CertificateParams::new(Vec::<String>::new())?;
-                    params.distinguished_name.push(DnType::CommonName, "cmux-vmd edge CA");
-                    params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
-                    params.key_usages =
-                        vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
                     let key = KeyPair::generate()?;
                     let pem = params.self_signed(&key)?.pem();
                     write_private(&key_path, key.serialize_pem().as_bytes())?;
                     write_private(&cert_path, pem.as_bytes())?;
-                    (pem, Issuer::new(params, key))
+                    (pem, key)
                 }
             };
+        let issuer = Issuer::new(params, key);
         let mut rules = HashMap::new();
         for entry in std::fs::read_dir(&dir)?.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -511,7 +514,7 @@ impl Edge {
             }
         };
         // Streamed back as it arrives (server-sent events, long model replies).
-        let (mut parts, body) = http::Response::from(upstream).into_parts();
+        let (mut parts, body) = Response::from(upstream).into_parts();
         for hop in HOP {
             parts.headers.remove(*hop);
         }

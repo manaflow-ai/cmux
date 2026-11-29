@@ -645,6 +645,12 @@ fn gated_proxy(url: &reqwest::Url, site: &'static str, env: &Env) -> Option<reqw
     if check(&host, site).is_err() {
         return reqwest::Url::parse(&format!("http://{REFUSED_PROXY_HOST}:9")).ok();
     }
+    // Capture answers the host on loopback: an environment proxy would carry the request past it
+    // (and the seeded-secret test would see nothing) on a machine that sets HTTPS_PROXY.
+    #[cfg(feature = "capture")]
+    if capture::redirect(&host).is_some() {
+        return None;
+    }
     if no_proxy_covers(&host, env) {
         return None;
     }

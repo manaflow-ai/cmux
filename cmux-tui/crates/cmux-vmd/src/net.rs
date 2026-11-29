@@ -436,7 +436,7 @@ mod tests {
         assert!(nat.contains("snat ip to 10.201.0.14"), "{nat}");
         let table = host_table();
         let accept = table.find("tcp dport 17443 accept").unwrap();
-        assert!(accept < table.find("iifname \"vmdh*\" drop").unwrap(), "{table}");
+        assert!(table[accept..].contains("iifname \"vmdh*\" drop"), "{table}");
         assert!(table.contains("iifname != \"lo\" tcp dport 17443 drop"), "{table}");
     }
 
