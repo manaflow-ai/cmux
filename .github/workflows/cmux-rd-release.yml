@@ -55,6 +55,10 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     # A dry REST hour can take up to an hour to refill (see the tag step).
     timeout-minutes: 75
+    # Holds the routing App key that may write a workflow-changing tag (see the tag step); no deployment logged.
+    environment:
+      name: ci-routing-agent
+      deployment: false
     permissions:
       contents: write
     outputs:
@@ -65,11 +69,26 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
+      # github.token may not write a ref whose commit changes a workflow file (nightly-tag-permission-probe.yml);
+      # a version bump's push often does (ca9103916f9 edited this file), and v0.2.10's create then failed on every
+      # try: 403 "workflows scope" over git, 502/504 over REST (run 46203921940, four tries in 8 minutes). The
+      # routing App's token carries workflows: write, the nightly's proven tag path.
+      - name: Mint the tag token
+        id: tag-token
+        if: github.ref_type == 'branch' && github.event_name == 'push'
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-workflows: write
       - name: Tag the crate version when it has none
         id: tag
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.tag-token.outputs.token || github.token }}
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
