@@ -25,7 +25,7 @@ on:
         required: true
         type: string
       fail_fast:
-        description: "Cancel the rest of the run once a job fails, in either mode (false runs every job to its end)"
+        description: "Full mode: cancel the rest of the run once a job fails (false runs every job to its end)"
         required: false
         default: true
         type: boolean
@@ -171,7 +171,7 @@ jobs:
         working-directory: cmux-tui
         run: cargo +1.91.0 check --workspace --locked
 
-      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
       # the other jobs stop instead of running on to a result that is already
       # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
       # their 2,379 job-minutes ran after the first job had failed). A runner
@@ -180,7 +180,7 @@ jobs:
       # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
       # apart from a rescue's: keep the two in step.
       - name: Fail fast (cancel the run)
-        if: ${{ failure() && inputs.fail_fast != false }}
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -234,7 +234,7 @@ jobs:
           npm run check
           npm run build
 
-      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
       # the other jobs stop instead of running on to a result that is already
       # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
       # their 2,379 job-minutes ran after the first job had failed). A runner
@@ -243,7 +243,7 @@ jobs:
       # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
       # apart from a rescue's: keep the two in step.
       - name: Fail fast (cancel the run)
-        if: ${{ failure() && inputs.fail_fast != false }}
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -321,7 +321,7 @@ jobs:
           PYTHONPATH: cmux-tui/bindings
         run: python3 -m unittest discover -s cmux-tui/bindings/codegen/pane/tests -v
 
-      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
       # the other jobs stop instead of running on to a result that is already
       # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
       # their 2,379 job-minutes ran after the first job had failed). A runner
@@ -330,7 +330,7 @@ jobs:
       # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
       # apart from a rescue's: keep the two in step.
       - name: Fail fast (cancel the run)
-        if: ${{ failure() && inputs.fail_fast != false }}
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -578,7 +578,7 @@ jobs:
           cargo metadata --format-version 1 > /dev/null
           git diff --exit-code -- Cargo.lock
 
-      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
       # the other jobs stop instead of running on to a result that is already
       # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
       # their 2,379 job-minutes ran after the first job had failed). A runner
@@ -587,7 +587,7 @@ jobs:
       # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
       # apart from a rescue's: keep the two in step.
       - name: Fail fast (cancel the run)
-        if: ${{ failure() && inputs.fail_fast != false }}
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -821,7 +821,7 @@ jobs:
               --test-threads=1
           done
 
-      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
       # the other jobs stop instead of running on to a result that is already
       # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
       # their 2,379 job-minutes ran after the first job had failed). A runner
@@ -830,7 +830,7 @@ jobs:
       # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
       # apart from a rescue's: keep the two in step.
       - name: Fail fast (cancel the run)
-        if: ${{ failure() && inputs.fail_fast != false }}
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -870,7 +870,7 @@ jobs:
           }
           needs_verdict valgrind-leak-check "valgrind-leak-check-shard=$SHARD_RESULT"
 
-      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
       # the other jobs stop instead of running on to a result that is already
       # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
       # their 2,379 job-minutes ran after the first job had failed). A runner
@@ -879,7 +879,7 @@ jobs:
       # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
       # apart from a rescue's: keep the two in step.
       - name: Fail fast (cancel the run)
-        if: ${{ failure() && inputs.fail_fast != false }}
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1122,7 +1122,7 @@ jobs:
   # live Home workspace block (cx-ebm.59.2). Full mode, or focused with
   # test_filter optchat_chief.
 
-      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
       # the other jobs stop instead of running on to a result that is already
       # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
       # their 2,379 job-minutes ran after the first job had failed). A runner
@@ -1131,7 +1131,7 @@ jobs:
       # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
       # apart from a rescue's: keep the two in step.
       - name: Fail fast (cancel the run)
-        if: ${{ failure() && inputs.fail_fast != false }}
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1259,7 +1259,7 @@ jobs:
           export CMUX_TUI_BIN="$GITHUB_WORKSPACE/cmux-tui/target/debug/cmux-tui"
           cargo test --locked --test dm_daemon -- --ignored
 
-      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
       # the other jobs stop instead of running on to a result that is already
       # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
       # their 2,379 job-minutes ran after the first job had failed). A runner
@@ -1268,7 +1268,7 @@ jobs:
       # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
       # apart from a rescue's: keep the two in step.
       - name: Fail fast (cancel the run)
-        if: ${{ failure() && inputs.fail_fast != false }}
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1544,7 +1544,7 @@ jobs:
         working-directory: cmux-tui
         run: python3 scripts/smoke-attach.py
 
-      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
       # the other jobs stop instead of running on to a result that is already
       # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
       # their 2,379 job-minutes ran after the first job had failed). A runner
@@ -1553,7 +1553,7 @@ jobs:
       # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
       # apart from a rescue's: keep the two in step.
       - name: Fail fast (cancel the run)
-        if: ${{ failure() && inputs.fail_fast != false }}
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1776,7 +1776,7 @@ jobs:
           Remove-Item -Recurse -Force 'C:\amx-peer' -ErrorAction SilentlyContinue
           Remove-Item -Recurse -Force 'C:\amx-peer-home' -ErrorAction SilentlyContinue
 
-      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
       # the other jobs stop instead of running on to a result that is already
       # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
       # their 2,379 job-minutes ran after the first job had failed). A runner
@@ -1785,7 +1785,7 @@ jobs:
       # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
       # apart from a rescue's: keep the two in step.
       - name: Fail fast (cancel the run)
-        if: ${{ failure() && inputs.fail_fast != false }}
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1916,7 +1916,7 @@ jobs:
           cargo test -p cmux-browser-host --test chromium --locked -- \
             --ignored --exact "$test_name" --nocapture
 
-      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
       # the other jobs stop instead of running on to a result that is already
       # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
       # their 2,379 job-minutes ran after the first job had failed). A runner
@@ -1925,7 +1925,7 @@ jobs:
       # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
       # apart from a rescue's: keep the two in step.
       - name: Fail fast (cancel the run)
-        if: ${{ failure() && inputs.fail_fast != false }}
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -2047,7 +2047,7 @@ jobs:
           test "$("$CMUX_ZIG" version)" = "${{ steps.zig-sdk-version.outputs.version }}"
           bash cmux-tui/bindings/conformance/e2e.sh --require python,typescript,rust,go,java
 
-      # Fail fast (both modes): a job that failed cancels the rest of the run, so
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
       # the other jobs stop instead of running on to a result that is already
       # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
       # their 2,379 job-minutes ran after the first job had failed). A runner
@@ -2056,7 +2056,7 @@ jobs:
       # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
       # apart from a rescue's: keep the two in step.
       - name: Fail fast (cancel the run)
-        if: ${{ failure() && inputs.fail_fast != false }}
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

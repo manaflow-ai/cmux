@@ -337,15 +337,6 @@ def run_that_failed_fast_fails_at_once(failures: list[str], name: str, box: Sand
           and box.count(f"gh run view --repo manaflow-ai/cmux {RUN_ID} --json jobs") == 1, box, out)
 
 
-def focused_run_that_failed_fast_fails_at_once(failures: list[str], name: str, box: Sandbox) -> None:
-    # Focused runs fail fast too: an MSRV or lint red at minute 15 no longer waits out a 60-minute
-    # dogfood build, and the script reads that cancel as a failure, not a rescue.
-    code, out = box.run(["--filter", "chatmux_relay"], FAKE_STATES="completed|cancelled|1", FAKE_FAIL_FAST="1",
-                        CMUX_TUI_HOSTED_TIMEOUT_SECONDS="60", CMUX_TUI_HOSTED_RESCUE_WINDOW_SECONDS="600")
-    check(failures, name, code == 1 and "fail fast" in out and "waiting up to" not in out
-          and box.count("gh run cancel") == 0, box, out)
-
-
 def dispatch_names_fail_fast_only_to_opt_out(failures: list[str], name: str, box: Sandbox) -> None:
     code, out = box.run(["--full"], FAKE_STATES="completed|failure|1", CMUX_TUI_HOSTED_TIMEOUT_SECONDS="5")
     default_ok = code == 1 and not any("fail_fast" in c for c in box.calls())
@@ -370,9 +361,7 @@ def workflow_jobs_fail_fast(failures: list[str]) -> None:
             continue
         last = (job.get("steps") or [{}])[-1]
         if (last.get("name") != "Fail fast (cancel the run)" or "failure()" not in str(last.get("if"))
-                or "inputs.fail_fast != false" not in str(last.get("if"))
-                # Both modes fail fast: a focused run's red is as final as a full run's.
-                or "inputs.mode" in str(last.get("if"))):
+                or "inputs.mode == 'full'" not in str(last.get("if"))):
             bad.append(job_name)
     if bad or doc.get("permissions", {}).get("actions") != "write" or "fail_fast" not in doc[True]["workflow_dispatch"]["inputs"]:
         failures.append(f"cmux-tui.yml fail fast: jobs without the last step: {bad}; "
@@ -548,7 +537,6 @@ def main() -> int:
         ("glaeda-gh down: one round of gh run watch, then glaeda-gh again", daemon_down_falls_back_for_one_round),
         ("--cancel-on-timeout cancels at the deadline", cancel_on_timeout_flag_cancels),
         ("a run a job cancelled (fail fast) fails at once, no rescue wait", run_that_failed_fast_fails_at_once),
-        ("a focused run a job cancelled (fail fast) fails at once", focused_run_that_failed_fast_fails_at_once),
         ("the dispatch names fail_fast only for --no-fail-fast", dispatch_names_fail_fast_only_to_opt_out),
         ("Ctrl-C cancels the run", signal_case(signal.SIGINT, True, 1, 130)),
         ("SIGTERM does not cancel the run", signal_case(signal.SIGTERM, False, 0, 143)),
