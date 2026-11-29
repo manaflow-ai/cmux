@@ -116,6 +116,10 @@ pub struct Config {
     /// answers: it ignores the ask and replies in base64, and a raw write it refuses is resent
     /// as base64. Off by default (`--raw-guest-io` turns it on).
     pub raw_guest_io: bool,
+    /// Refuse a create or fork with host_full unless the root filesystem keeps this many MiB
+    /// free once every machine's sparse disk has grown to its full size; 0 is off (the default),
+    /// which lets tenants' disks together outgrow the host disk (security review S6).
+    pub disk_reserve_mib: u64,
 }
 
 impl Default for Config {
@@ -138,6 +142,7 @@ impl Default for Config {
             quarantine_smtp: 0,
             quarantine_rate: 0,
             raw_guest_io: false,
+            disk_reserve_mib: 0,
         }
     }
 }
@@ -349,6 +354,27 @@ fn disk_free_bytes(path: &Path) -> Option<u64> {
     }
     #[allow(clippy::useless_conversion, reason = "the field types differ by target")]
     Some(u64::from(s.f_bavail).saturating_mul(u64::from(s.f_frsize)))
+}
+
+/// Bytes a sparse file may still claim from its filesystem: its length less what it holds now.
+fn sparse_owed_bytes(path: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt as _;
+    std::fs::metadata(path)
+        .map(|m| m.len().saturating_sub(m.blocks().saturating_mul(512)))
+        .unwrap_or(0)
+}
+
+/// Whether `free` bytes cover what `owed` sparse disks may still claim plus `reserve_mib` MiB.
+fn disk_fits(free: u64, owed: u64, reserve_mib: u64) -> std::result::Result<(), String> {
+    let keep = reserve_mib.saturating_mul(1 << 20);
+    if free >= owed.saturating_add(keep) {
+        return Ok(());
+    }
+    Err(format!(
+        "{} MiB free on disk, machines' disks may still grow by {} MiB, {reserve_mib} MiB kept free",
+        free >> 20,
+        owed >> 20
+    ))
 }
 
 /// Total RAM in MiB from `/proc/meminfo`, or None when unreadable.
@@ -668,6 +694,27 @@ impl Host {
         std::fs::metadata(self.machine_dir(id).join("rootfs.ext4")).map(|m| m.len()).unwrap_or(0)
     }
 
+    /// What every machine's sparse disk may still claim from the host disk, plus `extra`'s.
+    fn disk_owed_bytes(&self, extra: &Path) -> u64 {
+        let ids: Vec<String> = self.lock_state().machines.keys().cloned().collect();
+        ids.iter()
+            .map(|id| sparse_owed_bytes(&self.machine_dir(id).join("rootfs.ext4")))
+            .fold(sparse_owed_bytes(extra), u64::saturating_add)
+    }
+
+    /// With `disk_reserve_mib` set, refuse a new disk (already copied, sparse, to `disk`) that
+    /// would let the machines' disks together outgrow the host disk (S6). Two creates racing
+    /// can both pass; the reserve is the margin for that.
+    fn check_disk(&self, disk: &Path) -> Result<()> {
+        let reserve = self.cfg.disk_reserve_mib;
+        if reserve == 0 {
+            return Ok(());
+        }
+        let free = disk_free_bytes(&self.cfg.root)
+            .ok_or_else(|| VmdError::HostFull("free disk space is unreadable".into()))?;
+        disk_fits(free, self.disk_owed_bytes(disk), reserve).map_err(VmdError::HostFull)
+    }
+
     /// Hold `mem_mib` against the budget, or refuse with HostFull.
     fn reserve(&self, mem_mib: u32) -> Result<Reservation<'_>> {
         let mib = u64::from(mem_mib);
@@ -732,6 +779,7 @@ impl Host {
             },
             "slots": {"total": slots_total, "used": st.slots.len(), "warm": st.warm.len()},
             "disk_free_bytes": disk_free_bytes(&self.cfg.root),
+            "disk_reserve_mib": self.cfg.disk_reserve_mib,
             "pause_to_disk": self.cfg.pause_to_disk,
             "evict_paused": self.cfg.evict_paused,
             "raw_guest_io": self.cfg.raw_guest_io,
@@ -859,7 +907,12 @@ impl Host {
         let (dir, slot) = self.prepare(&id, &egress).await?;
         let net_ms = ms(t_all);
         let t = Instant::now();
-        if let Err(e) = copy_disk(&image_dir.join("rootfs.ext4"), &dir.join("rootfs.ext4")).await {
+        if let Err(e) = async {
+            copy_disk(&image_dir.join("rootfs.ext4"), &dir.join("rootfs.ext4")).await?;
+            self.check_disk(&dir.join("rootfs.ext4"))
+        }
+        .await
+        {
             self.abandon(&dir, &slot, None).await;
             return Err(e);
         }
@@ -1217,7 +1270,12 @@ impl Host {
         let (dir, slot) = self.prepare(&id, &egress).await?;
         let net_ms = ms(t_all);
         let t = Instant::now();
-        if let Err(e) = copy_disk(&sdir.join("rootfs.ext4"), &dir.join("rootfs.ext4")).await {
+        if let Err(e) = async {
+            copy_disk(&sdir.join("rootfs.ext4"), &dir.join("rootfs.ext4")).await?;
+            self.check_disk(&dir.join("rootfs.ext4"))
+        }
+        .await
+        {
             self.abandon(&dir, &slot, None).await;
             return Err(e);
         }
@@ -1642,6 +1700,29 @@ mod tests {
     fn disk_free_reads_the_filesystem() {
         assert!(disk_free_bytes(&std::env::temp_dir()).is_some());
         assert_eq!(disk_free_bytes(Path::new("/no/such/dir/cmux-vmd")), None);
+    }
+
+    #[test]
+    fn disk_fits_counts_sparse_growth_and_reserve() {
+        const MIB: u64 = 1 << 20;
+        assert!(disk_fits(10 * MIB, 4 * MIB, 6).is_ok());
+        let full = disk_fits(10 * MIB, 5 * MIB, 6).unwrap_err();
+        assert!(full.contains("10 MiB free"), "{full}");
+        assert!(disk_fits(0, u64::MAX, u64::MAX).is_err(), "saturates, no overflow");
+    }
+
+    #[test]
+    fn sparse_owed_is_length_less_allocated() {
+        let dir = std::env::temp_dir().join(format!("cmux-vmd-sparse-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("disk");
+        let file = std::fs::File::create(&f).unwrap();
+        file.set_len(64 << 20).unwrap();
+        let owed = sparse_owed_bytes(&f);
+        assert!(owed > 60 << 20 && owed <= 64 << 20, "{owed}");
+        assert_eq!(sparse_owed_bytes(&dir.join("missing")), 0);
+        std::fs::remove_file(&f).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
     }
 
     #[test]
