@@ -12,22 +12,22 @@ use std::sync::Arc;
 pub(super) const NAME: &str = "chat_history";
 /// What every chat with the tool is told.
 pub(super) const STEER: &str = "After a compaction, call chat_history with a range from your summary \
-(<session>@<first>-<last>) to read what was asked and run there; with seq for one result whole.";
+to reread that turn.";
 
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "Read this chat's own earlier history from its pack, after a compaction or whenever you need what was said or run before. Three ways, one call each (about 10 to 50 ms; the first call on a chat that was never packed packs it, which takes seconds on a large chat). (1) No range and no seq: the OUTLINE, one line a turn: range id (<session>@<first line>-<last line>), start time (ms), record count, the first 160 bytes of what was asked; at most 200 turns (default 50, newest first; before=LINE pages to older ones; compacted=true lists only the turns your newest compaction summarized). (2) range=<session>@<first>-<last>: that range's DIGEST as text: what was asked, what you replied, each tool call's input (400 bytes) and the first 600 bytes of its result, each cut result naming the seq that brings it whole; the answer is at most 32 KiB. (3) seq=N: ONE RECORD whole as JSON, at most 64 KiB per call (nextOffset in the answer; pass it as offset for the rest). Read-only; answers are of the packed log, whose newest records may not be in it yet (packedThroughSeq says how far; fresh=true packs the newest first, slow on a large chat).",
+        "description": "Read this chat's earlier history from its pack. (1) No range, no seq: the outline, one line a turn (range id, start ms, records, the first 160 bytes asked), newest first, at most 200 turns. (2) range: that turn's digest (prompt, replies, each tool call's input and the first 600 bytes of its result, a cut one naming its seq), at most 32 KiB. (3) seq: one record whole, at most 64 KiB a call. Reads the packed log; packedThroughSeq says how far.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "range": {"type": "string", "description": "A turn's range id from the outline or your compaction summary, <session>@<first line>-<last line>. Returns its digest (at most 32 KiB)."},
-                "seq": {"type": "integer", "minimum": 1, "description": "A record's seq (named in a digest as 'seq N'). Returns that record whole (at most 64 KiB per call)."},
-                "offset": {"type": "integer", "minimum": 0, "description": "With seq: the byte to start at, from a previous answer's nextOffset."},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Outline only: how many turns (default 50, at most 200)."},
-                "before": {"type": "integer", "minimum": 0, "description": "Outline only: list the turns that start before this line (a previous answer's older-turns note gives it)."},
-                "compacted": {"type": "boolean", "description": "Outline only: only the turns the newest compaction summarized."},
-                "fresh": {"type": "boolean", "description": "Pack the newest records first (slow on a large chat). Default false."}
+                "range": {"type": "string", "description": "<session>@<first>-<last>, from the outline or your summary."},
+                "seq": {"type": "integer", "minimum": 1, "description": "A record's seq, as a digest names it."},
+                "offset": {"type": "integer", "minimum": 0, "description": "With seq: a previous nextOffset."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Outline: turns (default 50)."},
+                "before": {"type": "integer", "minimum": 0, "description": "Outline: turns before this line."},
+                "compacted": {"type": "boolean", "description": "Outline: only the newest compaction's turns."},
+                "fresh": {"type": "boolean", "description": "Pack the newest records first (slow)."}
             }
         }
     })

@@ -20,17 +20,17 @@ pub(super) fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": "watch_add",
-            "description": "Wake a chat once, with one message, when one of these sessions ends a turn, asks for permission or closes: learn a worker is done or blocked without polling. Or, with at or every and a prompt (no sessions), wake it with that prompt at a time. Watches and owed wakes survive restarts. Returns the watch id.",
+            "description": "Wake a chat once when one of these sessions ends a turn, asks for permission or closes, or (at or every with a prompt, no sessions) at a time. Survives restarts. Returns the watch id.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "sessions": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "The sessions to watch: names, ids or host/name."},
+                    "sessions": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "Names, ids or host/name."},
                     "to": {"type": "string", "description": "The session to wake (default: this chat)."},
-                    "until": {"type": "array", "items": {"type": "string", "enum": ["ready", "permission", "done", "closed"]}, "description": "States that wake it (default ready and permission)."},
-                    "match": {"type": "string", "description": "Only a turn whose transcript contains this text wakes it, such as BLOCKER. A turn that had ended before the watch was added never matches."},
-                    "matchIn": {"type": "string", "enum": ["turn", "reply", "replyStart"], "description": "Where match is looked for: turn (default, any reply text of the turn), reply (only the turn's final reply, after its last tool call: interim text never spends it), replyStart (the final reply begins with it)."},
-                    "at": {"type": "string", "description": "Wake at this time: RFC 3339 or +30m. With every, the first fire."},
-                    "every": {"type": "string", "description": "Wake every period, such as 30m or 1d."},
+                    "until": {"type": "array", "items": {"type": "string", "enum": ["ready", "permission", "done", "closed"]}, "description": "Default ready and permission."},
+                    "match": {"type": "string", "description": "Only a turn containing this text (such as BLOCKER) wakes it."},
+                    "matchIn": {"type": "string", "enum": ["turn", "reply", "replyStart"], "description": "turn (default): any reply text; reply: the final reply only; replyStart: the final reply begins with it."},
+                    "at": {"type": "string", "description": "RFC 3339 or +30m; with every, the first fire."},
+                    "every": {"type": "string", "description": "A period, such as 30m or 1d."},
                     "end": {"type": "string", "description": "With every: stop after this time."},
                     "prompt": {"type": "string", "description": "The message a time watch sends."}
                 }
@@ -38,12 +38,12 @@ pub(super) fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "watch_ls",
-            "description": "List the watches on this machine and the wakes they still owe: a wake is listed with its outbox state (queued, delivering, failed) until the recipient accepts it.",
+            "description": "List this machine's watches and the wakes they still owe, with outbox state.",
             "inputSchema": {"type": "object", "properties": {}}
         }),
         json!({
             "name": "watch_rm",
-            "description": "Remove a watch: it makes no new wake. Wakes it already owes are still delivered; the answer says how many.",
+            "description": "Remove a watch; wakes it already owes are still delivered.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"id": {"type": "string", "description": "The watch id from watch_add or watch_ls."}},

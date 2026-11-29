@@ -306,6 +306,11 @@ impl Peer {
             let heed = heed_asks && self.asks_shorten(crate::store::now_ms());
             let deadline = started + if heed && self.is_wanted() { wanted } else { delay };
             if Instant::now() >= deadline {
+                // The ask-cut spacing counts from this attempt too: an ask just after a timed
+                // attempt would otherwise cut the next wait short, two dials `cap` apart less
+                // the wait already spent.
+                *self.wanted.cut_at.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some(Instant::now());
                 return BackoffWait::Done;
             }
             let check = (Instant::now() + SleepWatch::EVERY).min(deadline);

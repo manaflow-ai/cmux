@@ -288,6 +288,7 @@ pub(crate) type FarStub =
 #[cfg(test)]
 type Stubs = Vec<(std::sync::Weak<Hub>, (String, String), FarStub)>;
 
+// test-hook-allow: armed per hub, each entry a Weak<Hub> of one test's own hub, and only that hub's dials take it
 #[cfg(test)]
 static STUBS: std::sync::Mutex<Stubs> = std::sync::Mutex::new(Vec::new());
 

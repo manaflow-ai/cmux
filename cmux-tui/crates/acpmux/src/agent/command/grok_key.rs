@@ -1,5 +1,4 @@
 use anyhow::{Result, anyhow};
-use std::os::unix::fs::{DirBuilderExt, symlink};
 use std::path::{Path, PathBuf};
 use tokio::process::Command;
 
@@ -49,12 +48,12 @@ pub(super) fn isolate(
     if let Some(native_home) = native_home {
         if session.is_some() {
             let sessions = native_home.join("sessions");
-            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&sessions)?;
-            symlink(&sessions, home.path().join("sessions"))?;
+            crate::home_fs::create_dir_all(&sessions, 0o700)?;
+            crate::home_fs::symlink(&sessions, home.path().join("sessions"))?;
         }
         let requirements = native_home.join("requirements.toml");
         if requirements.try_exists()? {
-            symlink(&requirements, home.path().join("requirements.toml"))?;
+            crate::home_fs::symlink(&requirements, home.path().join("requirements.toml"))?;
         }
     }
     for name in [

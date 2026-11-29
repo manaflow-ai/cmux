@@ -99,6 +99,14 @@ const ALLOWED: &[(&str, &str, &str, &str)] = &[
      the old folder aside.",
     ),
     (
+        "src/agent_host/scope_kill.rs",
+        "end_own_scope",
+        "fs::write",
+        "Writes `cgroup.kill` in this host's own systemd scope under /sys/fs/cgroup, read from \
+     /proc/self/cgroup, never the home: `home_fs::write` replaces a file by renaming a copy over \
+     it, which a cgroup control file refuses.",
+    ),
+    (
         "src/hypervisor/libvirt.rs",
         "LibvirtDriver::*",
         "fs::*",

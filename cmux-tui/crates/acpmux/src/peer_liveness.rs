@@ -233,7 +233,8 @@ mod tests {
     fn a_dead_link_is_noticed_in_seconds_and_redial_starts_under_ten() {
         let cases = worst_cases();
         let bound = |name: &str| cases.iter().find(|c| c.case == name).expect(name).bound;
-        assert_eq!(bound("dead link noticed"), Duration::from_secs(6));
+        // The 2 s silence floor (#54786): a dead host is noticed in 2 s, not 6.
+        assert_eq!(bound("dead link noticed"), Duration::from_secs(2));
         assert!(bound("first redial attempt gives up") < Duration::from_secs(12));
         assert!(
             bound("first redial gives up, slow banner") > Duration::from_secs(20),

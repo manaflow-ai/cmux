@@ -46,6 +46,7 @@ impl MemoryKeychain {
     }
 }
 
+// test-hook-allow: items and refusals are keyed by each store's home id, and each test's store has its own temp home, so no test reaches another's
 pub(super) static KEYCHAIN: MemoryKeychain = MemoryKeychain::new();
 
 impl Store<'_> {

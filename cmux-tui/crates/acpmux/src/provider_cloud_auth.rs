@@ -316,7 +316,14 @@ where
             Provider::Antigravity => google_switch(),
             Provider::Grok => false,
         };
-        if switched || provider.endpoint_vars().iter().any(|k| var(k).is_some()) {
+        // The two Google switches count only when "true" (`google_switch`): a "false" one picks
+        // the default route, which the team gateway serves.
+        let pointed = provider
+            .endpoint_vars()
+            .iter()
+            .filter(|k| !matches!(**k, "GOOGLE_GENAI_USE_VERTEXAI" | "GOOGLE_GENAI_USE_GCA"))
+            .any(|k| var(k).is_some());
+        if switched || pointed {
             return Mode::Own("endpoint");
         }
     }

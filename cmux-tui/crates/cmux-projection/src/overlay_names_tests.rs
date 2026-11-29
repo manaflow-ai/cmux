@@ -146,10 +146,12 @@ fn rename_cost(names: usize) -> (f64, f64) {
     (samples[samples.len() / 2], samples[samples.len() * 95 / 100])
 }
 
-/// `CMUX_STRESS=1 cargo test -p cmux-projection --release stress_bench_rename -- --nocapture`.
-/// Budget: one rename beside 100k names costs under 2x the rename beside 10k (it walked every
-/// name before: ~10x).
+/// `CMUX_STRESS=1 cargo test -p cmux-projection --release stress_bench_rename -- --ignored
+/// --nocapture`. Budget: one rename beside 100k names costs under 2x the rename beside 10k (it
+/// walked every name before: ~10x). Ignored: a p50 bound is a timing a loaded default run must
+/// not read (`cmux-source-scan` timing_ratio, `source_scan_smoke`).
 #[test]
+#[ignore = "timing bench: CMUX_STRESS=1 ... -- --ignored"]
 fn stress_bench_rename_beside_a_build_tree() {
     if !bench_selected() {
         eprintln!("skipped: set CMUX_STRESS=1");

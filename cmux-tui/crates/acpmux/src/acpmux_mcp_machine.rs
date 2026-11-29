@@ -19,12 +19,12 @@ pub(super) fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": "machine_read",
-            "description": "Read on another of the person's signed-in machines (their Mac, from an agent on a VM): a file's text, a folder's entries, files matching a glob, or lines matching a regex. For this machine use your own tools. Paths are absolute, in that machine's home or temp folders. That machine must allow control (Settings > Devices); a refusal says what is missing.",
+            "description": "Read on another of the person's signed-in machines (not this one): a file's text, a folder, a glob or a regex grep. Absolute paths in its home or temp folders; it must allow control (Settings > Devices).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "machine": machine,
-                    "op": {"type": "string", "enum": ["read", "list", "glob", "grep"], "description": "read (default): a file's text and sha256. list: a folder. glob: paths under path matching pattern. grep: lines under path matching the regex pattern."},
+                    "op": {"type": "string", "enum": ["read", "list", "glob", "grep"], "description": "read (default): text and sha256; list; glob or grep pattern under path."},
                     "path": {"type": "string", "description": "The file, or the folder to list or search."},
                     "pattern": {"type": "string", "description": "glob: a glob such as **/*.swift. grep: a regex."},
                     "glob": {"type": "string", "description": "grep: only files matching this glob."},
@@ -54,7 +54,7 @@ pub(super) fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "machine_exec",
-            "description": "Run one command on another of the person's signed-in machines and return its exit code, stdout and stderr (each up to 256 KB). Only for what that machine alone can do; build and test here. Timeout two minutes by default, at most ten. Destructive commands and ones that touch credentials are refused there.",
+            "description": "Run one command on another of the person's signed-in machines: exit code, stdout and stderr (each up to 256 KB). Only for what that machine alone can do; build and test here. Timeout 2 min by default, at most 10. Destructive or credential commands are refused.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

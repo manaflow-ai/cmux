@@ -737,6 +737,9 @@ where
     {
         let timings = &mut Arc::get_mut(&mut peer).expect("only this test holds it").timings;
         timings.ping_every = ping_every;
+        // Three misses, as the bounds below are written: the default is four since the 2 s
+        // silence floor (#54786, 0.5 s x 4).
+        timings.ping_misses = 3;
         timings.handshake = Duration::from_secs(3_600);
     }
     peer.set_serving(Some(crate::peer_paths::Via::Url));
