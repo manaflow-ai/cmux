@@ -114,8 +114,9 @@ export async function papercutPane(
     lead?: PapercutStep[];
     session?: Record<string, unknown>;
     ready?: string;
-    /// With `ready`, waits for its newest (last) match to show, not its first: in a chat grown past the
-    /// transcript's mounted history (HISTORY_VIEWPORTS), the first match is shelved or not mounted at all.
+    /// With `ready`, waits for its newest (last) match to be in the DOM, not its first to show: in a chat
+    /// grown past the transcript's mounted history (HISTORY_VIEWPORTS) the first match is shelved or not
+    /// mounted at all, and the newest row can be one that draws nothing (a turn's summary row).
     readyNewest?: boolean;
     /// Attach sends only the newest `attachPage` records and pages older ones in through
     /// `_acpmux/events` (`beforeSeq`, `limit`), as acpmux does for a long chat. Unset, attach sends all.
@@ -382,9 +383,9 @@ export async function papercutPane(
     // grew past one window below it shelves that row (content-visibility: hidden, #58987
     // conversation/shelvedRows.ts), which Playwright reads as hidden though the chat drew.
     if (options.ready)
-      await (options.readyNewest ? page.locator(options.ready).last() : page.locator(options.ready).first()).waitFor({
-        timeout: 120_000,
-      });
+      await (options.readyNewest
+        ? page.locator(options.ready).last().waitFor({ state: "attached", timeout: 120_000 })
+        : page.locator(options.ready).first().waitFor({ timeout: 120_000 }));
     else
       await page
         .getByText(`Answer ${options.turns}:`, { exact: false })

@@ -584,7 +584,7 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         await page.reload();
         // The newest row, not Answer 10: by the reload flow the earlier flows' turns push Answer 10 past the
         // transcript's mounted history, and a shelved row (#58987) reads as not visible.
-        await page.locator(TRANSCRIPT_ROW).last().waitFor({ timeout: 120_000 });
+        await page.locator(TRANSCRIPT_ROW).last().waitFor({ state: "attached", timeout: 120_000 });
         await settle(page);
         const shift: BoxShift = await page.evaluate(() => window.cmuxBoxTracker!.stop());
         const follow = shift.follow!;
