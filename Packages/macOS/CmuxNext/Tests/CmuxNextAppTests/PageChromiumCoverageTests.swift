@@ -3,7 +3,7 @@ import CmuxNextAgentPane
 import CmuxNextBookmarks
 import CmuxNextBrowser
 import CmuxNextHome
-import CmuxNextOnboarding
+@testable import CmuxNextOnboarding
 import CmuxNextPages
 import CmuxNextServer
 import CmuxNextSidebar

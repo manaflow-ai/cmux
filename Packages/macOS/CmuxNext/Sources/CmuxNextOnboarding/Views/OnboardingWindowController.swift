@@ -14,7 +14,7 @@ public final class OnboardingWindowController: NSWindowController, NSWindowDeleg
     /// The page takes the first click (``PageEngineOptions/acceptsFirstMouse``), so it shows in WebKit
     /// (``PageWebKitReason/firstClick``): the window comes up beside the person's app without the key,
     /// and in Chromium the first click on Continue only made it key while Return moved on.
-    public static let engineOptions = PageEngineOptions(acceptsFirstMouse: true)
+    static let engineOptions = PageEngineOptions(acceptsFirstMouse: true)
     public let model: OnboardingModel
     private let page: PageWebView?
     private var helperPanels: ComputerUseHelperPanels?
