@@ -167,11 +167,15 @@ extension UpdateController {
     }
 
     /// With ``installsUpdatesInBackground``: whether a found update downloads at once (true,
-    /// the default) or waits as ``UpdateState/updateAvailable(_:)`` for ``acceptAvailableUpdate()``.
+    /// the default) or waits as ``UpdateState/updateAvailable(_:)`` for ``acceptAvailableUpdate(byPerson:)``.
     public var downloadsUpdatesInBackground: Bool {
         get { driver.downloadsInBackground }
         set { driver.downloadsInBackground = newValue }
     }
+
+    /// Whether installing an update needs an administrator's password (``UpdateInstallAuthorization``, for the
+    /// host bundle): such an update never downloads with no one asking.
+    public var installNeedsPassword: Bool { driver.installNeedsPassword() }
 
     /// Downloads the update that waits for the user; it then stages like a background download.
     /// `byPerson`: the person asked for it (a click, a command). Without one (downloads came on, a
@@ -218,7 +222,7 @@ extension UpdateController {
         set { driver.skipsBuildsThrough = newValue }
     }
 
-    /// A found build waits for the person's click (``acceptAvailableUpdate()``) even when updates
+    /// A found build waits for the person's click (``acceptAvailableUpdate(byPerson:)``) even when updates
     /// install in the background: the host sets it while the build the person picked runs.
     public var asksBeforeInstalling: Bool {
         get { driver.asksBeforeInstalling }

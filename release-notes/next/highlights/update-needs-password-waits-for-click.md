@@ -1,4 +1,4 @@
-title: cmux keeps working when an update needs your password
+title: Updates that need your password wait for your click
 category: fixed
 
-When cmux can't replace itself without an administrator's password, a new version waits for your click in the update card instead of downloading on its own. cmux no longer freezes behind a password dialog, and logging out works.
+When cmux can't replace itself without an administrator's password, a new version waits on the Update Available button in the sidebar footer. cmux stays responsive, and logging out or restarting your Mac goes through.

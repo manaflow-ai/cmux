@@ -268,6 +268,9 @@ public final class UpdaterService {
     @ObservationIgnored var acceptAvailable: () -> Void = {}
     /// Downloads the update that waits because the person asked; nil: ``acceptAvailable`` (tests).
     @ObservationIgnored var acceptAvailableByPerson: (() -> Void)?
+    /// Whether installing an update needs an administrator's password (``UpdateController/installNeedsPassword``):
+    /// nothing downloads one with no one asking.
+    @ObservationIgnored var installNeedsPassword: () -> Bool = { false }
     /// Stops Sparkle's running download (its cancellation deletes the partial file); returns
     /// whether a download was running. Replaced by tests.
     @ObservationIgnored var cancelDownloadNow: () -> Bool = { false }
@@ -470,6 +473,7 @@ public final class UpdaterService {
             cancelStaged = { [weak controller] in controller?.cancelStagedUpdate() ?? false }
             acceptAvailable = { [weak controller] in controller?.acceptAvailableUpdate(byPerson: false) }
             acceptAvailableByPerson = { [weak controller] in controller?.acceptAvailableUpdate(byPerson: true) }
+            installNeedsPassword = { [weak controller] in controller?.installNeedsPassword ?? false }
             cancelDownloadNow = { [weak controller] in
                 guard case .downloading(let download)? = controller?.model.state else { return false }
                 download.cancel()
