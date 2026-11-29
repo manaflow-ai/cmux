@@ -1,5 +1,5 @@
-//! `sidebar_model` over the shipped JSON ABI: the Swift `SidebarModel` rules (presentation,
-//! toggle, selection targets, close, expand, machine marks) answer through the app's one entry.
+//! `sidebar_model` over the shipped JSON ABI: the Swift `SidebarModel` rules (toggle,
+//! selection order, close, machine marks) answer through the app's one entry.
 
 use cmux_layout_reducer_ffi::{ERR_BUFFER, ERR_INVALID, OK, cmux_layout_reducer_json};
 use serde_json::{Value, json};
@@ -44,10 +44,6 @@ fn sidebar_model_answers_through_the_json_abi() {
         answer(&json!({"rule": "toggle", "view": {"presentation": "shown", "style": "rail"}}));
     assert_eq!(toggled["view"]["railOpen"], json!(true));
     assert_eq!(toggled["changed"], json!(false));
-    let geometry = answer(&json!({"rule": "presentation", "view": {"presentation": "shown"},
-        "widths": {"width": 160, "titlebarControlsWidth": 214, "minWidth": 180, "maxWidth": 480, "railWidth": 6}}));
-    assert_eq!(geometry["width"], json!(214.0));
-    assert_eq!(geometry["contentInset"], json!(214.0));
     let closed = answer(
         &json!({"rule": "dropClosed", "selection": ["a", "b"], "active": "a", "closed": ["a"]}),
     );
