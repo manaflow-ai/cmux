@@ -49,8 +49,10 @@ struct MachineStateChurnSidebarWakeTests {
         let identity = try JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s-local","generation":"g1"}"#.utf8))
         store.noteHandshake(identity)
         store.connectionState = .connected(identity)
-        store.apply(snapshot: DaemonTree(registryID: "s-local", workspaces: []))
-        let controller = try #require(services.windows.openWindow(workspaces: [], frame: CGRect(x: 200, y: 200, width: 1600, height: 900)))
+        var local = remoteTree(-1)
+        local.registryID = "s-local"
+        store.apply(snapshot: local)
+        let controller = try #require(services.windows.openWindow(workspaces: ["churn--1"], frame: CGRect(x: 200, y: 200, width: 1600, height: 900)))
         defer { controller.teardown(); controller.window?.close() }
         prepare(remotes)
         for _ in 0..<10 { await drainMain() }
