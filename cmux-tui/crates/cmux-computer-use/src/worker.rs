@@ -320,14 +320,22 @@ pub fn run_watching(
     parts.preview = previews.clone();
     parts.targets = Some({
         let activity = Arc::clone(&activity);
-        Arc::new(move |ctx: &crate::engine::CallContext, window: &crate::desktop::Window, app: &crate::policy::TargetApp| {
-            activity.note_target(
-                &ctx.session,
-                &ctx.label,
-                &window.id,
-                crate::activity::App { id: app.id.clone(), name: app.name.clone(), pid: Some(window.pid) },
-            );
-        })
+        Arc::new(
+            move |ctx: &crate::engine::CallContext,
+                  window: &crate::desktop::Window,
+                  app: &crate::policy::TargetApp| {
+                activity.note_target(
+                    &ctx.session,
+                    &ctx.label,
+                    &window.id,
+                    crate::activity::App {
+                        id: app.id.clone(),
+                        name: app.name.clone(),
+                        pid: Some(window.pid),
+                    },
+                );
+            },
+        )
     });
     let engine = Arc::new(Engine::new(parts));
     {
@@ -490,14 +498,26 @@ fn control(
                     // Before the stop, so its Stopped cursor event is no action.
                     controls.activity.note_stopped(session, true);
                     let changed = engine.stop_session(session, label);
-                    reply(out, id, Ok(json!({"session": session, "stopped": true, "changed": changed})));
+                    reply(
+                        out,
+                        id,
+                        Ok(json!({"session": session, "stopped": true, "changed": changed})),
+                    );
                 }
                 "resume" => {
                     let changed = engine.resume_session(session);
                     controls.activity.note_stopped(session, false);
-                    reply(out, id, Ok(json!({"session": session, "stopped": false, "changed": changed})));
+                    reply(
+                        out,
+                        id,
+                        Ok(json!({"session": session, "stopped": false, "changed": changed})),
+                    );
                 }
-                other => reply(out, id, Err(("bad_request", format!("unknown session action {other:?}")))),
+                other => reply(
+                    out,
+                    id,
+                    Err(("bad_request", format!("unknown session action {other:?}"))),
+                ),
             }
         }
         // The person's Show Cursor (the cmux menu bar).
@@ -510,11 +530,21 @@ fn control(
         "window/raise" => {
             let session = message.get("session").and_then(Value::as_str).unwrap_or_default();
             let Some((window, _)) = controls.activity.window_of(session) else {
-                return reply(out, id, Err(("no_window", "this agent has not worked in a window yet".into())));
+                return reply(
+                    out,
+                    id,
+                    Err(("no_window", "this agent has not worked in a window yet".into())),
+                );
             };
             match engine.raise_window(&window) {
-                Ok(pid) => reply(out, id, Ok(json!({"raised": true, "pid": pid, "window": window}))),
-                Err(error) => reply(out, id, Err(("no_window", format!("the agent's window could not be raised: {error}")))),
+                Ok(pid) => {
+                    reply(out, id, Ok(json!({"raised": true, "pid": pid, "window": window})))
+                }
+                Err(error) => reply(
+                    out,
+                    id,
+                    Err(("no_window", format!("the agent's window could not be raised: {error}"))),
+                ),
             }
         }
         "answer" => {

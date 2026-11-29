@@ -379,7 +379,8 @@ impl PreviewHub {
     /// Whether a running card shows `window` (its frames reach someone).
     pub fn running(&self, window: &str) -> bool {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        state.enabled && state.cards.values().any(|c| c.active && c.window.as_deref() == Some(window))
+        state.enabled
+            && state.cards.values().any(|c| c.active && c.window.as_deref() == Some(window))
     }
 
     /// The windows streamed now.

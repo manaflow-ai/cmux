@@ -149,10 +149,9 @@ fn run(shared: &Shared) {
             (wanted.windows.clone(), wanted.long_side, wanted.fps, wanted.generation)
         };
         let started = Instant::now();
-        let (Some(hub), Some(frames)) = (
-            shared.hub.get().and_then(Weak::upgrade),
-            shared.frames.get().and_then(Weak::upgrade),
-        ) else {
+        let (Some(hub), Some(frames)) =
+            (shared.hub.get().and_then(Weak::upgrade), shared.frames.get().and_then(Weak::upgrade))
+        else {
             // The engine is gone: so is every card.
             return;
         };

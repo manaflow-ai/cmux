@@ -23,7 +23,10 @@ fn lines_become_rows_newest_first_and_an_end_removes_one() {
         ])
     );
     // The same line again changes nothing.
-    assert!(!table.take(&json!({"session": "b", "label": "Claude Code", "at_ms": 200, "stopped": true}), 1_000));
+    assert!(!table.take(
+        &json!({"session": "b", "label": "Claude Code", "at_ms": 200, "stopped": true}),
+        1_000
+    ));
     assert!(table.take(&json!({"session": "b", "ended": true}), 1_000));
     assert!(!table.take(&json!({"session": "b", "ended": true}), 1_000));
     assert_eq!(table.rows().as_array().unwrap().len(), 1);
@@ -33,7 +36,10 @@ fn lines_become_rows_newest_first_and_an_end_removes_one() {
 fn quiet_sessions_are_forgotten_and_the_list_is_bounded() {
     let mut table = ActivityTable::default();
     table.take(&json!({"session": "old", "label": "x", "at_ms": 0}), 0);
-    table.take(&json!({"session": "new", "label": "x", "at_ms": FORGET_AFTER_MS + 5}), FORGET_AFTER_MS + 5);
+    table.take(
+        &json!({"session": "new", "label": "x", "at_ms": FORGET_AFTER_MS + 5}),
+        FORGET_AFTER_MS + 5,
+    );
     let rows = table.rows();
     assert_eq!(rows.as_array().unwrap().len(), 1, "{rows}");
     assert_eq!(rows[0]["session"], "new");

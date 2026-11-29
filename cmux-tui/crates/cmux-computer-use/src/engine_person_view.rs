@@ -9,7 +9,12 @@ impl Engine {
     /// The window of a call that passed the policy, for its session's
     /// preview card (also before anyone watches: the daemon's watch starts
     /// with the session's first action); nothing while the preview is off.
-    pub(super) fn note_preview_window(&self, ctx: &CallContext, window_id: &str, app: Option<&TargetApp>) {
+    pub(super) fn note_preview_window(
+        &self,
+        ctx: &CallContext,
+        window_id: &str,
+        app: Option<&TargetApp>,
+    ) {
         let previews = self.preview.enabled();
         if !previews && self.targets.is_none() {
             return;

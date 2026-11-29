@@ -307,7 +307,12 @@ impl ComputerUseHost {
             }),
             "spotlight" => json!({"type": "cursor/spotlight", "session": session, "id": id}),
             "raise_window" => json!({"type": "window/raise", "session": session, "id": id}),
-            _ => return Err(("bad_request", format!("unknown computer_use.session action {action:?}"))),
+            _ => {
+                return Err((
+                    "bad_request",
+                    format!("unknown computer_use.session action {action:?}"),
+                ));
+            }
         };
         let (tx, rx) = sync_channel(1);
         lock(&self.inner.replies).insert(id, tx);
@@ -317,8 +322,8 @@ impl ComputerUseHost {
         }
         let reply = rx.recv_timeout(CONTROL_WAIT);
         lock(&self.inner.replies).remove(&id);
-        let reply =
-            reply.map_err(|_| ("unavailable", "the Computer Use worker did not answer".to_string()))?;
+        let reply = reply
+            .map_err(|_| ("unavailable", "the Computer Use worker did not answer".to_string()))?;
         if let Some(error) = reply.get("error") {
             let message = error.get("message").and_then(Value::as_str).unwrap_or("refused");
             return Err(("refused", message.to_string()));
