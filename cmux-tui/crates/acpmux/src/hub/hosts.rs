@@ -836,8 +836,10 @@ impl Hub {
                     (min, max),
                     &host_build,
                 );
-                detail["hostProtocol"] = json!([min, max]);
-                detail["hostBuild"] = json!(host_build);
+                if let Some(fields) = detail.as_object_mut() {
+                    fields.insert("hostProtocol".to_owned(), json!([min, max]));
+                    fields.insert("hostBuild".to_owned(), json!(host_build));
+                }
                 self.mark_unadoptable(session, detail);
                 return Ok(());
             }
