@@ -486,6 +486,8 @@ class Superseded(unittest.TestCase):
         for path in sorted(WORKFLOWS.glob("*.yml")):
             jobs = yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}
             for job_id, name, read, carries in nv.push_queue_readers(jobs):
+                if (path.name, job_id) in NOT_MERGE_GATES:
+                    continue  # not a summary: the result only routes or explains (NOT_MERGE_GATES says why)
                 readers.add((path.name, job_id, name))
                 with self.subTest(workflow=path.name, job=job_id, step=name):
                     self.assertTrue(carries, f"reads the result of push-queue job(s) {sorted(read)}, which a newer push "
