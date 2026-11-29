@@ -1036,17 +1036,9 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          # The whole tree, as compile-rust: the workspace compiles in files from backend/, schemas/, Packages/ and
+          # scripts/ (include_str!, scripts/ci/ios_rust_reach.py `included`), and a sparse list would drift from them.
           fetch-depth: 2
-          filter: blob:none
-          sparse-checkout-cone-mode: false
-          sparse-checkout: &ios-rust-sparse |
-            /*
-            !/*/
-            /scripts/
-            /.github/
-            /.cargo/
-            /cmux-tui/
-            /cmux-next-ios/rust/
 
       - name: "Pool mirror: checkout"
         if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -1054,7 +1046,7 @@ jobs:
         env:
           SHA: ${{ github.sha }}
           TOKEN: ${{ github.token }}
-          SPARSE: *ios-rust-sparse
+          SPARSE: ""
         run: *pool-checkout
 
       - name: Merge with the base

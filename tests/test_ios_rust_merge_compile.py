@@ -43,6 +43,9 @@ class Wiring(unittest.TestCase):
         compile_step = next(s for s in steps if "cargo test --locked --workspace --no-run" in s.get("run", ""))
         self.assertEqual(compile_step["working-directory"], "cmux-next-ios/rust")
         self.assertLess(names.index("Merge with the base"), steps.index(compile_step))
+        # The workspace compiles in files from all over the tree (include_str!): no sparse checkout.
+        checkout = steps[names.index("Checkout")]["with"]
+        self.assertNotIn("sparse-checkout", checkout)
 
     def test_a_dispatch_runs_it(self):
         # compile-rust and compile-swift run on pull_request only; this one must run when a merger dispatches.
@@ -65,7 +68,8 @@ class Reach(unittest.TestCase):
                     "cmux-tui/crates/cmux-braid-path/src/race.rs",                 # #59215 RacePolicy
                     "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/Cargo.toml",   # #56625, #60612
                     "cmux-next-ios/rust/crates/cmux-mobile-link/src/dial/mod.rs",  # #54075
-                    "cmux-tui/Cargo.toml", "cmux-tui/rust-toolchain.toml"]
+                    "cmux-tui/Cargo.toml", "cmux-tui/rust-toolchain.toml",
+                    "cmux-next-ios/backend/src/placement.ts"]                      # include_str! by cmux-region-pick
         self.assertEqual(reach_mod.reached(paths, culprits), culprits)
         self.assertEqual(reach_mod.reached(paths, ["webviews/src/app.ts", "cmux-tui/crates/acpmux/src/lib.rs",
                                                    "Packages/macOS/CmuxNext/Package.swift"]), [])

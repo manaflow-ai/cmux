@@ -9,7 +9,8 @@ ios-compile-breaks-design, part 1: #65536 `Hint`, #59215 `RacePolicy`, #54075 + 
 
 The reach is every path the workspace compiles: cmux-next-ios/rust itself, every crate its manifests name by path,
 followed through those crates' own path dependencies (a `workspace = true` entry resolved against the workspace that
-crate belongs to), each such workspace's root Cargo.toml and Cargo.lock, the toolchain pin and the cargo config.
+crate belongs to), each such workspace's root Cargo.toml and Cargo.lock, the toolchain pin, the cargo config, and
+every file outside those crates that one of them compiles in (include_str!/include_bytes! of a literal path).
 Read from the files on disk (the merge checkout), tomllib only.
 
     ios_rust_reach.py [--root R] --base REV [--head REV]   prints true or false (exit 0); the reached
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import posixpath
+import re
 import subprocess
 import sys
 import tomllib
@@ -30,6 +32,9 @@ from pathlib import Path
 WORKSPACE = "cmux-next-ios/rust"
 ALWAYS = (".cargo/config.toml", "cmux-tui/rust-toolchain.toml")
 DEP_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
+# A file a reached crate compiles in from outside itself (cmux-region-pick reads cmux-next-ios/backend/src/placement.ts,
+# others schemas/*/vectors.json): a literal path, relative to the file or to CARGO_MANIFEST_DIR.
+INCLUDE = re.compile(r'include_(?:str|bytes)!\s*\(\s*(concat!\s*\(\s*env!\s*\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*)?"([^"]+)"')
 
 
 class Unloadable(Exception):
@@ -103,10 +108,30 @@ def reach(root: Path) -> list[str]:
         if ws:
             out.update({f"{ws}/Cargo.toml", f"{ws}/Cargo.lock", f"{ws}/rust-toolchain.toml"})
     out.update(ALWAYS)
+    out.update(included(root, seen))
     # A crate inside another reached crate's folder is covered by it.
     dirs = sorted(p for p in out if p.endswith("/"))
     kept = [d for d in dirs if not any(d != o and d.startswith(o) for o in dirs)]
     return sorted(kept + [p for p in out if not p.endswith("/") and not any(p.startswith(d) for d in kept)])
+
+
+def included(root: Path, crates: set[str]) -> set[str]:
+    """Files outside CRATES that their .rs sources include_str!/include_bytes! by a literal path."""
+    out: set[str] = set()
+    for crate in crates:
+        for file in (root / crate).rglob("*.rs"):
+            if "target" in file.relative_to(root / crate).parts:
+                continue
+            try:
+                text = file.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for match in INCLUDE.finditer(text):
+                start = crate if match.group(1) else posixpath.dirname(str(file.relative_to(root)))
+                target = posixpath.normpath(posixpath.join(start, match.group(2)))
+                if not target.startswith("../") and not any(target.startswith(c + "/") for c in crates):
+                    out.add(target)
+    return out
 
 
 def reached(paths: list[str], changed: list[str]) -> list[str]:
