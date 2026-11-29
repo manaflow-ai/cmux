@@ -4269,6 +4269,16 @@ button.cv-tool:not(.cv-sent, :disabled):is(:hover, :focus-visible):not(:has(.cv-
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A notice (rows/NoticeRow.tsx) wraps a long text, such as an error's reason, on the row's 20px lines,
+   with the row's air above and below; one line keeps the row's height. model.ts `noticeHeight` counts
+   the lines. */
+.cv-notice {
+  padding-block: calc(var(--cv-row-air) / 2);
+}
+.cv-notice > .cv-tool__text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 /* Tool row type, set by a transcript look (transcriptLook.ts toolTypeVariables; Leo, 2026-11-18:
    "you guys need to be tuning font sizes for tool calls and such too"). Each rule applies only while
    its token is set (`data-transcript-tool-*` on the root, transcriptLookAttributes), so the cmux look
@@ -6985,7 +6995,7 @@ a.cv-sha:focus-visible {
   width: 8px;
   aspect-ratio: 1;
   border-radius: 50%;
-  background: var(--acpmux-needs-you-mark);
+  background: var(--acpmux-attention-mark);
 }
 .cv-settings-ask-chip__label {
   min-width: 0;
@@ -8861,98 +8871,11 @@ article.acpmux-row:not(:has(> :not(.acpmux-row__gap))) {
 }
 /* The running turn's line while the chat waits on the person (waitingOn.ts) has no colour of its
    own: no white, the line's own tone and the live spot's one shimmer, as "Thinking" (Leo,
-   2026-11-22: "this is still white. stop having white things"). It holds still: no clock.
-   The Thinking line's form of it (Thinking.tsx), as Claude desktop's "Needs your input" (Leo,
-   2026-11-05): a ringed dot in the attention mark's colour, then the words on a pill tinted with it,
-   under the live spot's one shimmer like every status there (Leo, 2026-11-22). The mark is the one needs-input colour (styles.css --acpmux-needs-you-mark). */
+   2026-11-22: "this is still white. stop having white things"). It holds still: no clock. No
+   coloured dot and no tinted pill either: the words alone, as the fold's "Waiting for you" line
+   (WorkingFor.tsx) and the question card's muted "Needs your input" header draw it. */
 .cv-thinking.cv-waiting {
-  display: inline-flex;
-  flex: 0 1 auto;
-  align-items: center;
-  gap: var(--ds-space-fixed-2);
   min-width: 0;
-}
-.cv-waiting__pill {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  height: var(--ds-control-icon);
-  padding: 0 var(--ds-space-2);
-  box-sizing: border-box;
-  /* Small-radius rects, not capsules (agent-pane-no-capsules.test.ts). */
-  border-radius: var(--ds-radius-control);
-  background: color-mix(in srgb, var(--acpmux-needs-you-mark) var(--instrument-ink-pill, 16%), transparent);
-  /* The words in the needs-you ink (the mark toward the text), not the raw mark on its own tint: the
-     raw mark was 2.64:1 in light; the dot keeps the mark's hue. */
-  color: var(--acpmux-needs-you-ink);
-  line-height: var(--ds-control-icon);
-}
-/* The ringed dot on the 12px glyph step: an 8px dot in the mark's colour inside a 2px ring of it. */
-.cv-needs-input-glyph {
-  flex: none;
-  width: var(--grid-glyph);
-  height: var(--grid-glyph);
-  border-radius: 50%;
-  background: radial-gradient(
-    circle closest-side,
-    var(--acpmux-needs-you-mark) 66%,
-    color-mix(in srgb, var(--acpmux-needs-you-mark) 30%, transparent) 67%
-  );
-}
-/* Once answered the dot stays a moment before the Thinking words and shrinks into them, its room
-   closing with it, so the words slide back to the line's start (Leo, 2026-11-05: "it, like, shrinks
-   the thing, the circle into the Thinking... portion afterwards which is cute"). The motion's
-   standard step; with motion off or reduced it is not drawn at all. */
-.cv-needs-input-glyph.is-answered {
-  align-self: center;
-  margin-inline-end: var(--ds-space-2);
-  animation: cv-needs-input-answered var(--agent-motion-arrive, 80ms) var(--cmux-ease-out) both;
-}
-@keyframes cv-needs-input-answered {
-  from {
-    transform: scale(1);
-  }
-  to {
-    width: 0;
-    margin-inline: 0;
-    transform: scale(0);
-    opacity: 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cv-needs-input-glyph.is-answered {
-    display: none;
-  }
-}
-:root:is([data-agent-motion="off"], [data-cmux-motion="off"], [data-cmux-motion="reduced"]) .cv-needs-input-glyph.is-answered {
-  display: none;
-}
-/* An ask that opens under a line already drawn: the dot grows in from nothing, its room opening with
-   it (the 8px gap too), so the pill's words slide over in the same motion rather than jump (Leo,
-   2026-11-08: "I mostly just meant the yellow circle thing"). The house settle curve and step
-   (180 ms); with motion off or reduced the dot is simply there. */
-.cv-needs-input-glyph.is-asked {
-  animation: cv-needs-input-asked var(--cmux-motion-settle, 180ms) var(--cmux-ease-settle) both;
-}
-@keyframes cv-needs-input-asked {
-  from {
-    width: 0;
-    margin-inline-end: -8px;
-    transform: scale(0);
-    opacity: 0;
-  }
-  to {
-    transform: scale(1);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cv-needs-input-glyph.is-asked {
-    animation: none;
-  }
-}
-:root:is([data-agent-motion="off"], [data-cmux-motion="off"], [data-cmux-motion="reduced"]) .cv-needs-input-glyph.is-asked {
-  animation: none;
 }
 
 /* The live line while the harness retries a failed model request (Thinking.tsx `retryParts`): the
