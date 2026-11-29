@@ -54,6 +54,11 @@ export const SNAPSHOT_SKELETON_ATTRIBUTE = "data-cmux-snapshot-skeleton";
 /// (markdownField.css), however late the live composer mounts, so the two never draw over each other
 /// (https://github.com/manaflow-ai/cmux/issues/66496).
 export const SNAPSHOT_TYPED_ATTRIBUTE = "data-cmux-snapshot-typed";
+/// On an element the next launch's first frame will not draw (a question only this page's memory holds,
+/// such as a folder-trust ask a refusal raised): the copy leaves it out (capture.ts), so the copy the
+/// next launch paints shows what its live page will, not an ask that page drops at the swap (the relaunch
+/// copy drew a 91 px folder-trust ask the live page did not, and every row jumped when it swapped).
+export const SNAPSHOT_TRANSIENT_ATTRIBUTE = "data-cmux-snapshot-transient";
 /// A shadow root's adopted sheets, by index in the snapshot's `sheets`.
 export const SNAPSHOT_SHEETS_ATTRIBUTE = "data-cmux-snapshot-sheets";
 /// The page's stylesheet, a `<link>` to `pane.css` beside the page (build-agent-pane-web.sh). Its
