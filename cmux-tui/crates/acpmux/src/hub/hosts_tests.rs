@@ -1122,3 +1122,36 @@ async fn the_parsed_host_seq_read_from_the_end_is_the_fold_from_the_start() {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+/// A turn-end save resumes the chat's last checkpoint and reads only the records since: what
+/// decides whether it gives freed pages back (`save_checkpoint_now`), not the log's length. A
+/// trim after each minute's save of a long chat walked every arena as the chat's sends ran: a
+/// 100M chat's send p95 read 1.38x the 1M chat's. Leo, 2026-11-19: "we need to be able to have
+/// infinite chats, infinitely long chats, that sort of thing on, you know, current day hardware".
+#[tokio::test]
+async fn a_resumed_checkpoint_save_reads_only_the_records_since() {
+    let mut log = hosted_log_of(6, 2);
+    let last_start = log.records.iter().rposition(|r| r.kind == "turn_started").unwrap();
+    log.records.truncate(last_start);
+    let split = log.records.iter().rposition(|r| r.kind == "turn_result").unwrap();
+    let split = log.records[..split].iter().rposition(|r| r.kind == "turn_result").unwrap() + 1;
+    let head = Log { records: log.records[..split].to_vec(), host_seq: 0 };
+    let (hub, root) = hub_with(1, &head).await;
+    let session = hub.resolve("chat0").unwrap();
+    hub.catch_up(&session);
+    let settled = hub.settled_seq(&session);
+    let (point, read) = hub.fold_checkpoint_reading(&session, "inc", settled);
+    assert!(read >= split as u64, "the first save reads the whole log: {read}");
+    let _ = hub.save_adoption_checkpoint(&session, point.expect("a checkpoint"));
+    for record in &log.records[split..] {
+        hub.store.append("chat0", record).unwrap();
+    }
+    session.seq.store(log.records.len() as u64, Ordering::SeqCst);
+    hub.catch_up(&session);
+    let settled = hub.settled_seq(&session);
+    let (point, read) = hub.fold_checkpoint_reading(&session, "inc", settled);
+    assert!(point.is_some());
+    assert_eq!(read, (log.records.len() - split) as u64, "a resumed save reads what followed");
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
