@@ -12,7 +12,7 @@ import { HAND_PROVIDERS } from "./providers/index.ts"
  * `sandbox` code in any machine of their own.
  *
  * Adapters live in providers/<name>/hand.ts, each with its own hands-only key in the environment;
- * one is written today (providers/index.ts). E2B, Daytona, Modal, Blaxel, a Docker host, a
+ * Freestyle, E2B and Daytona are written (providers/index.ts). Modal, Blaxel, a Docker host, a
  * Kubernetes pod and any SSH host are thin adapters of the same five calls, listed below as stubs
  * until written.
  */
@@ -81,8 +81,6 @@ const testProvider: SandboxProvider = {
 export const PROVIDERS: Readonly<Record<string, SandboxProvider>> = Object.fromEntries(
   [
     ...HAND_PROVIDERS,
-    stub("e2b", "HAND_E2B_API_KEY"),
-    stub("daytona", "HAND_DAYTONA_API_KEY"),
     stub("modal", "HAND_MODAL_TOKEN"),
     stub("blaxel", "HAND_BLAXEL_API_KEY"),
     stub("docker", "HAND_DOCKER_HOST"),
