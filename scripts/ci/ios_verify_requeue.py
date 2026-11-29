@@ -31,7 +31,9 @@ import subprocess
 import sys
 
 PARKED_PREFIX = "ios-verify-parked-"
-KEY = re.compile(r"^ios-verify-parked-(\d+)-([0-9a-f]{40})-([0-9a-f.]+)$")
+# IDS is "none" for a head parked before any step was submitted: a verify job that read no step id, or the request
+# job, which parks a head when the GITHUB_TOKEN hour is spent instead of sleeping on a runner until its reset.
+KEY = re.compile(r"^ios-verify-parked-(\d+)-([0-9a-f]{40})-([0-9a-f.]+|none)$")
 # The controller's states for a step that has not ended yet (build-fleet/ci-client.py); any other answer, an unread
 # step included, ends the wait: the dispatched run reattaches by key, or runs the step again.
 LIVE = {"queued", "claimed", "leased", "preparing", "running", "artifact_pending"}
@@ -49,7 +51,7 @@ def parse(key: str) -> tuple[int, str, list[str]] | None:
     m = KEY.match(key)
     if not m:
         return None
-    ids = [i for i in m.group(3).split(".") if i]
+    ids = [] if m.group(3) == "none" else [i for i in m.group(3).split(".") if i]
     return int(m.group(1)), m.group(2), ids
 
 

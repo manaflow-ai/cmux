@@ -73,7 +73,7 @@ jobs:
     name: request cmux ios verify
     if: ${{ github.event_name == 'pull_request' && github.repository == 'manaflow-ai/cmux' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' && format('{0}', vars.CI_IOS_VERIFY_PROOF) != '0' }}
     runs-on: cmux-linux
-    timeout-minutes: 30
+    timeout-minutes: 5
     permissions:
       actions: write
     concurrency:
@@ -81,12 +81,12 @@ jobs:
       cancel-in-progress: true
     steps:
       - name: Dispatch the verify run on feat-cmux-next
+        id: request
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
-          IOS_VERIFY_RESET_WAIT_S: '1500'
         run: |
           set -uo pipefail
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::bad head $SHA"; exit 1; }
@@ -108,23 +108,26 @@ jobs:
               echo "### cmux ios verify requested for #$PR at ${SHA:0:12}" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
-            # A spent installation rate limit returns only at its reset: wait for it (bounded), once.
+            # A spent repository GITHUB_TOKEN hour returns only at its reset. This job slept up to 1500 s for it on
+            # a cmux-linux runner: 5.4 runner min per merged PR in the timing feed, 00:15-01:47Z 2026-11-29. Now it
+            # parks the head the way the verify job parks a queued step (an empty cache, which costs no API request),
+            # and cmux-next-ios-verify-requeue.yml dispatches it within 20 min, once its floor check sees the hour back.
             if grep -qi 'rate limit' "$err"; then
-              # The rate_limit endpoint costs no request against the limit it reports.
-              reset="$(gh api rate_limit --jq '.resources.core.reset' 2>/dev/null || echo 0)"
-              [ "${reset:-0}" -gt 0 ] 2>/dev/null || refused "rate limit spent and its reset time unreadable"
-              wait_s=$(( reset - $(date +%s) + 5 ))
-              [ "$wait_s" -le "$IOS_VERIFY_RESET_WAIT_S" ] \
-                || refused "rate limit spent; it resets in ${wait_s}s, past the ${IOS_VERIFY_RESET_WAIT_S}s bound"
-              echo "Rate limit spent; waiting ${wait_s}s for its reset, then dispatching once more."
-              [ "$wait_s" -le 0 ] || sleep "$wait_s"
-              dispatch || refused "rate limit still refused after waiting ${wait_s}s for its reset"
-              echo "### cmux ios verify requested for #$PR at ${SHA:0:12}" >> "$GITHUB_STEP_SUMMARY"
+              echo "parked=ios-verify-parked-$PR-$SHA-none" >> "$GITHUB_OUTPUT"
+              : > "$RUNNER_TEMP/ios-verify-parked"
+              echo "### cmux ios verify #$PR at ${SHA:0:12}: rate limit spent; parked, cmux-next-ios-verify-requeue.yml dispatches it within 20 min" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             sleep $((try * 10))
           done
           refused "dispatch refused 3 times: $(tail -n 1 "$err")"
+      # The parked key: an empty file under a key cmux-next-ios-verify-requeue.yml lists. Nothing reads its contents.
+      - name: Park the head for cmux-next-ios-verify-requeue.yml
+        if: ${{ steps.request.outputs.parked != '' }}
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/ios-verify-parked
+          key: ${{ steps.request.outputs.parked }}
 
   # -fleet: the gateway runner's hook takes only job ids ending in it.
   verify-fleet:
