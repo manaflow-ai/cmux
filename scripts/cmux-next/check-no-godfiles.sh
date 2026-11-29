@@ -373,7 +373,7 @@ blob_counts() { # stdin: one REV:PATH per line -> one "lines fns" per line, "0 0
 }
 prefetch_blobs() { # stdin: one REV:PATH per line; fetch the blobs a blobless clone lacks in one fetch
   # In a partial clone each blob cat-file --batch lacks is its own lazy fetch, one pack each: 1277 packs/h and
-  # 1035 packs in fs-agent-lane-24's cmux mirror (2026-11-29). Trees are local, so one rev-list per path (lazy
+  # 1035 packs in one lane VM's cmux mirror (2026-11-29). Trees are local, so one rev-list per path (lazy
   # fetch off) names the missing blob ids, and one fetch writes one pack. A full clone skips all of it.
   if [[ "$(git -C "$repo" config --get remote.origin.promisor 2>/dev/null)" != true ]]; then
     cat > /dev/null

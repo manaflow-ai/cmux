@@ -46,7 +46,7 @@ GODFILES_NO_BLAME=1 GODFILES_WARN_SLACK=0 bash "$ROOT_DIR/scripts/cmux-next/chec
 grep -q 'grown past it by' "$tmp/out" && fail "GODFILES_NO_BLAME=1 must skip the attribution"
 
 # A blobless clone gets the old blobs the walk reads in one fetch per file, not one
-# lazy fetch (one pack) per blob: 1277 packs/h in fs-agent-lane-24's cmux mirror.
+# lazy fetch (one pack) per blob: 1277 packs/h in one lane VM's cmux mirror.
 for n in 1 2 3 4 5 6; do lines $(( 1150 + n )) > "$src/a.rs"; commit "c-a$(( n + 2 ))"; done
 GODFILES_WARN_SLACK=0 bash "$ROOT_DIR/scripts/cmux-next/check-no-godfiles.sh" --only rust "$repo/Packages/macOS/CmuxNext" > "$tmp/full" 2>&1 || true
 git -C "$repo" config uploadpack.allowFilter true
