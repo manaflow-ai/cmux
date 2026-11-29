@@ -298,6 +298,40 @@ fn team_mode_clears_personal_credentials_and_keeps_a_routes_list() {
     assert!(env[crate::routes::UNSET_KEY].split(',').any(|k| k == HEADERS));
 }
 
+/// A person's Cloud chat in team mode carries the priority the hub gave it at spawn: the team's
+/// sr2 pool held a call without one as a lane's, 60 s on a spent pool, then 503 (cloud-journey-prod
+/// run 46297436549). A personal header still never goes.
+#[test]
+fn team_mode_keeps_the_spawn_priority_line() {
+    let mut env =
+        BTreeMap::from([(crate::subrouter_priority::ENV.to_owned(), "interactive".to_owned())]);
+    let mut argv = vec!["claude".to_owned()];
+    apply_team(
+        &mut env,
+        &mut argv,
+        None,
+        team_pair_value(),
+        "x-personal: 1\nX-Subrouter-Priority: background\nx-cmux-workspace-id: ws-1",
+        false,
+    );
+    let want = "x-cmux-workspace-id: ws-1\nX-Subrouter-Priority: interactive";
+    assert_eq!(env[HEADERS], want);
+    let settings: Value = serde_json::from_str(argv.last().unwrap()).unwrap();
+    assert_eq!(settings["env"][HEADERS], want);
+    // No spawn priority: a priority line the launch already had stays; nothing personal does.
+    let mut env = BTreeMap::new();
+    let mut argv = vec!["claude".to_owned()];
+    apply_team(
+        &mut env,
+        &mut argv,
+        None,
+        team_pair_value(),
+        "x-personal: 1\nX-Subrouter-Priority: background",
+        false,
+    );
+    assert_eq!(env[HEADERS], "X-Subrouter-Priority: background");
+}
+
 #[test]
 fn only_claude_itself_is_a_launch_team_mode_takes() {
     let argv = |w: &[&str]| w.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
