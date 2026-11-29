@@ -15,7 +15,8 @@
     "ConversationPart": "ConversationPart",
     "ConversationReactionKind": "ConversationReactionKind",
     "NameSource": "WorkspaceNameSource",
-    "SplitDirection": "SplitDirection"
+    "SplitDirection": "SplitDirection",
+    "ViewAttachmentOutcome": "LeaseOutcome"
   },
   "families": {
     "Agents": {
@@ -192,6 +193,24 @@
             }
           },
           "response": "hand-written"
+        },
+        "record-notification-delivery": {
+          "name": "RecordNotificationDeliveryRequest",
+          "doc": [
+            "`record-notification-delivery {notification, desktop, reason?}`: what the app did with a notice's banner",
+            "(`shown` or `suppressed`, and why), which `list-notifications` returns as the row's `delivery`."
+          ],
+          "order": [
+            "notification",
+            "desktop",
+            "reason"
+          ],
+          "fields": {
+            "notification": {
+              "type": "NotificationID"
+            }
+          },
+          "response": "JSONValue"
         }
       },
       "objects": {
@@ -2652,7 +2671,7 @@
       }
     },
     "TerminalIO": {
-      "$comment": "Hand-written still: the clipboard subscribe and reply, release-attached-view-size, set-size-counts, detach-attached-view, resize-attached-view and snapshot (the schema adds a capability the app lacks); set-size-policy (nested Policy); send (two Swift types share it, and SendInputRequest's public Data field needs public import Foundation); attach-surface (its init does work).",
+      "$comment": "Hand-written still: the clipboard subscribe and reply; set-size-policy (nested Policy); send (two Swift types share it, and SendInputRequest's public Data field needs public import Foundation); attach-surface (its init does work).",
       "enums": {},
       "requests": {
         "send-key": {
@@ -2887,6 +2906,100 @@
             },
             "fallback_key": {
               "type": "DaemonKeyInput"
+            }
+          },
+          "response": "EmptyResponse"
+        },
+        "release-attached-view-size": {
+          "name": "ReleaseAttachedViewSizeRequest",
+          "allow_unadvertised_capability": "view-attachment-lease-v1",
+          "order": [
+            "surface",
+            "lease"
+          ],
+          "omit": [
+            "view"
+          ],
+          "response": "generate"
+        },
+        "set-size-counts": {
+          "name": "SetSizeCountsRequest",
+          "allow_unadvertised_capability": "shared-sizing-v1",
+          "doc": [
+            "Sets (`false`) or clears (`nil`) the counts-toward-size override of the caller's leased view",
+            "(`shared-sizing-v1`); the lease, stream and viewport stay."
+          ],
+          "order": [
+            "surface",
+            "lease",
+            "counts"
+          ],
+          "omit": [
+            "client",
+            "view",
+            "participant"
+          ],
+          "response": "generate"
+        },
+        "detach-attached-view": {
+          "name": "DetachAttachedViewRequest",
+          "allow_unadvertised_capability": "view-attachment-detach-v1",
+          "order": [
+            "surface",
+            "lease"
+          ],
+          "omit": [
+            "view"
+          ],
+          "response": "generate"
+        },
+        "resize-attached-view": {
+          "name": "ResizeAttachedViewRequest",
+          "allow_unadvertised_capability": "view-attachment-lease-v1",
+          "order": [
+            "surface",
+            "lease",
+            "cols",
+            "rows"
+          ],
+          "omit": [
+            "view",
+            "identity"
+          ],
+          "fields": {
+            "surface": {
+              "type": "SurfaceID"
+            },
+            "cols": {
+              "type": "Int"
+            },
+            "rows": {
+              "type": "Int"
+            }
+          },
+          "response": "hand-written"
+        },
+        "snapshot-request": {
+          "name": "SnapshotRequestRequest",
+          "allow_unadvertised_capability": "terminal-snapshot-v1",
+          "doc": [
+            "One READY + history on the caller's snapshot attach of `surface`",
+            "(`terminal-snapshot-v1`). Fire-and-forget from the view."
+          ],
+          "order": [
+            "surface",
+            "reason"
+          ],
+          "omit": [
+            "have",
+            "request_id"
+          ],
+          "fields": {
+            "surface": {
+              "type": "SurfaceID"
+            },
+            "reason": {
+              "type": "SnapshotRequestReason"
             }
           },
           "response": "EmptyResponse"
@@ -3398,6 +3511,27 @@
           },
           "response": "ConversationCreated"
         },
+        "conversation-history": {
+          "name": "ConversationHistoryRequest",
+          "doc": [
+            "`conversation-history`: up to `limit` (1...500) messages before `beforeSeq`, ascending."
+          ],
+          "order": [
+            "conversation",
+            "before_seq",
+            "limit"
+          ],
+          "fields": {
+            "limit": {
+              "type": "Int",
+              "clamp": {
+                "minimum": 1,
+                "maximum": 500
+              }
+            }
+          },
+          "response": "ConversationHistory"
+        },
         "conversation-link-resolve": {
           "name": "ConversationLinkResolveRequest",
           "doc": [
@@ -3438,6 +3572,26 @@
               "type": "Int"
             }
           }
+        },
+        "conversation-snapshot": {
+          "name": "ConversationSnapshotRequest",
+          "doc": [
+            "`conversation-snapshot`: the head and the newest `tail` messages (1...500)."
+          ],
+          "order": [
+            "conversation",
+            "tail"
+          ],
+          "fields": {
+            "tail": {
+              "type": "Int",
+              "clamp": {
+                "minimum": 1,
+                "maximum": 500
+              }
+            }
+          },
+          "response": "ConversationSnapshot"
         },
         "conversation-thread": {
           "name": "ConversationThreadRequest",

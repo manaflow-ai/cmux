@@ -197,7 +197,7 @@ async fn fork(daemon: &Arc<Client>, args: &Value) -> Value {
     match daemon.request(method::SESSION_FORK, fork_params(&id, args)).await {
         Ok(v) => {
             let name = v.pointer("/_meta/acpmux/name").and_then(Value::as_str).unwrap_or("?");
-            let session = v["sessionId"].as_str().unwrap_or_default();
+            let session = v.get("sessionId").and_then(Value::as_str).unwrap_or_default();
             let peer = chat.split_once('/').map(|(host, _)| host);
             let at = peer.map(|p| format!(" on {p}")).unwrap_or_default();
             let mut structured = json!({"name": name, "sessionId": session, "from": chat});
@@ -241,7 +241,7 @@ async fn machine_start(args: &Value) -> Value {
             let record = serde_json::from_str::<Value>(out.trim()).unwrap_or(json!({}));
             let shown = ["name", "id", "machine"]
                 .iter()
-                .find_map(|k| record[*k].as_str())
+                .find_map(|k| record.get(*k).and_then(Value::as_str))
                 .or_else(|| arg(args, "machine"))
                 .unwrap_or("the machine")
                 .to_owned();

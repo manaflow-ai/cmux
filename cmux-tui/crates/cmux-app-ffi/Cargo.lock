@@ -251,6 +251,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-app-closed-tabs"
+version = "0.1.0"
+dependencies = [
+ "cmux-window-rules",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-app-feed"
 version = "0.1.0"
 dependencies = [
@@ -293,6 +302,7 @@ dependencies = [
  "cmux-pane-pictures",
  "cmux-process",
  "cmux-rd-ffi",
+ "cmux-rollout",
  "cmux-screen-stream",
  "cmux-screenshots",
  "cmux-sdk-ffi",
@@ -497,9 +507,14 @@ dependencies = [
 name = "cmux-design-core"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "cmux-config",
  "cmux-motion",
+ "cmux-theme-tokens",
+ "plist",
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -578,6 +593,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -646,6 +662,7 @@ name = "cmux-layout-reducer"
 version = "0.1.0"
 dependencies = [
  "cmux-action-catalog",
+ "cmux-motion",
  "serde",
  "serde_json",
  "unicode-normalization",
@@ -656,6 +673,7 @@ dependencies = [
 name = "cmux-layout-reducer-ffi"
 version = "0.1.0"
 dependencies = [
+ "cmux-app-closed-tabs",
  "cmux-app-feed",
  "cmux-app-workspace-creation",
  "cmux-bookmarks-core",
@@ -807,6 +825,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-rollout"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "sha2",
+]
+
+[[package]]
 name = "cmux-screen-stream"
 version = "0.1.0"
 dependencies = [
@@ -938,6 +964,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "unicode-normalization",
  "unicode-segmentation",
  "uuid",
 ]

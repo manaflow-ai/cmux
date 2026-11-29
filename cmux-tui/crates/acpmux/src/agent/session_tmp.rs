@@ -259,6 +259,26 @@ pub(crate) fn env_for(
     out
 }
 
+/// `CLAUDE_CODE_TMPDIR=dir` for a Claude Code agent whose pins from
+/// [`env_for`] don't already name it, unless the profile (`profile`) sets
+/// or blanks it; a value the daemon inherited does not count. Claude Code roots its own scratch and its sandboxed
+/// commands' `TMPDIR` there before `TMPDIR`, so a profile's `TMPDIR`
+/// (applied after these pins) or a Mac agent without one still leaves that
+/// scratch in the session's folder, where the closed-session cleanup takes
+/// it, not in the shared `/tmp/claude-<uid>` nothing reaps
+/// (a lane VM, 2026-11-29: a session's Claude wrote there).
+pub(crate) fn claude_tmp_pin(
+    dir: &Path,
+    pins: &[(&'static str, OsString)],
+    profile: impl Fn(&str) -> Option<String>,
+    profile_blank: impl Fn(&str) -> bool,
+) -> Option<(&'static str, OsString)> {
+    let named = pins.iter().any(|(k, _)| *k == "CLAUDE_CODE_TMPDIR");
+    let set = profile("CLAUDE_CODE_TMPDIR").is_some_and(|v| !v.is_empty());
+    (!named && !set && !profile_blank("CLAUDE_CODE_TMPDIR"))
+        .then(|| ("CLAUDE_CODE_TMPDIR", dir.as_os_str().to_owned()))
+}
+
 /// The user's systemd runtime dir, `<root>/<uid>` (`/run/user`), when it is
 /// a real directory (lstat) of `uid`'s that no one else can write or list:
 /// what logind makes for a user with a session or lingering.

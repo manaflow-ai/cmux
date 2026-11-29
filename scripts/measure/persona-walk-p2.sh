@@ -87,6 +87,12 @@ p2() {
   [ -n "${route_env[*]-}" ] && env_line="$env_line ANTHROPIC_BASE_URL=$base_url ANTHROPIC_API_KEY=sk-ant-placeholder-the-route-signs CLAUDE_CONFIG_DIR=$work/home/.claude"
   main_window p2; keys ctrl '`'; sleep_s 1; main_window p2-a
   shell_task p2_tab_a 10 "cd $work/p2-wt-a && $env_line" || return 0
+  # cmux's own Ctrl-C, apart from any program's: a shell's `sleep 100` must end on one Ctrl-C (the tty sends SIGINT
+  # only when the terminal wrote 0x03). A later claude that stays after Ctrl-C is then Claude's handling, not cmux's.
+  local cc_ok=0 a_held=""
+  typeln "sleep 100"; sleep_s 1; keys ctrl c; sleep_s 0.5
+  if shell_task p2_ctrl_c_sleep 10 "true"; then cc_ok=1
+  else note "STUCK p2 ctrl-c: one Ctrl-C did not end sleep 100 in tab A: cmux did not deliver Ctrl-C to the terminal"; a_held="sleep 100"; fi
   p2_claude_check before_install
   p2_claude_standin && note "p2 claude before install: cmux's stand-in answers (Claude Code is not installed on this runner)"
   if ! p2_claude_real; then
@@ -99,26 +105,53 @@ p2() {
   elif ! p2_claude_real; then
     note "STUCK p2 claude: no claude on the terminal's PATH after the install script ($(head -1 "$work/p2-claude-answer" 2>/dev/null))"
   else
+    if [ -n "${route_env[*]-}" ]; then
+      # A 2025 person's claude is past its first run (theme, sign-in, this key, this folder's trust): seed that state in
+      # the scratch config so `claude` opens its prompt. Without it a fresh CLAUDE_CONFIG_DIR stops at the theme picker
+      # even with an API key, and the walk's later keys land in that picker (run 1a722377, shot 20).
+      mkdir -p "$work/home/.claude"
+      python3 -c 'import json, sys
+path, *dirs = sys.argv[1:]
+key = "sk-ant-placeholder-the-route-signs"
+json.dump({"hasCompletedOnboarding": True, "theme": "dark", "lastOnboardingVersion": "9.9.9",
+           "customApiKeyResponses": {"approved": [key[-20:]], "rejected": []},
+           "projects": {d: {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True} for d in dirs}},
+          open(path, "w"))' "$work/home/.claude/.claude.json" "$work/p2-wt-a" "$work/p2-wt-b"
+    fi
     typeln "claude"; sleep_s 6; shot 20-p2-claude-a
     if [ -n "${route_env[*]-}" ]; then
-      note "p2 claude: Claude Code $(grep -m1 -oE '[0-9]+\.[0-9]+\.[0-9]+' "$work/p2-claude-answer") started signed through the route (shot 20-p2-claude-a)"
+      note "p2 claude: Claude Code $(grep -m1 -oE '[0-9]+\.[0-9]+\.[0-9]+' "$work/p2-claude-answer") launched with the route's env and a seeded first-run state (onboarding, key approval, folder trust); whether it reached its prompt is shot 20-p2-claude-a"
     else
-      # Signed out, a fresh HOME's claude has no login: what it shows first is the finding (sign-in, theme, trust).
-      note "STUCK p2 claude: a fresh profile's claude stops at its own first-run sign-in (signin=$signin; shot 20-p2-claude-a)"
+      # Signed out, a fresh HOME's claude has no login: what it shows first is the finding (theme, sign-in, trust).
+      note "STUCK p2 claude: a fresh profile's claude stops at its own first-run screens (theme, then sign-in; signin=$signin; shot 20-p2-claude-a)"
     fi
     keys ctrl c; sleep_s 0.5; keys ctrl c; sleep_s 1
-    shell_task p2_claude_a_exit 10 "true" || note "STUCK p2 claude: Ctrl-C twice did not return tab A to its shell"
+    if ! shell_task p2_claude_a_exit 10 "true"; then
+      # When cmux's Ctrl-C ended `sleep 100` above, a claude that stays is Claude's own handling (its first-run screens
+      # do not quit on Ctrl-C). The marker command went into claude; `/exit` gets the person out.
+      if [ "$cc_ok" = 1 ]; then note "STUCK p2 claude: Claude Code stayed after Ctrl-C twice (Claude's handling: cmux's Ctrl-C ended sleep 100 in this tab)"
+      else note "STUCK p2 claude: Ctrl-C twice did not return tab A to its shell (cmux's Ctrl-C failed on sleep 100 too)"; fi
+      typeln "/exit"; sleep_s 2
+      shell_task p2_claude_a_slash_exit 10 "true" || a_held="claude"
+    fi
   fi
   keys ctrl '`'; sleep_s 1; main_window p2-b
   shell_task p2_tab_b 10 "cd $work/p2-wt-b" || return 0
-  # Task 2: tab B asks in 4 s; the person goes back to tab A first.
+  # Task 2: tab B asks once the walk has its before-snapshot; the person goes back to tab A first.
   # The job's own start (its job line, the next prompt) is tab B's output too: let it land while tab B is in front, so
   # the only output tab B makes in the background is the ask.
-  typeln "(sleep 6; touch $work/p2-asked; printf '\\a\\033]9;Claude needs your permission to use Bash\\a') &"
+  # The ask waits for $work/p2-go, which the walk writes after its before-snapshot: on a fixed delay the ask could fire
+  # (and mark tab B) before that snapshot, so its own mark read as old (run 1a722377). It gives up after 60 s.
+  typeln "(i=0; while [ ! -e $work/p2-go ] && [ \$i -lt 600 ]; do sleep 0.1; i=\$((i+1)); done; touch $work/p2-asked; printf '\\a\\033]9;Claude needs your permission to use Bash\\a') &"
   sleep_s 1; keys cmd shift "["; sleep_s 0.5; main_window p2-back-a
-  shell_task p2_back_in_a 10 "pwd >$work/p2-pwd-a" && [ "$(cat "$work/p2-pwd-a")" = "$work/p2-wt-a" ] ||
-    note "STUCK p2: Cmd-Shift-[ did not land in tab A ($(cat "$work/p2-pwd-a" 2>/dev/null))"
+  if [ -n "$a_held" ]; then
+    note "p2: tab A is still in $a_held, so its pwd check is skipped (Cmd-Shift-[ is judged by shot 21 only)"
+  else
+    shell_task p2_back_in_a 10 "pwd >$work/p2-pwd-a" && [ "$(cat "$work/p2-pwd-a")" = "$work/p2-wt-a" ] ||
+      note "STUCK p2: Cmd-Shift-[ did not land in tab A ($(cat "$work/p2-pwd-a" 2>/dev/null))"
+  fi
   p2_marks before >"$work/p2-marks-before"; p2_mark_keys <"$work/p2-marks-before" >"$work/p2-marks-before.keys"
+  touch "$work/p2-go"
   local seen="" _i
   grep -q p2-wt-b "$work/p2-marks-before.keys" && note "p2 needs-you: tab B shows a mark before its ask ($(grep -m1 p2-wt-b "$work/p2-marks-before.keys" | cut -f2)): its own output marked it, so the ask's mark is not new"
   for _i in $(seq 1 100); do [ -e "$work/p2-asked" ] && break; sleep_s 0.1; done
