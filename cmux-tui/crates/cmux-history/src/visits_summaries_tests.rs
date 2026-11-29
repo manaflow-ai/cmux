@@ -69,6 +69,13 @@ fn visit() -> impl Strategy<Value = (String, Option<String>, bool)> {
         .prop_map(|(page, title, agent)| (format!("https://example.com/{page}"), title, agent))
 }
 
+fn stale_rows(store: &VisitStore) -> i64 {
+    store
+        .connection
+        .query_row("SELECT count(*) FROM url_stats WHERE stale", [], |row| row.get(0))
+        .unwrap()
+}
+
 proptest! {
     #[test]
     fn summaries_match_the_group_by_on_random_logs(
@@ -146,6 +153,7 @@ fn apply_checked(store: &VisitStore, ops: &[Op], offset_ms: i64) -> Result<(), T
     let mut backups = Vec::new();
     for (n, op) in ops.iter().enumerate() {
         let backup = format!("b{n}");
+        let stale_before = stale_rows(store);
         match op {
             Op::Record { page, title, agent } => {
                 store
@@ -199,13 +207,10 @@ fn apply_checked(store: &VisitStore, ops: &[Op], offset_ms: i64) -> Result<(), T
             }
             Op::Summaries => {}
         }
-        // This crate's own writes leave no stale row behind them.
+        // This crate's own writes add no stale row: each sums what it left stale before commit.
+        // Rows an older daemon's write left stale (`Foreign`) stay until a write that sums.
         if !matches!(op, Op::Foreign { .. } | Op::Summaries) {
-            let stale: i64 = store
-                .connection
-                .query_row("SELECT count(*) FROM url_stats WHERE stale", [], |row| row.get(0))
-                .unwrap();
-            prop_assert_eq!(stale, 0, "stale rows after {:?}", op);
+            prop_assert!(stale_rows(store) <= stale_before, "stale rows after {:?}", op);
         }
         let changes = store.connection.total_changes();
         for limit in [0, 1, 3, usize::MAX] {
