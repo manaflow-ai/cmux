@@ -339,38 +339,15 @@ struct AgentChatsScreen: View {
         }
     }
 
-    /// The list's own load; "Connecting to your Mac…" while the link redials.
-    private var loading: some View {
-        // placeholder-ok: no cached chat page exists for this Mac yet.
-        CmuxSpinner(label: Text(model.reconnecting ? "Connecting to your Mac…" : "Loading chats…"))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .accessibilityIdentifier("agentChats.loading")
-            .placeholderBound("agentChats.loading", .milliseconds(2000))
-    }
-
-    /// A dropped or quiet link (``AgentChatsModel/reconnecting``, already past the quiet gate):
-    /// a chip floating over the top of the list, never a row in it (Leo, 2026-11-21: "these
-    /// messages should not be pushing up the text ... a symbol or short thing, not a sentence.
-    /// stop layout shifting").
-    private var linkChip: some View {
-        Group {
-            if model.reconnecting {
-                ConnectionChip((model.stale ? ListStatusRow.State.stale : .reconnecting).chip, downSince: nil) // the model held it past the quiet gate
-                    .placeholderBound("agentChats.connection.chip", .milliseconds(0))
-                    .padding(.top, 8)
-                    .accessibilityIdentifier("agentChats.reconnecting")
-                    .transition(.opacity)
-            }
-        }
-        .animation(.cmuxMobileSmooth.unlessReduceMotion, value: model.reconnecting)
-    }
-
     private var list: some View {
         let rows = model.visible
         return List {
-            // The kept rows show while the Mac's newest page loads, with no word that they do;
-            // a dropped link is a chip over the list (``linkChip``), so no row is inserted above
-            // them and nothing shifts.
+            // The kept rows show while the Mac's newest page loads, with no word that they do. A
+            // dropped or quiet link still says so here, in its own row.
+            if model.reconnecting {
+                ListStatusRow(model.stale ? .stale : .reconnecting)
+                    .accessibilityIdentifier("agentChats.reconnecting")
+            }
             ForEach(rows) { chat in
                 row(chat)
             }
@@ -395,7 +372,6 @@ struct AgentChatsScreen: View {
             }
         }
         .listStyle(.insetGrouped)
-        .overlay(alignment: .top) { linkChip }
         .overlay {
             if rows.isEmpty, model.nextCursor == nil {
                 emptyState
