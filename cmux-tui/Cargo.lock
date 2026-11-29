@@ -38,7 +38,6 @@ dependencies = [
  "cmux-cloud-environment",
  "cmux-cloud-start-core",
  "cmux-cloud-wire",
- "cmux-coderouter",
  "cmux-codex-acp",
  "cmux-command-class",
  "cmux-composer-send",
@@ -81,6 +80,7 @@ dependencies = [
  "cmux-session-pack",
  "cmux-share-approval",
  "cmux-signed-bundle",
+ "cmux-signed-envelope",
  "cmux-source-scan",
  "cmux-stack-auth",
  "cmux-supervise-core",
@@ -1931,37 +1931,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-coderouter"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "base64",
- "cmux-egress",
- "cmux-json",
- "cmux-link",
- "cmux-local-auth",
- "cmux-unix-socket",
- "fs4",
- "getrandom 0.3.4",
- "hex",
- "hmac",
- "http",
- "libc",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
- "tower-http",
- "tracing",
- "url",
- "uuid",
- "zeroize",
-]
-
-[[package]]
 name = "cmux-codex-acp"
 version = "0.1.0"
 source = "git+https://github.com/manaflow-ai/cmux-codex-acp?rev=dfa59bc25deb4328b06c6a8a1ada74e86f447408#dfa59bc25deb4328b06c6a8a1ada74e86f447408"
@@ -2156,6 +2125,7 @@ dependencies = [
 name = "cmux-design-core"
 version = "0.1.0"
 dependencies = [
+ "cmux-motion",
  "serde",
  "serde_json",
 ]
