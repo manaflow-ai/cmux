@@ -246,6 +246,20 @@ import UIKit
         return frame.minY - host.view.contentOffset.y
     }
 
+    /// Shows every row from the top down to `y` once, so each has its measured height and not the
+    /// list layout's estimate. Otherwise the offset checks below measure the estimate: a row that
+    /// moves from a measured place to an unmeasured one changes the content height above the
+    /// screen, and the offset follows it while nothing on screen moves (step 2192cf41: 9.33 pt, with
+    /// the row below the moved one in place).
+    private func measureRows(_ host: Host, through y: CGFloat) {
+        var offset: CGFloat = 0
+        while offset < y {
+            host.view.contentOffset.y = offset
+            host.view.layoutIfNeeded()
+            offset += host.view.bounds.height / 2
+        }
+    }
+
     /// Scrolls near `y`, then so the first row whose top shows starts exactly at the visible top
     /// (under the bars): that row's place in the section and its height.
     private func alignRowToTop(_ host: Host, near y: CGFloat) throws -> (index: Int, height: CGFloat) {
@@ -325,6 +339,7 @@ import UIKit
         host.list.update(model: base, actions: host.actions, animated: false, membershipKey: 0)
         turn()
         host.view.layoutIfNeeded()
+        measureRows(host, through: 3000)
         let read = try alignRowToTop(host, near: 3000)
         let below = WorkspacesListModel.rowID("w\(read.index + 1)")
         let belowY = try #require(screenY(host, below))
