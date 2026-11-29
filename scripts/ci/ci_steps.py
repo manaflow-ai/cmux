@@ -739,22 +739,22 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             with ThreadPoolExecutor(max_workers=limit) as pool:
                 # A step's log prints when it ends, so a job cut by its own timeout still shows the steps
                 # that finished and which one was running.
-                red = threading.Event()
+                red_event = threading.Event()
                 red_name: list[str] = []
 
                 def run_and_print(step: Step) -> Result:
                     # fail_fast: once a blocking step is red the job is red and the re-run runs every step again,
                     # so a step not yet started would only spend the machine (253 of 493 linux runs were red on
                     # 11-28 and held 3835 of 6006 runner-min). Steps already running finish.
-                    if fail_fast and red.is_set() and not alone_on_red:
+                    if fail_fast and red_event.is_set() and not alone_on_red:
                         print(f"::notice title=Step table::step {step.name} skipped: blocking step "
                               f"{red_name[0]} failed (fail-fast)", file=out)
                         return Result(step, 0, 0.0, "", skipped=True)
                     result = run_step(step, env)
                     print_log(result, out)
-                    if fail_fast and not result.ok and result.step.blocks and not red.is_set():
+                    if fail_fast and not result.ok and result.step.blocks and not red_event.is_set():
                         red_name.append(result.step.name)
-                        red.set()
+                        red_event.set()
                     return result
                 parallel = [s for s in steps if not s.alone]
                 if fail_fast:
