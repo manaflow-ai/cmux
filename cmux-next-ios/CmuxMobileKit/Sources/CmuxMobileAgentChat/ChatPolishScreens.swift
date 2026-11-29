@@ -439,8 +439,14 @@ struct EventInspectorDetail: View {
 /// Previous and Next tool call. Nothing is sent to the agent.
 struct ReplayConversationScreen: View {
     let store: AgentChatStore
-    @State private var player = ChatReplayPlayer()
+    @State private var player: ChatReplayPlayer
     @State private var autoRetry = AutoRetry()
+
+    /// `player` is one already loaded (a read-back draws the screen in the state it settled in).
+    init(store: AgentChatStore, player: ChatReplayPlayer = ChatReplayPlayer()) {
+        self.store = store
+        _player = State(initialValue: player)
+    }
 
     var body: some View {
         Group {
@@ -577,6 +583,8 @@ final class ChatReplayPlayer {
         do {
             read = try await chat.source.replayRecording()
         } catch let error as AgentFeatureUnavailable where !chat.source.isOffline {
+            // A kept recording stays on screen here too: a Mac that cannot read the replay
+            // does not draw "unavailable" over the one this phone already plays.
             state = .unavailable(error.message)
             return
         } catch {
