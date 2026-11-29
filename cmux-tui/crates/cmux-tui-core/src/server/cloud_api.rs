@@ -48,7 +48,6 @@ pub(super) const fn handles(operation: ResourceOperation) -> bool {
             | Op::CloudVmProvisionApi
             | Op::CloudVmPublicationApiKeys
             | Op::CloudVmRevokePublicationApiKey
-            | Op::CloudVmAgentKeyCreate
             | Op::CloudRunsCreate
             | Op::CloudRunsStart
             | Op::CloudRunsWait

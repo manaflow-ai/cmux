@@ -41,7 +41,6 @@ pub mod sparse;
 #[cfg(unix)]
 pub mod state;
 pub mod store_fetch;
-pub mod tune;
 pub mod upload;
 #[cfg(unix)]
 pub mod upper;
