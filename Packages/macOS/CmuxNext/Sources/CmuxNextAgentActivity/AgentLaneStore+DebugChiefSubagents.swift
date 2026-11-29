@@ -1,6 +1,9 @@
 #if DEBUG || CMUX_BENCH_HOOKS
 public import Foundation
 
+/// DEBUG ONLY: a debug fixture command's params as the JSON its handler decodes, encoded outside the main actor's code.
+public nonisolated func debugFixtureJSON<Params: Encodable>(_ params: Params) -> Data { (try? JSONEncoder().encode(params)) ?? Data() }
+
 extension AgentLaneStore {
     /// DEBUG ONLY: one fixture Chief subagent (`debug.chief.subagent_fixture`).
     private struct DebugChiefSubagent: Decodable {

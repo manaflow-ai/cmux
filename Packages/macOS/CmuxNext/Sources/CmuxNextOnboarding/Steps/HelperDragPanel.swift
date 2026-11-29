@@ -212,7 +212,7 @@ final class HelperDragPanel: NSPanel {
                     updateVisibility()
                     return
                 }
-                if !reader.isRunning() { misses += 1 }
+                if !(await reader.isRunning()) { misses += 1 }
                 // concurrency-allow: Backoff.wait spaces reads after one found no window in front (at most 1 s apart), not a poll period.
                 do { try await backoff.wait(owner: "onboarding.helper-panel.dock") } catch { return }
             }

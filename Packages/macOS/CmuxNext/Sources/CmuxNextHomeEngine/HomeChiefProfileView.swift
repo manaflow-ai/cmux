@@ -93,8 +93,14 @@ public final class HomeChiefProfileView: NSView {
     public var onUpgrade: () -> Void = {}
     /// Why the plan could not be read (the app's last plan read failed and none is known); nil when it was read.
     public var planError: () -> String? = { nil } { didSet { refresh() } }
-    /// Try Again, when the plan could not be read: reads it again.
+    /// Reads the plan again, when it could not be read: ``planRetry`` calls it on a jittered backoff while the tab shows.
     public var onRetryPlan: () -> Void = {}
+    /// The plan read's automatic retry (no Try Again button: Leo, 2026-11-22, "vacuous decisions like that should be just done").
+    private(set) lazy var planRetry: AutoRetry = {
+        let retry = AutoRetry(owner: "HomeChiefProfile.plan") { [weak self] in self?.onRetryPlan() }
+        retry.setInSight(isOpen) // a closed tab arms nothing; opening it reads once at once
+        return retry
+    }()
     /// Move to Cloud, for a Chief of this Mac.
     public var onMoveToCloud: () -> Void = {}
     /// Set Up Computer, for a Cloud Chief with none: asks the Cloud service to make it one (made in the
@@ -274,6 +280,7 @@ public final class HomeChiefProfileView: NSView {
         let open = hostShows && window != nil && !isHiddenOrHasHiddenAncestor
         guard open != isOpen else { return }
         isOpen = open
+        planRetry.setInSight(open)
         if open {
             computer.open()
             settings?.vault.open()

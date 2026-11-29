@@ -66,7 +66,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/CloudStrings.swift	3
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/PaletteVerbActions.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/DensityTokenCatalog.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeEngineStrings+Abilities.swift	1
-Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeEngineStrings+Computer.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeEngineStrings+ComputerControl.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeModel/Conversations/HomeModelStrings.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextHostedChief/ChiefComputerControlClient.swift	1
