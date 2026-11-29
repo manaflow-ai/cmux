@@ -91,6 +91,7 @@ public final class ChromiumHostPageView: NSView {
 
     public override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
+        pinRemoteDrawing()
         reportGeometry()
     }
 
@@ -101,7 +102,43 @@ public final class ChromiumHostPageView: NSView {
 
     public override func layout() {
         super.layout()
+        pinRemoteDrawing()
         reportGeometry()
+    }
+
+    /// Remote Cocoa: the page's drawing fits its render view in this step's commit, so it stays at the pane's top.
+    ///
+    /// The page's `RenderWidgetHostViewCocoa` hosts its own layer, and `ui::DisplayCALayerTree` hangs the compositor's
+    /// `CALayerHost` from the top left of a geometry-flipped sublayer of it. The fork sizes that sublayer once, when the
+    /// page leaves the Views widget, and nothing sizes it again in a live resize: the render view took each step's size
+    /// by autoresizing while the sublayer kept an old one, so in the unflipped layer the page hung from its old top, low
+    /// by the pane's height change while the pane grew and cut while it shrank (approaches/remote-cocoa rc-diag-1). Here,
+    /// in the step that sizes the render view, the sublayer takes the render view's bounds exactly, with no autoresizing
+    /// to carry rounding into the next step. The compositor's frame at the old size then hangs from the pane's top, and
+    /// only its bottom edge trails, as an in-process page's does. No wait: the pane's step never waits for the host.
+    private func pinRemoteDrawing() { // perf-hot: 0.05ms cef-geometry (each remote page, each resize step; a few views, no I/O)
+        guard remoteCocoa else { return }
+        var stack = remoteContainer.subviews
+        while let view = stack.popLast() {
+            if NSStringFromClass(type(of: view)).hasSuffix("RenderWidgetHostViewCocoa"), let background = view.layer {
+                Self.fit(background, to: view.bounds.size)
+            } else {
+                stack.append(contentsOf: view.subviews)
+            }
+        }
+    }
+
+    /// Sets each geometry-flipped sublayer of a render view's `background` layer to the view's bounds, at once.
+    private static func fit(_ background: CALayer, to size: NSSize) {
+        let frame = CGRect(origin: .zero, size: size)
+        for layer in background.sublayers ?? [] where layer.isGeometryFlipped {
+            guard layer.frame != frame || !layer.autoresizingMask.isEmpty else { continue }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.autoresizingMask = []
+            layer.frame = frame
+            CATransaction.commit()
+        }
     }
 
     private func reportGeometry() {
