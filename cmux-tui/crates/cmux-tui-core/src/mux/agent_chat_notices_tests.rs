@@ -993,7 +993,7 @@ fn a_turn_the_next_one_follows_at_once_posts_no_finished() {
     let mut next = running(Some("turn-1"));
     assert!(next.running);
     assert!(next.notices(Some(&before)).is_empty(), "no finished while the next turn runs");
-    assert_eq!(next.notified_turn.as_deref(), Some("turn-1"), "passed over, never posted later");
+    assert_eq!(next.notified_turn, None, "held, not counted as notified");
     // Then turn-2 ends unseen: that one is finished.
     let mut done = ended("turn-2", true, false);
     done.notified_turn = next.notified_turn.clone();
@@ -1002,4 +1002,38 @@ fn a_turn_the_next_one_follows_at_once_posts_no_finished() {
     // A finished chat that starts its next turn is running again: `apply` reads its notices.
     let restarted = running(Some("turn-2"));
     assert!(restarted.running && !done.running, "the change `apply` reads as a start");
+}
+
+/// acpmux writes a turn's end before its status leaves running (hub/turns/finish.rs), so the watch
+/// sees each finished turn first as completed with the status still running, then the status
+/// change. The turn is held through the first and posts on the second (probe
+/// notify-banner-click-nightly: Nightly ab447c4 posted no finished at all, 2026-11-29).
+#[test]
+fn a_turn_whose_end_lands_before_its_status_leaves_running_posts_one_finished() {
+    let at = |status: &str, indicator: &str, turn: Option<&str>| {
+        Chat::of(&json!({
+            "sessionId": "chat-1", "title": "Review", "indicator": indicator, "status": status,
+            "unread": false, "lastSeq": 20,
+            "lastTurn": turn.map_or(Value::Null, |t| json!({"turnId": t, "status": "completed"})),
+            "lastMessage": {"text": "hello there"},
+        }))
+        .expect("a local chat")
+    };
+    let before = at("running", "working", None);
+    let mut ended = at("running", "working", Some("turn-1"));
+    assert!(ended.notices(Some(&before)).is_empty(), "the status still says running");
+    let mut ready = at("ready", "done", Some("turn-1"));
+    ready.notified_turn = ended.notified_turn.clone();
+    let keys: Vec<_> = ready.notices(Some(&ended)).into_iter().map(|n| n.key).collect();
+    assert_eq!(keys, ["done-turn-1"], "posted once running clears");
+    let mut again = at("ready", "done", Some("turn-1"));
+    again.notified_turn = ready.notified_turn.clone();
+    assert!(again.notices(Some(&ready)).is_empty(), "posted once");
+    // A held turn whose chat then waits on the person (the next turn asks) posts no finished.
+    let mut waiting = at("waiting", "input", Some("turn-1"));
+    waiting.notified_turn = ended.notified_turn.clone();
+    assert!(
+        waiting.notices(Some(&ended)).iter().all(|n| !n.key.starts_with("done-")),
+        "no finished while the chat asks the person"
+    );
 }

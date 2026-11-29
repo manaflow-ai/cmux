@@ -1392,17 +1392,24 @@ impl Chat {
                 && before.is_some_and(|chat| chat.notified_turn.as_ref() == Some(turn))
         });
         let mut failed_turn_notice_posted = false;
+        // A turn runs no more in this change, and the chat asks the person nothing: a completed
+        // turn held back while the status still said running (below) is finished now.
+        let stopped_running =
+            before.is_some_and(|chat| chat.running) && !self.running && self.indicator != "input";
         if let Some((turn, status)) = &self.last_turn
             && !self.works_below
-            && (self.unread || below_ended || ended_now(turn))
+            && (self.unread || below_ended || ended_now(turn) || stopped_running)
             && self.notified_turn.as_ref() != Some(turn)
+            // The status still says running (cmux#66105: a queued message or an auto-continue
+            // runs the next turn), so nothing is finished yet. acpmux writes a turn's end before
+            // its status leaves running (hub/turns/finish.rs), so every turn is seen this way
+            // first: the turn is held, not passed over, and posts once running clears; a newer
+            // turn's end replaces it. Passing it over silenced every finished turn (probe
+            // notify-banner-click-nightly, Nightly ab447c4, 2026-11-29).
+            && !(status == "completed" && self.running)
         {
             self.notified_turn = Some(turn.clone());
             match status.as_str() {
-                // The next turn already runs (a queued message, an auto-continue): nothing is
-                // finished yet, so it posts nothing and the turn counts as passed over
-                // (cmux#66105).
-                "completed" if self.running => {}
                 "completed" => notices.push(Notice {
                     event: Some(AgentEvent::TaskComplete),
                     key: format!("done-{turn}"),
