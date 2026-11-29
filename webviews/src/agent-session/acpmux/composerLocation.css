@@ -1351,7 +1351,9 @@
   order: -1;
   flex: 0 0 var(--cmux-menu-icon-size);
 }
-.acpmux-folder-choices .acpmux-location-row[data-no-folder] { color: var(--agent-muted); }
+/* Add project… and No folder share one muted color, label and icon. */
+.acpmux-folder-choices .acpmux-location-row[data-no-folder],
+.acpmux-folder-choices .acpmux-location-action:not([data-choose]) { color: var(--agent-muted); }
 /* A project's badge takes the icon column the actions use, so badges, icons and labels share one left edge. */
 .acpmux-folder-choices .acpmux-project-badge { --acpmux-project-badge-size: var(--cmux-menu-icon-size); }
 /* Match the environment picker (#33137): hover/search/arrow navigation is neutral; the check
@@ -2185,10 +2187,9 @@
   height: var(--ui-ghost-icon-size);
 }
 
-/* A location menu sized by a drag (ui/PopupResize.tsx, cmux#51745): its list takes the height the
-   person gave it, not its own cap, and scrolls inside it; the search field and the actions keep theirs.
-   A popover only: a location menu that is a menu (Branch, Cloud environment) scrolls its rows in the
-   menu's own scroller (popupSurface.css). */
+/* The folder location menu sized by a drag (ui/PopupResize.tsx, cmux#51745): its list takes the
+   height the person gave it, not its own cap, and scrolls inside it; the search field and the actions
+   keep theirs. A popover only: a location menu that is a menu (Branch) does not resize. */
 .acpmux-menu.acpmux-location-menu[data-resized-height]:not(.ui-menu, .acpmux-folder-popover) {
   display: flex;
   flex-direction: column;
