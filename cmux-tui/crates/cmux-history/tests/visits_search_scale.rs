@@ -83,7 +83,7 @@ fn visits_search_scale() {
         }
         let store = stores.store("main").unwrap();
         for i in 0..n {
-            let rare = if i == n / 2 { " needle" } else { "" };
+            let rare = if i == n / 2 { " needle qj" } else { "" };
             store
                 .record(&NewVisit {
                     url: format!("https://site{}.example/docs/page/{i}", i % 997),
@@ -96,19 +96,21 @@ fn visits_search_scale() {
         }
         let fill_s = fill.elapsed().as_secs_f64();
         let query = |text: &str| HistoryQuery { text: text.into(), ..HistoryQuery::default() };
-        let cases: [(&str, HistoryQuery); 6] = [
+        let cases: [(&str, HistoryQuery); 8] = [
             ("empty query", query("")),
             ("common word", query("rust")),
             ("one-visit word", query("needle")),
             ("no-match word", query("zzqx")),
             ("common + rare", query("rust needle")),
             ("two letters", query("zq")),
+            ("2 letters, 1 hit", query("qj")),
+            ("2 letters, all", query("ru")),
         ];
         let (p50, p95) = time(|| {
             std::hint::black_box(stores.profiles().unwrap());
         });
         println!(
-            "visits {n:>7} (fill {fill_s:.1} s): {:<15} p50 {p50:8.3} ms p95 {p95:8.3} ms",
+            "visits {n:>7} (fill {fill_s:.1} s): {:<16} p50 {p50:8.3} ms p95 {p95:8.3} ms",
             "profile list"
         );
         // The before: the newest-first `LIKE` scan the page search ran before the trigram
@@ -139,11 +141,32 @@ fn visits_search_scale() {
                 std::hint::black_box(rows);
             });
             println!(
-                "visits {n:>7}: {name:<15} p50 {p50:8.3} ms p95 {p95:8.3} ms \
+                "visits {n:>7}: {name:<16} p50 {p50:8.3} ms p95 {p95:8.3} ms \
                  (before, LIKE scan: p50 {scan_p50:8.3} ms p95 {scan_p95:8.3} ms)"
             );
         }
         drop(scan);
+        // The omnibox seed (`history.visit.summaries`, once per profile open) and a "forget this
+        // site" (`remove_host`, one host of 997, then its restore so each round sees the same log).
+        let (p50, p95) = time(|| {
+            std::hint::black_box(stores.summaries("main", 5_000).unwrap());
+        });
+        println!("visits {n:>7}: {:<16} p50 {p50:8.3} ms p95 {p95:8.3} ms", "summaries");
+        let (mut removes, mut restores) = (Vec::new(), Vec::new());
+        for _ in 0..10 {
+            let t = Instant::now();
+            let removal = stores.remove_host("site5.example", Some("main")).unwrap();
+            removes.push(t.elapsed());
+            let t = Instant::now();
+            stores.restore(removal.restore_id.as_deref().unwrap()).unwrap();
+            restores.push(t.elapsed());
+        }
+        let ((p50, p95), (r50, r95)) = (percentiles(removes), percentiles(restores));
+        println!(
+            "visits {n:>7}: {:<16} p50 {p50:8.3} ms p95 {p95:8.3} ms (its restore: p50 {r50:8.3} ms \
+             p95 {r95:8.3} ms)",
+            "remove host"
+        );
         // The log's size with the index, without it, and the first open of a log from before it
         // (schema 5), which builds it.
         drop(stores);
@@ -163,7 +186,9 @@ fn visits_search_scale() {
             .execute_batch(
                 "DROP TRIGGER visits_fts_insert; DROP TRIGGER visits_fts_delete;
                  DROP TRIGGER visits_fts_update; DROP TABLE visits_fts;
-                 PRAGMA user_version = 5;",
+                 DROP INDEX IF EXISTS visits_search_tail; DROP TRIGGER IF EXISTS url_stats_insert;
+                 DROP TRIGGER IF EXISTS url_stats_delete; DROP TRIGGER IF EXISTS url_stats_update;
+                 DROP TABLE IF EXISTS url_stats; PRAGMA user_version = 5;",
             )
             .is_ok();
         connection.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
