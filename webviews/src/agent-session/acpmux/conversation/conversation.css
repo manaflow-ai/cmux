@@ -1627,6 +1627,11 @@ img.cv-user__image {
   border-radius: var(--cv-code-radius, 5px);
   background: var(--cv-code-bg);
 }
+/* A hyphenated piece of inline code is one run: no line ends at its hyphens (softBreaksModel.tsx
+   `codeBreaks`, cmux#65928: `cloud-` above, `chats-7` below). */
+.cv-code .cv-nobr {
+  white-space: nowrap;
+}
 /* An agent link written as code (conversation/SessionRef.tsx): the code's look in the link's
    colour, underlined as every link is. A `HOST/NAME` that names a session is the session chip's
    wash (.acpmux-started-chip) on the code itself, so it keeps its place when it turns into one. */
