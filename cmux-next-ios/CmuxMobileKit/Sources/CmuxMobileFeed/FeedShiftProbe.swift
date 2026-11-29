@@ -36,6 +36,14 @@ import UIKit
 /// the last frame's speed, or moves 2 pt more than its speed gives once the list looks still (under `stillSpeed`) is
 /// a jump against the deceleration and counts as a shifted frame of its own. Every decelerating
 /// frame's velocity is logged (category `feed-shift`), so such a frame shows in the app log's timeline.
+/// A stall is not a jump: a decelerating frame at least `stallFrames` display intervals long, in which
+/// the list did nothing (no apply, no correction), is judged with the frame after it, as one span (its
+/// move and its time added). A held main thread can only delay the deceleration's motion, never add
+/// to it, so over such a span a move back or a move 2 pt past what the speed gives is a jump, as in
+/// any frame, and falling short of the speed is the stall's (UIKit's deceleration may not make up the
+/// time it was held). The read row is judged in every frame as before. A stall counts as `stalls=`,
+/// its length in the notes (a21175ed's Fling pressure84: three tail frames of 2.1 to 4.2 pt "against"
+/// with the row unmoved and nothing set; under 60 pt/s a frame needs 53 ms or more for that).
 ///
 /// `rest=` counts the shifted frames in which the list looked still: no finger travel, or a
 /// deceleration under `stillSpeed` (a point a frame), or no motion at all. That is the jump in
@@ -62,7 +70,7 @@ import UIKit
 /// list looks at rest while UIKit still moves it); `touch`, once per touch, a moment after a finger
 /// comes down, while it has moved under 20 pt (a finger resting, then creeping). The reading is the
 /// table's accessibility label:
-/// `shift samples=… shifted=… max=… arrivals=… against=… above=… rest=… arrived=… | notes`.
+/// `shift samples=… shifted=… max=… arrivals=… against=… above=… rest=… arrived=… stalls=… | notes`.
 @MainActor
 final class FeedShiftProbe {
     static let shared = FeedShiftProbe()
@@ -82,6 +90,10 @@ final class FeedShiftProbe {
         .split(separator: ",").map(String.init))
     /// Under this speed (pt/s: a point a frame at 60 Hz) the list looks still.
     static let stillSpeed: CGFloat = 60
+    /// A frame this many display intervals long or longer is a stall (two frames or more dropped).
+    static let stallFrames: Double = 3
+    /// The stalls named in the notes (the rest are counted).
+    static let stallNoteCap = 8
     /// The rig's one new row on top (FeedStressRig).
     var onArrive: (() -> Void)?
 
@@ -116,6 +128,14 @@ final class FeedShiftProbe {
     private var touchDown: CFTimeInterval?
     private var touchArrived = false
     private(set) var againstFrames = 0
+    /// Decelerating frames the main thread held (``stallFrames``), and the list's own correction
+    /// during the frame (then a long frame is not a stall).
+    private(set) var stalls = 0
+    private var correctedThisFrame = false
+    /// The span being judged holds a stall (its move and time carried into this frame's).
+    private var stallSpan = false
+    /// The display's interval (`FrameClock.Tick.nominal`) at the last frame.
+    private var nominal: CFTimeInterval = 1.0 / 60
     private let log = Logger(subsystem: "dev.cmux.mobile", category: "feed-shift")
     private(set) var samples = 0
     private(set) var shiftedFrames = 0
@@ -181,7 +201,10 @@ final class FeedShiftProbe {
         lastContentHeight = table.contentSize.height
         frameOffset = table.contentOffset.y
         frameContentHeight = table.contentSize.height
-        token = FrameClock.shared.subscribe { [weak self] tick in self?.frame(at: tick.timestamp) }
+        token = FrameClock.shared.subscribe { [weak self] tick in
+            if tick.nominal > 0 { self?.nominal = tick.nominal }
+            self?.frame(at: tick.timestamp)
+        }
         if let every = Self.headerEvery {
             let timer = Timer(timeInterval: every, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.toggleHeader() }
@@ -207,6 +230,7 @@ final class FeedShiftProbe {
         isCorrecting = false
         guard let table else { return }
         lastOffset = table.contentOffset.y
+        if abs(table.contentOffset.y - before) > 0.25 { correctedThisFrame = true }
         // Set while UIKit moves the offset itself: the gesture or the deceleration may undo it.
         if measuring, table.isTracking || table.isDecelerating {
             note(String(format: "set %+.1f while %@", table.contentOffset.y - before,
@@ -400,9 +424,15 @@ final class FeedShiftProbe {
     /// half the last frame's speed, or more than 2 pt once the list looks still): its size, else 0.
     /// Logs each decelerating frame's velocity.
     private func checkDeceleration(_ table: UITableView, at now: CFTimeInterval) -> CGFloat {
-        defer { decelMove = 0 }
+        // A stall's move is judged with the next frame's (``stallFrames``).
+        var carried = false
+        defer {
+            if !carried { decelMove = 0 }
+            correctedThisFrame = false
+        }
         guard table.isDecelerating, !table.isTracking else {
             lastDecel = nil
+            stallSpan = false
             decelDirection = 0
             recentSpeeds = []
             tailArrived = false
@@ -415,16 +445,30 @@ final class FeedShiftProbe {
         var against: CGFloat = 0
         var velocity: CGFloat?
         if let previous = lastDecel, now > previous.at {
+            // This frame's own length (the span below may include a stall before it).
+            let length = now - lastFrameAt
+            if lastFrameAt > 0, length >= Self.stallFrames * nominal, actions.isEmpty, !correctedThisFrame {
+                stalls += 1
+                if stalls <= Self.stallNoteCap {
+                    // What the frame alone read as before stalls were told apart, so a run shows both.
+                    let alone = Self.against(move: move, seconds: now - previous.at, previousVelocity: previous.velocity,
+                                             direction: decelDirection, calm: wasCalm, stall: false)
+                    note(String(format: "stall %.0f ms (decel move %+.1f, at %.0f pt/s; alone it read %@)", length * 1000, move,
+                                previous.velocity ?? 0, alone.map { String(format: "%.1f pt against", $0) } ?? "no jump"))
+                }
+                carried = true
+                stallSpan = true
+                return 0
+            }
+            let span = stallSpan
+            stallSpan = false
             // Per second, so a long frame (two intervals' move in one) is not taken for a jump.
             let dt = now - previous.at
             let v = move / CGFloat(dt)
             velocity = v
-            let reversed = decelDirection != 0 && move * decelDirection < -0.5
-            let dropped = previous.velocity.map { abs($0) > 240 && abs(v) < abs($0) * 0.5 } ?? false
-            // Still: a move 2 pt off what the last frame's speed gives (a long frame moves more, at that speed).
-            let jumped = wasCalm && abs(move - (previous.velocity ?? 0) * CGFloat(dt)) > 2
-            if reversed || dropped || jumped {
-                against = abs(move - (previous.velocity ?? 0) * CGFloat(dt))
+            if let size = Self.against(move: move, seconds: dt, previousVelocity: previous.velocity,
+                                       direction: decelDirection, calm: wasCalm, stall: span) {
+                against = size
                 againstFrames += 1
             }
             log.notice("FEEDSHIFT decel t=\(now, format: .fixed(precision: 3)) move=\(Double(move), format: .fixed(precision: 2)) v=\(Double(v), format: .fixed(precision: 1)) prev_v=\(Double(previous.velocity ?? 0), format: .fixed(precision: 1))\(against > 0 ? " AGAINST" : "", privacy: .public)")
@@ -440,6 +484,21 @@ final class FeedShiftProbe {
             arrive("tail")
         }
         return against
+    }
+
+    /// A decelerating frame's move (or a span with a stall in it, ``stallFrames``) against the
+    /// deceleration, else nil: a move back at any speed, a drop below half the last frame's speed, or,
+    /// once the list looks still (`calm`), a move 2 pt off what that speed gives over `seconds`. Over a
+    /// span with a stall only a move back or 2 pt past the speed counts: a held main thread delays the
+    /// deceleration's motion, never adds to it.
+    nonisolated static func against(move: CGFloat, seconds: CFTimeInterval, previousVelocity: CGFloat?, direction: CGFloat,
+                        calm: Bool, stall: Bool) -> CGFloat? {
+        let velocity = move / CGFloat(seconds)
+        let given = (previousVelocity ?? 0) * CGFloat(seconds)
+        let reversed = direction != 0 && move * direction < -0.5
+        let dropped = !stall && (previousVelocity.map { abs($0) > 240 && abs(velocity) < abs($0) * 0.5 } ?? false)
+        let jumped = calm && (stall ? abs(move) - abs(given) > 2 : abs(move - given) > 2)
+        return reversed || dropped || jumped ? abs(move - given) : nil
     }
 
     // MARK: Stacks: who moved the list while it looked at rest
@@ -531,8 +590,8 @@ final class FeedShiftProbe {
     }
 
     private func publish() {
-        let reading = String(format: "shift samples=%d shifted=%d max=%.2f arrivals=%d against=%d above=%.2f rest=%d arrived=%d",
-                             samples, shiftedFrames, maxShift, arrivals, againstFrames, maxAbove, restFrames, arrived)
+        let reading = String(format: "shift samples=%d shifted=%d max=%.2f arrivals=%d against=%d above=%.2f rest=%d arrived=%d stalls=%d",
+                             samples, shiftedFrames, maxShift, arrivals, againstFrames, maxAbove, restFrames, arrived, stalls)
         table?.accessibilityLabel = notes.isEmpty ? reading : reading + " | " + notes.joined(separator: " ; ")
     }
 }
