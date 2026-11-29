@@ -144,7 +144,9 @@ public struct MoveToAutoCloudImport {
         }
         guard await confirm(preview) else { return nil }
         let gate = progress.map(ProgressGate.init)
-        let ran = try await cli(["migrate", "apply", file.path, "--json"], Self.applyTimeout, gate.map(Self.stepLines))
+        // --first-chat opens each moved project's first chat once its steps finish and records
+        // when it was ready, so `cmux migrate report` has a real person's time to first chat.
+        let ran = try await cli(["migrate", "apply", file.path, "--first-chat", "--json"], Self.applyTimeout, gate.map(Self.stepLines))
         let applied = try? JSONDecoder().decode(Applied.self, from: ran.output)
         guard ran.status == 0 else { throw MoveToAutoCloudFailure.apply(applied?.reason ?? ran.reason) }
         guard let applied else { throw MoveToAutoCloudFailure.apply(ran.reason) }

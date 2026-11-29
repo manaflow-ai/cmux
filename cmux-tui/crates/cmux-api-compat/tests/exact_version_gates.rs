@@ -58,41 +58,6 @@ const GATES: &[(&str, usize, &str)] = &[
         "provider management: range plus capabilities before its first bump",
     ),
     (
-        "cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/shared/attachment/connect.rs",
-        1,
-        "terminal metadata: gate on FLAG_TERMINAL_METADATA, not on == PROTOCOL_VERSION",
-    ),
-    (
-        "cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/shared/clipboard_read.rs",
-        1,
-        "clipboard read: gate on a hello flag or capability",
-    ),
-    (
-        "cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/shared/host_serve.rs",
-        2,
-        "terminal host serve: accept the range; metadata on its flag",
-    ),
-    (
-        "cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/shared/host_state.rs",
-        1,
-        "terminal host state: accept the range",
-    ),
-    (
-        "cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/unix/pty_custody.rs",
-        5,
-        "PTY custody: accept the range the snapshot codec already takes (LEGACY..=current)",
-    ),
-    (
-        "cmux-tui/crates/cmux-tui-machine-agent-protocol/src/lib.rs",
-        1,
-        "machine-agent protocol: range plus capabilities before its first bump",
-    ),
-    (
-        "cmux-tui/crates/cmux-tui-machine-protocol/src/lib.rs",
-        1,
-        "machine-provider protocol: range plus capabilities before its first bump",
-    ),
-    (
         "cmux-tui/crates/cmux-tui/src/session/remote.rs",
         1,
         "remote session: accept the daemon's range; skew_refusal only outside it",
