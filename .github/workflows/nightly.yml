@@ -613,7 +613,8 @@ jobs:
             // 15 minutes, and while MAX_IN_FLIGHT main runs are already building, the tick builds
             // nothing: the next tick takes the newest commit. An incomplete read cannot count the cap,
             // so it never builds on the hour's later three ticks; the hour's first tick (UTC minute
-            // under 15) builds anyway, at most one uncounted build an hour. Before, every incomplete
+            // under 15; in hour 08 the daily backstop instead) builds anyway, at most one uncounted
+            // build an hour. Before, every incomplete
             // read skipped: 11-29 03:11Z-05:19Z every tick skipped on "API rate limit exceeded for
             // installation" and NIGHTLY sat at 90570a1 (02:04Z) while main moved on.
             const mainTickSchedule = context.eventName === 'schedule' &&
@@ -664,7 +665,7 @@ jobs:
                 }
               } catch (error) {
                 inFlightUnknown = true;
-                core.warning(`Could not finish enumerating main nightly runs for the timer cap; skipping this tick: ${error.message}`);
+                core.warning(`Could not finish enumerating main nightly runs for the timer cap; only the hour's uncounted build may run (see the decision reason): ${error.message}`);
               }
             }
             let shouldBuild = !seedOnly && !alreadyPublished && (buildOnly || !isMainRef || forceBuild || nightlySha !== headSha);
@@ -672,9 +673,14 @@ jobs:
             const overInFlightCap = shouldBuild && Number.isFinite(maxInFlight) && maxInFlight > 0 &&
               inFlight.length >= maxInFlight;
             if (overInFlightCap) shouldBuild = false;
-            const firstTickOfHour = new Date(Date.now()).getUTCMinutes() < 15;
-            const uncountedBuild = inFlightUnknown && shouldBuild && firstTickOfHour;
-            if (inFlightUnknown && shouldBuild && !firstTickOfHour) shouldBuild = false;
+            // One uncounted build an hour, by wall clock. In hour 08 it is the 5 8 * * * backstop's,
+            // late or not, and the 08:02 tick skips: both are under minute 15, and with the list
+            // unread neither can see the other building the same head.
+            const now = new Date(Date.now());
+            const ownsUncountedBuild = dailyBackstopSchedule ||
+              (now.getUTCMinutes() < 15 && now.getUTCHours() !== 8);
+            const inFlightGateSkipped = inFlightUnknown && shouldBuild && !ownsUncountedBuild;
+            if (inFlightGateSkipped) shouldBuild = false;
             // The six-hour schedule only warms caches downstream, and keeps
             // its eligibility outputs as they are so that routing still works.
             // It is named here because the build-input check below leaves it
@@ -792,14 +798,14 @@ jobs:
               decisionReason = 'Manual cache-only run: refresh compilation caches without building or publishing an app.';
             } else if (scheduledCacheOnly) {
               decisionReason = 'Scheduled cache warmup: refresh compilation caches only. The 15-minute schedule is the app run.';
-            } else if (inFlightUnknown && !uncountedBuild) {
+            } else if (inFlightGateSkipped) {
               decisionReason = 'Skipping this tick: the Actions API did not return a complete main-run list for the timer cap. The hour\'s first tick builds the newest main commit without the count (at most one such build an hour).';
-            } else if (uncountedBuild) {
-              decisionReason = 'Building without the timer cap\'s count: the Actions API did not return a complete main-run list, and this is the hour\'s first tick (at most one uncounted build an hour).';
             } else if (unchangedBuildInputs) {
               decisionReason =
                 `Skipping this build: nothing that reaches the app changed since ${nightlySha.slice(0, 7)} ` +
                 `(${buildInputReason}). Use force=true in Run workflow to build this commit anyway.`;
+            } else if (inFlightUnknown && shouldBuild) {
+              decisionReason = 'Building without the timer cap\'s count: the Actions API did not return a complete main-run list, and this is the hour\'s first tick (at most one uncounted build an hour).';
             } else if (duplicateOfRun) {
               decisionReason =
                 `Skipping this build: run ${duplicateOfRun.id} (${duplicateOfRun.event}, ${duplicateOfRun.status}) is already building ${headSha}.`;

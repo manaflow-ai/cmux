@@ -48,7 +48,6 @@ REMAINING: dict[str, int] = {
     "cmux-tui-build-package.yml": 2,  # inputs.linux_runner ahead of the overflow switch
     "fleet-compile-check.yml": 1,  # CI_COMPILE_CHECK_GATEWAY
     "nightly.yml": 4,  # CI_NIGHTLY_NEXT_BUILD_RUNNER, CI_CLASSIC_NIGHTLY_MINI with RUNNER_POOLS
-    "relay-publish-npm.yml": 1,  # matrix os: fromJSON(vars.RUNNER_POOLS)
     "rfd0135-gates.yml": 1,  # RUNNER_POOLS
 }
 
