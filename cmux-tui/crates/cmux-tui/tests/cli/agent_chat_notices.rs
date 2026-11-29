@@ -414,14 +414,11 @@ fn a_killed_agent_posts_one_notice_and_dedupes_after_daemon_restart() {
 
     // Let the notices watch observe the target chat before its agent is killed. The marker's
     // later notice drains all preceding session changes from the same watch.
-    eprintln!("DIAG step: marker before kill");
     marker.prompt(&marker_session, "marker before kill");
-    eprintln!("DIAG prompted: marker before kill");
     notice(&daemon, marker_surface, |row| {
         row["body"].as_str().is_some_and(|body| body.contains("marker before kill"))
     });
 
-    eprintln!("DIAG kill");
     let killed = acpmux.prompt_then_kill_agent(&session);
     assert!(killed.get("error").is_some(), "the killed turn unexpectedly answered: {killed}");
     let first = {
@@ -443,19 +440,18 @@ fn a_killed_agent_posts_one_notice_and_dedupes_after_daemon_restart() {
         }
     };
     let first_id = first["id"].clone();
+    // The only chat that errors is the target, so every agent error is its own, on whichever
+    // surface it sits: a restarted daemon numbers surfaces anew.
     let target_errors = |daemon: &Daemon| -> Vec<Value> {
         all_notices(daemon)
             .into_iter()
-            .filter(|row| tabs.contains(&row["surface"].as_u64().unwrap_or_default()))
             .filter(|row| row["source"] == "agent" && row["level"] == "error")
             .collect()
     };
 
     // A later chat change drains the watch, so a second dead-agent notice cannot hide behind the
     // first one before the count is checked.
-    eprintln!("DIAG step: marker before restart");
     marker.prompt(&marker_session, "marker before restart");
-    eprintln!("DIAG prompted: marker before restart");
     notice(&daemon, marker_surface, |row| {
         row["body"].as_str().is_some_and(|body| body.contains("marker before restart"))
     });
@@ -466,14 +462,17 @@ fn a_killed_agent_posts_one_notice_and_dedupes_after_daemon_restart() {
         target_errors(&daemon)
     );
 
-    eprintln!("DIAG restart: {:?}", all_notices(&daemon));
     restart(&daemon);
-    eprintln!("DIAG step: marker after restart");
     marker.prompt(&marker_session, "marker after restart");
-    eprintln!("DIAG prompted: marker after restart");
-    notice(&daemon, marker_surface, |row| {
-        row["body"].as_str().is_some_and(|body| body.contains("marker after restart"))
-    });
+    // The restarted daemon numbers surfaces anew, so the marker's notice is found on any tab.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !all_notices(&daemon)
+        .iter()
+        .any(|row| row["body"].as_str().is_some_and(|body| body.contains("marker after restart")))
+    {
+        assert!(Instant::now() < deadline, "no notice after restart: {:?}", all_notices(&daemon));
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let after_restart = target_errors(&daemon);
     assert_eq!(
         after_restart.len(),
