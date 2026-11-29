@@ -59,6 +59,8 @@ mod beside;
 #[cfg(unix)]
 mod billing;
 #[cfg(unix)]
+mod breakglass;
+#[cfg(unix)]
 mod caller_browser;
 mod caller_scope;
 mod capability_cache;
@@ -1013,6 +1015,11 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         }
         None => args,
     };
+    // `vm pin`, `vm keep-warm`, `vm stop --all`: a person's break-glass verbs (breakglass.rs).
+    #[cfg(unix)]
+    if let Some(code) = breakglass::run_if_requested(args) {
+        return code;
+    }
     // `vm rm NAME --confirm --wait --with-snapshots`, `vm snapshots [--orphaned]` and
     // `vm snapshot rm ID --confirm`: cleanup in one command (vm_cleanup.rs).
     #[cfg(unix)]
