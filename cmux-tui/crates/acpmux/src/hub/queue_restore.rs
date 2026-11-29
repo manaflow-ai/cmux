@@ -33,7 +33,7 @@ impl Hub {
         only: Option<&str>,
         from: Option<(u64, &QueueCarry)>,
     ) -> Option<QueueCarry> {
-        if session.meta().status == SessionStatus::Closed {
+        if session.read_meta(|m| m.status) == SessionStatus::Closed {
             return None;
         }
         let after = from.map_or(0, |(seq, _)| seq);
@@ -61,7 +61,7 @@ impl Hub {
         let mut digests = queue_waiting::Digests::default();
         let mut branch = match carried {
             Some(c) => c.git_branch.clone(),
-            None => session.meta().git_branch,
+            None => session.read_meta(|m| m.git_branch.clone()),
         };
         // Past the restore point, and what was changed here but is not in the journal yet
         // (`kept_unstored`).
@@ -76,15 +76,15 @@ impl Hub {
                 let turn_id = e.msg.get("turnId");
                 // Queued or run again under another turn id (a daemon that had not restored it
                 // took its id as new): that copy is the prompt's, so this one does not run too.
-                if matches!(e.kind.as_str(), "queued" | "user_message" | "turn_started") {
-                    if let Some(id) = e.msg.get("promptId") {
-                        waiting.remove_other_turns(id, turn_id);
-                    }
+                if matches!(e.kind.as_str(), "queued" | "user_message" | "turn_started")
+                    && let Some(id) = e.msg.get("promptId")
+                {
+                    waiting.remove_other_turns(id, turn_id);
                 }
-                if matches!(e.kind.as_str(), "queued" | "user_message") {
-                    if let Some(id) = e.msg.get("promptId").and_then(Value::as_str) {
-                        recorded.insert(id.to_owned());
-                    }
+                if matches!(e.kind.as_str(), "queued" | "user_message")
+                    && let Some(id) = e.msg.get("promptId").and_then(Value::as_str)
+                {
+                    recorded.insert(id.to_owned());
                 }
                 match e.kind.as_str() {
                     "git" if e.dir == "mux" => {
@@ -96,25 +96,24 @@ impl Hub {
                         // `queue_order` (`restart_resume.rs`); a later reorder still holds.
                         if super::auto_resume::Cut::queued(
                             e.msg.pointer("/_meta/provenance/reason").and_then(Value::as_str),
-                        ) {
-                            if let Some(id) = e.msg.get("promptId") {
-                                order.prioritize_restart(id);
-                            }
+                        ) && let Some(id) = e.msg.get("promptId")
+                        {
+                            order.prioritize_restart(id);
                         }
                         // An accepted prompt a restart put back (`unstarted_prompt.rs`) stays at
                         // the head across a second restart before it ran.
-                        if e.msg.get("restored").and_then(Value::as_str) == Some("unstarted") {
-                            if let Some(id) = e.msg.get("promptId") {
-                                order.prioritize_restart(id);
-                            }
+                        if e.msg.get("restored").and_then(Value::as_str) == Some("unstarted")
+                            && let Some(id) = e.msg.get("promptId")
+                        {
+                            order.prioritize_restart(id);
                         }
                         // An inbox digest holds the queue's order with it in it, as its
                         // `queue_order` record does.
-                        if super::digest::inbox_digest::is_digest_record(&e.msg) {
-                            if let Some(ids) = e.msg.get("order").and_then(Value::as_array) {
-                                order.set(ids.iter());
-                                unstarted.lead(&mut order);
-                            }
+                        if super::digest::inbox_digest::is_digest_record(&e.msg)
+                            && let Some(ids) = e.msg.get("order").and_then(Value::as_array)
+                        {
+                            order.set(ids.iter());
+                            unstarted.lead(&mut order);
                         }
                         // Put back after a failed turn (`requeue_joined`): this copy replaces
                         // the one the turn took (an inbox digest's message is still waiting).
@@ -224,10 +223,10 @@ impl Hub {
                     },
                     "queue_order" => {
                         // Sent now (`put_next`): no longer held.
-                        if e.msg.get("next") == Some(&Value::Bool(true)) {
-                            if let Some(id) = e.msg.get("promptId").and_then(Value::as_str) {
-                                held.remove(id);
-                            }
+                        if e.msg.get("next") == Some(&Value::Bool(true))
+                            && let Some(id) = e.msg.get("promptId").and_then(Value::as_str)
+                        {
+                            held.remove(id);
                         }
                         let ids = e.msg.get("order").and_then(Value::as_array);
                         order.set(ids.into_iter().flatten());
@@ -415,6 +414,23 @@ impl Hub {
 }
 
 impl Hub {
+    /// [`Self::resume_queues`] for one chat that came or woke here (a move's finish, an auto
+    /// move's activate): its queue goes on, and the agent pairs' drains. Constant in the
+    /// daemon's chats once the queues were resumed: the whole pass inside a move's freeze took
+    /// 174 ms at p95 on the super-highway ring (2026-11-29 08:10Z window), on lane VMs holding
+    /// hundreds of chats. Before that it is the whole pass, as it always was.
+    pub(in crate::hub) fn resume_queue_of(self: &Arc<Self>, session: &Arc<Session>) {
+        if !self.queues_resumed.load(Ordering::SeqCst) {
+            self.resume_queues();
+            return;
+        }
+        self.resume_agent_pair_drains();
+        let loaded = session.log_load.lock().unwrap_or_else(|e| e.into_inner());
+        if *loaded {
+            self.resume_restored(std::slice::from_ref(session));
+        }
+    }
+
     /// Runs `sessions`' restored prompts not started yet (each once: its `resume` mark). A chat
     /// in a privacy-protected folder that no client shows waits for the person instead
     /// (`protected_hold.rs`).

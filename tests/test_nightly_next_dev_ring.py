@@ -28,12 +28,16 @@ RING = ROOT / "scripts/ci/nightly_next_ring.py"
 FAKE_GH = """#!/usr/bin/env bash
 echo "$GH_TOKEN $*" >> "$FAKE_LOG"
 if [ -n "${FAKE_ERROR:-}" ]; then echo "$FAKE_ERROR" >&2; exit 1; fi
+if [ -n "${FAKE_FLAKY:-}" ]; then
+  n="$(cat "$FAKE_FLAKY")"
+  if [ "$n" -gt 0 ]; then echo "$((n - 1))" > "$FAKE_FLAKY"; echo "net/http: TLS handshake timeout" >&2; exit 1; fi
+fi
 echo "$FAKE_VALUE"
 """
 
 
 class LiveReadTests(unittest.TestCase):
-    def read(self, value="", error="", token="app-token"):
+    def read(self, value="", error="", token="app-token", flaky=0):
         with tempfile.TemporaryDirectory() as tmp:
             gh = Path(tmp) / "gh"
             gh.write_text(FAKE_GH)
@@ -42,7 +46,11 @@ class LiveReadTests(unittest.TestCase):
             out.touch()
             log.touch()
             env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "RING_TOKEN": token,
-                   "GITHUB_REPOSITORY": "o/r", "FAKE_VALUE": value, "FAKE_ERROR": error, "FAKE_LOG": str(log)}
+                   "GITHUB_REPOSITORY": "o/r", "FAKE_VALUE": value, "FAKE_ERROR": error, "FAKE_LOG": str(log),
+                   "DEV_RING_READ_BACKOFF_SECONDS": "0 0 0"}
+            if flaky:
+                (Path(tmp) / "flaky").write_text(str(flaky))
+                env["FAKE_FLAKY"] = str(Path(tmp) / "flaky")
             result = subprocess.run(["bash", str(SCRIPT), "--github-output", str(out)],
                                     env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -68,6 +76,21 @@ class LiveReadTests(unittest.TestCase):
         self.assertEqual(output, "mode=off\n")
         self.assertIn("::warning title=DEV ring::DEV ring: live read refused (gh: Resource not accessible", stdout)
         self.assertIn("using off", stdout)
+
+    def test_a_transient_read_failure_is_read_again(self):
+        # Run 46222275131 (2026-11-29): one TLS handshake timeout on a variable read refused a good build.
+        output, stdout, calls = self.read("on", flaky=2)
+        self.assertEqual(output, "mode=on\n")
+        self.assertEqual(calls.count("NIGHTLY_NEXT_DEV_RING"), 3)
+        self.assertIn("again in 0s", stdout)
+        output, stdout, calls = self.read("on", flaky=9)
+        self.assertEqual(output, "mode=off\n")
+        self.assertEqual(calls.count("NIGHTLY_NEXT_DEV_RING"), 4)
+        self.assertIn("live read refused (net/http: TLS handshake timeout", stdout)
+
+    def test_a_refusal_is_not_read_again(self):
+        _, _, calls = self.read(error="gh: Resource not accessible by integration (HTTP 403)")
+        self.assertEqual(calls.count("NIGHTLY_NEXT_DEV_RING"), 1)
 
     def test_no_token_is_off_and_loud_without_a_call(self):
         output, stdout, calls = self.read("on", token="")
