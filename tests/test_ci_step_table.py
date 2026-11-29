@@ -1687,6 +1687,47 @@ class SetupTest(unittest.TestCase):
         self.assertTrue(step.remote)
         self.assertFalse(step.alone)
 
+    def test_a_step_that_times_out_beside_others_runs_again_alone(self) -> None:
+        # webviews-typecheck ran past its 360 s beside six steps and passed on a rerun (jobs 141297814681,
+        # 141217465638, 141123081239): the first try takes too long while a neighbour runs, the second, alone, passes.
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (f'[step.slow]\njob = "linux"\ntimeout = 1\n'
+                    f'run = "if test -e {tmp}/tried; then echo second; else touch {tmp}/tried; sleep 5; fi"\n'
+                    f'[step.other]\njob = "linux"\nrun = "sleep 0.2"\n')
+            code, out = self.run_job(table(body), "linux", workers=2)
+        self.assertEqual(code, 0, out)
+        self.assertIn("step slow ran past its 1 s beside other steps, then passed alone", out)
+        self.assertIn("second", out)
+        self.assertNotIn("::error", out)
+
+    def test_a_step_that_times_out_alone_too_is_red(self) -> None:
+        body = ('[step.slow]\njob = "linux"\ntimeout = 1\nrun = "sleep 5"\n'
+                '[step.other]\njob = "linux"\nrun = "true"\n')
+        start = time.monotonic()
+        code, out = self.run_job(table(body), "linux", workers=2)
+        self.assertEqual(code, 1, out)
+        self.assertLess(time.monotonic() - start, 30, out)
+        self.assertEqual(out.count("::group::slow"), 2, out)
+        self.assertIn("::error title=slow::step slow ran past its 1 s", out)
+
+    def test_a_contended_timeout_does_not_run_again_once_a_step_failed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (f'[step.slow]\njob = "linux"\ntimeout = 1\nrun = "echo x >> {tmp}/runs; sleep 5"\n'
+                    '[step.red]\njob = "linux"\nrun = "exit 3"\n')
+            code, out = self.run_job(table(body), "linux", workers=2)
+            self.assertEqual(code, 1, out)
+            self.assertEqual(Path(tmp, "runs").read_text().split(), ["x"], out)
+
+    def test_contended_retries_run_at_most_the_cap(self) -> None:
+        t = table("".join(f'[step.s{i}]\njob = "linux"\nrun = "true"\n' for i in range(4)))
+        results = [ci_steps.Result(t.steps[f"s{i}"], None, 1.0, "") for i in range(4)]
+        ran = []
+        got = ci_steps.contended_retries(results, lambda s: ran.append(s.name) or ci_steps.Result(s, 0, 0.1, ""),
+                                         io.StringIO())
+        self.assertEqual(ran, ["s0", "s1"][:ci_steps.CONTENDED_RETRY_MAX])
+        self.assertEqual([r.code for r in got], [0] * ci_steps.CONTENDED_RETRY_MAX
+                         + [None] * (4 - ci_steps.CONTENDED_RETRY_MAX))
+
     def test_an_alone_step_is_skipped_once_a_blocking_step_failed(self) -> None:
         # The job is red already and its re-run runs every step: a 15 to 65 minute alone step would only
         # spend the machine (4 of 30 long red linux jobs on 11-24, 16% of their time).
@@ -1816,6 +1857,23 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(job["timeout-minutes"], "${{ matrix.minutes }}")
         leg = next(leg for leg in job["strategy"]["matrix"]["include"] if leg["job"] == "linux")
         self.assertLessEqual(budgets[1] + 5, leg["minutes"])
+
+    def test_the_post_merge_linux_batch_gives_its_alone_steps_a_budget(self) -> None:
+        # Batch linux rows ran every alone step serially on a red job: 176 and 207+ min, the second cancelled with
+        # no verdict (jobs 141198680755, 141246839536).
+        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-pr-pipeline-linux-batch.yml").read_text())
+        job = wf["jobs"]["linux"]
+        run = next(s for s in job["steps"] if str(s.get("name", "")).startswith("Run the routed"))
+        self.assertEqual(job["env"]["CI_RUN_ALONE_ON_RED"], "1")
+        self.assertEqual(run["env"]["CI_ALONE_TURN"], "${{ github.run_number }}")
+        self.assertIn("CI_ALONE_DEADLINE=$(( $(date +%s) + CI_ALONE_BUDGET_MINUTES * 60 ))", run["run"])
+        m = re.search(r"\|\| '(\d+)' \}\}$", run["env"]["CI_ALONE_BUDGET_MINUTES"])
+        self.assertIsNotNone(m, run["env"]["CI_ALONE_BUDGET_MINUTES"])
+        # Inside post_merge_batch.py's bound for a running batch with no judge, with the parallel steps' time to spare.
+        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import post_merge_batch
+        self.assertLessEqual(int(m.group(1)) + 60, post_merge_batch.RUNNING_STALL_MINUTES)
+        self.assertLess(ci_steps.ALONE_MIN_LEFT, int(m.group(1)) * 60)
 
     def test_a_failed_alone_step_skips_the_alone_steps_after_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2518,6 +2576,8 @@ class PipelineTest(unittest.TestCase):
         shared = [s for s in linux if not s.alone and not s.remote]
         waves = (-(-len(shared) // 2) * max((s.timeout for s in shared), default=0)
                  + sum(s.timeout for s in linux if s.alone))
+        # A contended timeout runs again alone: the CONTENDED_RETRY_MAX longest shared steps, once more each.
+        waves += sum(sorted((s.timeout for s in shared), reverse=True)[:ci_steps.CONTENDED_RETRY_MAX])
         need = ci_steps.SETUP_TIMEOUT + ci_steps.TOOL_TIMEOUT + max(
             [waves] + [s.timeout for s in linux if s.remote])
         wf = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
