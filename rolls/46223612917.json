@@ -1,0 +1,147 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46223612917",
+  "recorded_at": "2026-11-29T04:20:39Z",
+  "reason": "cmux-tui 6853c5edccbb changes the image's cmux-tui (pinned d79ce1e5b248)",
+  "dry_run": false,
+  "cmux_tui": "6853c5edccbb9905262514e0b18673cad7cb5f1a",
+  "fixes": [
+    {
+      "sha": "0ed50983a6ca6b7b60427df31909545862f9a563",
+      "mergedAt": "2026-11-29T03:21:45Z",
+      "subject": "RFD 0224 p3: Mac live updater honors rollout.pct and revoked (#65821)"
+    },
+    {
+      "sha": "0d0348d8209e0d634f89f5184353f9405bb1eb00",
+      "mergedAt": "2026-11-29T03:19:46Z",
+      "subject": "acpmux: the harness check starts agent CLIs a few at a time, one --version per program (#65802)"
+    },
+    {
+      "sha": "5a690118f73a550995992ec49b5f81d35b4c6a4d",
+      "mergedAt": "2026-11-29T03:19:05Z",
+      "subject": "acpmux: keep an event's encoded line and params only while a connection sends them (fleet daemons grow 520-908 MB/h) (#65589)"
+    },
+    {
+      "sha": "63ae92b2cabf2d0da8d3c80c53181bbc72756411",
+      "mergedAt": "2026-11-29T03:18:59Z",
+      "subject": "acpmux: keep each chat's idle rhythm across a restart, weigh rate holds by the idle policy (#54454)"
+    },
+    {
+      "sha": "f34adb84eaa015a15850c58a4b6ea0032ff41246",
+      "mergedAt": "2026-11-29T03:16:33Z",
+      "subject": "acpmux: one placement cost in dollars (RFD 0182 B7) (#61335)"
+    },
+    {
+      "sha": "4350373db76bf228aba03f8cab431714cd710d50",
+      "mergedAt": "2026-11-29T03:14:37Z",
+      "subject": "api-registry.json: one row per daemon surface, checked against its spec (#66215)"
+    },
+    {
+      "sha": "c592c1512b0b9a6747c565e6d7c652a4e8e437f7",
+      "mergedAt": "2026-11-29T03:14:18Z",
+      "subject": "cmux-api-compat: ratchet lint against new exact protocol-version gates (#66104)"
+    },
+    {
+      "sha": "494d103951bb840931ac8a51200f2278e871592f",
+      "mergedAt": "2026-11-29T03:11:23Z",
+      "subject": "Cloud start: a start the machine's acpmux refused as restarting is tried once more (#65433)"
+    },
+    {
+      "sha": "1dd6e1bba3b2800dac5e8ef3c3424cc79f0f3a90",
+      "mergedAt": "2026-11-29T03:10:38Z",
+      "subject": "fix(restore): Cloud lanes' sessions save for restore; a refused record is logged, not toasted (#64284)"
+    },
+    {
+      "sha": "2be0ad88e840460ece917500afecb9072b8c05d5",
+      "mergedAt": "2026-11-28T19:09:23-08:00",
+      "subject": "cmux apps install / setup install: say the run waits for the person's click on the App Store card (#65941)"
+    },
+    {
+      "sha": "8e3739de6def61b78c7679e9e8b0c26b4b818eca",
+      "mergedAt": "2026-11-29T03:09:15Z",
+      "subject": "acpmux: a remote-origin Claude on a joined machine with no sign-in fails at create, not every turn (#65736)"
+    },
+    {
+      "sha": "9bfb1706b558a002c688680c083c60b255824d9a",
+      "mergedAt": "2026-11-29T03:07:21Z",
+      "subject": "acpmux resolve: a chat back from a hub machine is the one its id names (#66143)"
+    },
+    {
+      "sha": "20c6aa3d21efe97bfbd8fc09d74b965309ab11b1",
+      "mergedAt": "2026-11-28T19:01:48-08:00",
+      "subject": "acpmux gateway: a chat's upstream tokens no longer make every launch its own shape (#66340)"
+    },
+    {
+      "sha": "74d27820b6b3ff81d2f12c4516def74baa880e3f",
+      "mergedAt": "2026-11-29T03:01:29Z",
+      "subject": "acpmux: stall captures name workers and files, keep each daemon's first (#65652)"
+    },
+    {
+      "sha": "8e0869541c1ad4df599a07ffad7ccfad19c4ab9a",
+      "mergedAt": "2026-11-29T03:01:16Z",
+      "subject": "acpmux hub carrier: ping an idle kept circuit every 9 min, not 30 s, so a paused machine stays asleep (#65854)"
+    },
+    {
+      "sha": "9b1bdf2ac13ac31954baf87135c867881e2f3b8d",
+      "mergedAt": "2026-11-29T02:59:52Z",
+      "subject": "acpmux: a sleeping chat's sent login survives a daemon crash (user keyring) (#65948)"
+    },
+    {
+      "sha": "7e183bc83d248a6ad1dc4dfa324aa506f2c7b25a",
+      "mergedAt": "2026-11-29T02:58:20Z",
+      "subject": "acpmux: ABI range on peer links; agent-host refusal typed version.incompatible (RFD 0224 phase 2) (#65162)"
+    },
+    {
+      "sha": "e58f85d41dc8734bc3ffbc06a9382880e8ad5727",
+      "mergedAt": "2026-11-29T02:56:47Z",
+      "subject": "carrier: the wg hub bounds its tunneled connect and says which hop failed (#66241)"
+    },
+    {
+      "sha": "c85dee043c424c184b210940c2851b0df67b7162",
+      "mergedAt": "2026-11-29T02:56:18Z",
+      "subject": "acpmux: fold a session's queued peer row changes into one row built per run (sessions-2000 cut 2) (#65550)"
+    },
+    {
+      "sha": "154d57508791eda474692887eacc0fcde7c45bb6",
+      "mergedAt": "2026-11-29T02:55:50Z",
+      "subject": "acpmux lane-death: a restart does not read its cached rows as dead machines, and a dead row whose time moves is one death (#65896)"
+    },
+    {
+      "sha": "df65ca8dc8b6ea77cbe511ba32f4347d8c2f8116",
+      "mergedAt": "2026-11-29T02:55:03Z",
+      "subject": "persisted formats: a migrate format says what an older build does with its newer data (#66045)"
+    },
+    {
+      "sha": "6c7ea70e818b085126300fd8800cf4eefbfe66b2",
+      "mergedAt": "2026-11-28T18:51:29-08:00",
+      "subject": "Folder trust: a trusted folder is not asked again for an alias; one Trust click saves (#66062) (#66315)"
+    },
+    {
+      "sha": "06b2fd73742a22a863eef143c538feb24055fc7b",
+      "mergedAt": "2026-11-29T02:50:07Z",
+      "subject": "cmux-live-sync: continuous two-way sync engine for AutoCloud chats (#63596)"
+    },
+    {
+      "sha": "0f6d69a512559d6546db6a27c9a4494cdec69045",
+      "mergedAt": "2026-11-28T18:48:26-08:00",
+      "subject": "Cloud chats rest while their machine is paused, no Reconnecting loop (#57226)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-29T04:20:39Z",
+    "snapshot_id": "sh-f980d3712e5246a189eba8c5cf3810d2",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46223612917): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ae8d374b91d9d09dfc19b7a286d384032c17a4c9",
+    "image": "cloud-native-auto-6853c5ed-46223612917-1",
+    "revision": "ci-46223612917-1",
+    "at": "2026-11-29T04:20:39Z"
+  },
+  "rolled_back": false
+}
