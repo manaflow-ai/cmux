@@ -322,15 +322,18 @@ export function quietStage(
     current.id === "clone" && current.status === "running" && current.detail && !start.clone?.error
       ? current.detail
       : undefined;
+  // One clock for the whole start, from the Send (`startedAt`), so the line never drops back to 0s as the host names
+  // the next stage (cmux#66059); a start with no Send time (an older host's resume) counts each stage from its own start.
   const since =
-    current.id === "machine"
+    start.startedAt ??
+    (current.id === "machine"
       ? start.machineStartedAt
       : current.id === "clone"
         ? // A copy whose lines carry no start time began when the machine was done.
           (start.clone?.startedAt ?? start.machineFinishedAt)
         : current.id === "setup"
           ? start.setup?.startedAt
-          : start.harnessStartedAt;
+          : start.harnessStartedAt);
   const label =
     current.id === "machine"
       ? (current.detail ?? t("cloudStart.stage.machine"))
