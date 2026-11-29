@@ -56,7 +56,7 @@ the before and after frames in the PR body ([cmux-next-ios/CLAUDE.md](../cmux-ne
 
 ## Batch tests on Linux
 
-agent-sim boots Apple's iOS runtime on Linux, and `scripts/ci/ios-sim-linux-test.sh` runs the kit's XCTest bundles
+The fleet's Linux phone pool boots Apple's iOS runtime on Linux, and `scripts/ci/ios-sim-linux-test.sh` runs the kit's XCTest bundles
 on a Linux pool phone (queue 0.2 min p50 over the same day, 22 min run). pr-pipeline's ios-kit step uses it when
 `vars.CMUX_IOS_SIM_LINUX` is `shadow` or `on` (`scripts/ci/ios-sim-pool.sh`). It runs prebuilt products, so it
 takes no live Swift and is not the edit loop.
