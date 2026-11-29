@@ -229,6 +229,34 @@ check '[[ $status == 1 && $took -ge 120 ]] && grep -q "(check 2 of 2)" "$TMP/err
 status=0; (cd "$TMP/src" && env "${env_common[@]}" CMUX_TUI_TREE_CLIENT_FAILED_ENDS=yes bash scripts/cmux-next/await-tree-client.sh "$key" "$own" 2>/dev/null) || status=$?
 check '[[ $status == 2 ]]' "a malformed failed-ends switch is a usage error"
 
+# With CMUX_TUI_TREE_CLIENT_COMPILING_ENDS=1 (the signer's bundle step, fallback tree in hand) a publisher
+# still compiling ends the wait at its first check: the tree is a build and a publish away (NIGHTLY
+# 46207768934 held the signing Mac 256 s on artifacts run 46207769022, compiling, later failed). A
+# publisher whose builds are done (publishing) keeps the wait, and its manifest is installed.
+compiling_wait() { # [VAR=value...] -> out, status, took
+  started=$(date +%s); status=0
+  out=$(cd "$TMP/src" && env "${env_common[@]}" CMUX_TUI_TREE_CLIENT_WAIT_SECONDS=600 CMUX_TUI_TREE_CLIENT_POLL_SECONDS=20 \
+    CMUX_TUI_TREE_CLIENT_RUN_CHECK_SECONDS=120 "$@" \
+    bash scripts/cmux-next/await-tree-client.sh "$key" "$own" "$app" 2>"$TMP/err") || status=$?
+  took=$(( $(date +%s) - started ))
+}
+compiling_jobs='{"jobs":[{"name":"cmux-tui tree preflight","status":"completed","conclusion":"success","runner_name":"bs-0","created_at":"2023-11-14T22:00:00Z"},{"name":"build / build aarch64-apple-darwin","status":"in_progress","runner_name":"mac-1","created_at":"2023-11-14T22:00:00Z"},{"name":"build-linux / build aarch64-unknown-linux-musl","status":"completed","conclusion":"success","runner_name":"bs-1","created_at":"2023-11-14T22:00:00Z"}]}'
+publishing_jobs='{"jobs":[{"name":"cmux-tui tree preflight","status":"completed","conclusion":"success","runner_name":"bs-0","created_at":"2023-11-14T22:00:00Z"},{"name":"build / build aarch64-apple-darwin","status":"completed","conclusion":"success","runner_name":"mac-1","created_at":"2023-11-14T22:00:00Z"},{"name":"build-linux / build aarch64-unknown-linux-musl","status":"completed","conclusion":"success","runner_name":"bs-1","created_at":"2023-11-14T22:00:00Z"},{"name":"build-darwin-fallback","status":"completed","conclusion":"skipped","runner_name":null,"created_at":"2023-11-14T22:00:00Z"},{"name":"publish to R2","status":"in_progress","runner_name":"bs-2","created_at":"2023-11-14T22:00:00Z"}]}'
+reset_cdn; set_runs "$no_runs"; own_run "$own" 10 1; jobs_file 10 "$compiling_jobs"
+compiling_wait CMUX_TUI_TREE_CLIENT_COMPILING_ENDS=1
+check '[[ $status == 1 && $took -lt 120 ]] && grep -q "is still compiling tree" "$TMP/err"' "a compiling publisher ends the wait at its first check when CMUX_TUI_TREE_CLIENT_COMPILING_ENDS=1 (took $took s)"
+reset_cdn; set_runs "$no_runs"; own_run "$own" 10 1; jobs_file 10 "$compiling_jobs"
+compiling_wait
+check '[[ $status == 1 && $took -ge 600 ]] && grep -q "is building tree" "$TMP/err" && ! grep -q "still compiling" "$TMP/err"' "a compiling publisher keeps the plain limit without CMUX_TUI_TREE_CLIENT_COMPILING_ENDS (took $took s)"
+reset_cdn; set_runs "$no_runs"; own_run "$own" 11 1; jobs_file 11 "$publishing_jobs"
+fake_clock_at 90 "mkdir -p '$TMP/cdn/$own' && printf '{\"commit\":\"$own\",\"binaries\":{}}' > '$TMP/cdn/$own/manifest.json'"
+compiling_wait CMUX_TUI_TREE_CLIENT_COMPILING_ENDS=1
+check '[[ $status == 0 && $out == "$own" && $took -ge 90 && $took -lt 200 ]] && grep -q "is building tree" "$TMP/err"' "a publishing publisher keeps the wait under CMUX_TUI_TREE_CLIENT_COMPILING_ENDS=1, and its manifest is installed (took $took s)"
+: > "$FAKE_CLOCK_EVENTS"
+rm -f "$runs_dir/runs-$own"
+status=0; (cd "$TMP/src" && env "${env_common[@]}" CMUX_TUI_TREE_CLIENT_COMPILING_ENDS=yes bash scripts/cmux-next/await-tree-client.sh "$key" "$own" 2>/dev/null) || status=$?
+check '[[ $status == 2 ]]' "a malformed compiling-ends switch is a usage error"
+
 # A publisher building normally gets no grace: the same late manifest misses the limit.
 reset_cdn; set_runs "$no_runs"; own_run "$own" 8 1
 jobs_file 8 '{"jobs":[{"name":"build / build aarch64-apple-darwin","status":"in_progress","runner_name":"mac-1","created_at":"2023-11-14T22:00:00Z"}]}'
@@ -556,10 +584,10 @@ bundle() { # [VAR=value...] -> status; outputs in $TMP/bundle-out, calls in $TMP
     bash scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh >"$TMP/bundle-stdout" 2>&1) || status=$?
 }
 bundle STUB_EXACT="$own"
-check '[[ $status == 0 ]] && grep -qx "commit=$own" "$TMP/bundle-out" && grep -qx "key=$key" "$TMP/bundle-out" && grep -qx "tree=exact" "$TMP/bundle-out" && grep -q "^await wait=1500 " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
+check '[[ $status == 0 ]] && grep -qx "commit=$own" "$TMP/bundle-out" && grep -qx "key=$key" "$TMP/bundle-out" && grep -qx "tree=exact" "$TMP/bundle-out" && grep -q "^await wait=240 " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
   "the bundle installs the build commit's tree when it is already published"
 bundle
-check '[[ $status == 0 ]] && grep -qx "commit=$base" "$TMP/bundle-out" && grep -qx "key=$base_key" "$TMP/bundle-out" && grep -qx "tree=fallback" "$TMP/bundle-out" && grep -qx "version build-universal/Build/Products/Release/cmux.app $base $base_key" "$TMP/bundle-log" && grep -q "^await wait=1500 " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log" && grep -q "bundling the newest published tree" "$TMP/bundle-stdout"' \
+check '[[ $status == 0 ]] && grep -qx "commit=$base" "$TMP/bundle-out" && grep -qx "key=$base_key" "$TMP/bundle-out" && grep -qx "tree=fallback" "$TMP/bundle-out" && grep -qx "version build-universal/Build/Products/Release/cmux.app $base $base_key" "$TMP/bundle-log" && grep -q "^await wait=240 " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log" && grep -q "bundling the newest published tree" "$TMP/bundle-stdout"' \
   "a tree still unpublished after the bounded wait bundles the fallback tree, and says which"
 # Run 45825165164 (cec1e3c, 2026-11-26): the tip's tree published 24 min after the one look, and the
 # NIGHTLY shipped a client 75 commits behind its app. A tree that publishes within the bounded wait ships.
