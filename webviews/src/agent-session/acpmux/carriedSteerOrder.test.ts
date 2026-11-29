@@ -1,7 +1,9 @@
 // A message the person sent as a steer into a turn that ended without reading it is carried into
-// the next turn (acpmux `turn_started.carried.promptIds`). It draws where that turn starts, never
-// above the ended turn's reply, which answered something else (Leo, 2026-11-12, on a "No change."
-// to a background notice drawn under his "hm? what happened here").
+// the next turn (acpmux `turn_started.carried.promptIds`). Its place is its send, never its read
+// (hq docs/design/transcript-steer-and-fold-order.md S2): it stays in the ended turn, drawn under
+// its Worked for and over its reply (S8), and the carried turn opens under that turn's footer.
+// Moved to where the carried turn starts, it dropped under a reply it was sent during (Leo,
+// 2026-11-29, on that jump: the ordering broke entirely).
 // l10n-allow-file: synthetic prompts and replies used by a behavioral regression.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
@@ -20,7 +22,7 @@ afterAll(async () => {
 type Daemon = { record: (target: string, step: unknown, at?: number) => unknown };
 type Row = { id: string; kind: string; text?: string; steer?: string; turnId?: string };
 
-test("a steer the turn never read draws after that turn's reply, opening the turn it was carried to", async () => {
+test("a steer the turn never read keeps its place over that turn's reply, and the carried turn draws under it", async () => {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
   const { forgetTail } = await import("./tailCache");
@@ -76,18 +78,105 @@ test("a steer the turn never read draws after that turn's reply, opening the tur
     const drawn = () => rows.filter((row) => row.kind === "user" || row.kind === "assistant");
     while (!drawn().some((row) => row.text?.includes("Here is what happened")))
       await new Promise<void>((resolve) => wakes.push(resolve));
+    const { turnView } = await import("./conversation/turns");
     const order = drawn().map((row) => row.text ?? "");
     const person = order.findIndex((text) => text === "hm? what happened here");
     const noChange = order.findIndex((text) => text === "No change.");
     const answer = order.findIndex((text) => text === "Here is what happened.");
     expect(person).toBeGreaterThan(-1);
     expect(noChange).toBeGreaterThan(-1);
-    // The ended turn's reply comes first; the carried message opens the turn that answers it.
-    expect(noChange).toBeLessThan(person);
-    expect(person).toBeLessThan(answer);
+    // The message stays where it was sent: over the ended turn's reply, over the carried turn.
+    expect(person).toBeLessThan(noChange);
+    expect(noChange).toBeLessThan(answer);
     const row = drawn()[person]!;
-    expect(row.steer).toBeUndefined();
-    expect(row.turnId).toBe("t-person");
+    expect(row.steer).toBe("landed");
+    expect(row.turnId).toBe("t-notice");
+    // One copy of it: the carried turn opens on a hidden row.
+    expect(rows.filter((each) => each.text === "hm? what happened here")).toHaveLength(1);
+    const opener = rows.find((each) => each.id === `carried-${row.id}`) as Row & { incoming?: { kind: string } };
+    expect(opener?.incoming?.kind).toBe("hidden");
+    expect(opener?.turnId).toBe("t-person");
+    const view = turnView(rows as never, new Set()).map((entry) => entry.id);
+    const at = (text: string) => view.indexOf(rows.find((each) => each.text === text)!.id);
+    expect(at("hm? what happened here")).toBeGreaterThan(-1);
+    expect(at("hm? what happened here")).toBeLessThan(at("No change."));
+    expect(at("No change.")).toBeLessThan(at("Here is what happened."));
+  } finally {
+    client.close?.();
+  }
+});
+
+// Leo, 2026-11-29 02:57Z: he wrote while the reply was still streaming, the turn ended without
+// reading it, acpmux carried it, and his message dropped under the finished reply (the ordering
+// broke entirely). Ended, the turn draws prompt, Worked for, his message, the reply (S8); the
+// carried turn's answer comes after, under the footer.
+test("a steer sent while the reply streamed and carried to the next turn stays over that reply", async () => {
+  const { AcpmuxDirectClient } = await import("./direct");
+  const { MockAcpmuxSocket, mockHost } = await import("./mock");
+  const { forgetTail } = await import("./tailCache");
+  const { turnView } = await import("./conversation/turns");
+  forgetTail(mockHost.sessionId!);
+  const socket = new MockAcpmuxSocket(() => Promise.resolve());
+  const daemon = socket as unknown as Daemon;
+  const say = (messageId: string, text: string) => ({
+    update: { sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text } },
+  });
+  const steps = [
+    { mux: "user_message", msg: { text: "Send these two to the lane", promptId: "p-1" } },
+    { mux: "turn_started", msg: { promptId: "p-1", turnId: "t-1" } },
+    {
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "c1",
+        title: "acpmux send",
+        kind: "execute",
+        status: "in_progress",
+      },
+    },
+    { update: { sessionUpdate: "tool_call_update", toolCallId: "c1", status: "completed" } },
+    say("m-1", "These two go to the same lane."),
+    {
+      mux: "user_message",
+      msg: { text: "the folding states are weird", promptId: "p-person", steer: true, turnId: "t-1" },
+    },
+    say("m-1", " The retry's exit wakes me."),
+    { mux: "turn_end", msg: { stopReason: "end_turn", turnId: "t-1" } },
+    { mux: "turn_result", msg: { status: "completed", turnId: "t-1" } },
+    {
+      mux: "turn_started",
+      msg: { promptId: "p-person", turnId: "t-2", carried: { fromTurnId: "t-1", promptIds: ["p-person"] } },
+    },
+    say("m-2", "On the folding: a failed call opens its group."),
+    { mux: "turn_end", msg: { stopReason: "end_turn", turnId: "t-2" } },
+    { mux: "turn_result", msg: { status: "completed", turnId: "t-2" } },
+  ];
+  for (const step of steps) daemon.record(mockHost.sessionId!, step);
+  let rows: Row[] = [];
+  const wakes: Array<() => void> = [];
+  const client = await AcpmuxDirectClient.connect(
+    mockHost,
+    (snapshot) => {
+      rows = snapshot.rows as Row[];
+      for (const wake of wakes.splice(0)) wake();
+    },
+    undefined,
+    () => socket as unknown as WebSocket,
+  );
+  try {
+    while (!rows.some((row) => row.text?.startsWith("On the folding")))
+      await new Promise<void>((resolve) => wakes.push(resolve));
+    const person = rows.find((row) => row.text === "the folding states are weird")!;
+    const reply = rows.find((row) => row.text?.startsWith("These two go"))!;
+    const answer = rows.find((row) => row.text?.startsWith("On the folding"))!;
+    expect(person.steer).toBe("landed");
+    expect(person.turnId).toBe("t-1");
+    expect(rows.filter((row) => row.text === person.text)).toHaveLength(1);
+    const view = turnView(rows as never, new Set()).map((entry) => entry.id);
+    expect(view.indexOf(person.id)).toBeGreaterThan(-1);
+    expect(view.indexOf(person.id)).toBeLessThan(view.indexOf(reply.id));
+    expect(view.indexOf(reply.id)).toBeLessThan(view.indexOf(answer.id));
+    // The carried turn draws as its own: its answer is no silent turn (silentTurns.ts).
+    expect(view.indexOf(answer.id)).toBeGreaterThan(-1);
   } finally {
     client.close?.();
   }

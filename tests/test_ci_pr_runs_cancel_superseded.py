@@ -95,6 +95,9 @@ ALLOWED = {
     # (cloud-resume-matrix.yml's header), so an hour of samples on staging machines is not thrown away mid-cell.
     "cloud-resume-matrix.yml": "opt-in resume measurement; a new head runs beside the running one, never cancelled",
     "cloud-wake-echo.yml": "opt-in wake measurement, as cloud-resume-matrix.yml: a new head runs beside the running one",
+    # One image bake and boot per pull request (#65993): a newer push queues behind the running one, which is never
+    # cancelled, so its always() cleanup deletes the staging VM and image it made.
+    "cloud-vm-image-canary.yml": "a running bake is never cancelled, so its always() cleanup removes its staging VM and image",
 
 }
 
@@ -851,11 +854,46 @@ READY_GROUP_SUFFIX = ("${{ startsWith(github.event_name, 'pull_request') && gith
                       "format('-ready-{0}', github.run_id) || '' }}")
 
 
-def same_head_context(workflow: dict, event: str, action: str, draft: bool) -> dict[str, Any]:
+# The same-head events pr-router.yml runs in groups of its own (its concurrency block): a land's ready-to-land and
+# land-judge's full-ci pulse queue per head. A workflow it calls inherits that event but keys its
+# own group, so a per-PR group there still cancelled the push run's callee at the same head: cmux#68041 at 739461ec,
+# ready-to-land 15:03:25Z, its run 46276229522 cancelled run 46275320762's 13 min tui compile at 15:09 (the
+# cmux-next fast gates group fast-gates-68041). In 15-17Z 11-29, 14 pr router jobs cancelled by a later run of the same
+# head were 22 runner-h/day of the 221 cancelled after start.
+CALLER_SAME_HEAD = (("labeled", "ready-to-land"), ("labeled", "full-ci"))
+# What each such callee appends: a handoff label run gets a group per label and head. (An edit stays out: an edit can
+# change a callee's input, as a `size:` line does cmux-next-size-budget.yml's, and then it should cancel.)
+CALLER_GROUP_SUFFIX = ("${{ github.event.action == 'labeled' && contains(fromJSON('[\"full-ci\",\"ready-to-land\"]'), "
+                       "github.event.label.name) && format('-{0}-{1}', github.event.label.name, "
+                       "github.event.pull_request.head.sha) || '' }}")
+ROUTER = "pr-router.yml"
+
+
+def router_callees() -> set[str]:
+    """The workflows pr-router.yml calls, directly or through a workflow it calls: each runs on the router's event."""
+    seen: set[str] = set()
+    todo = [ROUTER]
+    while todo:
+        path = WORKFLOWS / todo.pop()
+        if not path.exists():
+            continue
+        for job in (load(path).get("jobs") or {}).values():
+            uses = job.get("uses") if isinstance(job, dict) else None
+            if isinstance(uses, str) and uses.startswith("./.github/workflows/"):
+                name = uses.rsplit("/", 1)[1]
+                if name not in seen:
+                    seen.add(name)
+                    todo.append(name)
+    return seen
+
+
+def same_head_context(workflow: dict, event: str, action: str, draft: bool, label: str | None = None) -> dict[str, Any]:
     """The contexts of an ACTION run of pull request 101 at the head its opened run had."""
     context = pr_context(workflow, event, 101, 1)
     context["github"]["event"]["action"] = action
     context["github"]["event"]["pull_request"]["draft"] = draft
+    if label is not None:
+        context["github"]["event"]["label"] = {"name": label}
     return context
 
 
@@ -877,21 +915,26 @@ SAME_HEAD_PENDING = {
 }
 
 
-def same_head_problems(workflow: dict) -> list[str]:
+def same_head_problems(workflow: dict, router_callee: bool = False) -> list[str]:
     """Why a ready_for_review run of this workflow (or, for a reusable workflow, of its pull request caller, whose
     event it inherits) cancels the in-flight draft run of the same head, in the workflow's group or a job's."""
     on = triggers(workflow)
-    events = [(event, action) for event in PR_EVENTS if event in on
+    events = [(event, action, None) for event in PR_EVENTS if event in on
               for action in SAME_HEAD_ACTIONS if action in event_types(on[event])]
     if "workflow_call" in on and not any(event in on for event in PR_EVENTS):
-        events = [("pull_request", action) for action in SAME_HEAD_ACTIONS]
+        events = [("pull_request", action, None) for action in SAME_HEAD_ACTIONS]
+    if router_callee:
+        events += [("pull_request", action, label) for action, label in CALLER_SAME_HEAD]
     scopes = [("workflow", workflow.get("concurrency"))] + [
         (f"job {job_id}", job.get("concurrency"))
         for job_id, job in (workflow.get("jobs") or {}).items() if isinstance(job, dict)]
     out: list[str] = []
-    for event, action in events:
+    for event, action, label in events:
         earlier = same_head_context(workflow, event, "opened", True)
-        later = same_head_context(workflow, event, action, False)
+        later = same_head_context(workflow, event, action, False, label)
+        if label is not None:
+            earlier["github"]["event"]["pull_request"]["draft"] = False
+            action = f"{action} {label}"
         for scope, concurrency in scopes:
             if not concurrency:
                 continue
@@ -902,7 +945,11 @@ def same_head_problems(workflow: dict) -> list[str]:
             except (ExpressionError, KeyError, IndexError, TypeError, ValueError) as error:
                 out.append(f"{event} {action}: cannot evaluate {scope}'s concurrency: {error}")
                 continue
-            if shared and cancels:
+            if shared and cancels and label is not None:
+                out.append(f"{event} {action}: in {scope}, pr-router.yml's {action} run (a group of its own there) "
+                           f"calls this workflow in the push run's group {group_of(concurrency, later)!r} and cancels "
+                           f"it at the same head: append {CALLER_GROUP_SUFFIX!r} to its group")
+            elif shared and cancels:
                 out.append(f"{event} {action}: in {scope}, a {action} run shares the draft run's group "
                            f"{group_of(concurrency, later)!r} and cancels it at the same head: append "
                            f"{READY_GROUP_SUFFIX!r} to its group (or queue: "
@@ -937,6 +984,11 @@ def same_head_self_check() -> list[str]:
     callee = {"on": {"workflow_call": None}, "concurrency": {"group": group, "cancel-in-progress": True}}
     if not same_head_problems(callee):
         failures.append("self-check: a reusable workflow inherits its caller's ready_for_review event")
+    if not same_head_problems(callee, router_callee=True) or same_head_problems(
+            {**callee, "concurrency": {"group": group + READY_GROUP_SUFFIX + CALLER_GROUP_SUFFIX,
+                                       "cancel-in-progress": True}}, router_callee=True):
+        failures.append("self-check: a router callee must fail on the router's same-head events, and pass with "
+                        "CALLER_GROUP_SUFFIX")
     if same_head_problems({"on": {"pull_request": None}, "concurrency": {"group": group, "cancel-in-progress": True}}):
         failures.append("self-check: a workflow with no ready_for_review type gets no ready run")
     return failures
@@ -944,6 +996,7 @@ def same_head_self_check() -> list[str]:
 
 def main() -> int:
     failures = self_check() + same_head_self_check()
+    callees = router_callees()
     checked = 0
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
         workflow = load(path)
@@ -953,7 +1006,7 @@ def main() -> int:
             if not edits:
                 failures.append(f"EDIT_SKIP_PENDING names {path.name}, which passes the edit rule now: remove it")
             edits = []
-        same_head = same_head_problems(workflow)
+        same_head = same_head_problems(workflow, path.name in callees)
         if path.name in SAME_HEAD_PENDING:
             if not same_head:
                 failures.append(f"SAME_HEAD_PENDING names {path.name}, which passes the same-head rule now: remove it")
