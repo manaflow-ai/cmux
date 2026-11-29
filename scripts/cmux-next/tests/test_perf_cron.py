@@ -24,7 +24,7 @@ def row(p95, unit="ms", floor=1.0, budget=None):
     return {"p50": p95, "p95": p95, "unit": unit, "floor": floor, "budget": budget}
 
 
-LINUX_PARTS = ["diff-viewer", "web-ui", "web-ui-scale", "web-ui-growth", "web-ui-god", "infinite-items", "web-ui-million", "web-ui-memory", "web-ui-flat", "web-ui-scroll-up", "web-ui-god-curve", "web-ui-flat-grown", "web-ui-ladder", "web-ui-fidelity", "web-ui-typing", "web-ui-scroll", "web-ui-orchestrator", "web-ui-power-user", "web-ui-settled", "chat-disk", "cloud-claim", "terminal-scroll", "daemon-restart", "coord-sim", "chat-search"]
+LINUX_PARTS = ["diff-viewer", "web-ui", "web-ui-scale", "web-ui-growth", "web-ui-god", "infinite-items", "web-ui-million", "web-ui-memory", "web-ui-flat", "web-ui-scroll-up", "web-ui-god-curve", "web-ui-flat-grown", "web-ui-ladder", "web-ui-fidelity", "web-ui-ladder-500", "web-ui-typing", "web-ui-scroll", "web-ui-orchestrator", "web-ui-power-user", "web-ui-settled", "chat-disk", "cloud-claim", "terminal-scroll", "daemon-restart", "coord-sim", "chat-search"]
 FLEET = [n for n in ALL if n not in ("build", *LINUX_PARTS)]
 # A fresh state's order (part_order): a part with no row anywhere goes before a goal's part, so the goal's parts go last.
 LINUX_FRESH_ORDER = [n for n in LINUX_PARTS if not cron.PART_BY_NAME[n].get("goal")] + \
@@ -1675,6 +1675,9 @@ class WebUiTests(unittest.TestCase):
         self.assertTrue(cron.is_linux_part("web-ui-flat"))
         self.assertEqual(cron.part_for_row("webui.sim_ladder.ratio_max@linux"), "web-ui-ladder")
         self.assertEqual(cron.linux_bench_runs("/r", "web-ui-ladder")["suite"][0][-1], "sim-ladder")
+        # The 500-tab ladder's rows are their own part's, not the 10/50/100 ladder's (goal sim-fidelity-flat-ladder-500-tabs).
+        self.assertEqual(cron.part_for_row("webui.sim_ladder_500.ratio_max@linux"), "web-ui-ladder-500")
+        self.assertEqual(cron.linux_bench_runs("/r", "web-ui-ladder-500")["suite"][0][-1], "sim-ladder-500")
         self.assertEqual(cron.part_for_row("webui.sim_fidelity.divergence_max@linux"), "web-ui-fidelity")
         self.assertEqual(cron.linux_bench_runs("/r", "web-ui-fidelity")["suite"][0][-1], "sim-fidelity")
         self.assertEqual(cron.part_for_row("webui.chat_100k_flat.ratio_max@linux"), "web-ui-flat")
@@ -6443,9 +6446,9 @@ class SideLinuxRequestTests(unittest.TestCase):
             state["part_stored"][part] = {"sha": self.TIP, "at": cron.iso(t), "rows": 1}
             asked.append(part)
         # The goal parts with no stored rows (fidelity, and orchestrator, settled, memory, god curve and infinite items,
-        # which carry feeds_goal since 11-29) go after every stored one.
+        # which carry feeds_goal since 11-29, and the 500-tab ladder, new on 11-29) go after every stored one.
         unstored = {"web-ui-fidelity", "web-ui-orchestrator", "web-ui-settled", "web-ui-memory", "web-ui-god-curve",
-                    "infinite-items"}
+                    "infinite-items", "web-ui-ladder-500"}
         self.assertEqual(set(asked[4:]), unstored)
         # web-ui-ladder's 45-minute run cap (its noisy tabs rungs read up to 180 s of windows) ties web-ui-flat's 55.
         self.assertEqual(asked[:4], ["web-ui-flat", "web-ui-ladder", "web-ui-flat-grown", "web-ui-god"],

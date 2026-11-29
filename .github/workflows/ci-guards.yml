@@ -1222,6 +1222,12 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_merge_cargo_lock.py
 
+      # A path crate's version bump moves every Cargo.lock that lists it (#67155 left cmux-tui/Cargo.lock behind
+      # cmux-rd-host 0.2.11, and every `--locked` cmux-tui build on feat-cmux-next stopped).
+      - name: Check every Cargo.lock records each in-repo crate at its Cargo.toml version
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_cargo_lock_local_versions.py
+
       # cmux#55547: string catalogs change in place (the checker, the in-place editor and the pre-push gate's check).
       - name: Validate string catalogs are edited in place
         if: ${{ !cancelled() && matrix.group == 'ci' }}
