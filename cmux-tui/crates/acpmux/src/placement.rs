@@ -85,6 +85,7 @@ pub fn auto_cloud_in(doc: &Value) -> bool {
 }
 
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 /// What the work is: an agent lane, or a lane that builds and runs suites.
@@ -415,6 +416,20 @@ pub(crate) fn machine<'a>(registry: Option<&'a Value>, name: &str) -> Option<&'a
     let machines = registry?.get("machines")?.as_object()?;
     let want = canonical(name);
     machines.iter().find(|(n, m)| machine_names(n, m).contains(&want)).map(|(_, m)| m)
+}
+
+/// [`machine`] for many names: the registry's entries by every `canonical` name, indexed once
+/// (the first machine in the registry's order that answers to a name keeps it, as [`machine`]
+/// finds it).
+pub(crate) fn machines_by_name(registry: Option<&Value>) -> HashMap<String, &Value> {
+    let mut by = HashMap::new();
+    let machines = registry.and_then(|r| r.get("machines")).and_then(Value::as_object);
+    for (n, m) in machines.into_iter().flatten() {
+        for name in machine_names(n, m) {
+            by.entry(name).or_insert(m);
+        }
+    }
+    by
 }
 
 /// Whether a registry machine entry holds `role`.
@@ -971,8 +986,9 @@ pub fn place(candidates: &[Candidate], registry: Option<&Value>, work: Work) -> 
 }
 
 /// `place`, with the hosts `demoted` names (each with its line, `start_refusals::line`) ranked
-/// after the others that stand the same against their lane cap and room: the record is one term
-/// of the pick order, after reach, budget, lane cap and room and before the tier and load. So a
+/// after the others in the same set and the same lane-cap state: the record is one term of the
+/// pick order, after reach, budget, the lane cap and the set a host is weighed in (with room at
+/// all, unread, or passed over for room), and before the tier, the room number and load. So a
 /// recorded host under its cap still goes ahead of any host at its cap, and a record never takes
 /// a host out or makes "no host has room".
 pub fn place_demoting(
@@ -1081,10 +1097,11 @@ pub fn place_demoting(
     let pick = order.first();
     let why = match pick {
         Some(w) if overloaded => format!(
-            "{}: {} ({}; no host has room, so the one least far past its limits takes it: load and lane caps only warn)",
+            "{}: {} ({}; no host has room, so the one least far past its limits takes it: load and lane caps only warn{})",
             w.name,
             w.why,
-            w.refused.as_deref().unwrap_or_default()
+            w.refused.as_deref().unwrap_or_default(),
+            w.demoted.as_deref().map(|d| format!("; picked although {d}")).unwrap_or_default()
         ),
         Some(w) if w.demoted.is_some() => format!(
             "{}: {} (picked although {}: no host without such a record stands as well against its lane cap and room)",
