@@ -4825,6 +4825,38 @@ export const WARM_HOME_COMMAND =
 export const CLAIMED_MARKERS_COMMAND =
   'for f in "$HOME"/chats/.claimed-*; do [ -f "$f" ] && basename "$f"; done | sort';
 
+/** The guest acpmux's hidden pre-started agents (hub status `pool`, hub/pool/mod.rs pool_view_json). */
+export const POOL_VIEW_COMMAND = '"$c" acp --json daemon status 2>/dev/null';
+
+/**
+ * One line per pooled agent from `acp --json daemon status`: harness, roles, state, and where its folder is
+ * (`reserved` for ~/chats/r<32 hex>, `chat` for another ~/chats folder, `other`), never the path itself. The
+ * journey reads it before and after the reserved home start: run 46237665735 took the reserved folder
+ * (reserved_hit=true) and still paid session_new 4787 ms, run 46233778444 missed it and paid 312 ms, and
+ * neither said which pooled agent the start found. Null when the answer has no pool.
+ */
+export function poolViewLine(stdout: string): string | null {
+  let status: any = null;
+  const lines = stdout.split(/\r?\n/);
+  for (let i = 0; i < lines.length && status === null; i++) {
+    if (!lines[i].trim().startsWith("{")) continue;
+    try { status = JSON.parse(lines.slice(i).join("\n")); } catch { /* not the answer's first line */ }
+  }
+  const entries = status?.pool?.entries ?? status?.data?.pool?.entries;
+  if (!Array.isArray(entries)) return null;
+  if (!entries.length) return "no pooled agents";
+  const where = (cwd: unknown) => {
+    const base = typeof cwd === "string" ? cwd.replace(/\/+$/, "") : "";
+    if (/\/chats\/r[0-9a-f]{32}$/.test(base)) return "reserved";
+    return /\/chats\/[^/]+$/.test(base) ? "chat" : "other";
+  };
+  return entries.map((e: any) => {
+    const roles = Array.isArray(e?.roles) && e.roles.length ? e.roles.join("+") : "plain";
+    const state = typeof e?.state === "string" ? e.state : JSON.stringify(e?.state ?? null);
+    return `${String(e?.harness ?? "?")}${e?.preset ? `/${e.preset}` : ""} ${roles} ${state} in ${where(e?.cwd)}`;
+  }).join("; ");
+}
+
 /** Claimed marker names, excluding unrelated output and duplicate lines. */
 export function parseClaimedMarkers(stdout: string): string[] {
   return [...new Set(stdout.split(/\r?\n/).map((line) => line.trim()).filter((line) => /^\.claimed-[^/\s]+$/.test(line)))].sort();
@@ -7642,7 +7674,22 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // An agent with no login to pass (OpenCode on its free Zen models) gets the later turns with --lifecycle.
     const lifecycle = (provider || argv.includes("--lifecycle")) && !gatewayAny && !only.has("chat") && !only.has("lifecycle") && startVia !== "app" && homeChat !== "reserved";
     await markerBaseline;
+    // The guest's pooled agents (poolViewLine), read before the reserved start and again at its marker read.
+    // Report only: a read that fails is a skip, never the journey's fail.
+    const poolRead = async (step: string) => {
+      const t0 = Date.now();
+      try {
+        const r = await exec(`${GUEST}${POOL_VIEW_COMMAND}`, 30_000);
+        const line = poolViewLine(r.stdout);
+        J.record(line === null
+          ? { step, status: "skip", ms: Date.now() - t0, detail: `no pool in acp daemon status (exit ${r.code})` }
+          : { step, status: "pass", ms: Date.now() - t0, detail: line });
+      } catch (error) {
+        J.record({ step, status: "skip", ms: Date.now() - t0, detail: `pool read failed: ${String((error as Error)?.message ?? error).slice(0, 240)}` });
+      }
+    };
     const recordReservedMarker = async () => {
+      await poolRead("pool after start");
       const markerStarted = Date.now();
       try {
         if (claimedBefore === null) {
@@ -7675,7 +7722,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       // As the acp start below: until /etc/cmux/vm-kind reads owner, agent-auth.sh runs claude in team mode
       // (shared-machine), over settings.json's stub endpoint (run 45791887919: the stub leg's turn answered
       // "No cmux inference gateway is online"). Before session_start, so the send window does not carry it.
-      await ownerKindStep();
+      // Beside the owner read, before session_start: which pooled agent the start can take (poolViewLine).
+      await Promise.all([ownerKindStep(), poolRead("pool before start")]);
       J.firstText.mark("session_start");
       let reservedChat: ChatClient | null = null;
       let started = false;

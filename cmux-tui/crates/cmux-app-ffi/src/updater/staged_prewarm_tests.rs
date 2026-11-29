@@ -57,8 +57,32 @@ fn scan_finds_the_build_two_folders_down_and_plans_its_runs() {
             ("cmux NEXT Helper (Renderer)".into(), vec!["--version".into()]),
             ("cmux NEXT Helper".into(), vec!["--version".into()]),
             ("cmux NEXT".into(), vec![CHROMIUM_ARGUMENT.into()]),
+            ("cmux NEXT".into(), vec![ARGUMENT.into()]),
         ]
     );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn await_unlinked_returns_once_the_extra_link_is_gone() {
+    let root = temp("unlinked");
+    let file = root.join("exe");
+    exe(&file);
+    let quick = await_unlinked(&file, 1, Duration::from_secs(5));
+    assert!(quick.unlinked && quick.links == 1 && quick.waited_ms < 1000, "{quick:?}");
+    let clone = root.join("clone");
+    fs::hard_link(&file, &clone).unwrap();
+    let unlink = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300)); // wakeup-allow: the test's clone cleanup, once
+        fs::remove_file(&clone).unwrap();
+    });
+    let waited = await_unlinked(&file, 1, Duration::from_secs(5));
+    unlink.join().unwrap();
+    if cfg!(target_os = "macos") {
+        assert!(waited.unlinked && waited.links == 1 && waited.waited_ms >= 200, "{waited:?}");
+    } else {
+        assert!(waited.waited_ms < 200, "{waited:?}");
+    }
     let _ = fs::remove_dir_all(&root);
 }
 
