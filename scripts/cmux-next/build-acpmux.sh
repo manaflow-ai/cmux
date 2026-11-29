@@ -147,10 +147,31 @@ fi
 # fetch-acpmux brings beside it (CMUX_TUI_TREE_TARGET=x86_64-apple-darwin) and
 # joins the two with lipo. When a slice is missing this says which, instead of
 # the resolver blaming the fetch (a RAM bench on a developer Mac at 7802ece0, 2026-11-22).
-if [[ ! -x "$cache_bin" && -x "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" ]]; then
+#
+# Only this commit's own tree seeds it: the path is asked for with CMUX_TUI_TREE_KEY unset. That
+# override names an older published tree a build runs on when its own is not published yet
+# (path routing's fallback, the DEV daily's older tree), and that tree's acpmux is another
+# commit's. Seeding from it stamped an older acpmux with this commit and the app shipped it: the
+# NEXT DEV app at bc030e71 (run 46287127857) bundled tree b4bb880a's acpmux, built at ea55962b
+# without `acpmux machine echo` (#67510), though the step above it asks for a Cargo build on
+# exactly that mismatch. A cache entry an earlier run seeded that way (its ref names another
+# tree's path) is dropped and built again.
+own_tree_dir=""
+if [[ -x "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" ]]; then
+  own_tree_dir="$(env -u CMUX_TUI_TREE_KEY CMUX_TUI_TREE_TARGET=aarch64-apple-darwin \
+    "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" acpmux-path 2>/dev/null || true)"
+  own_tree_dir="${own_tree_dir%/acpmux}"
+fi
+cached_source="$(awk '/^source=/ { print; exit }' "$cache_bin.ref" 2>/dev/null || true)"
+if [[ -x "$cache_bin" && "$cached_source" == "source=same-tree "* &&
+      ( -z "$own_tree_dir" || "$cached_source" != "source=same-tree $own_tree_dir/"* ) ]]; then
+  echo "acpmux: dropping $cache_bin, seeded from another commit's tree (${cached_source})" >&2
+  rm -f "$cache_bin" "$cache_bin.ref"
+fi
+if [[ ! -x "$cache_bin" && -n "$own_tree_dir" ]]; then
   tree_bins=()
   for tree_target in aarch64-apple-darwin x86_64-apple-darwin; do
-    tree_bin="$(CMUX_TUI_TREE_TARGET="$tree_target" "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" acpmux-path 2>/dev/null || true)"
+    tree_bin="$(env -u CMUX_TUI_TREE_KEY CMUX_TUI_TREE_TARGET="$tree_target" "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" acpmux-path 2>/dev/null || true)"
     [[ -n "$tree_bin" && -f "$tree_bin" && ! -L "$tree_bin" && -x "$tree_bin" ]] || continue
     [[ " ${tree_bins[*]-} " == *" $tree_bin "* ]] || tree_bins+=("$tree_bin")
   done
