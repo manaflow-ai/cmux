@@ -1884,7 +1884,8 @@ if [[ "${CMUX_LINK_ORDER_PROBE:-0}" == "1" ]]; then
   # shellcheck disable=SC2016 # Xcode expands $(inherited)
   XCODEBUILD_ARGS+=(
     'OTHER_CFLAGS=$(inherited) -DCMUX_LINK_ORDER_PROBE=1 -fsanitize-coverage=func,trace-pc-guard'
-    'OTHER_LDFLAGS=$(inherited) -Wl,-U,___sanitizer_cov_trace_pc_guard -Wl,-U,___sanitizer_cov_trace_pc_guard_init'
+    # -Xlinker, not -Wl,: SwiftPM product frameworks (CmuxNextApp) link through swiftc, which rejects -Wl,.
+    'OTHER_LDFLAGS=$(inherited) -Xlinker -U -Xlinker ___sanitizer_cov_trace_pc_guard -Xlinker -U -Xlinker ___sanitizer_cov_trace_pc_guard_init'
     STRIP_INSTALLED_PRODUCT=NO COPY_PHASE_STRIP=NO DEPLOYMENT_POSTPROCESSING=NO
   )
   echo "==> link order probe build: coverage guards on every function's first call"
