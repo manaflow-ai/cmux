@@ -7303,6 +7303,7 @@ jobs:
     env: *one-env
     steps:
       - *clear-stale-git-locks-self-hos-2
+      - *github-token-for-git
       - *checkout-publication-tooling-a
       - name: Checkout build ref (compile guest)
         if: *warm-checkout-if
@@ -7349,6 +7350,7 @@ jobs:
       - *x25
       - *restore-bun-web-bundles
       - *x26
+      - *x26node
       - *restore-node-web-bundles
       - *x27
       - *x28
