@@ -5,6 +5,7 @@
 //! - [`forward`]: a plain UDP forwarder, today's TURN data plane (the BEFORE).
 //! - [`bench`]: hop-bench's phone and Mac ends.
 //! - [`leg`]: one hop/1 leg, sans-IO.
+//! - [`stun_check`]: ask a deployed PoP for this socket's public address (RFD 0223).
 
 // The crash ratchet keeps this crate at zero production panics
 // (plans/cmux-next/crash-elimination.md section 6).
@@ -26,5 +27,6 @@ pub mod bench;
 pub mod forward;
 pub mod leg;
 pub mod server;
+pub mod stun_check;
 pub mod ticket;
 pub mod wire;
