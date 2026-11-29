@@ -52,7 +52,7 @@ struct CloudStartChat {
     /// The page's reply: the machine's name, or a refusal the card says (no toast), with Retry when another try can help.
     /// `report` tells the page's card each step as it begins (``AgentPaneCloudStart/progress(_:folder:machine:size:to:)``).
     func reply(_ start: AgentPaneCloudStart, tab: TabModel, report: @MainActor (AgentPaneCloudStart.Step) -> Void = { _ in }) async -> [String: Any] { await CloudStartCore().paneRecovering { failed in await replyOnce(start, tab: tab, report: report, failed: &failed) } } // a failure the one recovery table reruns first does what Retry does
-    func replyOnce(_ start: AgentPaneCloudStart, tab: TabModel, report: @MainActor (AgentPaneCloudStart.Step) -> Void, failed: inout CloudStartCore.PaneFailure?) async -> [String: Any] {
+    func replyOnce(_ start: AgentPaneCloudStart, tab: TabModel, report: @MainActor (AgentPaneCloudStart.Step) -> Void, failed: inout CloudStartCore.PaneFailure?, connectionRerun: Bool = false) async -> [String: Any] { // connectionRerun: the one rerun of AgentPaneCloudStart.runsAgainOnConnection (cmux#66059)
         if let refusal = Self.refusal(services) {
             return AgentPaneReply.failure(code: refusal, message: CloudStrings.startRefusal(refusal))
         }
@@ -79,8 +79,8 @@ struct CloudStartChat {
             return AgentPaneReply.success(["machine": machine])
         } catch is CloudMoveFolder.Gone { // the card's own words, with no Retry: picking another folder is the way on
             return AgentPaneCloudFolderRefusal.missing.reply
-        } catch let needs as CloudMachineRoute.NeedsClaudeLogin { return await start.needsConnectionReply(needs.message, machine: needs.machine, setup: services.cloud.setup)
-        } catch let needs as CloudMachineRoute.NeedsConnection { return await start.needsConnectionReply(needs.message, setup: services.cloud.setup) // its agent reaches no model there (cmux#45773)
+        } catch let needs as CloudMachineRoute.NeedsClaudeLogin { if await start.runsAgainOnConnection(after: needs, rerun: connectionRerun, setup: services.cloud.setup) { return await replyOnce(start, tab: tab, report: report, failed: &failed, connectionRerun: true) }; return await start.needsConnectionReply(needs.message, machine: needs.machine, setup: services.cloud.setup)
+        } catch let needs as CloudMachineRoute.NeedsConnection { if await start.runsAgainOnConnection(after: needs, rerun: connectionRerun, setup: services.cloud.setup) { return await replyOnce(start, tab: tab, report: report, failed: &failed, connectionRerun: true) }; return await start.needsConnectionReply(needs.message, setup: services.cloud.setup) // its agent reaches no model there (cmux#45773)
         } catch is CloudMachineCap.RunHere { // the cap card's Run on This Mac: the page sends it here (cloudRun.ts)
             return AgentPaneReply.failure(code: CloudMachineCap.runHereCode, message: CloudMachineCap.runHereCode)
         } catch let refusal as CloudMoveCLI.StartChatPreflightRefusal { return refusal.reply // the repos inside it, another folder or none; no Retry

@@ -232,6 +232,8 @@ public actor AgentSessionAttachClient {
         var btw = false
         /// `agent-session-page-bytes-v1`.
         var pageBytes = false
+        /// `agent-session-host-call-v1` (cmux#66086).
+        var hostCall = false
     }
 
     /// A start that needs the app's person key in that machine's acpmux (cx-0w0jj): `instance`
@@ -808,6 +810,20 @@ public actor AgentSessionAttachClient {
         return data
     }
 
+    /// `agent-session-host-reply` (`agent-session-host-call-v1`, cmux#66086): this app's answer to call `callID`,
+    /// its JSON `result`, or a refusal's code and message the agent reads.
+    public func hostReply(callID: UInt64, result: Data?, errorCode: String?, errorMessage: String?) async throws {
+        _ = try await liveTransport()
+        guard served.hostCall else { return }
+        var params: [String: any Sendable] = ["call_id": callID]
+        if let errorCode {
+            params["error"] = ["code": errorCode, "message": errorMessage ?? errorCode] as [String: String]
+            _ = try await call("agent-session-host-reply", params)
+        } else {
+            _ = try await call("agent-session-host-reply", params, json: ["result": result ?? Data("{}".utf8)])
+        }
+    }
+
     /// `agent-session-typing` (`agent-session-presence-v1`): the person starts or stops typing in
     /// the attached chat. A daemon without the verb hears nothing (no one else is shown there).
     public func typing(_ on: Bool) async throws {
@@ -1191,13 +1207,16 @@ public actor AgentSessionAttachClient {
                             steer: identity.supports(DaemonCapability.agentSessionSteer.rawValue),
                             queueDecision: identity.supports(DaemonCapability.agentSessionQueueDecision.rawValue),
                             btw: identity.supports(DaemonCapability.agentSessionBtw.rawValue),
-                            pageBytes: identity.supports(DaemonCapability.agentSessionPageBytes.rawValue))
+                            pageBytes: identity.supports(DaemonCapability.agentSessionPageBytes.rawValue),
+                            hostCall: mode == .attach && identity.supports(DaemonCapability.agentSessionHostCall.rawValue))
             _ = try await DaemonConnection.perform(
                 // `agent-session-presence-v1` echoed: the daemon then streams presence (an app
                 // from before it would end its attachment on an event it does not know).
                 // A teammate's team machine names the member by its signed id and shows this name.
                 SetClientInfoRequest(name: mode.clientInfoName, kind: mode.clientInfoKind,
-                                     capabilities: served.presence ? [DaemonCapability.agentSessionPresence.rawValue] : [],
+                                     capabilities: (served.presence ? [DaemonCapability.agentSessionPresence.rawValue] : [])
+                                        // The daemon then sends an agent's calls on this chat to this app (cmux#66086).
+                                        + (served.hostCall ? [DaemonCapability.agentSessionHostCall.rawValue] : []),
                                      personName: identity.supports(DaemonCapability.agentSessionMember.rawValue) ? personName : nil),
                 on: transport, timeout: requestTimeout)
         } catch {
