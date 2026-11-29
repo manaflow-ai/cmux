@@ -345,9 +345,12 @@ cmd_all() {
     if [[ -f "$tui/crates/cmux-launch-preread/Cargo.toml" ]]; then
       preread_group=("cmux-launch-preread" "cd $(q "$tui") && $build -p cmux-launch-preread --bin cmux-launch-preread")
     fi
+    # cmux-tui leads: cargo-groups.sh gives group 1 the critical path's tokens and the others one
+    # each, and with the preread first (4 s) the cmux-tui group built at one token for 80 min of a
+    # 95 min leg (job 141196300186, 2026-11-29).
     "$repo_root/scripts/ci/cargo-groups.sh" "$target_dir" "$t" \
-      ${preread_group[@]+"${preread_group[@]}"} \
       "cmux-tui cmux-tui-hook cmux-tui-host" "cd $(q "$tui") && $stamps $build -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host" \
+      ${preread_group[@]+"${preread_group[@]}"} \
       "cmux-holder" "cd $(q "$tui") && $stamps $build -p cmux-holder --bin cmux-holder" \
       "cmux-app-host" "cd $(q "$tui") && $stamps $build -p cmux-app-host --bin cmux-app-host" \
       "cmux-browser-host" "cd $(q "$tui") && CMUX_BUILD_SHA=$(q "$sha") $build -p cmux-browser-host --bin cmux-browser-host" \
@@ -355,7 +358,8 @@ cmd_all() {
       "cmux-agent-screen-detection" "cd $(q "$tui") && $build --manifest-path bindings/examples/rust-agent-screen-detection/Cargo.toml" \
       "cmux-relay" "cd $(q "$tui") && $stamps $build -p cmux-relay --bin cmux-relay" \
       "chatmux-relay" "cd $(q "$tui") && $stamps $build -p chatmux-relay --bin chatmux-relay" \
-      "acpmux-standalone" "cd $(q "$tui") && $stamps $build -p acpmux-standalone --bin acpmux-standalone $("$repo_root/scripts/ci/acpmux-build-features.sh" "$tui/crates/acpmux/Cargo.toml" "$t" acpmux)"
+      "acpmux-standalone" "cd $(q "$tui") && $stamps $build -p acpmux-standalone --bin acpmux-standalone $("$repo_root/scripts/ci/acpmux-build-features.sh" "$tui/crates/acpmux/Cargo.toml" "$t" acpmux)" \
+      ${preread_group[@]+"${preread_group[@]}"}
     echo "all $t: $(( $(date +%s) - start )) s"
     local r="$target_dir/$t/release"
     # acpmux-standalone is acpmux with its build id stamped in this binary only, so a new commit
@@ -473,7 +477,7 @@ cmd_cctools() {
   local ct="$XC_ROOT/cctools" src="$XC_ROOT/cctools-src" dispatch="$XC_ROOT/dispatch"
   [[ -x "$ct/bin/aarch64-apple-darwin-ld" ]] && { echo "cctools: cached"; return; }
   fetch_pinned() { # <url> <sha> <dir>
-    rm -rf "$3"; git init -q "$3"; git -C "$3" fetch -q --depth 1 "$1" "$2"; git -C "$3" checkout -q FETCH_HEAD
+    rm -rf "$3"; git init -q "$3"; git -C "$3" fetch --no-recurse-submodules -q --depth 1 "$1" "$2"; git -C "$3" checkout -q FETCH_HEAD
   }
   fetch_pinned https://github.com/tpoechtrager/apple-libdispatch.git "$LIBDISPATCH_SHA" "$XC_ROOT/dispatch-src"
   cmake -S "$XC_ROOT/dispatch-src" -B "$XC_ROOT/dispatch-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \

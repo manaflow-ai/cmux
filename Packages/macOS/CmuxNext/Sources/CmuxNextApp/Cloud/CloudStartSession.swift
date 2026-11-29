@@ -272,13 +272,13 @@ struct CloudStartSession {
             let tabs = services.agentTabs; services.cloud.agentCredentials.use(choice: choice, chat: tabKey, machine: id, harness: agent, claudeAuth: choice.claudeAuth)
             await Self.trust(copy, surface: opened.surface.rawValue, on: session) // before the start, as the composer's: it refuses an untrusted folder
             let credentials = services.cloud.agentCredentials, logger = services.cloud.logger, model = request.model
-            CloudAgentPrewarm.begin(cwd: cwd, harness: agent, model: model, mode: nil,
-                                    supports: { choice.claudeAuth == nil && daemon.supports($0) }, surface: opened.surface.rawValue,
+            CloudAgentPrewarm.begin(cwd: cwd, harness: agent, model: model, mode: nil, claudeAuth: choice.claudeAuth,
+                                    supports: { daemon.supports($0) }, surface: opened.surface.rawValue,
                                     endpoint: AgentTabRemoteHost.endpoint(on: daemon), ownerLink: CloudMachineLinks(appLink: session.appLink).ownerLink,
                                     permissionMode: tabs.startPermissionMode(), credentials: {
                 guard account == services.cloud.account else { throw CancellationError() }
                 let credential = try await (choice.connectionID != nil
-                    ? credentials.launchCredential(for: choice, harness: agent, model: model)
+                    ? credentials.launchCredentialOrMachineRoute(for: choice, harness: agent, model: model)
                     : credentials.launchCredential(chat: opened.key, machine: id, harness: agent, model: model))
                 guard account == services.cloud.account else { throw CancellationError() }
                 return credential.map { .init(env: $0.env, endpoint: $0.endpoint, harness: $0.harness, model: $0.model ?? model) }
@@ -293,7 +293,7 @@ struct CloudStartSession {
                 // Each restart and start try is for the account that asked, checked right before it.
                 let command = request.command, model = request.model
                 started = try await Self.starting(name: name, id: id, agent: agent, account: account, now: { services.cloud.account }, asked: request.asked(machine: name)) {
-                    try await CloudWait.retriedOnce({ try await remote.startNow(cwd: cwd, harness: agent, model: model) { @MainActor [services] in
+                    try await CloudWait.retriedThroughRestart({ try await remote.startNow(cwd: cwd, harness: agent, model: model) { @MainActor [services] in
                         try Self.check(account, now: services.cloud.account, CloudStartSessionStrings.Asked(machine: name, agent: agent, command: command))
                     } }, closed: CloudWait.linkDropped, relinkAfter: { await CloudWait.relinked(after: $0, link: { [daemon = session.daemon] in daemon.connection }, drop: { session.reconnectAfterUpdate(restarted: true) }, refused: { session.resumeFailure != nil || session.linkRefusal.refused }) { await session.linkUp(within: Self.connectWait) && session.linkHeld() } })
                 }
