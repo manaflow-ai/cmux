@@ -17,18 +17,24 @@ public extension Metrics {
 
     /// ``densityRowHeight`` at Default, unscaled (30 pt): the reference the page density scale divides by.
     static var defaultDensityRowHeight: CGFloat {
-        let row = MetricTunables.sidebarRowHeight, cozy = DensityPreset.cozy.tokens
-        return cozy.resolve(compact: row.compact, comfortable: row.comfortable, token: row.name) + cozy.space(ChromeTunables.space1.value)
+        Metrics.memo.rules.answer(DefaultRowHeightRule(space1Base: ChromeTunables.space1.value))
     }
 
     /// Whether the tab pill takes ``densityRowHeight``: no explicit tab or tab strip height (a Debug tunable,
     /// `appearance.metrics.*` or a density's own token) and no tight tab strip. A set strip keeps the tab's own size
     /// in it, as before.
     static var tabsFollowRows: Bool {
-        MetricTunables.tabHeight.explicitValue == nil && MetricTunables.tabStripHeight.explicitValue == nil && !compactTabs
+        Metrics.memo.rules.answer(TabsFollowRowsRule(tabHeightSet: MetricTunables.tabHeight.explicitValue != nil,
+                                               tabStripHeightSet: MetricTunables.tabStripHeight.explicitValue != nil,
+                                               compactTabs: compactTabs))
     }
 
     /// How much taller the row-sized tab is than the density's own tab token: the strip grows by it, so the room
     /// around the pill stays the density's.
-    static var tabRowGrowth: CGFloat { tabsFollowRows ? densityRowHeight - MetricTunables.tabHeight.value : 0 }
+    static var tabRowGrowth: CGFloat {
+        // The row height is read only when the tabs follow it, as before (no extra Observation dependency).
+        let follows = tabsFollowRows
+        return Metrics.memo.rules.answer(TabRowGrowthRule(tabsFollowRows: follows, densityRowHeight: follows ? densityRowHeight : 0,
+                                                    tabHeightValue: follows ? MetricTunables.tabHeight.value : 0))
+    }
 }
