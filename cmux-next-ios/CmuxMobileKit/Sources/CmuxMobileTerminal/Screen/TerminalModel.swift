@@ -55,11 +55,10 @@ public final class TerminalModel {
     public internal(set) var connectionState: TerminalConnectionState
     /// Says when a dropped connection may show its line (after 10 s).
     @ObservationIgnored public let quietStatus: QuietStatusGate
-    /// What is going on with the connection: nil while attached and for the
-    /// first ``QuietStatusGate/threshold`` of an outage (the page keeps
-    /// showing its last frame meanwhile). It takes no row on the page: the
-    /// title pill's subtitle says the state, and the page menu offers
-    /// Reconnect (``reconnect``) only while this is set.
+    /// The one quiet status line by the composer: nil while attached and for
+    /// the first ``QuietStatusGate/threshold`` of an outage (the page keeps
+    /// showing its last frame meanwhile), then what is going on. Retry sits
+    /// beside it (``reconnect``).
     public var connectionLine: String? {
         quietStatus.isShown ? connectionState.quietLine : nil
     }
@@ -87,12 +86,6 @@ public final class TerminalModel {
     /// blocks the link says so there, as the reason on the page's stalled panel
     /// (``TerminalLoadStalledPanel``).
     @ObservationIgnored public var linkStatus: (@MainActor () -> String?)?
-
-    /// The page menu's Reconnect: only past the quiet bound of an outage,
-    /// and only with a recovery to run.
-    /// Keyed on the quiet gate, not ``connectionLine``: a reattach puts no words on screen
-    /// (Leo 2026-11-22), yet a long one still gets the menu's Reconnect.
-    public var offersReconnect: Bool { quietStatus.isShown && !connectionState.isAttached && reconnect != nil }
     var sticky = TerminalStickyModifiers()
 
     // Composer
@@ -1393,7 +1386,7 @@ public final class TerminalModel {
         return p.stage == .uploading && p.ackedBytes > 0 && p.ackedBytes < p.totalBytes
     }
 
-    /// Demo drivers (`ws-terminal-reattach`): the session's link changes as a
+    /// Demo drivers (`ws-terminal-offline-cover`, `ws-terminal-outage`): the session's link changes as a
     /// live session reports it. A state that is not attached holds until the
     /// next `demoConnection`, so the mock shell's output (which a live link
     /// reads as attached) does not end it.

@@ -156,8 +156,8 @@ public struct TerminalTabPage: View {
             // both scroll and take keys at full opacity under nothing (Leo, 2026-11-24: "the
             // entire thing is somehow grayed out and I can't interact with anything at all").
             // Only a page with no rows of its own yet shows the Mac's screen text or a
-            // skeleton, which take no touches. No status over the content or by the composer:
-            // the title pill's subtitle says it after 10 s (`TerminalModel.connectionLine`).
+            // skeleton, which take no touches. No status over the content:
+            // the connection's line is by the composer after 10 s (`TerminalModel.connectionLine`).
             .overlay {
                 let cover = Self.showsCover(attached: model.connectionState.isAttached, seeded: model.seeded,
                                             drewLiveOutput: model.drewLiveOutput, heldFrame: model.coldFrame != nil)

@@ -1,22 +1,17 @@
 import XCTest
 
-/// The terminal's bottom dock (key row and composer) on load, on reattach,
-/// with the keyboard up and down, through a rotation and back from the
-/// background. Leo, 2026-11-17: "The reconnect takes an extra line and the
-/// freaking built in keyboard accounting is there when I'm loading back in
-/// even when there's no keyboard!"
+/// The terminal's bottom dock (key row and composer) on load, with the
+/// keyboard up and down, through a rotation and back from the background.
+/// Leo, 2026-11-17: "the freaking built in keyboard accounting is there when
+/// I'm loading back in even when there's no keyboard!"
 ///
-/// Two geometry rules, read from the app's own keyboard pin probe
-/// (`-cmux-mobile-kbd-pin-trace`, verify/keyboard-pin.md):
-/// - no keyboard drawn means no keyboard inset: the dock's guide (`dg`) is
-///   at the window's bottom edge, so the key row and composer rest on the
-///   toolbar line;
-/// - a reattach adds no row: the key row to composer distance is the same
-///   while the link is down as while it is up (the state is in the title
-///   pill's subtitle; Reconnect is in the page menu).
+/// The geometry rule, read from the app's own keyboard pin probe
+/// (`-cmux-mobile-kbd-pin-trace`, verify/keyboard-pin.md): no keyboard drawn
+/// means no keyboard inset: the dock's guide (`dg`) is at the window's bottom
+/// edge, so the key row and composer rest on the toolbar line.
 ///
 /// Each step attaches a screenshot (load, keyboard up and down, return from
-/// the background, rotation, reattach) for the pull request.
+/// the background, rotation) for the pull request.
 final class TerminalDockInsetUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -108,41 +103,6 @@ final class TerminalDockInsetUITests: XCTestCase {
         } else if let top = returned.keyboardTop, let guide = returned.dockGuide {
             XCTAssertEqual(guide, top, accuracy: 1, "the dock rides the keyboard that came back (\(returned.line))")
         }
-    }
-
-    /// A reattach past the quiet bound: the title pill says so and the dock
-    /// keeps its rows; Reconnect in the page menu ends it.
-    @MainActor
-    func testReattachTakesNoRow() throws {
-        XCUIDevice.shared.orientation = .portrait
-        let (app, probe) = launch(demo: "ws-terminal-reattach")
-        let field = app.textViews["terminal.composer.field"]
-        let control = app.buttons["terminal.key.control"]
-        XCTAssertTrue(control.waitForExistence(timeout: 10))
-        // Within the quiet bound (10 s) nothing has changed on screen yet.
-        let attachedGap = field.frame.minY - control.frame.maxY
-        let attachedBottom = field.frame.maxY
-        attach(app, "1-attached")
-
-        let pill = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Reattaching")).firstMatch
-        XCTAssertTrue(pill.waitForExistence(timeout: 25), "the title pill says Reattaching… past the quiet bound\n\(app.debugDescription)")
-        Thread.sleep(forTimeInterval: 0.5)
-        attach(app, "2-reattaching")
-        let gap = field.frame.minY - control.frame.maxY
-        XCTAssertEqual(gap, attachedGap, accuracy: 1, "a reattach adds no row between the key row and the composer")
-        XCTAssertEqual(field.frame.maxY, attachedBottom, accuracy: 1, "nor moves the composer")
-        XCTAssertFalse(app.otherElements["terminal.connectionLine"].exists, "no connection line by the composer")
-        _ = assertNoInset(probe, "reattaching")
-
-        // Reconnect, from the page menu (no layout space while the link is down).
-        // A terminal's title pill opens its page menu (its leading glyph is hidden).
-        pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        let reconnect = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Reconnect")).firstMatch
-        XCTAssertTrue(reconnect.waitForExistence(timeout: 5), "Reconnect in the page menu\n\(app.debugDescription)")
-        attach(app, "3-page-menu-reconnect")
-        reconnect.tap()
-        XCTAssertTrue(pill.waitForNonExistence(timeout: 5), "attached again: the pill shows the directory")
-        attach(app, "4-reconnected")
     }
 
     // MARK: Helpers
