@@ -21,6 +21,27 @@ import Testing
         return event("ask-\(permissionID)", ago: ago, kind: .permission(request), mac: mac)
     }
 
+    /// Aziz, 2026-11-29: the whole Feed lists every event in plain time order, newest first, open
+    /// asks included (no pinned Needs you group), and an ask that is answered stays where it is.
+    @Test func anOpenAskOlderThanOtherEventsSitsInTimeOrderAndAnsweringItMovesNothing() {
+        let store = FeedStore(items: [
+            Self.event("turn-new", ago: 1), Self.ask("p-old", ago: 43 * 60), Self.event("turn-mid", ago: 10),
+            Self.event("terminal", ago: 20 * 60, kind: .needsInput), Self.event("turn-old", ago: 50 * 60),
+        ], answersLocally: true)
+        let timeOrder = ["turn-new", "turn-mid", "terminal", "ask-p-old", "turn-old"]
+        #expect(store.filter == .all)
+        #expect(store.visibleItems.map(\.id) == timeOrder)
+        #expect(store.needsYouIDs == ["ask-p-old", "terminal"])
+        // Allowed here, then the terminal's answered on the Mac: each closes where it is.
+        store.respond("ask-p-old", option: ACPPermissionOption(id: "allow", name: "Allow once", kind: .allowOnce))
+        #expect(store.item(id: "ask-p-old")?.resolution == "Allowed once")
+        #expect(store.visibleItems.map(\.id) == timeOrder)
+        store.resolveElsewhere("terminal", text: "Answered in the terminal")
+        #expect(store.visibleItems.map(\.id) == timeOrder)
+        #expect(store.needsYouIDs.isEmpty)
+        #expect(store.needsYouCount == 0)
+    }
+
     @Test func openAsksArePinnedAboveNewerEvents() {
         let store = FeedStore(items: [
             Self.event("turn-new", ago: 1), Self.ask("p-old", ago: 30), Self.event("turn-mid", ago: 10),

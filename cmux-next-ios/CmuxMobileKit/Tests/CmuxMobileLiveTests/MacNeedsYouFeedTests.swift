@@ -34,6 +34,20 @@ import Testing
         #expect(!item.opensTerminal)
     }
 
+    /// A request read when the phone connects is usually older than the Feed's newest events: it
+    /// takes its place in time like any event, not the top of the Feed (Aziz, 2026-11-29: no pins).
+    @Test func anOpenRequestTakesItsPlaceInTime() {
+        func turn(_ id: String, at seconds: TimeInterval) -> FeedItem {
+            FeedItem(id: id, kind: .finished, workspaceID: "w1", tabID: id, agentName: "Claude", harness: "claude",
+                     workspaceTitle: "cmux", markdown: "done", quote: nil, createdAt: Date(timeIntervalSince1970: seconds))
+        }
+        let store = FeedStore(items: [turn("turn-new", at: 1_700_000_100), turn("turn-old", at: 1_699_999_900)])
+        MacNeedsYouFeed(store: store).apply(Self.message(Self.held), macID: "mac-1")
+        let id = MacNeedsYouFeed.itemID(macID: "mac-1", request: "fi_held")
+        #expect(store.visibleItems.map(\.id) == ["turn-new", id, "turn-old"])
+        #expect(store.needsYouIDs == [id])
+    }
+
     @Test func aRequestTheMacNoLongerListsLeavesTheFeed() {
         let store = FeedStore(items: [])
         let feed = MacNeedsYouFeed(store: store)
