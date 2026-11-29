@@ -1110,14 +1110,25 @@ jobs:
       # once per input key on the feat-cmux-next push, under the fleet entry every iOS Mac job restores; this reads
       # it, then marks it as this job's copy (the stamp ios_fast_verdict.sh checks, the mark ios_link_ffi.sh checks),
       # so the build step reuses it. An owned Mac keeps its own warm copy and skips this. A miss builds, as before.
-      - name: CmuxMobileLinkFFI.xcframework key (hosted Mac)
+      # A self-hosted Mac that starts each job in a fresh workspace has no warm copy either: it asked the build fleet
+      # for the FFI on every run, 261-468 s of the 40 min before a cold app build that the limit then cancelled
+      # (jobs 141164860816, 141182027021, 2026-11-29). So the fleet entry is read by any Mac whose workspace holds no
+      # copy stamped with this tree's FFI key, not only a hosted one. Detector: tests/test_ci_ios_fast_cold_mac.py.
+      - name: CmuxMobileLinkFFI.xcframework key (no warm copy)
         id: xcf-key
         continue-on-error: true
         run: |
           set -euo pipefail
-          if [[ "${RUNNER_NAME:-}" == blacksmith* || "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
-            inputs="$(python3 scripts/ci/ios_link_ffi_key.py)"
+          inputs="$(python3 scripts/ci/ios_link_ffi_key.py)"
+          frameworks=cmux-next-ios/CmuxMobileKit/Frameworks
+          stamp="$(cat "$frameworks/.ios-fast-verdict-ffi" 2>/dev/null || true)"
+          mtime="$(python3 -I -c 'import os, sys; print(int(os.stat(sys.argv[1]).st_mtime))' "$frameworks/CmuxMobileLinkFFI.xcframework/Info.plist" 2>/dev/null || true)"
+          if [[ "${RUNNER_NAME:-}" == blacksmith* || "${RUNNER_ENVIRONMENT:-}" == github-hosted || -z "$mtime" || "$stamp" != "$inputs $mtime" ]]; then
             echo "fleet_key=cmux-next-ios-link-ffi-xcf-fleet-v1-${inputs}" >> "$GITHUB_OUTPUT"
+          fi
+          # The DerivedData seed is built at a hosted Mac's workspace path; only a hosted Mac restores it.
+          if [[ "${RUNNER_NAME:-}" == blacksmith* || "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+            echo "hosted=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Restore the fleet-built CmuxMobileLinkFFI.xcframework
         id: xcf-fleet-restore
@@ -1150,7 +1161,7 @@ jobs:
       # builds cold, as before.
       - name: iOS fast DerivedData seed key (hosted Mac)
         id: dd-key
-        if: ${{ steps.xcf-key.outputs.fleet_key != '' }}
+        if: ${{ steps.xcf-key.outputs.hosted == 'true' }}
         continue-on-error: true
         run: python3 -I scripts/ci/ios_fast_dd_key.py --workspace "$GITHUB_WORKSPACE" >> "$GITHUB_OUTPUT"
       - name: Restore the seeded iOS fast DerivedData
