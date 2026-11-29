@@ -1697,7 +1697,12 @@ pub(super) async fn handle(
                 }
                 // The keychain may ask: off the runtime's threads.
                 Some(reference) => {
-                    (blocking(move || resolve_delivered(kind, &id, &reference)).await??, None)
+                    let reference_id = id.clone();
+                    (
+                        blocking(move || resolve_delivered(kind, &reference_id, &reference))
+                            .await??,
+                        None,
+                    )
                 }
             };
             sign_in_on_machine(on_machine, &id, kind, var, Some(&value))?;
