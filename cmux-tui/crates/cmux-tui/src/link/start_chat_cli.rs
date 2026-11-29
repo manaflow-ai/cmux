@@ -61,6 +61,7 @@
 
 mod ledger;
 mod pick;
+mod place;
 mod preflight;
 mod project;
 #[cfg(test)]
@@ -91,6 +92,7 @@ cmux link start-chat ensure --workspace ID --key KEY [--repo OWNER/NAME] [--proj
 cmux link start-chat import --entries JSON\n       \
 cmux link start-chat preflight --local FOLDER\n       \
 cmux link start-chat reserve|release|warm-spare --request JSON (the session credential, then the install token, on stdin), wait-copy --machine ID --provider P\n       \
+cmux link start-chat place --key KEY --account ACCOUNT --machine ID --local FOLDER [--subpath PATH] --work-root PATH...\n       \
 cmux link start-chat copy --key KEY --account ACCOUNT --machine ID --socket PATH --local FOLDER [--subpath PATH] --work-root PATH... [--acpmux-home PATH] [--store PLATFORM|default] [--on-seed-refusal copy|ask] (with --store, the cmux credential on stdin)\n       \
 cmux link start-chat trust --folder FOLDER --acpmux-home PATH";
 
@@ -207,6 +209,7 @@ pub(super) fn run(args: &[String]) -> i32 {
                 }
             })
         }),
+        "place" => place::run(&flags, &ledger),
         "import" => flags.one("--entries").map(|entries| import(&ledger, entries)),
         "preflight" => flags.one("--local").map(preflight::run),
         "trust" => trust::cli(&flags),
@@ -1684,21 +1687,6 @@ impl StartCopy {
         })
     }
 
-    /// A new folder for one copy of the send, under its [`Keys::place`].
-    pub(super) fn fresh_place(&self) -> String {
-        // The first 8 hex digits of a random id (all ASCII, so 8 chars are 8 bytes).
-        let id: String = uuid::Uuid::new_v4().simple().to_string().chars().take(8).collect();
-        format!("{}/{}", Keys::of(&self.key).place, id)
-    }
-
-    /// The copied folder and the chat's folder in it, in `place` under `work_root`.
-    pub(super) fn remote(&self, work_root: &str, place: &str) -> (String, String) {
-        let folder = join(&join(work_root, place), &remote_name(&self.local));
-        let chat =
-            if self.subpath.is_empty() { folder.clone() } else { join(&folder, &self.subpath) };
-        (folder, chat)
-    }
-
     /// The copy, or the chat's folder of the one that already finished.
     ///
     /// A retry resumes: the copy that did not finish (cut off, its answer
@@ -1824,16 +1812,6 @@ impl StartCopy {
             }
         }
         last
-    }
-
-    fn cached_copy(&self, pins: &Ledger, send: &Send, chat: &str) -> Value {
-        match pins.copied_folder(send, &self.machine) {
-            Some(folder) => json!({"ok": true, "chat": chat, "folder": folder, "copied": false}),
-            None => refused(
-                "ledger_failed",
-                "the finished copy's record does not identify its root folder",
-            ),
-        }
     }
 }
 

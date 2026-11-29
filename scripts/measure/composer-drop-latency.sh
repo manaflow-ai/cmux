@@ -172,7 +172,7 @@ def log_lines(pid, since_unix, path):
 
 KEY_LOG = re.compile(r"drag|drop|attach|poster|thumbnail|chip|composer|pasteboard|promise|upload|file|asset|video|movie", re.I)
 
-def drop(pid, label, file_path, report):
+def drop(pid, label, file_path, report, target="middle"):
     try:
         subprocess.run(["open", "-R", str(file_path)], timeout=60)
     except subprocess.TimeoutExpired:
@@ -185,7 +185,7 @@ def drop(pid, label, file_path, report):
                                   stdout=handle, stderr=subprocess.DEVNULL, start_new_session=True)
         time.sleep(1.0)
         result_path = Path(out) / f"{label}.json"
-        done = subprocess.run([droplat, "drop", str(result_path), str(Path(out) / "shots"), str(pid), str(file_path), label, "10"],
+        done = subprocess.run([droplat, "drop", str(result_path), str(Path(out) / "shots"), str(pid), str(file_path), label, "20", target],
                               timeout=420)
         stream.terminate()
         try:
@@ -237,15 +237,21 @@ def journey(process, socket_path, env, app, run_out, smoke_report):
             shutil.copyfile(base, path)
             made.append(path)
             new_chat(socket_path)
-            drop(process.pid, f"fresh{index + 1}", path, report)
+            # NIGHTLY has two composers (the Chief page's and the agent chat's): alternate, so both get numbers.
+            target = ("chief", "agent")[index % 2]
+            if last is not None:
+                # Hide the last pass's movie under a dot name, so Finder shows one recording as on Leo's Desktop.
+                last.rename(folder / f".droplat-{last.name}")
+            drop(process.pid, f"fresh{index + 1}-{target}", path, report, target)
             last = path
-        for again in (1, 2):
+        for again, target in ((1, "chief"), (2, "agent")):
             new_chat(socket_path)
-            drop(process.pid, f"same{again}", last, report)
+            drop(process.pid, f"same{again}-{target}", last, report, target)
     finally:
         (Path(out) / "droplat.json").write_text(json.dumps(report, indent=2, sort_keys=True))
         # The helper hides a movie under a dot name while it pictures the folder; a stopped helper can leave it so.
-        for path in made + [folder / f".droplat-{p.name}" for p in made] + [folder / ".base.mov.tmp"]:
+        # Finder writes .DS_Store into the folder it showed (this run made the folder, so its .DS_Store is ours too).
+        for path in made + [folder / f".droplat-{p.name}" for p in made] + [folder / ".base.mov.tmp", folder / ".DS_Store"]:
             try:
                 path.unlink()
             except OSError:
