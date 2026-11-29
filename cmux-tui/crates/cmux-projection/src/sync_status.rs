@@ -12,7 +12,8 @@
 //!   flight, a retry) are never shown.
 //! - **full sync progress**: of every file of the tree, how many and how many bytes are held,
 //!   the bulk copy's rate and an ETA, whether it is done, and why it stopped when it did
-//!   ([`Paused`]). A tree bigger than the copy's share of the cache never completes:
+//!   ([`Paused`]). A tree bigger than the copy's budget (the free disk above the content store's
+//!   floor and a reserve, or the cache's share without a store) never completes:
 //!   [`Full::online_only_past_bytes`] says so, with the byte budget, instead of a progress bar
 //!   that never ends.
 //!
@@ -128,8 +129,9 @@ pub struct Full {
     pub done: bool,
     /// Why it is not moving, when it is not done and not running (none otherwise).
     pub paused: Option<Paused>,
-    /// The copy's byte budget, when the tree does not fit it: past this many cached bytes the rest
-    /// stays online-only (fetched on read), and `done` never comes.
+    /// The copy's byte budget, when the tree does not fit it: past this many bytes held on the
+    /// machine (the content store's, or the cache's without one) the rest stays online-only
+    /// (fetched on read), and `done` never comes.
     pub online_only_past_bytes: Option<u64>,
 }
 
