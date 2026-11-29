@@ -134,14 +134,16 @@ def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> st
              "--mode", "bypassPermissions", "--prompt", "Reply with only the word ready."]
     deadline = time.monotonic() + START_DEADLINE_S
     attempts = receipt.setdefault("start_attempts", [])
-    last, n = "", 0
+    last = first_text = ""
+    n = 0
     while time.monotonic() < deadline:
         n += 1
         limit = FIRST_START_TIMEOUT_S if n == 1 else max(30.0, min(120.0, deadline - time.monotonic()))
         t0 = time.monotonic()
         code, answer, text = call(cli, env, words, timeout=limit)
         took = round((time.monotonic() - t0) * 1000)
-        (out / f"start-{n}.json").write_text(text + "\n")
+        (out / f"start-{n}.json").write_text(f"exit {code}\n{text}\n")
+        (out / "start.json").write_text(text + "\n")
         attempts.append({"attempt": n, "exit": code, "ms": took, "timeout_s": round(limit)})
         body = payload(answer)
         sid = body.get("session_id") or body.get("sessionId") or body.get("id")
@@ -154,7 +156,8 @@ def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> st
                 first = attempts[0]
                 print(f"CMV start: attempt 1 timed out after {first['ms'] / 1000:.0f}s but created {sid}")
                 return sid
-        last = text
+        first_text = first_text or text
+        last = text if n == 1 else f"try 1: {first_text[-280:]} | try {n}: {text[-280:]}"
         time.sleep(3)  # the copy's daemon may still be starting
     raise NoChat(last[-600:])
 
