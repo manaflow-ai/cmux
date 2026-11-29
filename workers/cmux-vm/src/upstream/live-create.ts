@@ -95,7 +95,10 @@ const providerTimings = (answer: unknown): { readonly providerTotalMs?: number; 
 export const admitSend = (admission: CreateAdmissionClient | undefined, holder: string, phases: TimedPhases | undefined, background: boolean, tenant?: string, deadlineAt?: number, takes?: "create" | "spare" | "start"): Effect.Effect<Effect.Effect<void>, UpstreamError> => {
   if (admission === undefined) return Effect.succeed(Effect.void);
   if (background && phases !== undefined) phases["admitBackground"] = true;
-  return timedPhase(phases, "admitWaitMs", Effect.tryPromise(() => admission.admit(holder, background, tenant, deadlineAt, takes))).pipe(
+  return timedPhase(phases, "admitWaitMs", Effect.tryPromise(() => admission.admit(holder, background, tenant, deadlineAt, takes)).pipe(
+    // The caller gave up while this create queued: leave the queue (or give back a slot just granted) at once.
+    Effect.onInterrupt(() => Effect.tryPromise(() => admission.release(holder)).pipe(Effect.ignore)),
+  )).pipe(
     Effect.matchEffect({
       onFailure: () => logTimedEvent("vm_create_admission_unavailable", { vmId: holder }).pipe(Effect.flatMap(() => Effect.fail(new UpstreamError({ operation: CREATE_QUEUE_FULL, status: null })))),
       onSuccess: (outcome) => {
