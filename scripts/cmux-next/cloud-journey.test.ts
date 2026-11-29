@@ -1352,6 +1352,36 @@ describe("guest carrier timeline", () => {
     expect(guestTimeline("", 10_000, 20_000, 20_100)).toBe("after create's answer (±50 ms): no guest clock read");
   });
 
+  test("acpmux's daemon.log says why it stopped, on the same clock, and probe.json gets only its kind", () => {
+    // Bound at 1_000 ms after boot, create answered at 10_000; acpmux was told to stop 2 s after that.
+    const home = mkdtempSync(join(tmpdir(), "guest-acpmux-"));
+    mkdirSync(join(home, ".acpmux"));
+    writeFileSync(join(home, ".acpmux", "daemon.log"), [
+      "2026-11-29T01:00:05.000000Z  INFO acpmux listening",
+      "2026-11-29T01:00:12.000000Z  WARN \x1b[2mstopping: SIGTERM from 4242 (cmux-tui acp daemon start)\x1b[0m",
+      "2026-11-29T01:00:12.500000Z  INFO listeners handed over: stopped accepting; the next daemon serves them",
+    ].join("\n").replaceAll("\\x1b", "\x1b") + "\n");
+    try {
+      const r = spawnSync("sh", ["-c", journey.GUEST_CARRIER_TIMELINE], { env: { ...process.env, HOME: home, TZ: "UTC" }, encoding: "utf8" });
+      const acpmux = r.stdout.split("\n").filter((l) => l.startsWith("acpmux "));
+      const t0 = Date.parse("2026-11-29T01:00:10.000Z");
+      expect(acpmux).toEqual([
+        `acpmux ${t0 + 2_000} stopping: SIGTERM from 4242 (cmux-tui acp daemon start)`,
+        `acpmux ${t0 + 2_500} listeners handed over: stopped accepting; the next daemon serves them`,
+      ]);
+      // The guest's wall clock is right and it booted at t0 - 9_000; create answered at t0.
+      const out = [`guest_now ${t0 + 1_000} 10000`, ...acpmux].join("\n");
+      expect(guestTimeline(out, t0, t0 + 1_000, t0 + 1_000)).toBe(
+        "after create's answer (±0 ms): guest boot -9000 ms; "
+        + 'acpmux "stopping: SIGTERM from 4242 (cmux-tui acp daemon start)" +2000 ms; '
+        + 'acpmux "listeners handed over: stopped accepting; the next daemon serves them" +2500 ms');
+      expect(journey.guestTimelineFacts(out, t0, t0 + 1_000, t0 + 1_000).events).toEqual([
+        { event: "guest boot", ms: -9000 }, { event: "acpmux:sigterm", ms: 2000 }, { event: "acpmux:handover", ms: 2500 }]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   test("the journal field reader reads a message past its escaped quotes", () => {
     const line = '{"__MONOTONIC_TIMESTAMP":"5900000","MESSAGE":"carrier \\"relay:0\\" registered","X":"y"}';
     const r = spawnSync("awk", [`${JOURNAL_FIELD} { print field("MESSAGE") "|" field("__MONOTONIC_TIMESTAMP") "|" field("missing") }`], { input: `${line}\n`, encoding: "utf8" });

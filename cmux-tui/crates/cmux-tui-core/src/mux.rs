@@ -928,7 +928,7 @@ pub struct Mux {
     pub(crate) workspace_delta: crate::server::list_workspaces_delta::WorkspaceDelta,
     /// Guarded chat moves (`agent-transfer-v1`, server/agent_transfer.rs).
     #[cfg(unix)]
-    pub(crate) agent_transfers: crate::server::agent_transfer::AgentTransfers,
+    pub(crate) agent_transfers: crate::agent_transfer_state::AgentTransfers,
     /// A Cloud machine's agents' requests for files of the person's Mac
     /// (`access-request-v1`, server/agent_transfer/access_requests.rs).
     #[cfg(unix)]

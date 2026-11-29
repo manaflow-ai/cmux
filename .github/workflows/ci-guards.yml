@@ -1372,6 +1372,7 @@ jobs:
         # GitHub read is asked again after a refusal that can change (gh_http.py).
         run: |
           python3 tests/test_ci_no_github_token_polling.py
+          python3 tests/test_ci_no_github_token_own_run_reads.py
           python3 tests/test_ci_no_bare_urlopen.py
           python3 tests/test_ci_gh_http.py
 

@@ -11,21 +11,10 @@ import UIKit
 @MainActor
 final class NextDisplayFrame: NSObject {
     /// Schedules `work` for the next frame. Callers coalesce: they schedule once and gather
-    /// what arrives until it runs.
+    /// what arrives until it runs, so a frame that never ran would hold everything after it.
     static func schedule(_ work: @escaping @MainActor () -> Void) {
         #if os(iOS)
-        // A display link does not tick in the background or on a locked screen; a link to the
-        // Mac stays up there, so its updates go on at the next main-actor turn.
-        guard UIApplication.shared.applicationState != .background else {
-            Task { @MainActor in work() }
-            return
-        }
-        let frame = NextDisplayFrame(work)
-        let link = CADisplayLink(target: frame, selector: #selector(tick(_:)))
-        frame.link = link
-        waiting.append(frame)
-        observeBackground()
-        link.add(to: .main, forMode: .common)
+        Scheduler.shared.schedule(work)
         #else
         Task { @MainActor in work() }
         #endif
@@ -38,23 +27,73 @@ final class NextDisplayFrame: NSObject {
     }
 
     #if os(iOS)
-    /// Frames scheduled and not yet run: going to the background runs them, since their links
-    /// stop ticking until the app is active again.
-    private static var waiting: [NextDisplayFrame] = []
-    private static var backgroundObserver: (any NSObjectProtocol)?
-    private var link: CADisplayLink?
+    /// The frames scheduled and not yet run, and the app state they follow. The app has one
+    /// (`shared`, on the default notification center); a test makes its own.
+    ///
+    /// A display link stops ticking in the background, and the app gives no promise for the
+    /// steps on the way there (inactive: the app switcher, Control Center, a call banner, a lock
+    /// starting). So in the background the work runs at the next main-actor turn, and the frames
+    /// still waiting when the app starts to leave the foreground run then: at `willResignActive`,
+    /// and again at `didEnterBackground` for any scheduled in between. A frame never waits on a
+    /// link longer than the app stays active.
+    @MainActor
+    final class Scheduler {
+        static let shared = Scheduler(center: .default) { UIApplication.shared.applicationState == .background }
 
-    private static func observeBackground() {
-        guard backgroundObserver == nil else { return }
-        backgroundObserver = NotificationCenter.default.addObserver(
-            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
-        ) { _ in
-            MainActor.assumeIsolated {
-                let frames = waiting
-                for frame in frames { frame.run() }
+        /// Where the app-state posts come from (`shared`: the default center, UIKit's).
+        let center: NotificationCenter
+        private let isInBackground: @MainActor () -> Bool
+        private var waiting: [NextDisplayFrame] = []
+        private var observers: [any NSObjectProtocol] = []
+
+        init(center: NotificationCenter, isInBackground: @escaping @MainActor () -> Bool) {
+            self.center = center
+            self.isInBackground = isInBackground
+        }
+
+        /// Frames scheduled and not yet run.
+        var waitingCount: Int { waiting.count }
+
+        func schedule(_ work: @escaping @MainActor () -> Void) {
+            // A display link does not tick in the background or on a locked screen; a link to the
+            // Mac stays up there, so its updates go on at the next main-actor turn.
+            guard !isInBackground() else {
+                Task { @MainActor in work() }
+                return
+            }
+            let frame = NextDisplayFrame(work)
+            let link = CADisplayLink(target: frame, selector: #selector(NextDisplayFrame.tick(_:)))
+            frame.link = link
+            frame.scheduler = self
+            waiting.append(frame)
+            observeLeavingTheForeground()
+            link.add(to: .main, forMode: .common)
+        }
+
+        private func observeLeavingTheForeground() {
+            guard observers.isEmpty else { return }
+            // On the main queue: a post from the main thread (UIKit's) runs the frames before it
+            // returns, and one from another thread hops to main instead of trapping.
+            for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification] {
+                observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.runWaiting() }
+                })
             }
         }
+
+        /// Runs every frame still waiting for its link, now.
+        private func runWaiting() {
+            let frames = waiting
+            for frame in frames { frame.run() }
+        }
+
+        fileprivate func remove(_ frame: NextDisplayFrame) {
+            waiting.removeAll { $0 === frame }
+        }
     }
+
+    private var link: CADisplayLink?
+    private weak var scheduler: Scheduler?
 
     /// The link holds its target until invalidated: one tick, then both go.
     @objc private func tick(_ link: CADisplayLink) {
@@ -64,7 +103,7 @@ final class NextDisplayFrame: NSObject {
     private func run() {
         link?.invalidate()
         link = nil
-        Self.waiting.removeAll { $0 === self }
+        scheduler?.remove(self)
         let work = work
         self.work = nil
         work?()

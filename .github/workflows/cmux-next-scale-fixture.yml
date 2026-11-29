@@ -100,6 +100,12 @@ jobs:
           # controller's client, sha256-checked against its manifest as split-table does.
           CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
           LOCAL_CLIENT_ONLY: ${{ vars.CI_SCALE_FIXTURE_LOCAL_CLIENT || '0' }}
+          # Build first (the controller's measure_build_first.go): the step builds the app at light class into the
+          # worker's app cache, then queues again exclusive, pinned to that worker, and holds the GUI Mac only to
+          # measure. 11-29: a scale-fixture step held a display Mac 3,351 s, about 2,900 s of it compiling, and 121
+          # such steps waited in the exclusive queue at once. A client without --build-first runs one step as before.
+          # CI_SCALE_FIXTURE_BUILD_FIRST=0 turns it off.
+          BUILD_FIRST: ${{ vars.CI_SCALE_FIXTURE_BUILD_FIRST || '1' }}
         run: |
           # The default shell is bash -e: without +e the 75 from a queue timeout ends the step
           # before the fail-open branch below reads it (run 46101042567 failed that way).
@@ -135,12 +141,16 @@ jobs:
           if [[ "$DETACH" != 0 && "$usage" == *--detach* ]]; then
             detach=(--repo "$GITHUB_REPOSITORY" --report-check "$REPORT_CHECK" --detach)
           fi
+          build_first=()
+          if [[ "$BUILD_FIRST" != 0 && "$usage" == *--build-first* ]]; then
+            build_first=(--build-first)
+          fi
           # --priority pr ranks it with agent tag builds; a step still queued after 30 min is cancelled
           # and the check passes with a warning (the exclusive class's p90 queue wait ran to hours).
           "$client" run --class exclusive --measurement --label measure --display --priority pr \
             --script scripts/measure/split-spring.sh --ref "$SHA" --timeout 4800 --queue-timeout 1800 \
             --key "scale-fixture-$SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            --artifact artifacts/split-spring/report.json ${detach[@]+"${detach[@]}"} \
+            --artifact artifacts/split-spring/report.json ${detach[@]+"${detach[@]}"} ${build_first[@]+"${build_first[@]}"} \
             --arg=--suite=scale-fixture --arg="--workspaces=$WORKSPACES" 2>&1 | tee "$out/run.log"
           rc="${PIPESTATUS[0]}"
           if [[ ${#detach[@]} -gt 0 ]] && grep -q ') detached; check run' "$out/run.log"; then

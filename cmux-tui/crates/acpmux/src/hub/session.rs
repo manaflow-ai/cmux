@@ -564,8 +564,8 @@ pub struct Session {
     /// Bumps on every sign of the model and every new or held count (`stalled_turn.rs`): a
     /// stalled end decided at one value is not carried out at another.
     pub(super) stalled_gen: AtomicU64,
-    /// The turn a refused sign-in's end is scheduled for (`turn_retry.rs`): its later retries
-    /// schedule no second end.
+    /// The turn a forced retry end is scheduled for (`turn_retry.rs`: a refused sign-in, a route
+    /// that never answered): its later retries schedule no second end.
     pub(super) sign_in_refused_turn: StdMutex<Option<String>>,
     /// The running turn's prompt line until Claude Code starts it (`queued_turn.rs`).
     pub(super) queued_prompt: StdMutex<super::queued_turn::QueuedPrompt>,

@@ -471,6 +471,55 @@ async fn an_unprompted_chat_reads_zero_tokens_not_null() {
     assert!(stats("resumed").is_none(), "a resumed conversation's spend is not known zero");
 }
 
+/// A chat whose every turn ended with its agent gone before it answered (`agent.exited`: a
+/// launcher that cannot start, a missing binary) never called a model, and Claude Code writes
+/// its transcript before its first call: it reads zero tokens, not null, with or without an
+/// agent session id. A chat with any other turn whose transcript is missing stays unmeasured.
+#[tokio::test]
+async fn a_chat_whose_agent_never_ran_reads_zero_tokens_not_null() {
+    let home = tempfile::tempdir().unwrap();
+    let mut cfg = Config::default();
+    let mut profile = cfg.harnesses.get("claude").cloned().unwrap_or_else(|| {
+        serde_json::from_value(json!({ "argv": ["claude-agent-acp"] })).unwrap()
+    });
+    profile.env.insert("CLAUDE_CONFIG_DIR".into(), home.path().display().to_string());
+    cfg.harnesses.insert("claude".into(), profile);
+    let hub = Hub::new(cfg, Box::new(crate::store::MemoryStore::default()));
+    let now = crate::store::now_ms();
+    let exited = json!({ "status": "failed", "errorKind": "agent.exited",
+        "errorText": "Failed to find executable /usr/local/bin/claude" });
+    let completed = json!({ "status": "completed", "stopReason": "end_turn" });
+    let chats: [(&str, Option<&str>, Vec<&serde_json::Value>); 4] = [
+        ("exited", Some("sid-exited"), vec![&exited, &exited]),
+        ("exited-no-sid", None, vec![&exited]),
+        ("ran-then-exited", Some("sid-ran"), vec![&completed, &exited]),
+        ("still-running", Some("sid-running"), vec![&exited]),
+    ];
+    for (id, sid, results) in chats {
+        let mut m = meta(id, "claude", sid, "idle", now - 1_000);
+        for (seq, result) in results.iter().enumerate() {
+            m.harness_failures.observe(result, seq as u64 + 1, now);
+        }
+        // A second turn still in flight has no result yet.
+        m.turn_count = results.len() as u64 + u64::from(id == "still-running");
+        hub.store.save(&m).unwrap();
+        hub.insert_test_session(m);
+    }
+    hub.refresh_usage_stats().await;
+    let stats = |id: &str| {
+        let session = hub.session_by_id(id).unwrap();
+        hub.usage_stats_of(&session, &session.meta())
+    };
+    for id in ["exited", "exited-no-sid"] {
+        let zero =
+            stats(id).unwrap_or_else(|| panic!("{id}: its agent never ran, so it has stats"));
+        assert_eq!((zero.tokens24h, zero.calls24h), (Some(0), Some(0)), "{id}");
+        assert_eq!(zero.tokens_by_model_previous_utc_hour, Some(Default::default()), "{id}");
+    }
+    assert!(stats("ran-then-exited").is_none(), "a turn ran and its transcript is missing");
+    assert!(stats("still-running").is_none(), "a turn in flight may have called its model");
+}
+
 /// Every turn's end reads its chat's usage: the catalog's prices are built once for the catalog
 /// in use, not again per read, and are the ones a fresh build gives.
 #[tokio::test]

@@ -953,6 +953,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             take_back,
             from_snapshot,
             as_harness,
+            send_env,
         }) => {
             if abort {
                 return super::session_move::end_stale(
@@ -979,6 +980,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                 slow_ok,
                 from_snapshot,
                 as_harness,
+                send_env,
             };
             super::session_move::run(args, json_out).await
         }

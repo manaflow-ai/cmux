@@ -172,3 +172,21 @@ it("refuses a same-key retry the send fence will refuse before it takes a slot, 
     log.restore();
   }
 });
+
+it("gives a create's slot back once when an accepted (202) create answers, so the next create takes it", async () => {
+  // The slot goes back at the 45 s budget or when the call ends, whichever is first (upstream/live-create.ts): once.
+  const inner = admission({ cap: 1, queueWaitMs: QUEUE_WAIT_MS, leaseMs: 130_000 });
+  let releases = 0;
+  const counted = { ...inner, release: (holder: string) => { releases++; return inner.release(holder); } };
+  const t = (current = await makeHarness({ createAdmission: counted }));
+  const key = await t.addKey("team_alpha", ["vm:write"]);
+  t.upstream.faults.slowCreates = 1;
+  const create = (name: string) => t.request("/v1/vms", { ...bearer(key), "idempotency-key": name }, { method: "POST", body: { labels: { role: "burst" } } });
+  const started = performance.now();
+  expect((await create("accepted")).status).toBe(201);
+  // At its answer, not at the 45 s slot timer (a timer fiber that could not be interrupted held every create 45 s).
+  expect(performance.now() - started).toBeLessThan(10_000);
+  expect(releases).toBe(1);
+  expect((await create("next")).status).toBe(201);
+  expect(releases).toBe(2);
+});
