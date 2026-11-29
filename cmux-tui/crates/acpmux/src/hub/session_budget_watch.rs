@@ -143,11 +143,14 @@ impl Hub {
             Action::Warn => (
                 format!("Disk budget passed: {used} of {}", gib(budget)),
                 format!(
-                    "Processes in {} have written and kept {} ({} in this session's temporary \
-                     directory). Delete what you no longer need; if the host's disk gets low, the \
-                     top writer's process group is stopped until space comes back.",
+                    "Processes in {} wrote {} in the last {} h and did not delete it before \
+                     writeback ({} in this session's temporary directory). Deleting a file later \
+                     does not lower this count; it ages out. Delete what you no longer need; if \
+                     the host's disk gets low, the top writer's process group is stopped until \
+                     space comes back.",
                     sample.scope,
                     gib(sample.written),
+                    session_disk::WINDOW.as_secs() / 3600,
                     gib(sample.tmp)
                 ),
             ),
@@ -410,22 +413,5 @@ pub(crate) fn status() -> Value {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{HELD_MAX, hold, take_held};
-
-    /// A held notice rides the next prompt once, and a chat holds at most `HELD_MAX`, newest kept.
-    #[test]
-    fn a_held_notice_rides_the_next_prompt_once() {
-        let id = "s-budget-held-test";
-        assert_eq!(take_held(id), None);
-        for n in 0..HELD_MAX + 2 {
-            hold(id, format!("notice {n}"));
-        }
-        let text = take_held(id).expect("held");
-        assert!(!text.contains("notice 0") && !text.contains("notice 1"), "{text}");
-        assert!(
-            text.starts_with("notice 2") && text.ends_with(&format!("notice {}", HELD_MAX + 1))
-        );
-        assert_eq!(take_held(id), None, "taken once");
-    }
-}
+#[path = "session_budget_watch_tests.rs"]
+mod tests;

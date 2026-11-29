@@ -26,13 +26,18 @@ cmux-hop-relay: hop/1 UDP relay PoP (docs/cmux-next/relay-pop-hop.md)
 
   cmux-hop-relay serve --bind ADDR (--secret-file F | --open) [--public-ip IP]
                        [--leg-rate-kbit N] [--lifetime-s N] [--health ADDR] [--stats-every-ms N]
+                       [--relay-bind-ip IP]
       BIND allocations on ADDR; each gets a relayed UDP port on --public-ip (default ADDR's IP).
+      [--relay-bind-ip IP] binds relayed ports on IP and still reports --public-ip (1:1 NAT).
       --open takes any ticket (netlab only). --leg-rate-kbit drains the phone leg at N kbit/s
       (0: unlimited) so R5 coalescing engages under congestion. --health serves per-leg stats
       as JSON; --stats-every-ms logs one `hop-relay stats {json}` line per allocation.
   cmux-hop-relay ticket --secret-file F --session S [--ttl-s N]
   cmux-hop-relay forward --phone ADDR --mac ADDR
       Plain UDP forwarder (today's TURN data plane), the bench's BEFORE.
+  cmux-hop-relay stun-check HOST:PORT [--tries N] [--timeout-ms N]
+      Ask a PoP's control port for this host's public address (RFD 0223 regional broker):
+      one JSON line (answered, reflexive, rtt_ms_p50/p95); exit 1 unless every try answered.
 ";
 
 fn args() -> Vec<String> {
@@ -71,6 +76,10 @@ async fn main() -> anyhow::Result<()> {
             let config = PopConfig {
                 bind,
                 public_ip: parse(&args, "--public-ip", bind.ip())?,
+                relay_bind_ip: flag(&args, "--relay-bind-ip")
+                    .map(str::parse)
+                    .transpose()
+                    .map_err(|_| anyhow!("bad value for --relay-bind-ip"))?,
                 authority,
                 leg_rate_kbit: parse(&args, "--leg-rate-kbit", 0)?,
                 lifetime: Duration::from_secs(parse(&args, "--lifetime-s", 600)?),
@@ -120,6 +129,25 @@ async fn main() -> anyhow::Result<()> {
             tokio::select! {
                 r = f.run() => r?,
                 _ = tokio::signal::ctrl_c() => {}
+            }
+            Ok(())
+        }
+        Some("stun-check") => {
+            let target = args
+                .get(1)
+                .filter(|a| !a.starts_with("--"))
+                .ok_or_else(|| anyhow!("stun-check HOST:PORT"))?;
+            let tries: usize = parse(&args, "--tries", 5)?;
+            let wait = Duration::from_millis(parse(&args, "--timeout-ms", 2000)?);
+            let report = cmux_hop_relay::stun_check::check(target, tries.max(1), wait).await?;
+            println!("{}", report.json());
+            if report.answered() < report.tries.len() {
+                bail!(
+                    "{} of {} binding requests to {} answered",
+                    report.answered(),
+                    report.tries.len(),
+                    report.target
+                );
             }
             Ok(())
         }
