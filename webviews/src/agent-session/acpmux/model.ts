@@ -846,6 +846,9 @@ export type AcpmuxRow = {
   doingSendSession?: string;
   doingDraft?: boolean;
   untimed?: boolean;
+  /// The live line under a running turn's "Working for" header (turns.ts `shapeLiveTurn`,
+  /// `sentHeader`): that header says what the chat waits on, so the line does not say it again.
+  headed?: boolean;
   /// The live line's turn, by its prompt's row id (conversation/thinkingVerbs.ts): kept from send to
   /// the echo, so the line's verb stays one word for the whole turn.
   verbKey?: string;
