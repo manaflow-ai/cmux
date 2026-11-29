@@ -44,6 +44,23 @@ import crate_results  # noqa: E402
 from test_ci_post_merge_checks import BASE, branch_matches, load_workflows, triggers  # noqa: E402
 
 
+class WebTestsLandGateTest(unittest.TestCase):
+    """The four web test shards are tier 2 (cmuxterm-hq RFD 0200 rollback rule): a landing head whose change reaches
+    web/ runs them (land_gate); one that touches none of their inputs does not."""
+
+    def test_web_change_routes_all_four_shards_at_land(self) -> None:
+        t = ci_steps.load()
+        routed = ci_steps.nightly_gate_steps(t, ["web/app/page.tsx"], ["linux"])
+        for n in "1234":
+            self.assertTrue(t.steps[f"web-tests-{n}"].land_gate, n)
+            self.assertIn(f"web-tests-{n}", routed)
+
+    def test_unrelated_change_routes_none(self) -> None:
+        t = ci_steps.load()
+        routed = ci_steps.nightly_gate_steps(t, ["cmux-tui/crates/x/src/lib.rs"], ["linux"])
+        self.assertFalse([n for n in routed if n.startswith("web-tests-")])
+
+
 class VmImagePinsLandGateTest(unittest.TestCase):
     """A change a web test reads runs that test on its landing head (vm-image-pins, land_gate). 11-28: #64653,
     #64833 and #63946 landed with every web check skipped, and vm-image-manifest / vm-image-cmux-vm-lock went red in
@@ -341,8 +358,9 @@ class NightlyGateTest(unittest.TestCase):
         # web-typecheck stayed red on feat-cmux-next until #62788.
         start, why, (jobs, only) = self.landing(["web/tests/vm-image-pin-cmux-tui.test.ts"])
         self.assertIn("pr-pipeline.yml", start)
-        self.assertIn("runs only web-typecheck", why["pr-pipeline.yml"])
-        self.assertEqual((jobs, only), (["linux"], ["web-typecheck"]))
+        self.assertIn("runs only python-tests-reading-changes, web-typecheck", why["pr-pipeline.yml"])
+        # python-tests-reading-changes: a Python test reads this web test file (ci/test-reads.txt).
+        self.assertEqual((jobs, only), (["linux"], ["python-tests-reading-changes", "web-typecheck"]))
         start, why, (jobs, only) = self.landing(["docs/x.md"])
         self.assertNotIn("web-typecheck", only)
 
@@ -392,6 +410,25 @@ class NightlyGateTest(unittest.TestCase):
                 self.assertEqual(sorted(n for n in ci_steps.route(t, paths, pr_scope=True).get("linux", [])
                                         if n in names), want)
 
+    def test_a_workflow_change_runs_the_checks_job_structure_tests_on_the_pull_request(self) -> None:
+        # Retro r9360bd7c: #61222 changed runner labels in .github/runners.json and 25 workflows, merged green with the
+        # cmux-next.yml checks job skipped, and "Checks job structure" went red on the base tier (run 46069210764).
+        t = ci_steps.load()
+        for paths in ([".github/runners.json", ".github/workflows/cmux-next.yml"],
+                      [".github/workflows/nightly.yml"],
+                      ["tests/test_cmux_next_checks_workflow.py"],
+                      ["scripts/ci/cmux-next-slow-checks.txt"]):
+            with self.subTest(paths=paths):
+                self.assertIn("next-checks-structure", ci_steps.route(t, paths, pr_scope=True)["linux"])
+                self.assertIn("next-checks-structure", ci_steps.nightly_gate_steps(t, paths))
+        for paths in (["docs/x.md"], ["Packages/macOS/CmuxNext/Sources/A.swift"], ["webviews/src/a.tsx"]):
+            with self.subTest(paths=paths):
+                self.assertNotIn("next-checks-structure", ci_steps.route(t, paths, pr_scope=True).get("linux", []))
+        run = t.steps["next-checks-structure"].run
+        self.assertIn("new_red_only.sh", run)
+        self.assertIn("checks-structure", run)
+        self.assertIn("cmux-next-slow-checks.txt", run)
+
     def test_the_table_maps_the_nightly_causes(self) -> None:
         steps = ci_steps.load().steps
         # scripts/cmux-next/* also feeds the pre-push hook's fixtures (web-lint-hook-tests, whose nightly twin is the
@@ -431,7 +468,7 @@ class NightlyGateTest(unittest.TestCase):
         self.assertEqual(jobs, ["linux"])
         # page.tsx routes web-typecheck, a `land_gate` step; a plain web step (web-lint, web tests) stays off.
         # The idle daemon tests (cmux-next-idle-wakeups) read Cargo.lock but are tier B since 2026-11-28: post-merge.
-        self.assertEqual(only, ["web-typecheck", "rust-notices", "phone-speed-icount"])
+        self.assertEqual(only, ["python-tests-reading-changes", "web-typecheck", "rust-notices", "phone-speed-icount"])
         start, why, (jobs, only) = self.landing(["scripts/cmux-next/generate-third-party-notices.sh"])
         self.assertIn("nightly gate: runs only next-state-roots, web-lint-hook-tests, rust-notices", why["pr-pipeline.yml"])
         self.assertEqual((jobs, only), (["linux"], ["next-state-roots", "web-lint-hook-tests", "rust-notices"]))
@@ -531,10 +568,12 @@ class NightlyGateTest(unittest.TestCase):
                 # next-crash-safety (land_gate steps on every cmux-tui/crates/*/src .rs). The idle daemon tests read
                 # Cargo.lock but are tier B: post-merge. The .rs also reaches the privacy and egress registries
                 # (egress-scan-guards) and the spawn-owner ratchet (next-spawn-owner-ratchet, #64665), both land_gate.
+                # python-tests-reading-changes (inputs_from ci/test-reads.txt) joins when a Python test reads the file.
                 expected = {"cmux-tui/crates/cmux-terminal-projection/src/lib.rs":
-                                ["egress-scan-guards", "persisted-formats", "next-state-roots",
-                                 "next-spawn-owner-ratchet", "next-crash-safety", "phone-speed-icount"],
-                            "cmux-tui/Cargo.lock": ["rust-notices", "phone-speed-icount"]
+                                ["egress-scan-guards", "python-tests-reading-changes", "persisted-formats",
+                                 "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
+                                 "phone-speed-icount"],
+                            "cmux-tui/Cargo.lock": ["python-tests-reading-changes", "rust-notices", "phone-speed-icount"]
                             }.get(path, ["phone-speed-icount"])
                 self.assertEqual(only, expected)
 
@@ -1585,6 +1624,48 @@ class SetupTest(unittest.TestCase):
         self.assertIn("::error title=red::", out)
         self.assertNotIn("step big exited", out)
 
+    def test_remote_does_not_change_a_steps_result_key(self) -> None:
+        files = [("ci/run", "100755", "bbb")]
+        keys = []
+        for extra in ("", "remote = true\n"):
+            t = table(f'[step.a]\njob = "linux"\n{extra}run = "true"')
+            keys.append(ci_steps.step_key(t.steps["a"], t, files, "t", None, {}))
+        self.assertEqual(keys[0], keys[1])
+
+    def test_a_remote_step_runs_beside_the_others_not_after_them(self) -> None:
+        # swift-test-compile waited 632 to 788 s on a fleet verdict after every other linux step (it was `alone`).
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (f'[step.wait]\njob = "linux"\nremote = true\n'
+                    f'run = "echo start-wait >> {tmp}/log; sleep 0.6; echo end-wait >> {tmp}/log"\n'
+                    f'[step.a]\njob = "linux"\nrun = "sleep 0.2; echo end-a >> {tmp}/log"\n'
+                    f'[step.big]\njob = "linux"\nalone = true\nrun = "echo start-big >> {tmp}/log"\n')
+            code, out = self.run_job(table(body), "linux", workers=1)
+            self.assertEqual(code, 0, out)
+            log = Path(tmp, "log").read_text().split()
+        self.assertEqual(log[0], "start-wait", log)
+        self.assertLess(log.index("start-big"), log.index("end-wait"), log)
+        self.assertIn("::group::wait", out)
+
+    def test_a_blocking_failure_stops_a_running_remote_step(self) -> None:
+        body = ('[step.wait]\njob = "linux"\nremote = true\ntimeout = 600\nrun = "sleep 60"\n'
+                '[step.red]\njob = "linux"\nrun = "sleep 0.3; exit 3"\n')
+        start = time.monotonic()
+        code, out = self.run_job(table(body), "linux")
+        self.assertLess(time.monotonic() - start, 30, out)
+        self.assertEqual(code, 1, out)
+        self.assertIn("step wait stopped: blocking step red failed", out)
+
+    def test_alone_on_red_lets_a_remote_step_finish(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (f'[step.wait]\njob = "linux"\nremote = true\nrun = "sleep 0.6; touch {tmp}/wait"\n'
+                    '[step.red]\njob = "linux"\nrun = "exit 3"\n')
+            buffer = io.StringIO()
+            code = ci_steps.run_job(table(body), "linux", None, out=buffer, alone_on_red=True)
+            out = buffer.getvalue()
+            self.assertEqual(code, 1, out)
+            self.assertTrue(Path(tmp, "wait").exists(), out)
+        self.assertNotIn("stopped: blocking step", out)
+
     def test_alone_on_red_runs_the_alone_step_after_a_blocking_failure(self) -> None:
         # The post-merge batch has no re-run: on a base that stays red, a skipped alone step would never run.
         with tempfile.TemporaryDirectory() as tmp:
@@ -2187,7 +2268,11 @@ class PipelineTest(unittest.TestCase):
             with self.subTest(job=job):
                 self.assertTrue(web_jobs[job]["if"].endswith(
                     "&& (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') }}"))
-        self.assertEqual(web_jobs["web-tests"]["strategy"]["matrix"]["shard"], ["1/4", "2/4", "3/4", "4/4"])
+        # The shard list is every shard unless a post-merge probe names one (only: web-tests-N, cmux#66350).
+        shard = web_jobs["web-tests"]["strategy"]["matrix"]["shard"]
+        self.assertIn("'[\"1/4\",\"2/4\",\"3/4\",\"4/4\"]') }}", shard)
+        for n in range(1, 5):
+            self.assertIn(f"inputs.only == 'web-tests-{n}' && '[\"{n}/4\"]'", shard)
         pipeline = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
         uploads = {s.get("with", {}).get("name"): s for s in pipeline["jobs"]["linux"]["steps"] if "uses" in s}
         for shard in range(1, 5):
@@ -2416,7 +2501,7 @@ class MacJobTest(unittest.TestCase):
         # Leo, 2026-11-25: "stop waiting on ci to get these fucking things in" (the Mac queue was 175 deep).
         canary = ci_steps.load().steps["swift-canary"]
         self.assertEqual(canary.job, "linux")
-        self.assertTrue(canary.alone)
+        self.assertTrue(canary.remote)  # its fleet wait runs beside the other linux steps
         self.assertIn("scripts/ci/fleet_compile_result.py", canary.run)
         self.assertIn("--phase app-debug", canary.run)
         self.assertNotIn("swift build", canary.run)
@@ -2983,6 +3068,25 @@ class IosJobTest(unittest.TestCase):
         self.assertEqual(ci_steps.route(t, ["cmux-next-ios/CmuxKit/Sources/CmuxKit/A.swift"]).get("ios"),
                          ["ios-kit-macos", "ios-kit"])
 
+    def test_roaming_routes_its_cargo_closure(self) -> None:
+        from unittest.mock import patch
+        import ios_link_ffi_key
+
+        # The integration target builds dev dependencies too. Reuse the build-key
+        # walker so new path dependencies or vendored patches cannot silently skip it.
+        with patch.object(ios_link_ffi_key, "FFI", "cmux-next-ios/rust/crates/cmux-mobile-link"), \
+                patch.object(ios_link_ffi_key, "BUILT_TABLES",
+                             ("dependencies", "build-dependencies", "dev-dependencies")):
+            packages, roots = ios_link_ffi_key.closure("HEAD")
+        paths = [f"{pkg}/{leaf}" for pkg in packages for leaf in ("Cargo.toml", "src/lib.rs")]
+        paths += [f"{root}/{name}" for root in roots for name in ("Cargo.toml", "Cargo.lock")]
+        paths += ["cmux-tui/.cargo/config.toml", "cmux-next-ios/rust/.cargo/config.toml"]
+        table = ci_steps.load()
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertIn("ios-roaming-headless", ci_steps.route(table, [path], pr_scope=True).get("linux", []))
+        self.assertNotIn("ios-roaming-headless", ci_steps.route(table, ["webviews/README.md"], pr_scope=True).get("linux", []))
+
     def test_the_macos_swift_test_runs_beside_the_simulator_leg(self) -> None:
         # Goal ios-ci-under-5min: the kit's macOS swift test ran before the simulator leg in one step on one Mac;
         # now it is ios-kit-macos, which the `ios macos` job runs beside the `ios` job, and ios is the longer leg.
@@ -3078,6 +3182,17 @@ class IosMacosLegTest(unittest.TestCase):
         import ios_macos_leg
 
         self.assertEqual(ios_macos_leg.state({k: v for k, v in self.ENV.items() if k != "GH_TOKEN"}), "unknown")
+
+    def test_a_refusal_names_why(self) -> None:
+        # A bare "HTTP 403" told a spent token bucket, a secondary limit and an allow-list refusal apart by nothing.
+        import deadline_http
+        import ios_macos_leg
+
+        headers = deadline_http.Headers({"x-ratelimit-remaining": "0", "x-ratelimit-resource": "core"})
+        got = ios_macos_leg.refusal(b'{"message": "API rate limit exceeded for installation ID 9"}', headers)
+        self.assertEqual(got, "message='API rate limit exceeded for installation ID 9'; X-RateLimit-Remaining=0; "
+                              "X-RateLimit-Resource=core")
+        self.assertEqual(ios_macos_leg.refusal(b"<html>", deadline_http.Headers()), "message='<html>'")
 
     def test_it_turns_the_pages_until_it_finds_the_leg(self) -> None:
         import ios_macos_leg
