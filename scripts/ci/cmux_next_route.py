@@ -163,6 +163,8 @@ SWIFT_JOB_INPUTS = (
     "tests/test_check_app_personalities.sh",
     ".github/actions/setup-cmux-tui-rust/",
     ".github/actions/runner-cargo-home/",
+    # The warm target dir the sidebar layout reducer's cargo test sources on a self-hosted Mac (#66891).
+    "scripts/ci/fleet-rust-cache.sh",
     # check-app-ffi-pin.sh's sources (the pinned CCmuxAppFFI release) and the
     # sidebar layout reducer's cargo test.
     "cmux-tui/crates/cmux-app-ffi/",
@@ -325,6 +327,8 @@ BUNDLE_INPUTS = (
     "schemas/layout-grid/layout-grid.json",
     # The cloud catalog's wire types the Cloud page imports (src/pages/cloud/ops.ts).
     "clients/ts/cloud/src/generated.ts",
+    # The upstream-error vocabulary the failure card imports (src/agent-session/acpmux/failureCopy.ts, #62023).
+    "web/services/upstreamError.ts",
     "schemas/type-scale/type-scale.json",
     # The design scale the shared tooltip tokens import (src/ui/tooltipTokens.ts).
     "schemas/design-scale/design-scale.json",
