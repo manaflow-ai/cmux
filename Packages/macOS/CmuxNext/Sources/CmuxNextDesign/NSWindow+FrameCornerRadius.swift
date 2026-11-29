@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 
 extension NSWindow {
     /// Radius of this window's own corners: the one AppKit draws
@@ -9,8 +10,7 @@ extension NSWindow {
     /// a Chromium page masks itself to it, and a floating pane's corners follow it.
     public var frameCornerRadius: CGFloat {
         if styleMask.contains(.fullScreen) || !styleMask.contains(.titled) { return 0 }
-        let selector = NSSelectorFromString("_cornerRadius")
-        let reported = responds(to: selector) ? (value(forKey: "_cornerRadius") as? NSNumber).map { CGFloat($0.doubleValue) } : nil
+        let reported = (CheckedKVC.get("_cornerRadius", of: self) as? NSNumber).map { CGFloat($0.doubleValue) }
         return Metrics.drawnWindowCornerRadius(reported: reported, macOSMajor: Self.runningMacOSMajor)
     }
 
