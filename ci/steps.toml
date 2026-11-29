@@ -1783,9 +1783,12 @@ exit "$status"
 # old job uploaded only failed shards. Each shard is `alone`, as its old job had a runner to itself: four at once beside
 # the other linux steps on the pipeline's runner took 345 s a shard and timed out 16 tests (#54820's first runs).
 # One shard alone, 121 s on 8 CPUs.
+# Tier 2 (cmuxterm-hq RFD 0200, rollback rule; 11-22..29 the batch's `web / Web tests` was named by 30 of 362 base-red
+# fixes): the four shards run once on a landing head whose change routes them (land_gate), not on every push.
 [step.web-tests-1]
 job = "linux"
 tier = "push"
+land_gate = true
 timeout = 360
 alone = true
 title = "Web tests (1/4)"
@@ -1817,6 +1820,7 @@ exit "$status"
 [step.web-tests-2]
 job = "linux"
 tier = "push"
+land_gate = true
 timeout = 360
 alone = true
 title = "Web tests (2/4)"
@@ -1848,6 +1852,7 @@ exit "$status"
 [step.web-tests-3]
 job = "linux"
 tier = "push"
+land_gate = true
 timeout = 360
 alone = true
 title = "Web tests (3/4)"
@@ -1879,6 +1884,7 @@ exit "$status"
 [step.web-tests-4]
 job = "linux"
 tier = "push"
+land_gate = true
 timeout = 360
 alone = true
 title = "Web tests (4/4)"
@@ -4809,6 +4815,9 @@ inputs = [
   "scripts/ci/ios-sim-pool.sh",
   # ios-sim-pool.sh off the tailnet: upload and submit by OIDC to the controller's public route.
   "scripts/ci/ios_sim_public.py",
+  "scripts/ci/fleet_client_fetch.py",
+  # ios_link_ffi.sh fetches the FFI from the fleet by OIDC with it.
+  "scripts/ci/fleet_ios_build.py",
   ".github/actions/setup-cmux-tui-rust/**",
   ".github/actions/runner-cargo-home/**",
   "cmux-tui/rust-toolchain.toml",
