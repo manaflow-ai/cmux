@@ -1142,7 +1142,13 @@ def scrub_hosts(body: str, hosts: list[str]) -> str:
     names = {n for h in hosts if h for n in (h, h.split(".")[0]) if len(n) >= 3}
     for n in sorted(names, key=len, reverse=True):
         body = re.sub(rf"(?<![\w.-]){re.escape(n)}(?![\w-])", "a fleet worker", body)
-    return body
+    return TAILNET_ADDR.sub("a fleet host", body)
+
+
+# A tailnet (CGNAT 100.64.0.0/10) address, with an optional scheme and port: cmux-ci's own errors name the controller
+# that way ("the queue at http://100.89.225.106:18765/status"), and a baseline-read error quoted into the proof made
+# public-body-guard refuse it on cmux#66329 (1266a3385b, 11-29), after both shards had passed.
+TAILNET_ADDR = re.compile(r"(?:https?://)?(?<![\d.])100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d{1,3}){2}(?::\d+)?(?:/\S*)?(?![\d.])")
 
 
 VISUAL_DIFF_START = "<!-- cmux-ios-visual-diff:start -->"
