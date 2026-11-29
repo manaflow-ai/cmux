@@ -14,9 +14,16 @@ measure_fetch_commit() {
   (( want > 1 )) && tip="$sha~$((want - 1))"
   git -C "$root" cat-file -e "$tip^{commit}" 2>/dev/null && return 0
   [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]] && depth=(--depth="$want")
-  for remote in origin "${CMUX_MEASURE_FETCH_URL:-https://github.com/manaflow-ai/cmux.git}"; do
-    [[ "$remote" == origin ]] && ! git -C "$root" remote get-url origin >/dev/null 2>&1 && continue
-    git -C "$root" fetch -q --no-tags --no-recurse-submodules ${depth[@]+"${depth[@]}"} "$remote" "$sha" && return 0
+  # No auto-maintenance: a fetch's detached `gc --auto` rewrites .git/shallow while the next arm's fetch reads it, and
+  # that fetch dies with "fatal: shallow file has changed since we read it" (the third arm of step c84d9c7c,
+  # hang-collector-note-stall.sh, 2026-11-29, after 7 h in the queue). One retry covers any other writer.
+  local try
+  for try in 1 2; do
+    for remote in origin "${CMUX_MEASURE_FETCH_URL:-https://github.com/manaflow-ai/cmux.git}"; do
+      [[ "$remote" == origin ]] && ! git -C "$root" remote get-url origin >/dev/null 2>&1 && continue
+      git -C "$root" -c gc.auto=0 -c maintenance.auto=false fetch -q --no-tags --no-recurse-submodules \
+        ${depth[@]+"${depth[@]}"} "$remote" "$sha" && return 0
+    done
   done
   echo "measure_fetch_commit: cannot fetch $sha from origin or ${CMUX_MEASURE_FETCH_URL:-https://github.com/manaflow-ai/cmux.git}" >&2
   return 1

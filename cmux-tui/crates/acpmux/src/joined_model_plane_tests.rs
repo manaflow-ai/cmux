@@ -378,3 +378,15 @@ fn a_remote_origin_claude_turn_not_logged_in_on_a_joined_machine_names_the_cause
         assert!(e.data.is_none(), "{message}");
     }
 }
+
+/// A launch whose headers carry the machine credential's placeholder is on the hub's route: its
+/// refused sign-in is the route's (`turn_retry.rs`, `route_refused`); one with a key of its own,
+/// or the placeholder of another secret, is not.
+#[test]
+fn a_launch_with_the_placeholder_is_on_the_route() {
+    let env = |k: &str, v: &str| BTreeMap::from([(k.to_owned(), v.to_owned())]);
+    assert!(routes(&env("ANTHROPIC_CUSTOM_HEADERS", &claude_headers("x-cmux-workspace-id: ws"))));
+    assert!(!routes(&env("ANTHROPIC_API_KEY", "sk-ant-own")));
+    assert!(!routes(&env("ANTHROPIC_API_KEY", "cmux-secret://ANTHROPIC_API_KEY")));
+    assert!(!routes(&BTreeMap::new()));
+}
