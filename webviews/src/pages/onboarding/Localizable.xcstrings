@@ -19849,10 +19849,10 @@
         "da": {"stringUnit": {"state": "translated", "value": "Sort sidebjælke, ét rundt skrivefelt."}},
         "de": {"stringUnit": {"state": "translated", "value": "Schwarze Seitenleiste, ein rundes Eingabefeld."}},
         "es": {"stringUnit": {"state": "translated", "value": "Barra lateral negra, un cuadro redondo."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Barre latérale noire, une saisie arrondie."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Barre latérale noire, une zone arrondie."}},
         "it": {"stringUnit": {"state": "translated", "value": "Barra laterale nera, un campo rotondo."}},
         "ja": {"stringUnit": {"state": "translated", "value": "黒いサイドバーと丸い入力欄。"}},
-        "km": {"stringUnit": {"state": "translated", "value": "របារចំហៀងខ្មៅ និងប្រអប់សរសេរមូល។"}},
+        "km": {"stringUnit": {"state": "translated", "value": "របារចំហៀងខ្មៅ ប្រអប់សរសេរមូលមួយ។"}},
         "ko": {"stringUnit": {"state": "translated", "value": "검은 사이드바와 둥근 입력창."}},
         "nb": {"stringUnit": {"state": "translated", "value": "Svart sidefelt, ett rundt skrivefelt."}},
         "pl": {"stringUnit": {"state": "translated", "value": "Czarny pasek boczny, okrągłe pole pisania."}},
@@ -19862,8 +19862,8 @@
         "tr": {"stringUnit": {"state": "translated", "value": "Siyah kenar çubuğu, yuvarlak yazma kutusu."}},
         "uk": {"stringUnit": {"state": "translated", "value": "Чорна бічна панель, кругле поле введення."}},
         "vi": {"stringUnit": {"state": "translated", "value": "Thanh bên đen, một ô soạn tròn."}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "黑色侧边栏，一个圆形输入框。"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "黑色側邊欄，一個圓形輸入框。"}}
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "黑色侧边栏，一个圆角输入框。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "黑色側邊欄，一個圓角輸入框。"}}
       }
     },
     "onboarding.makeItYours.bundle.codex": {
@@ -19903,21 +19903,21 @@
         "da": {"stringUnit": {"state": "translated", "value": "Én linje pr. chat, rundt skrivefelt."}},
         "de": {"stringUnit": {"state": "translated", "value": "Eine Zeile pro Chat, rundes Eingabefeld."}},
         "es": {"stringUnit": {"state": "translated", "value": "Una línea por chat, cuadro redondo."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Une ligne par discussion, saisie arrondie."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Une ligne par discussion, zone arrondie."}},
         "it": {"stringUnit": {"state": "translated", "value": "Una riga per chat, campo rotondo."}},
         "ja": {"stringUnit": {"state": "translated", "value": "チャットは1行ずつ、丸い入力欄。"}},
         "km": {"stringUnit": {"state": "translated", "value": "មួយបន្ទាត់ក្នុងមួយការជជែក ប្រអប់សរសេរមូល។"}},
         "ko": {"stringUnit": {"state": "translated", "value": "채팅마다 한 줄, 둥근 입력창."}},
         "nb": {"stringUnit": {"state": "translated", "value": "Én linje per chat, rundt skrivefelt."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Jedna linia na czat, okrągłe pole."}},
-        "pt-BR": {"stringUnit": {"state": "translated", "value": "Uma linha por chat, caixa redonda."}},
-        "ru": {"stringUnit": {"state": "translated", "value": "Одна строка на чат, круглое поле."}},
-        "th": {"stringUnit": {"state": "translated", "value": "หนึ่งบรรทัดต่อแชต ช่องพิมพ์ทรงกลม"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Jeden wiersz na czat, okrągłe pole."}},
+        "pt-BR": {"stringUnit": {"state": "translated", "value": "Uma linha por conversa, caixa redonda."}},
+        "ru": {"stringUnit": {"state": "translated", "value": "Одна строка на чат, круглое поле ввода."}},
+        "th": {"stringUnit": {"state": "translated", "value": "แชตละหนึ่งบรรทัด ช่องพิมพ์ทรงกลม"}},
         "tr": {"stringUnit": {"state": "translated", "value": "Sohbet başına bir satır, yuvarlak kutu."}},
-        "uk": {"stringUnit": {"state": "translated", "value": "Один рядок на чат, кругле поле."}},
-        "vi": {"stringUnit": {"state": "translated", "value": "Mỗi chat một dòng, ô soạn tròn."}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "每个对话一行，圆形输入框。"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "每個對話一行，圓形輸入框。"}}
+        "uk": {"stringUnit": {"state": "translated", "value": "Один рядок на чат, кругле поле введення."}},
+        "vi": {"stringUnit": {"state": "translated", "value": "Mỗi cuộc trò chuyện một dòng, ô soạn tròn."}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "每个对话一行，圆角输入框。"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "每個對話一行，圓角輸入框。"}}
       }
     },
     "onboarding.makeItYours.bundle.pick": {
