@@ -398,6 +398,7 @@ mod session_usage;
 mod settings_watch;
 pub(crate) mod settled_view;
 mod shared;
+mod turns_file;
 pub use shared::Shared;
 #[cfg(test)]
 mod shared_row_tests;
@@ -2781,6 +2782,7 @@ impl Hub {
             last_model_at: AtomicU64::new(0),
             silent_turn: StdMutex::new(None),
             turn_cap_timer: StdMutex::new(None),
+            last_wchan: StdMutex::new(None),
             inbox_state: Default::default(),
             inbox_loaded: AtomicBool::new(false),
             inbox_load: StdMutex::new(()),
