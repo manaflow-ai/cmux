@@ -7,7 +7,10 @@
 # needs --os macos, or it runs nothing on Linux. The other modes run on macOS only.
 # duress: the manual acpmux baseline + RFD0050 round, including ignored tests, on an exclusive
 # measurement worker (Linux or Mac). Unit checks run first; artifact is
-# .build/artifacts/acpmux-duress/duress-bench.json. No TEST_FILTER or SCOPE.
+# .build/artifacts/acpmux-duress/duress-bench.json. Its one argument is LEGS, not a test filter:
+# empty runs baseline,rfd0050 as before; a comma list of legs (cpu,fork,relay) runs those; `default`
+# runs the bench's own default set, every leg the host's OS can run (a full round of RFD 0124's
+# table: `--arg duress --arg default` on --os linux and --os macos). No SCOPE.
 # MODE: fmt (cargo fmt --check), clippy (-D warnings), test [FILTER] (cargo nextest, a
 # failed test reruns once alone: see workspace_tests), or all [FILTER];
 # test FILTER SCOPE: SCOPE names where the filter's tests are, so cargo builds only those test
@@ -96,7 +99,7 @@ fi
 mode="${1:-}"
 filter="${2:-}"
 case "$mode" in fmt|clippy|test|all|terminal|duress|panic|rd-host|rd-bench|rb-testhost|vm-cli|files-host|optchat-chief|screen|acpmux-hot|api-compat|api-compat-write|channel) ;; *) echo "usage: cmux-tui-rust-check.sh fmt|clippy|test|all|terminal|duress|panic|rd-host|rd-bench|rb-testhost|vm-cli|files-host|optchat-chief|screen|acpmux-hot|api-compat|api-compat-write|channel [TEST_FILTER]" >&2; exit 2 ;; esac
-if [[ ( "$mode" == api-compat* || "$mode" == panic || "$mode" == acpmux-hot || "$mode" == channel || "$mode" == duress ) && -n "$filter" ]]; then
+if [[ ( "$mode" == api-compat* || "$mode" == panic || "$mode" == acpmux-hot || "$mode" == channel ) && -n "$filter" ]]; then
   echo "error: $mode takes no TEST_FILTER" >&2
   exit 2
 fi
@@ -120,6 +123,21 @@ fi
 # that depends on them; the whole workspace when the change reaches the build, such as
 # Cargo.lock). `cmux-ci test --affected` sends it, sharded or not. An affected set with no
 # crate passes without building. It is a scope, not a TEST_FILTER.
+# duress's one argument is LEGS, not a test filter: read it here, before the filter checks below
+# (a leg list holds commas). Empty keeps the drill's pair; `default` passes no legs= word, so the
+# bench picks every leg this OS runs; else a comma list of leg names, nothing else.
+duress_legs=(legs=baseline,rfd0050)
+if [[ "$mode" == duress && -n "$filter" ]]; then
+  if [[ "$filter" == default ]]; then
+    duress_legs=()
+  elif [[ "$filter" =~ ^[a-z0-9]+(,[a-z0-9]+)*$ ]]; then
+    duress_legs=("legs=$filter")
+  else
+    echo "error: duress takes LEGS (a,b or default), not $filter" >&2
+    exit 2
+  fi
+  filter=""
+fi
 affected_base=""
 doc_exclude=()
 if [[ "$filter" == @affected=* ]]; then
@@ -1224,7 +1242,7 @@ if [[ "$mode" == duress ]]; then
   # Fail directly: a failed native counter check must not proceed to a load measurement.
   cargo test --locked --release -p acpmux --test duress_daemon
   ACPMUX_DURESS=1 cargo test --locked --release -p acpmux --test duress_daemon -- \
-    --ignored --nocapture duress_bench legs=baseline,rfd0050
+    --ignored --nocapture duress_bench ${duress_legs[@]+"${duress_legs[@]}"}
   test -s "$FAST_CHECKS_OUT/duress-bench.json"
   # The registered bench caller validates the report before recording measurement rows.
   cp "$FAST_CHECKS_OUT/duress-bench.json" "$duress_out/duress-bench.json"

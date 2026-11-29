@@ -24,7 +24,7 @@ pub(super) fn try_handle(
     let id = fields.remove("id");
     let facts = origin_gate::app_connection(mux, client);
     let result = (|| {
-        if !mux.control_clients.is_unix(client)
+        if !mux.control_clients().is_unix(client)
             || mux.is_remote_client(client)
             || !facts.verified_app
             || facts.agent
@@ -44,7 +44,7 @@ pub(super) fn try_handle(
             return Err("machine_catalog.owner_mismatch");
         }
         let publication = Publication::parse(Value::Object(fields), &mux.machine_public_id)?;
-        mux.control_clients.publish_machine_catalog(client, publication)
+        mux.control_clients().publish_machine_catalog(client, publication)
     })();
     let (ok, data, error, error_code) = match result {
         Ok(data) => (true, Some(data), None, None),

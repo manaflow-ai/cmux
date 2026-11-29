@@ -169,7 +169,9 @@ jobs:
 
       - name: cargo check with MSRV
         working-directory: cmux-tui
-        run: cargo +1.91.0 check --workspace --locked
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo +1.91.0 check --workspace --locked
 
       # Fail fast (both modes): a job that failed cancels the rest of the run, so
       # the other jobs stop instead of running on to a result that is already
@@ -487,6 +489,7 @@ jobs:
           log="$RUNNER_TEMP/empty-vt-src.log"
           # A separate target dir keeps this failing build script run out of the
           # cached workspace fingerprints used by clippy and the tests.
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           if CMUX_GHOSTTY_SRC="$empty" CARGO_TARGET_DIR="$RUNNER_TEMP/vt-src-guard-target" \
             cargo check -p ghostty-vt-sys >"$log" 2>&1; then
             cat "$log"
@@ -538,7 +541,9 @@ jobs:
       - name: cargo clippy
         working-directory: cmux-tui
         # cmux-holder-v3 is the frozen fixture of an old shipped holder: never edited, never linted.
-        run: cargo clippy --workspace --exclude cmux-holder-v3 --all-targets --locked --keep-going -- -D warnings
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo clippy --workspace --exclude cmux-holder-v3 --all-targets --locked --keep-going -- -D warnings
 
       # Panic ratchet (plans/cmux-next/rust-panic-free.md): production targets
       # only (--lib --bins), so tests, benches and build scripts stay free.
@@ -550,6 +555,7 @@ jobs:
         working-directory: cmux-tui
         run: |
           read -r -a panic_flags <<<"$(python3 ../scripts/cmux-next/rust_panic_ratchet.py --flags)"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo clippy --workspace --lib --bins --locked --message-format=json -- "${panic_flags[@]}" > "$RUNNER_TEMP/panic-clippy.jsonl"
           python3 ../scripts/cmux-next/rust_panic_ratchet.py --clippy-json "$RUNNER_TEMP/panic-clippy.jsonl"
 
@@ -571,6 +577,7 @@ jobs:
         working-directory: cmux-tui/crates/cmux-rd-ffi
         run: |
           cargo fmt --check || { echo "::warning title=cmux-rd-ffi rustfmt::not rustfmt-clean"; [[ "$CMUX_NEXT_STYLE_GUARDS" == warn ]] || exit 1; }
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo clippy --all-targets --locked -- -D warnings
           cargo test --locked
 
@@ -582,6 +589,7 @@ jobs:
         working-directory: cmux-tui/crates/cmux-layout-reducer-ffi
         run: |
           cargo fmt --check || { echo "::warning title=cmux-layout-reducer-ffi rustfmt::not rustfmt-clean"; [[ "$CMUX_NEXT_STYLE_GUARDS" == warn ]] || exit 1; }
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo clippy --all-targets -- -D warnings
           cargo test
           cd ../cmux-app-ffi
@@ -685,6 +693,7 @@ jobs:
           # tests live in the cmux_tui library (cmux-tui-lib, src/main.rs); the cmux-tui
           # bin's test binary has the same cmux_tui-<hash> name and none of
           # them, so it is not built here.
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test \
             -p cmux-tui-lib --lib \
             -p ghostty-vt --test terminal \
@@ -1257,22 +1266,29 @@ jobs:
 
       - name: Build the cmux-tui daemon and CLI
         working-directory: cmux-tui
-        run: cargo build --locked -p cmux-tui --bin cmux-tui
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo build --locked -p cmux-tui --bin cmux-tui
 
       # The shared Claude Code turn crate and the Cloud Chief's Rust turn runner
       # (its own workspace; the runner's tests drive the real binary on Linux).
       - name: chief-turn test suite
         working-directory: Native/OptChat/chief-turn
-        run: cargo test --locked
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test --locked
 
       - name: optchat-chief test suite
         working-directory: Native/OptChat/optchat-chief
-        run: cargo test --locked
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test --locked
 
       - name: Home view behavior test against a real daemon
         working-directory: Native/OptChat/optchat-chief
         run: |
           export CMUX_TUI_BIN="$GITHUB_WORKSPACE/cmux-tui/target/debug/cmux-tui"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test --locked --test home_view_daemon -- --ignored
 
       # The DM link of a non-default Chief (person-only selection, conflict
@@ -1282,6 +1298,7 @@ jobs:
         working-directory: Native/OptChat/optchat-chief
         run: |
           export CMUX_TUI_BIN="$GITHUB_WORKSPACE/cmux-tui/target/debug/cmux-tui"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test --locked --test dm_daemon -- --ignored
 
       # Fail fast (both modes): a job that failed cancels the rest of the run, so
@@ -1429,7 +1446,9 @@ jobs:
         # The reference plugin is an independent Cargo workspace, so the
         # daemon workspace test does not compile it. Keep this explicit check
         # in both hosted OS lanes.
-        run: cargo test --manifest-path bindings/examples/rust-agent-screen-detection/Cargo.toml --locked
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test --manifest-path bindings/examples/rust-agent-screen-detection/Cargo.toml --locked
 
 
       - name: focused Linux journal process-fence test
@@ -1479,6 +1498,7 @@ jobs:
           CMUX_TUI_FOCUSED_ALLOW_NONE_ON_HOST: "1"
         shell: bash
         run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           if [[ "$MODE" == "full" ]]; then
             # Process-heavy CLI tests can exceed the runner's child-process
             # limit on the smaller macOS and Windows matrix runners, and
@@ -1523,6 +1543,7 @@ jobs:
         working-directory: cmux-tui
         shell: bash
         run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           for test_name in \
             remote_cli::tests::iroh_route_candidates_keep_query_hints_isolated \
             remote_runtime::tests::route_auth_capability_is_derived_from_the_local_provider_registry
@@ -1540,7 +1561,9 @@ jobs:
         # Single-threaded: crossterm's colored tests mutate process env vars
         # (COLORTERM/NO_COLOR) and race each other under parallel test
         # threads, flaking test_parse_ansi_fg/bg intermittently.
-        run: cargo test --manifest-path vendor/crossterm/Cargo.toml --lib -- --test-threads=1
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test --manifest-path vendor/crossterm/Cargo.toml --lib -- --test-threads=1
 
       - name: smoltcp patch tests
         # Runs after a red `cargo test` step too, so one run shows every red,
@@ -1549,7 +1572,9 @@ jobs:
         working-directory: cmux-tui
         # vendor/smoltcp/CMUX_PATCH.md: the initial window is CUBIC's, so its tests run with it;
         # socket-tcp-bbr builds the BBR controller cmux-wg defaults to, and its tests.
-        run: cargo test --manifest-path vendor/smoltcp/Cargo.toml --lib --features socket-tcp-cubic,socket-tcp-bbr
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test --manifest-path vendor/smoltcp/Cargo.toml --lib --features socket-tcp-cubic,socket-tcp-bbr
 
       - name: TUI smoke test (scripted pty)
         # Runs after a red `cargo test` step too, so one run shows every red,
@@ -1912,6 +1937,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test -p cmux-tui-cdp --test chrome_smoke --locked -- \
             --ignored --exact chrome_smoke_requires_configured_browser --list \
             | tee "$RUNNER_TEMP/cdp-smoke-tests.txt"
@@ -1931,6 +1957,7 @@ jobs:
         run: |
           set -euo pipefail
           test_name=browser_host_drives_headless_chromium_over_the_pipe
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test -p cmux-browser-host --test chromium --locked -- \
             --ignored --exact "$test_name" --list \
             | tee "$RUNNER_TEMP/browser-host-tests.txt"
@@ -2044,7 +2071,9 @@ jobs:
 
       - name: Build cmux-tui server
         working-directory: cmux-tui
-        run: cargo build -p cmux-tui --locked
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo build -p cmux-tui --locked
 
       # The web frontend's ghostty-web terminal (?terminal=ghostty) against this
       # daemon in system Chrome: it renders the shell and a typed command echoes.

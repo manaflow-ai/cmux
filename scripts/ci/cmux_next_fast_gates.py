@@ -46,6 +46,9 @@ The gates, each the same invocation as its push-time job:
                   (ENTRY_LOGS) grows only as one new file per entry in its directory, so two PRs never conflict on it
   huge files      scripts/ci/check_huge_files.py check --base BASE --head MERGE: no Swift or Rust source file in NOW's
                   code_shape scope newly over 100,000 bytes, and none already over it grows (`list` is the burn-down)
+  test struct literals  scripts/ci/check_test_struct_literals.py check --base BASE --head MERGE: a Rust test literal
+                  the PR adds names every field of a struct from another file only with `..Default::default()` or a
+                  `// struct-literal-ok` comment (green alone, red together: E0063 when another PR adds a field)
   palette coverage  scripts/ci/palette_coverage_gate.py --base BASE: scripts/cmux-next/palette-coverage.py on the merge;
                   fails only on a CLI, menu or right-click action without a palette entry that BASE does not miss
   settings catalog keys  scripts/ci/settings_catalog_keys.py --root MERGE --base-rev BASE: a settings schema text key
@@ -147,7 +150,7 @@ def web_needed(repo: Path, base: str, merge: str) -> bool:
 # first (11 of the gate's 13 checks; typecheck and the bundle matrix are the gate's own). 2026-11-28: web lint 220 s
 # beside webviews checks 280 s on the same runner, the same scripts twice. The post-merge workflow keeps the full run.
 WEB_LINT_RUNS = ("check:effect-cleanup", "check:browser-lanes", "check:fixed-waits", "check:whole-list-rows",
-                 "check:design-tokens", "check:ui-review", "check:catalog-keys", "check:catalog-unused",
+                 "check:unbounded-list-maps", "check:design-tokens", "check:ui-review", "check:catalog-keys", "check:catalog-unused",
                  "check:popup-hover-reveals", "check:surface-bypass", "check:status-outside-dot")
 
 
@@ -170,12 +173,14 @@ def web_lint_runs_webviews(repo: Path, base: str, merge: str) -> bool:
 # base merge's webviews type check is this gate's or no one's: cmux#49052 merged at 01:27Z on 2026-11-22 (66beef47)
 # on webview checks run 12 h earlier, before #48989 moved the code its new `foldsPrompt` read sat in, and the merged
 # tree's `Cannot find name 'foldsPrompt'` failed 13 of 23 Nightly runs (cmuxterm-hq#19108). About 1-2 minutes.
-CHECK_INPUTS = re.compile(r"^webviews/|\.xcstrings$|^cmux-tui/crates/acpmux/spec/")
+# schemas/: the generated-block drift checks' sources (fast_gate_webviews_checks.py GENERATED_DRIFT), so a schema
+# edit without its regeneration fails here too.
+CHECK_INPUTS = re.compile(r"^webviews/|\.xcstrings$|^cmux-tui/crates/acpmux/spec/|^schemas/")
 
 
 def checks_needed(repo: Path, event: str, base: str, merge: str) -> bool:
     """Whether the webviews checks gate runs: on a dispatch, or a pull request that changes one of their inputs
-    (CHECK_INPUTS: webviews/, a string catalog, the acpmux protocol spec)."""
+    (CHECK_INPUTS: webviews/, a string catalog, the acpmux protocol spec, schemas/)."""
     if event == "workflow_dispatch":
         return True
     changed = git(repo, "diff", "--name-only", base, merge).stdout.split()
@@ -518,6 +523,11 @@ def gates(repo: Path, base: str, merge: str, base_tree: Path, web: bool,
         ("entry logs", [py, "-I", "scripts/ci/entry_logs.py", "check", "--base", base, "--head", merge]),
         # Every pull request, git objects only: no Swift or Rust source file newly over 100,000 bytes, none over it grows.
         ("huge files", [py, "-I", "scripts/ci/check_huge_files.py", "check", "--base", base, "--head", merge]),
+        # Every pull request, Rust text only: a new test literal names every field of another file's struct only with a
+        # `..Default::default()` rest or a `// struct-literal-ok` comment; a field another pull request adds then breaks
+        # no test target (E0063 base reds 2026-11-27 cmux#63023, 2026-11-28 cmux#65161).
+        ("test struct literals", [py, "-I", "scripts/ci/check_test_struct_literals.py", "--repo", str(repo), "check",
+                                  "--base", base, "--head", merge]),
         # Every pull request, git objects only: a change adds no outbound site outside the egress gate, compared
         # with its own base, so a red base cannot excuse it (the guard group's egress step is skipped on most pull
         # requests and excuses a step the base fails too; ten sites reached feat-cmux-next that way, 11-24..26).

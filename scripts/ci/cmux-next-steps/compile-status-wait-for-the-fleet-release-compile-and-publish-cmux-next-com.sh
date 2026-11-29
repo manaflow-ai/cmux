@@ -21,7 +21,7 @@ post() {  # state, description, target url[, seconds it may wait; POST_BUDGET (6
   while :; do
     tries=$((tries + 1))
     : > "$out"; : > "$hdr"
-    code="$(timeout 40 curl -sS --connect-timeout 10 --max-time 30 -D "$hdr" -o "$out" -w '%{http_code}' \
+    code="$(bash "$(dirname "${BASH_SOURCE[0]}")/../timeout.sh" 40 curl -sS --connect-timeout 10 --max-time 30 -D "$hdr" -o "$out" -w '%{http_code}' \
       -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
       "$API/statuses/$SHA" -d "$body")" || true
     [[ "${code:=000}" =~ ^2[0-9][0-9]$ ]] && return 0
@@ -59,7 +59,7 @@ reply="$RUNNER_TEMP/compile-check.json"
 url="$RESULTS/$SHA?repo=${REPO/\//%2F}${PR:+&pr=$PR}"
 # Why: 2026-11-24-compile-status-1.md
 if [[ -n "${PR:-}" ]]; then
-  tip_code="$(timeout 30 curl -sS -o "$reply" -w '%{http_code}' --connect-timeout 10 --max-time 20 "$url&phase=tip" 2>/dev/null)" || tip_code=000
+  tip_code="$(bash "$(dirname "${BASH_SOURCE[0]}")/../timeout.sh" 30 curl -sS -o "$reply" -w '%{http_code}' --connect-timeout 10 --max-time 20 "$url&phase=tip" 2>/dev/null)" || tip_code=000
   if [[ "$tip_code" == 200 ]] && jq -e --arg sha "$SHA" --arg repo "$REPO" '
       .sha == $sha and .repo == $repo and .recipe_version == 2 and
       .configuration == "release-onone" and .state == "awaiting_land" and
@@ -83,7 +83,7 @@ tip_moved() {  # a push head whose branch moved on: the controller's newer tip c
   [[ -z "${PR:-}" && "${SUPERSEDED_GATE:-1}" != 0 && -z "$head_read" ]] || return 1
   head_read=1
   local head
-  head="$(timeout 30 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=15 ls-remote \
+  head="$(bash "$(dirname "${BASH_SOURCE[0]}")/../timeout.sh" 30 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=15 ls-remote \
     "${GITHUB_SERVER_URL:-https://github.com}/$REPO.git" "${GITHUB_REF:-refs/heads/feat-cmux-next}" 2>/dev/null |
     awk 'NR==1{print $1}')" || head=""
   [[ "$head" =~ ^[0-9a-f]{40}$ && "$head" != "$SHA" ]]
@@ -105,7 +105,7 @@ while [[ -z "$down" && -z "$controller" ]]; do
   (( left > 1 )) || break
   wait=$(( left > 60 ? left - 30 : left / 2 )); wait=$(( wait < 1800 ? wait : 1800 ))
   [[ -z "$poster_unknown" ]] || wait=1
-  code="$(timeout "$left" curl -sS -o "$reply" -w '%{http_code}' --connect-timeout 10 \
+  code="$(bash "$(dirname "${BASH_SOURCE[0]}")/../timeout.sh" "$left" curl -sS -o "$reply" -w '%{http_code}' --connect-timeout 10 \
     --max-time "$left" "$url&wait=$wait")" || true
   case "${code:=000}" in
     200) reads=$((reads + 1)) ok_at=$SECONDS last=""
