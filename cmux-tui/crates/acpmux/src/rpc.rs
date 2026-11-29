@@ -687,6 +687,9 @@ pub mod method {
     /// One file or command action on another of the person's machines, from this machine's
     /// own socket only (`server/machine_files_relay.rs`).
     pub const MUX_MACHINE_FILES_CALL: &str = "_acpmux/machine_files_call";
+    /// The TCP ports listening on another of the person's machines, from this machine's own
+    /// socket only (`server/machine_ports_relay.rs`).
+    pub const MUX_MACHINE_PORTS_CALL: &str = "_acpmux/machine_ports_call";
     /// A scoped key minted by another of the person's machines, which keeps the provider's
     /// bootstrap token (`server/keys_relay.rs`).
     pub const MUX_KEYS_MINT: &str = "_acpmux/keys_mint";
@@ -894,8 +897,10 @@ pub mod method {
     /// Hold this daemon's systemd watchdog until the machine resumes: the platform asks it just
     /// before it pauses the VM (`daemon/watchdog.rs`). This machine's own clients only.
     pub const MUX_WATCHDOG_HOLD: &str = "_acpmux/watchdog_hold";
-    /// A `dhat-heap` build writes its heap profile now and answers its bytes (`heap_profile.rs`);
-    /// bench only, `available: false` in every other build.
+    /// A `dhat-heap` build writes its heap profile now and answers its bytes (`heap_profile.rs`;
+    /// `available: false` in every other build). With `sample` in the params, any build starts,
+    /// stops or reports its sampled profile by allocation site (`heap_sample.rs`,
+    /// `acpmux daemon heap-dump`). This machine's own clients only.
     pub const MUX_HEAP_PROFILE: &str = "_acpmux/heap_profile";
     /// Fork a session through its latest completed turn (`server/fork_through.rs`).
     pub const ACP_SESSION_FORK: &str = "acp.session.fork";
@@ -1153,6 +1158,10 @@ pub mod method {
     /// The same poller's cached GET of any repository path (`pr_poller::Poller::get`):
     /// `{path, freshSecs?}` -> `{data, poller}`.
     pub const MUX_GITHUB_READ: &str = "_acpmux/github/read";
+    /// One `gh` write run for a caller on this daemon's local socket with the caller's own token,
+    /// metered against GitHub's secondary write limits (`server/github_write.rs`):
+    /// `{args, env, cwd?}` -> `{exitCode, stdout, stderr, class}`.
+    pub const MUX_GITHUB_WRITE: &str = "_acpmux/github/write";
     /// Worktree cleanup (`server/worktrees.rs`).
     pub const MUX_WORKTREE_REPORT: &str = "_acpmux/worktree/report";
     pub const MUX_WORKTREE_CLEAN: &str = "_acpmux/worktree/clean";

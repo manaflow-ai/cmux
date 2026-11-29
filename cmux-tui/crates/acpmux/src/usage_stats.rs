@@ -124,9 +124,9 @@ pub struct Source {
     pub argv: Option<Vec<String>>,
     /// The env its harness starts with (profile, preset, chat store, the chat's own).
     pub env: BTreeMap<String, String>,
-    /// No turn ran on this chat here and it carries no conversation from elsewhere (not
-    /// adopted, watched, resumed or forked): its harness has written no transcript yet, so
-    /// none found means it spent nothing, not that it went unmeasured.
+    /// No turn ran here, or every one ended with its agent gone before it answered (Claude Code
+    /// and Codex write their transcript before any model call), and it carries no conversation
+    /// from elsewhere (not adopted, watched, resumed or forked): none found means it spent nothing.
     pub unprompted: bool,
 }
 
@@ -387,6 +387,34 @@ impl Tracker {
             self.covered_since = Some(self.archived_since?);
         }
         Some(self.stats(source, now, window))
+    }
+
+    /// What the chat spent in each UTC hour its minute buckets keep (the last day): the hour's
+    /// start (unix ms) -> (tokens by model, cache reads by model). A purge keeps it after the
+    /// chat and its tracker go (`hub/purged_spend.rs`).
+    pub fn hours(&self) -> BTreeMap<u64, (BTreeMap<String, u64>, BTreeMap<String, u64>)> {
+        let mut hours = BTreeMap::<u64, (BTreeMap<String, u64>, BTreeMap<String, u64>)>::new();
+        for (minute, b) in &self.minutes {
+            let (tokens, cache_reads) = hours.entry(minute - minute % HOUR_MS).or_default();
+            for (into, from) in [(tokens, &b.by_model), (cache_reads, &b.cache_read_by_model)] {
+                for (model, n) in from {
+                    let total = into.entry(model.clone()).or_default();
+                    *total = total.saturating_add(*n);
+                }
+            }
+        }
+        hours
+    }
+
+    /// Since when (unix ms) the last refresh's reads cover every file: a window that starts at
+    /// or after it is known in full ([`Self::hours`] of an earlier one are lower than the truth).
+    pub fn known_since(&self) -> Option<u64> {
+        self.covered_since
+    }
+
+    /// The model of the chat's newest call, as its transcript names it.
+    pub fn model(&self) -> Option<&str> {
+        self.model.as_deref()
     }
 
     fn stats(&self, source: &Source, now: u64, window: Option<u64>) -> UsageStats {
