@@ -1,7 +1,7 @@
 public import CmuxNextDaemon
 
-/// The daemon's closed history as the app reads it and the undo toast's expected closes
-/// (cmux-window-rules `closed`).
+/// The closed history ops' plain methods and types are generated from cmux-tui/spec/window-rules-ops.json
+/// (WindowRulesFrontPlugin); these read daemon items and keep the undo toast's state.
 extension WindowRules {
     /// A closed item's facts as the history rules read them, with its machine.
     public nonisolated struct ClosedFacts: Encodable, Equatable, Sendable {
@@ -28,16 +28,12 @@ extension WindowRules {
     /// The rows (indices into `items`, newest first) a closed history list keeps: a page once, at its newest close.
     /// Every row when the FFI does not answer.
     public func newestOnce(_ items: [ClosedFacts]) -> [Int] {
-        struct Request: Encodable { var items: [ClosedFacts] }
-        struct Reply: Decodable { var keep: [Int] }
-        return call("window_close_history_once", Request(items: items), as: Reply.self)?.keep ?? Array(items.indices)
+        historyKeep(items) ?? Array(items.indices)
     }
 
     /// Every close (indices) the row of `items[target]` stands for: each close of its page, else itself.
     public func closes(of target: Int, among items: [ClosedFacts]) -> [Int] {
-        struct Request: Encodable { var items: [ClosedFacts], target: Int }
-        struct Reply: Decodable { var closes: [Int] }
-        return call("window_close_history_closes", Request(items: items, target: target), as: Reply.self)?.closes ?? [target]
+        historyCloses(items, target: target) ?? [target]
     }
 
     /// What an entry's owner for Cmd-Shift-T reads.
@@ -57,13 +53,6 @@ extension WindowRules {
             self.recordedOpen = recordedOpen
             self.workspaceWindow = workspaceWindow
         }
-    }
-
-    /// Cmd-Shift-T's entry (index into `entries`, newest first) for `window`: the newest that left it,
-    /// else the newest no live window owns.
-    public func newestClosed(_ entries: [OwnerFacts], window: String?) -> Int? {
-        struct Request: Encodable { var entries: [OwnerFacts], window: String? }
-        return call("window_close_history_newest", Request(entries: entries, window: window), as: Index.self)?.index
     }
 
     /// The undo toast's gestures waiting for their closed items; the app keeps it between calls.
@@ -134,16 +123,6 @@ extension WindowRules {
         }
     }
 
-    /// A gesture whose every record is in.
-    public nonisolated struct Settled: Decodable, Equatable, Sendable {
-        public var token: UInt64
-        /// Its closed items, in the order recorded (reopen the last first).
-        public var items: [String]
-        public var tabs: Int
-        /// It shows the toast; else it is dropped.
-        public var shows: Bool
-    }
-
     /// Files each recorded item under its waiting gesture: whether one took each item, and the
     /// gestures that settled. Nil when the FFI does not answer.
     public func recordClosed(_ state: UndoState, items: [RecordedItem]) -> (state: UndoState, matched: [Bool], settled: [Settled])? {
@@ -162,11 +141,7 @@ extension WindowRules {
     /// The toast for a close of `tabs`: `shown` the tab count of the close toast its window still
     /// shows, `allowed` the rate limit's answer.
     public func undoToast(tabs: Int, shown: Int?, allowed: Bool) -> ToastShow {
-        struct Request: Encodable { var tabs: Int, shown: Int?, allowed: Bool }
-        struct Reply: Decodable { var show: String, tabs: Int? }
-        guard let reply = call("window_close_undo_toast", Request(tabs: tabs, shown: shown, allowed: allowed), as: Reply.self) else {
-            return .new(tabs: tabs)
-        }
+        guard let reply = undoToastAnswer(tabs: tabs, shown: shown, allowed: allowed) else { return .new(tabs: tabs) }
         switch reply.show {
         case "join": return .join(tabs: reply.tabs ?? tabs)
         case "new": return .new(tabs: reply.tabs ?? tabs)

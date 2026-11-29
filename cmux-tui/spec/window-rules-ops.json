@@ -38,6 +38,10 @@
     "UpdateIdle": [
       "Update When Idle (`updates.installWhenIdle`): whether a staged app update installs now, or why it",
       "waits (cmux-window-rules `update_idle`). The updater asks once a second while an update waits."
+    ],
+    "ClosedHistory": [
+      "The daemon's closed history as the app reads it and the undo toast's expected closes",
+      "(cmux-window-rules `closed`)."
     ]
   },
   "types": {
@@ -267,7 +271,17 @@
       "fields": [["install", "Bool"], ["hold", "UpdateIdleAnswer.Hold?"], ["away", "UpdateIdleAnswer.Away?"]]
     },
     "UpdateIdleAnswer.Hold": {"access": "internal", "conforms": ["Decodable"], "fields": [["reason", "String"]]},
-    "UpdateIdleAnswer.Away": {"access": "internal", "conforms": ["Decodable"], "fields": [["kind", "String"], ["seconds", "Double?"]]}
+    "UpdateIdleAnswer.Away": {"access": "internal", "conforms": ["Decodable"], "fields": [["kind", "String"], ["seconds", "Double?"]]},
+    "ClosedFacts": {"file": "ClosedHistory", "hand": true, "fields": [["kind", "String"], ["grouped", "Bool"], ["tabs", "[ClosedFacts.Tab]"], ["machine", "String"]]},
+    "ClosedFacts.Tab": {"fields": [["kind", "String"], ["empty", "Bool"], ["page", "Bool"], ["url", "String?"]]},
+    "OwnerFacts": {"file": "ClosedHistory", "hand": true, "fields": [["kind", "String"], ["local", "Bool"], ["recordedWindow", "String?"], ["recordedOpen", "Bool?"], ["workspaceWindow", "String?"]]},
+    "Settled": {
+      "file": "ClosedHistory", "doc": "A gesture whose every record is in.", "conforms": ["Decodable", "Equatable", "Sendable"],
+      "fields": [
+        ["token", "UInt64"], ["items", "[String]", {"doc": "Its closed items, in the order recorded (reopen the last first)."}],
+        ["tabs", "Int"], ["shows", "Bool", {"doc": "It shows the toast; else it is dropped."}]
+      ]
+    }
   },
   "ops": {
     "window_target_ordinal": {
@@ -448,6 +462,25 @@
     "window_update_next_check": {
       "file": "UpdateIdle", "method": "nextCheckSeconds", "access": "internal",
       "params": [["secondsSinceLastCheck", "Double?"], ["intervalSeconds", "Double"]], "reply": {"inSeconds": "Double?"}, "returns": "inSeconds"
+    },
+    "window_close_history_once": {
+      "file": "ClosedHistory", "method": "historyKeep", "access": "internal",
+      "params": [["_ items", "[ClosedFacts]"]], "reply": {"keep": "[Int]"}, "returns": "keep"
+    },
+    "window_close_history_closes": {
+      "file": "ClosedHistory", "method": "historyCloses", "access": "internal",
+      "params": [["_ items", "[ClosedFacts]"], ["target", "Int"]], "sample": {"items": [], "target": 0},
+      "reply": {"closes": "[Int]"}, "returns": "closes"
+    },
+    "window_close_history_newest": {
+      "file": "ClosedHistory", "method": "newestClosed",
+      "doc": "Cmd-Shift-T's entry (index into `entries`, newest first) for `window`: the newest that left it, else the newest no live window owns.",
+      "params": [["_ entries", "[OwnerFacts]"], ["window", "String?"]], "reply": "Index", "returns": "index"
+    },
+    "window_close_undo_toast": {
+      "file": "ClosedHistory", "method": "undoToastAnswer", "access": "internal",
+      "params": [["tabs", "Int"], ["shown", "Int?"], ["allowed", "Bool"]],
+      "reply": {"show": "String", "tabs": "Int?"}, "returns": ["show", "tabs"]
     }
   }
 }
