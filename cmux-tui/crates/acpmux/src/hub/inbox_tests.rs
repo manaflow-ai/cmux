@@ -414,6 +414,26 @@ fn trim_lets_go_only_of_answered_read_messages_and_remembers_them() {
 }
 
 #[test]
+fn trim_bounds_a_chats_text_bytes_not_only_its_count() {
+    let mut inbox = Inbox::default();
+    let big = "x".repeat(KEEP_BYTES / 4);
+    for n in 0..10 {
+        let mut i = item(&format!("m-{n}"), "from:a", "a", PromptClass::Result, n as u64, &big);
+        (i.noticed, i.read) = (true, true);
+        // The last two are not answered yet: they stay however many bytes the rest hold.
+        if n < 8 {
+            i.answered = Some(Ok(json!({"stopReason": "end_turn"})));
+        }
+        inbox.items.push(i);
+    }
+    trim(&mut inbox);
+    let bytes: usize = inbox.items.iter().map(|i| i.text.len()).sum();
+    assert!(bytes <= KEEP_BYTES, "kept {bytes} bytes of text");
+    assert!(inbox.trimmed.contains("m-0"), "the oldest answered one went first");
+    assert!(inbox.items.iter().any(|i| i.prompt_id == "m-9"));
+}
+
+#[test]
 fn an_answered_record_keeps_an_answer_or_an_error() {
     let ok =
         json!({"noticePromptId": "n-1", "promptIds": ["a"], "answer": {"stopReason": "end_turn"}});
