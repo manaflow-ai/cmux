@@ -880,6 +880,59 @@ pub(super) const DAEMON_ORIGIN: &str = "daemon";
 /// The registry row of a daemon task of chat `session`, from its list view (`bg_tasks::bg_view`):
 /// `None` for a view with no id. Running, it carries nothing that changes while it runs, so the
 /// same task reads the same row until it ends ([`ProcessTable::daemon_upsert`]).
+/// A harness's own background process that ended on its own (it exited or failed: not killed,
+/// not lost with its harness) and whose harness starts no turn for that, so the hub brings the
+/// end to its chat (`harness_end_wake.rs`). Codex asks for it on each such end
+/// (`codex_app_server/background.rs` `END_WAKES`); Claude Code runs a turn of its own on its
+/// shells' task notifications (`background_turn.rs`), so its ends never ask.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct HarnessEnd {
+    /// The process's id (`<sessionId>/<task>`).
+    pub(super) id: String,
+    /// The harness's task id: the prompt id's last part.
+    pub(super) task: String,
+    pub(super) command: String,
+    pub(super) exit_code: Option<i64>,
+    /// It exited (with code 0, when the harness said one).
+    pub(super) ok: bool,
+    /// The last of its output, as the harness handed it over.
+    pub(super) tail: Option<String>,
+    /// The subagent whose call started it, if one did.
+    pub(super) subagent: Option<String>,
+}
+
+impl HarnessEnd {
+    /// The end of `process` that update `params` folded, when its harness asked to bring it.
+    fn of(process: &Process, params: &Value) -> Option<Self> {
+        let update = params.get("update")?;
+        let asked = update
+            .get(crate::codex_app_server::END_WAKES)
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let state = process.state;
+        if !asked
+            || process.daemon_task
+            || !matches!(state, ProcessState::Exited | ProcessState::Failed)
+        {
+            return None;
+        }
+        let task =
+            if process.task_id.is_empty() { &process.tool_call_id } else { &process.task_id };
+        Some(Self {
+            id: process.id.clone(),
+            task: task.clone(),
+            command: process.command.clone(),
+            exit_code: process.exit_code,
+            ok: state == ProcessState::Exited && process.exit_code.is_none_or(|c| c == 0),
+            tail: update
+                .get(crate::codex_app_server::OUTPUT_TAIL)
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            subagent: process.subagent_session_id.clone(),
+        })
+    }
+}
+
 pub(super) fn daemon_process(session: &Session, view: &Value) -> Option<Process> {
     let text = |k: &str| view.get(k).and_then(Value::as_str).filter(|v| !v.is_empty());
     let task = text("id")?;
@@ -1542,8 +1595,17 @@ impl Hub {
     /// A logged `background_task_update` (`tap.rs`), the session's own or a
     /// subagent's, with the output file taken off it: a change is logged as
     /// `process_update`.
-    pub(super) fn note_process(&self, session: &Session, rec: &EventRecord, output: Option<&str>) {
+    ///
+    /// Answers the end it folded when the harness asked for it to be brought to the chat
+    /// ([`HarnessEnd`]); a record the table had folded already (a log read back) answers none.
+    pub(super) fn note_process(
+        &self,
+        session: &Session,
+        rec: &EventRecord,
+        output: Option<&str>,
+    ) -> Option<HarnessEnd> {
         let params = rec.msg.get("params").unwrap_or(&Value::Null);
+        let mut ended = None;
         let changed = {
             let mut table = self.process_table(session);
             let i = if rec.seq > table.through {
@@ -1555,6 +1617,7 @@ impl Hub {
                 // A row it ended may take the table past what it holds; its update is logged
                 // first (`log` below reads the row by its slot).
                 let changed = i.map(|i| table.log(i));
+                ended = changed.as_ref().and_then(|p| HarnessEnd::of(p, params));
                 table.shrink(false);
                 changed
             } else {
@@ -1581,6 +1644,7 @@ impl Hub {
         if let Some(process) = changed {
             self.append(session, "mux", "process_update", json!({"process": process}));
         }
+        ended
     }
 
     /// The harness is gone: every process still running is `lost`.
