@@ -265,7 +265,7 @@ fn prune_listings(folder: &Path) {
         .filter(|entry| !entry.file_name().to_string_lossy().contains('.'))
         .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
         .collect();
-    listings.sort_by(|a, b| b.0.cmp(&a.0));
+    listings.sort_by_key(|b| std::cmp::Reverse(b.0));
     for (_, path) in listings.into_iter().skip(KEPT_LISTINGS) {
         let _ = std::fs::remove_file(path);
     }
