@@ -28,6 +28,7 @@ pub const TICK_DEADLINE_SECS: u64 = 30 * 60;
 /// Ends this process after [`TICK_DEADLINE_SECS`] (exit 124, as `timeout` does), saying so.
 /// Only `care tick` arms it: the daemon's worker runs passes on its own thread.
 pub fn arm_tick_deadline() {
+    // crash-allow: a watchdog for the headless tick: exiting frees the pass flock so the next tick runs; 124 as timeout(1).
     arm_deadline(std::time::Duration::from_secs(TICK_DEADLINE_SECS), || std::process::exit(124));
 }
 
