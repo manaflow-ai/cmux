@@ -865,6 +865,25 @@ def earlier_router_runs(runs: list | None, current: str, workflow: str = "pr-rou
     return sorted(mine, key=lambda r: int(r["id"]), reverse=True)[:SAME_HEAD_RUNS]
 
 
+def same_head_undecided(job_lists: list[tuple[dict, list | None]], names: dict[str, list[str]],
+                        callees: dict) -> set[str]:
+    """The callees same_head_plan has not yet decided from JOB_LISTS (no read run in which they ran, and no unread
+    run stopping the search): while this is empty, an older run's jobs cannot change the plan, so none is read."""
+    out: set[str] = set()
+    for callee, prefixes in names.items():
+        if callee in SAME_HEAD_TIER_ROUTED or callee not in callees:
+            continue
+        for _, jobs in job_lists:
+            if not isinstance(jobs, list):
+                break
+            mine = [job for prefix in prefixes for job in jobs_under(jobs, prefix)]
+            if mine and not all(j.get("conclusion") == "skipped" for j in mine if isinstance(j, dict)):
+                break
+        else:
+            out.add(callee)
+    return out
+
+
 def same_head_plan(job_lists: list[tuple[dict, list | None]], names: dict[str, list[str]],
                    callees: dict) -> dict[str, dict]:
     """{callee file: the earlier router run that proved it} for the callees the same-head rerun rule keeps off.
@@ -899,12 +918,18 @@ def workflow_moved(repo: str, base: str, path: str, since: str, token: str) -> b
 
 
 def same_head_carry(event: dict, decided: tuple[str, str], callees: dict, runs_reader=None, jobs_reader=None,
-                    moved=None) -> set[str]:
+                    moved=None, candidates: set[str] | None = None) -> set[str]:
     """The callees the same-head rerun rule keeps off at EVENT's head (see SAME_HEAD_RERUN_VAR); set() when it does
     not apply or anything it needs is unread. The readers are head_tier.runs_at, run_jobs and workflow_moved (tests
-    pass fakes)."""
+    pass fakes). CANDIDATES: the callees whose route the rule can change (same_head_candidates); None is every one.
+    Reads stop once the answer is known: no candidate reads nothing, an older run's jobs are read only while a
+    candidate is undecided, and each (workflow file, since) is asked once."""
     if decided[0] == "none" or not same_head_applies(event, os.environ.get(SAME_HEAD_RERUN_VAR, "1")):
         return set()
+    if candidates is not None:
+        callees = {name: config for name, config in callees.items() if name in candidates}
+        if not callees:
+            return set()
     pr = event.get("pull_request") or {}
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
@@ -915,21 +940,40 @@ def same_head_carry(event: dict, decided: tuple[str, str], callees: dict, runs_r
                                   os.environ.get("GITHUB_RUN_ID", ""))
     if not earlier:
         return set()
+    names = caller_names(ENTRY.read_text())
     job_lists: list[tuple[dict, list | None]] = []
     for run in earlier:
+        if job_lists and not same_head_undecided(job_lists, names, callees):
+            break  # every callee is decided by a newer run: an older run cannot change the plan
         jobs = jobs_reader(run, repo, token)
         job_lists.append((run, jobs))
         if jobs is None:
             break
-    proved_at = same_head_plan(job_lists, caller_names(ENTRY.read_text()), callees)
+    proved_at = same_head_plan(job_lists, names, callees)
     base = str((pr.get("base") or {}).get("ref") or "")
+    asked: dict[tuple[str, str], bool | None] = {}
+
+    def moved_once(path: str, since: str) -> bool | None:
+        if (path, since) not in asked:
+            asked[(path, since)] = moved(repo, base, path, since, token)
+        return asked[(path, since)]
+
     keep: set[str] = set()
     for callee, run in proved_at.items():
         since = str(run.get("created_at") or run.get("run_started_at") or "")
-        if all(moved(repo, base, f".github/workflows/{path}", since, token) is False
-               for path in (callee, ENTRY.name)):
+        if all(moved_once(f".github/workflows/{path}", since) is False for path in (callee, ENTRY.name)):
             keep.add(callee)
     return keep
+
+
+def same_head_candidates(event: dict, callees: dict, files: list[str] | None, decided: tuple[str, str],
+                         land_update: bool, carried: set[str]) -> set[str]:
+    """The callees whose route the same-head rerun rule can change: those route() reaches the rule for (it gives
+    them its reason when every callee is offered). Every other callee starts or stays off for an earlier reason,
+    whatever the rule answers, so its earlier runs' jobs and workflow history need not be read."""
+    _, why = route(event, callees, files, decided=decided, land_update=land_update, carried=carried,
+                   same_head=set(callees))
+    return {name for name, reason in why.items() if str(reason).startswith(SAME_HEAD_RERUN_REASON)}
 
 
 def nightly_gate_table(callees: dict, files: list[str] | None, decided: tuple[str, str], start: list[str],
@@ -1052,8 +1096,10 @@ def main(argv: list[str]) -> int:
         carried, rows = plan_for(decided, facts, callees)
         # The same-head rerun rule: callees that passed in an earlier router run at this exact head stay off. Its
         # passes are this head's own, so it holds no land status (as the base merge rule's previous-head ones do).
-        same_head = same_head_carry(event, decided, callees) - carried
-        start, why = route(event, callees, files, decided=decided, land_update=land_update_head(event, callees),
+        land_update = land_update_head(event, callees)
+        same_head = same_head_carry(event, decided, callees, candidates=same_head_candidates(
+            event, callees, files, decided, land_update, carried)) - carried
+        start, why = route(event, callees, files, decided=decided, land_update=land_update,
                            carried=carried, same_head=same_head)
         labels = head_tier.labels_of(event)
         full = decided[0] == "full" or FULL_CI in labels
