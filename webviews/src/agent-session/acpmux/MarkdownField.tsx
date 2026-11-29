@@ -123,7 +123,8 @@ function draftLinkTitles(): DeeplinkTitles {
         ? iconMaskUrl(info.tool)
         : look === "kind-title"
           ? undefined
-          : ((info.kind === "chat" ? agentMaskUrl(info.harness) : undefined) ?? iconMaskUrl(CMUX_LINK_ICONS[info.kind])),
+          : ((info.kind === "chat" ? agentMaskUrl(info.harness) : undefined) ??
+            iconMaskUrl(CMUX_LINK_ICONS[info.kind])),
     image: (info) => (info.tool ? TOOL_MENTIONS.find((tool) => tool.icon === info.tool)?.image : undefined),
   };
 }
