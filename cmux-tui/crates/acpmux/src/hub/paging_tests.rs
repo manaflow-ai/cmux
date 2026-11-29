@@ -1350,6 +1350,72 @@ fn codex_raw_open_perf() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+/// A peer's forward page (`afterSeq`, `kinds`: a watch's page, a read ahead past a copy) parses
+/// the records it keeps, never the app server's raw lines it drops: it parsed every line past its
+/// cursor, which made a peer's `_acpmux/events` about 80 times the app's cached newest page on a
+/// lane's daemon (Leo: "we need to improve cmux").
+#[test]
+fn a_peers_forward_page_parses_no_raw_app_server_lines() {
+    let root = std::env::temp_dir().join(format!("acpmux-peer-forward-{}", uuid::Uuid::now_v7()));
+    let sessions = root.join("sessions");
+    let mut log = codex_raw_chat(50, 4096);
+    write_chat(&sessions, &mut log, 64 << 10);
+    let hub = hub(Box::new(LocalStore::new(sessions.clone(), 64 << 10).unwrap()));
+    for after in [0, 40, 120] {
+        let want: Vec<u64> = log
+            .iter()
+            .filter(|r| r.seq > after && !r.kind.starts_with("codex."))
+            .map(|r| r.seq)
+            .collect();
+        let parsed_before = PARSED_LINES.with(std::cell::Cell::get);
+        let page = hub
+            .events_page("c", after, None, 256, Some(64 << 10), false, &transcript(true))
+            .unwrap();
+        let parsed = PARSED_LINES.with(std::cell::Cell::get) - parsed_before;
+        assert_eq!(page.events.iter().map(|r| r.seq).collect::<Vec<_>>(), want, "after {after}");
+        assert!(
+            parsed <= want.len() as u64 + 1,
+            "after {after}: parsed {parsed} lines for {} transcript records",
+            want.len()
+        );
+    }
+    // A page that stops at `before` still stops there.
+    let page = hub.events_page("c", 0, Some(10), 256, None, false, &transcript(true)).unwrap();
+    assert!(page.events.iter().all(|r| r.seq < 10));
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// The peer's forward page of a long Codex chat, the duress number: run with
+/// `cargo test -p acpmux --release --lib -- --ignored --nocapture peer_forward_perf`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn peer_forward_perf() {
+    let root = std::env::temp_dir().join(format!("acpmux-peer-fwd-perf-{}", uuid::Uuid::now_v7()));
+    let sessions = root.join("sessions");
+    let mut log = codex_raw_chat(400, 256 << 10);
+    let bytes = write_chat(&sessions, &mut log, 8 << 20);
+    let hub = hub(Box::new(LocalStore::new(sessions.clone(), 8 << 20).unwrap()));
+    let mut runs = Vec::new();
+    let mut parsed = 0;
+    for _ in 0..5 {
+        let before = PARSED_LINES.with(std::cell::Cell::get);
+        let started = std::time::Instant::now();
+        let page =
+            hub.events_page("c", 0, None, 256, Some(64 << 10), false, &transcript(true)).unwrap();
+        runs.push(started.elapsed().as_secs_f64() * 1000.0);
+        parsed = PARSED_LINES.with(std::cell::Cell::get) - before;
+        assert!(!page.events.is_empty());
+    }
+    runs.sort_by(f64::total_cmp);
+    println!(
+        "codex chat of {} MB: forward page median {:.1} ms (min {:.1}), {parsed} lines parsed",
+        bytes >> 20,
+        runs[2],
+        runs[0]
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
 /// The turn opener an attach reads (`server/requests/turn_opener.rs`) costs the newest turn, not
 /// the 16 newest: it stops at the first prompt that opens a turn, with copies or without
 /// (goal infinite-chats, `chat_size_sweep` `/attachUs/p50` grew 1M→100M 1.59x).
