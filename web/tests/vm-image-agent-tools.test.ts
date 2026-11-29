@@ -1087,7 +1087,21 @@ describe("image tools (bc, browser on PATH)", () => {
     expect(ok.status).toBe(0);
     expect(String(ok.stdout)).toContain("reached");
     const link = m.agentToolsLinkCommand("/opt/x/chrome");
-    for (const label of ["cmux --version", "systemctl daemon-reload", "browser link and headless smoke", "dbus-daemon and dbus-send on PATH"]) expect(link).toContain(`check failed: ${label}`);
+    for (const label of ["systemctl daemon-reload", "browser link and headless smoke", "dbus-daemon and dbus-send on PATH"]) expect(link).toContain(`check failed: ${label}`);
+  });
+
+  test("the agents layer does not run cmux: this lock's cmux-tui arrives in the app layer (roll 46228478948)", async () => {
+    const m = await import("../scripts/cmux-vm-image/agent-tools");
+    const link = m.agentToolsLinkCommand("/opt/x/chrome");
+    expect(link).not.toContain(`${m.AGENT_TOOLS_BIN}/cmux --version`);
+    expect(link).not.toContain(`test -x ${m.AGENT_TOOLS_BIN}/cmux;`);
+    const check = m.agentToolsCmuxCheckCommand();
+    expect(check).toContain(`${m.AGENT_TOOLS_BIN}/cmux --version`);
+    expect(check).toContain("check failed: cmux --version");
+    await bashSyntax(check);
+    const bake = await Bun.file(new URL("../scripts/cmux-vm-image/bake.ts", import.meta.url)).text();
+    const app = bake.slice(bake.indexOf("await wireCmuxTui(ctx);\n  if (ctx.options.agentTools) await checkAgentToolsCmux(ctx);"));
+    expect(app.length).toBeLessThan(bake.length);
   });
 
   test("the profile exports the baked browser and the bake links and runs it headless", async () => {

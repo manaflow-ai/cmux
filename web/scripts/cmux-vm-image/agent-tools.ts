@@ -913,8 +913,9 @@ export function agentToolsLinkCommand(chromium?: string): string {
   return [
     ...(chromium ? [namedCheck("browser link and headless smoke", browserLinkCommand(chromium))] : []),
     namedCheck("tool dir", `install -d -m 0755 ${AGENT_TOOLS_BIN}`),
+    // The link may dangle here: in a layered bake the agents layer runs before the app layer installs this
+    // lock's cmux-tui (roll 46228478948). agentToolsCmuxCheckCommand checks it once cmux-tui is wired.
     namedCheck("cmux link", `ln -sfn ${CURRENT_BIN}/cmux-tui ${AGENT_TOOLS_BIN}/cmux`),
-    namedCheck(`${AGENT_TOOLS_BIN}/cmux executable`, `test -x ${AGENT_TOOLS_BIN}/cmux`),
     namedCheck(`${AGENT_TOOLS_BIN}/cmux-cua executable`, `test -x ${AGENT_TOOLS_BIN}/cmux-cua`),
     namedCheck(`${CURRENT_BIN}/cmux-cua executable`, `test -x ${CURRENT_BIN}/cmux-cua`),
     namedCheck(`${DESKTOP_STARTER} parses`, `sh -n ${DESKTOP_STARTER}`),
@@ -928,8 +929,16 @@ export function agentToolsLinkCommand(chromium?: string): string {
     namedCheck("systemctl daemon-reload", "systemctl daemon-reload"),
     namedCheck(`${DISPLAY_UNIT} not active at bake`, `! systemctl is-active --quiet ${DISPLAY_UNIT}`),
     namedCheck(`${CUA_UNIT} not active at bake`, `! systemctl is-active --quiet ${CUA_UNIT}`),
-    namedCheck("cmux --version", `${AGENT_TOOLS_BIN}/cmux --version`),
     "echo agent-tools-linked",
+  ].join(" && ");
+}
+
+/** After cmux-tui is wired (the app layer, in a layered bake): the tool dir's cmux runs. Its second-last line is the version. */
+export function agentToolsCmuxCheckCommand(): string {
+  return [
+    namedCheck(`${AGENT_TOOLS_BIN}/cmux executable`, `test -x ${AGENT_TOOLS_BIN}/cmux`),
+    namedCheck("cmux --version", `${AGENT_TOOLS_BIN}/cmux --version`),
+    "echo agent-tools-cmux-ok",
   ].join(" && ");
 }
 
