@@ -20,8 +20,10 @@ impl Hub {
         // Every record through it is whole: no append was under way. Read (and the log's tail
         // past the saved meta counted) before the permissions lock, which an append may hold
         // the append lock to take.
+        let t0 = std::time::Instant::now();
         self.catch_up(session);
         let settled = self.settled_seq(session);
+        super::adopt_trace_at("rw.catch_up", t0);
         // A withdrawal either precedes this snapshot in the log or waits
         // on this lock until its recovered request has been admitted.
         let mut state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
@@ -39,13 +41,16 @@ impl Hub {
             }
         }
         drop(state);
+        super::adopt_trace_at("rw.fold", t0);
         // The next adoption of this host reads only what follows it. The table it keeps is
         // saved, then moved to the adoption's rebuild (`recover_work`), never copied: a long
         // chat's is its every process (32 MB of a 4 GB chat's checkpoint), and each copy was
         // the restart's peak (cmux#51494).
         if let Some(checkpoint) = self.keep_processes(session, &mut work, checkpoint) {
+            super::adopt_trace_at("rw.keep_processes", t0);
             work.processes = self.save_adoption_checkpoint(session, checkpoint).processes;
         }
+        super::adopt_trace_at("rw.saved", t0);
         work
     }
 
@@ -101,10 +106,13 @@ impl Hub {
         if session.meta().fork_seq.is_some() {
             return None;
         }
+        let t0 = std::time::Instant::now();
         self.catch_up(session);
         let settled = self.settled_seq(session);
+        super::adopt_trace_at("ar.catch_up", t0);
         // With the process table, so the adoption that resumes it reads no copy of it either.
         let (checkpoint, ends) = self.fold_checkpoint_ends(session, incarnation, settled);
+        super::adopt_trace_at("ar.fold", t0);
         let ends = ends?;
         let subagents = match (ends.subagents, checkpoint) {
             (Some(tree), checkpoint) => {
@@ -120,6 +128,7 @@ impl Hub {
             }
             (None, None) => return None,
         };
+        super::adopt_trace_at("ar.saved", t0);
         Some(EndFolds { env: ends.env, host_seq: ends.host_seq, subagents })
     }
 
@@ -507,8 +516,10 @@ impl Hub {
         incarnation: &str,
         settled: u64,
     ) -> (Option<Checkpoint>, Option<Ends>) {
+        let t0 = std::time::Instant::now();
         let (mut work, checkpoint, ends) =
             self.fold_open_work(session, incarnation, Fold::Resume { settled: Some(settled) });
+        super::adopt_trace_at("fce.fold_open_work", t0);
         (self.keep_processes(session, &mut work, checkpoint), ends)
     }
 

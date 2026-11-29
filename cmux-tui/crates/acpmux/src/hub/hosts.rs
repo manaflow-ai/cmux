@@ -762,6 +762,7 @@ impl Hub {
             self.append(session, "mux", "host_ended", json!({"reason": "start_cut_by_restart"}));
             return Ok(());
         }
+        let t0 = std::time::Instant::now();
         let of = incarnation.clone();
         // One fold of the log, from its checkpoint, saved where recovery below resumes from; the
         // reads before the host is attached come from it too (`journal.rs` `adoption_reads`).
@@ -770,6 +771,7 @@ impl Hub {
                 (hub.adoption_reads(s, &of), hub.log_turn_open(s))
             })
             .await?;
+        adopt_trace_at("reads", t0);
         if session.meta().remote_origin && !reads.env_current {
             let dir = agent_host::hosts_dir();
             let ended = end_host_blocking(
@@ -810,6 +812,7 @@ impl Hub {
             tap,
         )
         .await?;
+        adopt_trace_at("attached", t0);
         let (child, adopted) = match attached {
             Attached::Ready(child, adopted, _) => (child, adopted),
             Attached::Incompatible { min, max, host_build } => {
@@ -862,6 +865,7 @@ impl Hub {
             });
             (all, profile.map(|p| p.kind))
         };
+        adopt_trace_at("env_tools", t0);
         child.all_tools.store(all, std::sync::atomic::Ordering::Relaxed);
         // What the daemon that started it kept of its MCP servers (`hub/idle_census.rs`).
         self.restore_launch(session, &child, &incarnation, kind).await;
@@ -872,8 +876,10 @@ impl Hub {
         self.note_host_kind(session, &child, kind).await;
         // Scan only once every entry the host had is in the log: what the
         // previous daemon wrote or answered may still sit in its buffer.
+        adopt_trace_at("inbound", t0);
         let mut replayed = !replay_stalls()
             && child.wait_replayed(adopted.last_h, REPLAY_STALL, REPLAY_CEILING).await;
+        adopt_trace_at("replayed", t0);
         session.floor.left_host_read.store(false, Ordering::SeqCst);
         let managed = off.off();
         // Claude login recovery uses the rebuilt work state to decide whether it may end this
@@ -930,10 +936,12 @@ impl Hub {
             hold.take();
             return Ok(());
         }
+        adopt_trace_at("pre_recovery", t0);
         let of = incarnation.clone();
         let work = self
             .read_whole_log(session, move |hub, s| hub.recovery_work(s, &of, resume_after))
             .await?;
+        adopt_trace_at("recovery_work", t0);
         // Handed on before recovery, which may take the family gate itself.
         if let (Some(record), Some(hold)) = (child.host_record(), hold.take()) {
             let told = replayed && adopted.version >= agent_host::QUEUED_VERSION;
@@ -946,6 +954,7 @@ impl Hub {
         let recovery_retryable = intact;
         let changes = session.status_changes.load(Ordering::SeqCst);
         self.recover_work(session, &child, &incarnation, work).await;
+        adopt_trace_at("recover_work", t0);
         if recovery_complete {
             child.mark_recovery_replay_complete();
         }
@@ -972,6 +981,7 @@ impl Hub {
         self.save_meta(session);
         // Adopted and recovered: a prompt to this chat waits for no other host (`wait_adopted`).
         self.chat_adopted(&session.id);
+        adopt_trace_at("done", t0);
         Ok(())
     }
 
@@ -1968,3 +1978,16 @@ struct HostStartFailed {
 #[cfg(test)]
 #[path = "hosts_tests.rs"]
 mod hosts_tests;
+
+#[allow(dead_code)]
+pub(crate) fn adopt_trace_at(label: &str, t: std::time::Instant) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(std::env::temp_dir().join("adopt-trace.txt"))
+    {
+        let _ =
+            writeln!(f, "{} {label} {:.2}", std::process::id(), t.elapsed().as_secs_f64() * 1000.0);
+    }
+}

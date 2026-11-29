@@ -227,10 +227,13 @@ impl Hub {
         incarnation: &str,
         inputs: &FoldInputs,
     ) -> Option<Checkpoint> {
+        let t0 = std::time::Instant::now();
         let bytes = self.store.adoption_checkpoint(&session.id)?;
+        super::adopt_trace_at("cp.read", t0);
         #[cfg(test)]
         PARSES.with(|n| n.set(n.get() + 1));
         let mut point: Checkpoint = serde_json::from_slice(&bytes).ok()?;
+        super::adopt_trace_at("cp.parsed", t0);
         if point.incarnation != incarnation {
             // Another host's: its folds before any start of this one are this one's.
             let unstarted = point.unstarted.clone()?;
@@ -336,10 +339,15 @@ impl Hub {
             if self.store.log_stamp(&session.id).ok() != Some(point.stamp) {
                 return;
             }
+            let t0 = std::time::Instant::now();
             let Ok(bytes) = serde_json::to_vec(&*point) else { return };
+            super::adopt_trace_at("cp.serialized", t0);
             let len = bytes.len() as u64;
             match self.store.save_adoption_checkpoint(&session.id, bytes) {
-                Ok(()) => note_saved_bytes(&session.id, len),
+                Ok(()) => {
+                    super::adopt_trace_at("cp.written", t0);
+                    note_saved_bytes(&session.id, len)
+                }
                 Err(error) => {
                     tracing::debug!(session = %session.id, "adoption checkpoint not saved: {error:#}");
                 }
