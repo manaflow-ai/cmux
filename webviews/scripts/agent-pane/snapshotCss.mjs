@@ -12,7 +12,8 @@
 // animations, !important), so none of them ever applies there. The root motion flags
 // (`data-cmux-motion`, `data-agent-motion`) were most of this sheet, nearly all of it timings.
 // build-agent-pane-web.sh writes it beside the page's
-// sheet as `pane-copy.css`, minified (tens of KB, where a whole rewritten copy of the sheet was 1.9 MB).
+// sheet as `pane-copy.css`, minified (about 178 KB, under the 200 KB budget agent-pane-styles.test.ts holds it
+// to, where a whole rewritten copy of the sheet was 1.9 MB).
 //
 //   bun scripts/agent-pane/snapshotCss.mjs pane.css pane-copy.css
 import { transformSync } from "esbuild";

@@ -192,7 +192,9 @@ export function endedInFailure(item: TrayItem): boolean {
 /// When an item started, if known.
 export const itemStart = (item: TrayItem): number | undefined =>
   item.kind === "agent"
-    ? item.agent.startedAt
+    ? item.agent.startUnknown
+      ? undefined
+      : item.agent.startedAt
     : item.kind === "command"
       ? item.command.startedAt
       : item.kind === "turn"
