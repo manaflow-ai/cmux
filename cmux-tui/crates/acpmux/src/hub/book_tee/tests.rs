@@ -176,6 +176,9 @@ async fn a_line_v1_appends_marks_its_chat_and_reaches_the_book_through_the_drain
     let quiet = home.hub.append_quiet(&session, "mux", "status", serde_json::json!({}));
     assert_eq!(session.book_hint.load(Ordering::SeqCst), quiet.seq);
     drain_task.abort();
+    // An abort lands at the drain's next await: a `tell` already under way can start the
+    // chat's actor again after the evict below, and that actor holds the book's lock.
+    let _ = drain_task.await;
     assert!(tee.registry().evict(&chat(0)));
     assert_eq!(book_rows(&book), translated_of(home.hub.store.as_ref(), &chat(0)));
 }
@@ -222,6 +225,9 @@ async fn a_caught_up_chat_reads_each_line_on_the_tee_s_notice_not_the_backstop_p
     assert!(notice >= 20, "{notice} wakes by notice for 20 lines");
     assert!(slowest < Duration::from_secs(1), "a line took {slowest:?} to its book");
     drain_task.abort();
+    // An abort lands at the drain's next await: a `tell` already under way can start the
+    // chat's actor again after the evict below, and that actor holds the book's lock.
+    let _ = drain_task.await;
     assert!(tee.registry().evict(&chat(0)));
 }
 
@@ -344,6 +350,9 @@ async fn three_long_catch_ups_hold_two_permits_and_a_live_line_reaches_its_book_
     assert_eq!(history.held_max(), 2, "two permits held at once, never three");
     assert_eq!(history.held(), 0);
     drain_task.abort();
+    // An abort lands at the drain's next await: a `tell` already under way can start the
+    // chat's actor again after the evict below, and that actor holds the book's lock.
+    let _ = drain_task.await;
     for n in 0..4 {
         assert!(tee.registry().evict(&chat(n)));
     }
