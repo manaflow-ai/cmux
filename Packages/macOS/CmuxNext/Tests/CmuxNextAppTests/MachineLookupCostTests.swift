@@ -90,16 +90,16 @@ struct MachineLookupCostTests {
     @Test func anAddedMachineWakesAReaderAndIsFound() {
         let registry = MachineRegistry(local: DaemonService())
         let woke = Box()
-        _ = withObservationTracking { registry.session("vm-late") } onChange: { woke.value = true }
+        _ = withObservationTracking { registry.session("vm-late") } onChange: { woke.value.withLock { $0 = true } }
         let session = CloudMachineSession(machine: CloudMachine(id: "vm-late", status: .running, displayName: "Late"),
                                           appLink: CloudLinkSession(key: CloudLinkKey(machine: "vm-late"), resolver: NoLinkResolver()),
                                           localIdentity: { nil }, mainWork: MainWorkScheduler(budget: MainFrameBudget()))
         registry.add(session)
-        #expect(woke.value)
+        #expect(woke.value.withLock { $0 })
         #expect(registry.session("vm-late") === session)
         #expect(registry.remove("vm-late") === session)
         #expect(registry.session("vm-late") == nil)
     }
 
-    private final class Box: @unchecked Sendable { var value = false }
+    private nonisolated final class Box: Sendable { let value = Mutex(false) }
 }
