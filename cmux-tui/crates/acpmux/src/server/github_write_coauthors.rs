@@ -27,7 +27,7 @@ static PR_URL: LazyLock<Option<Regex>> =
 static API_MERGE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"^/?repos/([^/]+/[^/]+)/pulls/(\d+)/merge$").ok());
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Person {
     pub name: String,
     pub login: Option<String>,
@@ -35,7 +35,7 @@ pub(super) struct Person {
     pub also: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Author {
     pub name: String,
     pub email: String,

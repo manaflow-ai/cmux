@@ -12,6 +12,7 @@ fn leo() -> Person {
         login: Some("teamleaderleo".into()),
         email: "13091533+teamleaderleo@users.noreply.github.com".into(),
         also: vec!["cheerleaderleo@outlook.com".into()],
+        ..Default::default()
     }
 }
 
@@ -20,7 +21,7 @@ fn ana() -> Person {
         name: "Ana Dev".into(),
         login: Some("anadev".into()),
         email: "7+anadev@users.noreply.github.com".into(),
-        also: vec![],
+        ..Default::default()
     }
 }
 
@@ -32,6 +33,7 @@ fn commit_by(headline: &str, body: &str, name: &str, email: &str, login: Option<
             name: name.into(),
             email: email.into(),
             login: login.map(str::to_owned),
+            ..Default::default()
         }],
     }
 }
