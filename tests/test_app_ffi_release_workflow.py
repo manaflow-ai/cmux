@@ -1061,6 +1061,9 @@ class RePinPublication(unittest.TestCase):
             # plan, a build fleet fetch fault) while its Mac and fleet compiles still ran; every pinned land stopped.
             "a failed check while others still run": {"checks": ("success", "failure", None)},
             "a failed commit status while a check still runs": {"checks": ("success", None), "status": "failure"},
+            # 2026-11-29: feat-cmux-next took 111 commits in 46 min, and #66334's head b3d87ee6 was moved for "33
+            # commits behind" 16 min after its push, its app compile still running: no head finished its CI.
+            "a young head far behind the tip, its checks still running": {"checks": ("success", None), "behind": 33},
         }
         for name, options in cases.items():
             with self.subTest(name):
@@ -1102,7 +1105,7 @@ class RePinPublication(unittest.TestCase):
             # it for the 90 min hold while the app FFI pin sat 182 min behind.
             "a head that conflicts with the base": {"head_age_min": 20, "checks": ("success",), "mergeable": False},
             # 2026-11-28: #65686 sat 53 commits behind feat-cmux-next with its fleet compile red on the drift.
-            "a head 53 commits behind the tip": {"head_age_min": 20, "checks": ("success",), "behind": 53},
+            "a head 53 commits behind the tip": {"head_age_min": 45, "checks": ("success",), "behind": 53},
         }
         for name, options in cases.items():
             with self.subTest(name):
