@@ -98,6 +98,7 @@ async fn watchers_of_one_record_build_its_row_once() {
     assert!(built <= RECORDS, "{built} rows built for {RECORDS} records to {WATCHERS} watchers");
 }
 
+#[cfg(unix)]
 fn cpu_seconds() -> f64 {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
     // SAFETY: getrusage fully initializes the supplied rusage structure.
@@ -108,6 +109,12 @@ fn cpu_seconds() -> f64 {
     let usage = unsafe { usage.assume_init() };
     let secs = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1e6;
     secs(usage.ru_utime) + secs(usage.ru_stime)
+}
+
+/// Windows has no getrusage: the bench reports no CPU there, only wall time.
+#[cfg(not(unix))]
+fn cpu_seconds() -> f64 {
+    0.0
 }
 
 /// The duress bench: 45 connected watchers (tools on) and one peer's row changing 600 times, each
