@@ -121,14 +121,18 @@ impl Hub {
         // The root: up the parents' links until one has none (or a recorded lineage).
         let mut root = link.started_by.clone();
         for _ in 0..MAX_WALK {
-            let Some(up) = self.session_meta_by_id(&root) else { break };
-            match (&up.lineage, &up.subsession) {
-                (Some(l), _) => {
-                    root = l.root.clone();
-                    break;
-                }
-                (None, Some(upper)) => root = upper.started_by.clone(),
-                (None, None) => break,
+            // Only the link fields, read in place: never a whole meta per step up.
+            let Some(up) = self.read_meta_by_id(&root, |up| match (&up.lineage, &up.subsession) {
+                (Some(l), _) => Some((l.root.clone(), true)),
+                (None, Some(upper)) => Some((upper.started_by.clone(), false)),
+                (None, None) => None,
+            }) else {
+                break;
+            };
+            let Some((next, done)) = up else { break };
+            root = next;
+            if done {
+                break;
             }
         }
         Some(Lineage {
@@ -137,6 +141,16 @@ impl Hub {
             depth: link.depth,
             tool_call_id: None,
         })
+    }
+
+    /// The parent of the session with meta `m` (`lineage_of`'s `parent`), with no walk to
+    /// the root.
+    pub(super) fn lineage_parent(m: &SessionMeta) -> Option<String> {
+        match (&m.lineage, &m.subsession) {
+            (Some(l), _) => Some(l.parent.clone()),
+            (None, Some(link)) => Some(link.started_by.clone()),
+            (None, None) => None,
+        }
     }
 
     /// The depth of the session with meta `m`: 0 for a root.
@@ -223,13 +237,21 @@ impl Hub {
 
     /// The meta of the session with id `id` (an exact id, never a name or prefix).
     pub(super) fn session_meta_by_id(&self, id: &str) -> Option<SessionMeta> {
-        let session = self
-            .sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(id)
-            .cloned();
-        session.map(|s| s.meta())
+        self.session_by_id(id).map(|s| s.meta())
+    }
+
+    /// `read` of the meta of the session with id `id`, read in place under its meta lock
+    /// (`Session::read_meta`), with the hub's session map already let go.
+    pub(super) fn read_meta_by_id<T>(
+        &self,
+        id: &str,
+        read: impl FnOnce(&SessionMeta) -> T,
+    ) -> Option<T> {
+        self.session_by_id(id).map(|s| s.read_meta(read))
+    }
+
+    fn session_by_id(&self, id: &str) -> Option<Arc<Session>> {
+        self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(id).cloned()
     }
 }
 

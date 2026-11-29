@@ -69,3 +69,30 @@ fn a_lineage_round_trips_and_an_old_meta_has_none() {
     let back: SessionMeta = serde_json::from_value(saved).unwrap();
     assert_eq!(back.lineage, m.lineage);
 }
+
+#[test]
+fn the_parent_alone_reads_as_lineage_of_reads_it() {
+    let old = json!({
+        "schema": crate::store::META_SCHEMA, "id": "c", "name": "c", "harness": "fake",
+        "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 1,
+    });
+    let mut m: SessionMeta = serde_json::from_value(old).unwrap();
+    // A root has none.
+    assert_eq!(Hub::lineage_parent(&m), None);
+    // A sub-session saved before lineage existed: its link's parent.
+    m.subsession = Some(crate::store::SubsessionLink {
+        started_by: "link-parent".into(),
+        short_name: "tests".into(),
+        depth: 1,
+        offered: false,
+    });
+    assert_eq!(Hub::lineage_parent(&m).as_deref(), Some("link-parent"));
+    // A recorded lineage wins over the link, as in `lineage_of`.
+    m.lineage = Some(Lineage {
+        parent: "lineage-parent".into(),
+        root: "r".into(),
+        depth: 1,
+        tool_call_id: None,
+    });
+    assert_eq!(Hub::lineage_parent(&m).as_deref(), Some("lineage-parent"));
+}
