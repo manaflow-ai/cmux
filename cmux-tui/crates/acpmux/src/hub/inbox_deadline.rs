@@ -234,6 +234,7 @@ impl Hub {
                 report: false,
                 waited: false,
                 gather: false,
+                supersede: None,
                 at: now_ms(),
                 within: None,
                 text: text.clone(),
