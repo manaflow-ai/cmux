@@ -117,6 +117,8 @@ PLATFORM_MSGS = frozenset({
     "cloud.allotment.admit",
     "cloud.allotment.admit_failed",
     "cloud.approval.gate",
+    # cmux-platform#2614: each platform machine delete, its carrier site and the frames that asked (callers).
+    "cloud.carrier.delete",
     "cloud.approval.run",
     "cloud.billing.checkout",
     "cloud.bind.rpc",
@@ -1005,12 +1007,44 @@ def work_machine(j):
 VM_EVENTS = frozenset({"vm_create", "vm_create_admission_unavailable", "vm_start"})
 VM_EVENT_MS = ("preMs", "recoverMs", "verifyImageMs", "createMs", "recoverAfterMs", "resizeMs", "recordMs", "memberMs",
                "providerTotalMs", "totalMs", "admitWaitMs", "admitQueueMs", "admitRetryAfterMs", "admitInFlight",
-               "admitQueued", "readMs", "startMs", "ownMs", "gateMs")
+               "admitQueued", "readMs", "startMs", "ownMs", "gateMs", "rateMs", "ownReadMs")
 # vm_start's fixed words: its route, and the VM's state before and after (workers/cmux-vm src/api.ts VmState).
 VM_START_ROUTES = ("start", "resume")
 VM_STATES = ("starting", "running", "pausing", "paused", "stopped", "unknown")
-VM_EVENT_BOOLS = ("ok", "recovered", "oversized", "meshAtCreate", "meshJoined")
+VM_EVENT_BOOLS = ("ok", "recovered", "oversized", "meshAtCreate", "meshJoined", "createCut")
 VM_ADMISSION_REASONS = ("queue_full", "wait_expired")
+# vm_create's cause of a provider send (cmux#65221 live-http.ts CallTrail): what the provider answered the create POST
+# (sendStatus, an HTTP status or "none"; sendError, "timeout" or "network" when nothing answered; sendMs), and for a 202
+# its background polls. failStatus/failKind/createCut are set only when the send failed. Without them a 45 s createMs
+# could not say whether the provider held the POST, accepted it and never finished, or refused it (cmuxterm-hq#37692).
+VM_SEND_INTS = ("sendMs", "polls", "pollFails", "lastPollStatus")
+VM_SEND_ERRORS = ("timeout", "network")
+VM_FAIL_KINDS = ("capacity_overloaded",)
+
+
+def http_status_or_none(v):
+    """An HTTP status (100-599), or the word "none"; anything else is dropped."""
+    if v == "none":
+        return v
+    n = base.typed(INT, v)
+    return n if n is not None and 100 <= n <= 599 else None
+
+
+def vm_send(send):
+    """vm_create's send block with only its fixed keys and bounded values; None when nothing is left."""
+    if not isinstance(send, dict):
+        return None
+    out = {}
+    status = http_status_or_none(send.get("sendStatus"))
+    if status is not None:
+        out["sendStatus"] = status
+    if send.get("sendError") in VM_SEND_ERRORS:
+        out["sendError"] = send["sendError"]
+    for k in VM_SEND_INTS:
+        v = base.typed(INT, send.get(k))
+        if v is not None:
+            out[k] = v
+    return out or None
 
 
 def vm_event(j):
@@ -1036,6 +1070,14 @@ def vm_event(j):
     timings = token_counts(j.get("providerTimingsMs"))
     if timings is not None:
         out["providerTimingsMs"] = timings
+    send = vm_send(j.get("send"))
+    if send is not None:
+        out["send"] = send
+    fail_status = http_status_or_none(j.get("failStatus"))
+    if fail_status is not None:
+        out["failStatus"] = fail_status
+    if j.get("failKind") in VM_FAIL_KINDS:
+        out["failKind"] = j["failKind"]
     return out
 
 
@@ -1118,6 +1160,34 @@ def snapshot_event(j):
     return out
 
 
+# A machine object's own cleanup lines (cmux-platform src/server/cloud/CloudCore.ts) write `{"event": ...}`, no `msg`,
+# so a read dropped them all as unlisted: staging run 46197588168 (team_of:vm_f53516..., 2026-11-28 15:14Z, 16 min)
+# named the owner team and scanned 1332 of its events, then kept 0 rows while its header counted 433 test_reaped and
+# 435 test_reap_due among the dropped. Each line keeps its event, the machine and team as tags, its object's stream
+# (`cloud:<team>`, the Durable Object the alarm ran in) as a tag, and fixed words and ints. A machine's name, its
+# origin label and every time (created_at, expires_at, deleted_at, evict_at) are dropped.
+MACHINE_EVENTS = frozenset({"cloud.machine.test_reaped", "cloud.machine.test_reap_due", "cloud.machine.purged",
+                            "cloud.machine.evict_due"})
+MACHINE_EVENT_FIELDS = {"team": ID, "machine": ID, "reason": TOKEN, "status": TOKEN, "refused": TOKEN, "hours": INT}
+
+
+def machine_event(j):
+    """The kept fields of a MACHINE_EVENTS line: its event, tagged ids, fixed words and ints only."""
+    out = {"event": j["event"]}
+    for k, kind in MACHINE_EVENT_FIELDS.items():
+        v = base.typed(kind, j.get(k))
+        if v is not None:
+            out[k] = v
+    stream = j.get("stream")
+    if isinstance(stream, str) and 0 < len(stream) <= 96:
+        out["stream"] = base.tag(stream)
+    if j.get("mode") in REAP_MODES:
+        out["mode"] = j["mode"]
+    if "expires_at" in j:
+        out["has_expiry"] = j["expires_at"] is not None
+    return out
+
+
 def public_log(j):
     """(fields, why): fields only for an allowlisted platform msg or cmux-vm event, else None and the drop reason."""
     if any(k in j for k in base.TENANT_KEYS):
@@ -1126,6 +1196,8 @@ def public_log(j):
         return vm_event(j), None
     if "msg" not in j and j.get("event") in SNAPSHOT_EVENTS:
         return snapshot_event(j), None
+    if "msg" not in j and j.get("event") in MACHINE_EVENTS:
+        return machine_event(j), None
     msg = j.get("msg")
     if not isinstance(msg, str) or msg not in PLATFORM_MSGS:
         return None, "unlisted"
@@ -1168,7 +1240,7 @@ def public_log(j):
         rev = image_rev(j.get("image"))
         if rev is not None:
             out["image_rev"] = rev
-    if msg == "cloud.rows.scan_large":
+    if msg in ("cloud.rows.scan_large", "cloud.carrier.delete"):
         callers = scan_callers(j.get("at"))
         if callers:
             out["callers"] = callers
@@ -1450,7 +1522,8 @@ def window_needle(needles):
     a busy production hour holds more events than PAGES pages, and cloud.idle.kept is a few of them (cmux#54889).
     The literal is our own constant, never a tenant's word; any other needle filters only the rows, as before."""
     return needles[0] if len(needles) == 1 and (needles[0] in PLATFORM_MSGS or needles[0] in VM_EVENTS
-                                                    or needles[0] in SNAPSHOT_EVENTS) else None
+                                                    or needles[0] in SNAPSHOT_EVENTS
+                                                    or needles[0] in MACHINE_EVENTS) else None
 
 
 def query(token, service, frm, to, offset=None, needle=None):

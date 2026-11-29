@@ -2,8 +2,8 @@
 // many plugins): it lists what the person's newest chat of that agent in that folder listed, and
 // shows the skills first, A to Z.
 import { expect, test } from "bun:test";
-import type { SlashCommand } from "../slashCommands";
-import { folderChats, skillsFirst, withFolderCommands } from "./folderCommands";
+import { skillsFirst, type SlashCommand } from "../slashCommands";
+import { folderChats, withFolderCommands } from "./folderCommands";
 
 const skill = (name: string): SlashCommand => ({ name, description: "", source: "skill" });
 const cmux: SlashCommand = { name: "model", description: "Model", source: "cmux" };
