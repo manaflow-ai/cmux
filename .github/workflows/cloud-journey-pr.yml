@@ -157,7 +157,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    timeout-minutes: 50
+    # 75: a cold cmux-tui build (30 min), the joined-placement report (up to 15) and the journey with its retry.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -288,32 +289,12 @@ jobs:
           if [ "$LABELED" = true ] || gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename' 2>/dev/null | grep -qx 'scripts/cmux-next/cloud-journey-repo-seed.ts'; then
             echo runs=3 >> "$GITHUB_OUTPUT"
           fi
-      - name: Cloud journey (staging, this pull request's CLI)
-        env:
-          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
-          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          PRODUCT_TEAM: ${{ vars.CMUX_JOURNEY_PRODUCT_TEAM }}
-          CMUX_PATH: ${{ steps.build-cmux-tui.outputs.path }}
-          AUTOCLOUD_TUI_PATH: ${{ steps.build-cmux-tui.outputs.autocloud }}
-          JOURNEY_MODEL: stub
-          TARGET: staging
-          CMUX_JOURNEY_REPO_SEED_RUNS: ${{ steps.repo-seed.outputs.runs || '0' }}
-        # An empty pair (a misnamed or missing secret) is this check's red in cloud-journey-ci.sh, never a skip.
-        run: bash scripts/cmux-next/cloud-journey-ci.sh
-      # cmux#55501: `cmux cloud start-chat` with no app (the direct route lane VMs take), on staging.
-      - name: Headless start-chat (staging, no app, this pull request's CLI)
-        if: ${{ !cancelled() }}
-        env:
-          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
-          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          CMUX_PATH: ${{ steps.build-cmux-tui.outputs.path }}
-          TARGET: staging
-        run: bun scripts/cmux-next/cloud-start-chat-headless.ts
       # Joined-machine placement through the first reply (scripts/cmux-next/cloud-start-chat-joined.ts): the
       # agent test account's own team turns joined placement on, this runner joins as its machine with this pull
       # request's acpmux and serves pods, and `cmux cloud start-chat --wait` must land on it (placement joined, a
       # start-<hex> slot) and reply. Placement goes back off, every credential is revoked and every slot stopped.
-      # A report, not a gate, until it has run green on staging.
+      # A report, not a gate, until it has run green on staging. It runs before the journey so a slow journey retry
+      # cannot spend the job's time first.
       - name: Build this pull request's acpmux (joined placement)
         id: build-acpmux
         if: ${{ !cancelled() && steps.build-cmux-tui.outcome == 'success' }}
@@ -337,6 +318,27 @@ jobs:
         run: |
           if ! command -v bwrap >/dev/null 2>&1; then sudo apt-get install -y bubblewrap || true; fi
           bun scripts/cmux-next/cloud-start-chat-joined.ts
+      - name: Cloud journey (staging, this pull request's CLI)
+        env:
+          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
+          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+          PRODUCT_TEAM: ${{ vars.CMUX_JOURNEY_PRODUCT_TEAM }}
+          CMUX_PATH: ${{ steps.build-cmux-tui.outputs.path }}
+          AUTOCLOUD_TUI_PATH: ${{ steps.build-cmux-tui.outputs.autocloud }}
+          JOURNEY_MODEL: stub
+          TARGET: staging
+          CMUX_JOURNEY_REPO_SEED_RUNS: ${{ steps.repo-seed.outputs.runs || '0' }}
+        # An empty pair (a misnamed or missing secret) is this check's red in cloud-journey-ci.sh, never a skip.
+        run: bash scripts/cmux-next/cloud-journey-ci.sh
+      # cmux#55501: `cmux cloud start-chat` with no app (the direct route lane VMs take), on staging.
+      - name: Headless start-chat (staging, no app, this pull request's CLI)
+        if: ${{ !cancelled() }}
+        env:
+          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
+          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+          CMUX_PATH: ${{ steps.build-cmux-tui.outputs.path }}
+          TARGET: staging
+        run: bun scripts/cmux-next/cloud-start-chat-headless.ts
       # AutoCloud readiness (scripts/cmux-next/autocloud-readiness.ts): mark, instant start and sync as three
       # pass/fail rows, from one storage sync probe run with this pull request's daemon as the laptop. A report,
       # not a gate: its rows go to the job summary and the artifact, and its red never fails the job.
