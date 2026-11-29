@@ -56,7 +56,7 @@ extension CEFTab {
     /// user clicks the page) or from wherever the user is typing.
     func chromiumRequestsFocus(_ source: CEFFocusSource) -> Bool {
         if isGrantingFocus { return true }
-        host.lifecycleTrace.record(id, "focus-refused source=\(source.name)")
+        host.lifecycleTrace.record(id, "focus-refused source=\(source.name) browser=\(browserID ?? -1)")
         return false
     }
 
@@ -111,6 +111,7 @@ extension CEFTab {
         }
         isGrantingFocus = true
         defer { isGrantingFocus = false }
+        host.lifecycleTrace.record(id, "trace setFocus(\(browser), 1)")
         runtime.shim?.setFocus(browser, 1)
         defer { keyedPageWindow = pageWindow.flatMap { keyWindows.keyWindow() === $0 ? $0 : nil } }
         // From the cmux window, or from another page window of it: Cmd-N typed in a page left that page's window key, and
@@ -140,6 +141,8 @@ extension CEFTab {
 
     /// `cmux app clicks`: the grant's outcome, on the newest press in the page's cmux window.
     private func traceGrant(_ outcome: String) {
+        let key = keyWindows.keyWindow()
+        host.lifecycleTrace.record(id, "trace grant-outcome \(outcome) browser=\(browserID ?? -1) key=\((key.map { $0 === container.window ? "owner" : $0 === pageWindow ? "page" : $0.parent === container.window ? "child" : "other" } ?? "none"))")
         guard let window = pageWindow?.parent ?? container.window else { return }
         WindowOverlayHost.existingHost(for: window)?.clickTrace.pageGrant(tab: "\(id)", outcome: outcome)
     }

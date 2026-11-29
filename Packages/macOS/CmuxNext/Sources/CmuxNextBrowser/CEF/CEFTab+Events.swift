@@ -90,7 +90,7 @@ extension CEFTab {
             clearTitleBeforeCommit()
             let error = Self.loadError(code: code, text: text, url: url, chromiumInterstitial: chromiumInterstitial)
             if !error.isBenignInterruption { (documentLoaded, committedIsErrorPage) = (true, true); removeStandIn() } // an error page; an aborted load (replaced) is none
-            if !hasDocument { host.lifecycleTrace.record(id, "cef-load-error code=\(code) page=\(!error.isBenignInterruption)") }
+            if !hasDocument { host.lifecycleTrace.record(id, "cef-load-error code=\(code) page=\(!error.isBenignInterruption) browser=\(browserID ?? -1)") }
             documentMayTakeKeys()
             guard let navigation else { return }
             machine.apply(.failed(navigation, error))
