@@ -783,6 +783,6 @@ pub async fn start_on_supervisor(
     Err(Ok(Unreached(anyhow!("the task supervisor closed the start unread"))))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "bg_supervisor_tests.rs"]
 mod tests;
