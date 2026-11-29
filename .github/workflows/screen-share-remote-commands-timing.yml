@@ -116,6 +116,9 @@ jobs:
       RCT_TARGET: rct-${{ github.run_id }}
       CMUX_SKIP_ZIG_BUILD: "1"
       SWIFT_BACKTRACE: interactive=no,timeout=0s,symbolicate=off,color=no
+      # The self-hosted Macs (mac-gui, macos_26): the Node and Bun restores skip them without it, as cloud-chat-proof.yml
+      # sets (tests/check_toolchain_r2_wiring.py).
+      TOOLCHAIN_R2_ALL: "1"
     steps:
       - name: Refuse any ref but feat-cmux-next
         env:
@@ -274,17 +277,20 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          gh workflow run machine-vault-e2e.yml --ref feat-cmux-next \
-            -f suite=machine-join -f share=true -f bench=remote-commands-hold -f name="$RCT_TARGET"
-          run_id=""
-          for _ in $(seq 1 30); do
-            run_id="$(gh run list --workflow machine-vault-e2e.yml --branch feat-cmux-next --event workflow_dispatch \
-              --created ">=$since" --limit 5 --json databaseId,actor --jq '[.[] | select(.actor.login == "github-actions[bot]")][0].databaseId // empty')"
-            [ -n "$run_id" ] && break
-            sleep 5
-          done
-          [ -n "$run_id" ] || { echo "::error::the target's machine-join run never showed"; exit 1; }
+          # return_run_details makes the dispatch answer with the run it created, so there is no run list to
+          # poll on github.token (tests/test_ci_no_github_token_polling.py).
+          # Shown, not swallowed: run 46287142762's dispatch failed with set -e eating gh's message. One attempt:
+          # a retried dispatch can start a second run, and a sleep loop here is github.token polling.
+          if ! run_id="$(gh api -X POST "repos/$GH_REPO/actions/workflows/machine-vault-e2e.yml/dispatches" \
+            -f ref=feat-cmux-next \
+            -f 'inputs[suite]=machine-join' -f 'inputs[share]=true' -f 'inputs[bench]=remote-commands-hold' \
+            -f "inputs[name]=$RCT_TARGET" \
+            -F return_run_details=true \
+            --jq '.workflow_run_id // ""' 2>&1)"; then
+            echo "::error::could not dispatch the target's machine-join run: $run_id"
+            exit 1
+          fi
+          [ -n "$run_id" ] || { echo "::error::the machine-join dispatch named no run"; exit 1; }
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
           echo "Linux target: $RCT_TARGET, machine-join run $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run_id" | tee -a "$GITHUB_STEP_SUMMARY"
 
