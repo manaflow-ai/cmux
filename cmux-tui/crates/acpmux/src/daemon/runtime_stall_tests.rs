@@ -80,6 +80,40 @@ fn stall_threshold_sits_under_the_waiters_replace() {
     assert!(CHECK_EVERY < STALL && BEAT_EVERY < STALL);
 }
 
+/// An idle daemon's stall watch wakes it at most about once a second in all (cmux20-bench,
+/// 2026-11-28: the idle acpmux daemon at 11.4 wakeups/s against a 1.0/s budget; this watch's 2/s
+/// beat and 1/s check were 3 of them). The serve loop's tick (`hung_holder::BEAT_EVERY`) is
+/// the runtime's beat once it serves, and the check comes each 2.5 s: a stall is still seen
+/// within `STALL` plus one check, well before a waiter replaces the daemon.
+#[test]
+fn the_watch_checks_at_most_every_two_and_a_half_seconds() {
+    assert!(CHECK_EVERY >= Duration::from_millis(2500), "{CHECK_EVERY:?}");
+    // The slowest honest beat, seen one check late, is still not a stall.
+    assert!(crate::daemon::hung_holder::BEAT_EVERY + CHECK_EVERY < STALL);
+    assert!(STALL + CHECK_EVERY < crate::daemon::hung_holder::SERVING_STALL);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_own_beat_rests_while_the_serve_loop_beats() {
+    static TEST_GATE: Gate = Gate::new();
+    let serving = TEST_GATE.serving();
+    let _beat = tokio::spawn(TEST_GATE.own_beat());
+    tokio::task::yield_now().await;
+    let before = TEST_GATE.own_beats();
+    for _ in 0..8 {
+        tokio::time::advance(BEAT_EVERY).await;
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(TEST_GATE.own_beats(), before, "a second beat timer wakes the idle daemon");
+    // The serve loop ends: the runtime beats on its own again.
+    drop(serving);
+    for _ in 0..4 {
+        tokio::time::advance(BEAT_EVERY).await;
+        tokio::task::yield_now().await;
+    }
+    assert!(TEST_GATE.own_beats() > before, "no beat after the serve loop ended");
+}
+
 /// 2026-11-28: all 17 "this whole process did not run" lines came right after a capture that took
 /// 5 to 87 s. A capture's own time is the watch's work, not the process stopping.
 #[test]

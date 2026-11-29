@@ -23,6 +23,7 @@ import {
   cuaRefuseScript,
   agentToolsFiles,
   agentToolsLinkCommand,
+  namedCheck,
   agentToolsProfileScript,
   browserRoleBakePhases,
   CUA_UNIT,
@@ -1107,5 +1108,26 @@ describe("the probe asks a slow clone's daemon for its workspace again (roll 461
     expect(out.code).toBe(0);
     expect(out.stdout).toMatch(/^uptime: \S+s load: /);
     expect(out.stdout).toMatch(/daemon(: no cmux-tui server process| \d+ threads: )/);
+  });
+});
+
+describe("a failing agent-tools-link check names itself (rolls 46227523819, 46228478948: status 1, stderr empty)", () => {
+  test("a silent test failure prints its label and the diagnostic, and stops the chain", async () => {
+    const cmd = [namedCheck("agent-tools-link", "units not running", "! true", "echo saw-active"), "echo after"].join(" && ");
+    const r = await runChild("sh", ["-c", cmd], { timeout: 20_000 });
+    expect(r.status).toBe(1);
+    expect(r.stdout).not.toContain("after");
+    expect(r.stderr).toContain("agent-tools-link: check failed: units not running");
+    expect(r.stderr).toContain("saw-active");
+  });
+  test("a passing check prints nothing extra, and every link check is named", async () => {
+    const r = await runChild("sh", ["-c", `${namedCheck("s", "ok", "true", "echo no")} && echo after`], { timeout: 20_000 });
+    expect(r.status).toBe(0);
+    expect(r.stdout.trim()).toBe("after");
+    expect(r.stderr).toBe("");
+    const link = agentToolsLinkCommand("/opt/x/chrome");
+    for (const label of ["browser link and headless run", "cmux and cmux-cua executable", "display and cua units not running at bake", "cmux --version"])
+      expect(link).toContain(`agent-tools-link: check failed: ${label}`);
+    await bashSyntax(link);
   });
 });
