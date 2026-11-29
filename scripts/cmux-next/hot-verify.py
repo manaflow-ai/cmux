@@ -2002,6 +2002,57 @@ def cargo_note(key: str | None, src_tree: Path) -> str:
             "`cmux-ci build cmux --ref SHA`")
 
 
+# What ghostty-vt-sys's build script prints when no Zig of the pinned series is on this Mac (build_support.rs
+# pin_unmet_message), and the bound on installing one. The team-dev-build-swap probe's 2026-11-29 01:37Z row died
+# on it: the head's cmux-tui tree was not published yet, app try built it here, and the probe Mac had no Zig 0.17.
+ZIG_PIN_UNMET = ("no zig of that series was found", "Install it with `ZIG_FORCE_LOCAL_INSTALL=1")
+ZIG_PROVISION_S = 900
+
+
+def zig_pin_unmet(stderr: str) -> bool:
+    return any(marker in (stderr or "") for marker in ZIG_PIN_UNMET)
+
+
+def provision_zig(src_tree: Path, run=None) -> float:
+    """The tree's pinned Zig installed under ~/.local/zig-ci, the command ghostty-vt-sys's error names (build.rs
+    looks there itself, so the retried build finds it with no env). Kept between runs: a second call answers
+    "already installed". Returns the seconds it took; raises LookError when it fails or passes its bound."""
+    run = run or subprocess.run
+    script = src_tree / "scripts/install-zig-ci.sh"
+    if not script.is_file():
+        raise LookError(f"no Zig of the pinned series on this Mac, and {script} is missing to install one")
+    env = {key: value for key, value in os.environ.items() if key not in ("GITHUB_ENV", "GITHUB_PATH")}
+    env.update(ZIG_FORCE_LOCAL_INSTALL="1", ZIG_INSTALL_ROOT=str(Path.home() / ".local/zig-ci"),
+               GHOSTTY_ZIG_SOURCE="ghostty-next")
+    log("no Zig of the pinned series here: installing it under ~/.local/zig-ci (scripts/install-zig-ci.sh), once")
+    started = time.monotonic()
+    try:
+        done = run(["bash", str(script)], cwd=str(src_tree), env=env, capture_output=True, text=True,
+                   timeout=ZIG_PROVISION_S)
+    except subprocess.TimeoutExpired:
+        raise LookError(f"installing the pinned Zig ran past {ZIG_PROVISION_S} s (scripts/install-zig-ci.sh)")
+    if done.returncode != 0:
+        raise LookError(f"scripts/install-zig-ci.sh exited {done.returncode}: "
+                        f"{why_failed(done.stderr or done.stdout, 300)}")
+    return round(time.monotonic() - started, 3)
+
+
+def cargo_build_daemon(src_tree: Path, run=None) -> tuple[Path, float | None]:
+    """cmux-tui built here with cargo. A build that stops for want of the pinned Zig installs it (provision_zig) and
+    builds once more, so a person's first rust app try on a fresh Mac does not end at "install Zig". Returns the
+    binary and the seconds the Zig install took (None when none was needed)."""
+    run = run or subprocess.run
+    argv = ["cargo", "build", "--release", "-p", "cmux-tui", "--bin", "cmux-tui"]
+    done = run(argv, cwd=src_tree / "cmux-tui", capture_output=True, text=True, timeout=3600)
+    zig_s = None
+    if done.returncode != 0 and zig_pin_unmet(done.stderr):
+        zig_s = provision_zig(src_tree, run=run)
+        done = run(argv, cwd=src_tree / "cmux-tui", capture_output=True, text=True, timeout=3600)
+    if done.returncode != 0:
+        raise LookError(f"cargo build cmux-tui: {why_failed(done.stderr, 300)}")
+    return src_tree / "cmux-tui/target/release/cmux-tui", zig_s
+
+
 # The copy's acpmux daemons take the change too. bin/acpmux is the same file as bin/cmux, but a running daemon keeps
 # the build it mapped until it restarts: without this, a look at an acpmux change showed the old daemon (the
 # hot-swap end to end test, 2026-11-21). hot-apply restarts only a daemon whose chats resume and whose launch
@@ -2039,6 +2090,7 @@ def apply_rust(rules: Path, planned: dict, src_tree: Path | None, side: Side, sc
     if planned.get("ffi_baseline"):
         argv.append("--ffi-in")  # apply_ffi_baseline put the release in before the copy opened
     binary = None
+    zig_s = None
     if head_binary is not None:
         # Hot-verify of a lane head (2026-11-23): CI publishes no cmux-tui tree for lane/** heads, so every rust
         # look of one failed on hot-apply's fetch (8 of 63 looks done in a day). The worker builds the head's
@@ -2049,11 +2101,7 @@ def apply_rust(rules: Path, planned: dict, src_tree: Path | None, side: Side, sc
         published = hot().published(planned["tree_key"]) if planned.get("tree_key") else False
         if not published:
             log(cargo_note(planned.get("tree_key"), src_tree))
-            done = subprocess.run(["cargo", "build", "--release", "-p", "cmux-tui", "--bin", "cmux-tui"],
-                                  cwd=src_tree / "cmux-tui", capture_output=True, text=True, timeout=3600)
-            if done.returncode != 0:
-                raise LookError(f"cargo build cmux-tui: {why_failed(done.stderr, 300)}")
-            binary = src_tree / "cmux-tui/target/release/cmux-tui"
+            binary, zig_s = cargo_build_daemon(src_tree)
     elif (src_tree is not None and not shutil.which("cargo") and planned.get("tree_key")
           and not hot().published(planned["tree_key"])):
         # No cargo here and nothing published for the tree: hot-apply would only say its fetch failed.
@@ -2064,7 +2112,10 @@ def apply_rust(rules: Path, planned: dict, src_tree: Path | None, side: Side, sc
         argv += ["--binary", str(binary)]
     how = ("given binary built from the head" if binary is not None and binary == head_binary
            else "local cargo build" if binary is not None else "published tree build")
-    return run_hot_apply_rust(argv, side, how)
+    applied = run_hot_apply_rust(argv, side, how)
+    if zig_s is not None:
+        applied["phases"] = {**(applied.get("phases") or {}), "zig_provision": zig_s}
+    return applied
 
 
 def run_hot_apply_rust(argv: list[str], side: Side, how: str) -> dict:
