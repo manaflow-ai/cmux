@@ -154,10 +154,23 @@ describe("held by name family", () => {
       { status: "running" },
     ];
     const f = heldByFamily(rows);
-    expect(f[0]).toEqual({ family: "wake echo <tag>", count: 3, by_status: { running: 2, paused: 1 } });
+    expect(f[0]).toEqual({ family: "wake echo <tag>", count: 3, by_status: { running: 2, paused: 1 }, oldest_min: null, active_1h: 0 });
     expect(f.map((x) => x.family)).toEqual(["wake echo <tag>", "(no name)", "cloud journey auto <tag>"]);
     expect(heldByFamily(rows, 1)).toHaveLength(1);
     const md = summaryMarkdown({ backend: "staging", dry_run: false, min_age_hours: 24, scopes: [{ scope: "personal", before: { running: 3 }, families: f, picks: [] }] });
-    expect(md).toContain("| personal | wake echo <tag> | 3 | running 2, paused 1 |");
+    expect(md).toContain("| personal | wake echo <tag> | 3 | running 2, paused 1 | ? | 0 |");
+  });
+  test("a family names its oldest row's age and how many were active in the last hour", () => {
+    // Run 46213544972: 44 journey rows held, 0 picked, and nothing said whether they were live runs or leftovers.
+    const now = Date.UTC(2026, 10, 29, 2, 0);
+    const rows = [
+      { name: "cloud journey auto jr-a1", status: "running", created_at: now - 20 * 60_000, last_active_at: now - 60_000 },
+      { name: "cloud journey auto jr-b2", status: "running", created_at: now - 200 * 60_000, last_active_at: now - 2 * 3_600_000 },
+      { name: "cloud journey auto jr-c3", status: "paused", created_at: now - 95 * 60_000 },
+    ];
+    const [f] = heldByFamily(rows, 12, now);
+    expect(f).toEqual({ family: "cloud journey auto <tag>", count: 3, by_status: { running: 2, paused: 1 }, oldest_min: 200, active_1h: 1 });
+    const md = summaryMarkdown({ backend: "staging", dry_run: false, min_age_hours: 24, scopes: [{ scope: "personal", before: {}, families: [f], picks: [] }] });
+    expect(md).toContain("| personal | cloud journey auto <tag> | 3 | running 2, paused 1 | 200 min | 1 |");
   });
 });

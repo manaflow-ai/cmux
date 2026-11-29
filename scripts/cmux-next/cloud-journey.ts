@@ -2746,7 +2746,9 @@ export function tailFacts(tail: string): string {
   if (!counts.size) return "the session's records could not be read";
   const kinds = [...counts].map(([k, n]) => `${k}=${n}`).join(" ");
   const reasons = [...why].map(([k, t]) => `${k}: ${t}`).join("; ");
-  return `session records ${kinds}${reasons ? `; ${reasons}` : ""}`.slice(0, 600);
+  // The why goes first: probeRow keeps 300 chars of the step's detail, and a real turn's kind counts alone ran past
+  // that, so 13 reply timeouts in 11-26..28 exported counts cut mid-word and never the retries' cause (rfd0135).
+  return `${reasons ? `${reasons}; ` : ""}session records ${kinds}`.slice(0, 600);
 }
 
 /** {@link tailFacts} for a session on the guest; never throws. */
@@ -3722,14 +3724,28 @@ export type FailureFacts = {
   timeline_error?: string;
 };
 
-export type CreateServerMs = { path: string | null; total_ms: number | null; steps: Record<string, number> };
+/**
+ * before_entry_ms: the client's send to the server's entry (worker route, the object's input gate, any op retry);
+ * after_answer_ms: the server's answer to the client's read of it. Both read null until the answer carries
+ * timings.entered_at/answered_at (cmux-platform#2665) and the probe knows its own send and answer times; they span two
+ * clocks, so a few ms of skew either way is expected (rfd0135: run 46216273857 waited 35814 ms on a 1632 ms claim).
+ */
+export type CreateServerMs = { path: string | null; total_ms: number | null; steps: Record<string, number>; before_entry_ms?: number | null; after_answer_ms?: number | null };
 
 /** The create answer's server split, step names as tokens only (probe.json is public); null when none answered. */
-export function createServerMs(answer: unknown): CreateServerMs | null {
+export function createServerMs(answer: unknown, sentAt?: number | null, answeredAt?: number | null): CreateServerMs | null {
   const t = answerTimings(answer);
   if (!t) return null;
   const steps = Object.fromEntries(Object.entries(t.steps).filter(([k]) => TOKEN.test(k)));
-  return { path: t.outcome !== null && TOKEN.test(t.outcome) ? t.outcome : null, total_ms: t.totalMs, steps };
+  const split: CreateServerMs = { path: t.outcome !== null && TOKEN.test(t.outcome) ? t.outcome : null, total_ms: t.totalMs, steps };
+  if (sentAt === undefined && answeredAt === undefined) return split;
+  const raw = (answer as { timings?: Record<string, unknown> }).timings ?? {};
+  const epoch = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : null);
+  const entered = epoch(raw.entered_at);
+  const answered = epoch(raw.answered_at);
+  split.before_entry_ms = entered !== null && typeof sentAt === "number" ? Math.round(entered - sentAt) : null;
+  split.after_answer_ms = answered !== null && typeof answeredAt === "number" ? Math.round(answeredAt - answered) : null;
+  return split;
 }
 
 /** One line for the step detail: each server step with the ms it took after the one before (steps are cumulative). */
@@ -3743,7 +3759,8 @@ export function createServerLine(split: CreateServerMs | null): string {
       prev = at;
       return `${k} ${d}`;
     });
-  return `server ${split.path ?? "?"} ${split.total_ms === null ? "?" : Math.round(split.total_ms)} ms${parts.length ? `: ${parts.join(", ")}` : ""}`;
+  const around = split.before_entry_ms != null || split.after_answer_ms != null ? `; before entry ${split.before_entry_ms ?? "?"} ms, after answer ${split.after_answer_ms ?? "?"} ms` : "";
+  return `server ${split.path ?? "?"} ${split.total_ms === null ? "?" : Math.round(split.total_ms)} ms${parts.length ? `: ${parts.join(", ")}` : ""}${around}`;
 }
 
 /** A reason or state as a bare token, or null: no id, address, path or free text gets through. */
@@ -6697,7 +6714,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           J.firstText.mark("created");
           // The claim's report (cmux-platform#1418): null until the answer carries it; claimed_spare once the guest says.
           const spare = spareFields(v);
-          const server = createServerMs(v);
+          const server = createServerMs(v, createSentAt, createAnsweredAt);
           Object.assign(probeExtra, spare, { claimed_spare: null, create_server_ms: server });
           console.log(`create machine: ${createServerLine(server)}`);
           if (process.env.GITHUB_ACTIONS === "true") console.log(spareNotice(backendName, process.env.JOURNEY_PHASE ?? "", spare));
@@ -7294,6 +7311,33 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       });
     }
 
+    // The reserved chat's start waits on two reads a person's chat never takes: /etc/cmux/vm-kind reading owner and the
+    // ~/chats/.claimed-* baseline. Run in line after the login and the stub they held the first-text window 9.1 s
+    // (rfd0135, run 46216273857: baseline ~1.5 s, owner read 7645 ms on its first try); both are reads, so they start
+    // here beside the login and the stub, and the start still waits for them before session_start.
+    let claimedBefore: Set<string> | null = null;
+    const reservedReads = homeChat === "reserved" && !only.has("chat");
+    const markerBaseline = reservedReads
+      ? (async () => {
+          try {
+            const before = await exec(`${GUEST}${CLAIMED_MARKERS_COMMAND}`);
+            if (before.code === 0) claimedBefore = new Set(parseClaimedMarkers(before.stdout));
+            else J.record({ step: "reserved home marker baseline", status: "skip", ms: 0, detail: `could not read ~/chats/.claimed-* before start (exit ${before.code})` });
+          } catch (error) {
+            J.record({ step: "reserved home marker baseline", status: "skip", ms: 0, detail: `could not read ~/chats/.claimed-* before start: ${String((error as Error)?.message ?? error).slice(0, 240)}` });
+          }
+        })()
+      : null;
+    const ownerKindRead = async () => {
+      if (!provider || team || gatewayAny) return;
+      await J.step("machine kind owner", async () => {
+        const k = await waitOwnerKind(exec);
+        return { value: null, detail: k.tries === 1 ? "/etc/cmux/vm-kind reads owner" : `/etc/cmux/vm-kind read ${k.first}, owner after ${Math.round(k.waitedMs / 1000)} s (${k.tries} tries)` };
+      });
+    };
+    const ownerKindEarly = reservedReads ? ownerKindRead() : null;
+    // Awaited before session_start; a throw is kept for that await, not left unhandled while the login runs.
+    ownerKindEarly?.catch(() => {});
     J.firstText.mark("login");
     if (gatewayAny) {
       J.skip(loginStep, "--gateway: the chat machine gets no login; its model calls go to the team's gateway");
@@ -7408,7 +7452,6 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       });
     }
     let session = `journey-${tag}`;
-    let claimedBefore: Set<string> | null = null;
     // One turn's reply: the session's last message once `acp wait` says the turn ended, or the turn's own error.
     const awaitReply = async (): Promise<string> => {
       const t0 = Date.now();
@@ -7482,15 +7525,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     };
     // An agent with no login to pass (OpenCode on its free Zen models) gets the later turns with --lifecycle.
     const lifecycle = (provider || argv.includes("--lifecycle")) && !gatewayAny && !only.has("chat") && !only.has("lifecycle") && startVia !== "app" && homeChat !== "reserved";
-    if (homeChat === "reserved") {
-      try {
-        const before = await exec(`${GUEST}${CLAIMED_MARKERS_COMMAND}`);
-        if (before.code === 0) claimedBefore = new Set(parseClaimedMarkers(before.stdout));
-        else J.record({ step: "reserved home marker baseline", status: "skip", ms: 0, detail: `could not read ~/chats/.claimed-* before start (exit ${before.code})` });
-      } catch (error) {
-        J.record({ step: "reserved home marker baseline", status: "skip", ms: 0, detail: `could not read ~/chats/.claimed-* before start: ${String((error as Error)?.message ?? error).slice(0, 240)}` });
-      }
-    }
+    await markerBaseline;
     const recordReservedMarker = async () => {
       const markerStarted = Date.now();
       try {
@@ -7516,13 +7551,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     };
     // An owner machine's agents run on what their launch carries only once its kind record reads owner
     // (OWNER_KIND_PROGRAM); both chat starts below wait for it before session_start.
-    const ownerKindStep = async () => {
-      if (!provider || team || gatewayAny) return;
-      await J.step("machine kind owner", async () => {
-        const k = await waitOwnerKind(exec);
-        return { value: null, detail: k.tries === 1 ? "/etc/cmux/vm-kind reads owner" : `/etc/cmux/vm-kind read ${k.first}, owner after ${Math.round(k.waitedMs / 1000)} s (${k.tries} tries)` };
-      });
-    };
+    const ownerKindStep = async () => (ownerKindEarly ? ownerKindEarly : ownerKindRead());
     if (only.has("chat")) {
       J.skip("start agent", "--skip chat");
       await journeyOnly();
