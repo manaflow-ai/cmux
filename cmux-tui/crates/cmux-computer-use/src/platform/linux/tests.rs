@@ -249,17 +249,88 @@ fn portal_uris_decode() {
 }
 
 #[test]
-fn cursor_arrow_is_cmux_blue() {
-    let (px, mask) = cursor::arrow();
+fn cursor_is_the_kite_with_its_tip_on_the_point() {
+    let (px, mask) = cursor::kite();
     let n = cursor::SIZE as usize;
     assert_eq!(px.len(), n * n * 4);
-    // Inside the arrow body: cmux blue, stored BGRA.
-    let i = 8 * n + 4;
+    assert_eq!(mask.len(), n * n);
+    // Inside the body: opaque blue (BGRA), in the mask.
+    let i = 8 * n + 8;
     assert!(mask[i]);
-    assert_eq!(&px[i * 4..i * 4 + 4], &[0xFF, 0x84, 0x0A, 255]);
-    // Far corner: transparent.
+    assert_eq!(px[i * 4 + 3], 255);
+    assert!(px[i * 4] > 230, "blue: {:?}", &px[i * 4..i * 4 + 4]);
+    // Far corner: clear.
     assert!(!mask[n * n - 1]);
     assert_eq!(&px[(n * n - 1) * 4..], &[0, 0, 0, 0]);
+    // The box sits so the tip (2.5, 2.5) lands on the point.
+    assert_eq!(cursor::origin(crate::desktop::Point { x: 100.0, y: 50.0 }), (98, 48));
+}
+
+/// https://github.com/manaflow-ai/cmux/issues/66185: a Cloud machine's agent cursor hides once no agent acts: at its
+/// session's end, or after no event for the linger time; a new event shows
+/// it again.
+#[test]
+fn cursor_hides_when_no_agent_acts() {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use crate::cursor::CursorEvent;
+    use crate::desktop::Point;
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<&'static str>>>);
+    impl cursor::Overlay for Log {
+        fn show_at(&mut self, _p: Point) {
+            let mut log = self.0.lock().unwrap();
+            if log.last() != Some(&"show") {
+                log.push("show");
+            }
+        }
+        fn hide(&mut self) {
+            self.0.lock().unwrap().push("hide");
+        }
+    }
+    let log = Log::default();
+    let (tx, rx) = cursor::channel();
+    let mut overlay = log.clone();
+    let loop_ = std::thread::spawn(move || {
+        cursor::run_with(&mut overlay, rx, Duration::from_millis(150));
+    });
+    let click = |session: &str| CursorEvent::Click {
+        session: session.into(),
+        label: "Chief".into(),
+        at: Point { x: 10.0, y: 10.0 },
+        button: "left".into(),
+        count: 1,
+    };
+    let wait_for = |n: usize| {
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while log.0.lock().unwrap().len() < n && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        log.0.lock().unwrap().clone()
+    };
+    tx.send(click("cli:chief")).unwrap();
+    // No act for the linger time: it hides by itself, though another session keeps looking
+    // (the person's preview takes a display screenshot every second or two).
+    for _ in 0..6 {
+        tx.send(CursorEvent::Look {
+            session: "cli:preview".into(),
+            label: "preview".into(),
+            at: None,
+            rect: None,
+        })
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    assert_eq!(wait_for(2), ["show", "hide"]);
+    // The next act shows it again; its session's end hides it at once.
+    tx.send(click("cli:chief")).unwrap();
+    assert_eq!(wait_for(3), ["show", "hide", "show"]);
+    tx.send(CursorEvent::Hide { session: "cli:chief".into() }).unwrap();
+    assert_eq!(wait_for(4), ["show", "hide", "show", "hide"]);
+    drop(tx);
+    loop_.join().unwrap();
 }
 
 #[test]

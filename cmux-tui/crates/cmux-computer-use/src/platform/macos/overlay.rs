@@ -28,38 +28,23 @@ use objc2::runtime::{AnyClass, AnyObject, Bool};
 use super::sys::{CFRelease, CFTypeRef, CGDisplayBounds, CGMainDisplayID};
 use crate::cursor::{CursorEvent, CursorSink, NoCursor};
 use crate::cursor_draw::{Draw, LINGER, Track, glide};
+// cmux Computer Use's logo without its midnight tile, shared with the Linux overlays.
+use crate::cursor_kite::{self, KITE, KITE_GRADIENT, KITE_SCALE, KITE_STOPS};
 use crate::desktop::Point;
 
 /// The panel's side, in points.
-pub const SIZE: f64 = 24.0;
+pub const SIZE: f64 = cursor_kite::SIZE;
 /// The kite's tip inside the panel (points from its top-left): the event's
 /// point is where it lands.
-const TIP: Point = Point { x: 2.5, y: 2.5 };
+const TIP: Point = Point { x: cursor_kite::TIP.0, y: cursor_kite::TIP.1 };
 const GLIDE: Duration = Duration::from_millis(180);
 const FRAME: Duration = Duration::from_millis(16);
 /// Pixels per point the kite is drawn at (sharp on Retina, scaled on 1x).
 const SCALE: f64 = 2.0;
 
-/// cmux Computer Use's logo without its midnight tile: the rounded blue kite
-/// of `computerUseTile.png` (webviews, also `ComputerUseIcon.icns`). Its
-/// corners in the tile's 192-pixel grid (y down), each with the radius it is
-/// rounded by: the tip, the right wing, the notch, the tail.
-const KITE: [(f64, f64, f64); 4] =
-    [(21.0, 28.0, 16.0), (168.0, 91.0, 8.0), (112.0, 124.0, 6.0), (84.5, 190.0, 15.0)];
-/// The rounded tip's apex in the tile's grid: it lands on [`TIP`].
-const KITE_APEX: (f64, f64) = (38.4, 45.9);
-/// Panel points per tile pixel (the kite is about 19 points across).
-const KITE_SCALE: f64 = 0.15;
-/// The logo's fill, top-left to bottom-right: sky, cmux blue, deep blue
-/// (sampled from the tile), at these places along the gradient.
-const KITE_STOPS: [([u8; 3], f64); 3] =
-    [([0x62, 0xD8, 0xFB], 0.0), ([0x26, 0x91, 0xFC], 0.45), ([0x30, 0x60, 0xF6], 1.0)];
-/// The gradient's ends in the tile's grid.
-const KITE_GRADIENT: [(f64, f64); 2] = [(38.4, 45.9), (115.0, 145.0)];
-
 /// A point of the tile's grid in panel points (y down).
-fn kite_point((x, y): (f64, f64)) -> (f64, f64) {
-    (TIP.x + (x - KITE_APEX.0) * KITE_SCALE, TIP.y + (y - KITE_APEX.1) * KITE_SCALE)
+fn kite_point(p: (f64, f64)) -> (f64, f64) {
+    cursor_kite::point(p)
 }
 
 static APP_RUNNING: AtomicBool = AtomicBool::new(false);
@@ -498,10 +483,14 @@ fn kite_bitmap(image: bool) -> Option<(Vec<u8>, Option<CFTypeRef>)> {
         };
         // A soft shadow under the kite, so it reads on light and dark content alike.
         // Shadow offset and blur are in device pixels (not scaled by the CTM): SCALE times the points.
-        let shadow = CGColorCreateGenericRGB(0.0, 0.05, 0.2, 0.45);
+        let [sr, sg, sb] = cursor_kite::SHADOW_RGB;
+        let shadow = CGColorCreateGenericRGB(sr, sg, sb, cursor_kite::SHADOW_ALPHA);
         CGContextSaveGState(ctx);
         if !shadow.is_null() {
-            let (offset, blur) = (NsSize { width: 0.0, height: -0.5 * SCALE }, 1.5 * SCALE);
+            let (offset, blur) = (
+                NsSize { width: 0.0, height: -cursor_kite::SHADOW_OFFSET * SCALE },
+                cursor_kite::SHADOW_BLUR * SCALE,
+            );
             CGContextSetShadowWithColor(ctx, offset, blur, shadow);
         }
         let (deep, _) = KITE_STOPS[KITE_STOPS.len() - 1];

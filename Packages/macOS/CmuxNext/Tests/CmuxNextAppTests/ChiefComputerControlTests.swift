@@ -191,6 +191,29 @@ struct ChiefComputerControlTests {
         #expect(throws: Never.self) { try store.checkNotHeld(machine: Self.machine(), byPerson: false) }
     }
 
+    /// https://github.com/manaflow-ai/cmux/issues/66185: the person's Take Over on a Chief's Cloud machine hides the Chief's
+    /// agent cursor on the machine's display at once, after they hold it; their input runs as the machine's cmux Computer Use.
+    @Test func takingOverAMachineHidesTheChiefsCursorOnceThePersonHoldsIt() async throws {
+        let store = ChiefComputerControlStore()
+        let (commands, ran) = AsyncStream<String>.makeStream()
+        let source = HomeChiefComputerControlSource.machine("vm-cursor", store: store, openInteractive: {}, run: { command in
+            ran.yield(command)
+        })
+        var next = commands.makeAsyncIterator()
+        try await source.takeOver()
+        #expect(store.state(.machine("vm-cursor"))?.holder == .human)
+        let hid = await next.next()
+        #expect(hid == HomeChiefComputerRoute.machineChiefCursorHideCommand)
+        let send = try #require(source.send)
+        try await send(.key("Return"))
+        let key = await next.next()
+        #expect(key?.contains("cu_front press_key") == true, "\(key ?? "")")
+        try await source.handBack()
+        try await source.takeOver()
+        let hidAgain = await next.next()
+        #expect(hidAgain == HomeChiefComputerRoute.machineChiefCursorHideCommand, "each Take Over hides it, Give Back runs nothing")
+    }
+
     /// A machine's hold ends by itself ten minutes after the person's last input, computed when read
     /// (the viewer reports input under the id in lower case). Until then automation stays refused; after
     /// it, a late input does not bring the hold back.
@@ -276,10 +299,12 @@ struct ChiefComputerControlTests {
         #expect(store.state(.agent(Self.agent)) == .chief, "a reset lease (since_ms 0) lands")
     }
 
-    @Test func aMachineSourceOpensTheDesktopAndSendsNoInput() throws {
+    /// https://github.com/manaflow-ai/cmux/issues/66185: a machine's source sends the person's input as the machine's
+    /// cmux Computer Use, and can still open its desktop.
+    @Test func aMachineSourceSendsInputAndOpensTheDesktop() throws {
         let services = Self.services()
         let source = try #require(services.chiefComputerControlSource(agent: nil, machine: Self.machine()))
-        #expect(source.send == nil)
+        #expect(source.send != nil)
         #expect(source.openInteractive != nil)
         #expect(services.chiefComputerControlSource(agent: nil, machine: nil) == nil)
         #expect(services.chiefComputerControlSource(agent: "not an agent", machine: nil) == nil)

@@ -485,6 +485,18 @@ at the HID tap.
 | Linux | Xvfb / headless X | AT-SPI | as X11 | as X11 | Cloud VMs and CI. |
 | Linux | Wayland | AT-SPI | portals (RemoteDesktop) or wlroots protocols where the compositor allows | ScreenCast portal or wlroots screencopy | What works depends on the compositor; `status` reports it. A target that cannot be proven is refused. |
 
+### The Chief's Cloud computer
+
+A Chief whose computer is a Cloud machine drives that machine's own worker, not a separate
+stack: its `cloud_computer` tool (cmux-tui `cli/mcp/cloud_tools.rs`) runs `cmux --session cloud
+computer-use` on the machine through the app's `cloud exec`, as the CLI session `cli:chief`, and
+the profile's Computer tab reads and drives it as `cli:person`. With
+`CMUX_COMPUTER_USE_CURSOR_STAYS=1` a CLI call leaves its session active, so the Chief's cursor
+stays up between its calls; it hides when no act moved it for `LINGER` (20 s; a look, such as the
+Computer tab's screenshot every second or two, does not keep it up) or when the person takes over
+(one call as `cli:chief` without the variable idles it). On Linux the cursor is the Mac's kite
+(`cursor_kite.rs`, a software rasterizer), cut to its shape where no compositor blends alpha (Xvfb).
+
 ## Licensing
 
 - `cmux-computer-use` and `cmux-computer-use-ffi` are MIT (Copyright (c) 2026

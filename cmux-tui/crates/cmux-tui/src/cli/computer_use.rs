@@ -313,12 +313,27 @@ fn caller(global: &GlobalArgs) -> Caller<CliDaemon> {
     Caller::new(CliDaemon { global: global.clone() }, key, "cmux CLI".into()).detached()
 }
 
+/// Set (to anything but empty or `0`): a call leaves its session active, so the agent cursor
+/// stays up between one process's call and the next, as it does through an agent's thinking in
+/// its own session. It hides at the session's next call without it (`status` is enough), or
+/// once no call came for the worker's linger time (cmux-computer-use `cursor_draw::LINGER`). The
+/// Chief's `cloud_computer` sets it on its Cloud machine (cli/mcp/cloud_tools.rs), so the person
+/// sees the cursor while the Chief works and not once it stops. A CLI without this ignores it.
+pub(super) const CURSOR_STAYS_ENV: &str = "CMUX_COMPUTER_USE_CURSOR_STAYS";
+
+/// Whether the session idles after a call: always, unless [`CURSOR_STAYS_ENV`] asks it to stay.
+pub(super) fn idles_after(cursor_stays: Option<&str>) -> bool {
+    !cursor_stays.is_some_and(|v| !v.trim().is_empty() && v.trim() != "0")
+}
+
 /// One tool call from this process, then the session idles (its cursor hides; its element ids
-/// and last looks stay for the next call).
+/// and last looks stay for the next call), unless [`idles_after`] says it stays.
 fn call_once(global: &GlobalArgs, tool: &str, args: &Value) -> Outcome {
     let caller = caller(global);
     let outcome = caller.call(tool, args, &new_call_id());
-    caller.idle();
+    if idles_after(std::env::var(CURSOR_STAYS_ENV).ok().as_deref()) {
+        caller.idle();
+    }
     outcome
 }
 

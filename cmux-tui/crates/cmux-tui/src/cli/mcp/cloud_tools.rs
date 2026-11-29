@@ -7,8 +7,9 @@
 //! `cloud exec`, `cloud file-read`, the start-chat chain (cloud_start_chat.rs, its steps run here
 //! through [`AppRunner`] instead of a child `cmux`), and `cloud.computerControl`, the Mac app's
 //! per-machine control lease (`ChiefComputerControlStore`). The desktop is the machine image's
-//! agent display (Xvfb `:99`, 1280x800; web/scripts/cmux-vm-image/agent-tools.ts) driven by its
-//! own `cmux-cua` (`cmux-agent-cua.service`, started on first use) through `cloud exec`.
+//! agent display (Xvfb `:99`; web/scripts/cmux-vm-image/agent-tools.ts) driven by the machine's own
+//! cmux Computer Use (`cmux computer-use`, the worker its cmux daemon starts on the agent display,
+//! with the agent cursor) through `cloud exec`, as the Chief's own session `cli:chief`.
 //!
 //! Take-over: before every op `cloud_computer` reads the lease and refuses with
 //! `computer.human_has_control` while the person holds it, `screenshot` and `list_windows` too:
@@ -59,41 +60,48 @@ const OPS: &[(&str, bool)] = &[
     ("open_url", true),
 ];
 
-/// The screenshot file on the machine, overwritten by each `screenshot`.
+/// The screenshot file on the machine, overwritten by each `screenshot`: the Chief's latest look
+/// at the display, whose pixels its coordinates are (`desktop_step` maps them through it).
 const SCREEN_FILE: &str = "/home/cmux/.cache/cmux-computer/screen.png";
 
-/// The agent display's size (`cmux-agent-display@99.service`: Xvfb 1280x800).
-const SCREEN: (u32, u32) = (1280, 800);
-
-/// Every desktop step's start, as the work user on the agent display: `cmux-cua serve` started when
-/// it is not running (the image's unit; `sudo -n systemctl start` returns once its socket listens),
-/// desktop capture scope for this step (screen coordinates for screenshots and clicks; the
-/// daemon's setting is shared with agents on the machine, so the previous value comes back on
-/// exit), and four helpers:
-/// - `cua TOOL JSON`: one cmux-cua tool. It fails on a non-zero exit, on an answer that is neither
-///   JSON nor a known success line, and on a top-level `code` or `error` field (cmux-cua answers a
-///   refusal with exit 0), with cmux-cua's words on stderr.
-/// - `cua_win "X Y" TOOL JSON`: the tool on the frontmost app window at X,Y (any window for ""):
-///   its pid and window id added, coordinates made window-local and kept inside it, input
-///   delivered to the front (no person uses this display; background delivery cannot type into
-///   Chrome there).
-/// - `pointer_to X Y`: the real pointer there (agent-desktop; cmux-cua's `move_cursor` moves only
-///   the agent cursor overlay), then the overlay too.
+/// Every desktop step's start, as the work user: the machine's cmux Computer Use as the CLI session
+/// `cli:chief` (CMUX_COMPUTER_USE_SESSION, so element state and the latest display screenshot carry
+/// from one exec to the next) whose agent cursor stays up between calls
+/// (CMUX_COMPUTER_USE_CURSOR_STAYS; cli/computer_use.rs) and hides once the Chief stops acting.
+/// The worker brings up the agent display itself (the image's /etc/cmux/computer-use-desktop).
+/// - `cu TOOL JSON`: one tool. It fails on a non-zero exit with the worker's words on stderr.
+/// - `cu_shown TOOL JSON`: `cu` on a point of the Chief's latest display screenshot; when the
+///   worker no longer has it (its session ended after 30 idle minutes), a fresh one of the same
+///   display first.
+/// - `cu_front TOOL JSON`: the tool on the focused window (else the frontmost on screen), its
+///   `window_id` added.
+/// - `cu_at TOOL KEYS POINTS JSON`: the tool on the window under the first display point of
+///   POINTS ("x y ..." in the Chief's screenshot pixels), each point mapped to that window's
+///   pixels into KEYS ("x y" or "from_x from_y to_x to_y") after a window screenshot.
 /// - `chief_chrome URL`: the image's Chrome for Testing (the browser role), else a system Chrome,
 ///   in a new window on the agent display; it fails unless a new window shows within 8 s.
-const DESKTOP_PRELUDE: &str = r##"export HOME=/home/cmux PATH=/opt/cmux/current/bin:$PATH DISPLAY=:99 XAUTHORITY=/home/cmux/.cache/cmux-display/Xauthority-99 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/cmux-agent-a11y-99/bus; command -v cmux-cua >/dev/null 2>&1 || { echo 'this machine has no cmux-cua: it is too old for computer use' >&2; exit 127; }; cmux-cua status >/dev/null 2>&1 || sudo -n systemctl start cmux-agent-cua.service >/dev/null 2>&1 || { echo 'the computer-use driver did not start (systemctl status cmux-agent-cua.service)' >&2; exit 1; }; cua() { e=$(mktemp); out=$(cmux-cua call "$1" "$2" 2>"$e"); rc=$?; err=$(cat "$e"); rm -f "$e"; first=$(printf '%s\n' "$out" | sed -n '/[^[:space:]]/{p;q;}'); case "$first" in '{'*|'✅'*|'Agent cursor '*) ok=1 ;; *) ok= ;; esac; if [ "$rc" -ne 0 ] || [ -z "$ok" ] || printf '%s\n' "$out" | grep -Eq '^  "(code|error)"[[:space:]]*:|^[{][[:space:]]*"(code|error)"[[:space:]]*:'; then printf 'cmux-cua %s: %s %s\n' "$1" "$out" "$err" | tail -c 800 >&2; return 1; fi; printf '%s\n' "$out"; }; cua_scope=$(cmux-cua call get_config '{}' 2>/dev/null | sed -n 's/^[[:space:]]*"capture_scope":[[:space:]]*"\([a-z]*\)".*/\1/p'); if [ "$cua_scope" != desktop ]; then cua set_config '{"capture_scope":"desktop"}' >/dev/null || exit 1; trap "cmux-cua call set_config '{\"capture_scope\":\"${cua_scope:-window}\"}' >/dev/null 2>&1" EXIT TERM INT; fi; CUA_PICK='import json,os,sys
-ws=[w for w in json.loads(os.environ["CUA_WINDOWS"]).get("windows",[]) if w.get("pid") and w.get("is_on_screen",True)]
-ws.sort(key=lambda w:-w.get("z_index",0))
-at=os.environ["CUA_AT"].split()
-if at:
-    px,py=float(at[0]),float(at[1])
-    ws=[w for w in ws if w["x"]<=px<w["x"]+w["width"] and w["y"]<=py<w["y"]+w["height"]]
-if not ws: sys.exit("no app window there on the desktop: open one with open_url, or take a screenshot")
-w=ws[0]; a=json.loads(os.environ["CUA_ARGS"])
-for k,o,n in (("x","x","width"),("from_x","x","width"),("to_x","x","width"),("y","y","height"),("from_y","y","height"),("to_y","y","height")):
-    if k in a: a[k]=int(min(max(a[k]-w[o],0),w[n]-1))
-a.update(pid=w["pid"],window_id=w["window_id"],delivery_mode="foreground")
-print(json.dumps(a))'; cua_win() { j=$(cua list_windows '{"on_screen_only":true}') || return 1; a=$(CUA_WINDOWS="$j" CUA_AT="$1" CUA_ARGS="$3" python3 -c "$CUA_PICK") || return 1; cua "$2" "$a"; }; pointer_to() { out=$(agent-desktop --headed mouse-move --xy "$1,$2" 2>&1); printf '%s' "$out" | grep -q '"ok":true' || { printf 'agent-desktop mouse-move: %s\n' "$out" | tail -c 600 >&2; return 1; }; cua move_cursor "{\"x\":$1,\"y\":$2}"; }; app_windows() { cmux-cua call list_windows '{"on_screen_only":true}' 2>/dev/null | python3 -c 'import json,sys;print(sum(1 for w in json.load(sys.stdin).get("windows",[]) if w.get("pid")))' 2>/dev/null || echo 0; }; chief_chrome() { c=$(python3 -c 'import json;print(json.load(open("/etc/cmux/roles.json"))["roles"]["browser"]["env"]["CMUX_BROWSER_HOST_CHROMIUM"])' 2>/dev/null); [ -x "$c" ] || c=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium); [ -n "$c" ] || { echo 'this machine has no Chrome' >&2; return 1; }; n0=$(app_windows); setsid -f "$c" --user-data-dir=/home/cmux/.cache/cmux-computer/chrome --no-first-run --no-default-browser-check --force-renderer-accessibility --window-position=0,0 --window-size=1280,800 --new-window "$1" >/dev/null 2>&1 </dev/null; end=$(($(date +%s) + 8)); while [ "$(date +%s)" -lt "$end" ]; do [ "$(app_windows)" -gt "$n0" ] && { echo '{"opened":true}'; return 0; }; sleep 0.25; done; echo 'Chrome showed no new window in 8 s' >&2; return 1; }; "##;
+const DESKTOP_PRELUDE: &str = r##"export HOME=/home/cmux PATH=/opt/cmux/current/bin:$PATH CMUX_COMPUTER_USE_SESSION=chief CMUX_COMPUTER_USE_CURSOR_STAYS=1; command -v cmux >/dev/null 2>&1 && cmux computer-use help 2>/dev/null | grep -q 'computer-use call' || { echo 'this machine has no cmux Computer Use: its cmux is too old for computer use' >&2; exit 127; }; cux() { cmux --json --session cloud computer-use "$@"; }; cu() { e=$(mktemp); out=$(cux call "$1" --args "$2" 2>"$e"); rc=$?; err=$(cat "$e"); rm -f "$e"; if [ "$rc" -ne 0 ]; then printf 'cmux computer-use %s: %s %s\n' "$1" "$out" "$err" | tail -c 800 >&2; return 1; fi; printf '%s\n' "$out"; }; shot() { e=$(mktemp); out=$(cux screenshot --out "$@" 2>"$e"); rc=$?; err=$(cat "$e"); rm -f "$e"; if [ "$rc" -ne 0 ] || [ ! -s "$1" ]; then printf 'cmux computer-use screenshot: %s %s\n' "$out" "$err" | tail -c 800 >&2; return 1; fi; printf '%s\n' "$out"; }; cu_shown() { e=$(mktemp); out=$(cux call "$1" --args "$2" 2>"$e"); rc=$?; if [ "$rc" -ne 0 ] && grep -q 'display screenshot' "$e" && mkdir -p "$(dirname /home/cmux/.cache/cmux-computer/screen.png)" && shot /home/cmux/.cache/cmux-computer/screen.png >/dev/null; then out=$(cux call "$1" --args "$2" 2>"$e"); rc=$?; fi; err=$(cat "$e"); rm -f "$e"; if [ "$rc" -ne 0 ]; then printf 'cmux computer-use %s: %s %s\n' "$1" "$out" "$err" | tail -c 800 >&2; return 1; fi; printf '%s\n' "$out"; }; CU_PICK='import json,os,struct,sys
+def fail(m): sys.stderr.write(m+"\n"); sys.exit(1)
+ws=[w for w in json.loads(os.environ["CU_WINDOWS"]).get("windows",[]) if w.get("on_screen",True) and not w.get("minimized")]
+if not ws: fail("no window is on the screen")
+a=json.loads(os.environ["CU_ARGS"])
+if sys.argv[1]=="front":
+  a["window_id"]=next((w for w in ws if w.get("focused")),ws[0])["window_id"]; print(json.dumps(a)); sys.exit()
+if sys.argv[1]=="at":
+  ds=json.loads(os.environ["CU_DISPLAYS"]).get("displays",[])
+  d=next((d for d in ds if d.get("main")),ds[0] if ds else None)
+  if not d: fail("the machine reports no display")
+  try: sw=struct.unpack(">I",open(os.environ["CU_SCREEN"],"rb").read(24)[16:20])[0]
+  except Exception: fail("take a screenshot first: x and y are pixels of your latest screenshot")
+  f=d["frame"]; k=f["width"]/sw; p=[float(v) for v in os.environ["CU_POINTS"].split()]
+  g=[(f["x"]+p[i]*k,f["y"]+p[i+1]*k) for i in range(0,len(p),2)]
+  x,y=g[0]; hit=[w for w in ws if w["frame"]["x"]<=x<w["frame"]["x"]+w["frame"]["width"] and w["frame"]["y"]<=y<w["frame"]["y"]+w["frame"]["height"]]
+  if not hit: fail("no window at (%g, %g) of the screenshot"%(p[0],p[1]))
+  print(hit[0]["window_id"]); print(json.dumps({"frame":hit[0]["frame"],"global":g})); sys.exit()
+plan=json.loads(os.environ["CU_PLAN"]); f=plan["frame"]; k=float(json.loads(os.environ["CU_SHOT"])["width"])/f["width"]
+keys=os.environ["CU_KEYS"].split(); vals=[]
+for gx,gy in plan["global"]: vals+=[round(min(max(gx-f["x"],0),f["width"]-1)*k),round(min(max(gy-f["y"],0),f["height"]-1)*k)]
+a.update(zip(keys,vals)); a["window_id"]=sys.argv[2]; print(json.dumps(a))'; cu_front() { w=$(cu list_windows '{}') || return 1; a=$(CU_WINDOWS="$w" CU_ARGS="$2" python3 -c "$CU_PICK" front) || return 1; cu "$1" "$a"; }; cu_at() { w=$(cu list_windows '{}') && d=$(cu list_displays '{}') || return 1; p=$(CU_WINDOWS="$w" CU_DISPLAYS="$d" CU_SCREEN=/home/cmux/.cache/cmux-computer/screen.png CU_POINTS="$3" CU_ARGS='{}' python3 -c "$CU_PICK" at) || return 1; wid=$(printf '%s\n' "$p" | sed -n 1p); plan=$(printf '%s\n' "$p" | sed -n 2p); s=$(shot /home/cmux/.cache/cmux-computer/window.png --window "$wid") || return 1; a=$(CU_WINDOWS="$w" CU_PLAN="$plan" CU_SHOT="$s" CU_KEYS="$2" CU_ARGS="$4" python3 -c "$CU_PICK" px "$wid") || return 1; cu "$1" "$a"; }; app_windows() { cu list_windows '{}' 2>/dev/null | python3 -c 'import json,sys;print(sum(1 for w in json.load(sys.stdin).get("windows",[]) if w.get("on_screen",True)))' 2>/dev/null || echo 0; }; chief_chrome() { c=$(python3 -c 'import json;print(json.load(open("/etc/cmux/roles.json"))["roles"]["browser"]["env"]["CMUX_BROWSER_HOST_CHROMIUM"])' 2>/dev/null); [ -x "$c" ] || c=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium); [ -n "$c" ] || { echo 'this machine has no Chrome' >&2; return 1; }; n0=$(app_windows); size=$(cu list_displays '{}' 2>/dev/null | python3 -c 'import json,sys;d=json.load(sys.stdin)["displays"];f=next((x for x in d if x.get("main")),d[0])["frame"];print("%d,%d"%(f["width"],f["height"]))' 2>/dev/null) || size=1280,800; DISPLAY=:99 XAUTHORITY=/home/cmux/.cache/cmux-display/Xauthority-99 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/cmux-agent-a11y-99/bus setsid -f "$c" --user-data-dir=/home/cmux/.cache/cmux-computer/chrome --no-first-run --no-default-browser-check --force-renderer-accessibility --window-position=0,0 --window-size="$size" --new-window "$1" >/dev/null 2>&1 </dev/null; end=$(($(date +%s) + 8)); while [ "$(date +%s)" -lt "$end" ]; do [ "$(app_windows)" -gt "$n0" ] && { echo '{"opened":true}'; return 0; }; sleep 0.25; done; echo 'Chrome showed no new window in 8 s' >&2; return 1; }; "##;
 
 pub(super) fn descriptors() -> [Value; 6] {
     let machine = json!({"type":"string","minLength":1,"description":"machine:<id> (cloud_machines lists them)."});
@@ -142,7 +150,7 @@ pub(super) fn descriptors() -> [Value; 6] {
         ),
         descriptor(
             COMPUTER,
-            "Use a Cloud machine's desktop (1280x800): screenshot (an image), list_windows, click, move, drag, scroll, type, key (ctrl+l, Return), open_url. machine defaults to this Chief's computer: a Cloud machine, or chief:<id>, its own computer. Every op is refused while the person has control.",
+            "A Cloud machine's desktop (cmux Computer Use): screenshot, list_windows, click, move, drag, scroll, type, key (ctrl+l, Return), open_url; x, y are pixels of your latest screenshot. machine defaults to this Chief's computer (a Cloud machine, or chief:<id>). Refused while the person has control.",
             json!({
                 "op":{"type":"string","enum":OPS.iter().map(|(op, _)| *op).collect::<Vec<_>>()},
                 "machine":machine,
@@ -657,7 +665,8 @@ impl<B: Backend> Calls<'_, B> {
             ));
         }
         if op == "screenshot" {
-            return self.screenshot(&target);
+            let shot = serde_json::from_str::<Value>(stdout).unwrap_or(Value::Null);
+            return self.screenshot(&target, &shot);
         }
         let output =
             serde_json::from_str::<Value>(stdout).unwrap_or_else(|_| json!(clip(stdout, 4000)));
@@ -728,7 +737,7 @@ impl<B: Backend> Calls<'_, B> {
 
     /// The screenshot `desktop_step` saved, read back as an image block. No structured content,
     /// so `cmux_exec` carries the image (code_mode `script_answer`), as `video_frames` does.
-    fn screenshot(&self, target: &str) -> Answer {
+    fn screenshot(&self, target: &str, shot: &Value) -> Answer {
         let read = self
             .action(
                 "cloud file-read",
@@ -748,9 +757,17 @@ impl<B: Backend> Calls<'_, B> {
                 "not_run",
             ));
         };
-        let text =
-            json!({"machine": target, "op": "screenshot", "width": SCREEN.0, "height": SCREEN.1})
-                .to_string();
+        // The worker's own size for it (the display scaled to its long edge): the pixels click,
+        // move, drag and scroll take.
+        let mut text = json!({"machine": target, "op": "screenshot"});
+        for key in ["width", "height"] {
+            if let Some(value) = shot.get(key).filter(|value| value.is_u64())
+                && let Some(object) = text.as_object_mut()
+            {
+                object.insert(key.into(), value.clone());
+            }
+        }
+        let text = text.to_string();
         Ok(json!({
             "content": [
                 {"type": "text", "text": text},
@@ -780,8 +797,8 @@ struct DesktopStep {
     script: String,
 }
 
-/// `cua TOOL 'ARGS'` (or `cua_win`, `chief_chrome`; [`DESKTOP_PRELUDE`]) for `op`, from the call's
-/// arguments (each op takes only its own).
+/// `cu TOOL 'ARGS'` (or `cu_shown`, `cu_front`, `cu_at`, `shot`, `chief_chrome`;
+/// [`DESKTOP_PRELUDE`]) for `op`, from the call's arguments (each op takes only its own).
 fn desktop_step(op: &str, arguments: &Map<String, Value>) -> Result<DesktopStep, Value> {
     let tool = COMPUTER;
     let point = |arguments: &Map<String, Value>| -> Result<(u64, u64), Value> {
@@ -789,28 +806,17 @@ fn desktop_step(op: &str, arguments: &Map<String, Value>) -> Result<DesktopStep,
         let y = integer(arguments, "y", 10_000)?.ok_or_else(|| invalid(format!("{op} needs y")))?;
         Ok((x, y))
     };
-    let call =
-        |name: &str, args: Value| format!("cua {name} {}", chat::shell_quote(&args.to_string()));
-    // On the frontmost app window at `at` ("x y"; "" for the frontmost of all).
-    let on_window = |at: String, name: &str, args: Value| {
-        format!(
-            "cua_win {} {name} {}",
-            chat::shell_quote(&at),
-            chat::shell_quote(&args.to_string())
-        )
-    };
+    let q = |args: &Value| chat::shell_quote(&args.to_string());
     let script = match op {
         "screenshot" => {
             only(arguments, tool, &["op", "machine"])?;
-            let shot = call("get_desktop_state", json!({"screenshot_out_file": SCREEN_FILE}));
             format!(
-                "mkdir -p \"$(dirname {SCREEN_FILE})\" && rm -f {SCREEN_FILE} && {shot} >/dev/null \
-                 && test -s {SCREEN_FILE} || {{ echo 'no screenshot saved' >&2; exit 1; }}"
+                "mkdir -p \"$(dirname {SCREEN_FILE})\" && rm -f {SCREEN_FILE} && shot {SCREEN_FILE}"
             )
         }
         "list_windows" => {
             only(arguments, tool, &["op", "machine"])?;
-            call("list_windows", json!({"on_screen_only": true}))
+            format!("cu list_windows {}", q(&json!({})))
         }
         "click" => {
             only(arguments, tool, &["op", "machine", "x", "y", "button"])?;
@@ -819,12 +825,12 @@ fn desktop_step(op: &str, arguments: &Map<String, Value>) -> Result<DesktopStep,
             if !matches!(button, "left" | "right" | "middle") {
                 return Err(invalid("button is left, right or middle"));
             }
-            call("click", json!({"x": x, "y": y, "button": button}))
+            format!("cu_shown click {}", q(&json!({"x": x, "y": y, "button": button})))
         }
         "move" => {
             only(arguments, tool, &["op", "machine", "x", "y"])?;
             let (x, y) = point(arguments)?;
-            format!("pointer_to {x} {y}")
+            format!("cu_shown move_pointer {}", q(&json!({"x": x, "y": y})))
         }
         "drag" => {
             only(arguments, tool, &["op", "machine", "x", "y", "to_x", "to_y"])?;
@@ -833,25 +839,25 @@ fn desktop_step(op: &str, arguments: &Map<String, Value>) -> Result<DesktopStep,
                 integer(arguments, "to_x", 10_000)?.ok_or_else(|| invalid("drag needs to_x"))?;
             let to_y =
                 integer(arguments, "to_y", 10_000)?.ok_or_else(|| invalid("drag needs to_y"))?;
-            on_window(
-                format!("{x} {y}"),
-                "drag",
-                json!({"from_x": x, "from_y": y, "to_x": to_x, "to_y": to_y}),
+            format!(
+                "cu_at drag 'from_x from_y to_x to_y' '{x} {y} {to_x} {to_y}' {}",
+                q(&json!({}))
             )
         }
         "scroll" => {
             only(arguments, tool, &["op", "machine", "x", "y", "direction", "amount"])?;
             let (x, y) = point(arguments)?;
             let direction = required(arguments, "direction")?;
-            if !matches!(direction, "up" | "down" | "left" | "right") {
-                return Err(invalid("direction is up, down, left or right"));
-            }
-            let amount = integer(arguments, "amount", 50)?.unwrap_or(3).max(1);
-            on_window(
-                format!("{x} {y}"),
-                "scroll",
-                json!({"x": x, "y": y, "direction": direction, "amount": amount, "by": "line"}),
-            )
+            let amount = integer(arguments, "amount", 50)?.unwrap_or(3).max(1) as i64;
+            // Lines: dy > 0 scrolls down, dx > 0 right.
+            let (dx, dy) = match direction {
+                "up" => (0, -amount),
+                "down" => (0, amount),
+                "left" => (-amount, 0),
+                "right" => (amount, 0),
+                _ => return Err(invalid("direction is up, down, left or right")),
+            };
+            format!("cu_at scroll 'x y' '{x} {y}' {}", q(&json!({"dx": dx, "dy": dy})))
         }
         "type" => {
             only(arguments, tool, &["op", "machine", "text"])?;
@@ -859,13 +865,13 @@ fn desktop_step(op: &str, arguments: &Map<String, Value>) -> Result<DesktopStep,
             if typed.is_empty() || typed.chars().count() > 10_000 {
                 return Err(invalid("type needs text (at most 10000 characters)"));
             }
-            on_window(String::new(), "type_text", json!({"text": typed}))
+            format!("cu_front type_text {}", q(&json!({"text": typed})))
         }
         "key" => {
             only(arguments, tool, &["op", "machine", "keys"])?;
             let keys = required(arguments, "keys")?;
-            let parts = keys.split('+').map(|key| key.trim().to_lowercase()).collect::<Vec<_>>();
-            let named = |key: &String| {
+            let parts = keys.split('+').map(str::trim).collect::<Vec<_>>();
+            let named = |key: &&str| {
                 !key.is_empty()
                     && key.len() <= 24
                     && key.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
@@ -875,10 +881,7 @@ fn desktop_step(op: &str, arguments: &Map<String, Value>) -> Result<DesktopStep,
                     "keys is a key or a chord such as Return, ctrl+l or shift+Tab",
                 ));
             }
-            match parts.as_slice() {
-                [key] => on_window(String::new(), "press_key", json!({"key": key})),
-                _ => on_window(String::new(), "hotkey", json!({"keys": parts})),
-            }
+            format!("cu_front press_key {}", q(&json!({"keys": parts.join("+")})))
         }
         "open_url" => {
             only(arguments, tool, &["op", "machine", "url"])?;

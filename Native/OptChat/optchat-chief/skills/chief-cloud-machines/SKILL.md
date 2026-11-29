@@ -6,9 +6,9 @@ cmux-managed: true
 
 # Cloud machines
 
-The user's cmux Cloud machines are Linux VMs with a 1280x800 agent desktop
-(`DISPLAY=:99`), Chrome, `cmux-cua` (computer use for its windows) and the
-machine's own `cmux`. You reach them from the Mac through the cmux app's
+The user's cmux Cloud machines are Linux VMs with an agent desktop
+(`DISPLAY=:99`), Chrome, cmux Computer Use (the machine's own, with the agent
+cursor the user sees where you act) and the machine's own `cmux`. You reach them from the Mac through the cmux app's
 Cloud actions; the app holds the sign-in and asks the user before anything
 that costs money.
 
@@ -161,15 +161,18 @@ Use `cloud_computer` (or `cmux cloud computer <op> --target machine:<id>`;
 `cmux cloud computer --help` lists the flags). Without `machine` it uses the
 machine attached to you as your computer. One op per call:
 
-- `screenshot`: the screen as an image (the command saves a PNG, `--out FILE`).
-  Look at it before and after you act, and send it to the user when it shows
-  what they asked for.
-- `list_windows`: the desktop's windows (pid, `window_id`, title, bounds).
+- `screenshot`: the screen as an image, with its `width` and `height` (the
+  command saves a PNG, `--out FILE`). Look at it before and after you act,
+  and send it to the user when it shows what they asked for.
+- `list_windows`: the desktop's windows (`window_id`, title, frame, focused).
 - `open_url` with `url`: opens it in a new Chrome window.
-- `click` (`x`, `y`, `button`), `move`, `drag` (`x`, `y`, `to_x`, `to_y`),
-  `scroll` (`x`, `y`, `direction`, `amount`), `type` (`text`), `key`
-  (`keys`: `Return`, `ctrl+l`, `shift+Tab`). Coordinates are screen pixels of
-  the 1280x800 screenshot.
+- `click` (`x`, `y`, `button`), `move` (a hover), `drag` (`x`, `y`, `to_x`,
+  `to_y`), `scroll` (`x`, `y`, `direction`, `amount`), `type` (`text`, into
+  the focused window), `key` (`keys`: `Return`, `ctrl+l`, `shift+Tab`).
+  Coordinates are pixels of your latest screenshot (its `width` and
+  `height`), so take one first.
+- While you act, the machine's agent cursor (the blue kite) shows the user
+  where; it hides by itself once you stop.
 - Never say something happened on the desktop until a result or a
   screenshot shows it. A `"effect": "unverifiable"` result means the input
   was sent: check the screenshot.
@@ -182,22 +185,20 @@ machine attached to you as your computer. One op per call:
   user (a sign-in, a password, a payment, a captcha), call
   `cloud_computer_control` `request_human` with a short `reason` and tell
   them; never type a password or card number yourself.
-- `computer.failed` says what `cmux-cua` reported; a machine without
-  `cmux-cua` is too old: say so. For anything the ops do not cover, run
-  `cmux-cua call <tool> '<json>'` through `cloud exec` after
-  `export HOME=/home/cmux PATH=/opt/cmux/current/bin:$PATH DISPLAY=:99
-  XAUTHORITY=/home/cmux/.cache/cmux-display/Xauthority-99
-  DBUS_SESSION_BUS_ADDRESS=unix:path=/run/cmux-agent-a11y-99/bus` and
-  `sudo -n systemctl start cmux-agent-cua.service` (`cmux-cua describe <tool>`
-  lists a tool's arguments). cmux-cua answers a refusal with exit 0: read the
-  answer, and treat a `"code"` field or a line such as "Missing …" as a failure.
-  Most input tools need the window's `pid` and `window_id` from `list_windows`.
+- `computer.failed` says what cmux Computer Use reported; a machine whose
+  `cmux` has no `computer-use` is too old: say so. For anything the ops do not
+  cover (accessibility trees, element ids, menus, `batch`), run
+  `cmux --session cloud computer-use call <tool> --args '<json>'` through
+  `cloud exec` after `export HOME=/home/cmux PATH=/opt/cmux/current/bin:$PATH
+  CMUX_COMPUTER_USE_SESSION=chief CMUX_COMPUTER_USE_CURSOR_STAYS=1` (your
+  own session, so ids from one call act in the next; `cmux computer-use
+  tools` lists the tools and their arguments). A refusal exits 1 with its
+  code on stderr.
 - A long desktop task (many steps, a whole flow to test) goes to a coding
   agent on the machine instead: its Codex, Claude Code and OpenCode get
-  `cmux-cua mcp` as a tool on first launch. Check its sign-in first
+  cmux Computer Use (the `cu_*` tools) on first launch. Check its sign-in first
   (`HOME=/home/cmux codex login status`, `HOME=/home/cmux claude auth status --text`);
   when it is not signed in, tell the user to sign it in rather than copying
   credentials.
 - Use `agent-browser` on the machine for a task that is only web pages,
-  `cmux-cua` for desktop windows. Close only windows you opened. Leave the
-  driver's daemon running; an agent on the machine may use it.
+  cmux Computer Use for desktop windows. Close only windows you opened.

@@ -1,7 +1,9 @@
 //! The X11 agent cursor: override-redirect, ARGB when the server has a
 //! 32-bit TrueColor visual, an empty input shape (every pointer event goes
-//! to the window below), and a bounding shape of the arrow when there is no
-//! compositor to blend the alpha.
+//! to the window below), and a bounding shape of the kite when there is no
+//! compositor to blend the alpha (Xvfb on a Cloud machine has a 32-bit
+//! visual but no compositor: without the shape its clear pixels would paint
+//! black, a box around the kite).
 
 use std::sync::Arc;
 
@@ -14,7 +16,7 @@ use x11rb::protocol::xproto::{
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
-use super::{Channel, Overlay, SIZE, arrow, channel, run};
+use super::{Channel, Overlay, SIZE, channel, kite, origin, run};
 use crate::cursor::CursorSink;
 use crate::desktop::Point;
 
@@ -93,9 +95,9 @@ impl XOverlay {
             0,
             &[],
         )?;
-        let (pixels, mask) = arrow();
-        if argb.is_none() {
-            // No alpha: cut the window to the arrow's shape.
+        let (pixels, mask) = kite();
+        if argb.is_none() || !composited(&conn, screen_num)? {
+            // No alpha blending: cut the window to the kite's shape.
             let rects: Vec<Rectangle> = mask
                 .iter()
                 .enumerate()
@@ -144,6 +146,17 @@ impl XOverlay {
     }
 }
 
+/// Whether a compositing manager runs on the screen (it owns the
+/// `_NET_WM_CM_Sn` selection): only then does an ARGB window blend.
+fn composited(
+    conn: &RustConnection,
+    screen_num: usize,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    let name = format!("_NET_WM_CM_S{screen_num}");
+    let atom = conn.intern_atom(false, name.as_bytes())?.reply()?.atom;
+    Ok(conn.get_selection_owner(atom)?.reply()?.owner != x11rb::NONE)
+}
+
 fn to_depth16(bgra: &[u8]) -> Vec<u8> {
     bgra.chunks_exact(4)
         .filter_map(|p| <[u8; 4]>::try_from(p).ok())
@@ -156,11 +169,9 @@ fn to_depth16(bgra: &[u8]) -> Vec<u8> {
 
 impl Overlay for XOverlay {
     fn show_at(&mut self, p: Point) {
-        // The arrow's tip is at (1,1).
-        let aux = ConfigureWindowAux::new()
-            .x((p.x - 1.0) as i32)
-            .y((p.y - 1.0) as i32)
-            .stack_mode(StackMode::ABOVE);
+        // The kite's tip lands on the point.
+        let (x, y) = origin(p);
+        let aux = ConfigureWindowAux::new().x(x).y(y).stack_mode(StackMode::ABOVE);
         let _ = self.conn.configure_window(self.win, &aux);
         if !self.mapped {
             let _ = self.conn.map_window(self.win);

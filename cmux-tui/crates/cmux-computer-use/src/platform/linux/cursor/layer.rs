@@ -15,7 +15,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 };
 
 use super::super::wlroots::wl::ShmBuffer;
-use super::{Channel, Overlay, SIZE, arrow, channel, run};
+use super::{Channel, Overlay, SIZE, channel, kite, origin, run};
 use crate::cursor::CursorSink;
 use crate::desktop::Point;
 
@@ -84,7 +84,7 @@ impl LayerOverlay {
         while !st.configured && !st.closed {
             queue.blocking_dispatch(&mut st).ok()?;
         }
-        let (pixels, _) = arrow();
+        let (pixels, _) = kite();
         let len = pixels.len();
         let mem = ShmBuffer::new(len).ok()?;
         mem.write(&pixels);
@@ -110,7 +110,8 @@ impl Overlay for LayerOverlay {
         }
         // Margins are relative to the output the compositor put us on (the
         // focused one); on a single output that is the layout origin.
-        self.layer.set_margin((p.y - 1.0).max(0.0) as i32, 0, 0, (p.x - 1.0).max(0.0) as i32);
+        let (x, y) = origin(p);
+        self.layer.set_margin(y.max(0), 0, 0, x.max(0));
         if !self.shown {
             self.surface.attach(Some(&self.buffer), 0, 0);
             self.surface.damage_buffer(0, 0, SIZE as i32, SIZE as i32);

@@ -20,6 +20,11 @@
  *   Images whose cmux-tui predates #37003 attach `cmux-cua mcp` (CMUX_CUA_MCP_FORCE_PROXY=1),
  *   which on Linux needs a running `cmux-cua serve`: its wrapper starts CUA_UNIT (and through it
  *   DISPLAY_UNIT) before it execs the real proxy.
+ * - The Chief's computer (cmux-tui cli/mcp/cloud_tools.rs `cloud_computer`, and the profile's Computer
+ *   tab) drives this same worker from the Mac through `cloud exec`: `cmux --session cloud computer-use`
+ *   as its own session, with the worker's agent cursor (the Mac's kite) on the agent display while it
+ *   acts. It no longer uses `cmux-cua` or `agent-desktop`; CUA_UNIT and both programs stay in the image
+ *   only for a Mac app from before that change, until such apps are gone.
  * - Browser: the browser role is installed at bake (its first-use closure and programs, as
  *   browser-probe.ts installs them), and the daemon unit names the host binary and Chrome.
  *   The daemon socket-activates the host on the first agent connect and the host exits

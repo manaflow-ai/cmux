@@ -40,21 +40,32 @@ extension HomeChiefComputerControlSource {
         )
     }
 
-    /// A Cloud machine attached to a Chief on this Mac, whose lease `store` owns. The person's input
-    /// goes through the machine's interactive desktop (`openInteractive`), not `send`; that viewer
-    /// reports it through `noteInput`, which keeps their hold.
+    /// A Cloud machine attached to a Chief on this Mac, whose lease `store` owns. `run` runs one shell
+    /// command on the machine (the app's Cloud exec; a failure throws): the person's input becomes the
+    /// machine's cmux Computer Use (``HomeChiefComputerRoute/machineInputCommand(_:)``), and once they
+    /// hold it the Chief's agent cursor leaves its display at once, not after its linger
+    /// (https://github.com/manaflow-ai/cmux/issues/66185). Without `run` the person's input goes through
+    /// the machine's interactive desktop (`openInteractive`); that viewer reports it through
+    /// `noteInput`, which keeps their hold.
     @MainActor
     public static func machine(_ machine: String, store: ChiefComputerControlStore, openInteractive: @escaping () -> Void,
-                               send: ((HomeChiefComputerInput) async throws -> Void)? = nil) -> HomeChiefComputerControlSource {
+                               run: (@Sendable (String) async throws -> Void)? = nil) -> HomeChiefComputerControlSource {
         let key = ChiefComputerControlStore.Key.machine(machine)
         return HomeChiefComputerControlSource(
             state: { store.state(key) },
             observe: { onChange in store.observe(key, onChange) },
-            takeOver: { _ = try store.perform(.takeOver, machine: machine, byPerson: true) },
+            takeOver: {
+                _ = try store.perform(.takeOver, machine: machine, byPerson: true)
+                if let run {
+                    // task-owner: one bounded exec (the app's Cloud exec timeout); nothing waits on it and a failure only leaves the cursor to its linger.
+                    Task { try? await run(HomeChiefComputerRoute.machineChiefCursorHideCommand) }
+                }
+            },
             handBack: { _ = try store.perform(.handBack, machine: machine, byPerson: true) },
-            send: send.map { send in
+            send: run.map { run in
                 { input in
-                    try await send(input)
+                    guard let command = HomeChiefComputerRoute.machineInputCommand(input) else { return }
+                    try await run(command)
                     store.noteInput(machine: machine)
                 }
             },
