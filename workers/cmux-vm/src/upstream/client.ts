@@ -27,6 +27,8 @@ import type { TenantOwnsResource } from "../proofs/tenant-owns-resource.ts";
 
 /** The operation a create refused by the provider create queue fails with (limits/create-admission.ts); nothing was sent. */
 export const CREATE_QUEUE_FULL = "createQueueFull";
+/** The operation a create fails with when the VM it took over had none of its TLS edge rule and was deleted (live-create.ts). */
+export const CREATE_EDGE_RULE_MISSING = "createVmEdgeRuleMissing";
 
 export class UpstreamError extends Data.TaggedError("UpstreamError")<{
   readonly operation: string;

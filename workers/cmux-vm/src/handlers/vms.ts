@@ -64,7 +64,7 @@ import { keyHasScope, type KeyHasScope } from "../proofs/key-has-scope.ts";
 import { vmNetworkAllowed, vmNetworkEvidenceOf, type VmNetworkAllowed } from "../proofs/vm-network.ts";
 import { tenantMayCreate, type TenantMayCreate } from "../proofs/tenant-may-create.ts";
 import { tenantDeletedVm, tenantOwnsMesh, tenantOwnsSnapshot, tenantOwnsVm, visitOwnedVms, type TenantOwnsResource } from "../proofs/tenant-owns-resource.ts";
-import { CREATE_QUEUE_FULL, UpstreamClient, UpstreamError, type SizeRequest } from "../upstream/client.ts";
+import { CREATE_EDGE_RULE_MISSING, CREATE_QUEUE_FULL, UpstreamClient, UpstreamError, type SizeRequest } from "../upstream/client.ts";
 import { ORPHAN_MIN_AGE_MS } from "../upstream/orphan-sweep.ts";
 import { audited, auditableVmId, dependencyDown, withCaller, withOwnedVm } from "./common.ts";
 import { meshEnabledFor } from "./mesh.ts";
@@ -91,6 +91,9 @@ const onCreate = (error: UpstreamError): BadRequest | Conflict | NotFound | Quot
   // The provider create queue had no slot within the create's budget (limits/create-admission.ts): nothing was sent,
   // and the same key's retry is welcome. Named, so the platform's line says why instead of "(no response)".
   if (error.operation === CREATE_QUEUE_FULL) return unavailable(`vm-provider.${CREATE_QUEUE_FULL}`);
+  // The VM this key's create took over had none of its TLS edge rule and was deleted (upstream/live-create.ts
+  // CREATE_EDGE_RULE_MISSING). Named, so the platform sends the create once more under a fresh key, never this one.
+  if (error.operation === CREATE_EDGE_RULE_MISSING) return unavailable(`vm-provider.${CREATE_EDGE_RULE_MISSING}`);
   // The provider had no room (its start queue, its hosts or the team's network full) and made nothing: named in fixed
   // words, so the platform can place the machine on another provider at once (src/server/cloud/vmapi/CloudProvider.ts).
   if (error.kind === "capacity_overloaded") return unavailable(CAPACITY_FULL_DEPENDENCY);

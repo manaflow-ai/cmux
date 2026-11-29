@@ -7,7 +7,7 @@ import { upstreamIdOf } from "../proofs/tenant-owns-resource.ts";
 import { vmImageEvidenceOf } from "../proofs/vm-image.ts";
 import { initialNetworkBody } from "./initial-network.ts";
 import { makeUpstreamHttp, type CallTrail } from "./live-http.ts";
-import { CREATE_QUEUE_FULL, resourceFloorsReached, UpstreamError, UpstreamVm, type SizeRequest, type UpstreamClientService } from "./client.ts";
+import { CREATE_EDGE_RULE_MISSING, CREATE_QUEUE_FULL, resourceFloorsReached, UpstreamError, UpstreamVm, type SizeRequest, type UpstreamClientService } from "./client.ts";
 import type { UpstreamConfig } from "./live.ts";
 import { pendingVmCreationEvidenceOf, cancellingVmCreationEvidenceOf, type VmCreationEvidence } from "../proofs/vm-creation.ts";
 import { upstreamName } from "./naming.ts";
@@ -109,9 +109,61 @@ export const admitSend = (admission: CreateAdmissionClient | undefined, holder: 
 };
 
 /**
+<<<<<<< ours
  * How long a provider create may hold its create slot (limits/create-admission.ts), and how long its POST may go
  * unanswered: past this, a create with no answer at all is given up and its slot goes to the next create. A create the
  * provider accepted (202) keeps being polled past it, up to createAnswerBy, without its slot. PATCH, not a fix at the
+=======
+ * The operation a create fails with when the VM it took over (found at its exact slug after a cut or failed send, or by
+ * a resumed creation's first read) has none of the TLS edge rule its create carried, and was deleted for it.
+ *
+ * Production 2026-11-29 (vault probe run 46234525670, vm_3a8e1bbc940f51c1fc7c): the machine came up, but
+ * coderouter.cmux.internal never resolved in it ("GET /cmux/v1/providers answered 0 (URLError(gaierror))"), so the probe
+ * could not arm and was red. That hour's vm_create lines have creates cut at 45 s while the provider still answered
+ * 202, then taken over by their slug ("createCut": true, "recovered": true). The rules ride in the create's body
+ * (initial-network.ts), and the provider can replace a rule but not add one (cmux-platform CoderouterEdge.ts), so a VM
+ * made without its rule never gets it. Kept, it boots a machine whose edge names never resolve (cause A). The rule is
+ * read back by the VM and each domain the create sent,
+ * and a VM missing any is deleted and the create fails under this name: the platform sends the create once more under a
+ * fresh key (vmapi/CloudProvider.ts EDGE_RULE_REMAKE), never under this one, whose VM is gone. A rule that is present
+ * leaves the VM as it was, and the platform's edge_dns line then says whether the name resolved (cause B if not).
+ * A read the provider did not answer is no answer: the VM is kept and the line says `unknown`.
+ * (The operation name, CREATE_EDGE_RULE_MISSING, is in client.ts.)
+ */
+const RULE_PAGE = 64;
+const RULE_MAX = 256;
+const RuleList = Schema.Struct({ rules: Schema.Array(Schema.Unknown), totalCount: Schema.NonNegativeInt });
+const RuleOf = Schema.Struct({ domain: Schema.String, source: Schema.Struct({ vmId: Schema.String }) });
+const decodeRuleOf = Schema.decodeUnknownOption(RuleOf);
+/** The TLS rule domains a create body carried (its HTTPS proxies and allowlist names), each once. */
+export const sentRuleDomains = (body: unknown): ReadonlyArray<string> => {
+  const rules = field(field(body, "tls"), "rules");
+  if (!Array.isArray(rules)) return [];
+  return [...new Set(rules.map((rule) => field(rule, "domain")).filter((domain): domain is string => typeof domain === "string"))];
+};
+/** Whether the provider holds a TLS rule for `domain` sourced from VM `vmId` (`GET /v5/tls?vmId=&domain=`, paged). */
+const ruleHeld = (http: ReturnType<typeof makeUpstreamHttp>, vmId: string, domain: string) => Effect.gen(function* () {
+  const invalid = () => new UpstreamError({ operation: "readTakeoverRule", status: null });
+  let offset = 0;
+  while (offset < RULE_MAX) {
+    const query = new URLSearchParams({ vmId, domain, limit: String(RULE_PAGE), offset: String(offset) });
+    const page = yield* http.json("readTakeoverRule", "GET", `/v5/tls?${query}`).pipe(
+      Effect.flatMap(Schema.decodeUnknown(RuleList)), Effect.mapError((error) => error instanceof UpstreamError ? error : invalid()),
+    );
+    for (const value of page.rules) {
+      const rule = decodeRuleOf(value);
+      if (Option.isSome(rule) && rule.value.domain === domain && rule.value.source.vmId === vmId) return true;
+    }
+    offset += page.rules.length;
+    if (offset >= page.totalCount || page.rules.length === 0) return false;
+  }
+  return yield* Effect.fail(invalid());
+});
+
+/**
+ * How long a provider create may hold its create slot (limits/create-admission.ts), its background polls included:
+ * past this, the create is given up as unanswered and its slot goes to the next create. PATCH, not a fix at the
+>>>>>>> theirs
  * cause: the cause is the provider holding some creates before it starts them.
  *
  * Staging 2026-11-27 (ask-6b8661d57a), 3 or fewer in flight:
@@ -291,6 +343,7 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
       imageId === null || !readFirst ? Effect.succeed(Either.void) : timedPhase(phases, "verifyImageMs", Effect.either(verifyImage(imageId))),
     ], { concurrency: "unbounded" });
     if (phases !== undefined) phases["recovered"] = Option.isSome(existing);
+    let tookOverAfterSend = false;
     const created = Option.isSome(existing) ? existing.value : yield* Effect.gen(function* () {
       if (Either.isLeft(imageVerdict)) return yield* Effect.fail(imageVerdict.left);
       // Every check that can refuse this send runs before the provider create slot (limits/create-admission.ts) is
@@ -332,10 +385,31 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
           if (error.kind !== undefined) phases["failKind"] = error.kind;
         })),
         Effect.catchAll((error) => timedPhase(phases, "recoverAfterMs", recover).pipe(Effect.flatMap((found) => Option.isSome(found)
-          ? Effect.sync(() => { if (phases !== undefined) phases["recovered"] = true; return found.value; })
+          ? Effect.sync(() => { tookOverAfterSend = true; if (phases !== undefined) phases["recovered"] = true; return found.value; })
           : definitelyRejected(error.status) ? journal.rejected(token).pipe(Effect.zipRight(Effect.fail(error))) : Effect.fail(error)))),
       );
     });
+    // A VM this create did not see made, found at its slug instead (a first read of a resumed creation, or the read
+    // after a cut or failed send), is held to the TLS rules the create carried (CREATE_EDGE_RULE_MISSING). One
+    // vm_create_takeover line per such VM says which way it went: rulePresent true/false/"unknown" and the action.
+    const domains = tookOverAfterSend || Option.isSome(existing) ? sentRuleDomains(sent) : [];
+    if (domains.length > 0) {
+      const via = Option.isSome(existing) ? "first_read" : "after_send";
+      const held = yield* timedPhase(phases, "takeoverRuleMs", Effect.forEach(domains, (domain) => ruleHeld(http, created.id, domain), { concurrency: 4 }).pipe(Effect.either));
+      const missing = Either.isRight(held) ? held.right.filter((present) => !present).length : null;
+      const rulePresent = missing === null ? "unknown" : missing === 0;
+      const discarded = rulePresent === false
+        ? yield* http.json("discardRulelessVm", "DELETE", `/v5/vms/${encodeURIComponent(created.id)}`).pipe(
+            Effect.as("discarded" as const),
+            Effect.catchAll((error) => Effect.succeed(error.status === 404 ? "discarded" as const : "discard_failed" as const)),
+          )
+        : "kept" as const;
+      const takeover = { via, rulePresent, rules: domains.length, ...(missing === null ? {} : { missing }), action: discarded,
+        ...(Either.isLeft(held) ? { readStatus: held.left.status ?? "none" } : {}) };
+      if (phases !== undefined) phases["takeover"] = takeover;
+      yield* logTimedEvent("vm_create_takeover", { vmId: spec.cmuxId, ...takeover });
+      if (rulePresent === false) return yield* Effect.fail(new UpstreamError({ operation: CREATE_EDGE_RULE_MISSING, status: null }));
+    }
     const joined = networkId === null ? null : joinedOn(answer, networkId);
     const path = `/v5/vms/${encodeURIComponent(created.id)}`;
     const discard = http.json("discardVm", "DELETE", path).pipe(Effect.ignore);
