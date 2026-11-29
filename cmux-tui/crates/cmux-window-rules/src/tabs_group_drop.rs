@@ -52,12 +52,12 @@ pub fn resolve_tab(
                 best_edge = edge;
             }
         }
-        if k < entries.len() {
-            edge += entries[k].width;
+        if let Some(entry) = entries.get(k) {
+            edge += entry.width;
         }
     }
-    let index = entries[..best_k].iter().filter(|entry| !entry.is_group_chip).count();
-    let left = best_k.checked_sub(1).map(|at| &entries[at]);
+    let index = entries.iter().take(best_k).filter(|entry| !entry.is_group_chip).count();
+    let left = best_k.checked_sub(1).and_then(|at| entries.get(at));
     let right = entries.get(best_k);
     Resolution {
         index,
@@ -137,8 +137,8 @@ fn insertion_index(dragged_min_x: f64, group_start: f64, other_widths: &[f64]) -
             best_distance = distance;
             best = index;
         }
-        if index < other_widths.len() {
-            edge += other_widths[index];
+        if let Some(width) = other_widths.get(index) {
+            edge += width;
         }
     }
     best
@@ -150,7 +150,7 @@ pub fn resolve_group(entries: &[Entry], start: f64, dragged_min_x: f64) -> (usiz
     let units = units(entries);
     let widths: Vec<f64> = units.iter().map(|unit| unit.width).collect();
     let unit_index = insertion_index(dragged_min_x, start, &widths);
-    (unit_index, units[..unit_index].iter().map(|unit| unit.tab_count).sum())
+    (unit_index, units.iter().take(unit_index).map(|unit| unit.tab_count).sum())
 }
 
 #[cfg(test)]

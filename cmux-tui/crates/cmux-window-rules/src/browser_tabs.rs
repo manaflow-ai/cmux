@@ -27,24 +27,26 @@ pub struct Url<'a> {
 
 impl<'a> Url<'a> {
     pub fn split(text: &'a str) -> Self {
-        let (rest, fragment) = match text.find('#') {
-            Some(at) => (&text[..at], Some(&text[at + 1..])),
+        let (rest, fragment) = match text.split_once('#') {
+            Some((rest, fragment)) => (rest, Some(fragment)),
             None => (text, None),
         };
-        let (rest, query) = match rest.find('?') {
-            Some(at) => (&rest[..at], Some(&rest[at + 1..])),
+        let (rest, query) = match rest.split_once('?') {
+            Some((rest, query)) => (rest, Some(query)),
             None => (rest, None),
         };
-        let (scheme, rest) = match rest.find([':', '/']) {
-            Some(at) if at > 0 && rest.as_bytes()[at] == b':' => {
-                (Some(&rest[..at]), &rest[at + 1..])
-            }
+        let (scheme, rest) = match rest.find([':', '/']).and_then(|at| rest.split_at_checked(at)) {
+            Some((scheme, tail)) if !scheme.is_empty() => match tail.strip_prefix(':') {
+                Some(after) => (Some(scheme), after),
+                None => (None, rest),
+            },
             _ => (None, rest),
         };
         let (authority, path) = match rest.strip_prefix("//") {
             Some(after) => {
-                let end = after.find('/').unwrap_or(after.len());
-                (Some(&after[..end]), &after[end..])
+                let (authority, path) =
+                    after.find('/').map_or((after, ""), |end| after.split_at(end));
+                (Some(authority), path)
             }
             None => (None, rest),
         };
@@ -105,9 +107,9 @@ fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;
-    while at < bytes.len() {
+    while let Some(&byte) = bytes.get(at) {
         let hex = |b: u8| (b as char).to_digit(16);
-        if bytes[at] == b'%'
+        if byte == b'%'
             && let (Some(high), Some(low)) =
                 (bytes.get(at + 1).copied().and_then(hex), bytes.get(at + 2).copied().and_then(hex))
         {
@@ -115,7 +117,7 @@ fn percent_decode(text: &str) -> String {
             at += 3;
             continue;
         }
-        out.push(bytes[at]);
+        out.push(byte);
         at += 1;
     }
     String::from_utf8_lossy(&out).into_owned()

@@ -36,9 +36,9 @@ impl AgentTabKey {
 
     /// Reads a stored key: a separator past the first character splits machine and id.
     pub fn from_relaunch_storage_key(stored: &str) -> Self {
-        match stored.find(SEPARATOR) {
-            Some(at) if at > 0 => {
-                AgentTabKey { machine: stored[..at].to_string(), key: stored[at + 1..].to_string() }
+        match stored.split_once(SEPARATOR) {
+            Some((machine, key)) if !machine.is_empty() => {
+                AgentTabKey { machine: machine.to_string(), key: key.to_string() }
             }
             _ => AgentTabKey { machine: String::new(), key: stored.to_string() },
         }

@@ -12,7 +12,7 @@ pub fn delta(sent: &str, typed: &str) -> String {
     let typed: Vec<&str> = typed.graphemes(true).collect();
     let common = sent.iter().zip(&typed).take_while(|(a, b)| same(a, b)).count();
     let mut out = "\u{7f}".repeat(sent.len() - common);
-    out.extend(typed[common..].iter().copied());
+    out.extend(typed.iter().skip(common).copied());
     out
 }
 
