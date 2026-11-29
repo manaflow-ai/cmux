@@ -1367,17 +1367,22 @@ def row_layout_swap(ctx: Ctx) -> dict:
 
     first_word, second_word = f"{ctx.token} sidebar", f"{ctx.token} resaved"
     first = sample(first_word)
+    # The window mounts a cmux.sidebar/1 app only once `sidebar.workspaceListApp` names it (as sidebar_list
+    # does); installed alone it is never drawn (step d3759bc0, 11-29: no cmux.sidebar/1 view, no render log).
+    setting = ctx.ext(["settings", "set", "sidebar.workspaceListApp", CUSTOMIZE_APP], timeout=30)
     first_drawn = drawn(first_word)
     second = sample(second_word)
     second_drawn = drawn(second_word)
     gone = sample(f"{ctx.token} gone", sidebar=False)
     left = wait_for(lambda: not views(ctx, "cmux.sidebar/1"), wait=10)
+    cleared = ctx.ext(["settings", "set", "sidebar.workspaceListApp", ""], timeout=30)
     return {"checks": {"installed": first["installed"] and second["installed"],
+                       "setting_set": setting.get("exit") == 0,
                        "sidebar_drawn": bool(first_drawn["views"] or first_drawn["log_lines"]),
                        "save_redraws": bool(second_drawn["views"] or second_drawn["log_lines"]),
                        "stock_sidebar_back": gone["installed"] and bool(left)},
             "install": [first, second, gone], "drawn": [first_drawn, second_drawn],
-            "views": views(ctx)}
+            "settings_set": setting, "settings_cleared": cleared, "views": views(ctx)}
 
 
 row_layout_swap.needs_app = True
@@ -1436,7 +1441,10 @@ def row_typed_sdk(ctx: Ctx) -> dict:
         (folder / "src/main.ts").write_text(source + probe)
     broken = typecheck(folder) if source else {"exit": None, "output": "no scaffold"}
     word = f"{ctx.token} typed"
-    edited = source.replace('"All done"', json.dumps(word))
+    # Edit a string the scaffold draws on first paint (the first task's title). "All done" only shows once
+    # every task is done, so an edit there rebuilt but was never in the drawn scene (step d3759bc0, 11-29).
+    drawn_literal = next((lit for lit in ('"Review pull requests"', '"All done"') if lit in source), None)
+    edited = source.replace(drawn_literal, json.dumps(word), 1) if drawn_literal else source
     if source:
         (folder / "src/main.ts").write_text(edited)
     shot = ctx.ext(["ext", "shot", str(folder), "--json", "--out", str(ctx.work / "typed-sdk.png")])
