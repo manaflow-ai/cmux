@@ -1,0 +1,10 @@
+name: row10-label-probe
+on:
+  push:
+    branches: ['lane/cv2-row10-probe']
+jobs:
+  probe:
+    runs-on: ['blacksmith-2vcpu-ubuntu-2404', 'cmux-row10-probe']
+    timeout-minutes: 5
+    steps:
+      - run: echo "blacksmith served a job with an extra label"
