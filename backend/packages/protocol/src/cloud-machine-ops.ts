@@ -71,8 +71,7 @@ const PinReason = OriginText(500)
 export const CloudMachinePinState = Schema.Struct({
   at: Millis,
   by: UserId,
-  for: Schema.optionalKey(PinReason),
-  until: Schema.optionalKey(Millis)
+  for: Schema.optionalKey(PinReason)
 }).annotate({ identifier: "CloudMachinePinState" })
 
 export const CloudMachine = Schema.Struct({
@@ -164,11 +163,11 @@ export const CloudMachine = Schema.Struct({
   /** When the platform deletes it (ms): its create's `ttl_seconds` after its create. Absent: no ttl. */
   expires_at: Schema.optionalKey(Millis),
   /**
-   * Its size is pinned (cloud.machine.pin, or cloud.machine.resize with pin: true): AutoSize never shrinks it and
-   * AutoCloud never moves it; a grow under pressure still happens (a pin is a floor). `until` (ms): the pin lapses
-   * then. Absent: not pinned, AutoSize owns its size (RFD 0214 section 9).
+   * Its size is pinned (cloud.machine.resize with pin: true): AutoSize never shrinks it and AutoCloud never moves it; a
+   * grow under pressure still happens (a pin is a floor). Absent: not pinned, AutoSize owns its size (RFD 0214 section
+   * 9, "A chosen size is pinned"; Leo, 2026-11-29: "a few break in case of glass type things if it needs").
    */
-  pinned: Schema.optionalKey(CloudMachinePinState),
+  size_pinned: Schema.optionalKey(CloudMachinePinState),
   revision: Revision
 }).annotate({ identifier: "CloudMachine" })
 
@@ -399,7 +398,10 @@ export const CloudMachineResize = cloudMutation(
   Schema.Struct({
     machine: MachineId,
     size: CloudMachineSize,
-    /** true also pins the new size (cloud.machine.pin): AutoSize never shrinks or moves it. */
+    /**
+     * true pins the size (the new one, or the current one when `size` grows nothing): AutoSize never shrinks or moves
+     * it (`size_pinned`). false unpins it. Absent: the pin stays as it was.
+     */
     pin: Schema.optionalKey(Schema.Boolean)
   }),
   MachineResult,
@@ -426,25 +428,6 @@ export const CloudMachineIdlePolicySet = cloudMutation(
   ["cloud.machine.not_found"],
   "Set this machine's idle policy (ours only; Freestyle's own timer is always off). It applies only with the team policy cloud.idlePause on, from the VM's own activity reports. 0 means no early pause. The 24 h backstop pauses every machine idle for 24 h by its reports, so any value above 24 h acts as 24 h.",
   "cloud machine idle-policy set"
-)
-/**
- * cloud.machine.pin: the agent's or person's break-glass "keep this size" (RFD 0214 section 9; Leo, 2026-11-29: "the
- * agent being able to know it can just not care about the size of the machine it uses by default, but that it has a
- * few break in case of glass type things if it needs").
- */
-export const CloudMachinePin = cloudMutation(
-  "cloud.machine.pin",
-  "mutate-shared",
-  Schema.Struct({
-    machine: MachineId,
-    pinned: Schema.Boolean,
-    for: Schema.optionalKey(PinReason),
-    until: Schema.optionalKey(Millis)
-  }),
-  MachineResult,
-  ["cloud.machine.not_found", "auth.forbidden"],
-  "Pin a machine's size: AutoSize never shrinks it and AutoCloud never moves it; grows under pressure still happen (a pin is a floor). pinned: false unpins. `for` says why, `until` (ms) lapses the pin. One audit line per call (who, for, size, until, $/h). The machine's creator or a team admin only.",
-  "cloud machine pin"
 )
 /** cloud.machine.keep: pin a machine so nothing deletes it automatically (keep: false unpins it). */
 export const CloudMachineKeep = cloudMutation(
@@ -852,7 +835,6 @@ export const cloudMachineOps = [
   CloudMachineStart,
   CloudMachinePause,
   CloudMachineResize,
-  CloudMachinePin,
   CloudMachineDelete,
   CloudMachineIdlePolicySet,
   CloudMachineKeep,
