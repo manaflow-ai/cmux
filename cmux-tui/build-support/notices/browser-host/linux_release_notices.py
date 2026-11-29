@@ -209,6 +209,7 @@ def main(argv: list[str] | None = None, crates: Callable[[Path, str], str] = cra
             return 1
         print(f"linux_release_notices: {args.out.name} is current")
         return 0
+    args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(text, encoding="utf-8")
     print(f"linux_release_notices: wrote {args.out} ({len(text)} bytes)")
     return 0
