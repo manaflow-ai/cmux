@@ -4,16 +4,14 @@ use crate::REMOTE_PROTOCOL_VERSION;
 #[test]
 fn ours_holds_the_version_this_build_writes() {
     assert!(ProtocolRange::ours().contains(REMOTE_PROTOCOL_VERSION));
-    assert!(REMOTE_PROTOCOL_MIN <= REMOTE_PROTOCOL_VERSION);
+    const { assert!(REMOTE_PROTOCOL_MIN <= REMOTE_PROTOCOL_VERSION) };
 }
 
 #[test]
 fn the_window_keeps_n_minus_1() {
     // Once a version newer than the first ranged one ships, the floor stays at or below the one
     // before it, so the previous build keeps talking to this one.
-    if REMOTE_PROTOCOL_VERSION > 5 {
-        assert!(REMOTE_PROTOCOL_MIN < REMOTE_PROTOCOL_VERSION);
-    }
+    const { assert!(REMOTE_PROTOCOL_VERSION <= 5 || REMOTE_PROTOCOL_MIN < REMOTE_PROTOCOL_VERSION) };
 }
 
 #[test]

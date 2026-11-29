@@ -58,7 +58,7 @@ ALLOWED = [
     # protocol is below this daemon's range, so no installed CLI can serve it
     # and updating cmux Remote is the only fix (the daemon side names its
     # install channel's command through release.rs).
-    ("cmux-tui/crates/cmux-tui-core/src/remote_host/unix.rs", 'UPDATE_REMOTE: &str = "update cmux Remote'),
+    ("cmux-tui/crates/cmux-tui-core/src/remote_host/hello.rs", 'UPDATE_REMOTE: &str = "update cmux Remote'),
 ]
 
 
