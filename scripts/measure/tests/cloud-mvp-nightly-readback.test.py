@@ -141,6 +141,28 @@ class ReadTest(unittest.TestCase):
         self.assertIn("--env CMUX_NEXT_ACCESSIBILITY=1", side)
 
 
+class KeychainLocked(unittest.TestCase):
+    """Run 46226940184 (cmux11s): the install token mint answered keychain(-25308) and the missing Runs On control was
+    called a product failure. A locked Keychain is the rig's; any other gate cause stays the product's."""
+
+    RUN_46226940184 = {"auth": {"signed_in": True, "error": None}, "machines": {"loaded": False, "count": 0,
+        "last_error": "cloud.machine.list answered credential.mint_failed, which it does not declare: this Mac could "
+                      "not mint its cmux install token: keychain(-25308: User interaction is not allowed.)", "error": None}}
+
+    def test_a_locked_keychain_is_the_rigs(self):
+        self.assertIn("-25308", rb.keychain_locked(self.RUN_46226940184))
+
+    def test_another_gate_cause_is_not(self):
+        gate = {"auth": {"signed_in": True}, "machines": {"loaded": True, "last_error": None}}
+        self.assertEqual("", rb.keychain_locked(gate))
+        gate = {"auth": {"signed_in": True}, "machines": {"loaded": False, "last_error": "owner.unreachable"}}
+        self.assertEqual("", rb.keychain_locked(gate))
+
+    def test_the_step_makes_its_own_keychain_before_launch_scoped_to_its_home(self):
+        script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
+        self.assertLess(script.index("step_keychain ||"), script.index('"$side" launch'))
+        self.assertIn('CFFIXED_USER_HOME="${CFFIXED_USER_HOME:-$home}"', script)
+        self.assertIn("not replacing it", script)
 
 class AppTrustTest(unittest.TestCase):
     def test_a_missing_provider_names_the_app_and_daemon_signatures_and_the_relay_log(self):
