@@ -58,6 +58,14 @@
 //!   mounted, so the agent's first reads find their bytes here. `{"files", "bytes",
 //!   "fetched_bytes", "failed", "first_error", "away"}`. A daemon older than this answers it
 //!   unknown, and the Mac lets it go.
+//! - `{"id", "cmd": "projection.sync_status", "name", "paths"?}`: how much of the folder this
+//!   machine could serve with the Mac gone, from one metadata walk (nothing fetched):
+//!   `cmux_projection::sync_status::SyncStatus` (`"schema": "cmux.sync-status.v1"`) with this
+//!   projection as its one tree. `state` is `"ready"` once every byte of the working set (pins, the
+//!   Mac's warm set, the replay list and this mount's reads, and `paths`) is held here; `full` is
+//!   the whole folder's progress, its rate and ETA, why its copy paused (`"away"`, `"stopped"`),
+//!   and `online_only_past_bytes` when the folder will not fit the copy's budget. A daemon older
+//!   than this answers it unknown, and the caller shows the folder's status as unknown.
 //!
 //! `pins` is one `{"path", "files", "bytes", "local_bytes", "present", "complete"}` per pin, and
 //! `pinned_bytes` the bytes kept on disk for them; a mount's answer carries both too.
@@ -157,6 +165,8 @@ pub const WARM_MAX_BYTES: u64 = 32 * 1024 * 1024;
 /// What the agent changed that Bring Back would carry, and what stays on the machine, as counts
 /// (module docs).
 pub const UNSYNCED: &str = "projection.unsynced";
+/// How much of the folder this machine holds (module docs).
+pub const SYNC_STATUS: &str = "projection.sync_status";
 /// How long after the daemon starts the first reaper pass runs (acpmux starts beside it).
 const REAP_FIRST_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
 /// How often the reaper runs.
@@ -395,7 +405,7 @@ pub fn frame_command(line: &str) -> Option<&'static str> {
         return None;
     }
     let cmd = object.get("cmd")?.as_str()?;
-    [SERVE, LAYER, FILES, DROP, BROUGHT_BACK, RELEASE, DETACH, PIN, UNPIN, PINS, WARM, UNSYNCED]
+    [SERVE, LAYER, FILES, DROP, BROUGHT_BACK, RELEASE, DETACH, PIN, UNPIN, PINS, WARM, UNSYNCED, SYNC_STATUS]
         .into_iter()
         .find(|known| *known == cmd)
 }
@@ -782,6 +792,7 @@ fn way_back_answer(
         BROUGHT_BACK | RELEASE => Ok((free(cmd, &line, &state)?, WayBackBody::None)),
         DETACH => Ok((detach(&line, &state)?, WayBackBody::None)),
         PIN | UNPIN | PINS | WARM => Ok((pin_answer(cmd, &line)?, WayBackBody::None)),
+        SYNC_STATUS => Ok((sync_status(&line)?, WayBackBody::None)),
         _ => {
             end(
                 &mut projections().lock().unwrap_or_else(PoisonError::into_inner),
@@ -871,6 +882,27 @@ fn pin_answer(cmd: &str, line: &WayBackLine) -> Result<Value, Refusal> {
         fields.extend(status);
     }
     Ok(data)
+}
+
+/// [`SYNC_STATUS`] of projection `line.name`, mounted here (module docs).
+fn sync_status(line: &WayBackLine) -> Result<Value, Refusal> {
+    use cmux_projection::sync_status::SyncStatus;
+    let projected =
+        projections().lock().unwrap_or_else(PoisonError::into_inner).get(&line.name).cloned();
+    let Some(projected) = projected else {
+        return Err((
+            "projection.unknown",
+            format!("projection {} is not mounted here", line.name),
+        ));
+    };
+    let Some(overlay) = projected.pins() else {
+        return Err(("projection.unavailable", "projected folders mount on Linux only".into()));
+    };
+    let mut tree = overlay.sync_status(&line.paths);
+    tree.name.clone_from(&line.name);
+    tree.at = projected.at.display().to_string();
+    serde_json::to_value(SyncStatus::of(vec![tree]))
+        .map_err(|error| ("projection.io", error.to_string()))
 }
 
 /// A pin's or an unpin's `errno` as an answer's code and message.

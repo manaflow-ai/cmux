@@ -587,6 +587,10 @@ pub struct Overlay {
     checked_empty: Mutex<HashSet<u32>>,
     /// Inodes re-listed since the mount last asked, for it to tell the kernel.
     to_invalidate: Mutex<Vec<u64>>,
+    /// Files the Mac warmed ([`Overlay::warm`]): part of the sync status's working set.
+    warmed: Mutex<HashSet<u32>>,
+    /// The bulk copy's live progress ([`bulk`]), for the sync status ([`sync`]).
+    bulk_progress: crate::sync_status::Progress,
 }
 
 /// Keys this thread is fetching; dropping it lets others waiting on them go on.
@@ -866,6 +870,8 @@ impl Overlay {
             generation,
             checked_empty: Mutex::new(HashSet::new()),
             to_invalidate: Mutex::new(Vec::new()),
+            warmed: Mutex::new(HashSet::new()),
+            bulk_progress: crate::sync_status::Progress::default(),
         };
         // Pins an earlier daemon recorded hold before anything is evicted (their paths are
         // resolved in this manifest; one it no longer has pins nothing).
@@ -2782,6 +2788,9 @@ pub mod bulk;
 
 #[path = "overlay_extend.rs"]
 mod extend;
+
+#[path = "overlay_sync_status.rs"]
+mod sync;
 pub use extend::Extended;
 
 #[cfg(test)]
