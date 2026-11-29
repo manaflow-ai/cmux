@@ -386,6 +386,35 @@ def drop_ignored_additions(top: Path, copy: Path, added: Path) -> None:
             env={"GIT_INDEX_FILE": str(copy)})
 
 
+def add_changed(top: Path, env: dict) -> None:
+    """`git add -A` into the index ENV names, through the paths `git status` finds changed. A bare `add -A` walks
+    the whole working tree for untracked files every time: git's untracked cache serves only status's directory
+    walk, never add's, so the kept index's cache went unread (team-dev-build-swap's 01:20Z 2026-11-29 row: a
+    repeat try's plan 2.6 s of a 5.5 s swap; on a lane VM's 79k-file checkout add's walk visited 82,908 paths in
+    11 s where status's, through the cache, visited 6,381 directories and opened none in 1.0 s). Status writes the
+    cache into the kept copy; `add -A -- PATHS` stages the same changes, its walk only under those paths, and
+    nothing changed skips it. CMUX_HOT_VERIFY_STATUS_ADD=0 is the bare `add -A` (the before arm of
+    scripts/measure/app-try-plan.py)."""
+    if os.environ.get("CMUX_HOT_VERIFY_STATUS_ADD", "1") == "0":
+        git(top, "-c", "core.untrackedCache=true", "add", "-A", env=env)
+        return
+    def run(*args: str, stdin: str | None = None) -> str:
+        done = subprocess.run(["git", "--literal-pathspecs", "-C", str(top), "-c", "core.untrackedCache=true", *args],
+                              input=stdin, capture_output=True, text=True, errors="replace", timeout=GIT_SECONDS,
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **env})
+        if done.returncode != 0:
+            raise Usage(f"git {' '.join(args[:2])}: {why_failed(done.stderr, 300)}")
+        return done.stdout  # not stripped: the first status entry may start with a space
+
+    out = run("status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=normal", "--ignore-submodules=none")
+    # Each entry is "XY PATH" (--no-renames: never a second path); an untracked directory is one "DIR/" entry. Y is
+    # the working tree against the index: a blank Y is already staged in the copy (an earlier run's add), and a
+    # staged deletion named again would match nothing and fail the add.
+    paths = [entry[3:] for entry in out.split("\0") if len(entry) > 3 and entry[1] != " "]
+    if paths:
+        run("add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", stdin="\0".join(paths) + "\0")
+
+
 def snapshot(top: Path) -> str:
     """A commit of TOP's working tree (tracked changes and new files, not ignored ones) on its HEAD, through a
     copy of its index (kept_index), so a sparse checkout's absent files stay as they are. Nothing in TOP changes."""
@@ -406,7 +435,7 @@ def snapshot(top: Path) -> str:
         # `add -A` on a kept copy brings it to the working tree as on a fresh one: the copy differs from the real
         # index only by earlier `add -A`s of this same HEAD and index. Those cover every path but one case, a file
         # an earlier run added that a .gitignore now ignores, which drop_ignored_additions took out.
-        git(top, "-c", "core.untrackedCache=true", "add", "-A", env=env)
+        add_changed(top, env)
         tree = git(top, "write-tree", env=env)
         new = git(top, "diff-tree", "-r", "-z", "--no-renames", "--name-only", "--diff-filter=A", head_tree, tree,
                   check=False) if tree != head_tree else ""
@@ -1852,8 +1881,23 @@ def squash_landed(repo: Path, pr: object) -> bool:
     return listed.returncode == 0 and any(line.rstrip().endswith(f"(#{pr})") for line in listed.stdout.splitlines())
 
 
+def kept_web(tree_dir: Path, planned: dict, kept: dict | None) -> tuple[str | None, dict | None]:
+    """The head's tree id, and KEPT (the reused copy's last web apply, side state `web_applied`) when it put in
+    published bundles of this same tree: the copy already serves them, so a repeat try of an unchanged checkout
+    neither hashes the tree for its key again nor copies the bundles in again (goal team-dev-build-is-swap:
+    probe run 46182881121's repeat try read apply 9.1 s of its 19.3 s, for the bundles phase A put in)."""
+    try:
+        tree = git(tree_dir, "rev-parse", f"{planned['head']}^{{tree}}", check=False).strip() or None
+    except (LookError, OSError, subprocess.SubprocessError):
+        tree = None
+    if tree and isinstance(kept, dict) and kept.get("how") == "published bundles" and kept.get("tree") == tree \
+            and isinstance(kept.get("key"), str):
+        return tree, kept
+    return tree, None
+
+
 def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scratch: Path,
-              settle: bool = True, page_log: look_page_log.Sink | None = None) -> dict:
+              settle: bool = True, page_log: look_page_log.Sink | None = None, kept: dict | None = None) -> dict:
     """The head's web into the copy: published bundles as its overlay, else a dev server of the head. web-overlay.sh
     server returns once the server answers the agent pane. A look (SETTLE, whose after shot follows) then waits for
     the copy's window to repaint (Repaint, in look); a run takes no shot, so it waits for nothing more (cmux app
@@ -1863,10 +1907,19 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
     # A run (no settle) of a checkout whose web, as it is on disk, CI already published (a pushed branch, an
     # unedited clone) takes those bundles: no cold dev server stands between the command and a live copy. Its
     # dev server still starts, behind them. A look of a checkout keeps its dev server first, as before.
+    # KEPT (a run's reused copy only): the copy's overlay already holds this tree's bundles, so only the dev server
+    # behind them starts again (Side.stop turned the last one off, which left the overlay in place).
+    tree, same = (None, None) if settle or src_tree is None else kept_web(src_tree, planned, kept)
+    if same is not None:
+        applied = {"how": "published bundles", "key": same["key"], "reused": "the copy holds this tree's bundles"}
+        applied["dev_server_starter_pid"] = start_dev_server_behind(src_tree, side, env)
+        return applied
     if src_tree is None:
         key = published_web_key(repo, planned)
     else:
         key = None if settle else tree_web_key(src_tree)
+    if not settle and src_tree is not None:
+        side.remember(web_applied=None)  # until this apply finishes, the copy holds no known tree's bundles
     if key:
         bundles = fetch_bundles(key)
         if page_log is not None:
@@ -1885,6 +1938,8 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
         applied = {"how": "published bundles", "key": key}
         if page_log is not None:
             applied["page_log"] = page_log.url
+        if not settle and src_tree is not None and tree:
+            side.remember(web_applied={"how": "published bundles", "key": key, "tree": tree})
         if src_tree is not None:
             applied["dev_server_starter_pid"] = start_dev_server_behind(src_tree, side, env)
         return applied
@@ -3005,7 +3060,9 @@ def command_run(args) -> int:
                 if built_app is None and "rust" in planned["layers"]:
                     result["applied"]["rust"] = apply_rust(rules, planned, src_tree, side, scratch)
                 if built_app is None and "web" in planned["layers"]:
-                    result["applied"]["web"] = apply_web(rules, planned, src_tree, side, scratch, settle=False)
+                    kept = side.state().get("web_applied") if result.get("copy_reused") else None
+                    result["applied"]["web"] = apply_web(rules, planned, src_tree, side, scratch, settle=False,
+                                                         kept=kept)
             result["edit_to_live_s"] = round(time.monotonic() - handed, 3)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
