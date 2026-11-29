@@ -102,6 +102,16 @@ public final class LaunchReveal {
         whenReady(.sidebar) { [weak self] in self?.whenReady(.tabs) { self?.whenDrawn(.pane) { ready() } } }
     }
 
+    /// The first region `whenContentReady` still waits on ("sidebar", "tabs", "pane.N" with N held
+    /// views not drawn, "pane.none" when no pane view was ever held), or nil when content is ready.
+    /// The swap names it when it times out, so a mismatch says which region was late.
+    public func contentWaiting() -> String? {
+        if !isReady(.sidebar) { return "sidebar" }
+        if !isReady(.tabs) { return "tabs" }
+        guard !isDrawn(.pane) else { return nil }
+        return held[.pane].map { "pane.\($0.allObjects.count)" } ?? "pane.none"
+    }
+
     /// Whether `region` shows content: ready, or it held views and each of them has drawn its saved content.
     public func isDrawn(_ region: LaunchRegion) -> Bool {
         isReady(region) || held[region].map { $0.allObjects.isEmpty } ?? false

@@ -233,6 +233,9 @@ public final class LaunchShell {
                 self.contentMatched = reason == "ready"
                 self.contentTimer.cancel()
                 self.mark("launch_shell.content_\(reason)")
+                if reason == "timeout", let waiting = self.content.contentWaiting?() {
+                    self.mark("launch_shell.content_waiting.\(waiting)")
+                }
                 self.swap(to: real, front: true)
             }
             let wait = cmux_layout_cache_swap_wait_ms(kind, 1, 0, elapsed())
@@ -325,6 +328,8 @@ public final class LaunchShell {
     /// over the image the swap waits for it, at most the Rust bound. Nil: the
     /// swap is at the real window's first commit.
     public var contentReady: (@MainActor (_ ready: @escaping @MainActor () -> Void) -> Void)?
+    /// The region `contentReady` still waits on, named at a timeout (`LaunchReveal.contentWaiting`).
+    public var contentWaiting: (@MainActor () -> String?)?
     /// Called with `bare`'s view at the swap, before stage 0 closes: the bare lane takes what was
     /// typed and sent into it (its own store; the real Home claims it).
     public var handoff: ((NSView) -> Void)?
