@@ -62,14 +62,17 @@ public nonisolated enum SidebarInsertMotion: String, Sendable, CaseIterable, Has
     /// The height of the shortest run of new rows: `runTops` maps each new row to the top of its run
     /// (`SidebarRowTransition.runTops`), `bottom` gives a row's bottom. Infinite when there is none. `shortest_run`.
     public static func shortestRun<Key: Hashable>(_ runTops: [Key: CGFloat], bottom: (Key) -> CGFloat?) -> CGFloat {
-        struct Row: Encodable { let top: Double; let bottom: Double? }
-        struct Request: Encodable { let rule = "shortest_run"; let rows: [Row] }
-        struct Reply: Decodable { let height: Double? }
-        let rows = runTops.map { Row(top: $0.value, bottom: bottom($0.key).map(Double.init)) }
-        guard !rows.isEmpty, let height = RustSidebarClient.call("sidebar_rules", Request(rows: rows), as: Reply.self)?.height
+        let rows = runTops.map { RunRow(top: $0.value, bottom: bottom($0.key).map(Double.init)) }
+        guard !rows.isEmpty,
+              let height = RustSidebarClient.call("sidebar_rules", RunRequest(rows: rows), as: RunReply.self)?.height
         else { return .infinity }
         return CGFloat(height)
     }
+
+    /// `shortest_run`'s wire shapes (a generic function can't nest types).
+    private struct RunRow: Encodable { let top: Double; let bottom: Double? }
+    private struct RunRequest: Encodable { let rule = "shortest_run"; let rows: [RunRow] }
+    private struct RunReply: Decodable { let height: Double? }
 
     /// One travel reply: nil is the whole distance.
     private struct Travel: Decodable {
