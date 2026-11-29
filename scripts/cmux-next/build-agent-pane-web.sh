@@ -47,7 +47,9 @@ if [ -n "$REPORT_DIR" ]; then mkdir -p "$REPORT_DIR"; fi
 # bundle does not inline them: they ship as locales/<code>.js beside index.html, and the <head>
 # loader runs English plus the app's language synchronously, before the module (no frame of
 # English, no fetch before first paint). The loader is a file too (locales/loader.js).
-bun scripts/pages/gen-strings.mjs agentPane
+# build-web-bundles.sh ran the full gen-strings already (CMUX_WEB_BUNDLES_PREPARED): a rerun here would
+# rewrite tables the builders beside it read.
+[ "${CMUX_WEB_BUNDLES_PREPARED:-0}" = 1 ] || bun scripts/pages/gen-strings.mjs agentPane
 LOADER="$(bun scripts/pages/split-strings.mjs "$SRC/acpmux/generated/strings.json" "$WORK/locales" __cmuxPaneStrings --loader-file)"
 
 # `shiki` resolves to a trimmed copy (acpmux/shiki): the JavaScript regex engine and
