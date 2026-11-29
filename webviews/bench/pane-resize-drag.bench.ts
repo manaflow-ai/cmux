@@ -565,6 +565,7 @@ try {
         page.setDefaultTimeout(180_000);
         try {
           await gotoBenchPage(page, served);
+          if (process.env.DRAG_BENCH_CSS) await page.addStyleTag({ content: process.env.DRAG_BENCH_CSS });
           if (!reactChecked) {
             await requireProductionReact(page, { dev: DEV });
             reactChecked = true;
