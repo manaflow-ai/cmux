@@ -738,29 +738,9 @@ impl Engine {
             "list_windows" => {
                 self.authorize(&config, ctx, Access::Discover, None, false)?;
                 let filter = args_str(args, "app_id");
-                let saved = self.sessions.saved();
-                let windows = self.windows()?;
-                let names = self.app_names();
-                let list: Vec<Value> = windows
-                    .into_iter()
-                    .filter(|w| filter.is_none_or(|f| w.app_id.eq_ignore_ascii_case(f)))
-                    .map(|w| {
-                        let t = self.target_of(&w, &names);
-                        let blocked = self.blocked(&config, &saved, &t);
-                        let mut v = serde_json::to_value(&w).unwrap_or(Value::Null);
-                        set_key(&mut v, "window_id", json!(w.id));
-                        if let Some(o) = v.as_object_mut() {
-                            o.remove("id");
-                        }
-                        set_key(&mut v, "app_name", json!(t.name));
-                        if let Some(r) = blocked {
-                            set_key(&mut v, "title", json!(""));
-                            set_key(&mut v, "denied", json!(true));
-                            set_key(&mut v, "denied_reason", json!(r.code()));
-                        }
-                        v
-                    })
-                    .collect();
+                let list = self.window_list(&config, |w| {
+                    filter.is_none_or(|f| w.app_id.eq_ignore_ascii_case(f))
+                })?;
                 Ok((ToolOutput::ok(json!({"windows": list})), None))
             }
             // Not focus-guarded on purpose (Access::Discover): asking for a
@@ -995,10 +975,19 @@ impl Engine {
                 if let Some(refusal) = policy::is_blocked(&config, &started_app) {
                     return Err(ToolOutput::refused(&refusal, Some(&started_app)));
                 }
-                Ok((
-                    ToolOutput::ok(serde_json::to_value(started).unwrap_or(Value::Null)),
-                    Some(app),
-                ))
+                // The app's windows come back in the same answer, as list_windows
+                // shapes them, so the next call can act on one: an app the task
+                // already opened costs no list_windows turn. A cold start's
+                // window may not have mapped yet; then the list is empty.
+                let (pid, app_id) = (started.pid, started.id.clone());
+                let windows = self
+                    .window_list(&config, |w| {
+                        w.pid == pid || w.app_id.eq_ignore_ascii_case(&app_id)
+                    })
+                    .unwrap_or_default();
+                let mut out = serde_json::to_value(started).unwrap_or(Value::Null);
+                set_key(&mut out, "windows", json!(windows));
+                Ok((ToolOutput::ok(out), Some(app)))
             }
             "wait" => self.wait(&config, ctx, args),
             "batch" => self.batch(ctx, args),
@@ -1052,6 +1041,38 @@ impl Engine {
     fn window_ids_over_target(&self, window_id: &str) -> Option<Vec<String>> {
         let w = self.window(window_id).ok()?;
         self.desktop.window_ids_over(&w.frame).ok()
+    }
+
+    /// Windows as list_windows answers them (`window_id`, `app_name`; a
+    /// blocked app's title emptied and marked denied), those `keep` takes.
+    fn window_list(
+        &self,
+        config: &PolicyConfig,
+        keep: impl Fn(&Window) -> bool,
+    ) -> Result<Vec<Value>, ToolOutput> {
+        let saved = self.sessions.saved();
+        let names = self.app_names();
+        Ok(self
+            .windows()?
+            .into_iter()
+            .filter(|w| keep(w))
+            .map(|w| {
+                let t = self.target_of(&w, &names);
+                let blocked = self.blocked(config, &saved, &t);
+                let mut v = serde_json::to_value(&w).unwrap_or(Value::Null);
+                set_key(&mut v, "window_id", json!(w.id));
+                if let Some(o) = v.as_object_mut() {
+                    o.remove("id");
+                }
+                set_key(&mut v, "app_name", json!(t.name));
+                if let Some(r) = blocked {
+                    set_key(&mut v, "title", json!(""));
+                    set_key(&mut v, "denied", json!(true));
+                    set_key(&mut v, "denied_reason", json!(r.code()));
+                }
+                v
+            })
+            .collect())
     }
 
     fn windows(&self) -> Result<Vec<Window>, ToolOutput> {
@@ -1179,12 +1200,13 @@ impl Engine {
         // foreground input is system-wide; keys posted to an app reach its key
         // window (a sheet the person types in, too), so any window of the
         // frontmost app collides; pointer input goes to the window under the
-        // person's pointer.
-        let pointer_in = |w: &Window| self.desktop.pointer().is_some_and(|p| contains(&w.frame, p));
+        // person's pointer: the one they see there, not every window whose
+        // frame holds it (a browser behind the app they work in covers most
+        // of the screen, so its frame almost always holds their pointer).
         let could_collide = delivery == Delivery::Foreground
             || window.focused
             || self.desktop.is_frontmost_app(window)
-            || (pointer && pointer_in(window));
+            || (pointer && self.desktop.pointer_over(window));
         if could_collide {
             self.wait_for_person(config, ctx, Some(center(&window.frame)))?;
         }

@@ -209,7 +209,7 @@ impl Hub {
         set.insert(DELETED_TAG.into(), Value::String(now.clone()));
         let by = if by.is_empty() { "cli" } else { by };
         set.insert(DELETED_BY_TAG.into(), Value::String(by.into()));
-        if !session.meta().tags.contains_key(ARCHIVED_TAG) {
+        if !session.read_meta(|m| m.tags.clone()).contains_key(ARCHIVED_TAG) {
             set.insert(ARCHIVED_TAG.into(), Value::String(now));
             set.insert(ARCHIVED_BY_TAG.into(), Value::String(ARCHIVED_BY_DELETE.into()));
         }
@@ -256,7 +256,7 @@ impl Hub {
                 ))
             })
             .collect();
-        chats.sort_by(|a, b| b.0.cmp(&a.0));
+        chats.sort_by_key(|c| std::cmp::Reverse(c.0));
         json!({"undoDays": UNDO_DAYS, "chats": chats.into_iter().map(|(_, row)| row).collect::<Vec<_>>()})
     }
 
@@ -272,10 +272,11 @@ impl Hub {
             SessionStatus::Idle => !cold,
             _ => true,
         };
-        if used && deleted_at(&meta).is_some() {
-            if let Err(e) = self.history_restore(session) {
-                tracing::warn!(session = %session.id, "history delete: restore: {}", e.message);
-            }
+        if used
+            && deleted_at(&meta).is_some()
+            && let Err(e) = self.history_restore(session)
+        {
+            tracing::warn!(session = %session.id, "history delete: restore: {}", e.message);
         }
     }
 
@@ -349,7 +350,7 @@ impl Hub {
         }
         let hosted = Self::live_host_sessions();
         let mut sessions = self.session_handles();
-        sessions.sort_by_key(|s| s.meta().updated_at);
+        sessions.sort_by_key(|s| s.read_meta(|m| m.updated_at));
         let (mut count, mut purged, mut bytes) = (0u64, 0u64, 0u64);
         let mut chats = Vec::new();
         let mut skipped: std::collections::BTreeMap<&'static str, u64> = Default::default();

@@ -549,6 +549,7 @@ async fn cloud_acpmux(
     served
 }
 
+#[cfg(test)]
 const MAX_CLOUD_NATIVE_LINE: usize = cmux_cloud_phone_acp::MAX_NATIVE_LINE;
 
 fn cloud_refusal(fault: cmux_cloud_phone_acp::Fault) -> Refusal {
@@ -770,6 +771,10 @@ async fn splice(
     let claims = terminal_folders.is_some();
     let _active = claims.then(crate::size_release::ActiveSplice::begin);
     let pending = Arc::new(crate::size_release::PendingReleases::default());
+    // The daemon lane: the phone's `list-personal` answers lose `sessions` (personal_trim.rs).
+    let personal_trim = matches!(policy, LinePolicy::Daemon(_))
+        .then(|| Arc::new(crate::personal_trim::PersonalTrim::default()));
+    let trim_replies = personal_trim.clone();
 
     let side_completion = Arc::new(crate::side_completion::SideCompletion::default());
     // Clear pending mutation authority before the service closes, even if its
@@ -809,6 +814,10 @@ async fn splice(
                     }
                     let line = completed.answer(line);
                     let Some(line) = reply_policy.reply(line) else { continue };
+                    let line = match &trim_replies {
+                        Some(trim) => trim.reply(line),
+                        None => line,
+                    };
                     let Some(line) = exposed_daemon_line(line, daemon_exposure.as_ref()) else { continue };
                     if let Some(viewport) = &mut viewport {
                         // Its own lines and this one, stamped when asked, in order.
@@ -943,6 +952,11 @@ async fn splice(
                 }
                 let (checked, verdict) = daemon_line_verdict(&policy, line, request_exposure.as_ref());
                 line = checked;
+                if let Some(trim) = &personal_trim
+                    && !matches!(verdict, Verdict::Refuse(_))
+                {
+                    trim.observe_request(&line);
+                }
                 // A hybrid attach's surface never syncs (its stream is not the PTY's bytes).
                 if let Some(marks) = &hybrid_marks
                     && !matches!(verdict, Verdict::Refuse(_))

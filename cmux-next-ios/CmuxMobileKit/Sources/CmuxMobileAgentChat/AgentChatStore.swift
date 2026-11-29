@@ -513,14 +513,16 @@ public final class AgentChatStore {
     /// shows no line (``connectionLine``).
     @ObservationIgnored public let quietStatus: QuietStatusGate
 
-    /// The chat's one quiet line by the composer. A link that is down or catching up draws
-    /// nothing, however long it takes: the kept rows stay, sends show at once and wait for it
-    /// (Leo, 2026-11-22: "i dont wanna see connecting to cosmic-gray... with the spinner, i want
-    /// it to just work"). Only a call that still could not reach the Mac after
-    /// ``sendDeadline`` says so, here, until the next send or the link is back. A message that
-    /// could not go says so on its own bubble instead (``AgentTurn/LocalSend/notSent``).
+    /// The chat's one quiet status line by the composer: nil while live and for the first
+    /// ``QuietStatusGate/threshold`` of an outage or a catch-up (the kept rows show
+    /// meanwhile), then what it waits for. A chat with nothing kept shows its loading state
+    /// instead (``AgentChatLoadingState``). A call that could not reach the Mac past
+    /// ``sendDeadline`` says so (``unreachable``).
     public var connectionLine: String? {
-        unreachable ? String(localized: "mobile.agentChat.couldntReach", defaultValue: "Couldn't reach \(summary.macName). Try again in a moment.", bundle: .module) : nil
+        if unreachable { return String(localized: "mobile.agentChat.couldntReach", defaultValue: "Couldn't reach \(summary.macName). Try again in a moment.", bundle: .module) }
+        guard quietStatus.isShown, hasTurns else { return nil }
+        if summary.status == .disconnected { return "Connecting to \(summary.macName)…" }
+        return isLoadingHistory ? "Updating…" : nil
     }
 
     // MARK: Sends before the Mac has them
@@ -693,12 +695,10 @@ public final class AgentChatStore {
         source.send(.prompt(text: turn.prompt, attachments: turn.attachments, steer: false, promptID: promptID, resend: true))
     }
 
-    /// Feeds ``quietStatus`` from the link state: the session's own status, or a source that can't
-    /// reach its Mac (``loadingText`` says "Connecting" for either once the bound passes). A
-    /// history still loading on a live link does not feed it: its spinner says nothing, since a
-    /// waiting word there is the limbo Leo asked to drop (2026-11-24, #54994).
+    /// Feeds ``quietStatus`` from the link and history state: the session's own status, a source
+    /// that can't reach its Mac, or a history still loading.
     private func updateQuietStatus() {
-        quietStatus.update(down: summary.status == .disconnected || source.isOffline)
+        quietStatus.update(down: summary.status == .disconnected || source.isOffline || isLoadingHistory)
     }
 
     public init(source: any AgentSessionSource, quietStatus: QuietStatusGate = QuietStatusGate()) {
@@ -707,7 +707,7 @@ public final class AgentChatStore {
         self.isLoadingHistory = source.loadsHistory
         self.isStarting = source.isStarting
         self.quietStatus = quietStatus
-        quietStatus.update(down: source.summary.status == .disconnected || source.isOffline)
+        quietStatus.update(down: source.summary.status == .disconnected || source.isOffline || source.loadsHistory)
         // What the source already holds (a kept transcript) goes in now, so the chat's first
         // frame draws it; the rest streams in.
         let (head, stream) = source.eventsWithHead()
@@ -838,6 +838,8 @@ public final class AgentChatStore {
     nonisolated static func isTextChunk(_ event: AgentSessionEvent) -> Bool {
         switch event {
         case .update(.agentMessageChunk), .update(.agentThoughtChunk): true
+        // A subagent's tokens too: its open transcript redraws once per frame, not per token.
+        case .subagentUpdate(_, .agentMessageChunk), .subagentUpdate(_, .agentThoughtChunk): true
         default: false
         }
     }
@@ -851,6 +853,12 @@ public final class AgentChatStore {
                 out[out.count - 1] = .update(.agentMessageChunk(text: text + more, messageId: id))
             case (.update(.agentThoughtChunk(let text))?, .update(.agentThoughtChunk(let more))):
                 out[out.count - 1] = .update(.agentThoughtChunk(text: text + more))
+            case (.subagentUpdate(let agent, .agentMessageChunk(let text, let id))?,
+                  .subagentUpdate(let nextAgent, .agentMessageChunk(let more, let nextID))) where agent == nextAgent && id == nextID:
+                out[out.count - 1] = .subagentUpdate(subagentID: agent, .agentMessageChunk(text: text + more, messageId: id))
+            case (.subagentUpdate(let agent, .agentThoughtChunk(let text))?, .subagentUpdate(let nextAgent, .agentThoughtChunk(let more)))
+                where agent == nextAgent:
+                out[out.count - 1] = .subagentUpdate(subagentID: agent, .agentThoughtChunk(text: text + more))
             default:
                 out.append(chunk)
             }

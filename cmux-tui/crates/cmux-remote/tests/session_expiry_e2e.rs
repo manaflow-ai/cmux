@@ -220,6 +220,7 @@ async fn connect(name: &str, session: SessionId) -> Session {
                 full_jitter: false,
                 heartbeat_interval: Some(Duration::from_millis(250)),
                 heartbeat_timeout: Duration::from_secs(1),
+                suspect_after: None,
                 maximum_attempts: None,
                 maximum_duration: None,
                 attempts_per_recovery: 3,
