@@ -13,6 +13,8 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 root="$PWD"
+# measure_remove_scratch: a build tree here holds a read-only Go module cache, which a bare rm -rf cannot remove.
+. scripts/measure/remove-scratch.sh
 arms="" bench_args=()
 for arg in "$@"; do
   case "$arg" in
@@ -111,7 +113,7 @@ for arm in "${arm_list[@]}"; do
   mv "$app" "$out/apps/$label/"
   app="$out/apps/$label/$(basename "$app")"
   rm -rf "$derived"
-  git -C "$root" worktree remove --force "$tree" >/dev/null 2>&1 || rm -rf "$tree"
+  git -C "$root" worktree remove --force "$tree" >/dev/null 2>&1 || { measure_remove_scratch "$tree"; git -C "$root" worktree prune; }
   echo "HUNG-RENDERER-ARM $label $sha $app (free after build: $(df -g "$HOME" | awk 'NR == 2 {print $4}') GiB)"
   apps+=(--app "$label=$app")
 done

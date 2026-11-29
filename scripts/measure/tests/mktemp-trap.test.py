@@ -83,7 +83,11 @@ def registration_blocks(text):
 
 SOURCE_LINE = re.compile(r'^(?:\.|source)\s+"?(?:\$root/|\$\{root\}/)?(scripts/[A-Za-z0-9_./-]+\.sh)"?\s*$')
 # `exec 9>&1` (a bare fd duplication, no command) only opens a descriptor: app-at-commit.sh keeps its caller's stdout so.
-LIBRARY_TOP = re.compile(r"^(#|$|\}|[A-Za-z_][A-Za-z0-9_]*\(\)\s*\{|[A-Za-z_][A-Za-z0-9_]*=|exec(\s+[0-9]+[<>]&?[0-9-]+)+\s*$)")
+# `. "$(dirname "${BASH_SOURCE[0]}")/NAME.sh"` sources a sibling library (app-at-commit.sh's remove-scratch.sh).
+LIBRARY_TOP = re.compile(
+    r"^(#|$|\}|[A-Za-z_][A-Za-z0-9_]*\(\)\s*\{|[A-Za-z_][A-Za-z0-9_]*=|exec(\s+[0-9]+[<>]&?[0-9-]+)+\s*$"
+    r'|\.\s+"\$\(dirname "\$\{BASH_SOURCE\[0\]\}"\)/[A-Za-z0-9_-]+\.sh"\s*$)'
+)
 
 
 def function_library(path):
