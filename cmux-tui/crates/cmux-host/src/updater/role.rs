@@ -1180,6 +1180,7 @@ fn check_inner(
             short_hex(&plan.commit)
         ));
         inside.flip_restart_queued(wall_ms(), crate::linux::realtime_minus_boottime_ns());
+        note_turns_at_restart(paths, &pending);
         restart_after_flip(paths, &store_binary(&plan.old_cmux_tui));
         Ok::<(), std::io::Error>(())
     });
@@ -1346,6 +1347,7 @@ fn flip_and_restart(paths: &Paths, plan: Plan, what: &str) -> Outcome {
         short_hex(&plan.cmux_tui.sha256),
         short_hex(&plan.commit)
     ));
+    note_turns_at_restart(paths, &pending);
     restart_after_flip(paths, &store_binary(&plan.old_cmux_tui));
     drop(commit);
     Outcome::Updating(plan.commit)
@@ -1875,7 +1877,11 @@ fn commit(paths: &Paths, pending: &Pending) {
     state.applied_committed_at = pending.committed_at;
     let took = now().saturating_sub(pending.started_at);
     state.last = Some(format!("updated to {} (serving {took} s after the flip)", pending.commit));
-    state.look = Some(settled_look(state.look.take(), pending, super::look::Settle::Updated));
+    let turns_lost = count_turns_lost(pending);
+    state.look = Some(
+        settled_look(state.look.take(), pending, super::look::Settle::Updated)
+            .with_turns_lost(&pending.commit, turns_lost),
+    );
     state.last_at = now();
     clear_pending(paths);
     disarm_guard();
@@ -1886,6 +1892,42 @@ fn commit(paths: &Paths, pending: &Pending) {
         "updated to {} (profile {}, serving {took} s after the flip); removed profiles {profiles:?}",
         pending.commit, pending.to
     ));
+}
+
+/// Writes into the pending file the acpmux sessions mid-turn right before the flip's restarts
+/// (usually none: the flip waited for idle, so only a turn that started in the milliseconds since,
+/// or a flip that honors no idle wait, `adopt` and `install`, leaves one). One `acpmux --json ls`;
+/// when it does not answer, the count stays unknown (no `turns_lost`), the flip goes on.
+fn note_turns_at_restart(paths: &Paths, pending: &Pending) {
+    let at_restart = match acpmux(&["--json", "ls"]) {
+        Some((true, ls)) => super::busy_sessions_in(&ls),
+        _ => None,
+    };
+    let Some(at_restart) = at_restart else {
+        return log("the sessions before the restart are unread; turns lost stay uncounted");
+    };
+    if !at_restart.is_empty() {
+        log(&format!("{} session(s) mid-turn at the restart", at_restart.len()));
+    }
+    let noted = Pending { turns_at_restart: Some(at_restart), ..pending.clone() };
+    if let Err(e) = save_pending(paths, &noted) {
+        log(&format!("noting the sessions before the restart: {e}"));
+    }
+}
+
+/// The turns `pending`'s restarts cut ([`super::turns_lost_in`]), read once the new build serves.
+/// None when the sessions before the restart were not read, or the new acpmux's list is unread.
+fn count_turns_lost(pending: &Pending) -> Option<u32> {
+    let at_restart = pending.turns_at_restart.as_ref()?;
+    if at_restart.is_empty() {
+        return Some(0);
+    }
+    let lost = match acpmux(&["--json", "ls"]) {
+        Some((true, ls)) => super::turns_lost_in(&ls, at_restart),
+        _ => None,
+    };
+    log(&format!("turns lost to the update: {lost:?} of {}", at_restart.len()));
+    lost
 }
 
 /// The look once `pending`'s flip ended as `how`, for the Cloud report: the
