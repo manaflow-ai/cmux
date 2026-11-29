@@ -64,8 +64,7 @@ const HEADER: usize = 5;
 mod quiet;
 use quiet::serving;
 pub(crate) use quiet::{
-    IDLE_KEEPALIVE, KeepaliveTick, PAUSING_NOTE, PAUSING_SEND_BOUND, announce_pausing,
-    keepalive_tick,
+    IDLE_KEEPALIVE, KeepaliveTick, PAUSING_NOTE, announce_pausing, keepalive_tick,
 };
 
 /// Each stream's credit: bytes a sender may have in flight before the receiver wrote them on.
