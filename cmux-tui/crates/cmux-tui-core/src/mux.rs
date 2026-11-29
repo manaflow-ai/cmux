@@ -951,7 +951,7 @@ pub struct Mux {
     /// The launch snapshot file while its writer runs (`launch-snapshot-v1`).
     launch_snapshot_path: Mutex<Option<std::path::PathBuf>>,
     /// Immediate-write requests to that writer (`flush-launch-snapshot`).
-    launch_snapshot_flush: Mutex<Option<Arc<crate::server::LaunchSnapshotFlush>>>,
+    launch_snapshot_flush: Mutex<Option<Arc<crate::launch_snapshot_flush::LaunchSnapshotFlush>>>,
     /// The settings owner (the settings file), started on first use or at
     /// daemon start (mux/settings.rs).
     settings: settings::SettingsSlot,
