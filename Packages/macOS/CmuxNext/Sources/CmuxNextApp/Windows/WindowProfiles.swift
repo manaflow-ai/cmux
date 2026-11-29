@@ -23,6 +23,11 @@ enum WindowProfiles {
         return RoomMembership.Workspace(workspace, session: session)
     }
 
+    static func shows(_ id: String, profile: ProfileID, machines: MachineRegistry, membership: RoomMembership?) -> Bool {
+        guard let membership, let workspace = qualified(id, machines: machines) else { return true }
+        return membership.contains(workspace, in: profile)
+    }
+
     static func visible(_ members: [String], profile: ProfileID, machines: MachineRegistry) -> [String] {
         // No rooms, or none pinning or following anything while `default` shows: every member shows, none is read.
         guard let membership = membership(machines), profile != .defaultProfile || !membership.pins.isEmpty || membership.follows.values.contains(where: { !$0.isEmpty }) else { return members }
