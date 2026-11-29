@@ -1003,16 +1003,47 @@ impl Host {
         let t = Instant::now();
         let api = self.api_sock(&dir);
         let booted = async {
-            fc::call(&api, "PUT", "/boot-source", Some(&json!({
-                "kernel_image_path": kernel, "boot_args": boot_args.trim(),
-            }))).await?;
-            fc::call(&api, "PUT", "/drives/rootfs", Some(&disk_limit::rootfs_drive(self.cfg.disk_mbps, self.cfg.disk_iops))).await?;
-            fc::call(&api, "PUT", "/machine-config", Some(&json!({"vcpu_count": vcpus, "mem_size_mib": mem_mib}))).await?;
-            fc::call(&api, "PUT", "/network-interfaces/eth0", Some(&json!({"iface_id": "eth0", "host_dev_name": "tap0"}))).await?;
-            fc::call(&api, "PUT", "/vsock", Some(&json!({"guest_cid": 3, "uds_path": self.vsock_uds()}))).await?;
+            fc::call(
+                &api,
+                "PUT",
+                "/boot-source",
+                Some(&json!({
+                    "kernel_image_path": kernel, "boot_args": boot_args.trim(),
+                })),
+            )
+            .await?;
+            fc::call(
+                &api,
+                "PUT",
+                "/drives/rootfs",
+                Some(&disk_limit::rootfs_drive(self.cfg.disk_mbps, self.cfg.disk_iops)),
+            )
+            .await?;
+            fc::call(
+                &api,
+                "PUT",
+                "/machine-config",
+                Some(&json!({"vcpu_count": vcpus, "mem_size_mib": mem_mib})),
+            )
+            .await?;
+            fc::call(
+                &api,
+                "PUT",
+                "/network-interfaces/eth0",
+                Some(&json!({"iface_id": "eth0", "host_dev_name": "tap0"})),
+            )
+            .await?;
+            fc::call(
+                &api,
+                "PUT",
+                "/vsock",
+                Some(&json!({"guest_cid": 3, "uds_path": self.vsock_uds()})),
+            )
+            .await?;
             fc::call(&api, "PUT", "/mmds/config", Some(&mmds_config())).await?;
             fc::call(&api, "PUT", "/mmds", Some(&mmds_data(&id))).await?;
-            fc::call(&api, "PUT", "/actions", Some(&json!({"action_type": "InstanceStart"}))).await?;
+            fc::call(&api, "PUT", "/actions", Some(&json!({"action_type": "InstanceStart"})))
+                .await?;
             vsock::wait_ready(&self.vsock_path(&dir), self.cfg.boot_timeout).await
         }
         .await;
