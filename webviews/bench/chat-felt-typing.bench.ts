@@ -295,6 +295,10 @@ try {
     const pages: Page[] = [];
     for (let index = 0; index < CHATS; index++) {
       const page = await context.newPage();
+      // A renderer that dies names its chat and when (the 1M x 20 run's renderer crashed waiting for its last turn).
+      page.on("crash", () =>
+        console.log(`  ${name}: chat ${index} renderer crashed at ${((now() - began) / 1000).toFixed(0)} s`),
+      );
       await page.goto(urlFor(index));
       await page.waitForFunction(() => document.body.textContent?.includes("Answer 1:"), null, {
         timeout: 180_000,
@@ -325,7 +329,17 @@ try {
       if (turn % 50_000 === 0)
         console.log(`  ${name}: sent ${turn}/${most} turns (${((now() - began) / 1000).toFixed(0)} s)`);
     }
-    for (let index = 0; index < CHATS; index++) {
+    const heap = async () =>
+      pages[shownIndex]!.evaluate(() => {
+        const m = (performance as any).memory;
+        return m
+          ? `${Math.round(m.usedJSHeapSize / 1048576)} MB of ${Math.round(m.jsHeapSizeLimit / 1048576)} MB`
+          : "n/a";
+      }).catch((e) => `unreadable (${String(e).split("\n")[0]})`);
+    console.log(
+      `  ${name}: all turns sent in ${((now() - began) / 1000).toFixed(0)} s; shown page JS heap ${await heap()}`,
+    );
+    for (let index = CHATS - 1; index >= 0; index--) {
       const turns = turnsOf(index);
       if (!turns) continue;
       await pages[index]!.waitForFunction((t) => document.body.textContent?.includes(t), `Grown answer ${turns}:`, {
@@ -333,6 +347,7 @@ try {
         polling: 1000,
       });
     }
+    console.log(`  ${name}: every chat drew its last turn; shown page JS heap ${await heap()}`);
     const growS = (now() - began) / 1000;
     console.log(`  ${name}: open and grown in ${growS.toFixed(1)} s${dropped ? `, ${dropped} records dropped` : ""}`);
     // Hide every chat but the shown one, as chat-100k-flat.bench.ts does (hidden document, composer blurred).
