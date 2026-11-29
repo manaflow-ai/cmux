@@ -351,8 +351,9 @@ pub struct Peer {
     token: Option<String>,
     /// The peer's peer token (`server/peer_auth.rs`), sent with `token`.
     peer_token: Option<String>,
-    /// The `ssh -W` process carrying an `ssh://` peer's current connection.
-    tunnel: Mutex<Option<tokio::process::Child>>,
+    /// What carries an `ssh://` peer's current connection: a channel of the host's master, or
+    /// an `ssh -W` process (`peer_ssh_channel.rs`).
+    tunnel: Mutex<Option<wanted::Tunnel>>,
     /// Test transport belongs to this instance, even when another peer has the same name.
     #[cfg(test)]
     ssh_mux_override: std::sync::OnceLock<wanted::SshMux>,
@@ -1123,6 +1124,35 @@ fn check_ssh_part(part: &str, what: &'static str) -> Result<(), &'static str> {
 /// `connect_secs` is ssh's ConnectTimeout (`Peer::ssh_connect_secs`).
 pub fn tunnel_argv(destination: &str, port: u16, connect_secs: u64) -> Vec<String> {
     tunnel_argv_to(destination, SocketAddr::from(([127, 0, 0, 1], port)), connect_secs)
+}
+
+/// `ssh ... -f -N -- DESTINATION`: log the host's master in and leave it in the background
+/// (`peer_ssh_channel.rs`); with the master options, it persists past its last channel.
+pub fn login_argv(destination: &str, connect_secs: u64) -> Vec<String> {
+    let mut argv: Vec<String> = vec![
+        "-o".into(),
+        "BatchMode=yes".into(),
+        "-o".into(),
+        format!("ConnectTimeout={connect_secs}"),
+        "-f".into(),
+        "-N".into(),
+    ];
+    argv.push("--".into());
+    argv.push(destination.to_owned());
+    argv
+}
+
+/// `ssh -O forward -L LOCAL:127.0.0.1:PORT -- DESTINATION`: ask the host's master to listen at
+/// the unix socket `local` and forward each connection to `port` on the machine.
+pub fn forward_argv(destination: &str, local: &str, port: u16) -> Vec<String> {
+    vec![
+        "-O".into(),
+        "forward".into(),
+        "-L".into(),
+        format!("{local}:127.0.0.1:{port}"),
+        "--".into(),
+        destination.to_owned(),
+    ]
 }
 
 /// `tunnel_argv` to a loopback address on the machine (`[::1]:P` for IPv6).

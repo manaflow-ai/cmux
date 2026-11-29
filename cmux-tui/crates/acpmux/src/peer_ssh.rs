@@ -127,6 +127,11 @@ impl Capture {
         }))
     }
 
+    /// A failure class another task works out (a master channel's first byte, `peer_ssh_channel.rs`).
+    pub(super) fn from_task(task: tokio::task::JoinHandle<Option<&'static str>>) -> Self {
+        Self(task)
+    }
+
     pub(super) async fn finish(mut self) -> Option<&'static str> {
         tokio::time::timeout(Duration::from_millis(250), &mut self.0)
             .await
