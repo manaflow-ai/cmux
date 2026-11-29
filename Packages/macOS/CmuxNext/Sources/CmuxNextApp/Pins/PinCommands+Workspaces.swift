@@ -19,8 +19,9 @@ extension PinCommands {
     /// Pins are layout tiles (not the legacy flag).
     var pinsAreTiles: Bool { doc.layoutUnavailableReason(layout) == nil }
 
-    /// Whether `workspace` shows pinned, in the model the sidebar draws.
+    /// Whether `workspace` shows pinned, in the model the sidebar draws: drawn in a window's Pinned reads pinned (Leo 2026-11-29).
     func isWorkspacePinned(_ workspace: WorkspaceModel) -> Bool {
+        if let ref = refs.ref(forWorkspace: workspace.id), context.services.windows.controllers.contains(where: { $0.sidebar.model.layout.isPinned(ref) }) { return true }
         // The sidebar document (pinning-DESIGN.md); a workspace it does not place yet: the daemon flag `setWorkspacePinned` sets.
         if let store = doc.store, store.isActive {
             return doc.item(workspace: workspace.id).map { store.records.isPinned(item: $0) } ?? workspace.pinned
