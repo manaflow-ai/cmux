@@ -310,7 +310,7 @@ impl Hub {
     /// Startup is done: open kept lists' probes after `after` at the latest.
     pub(super) fn open_kept_list_probes_after(self: &Arc<Self>, after: std::time::Duration) {
         let hub = Arc::downgrade(self);
-        tokio::spawn(async move {
+        self.scope.spawn_until_cancelled("kept-list-probes-open", async move {
             tokio::time::sleep(after).await;
             if let Some(hub) = hub.upgrade() {
                 hub.open_kept_list_probes();
