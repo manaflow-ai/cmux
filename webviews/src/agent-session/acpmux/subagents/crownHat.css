@@ -10,6 +10,7 @@
 
 .acpmux-running-tray[data-crown][data-crown] {
   /* Opaque surface one step recessed from the opaque composer box, derived from theme tokens. */
+  /* chat-surface-allow: the crown's own opaque level, one step recessed from the opaque composer (#65805) */
   --acpmux-crown-bg: light-dark(
     color-mix(in srgb, var(--acpmux-composer-solid) 60%, var(--cmux-surface-solid, var(--acpmux-base))),
     color-mix(in srgb, var(--acpmux-composer-solid) 52%, var(--cmux-surface-solid, var(--acpmux-base)))

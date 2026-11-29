@@ -155,5 +155,6 @@
   color: var(--agent-text);
 }
 .acpmux-add-account .ui-button.ui-btn.acpmux-connect-claude-copy:hover {
+  /* chat-surface-allow: the agent hover token; the mix is only its fallback where no host sets it */
   background: var(--agent-hover, color-mix(in srgb, currentColor 7%, transparent));
 }
