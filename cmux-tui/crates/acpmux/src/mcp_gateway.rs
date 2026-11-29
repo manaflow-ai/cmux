@@ -269,6 +269,64 @@ const SESSION_MARK: &str = "\u{1}session\u{1}";
 /// The stand-in for a chat's own session token in a launch shape (never in an answer).
 const TOKEN_MARK: &str = "\u{1}token\u{1}";
 
+/// A chat's own secrets in its launch: its session token, and each of its upstreams' (the
+/// `CMUX_MCP_UPSTREAMS` specs' `ACPMUX_SESSION_TOKEN` env and `Authorization` headers: the
+/// gateway's own token for the chat's `/mcp/<session>/tools` endpoints). The upstreams' were
+/// left in the shape, so no two chats ever had one: on one Mac (2026-11-28) the 40 newest chats
+/// had 40 shapes, every new chat started its `cmux mcp serve` to answer `initialize` and
+/// `tools/list`, and a Codex chat's first turn (which waits for its MCP servers) or an OpenCode
+/// chat's `session/new` waited for that start: 140 to 900 ms (cmux#65869).
+///
+/// A header is taken as the chat's only inside an HTTP upstream at this chat's own gateway path
+/// (`/mcp/<session>/`): another server's `Authorization` (a person's own account on a server of
+/// theirs) stays in the shape, so two accounts are two shapes and never share a list.
+fn launch_secrets(launch: &Launch, session: &str) -> Vec<String> {
+    fn walk(value: &Value, own_path: &str, at_gateway: bool, out: &mut Vec<String>) {
+        match value {
+            Value::Object(fields) => {
+                // An HTTP upstream at this chat's gateway endpoint: its headers are the chat's.
+                let at_gateway = at_gateway
+                    || fields
+                        .get("url")
+                        .and_then(Value::as_str)
+                        .is_some_and(|url| !own_path.is_empty() && url.contains(own_path));
+                for (key, value) in fields {
+                    let secret = key == "ACPMUX_SESSION_TOKEN"
+                        || (at_gateway && key.eq_ignore_ascii_case("authorization"));
+                    match value {
+                        Value::String(text) if secret => out.push(text.clone()),
+                        other => walk(other, own_path, at_gateway, out),
+                    }
+                }
+            }
+            Value::Array(items) => {
+                items.iter().for_each(|item| walk(item, own_path, at_gateway, out));
+            }
+            _ => {}
+        }
+    }
+    let own_path = if session.is_empty() { String::new() } else { format!("/mcp/{session}/") };
+    let mut secrets = Vec::new();
+    for (key, value) in &launch.env {
+        if key == "ACPMUX_SESSION_TOKEN" {
+            secrets.push(value.clone());
+        } else if key == crate::agent_tools::UPSTREAMS_ENV
+            && let Ok(specs) = serde_json::from_str::<Value>(value)
+        {
+            walk(&specs, &own_path, false, &mut secrets);
+        }
+    }
+    // A header names its scheme (`Bearer <token>`): the token is the secret.
+    let mut secrets: Vec<String> = secrets
+        .into_iter()
+        .map(|s| s.rsplit(' ').next().unwrap_or_default().to_owned())
+        .filter(|s| s.len() >= 8)
+        .collect();
+    secrets.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    secrets.dedup();
+    secrets
+}
+
 /// `value` with every `from` in its strings replaced by `to`.
 fn swap_strings(value: &Value, from: &str, to: &str) -> Value {
     match value {
@@ -303,7 +361,19 @@ struct Chat {
     inflight: AtomicUsize,
     /// The gateway's start answers by launch shape.
     shared: Arc<Shared>,
+    /// Bumped each time its server says its tool list changed: a list asked before the bump is
+    /// never kept nor shared after it ([`Chat::forget_list`]).
+    list_gen: AtomicU64,
 }
+
+/// What a server's reader calls when the server says its tool list changed.
+type ListChanged = Arc<dyn Fn() + Send + Sync>;
+
+/// Set on the `cmux mcp serve` the gateway starts: no notice of the server's reaches the client
+/// through the gateway, so `serve` never answers from a stored list it would have to correct with
+/// one (cmux-tui `cli/mcp/exec_listing.rs`). The gateway's own kept and shared answers start a
+/// chat fast instead.
+pub const NO_CLIENT_NOTICES_ENV: &str = "CMUX_MCP_NO_CLIENT_NOTICES";
 
 /// One running `cmux mcp serve`.
 struct Server {
@@ -388,16 +458,45 @@ pub fn hibernated(session: &str) {
 
 /// The chat ended: its server stops and its launch file goes.
 pub fn forget(home: &Path, session: &str) {
+    forget_on(current().as_deref(), home, session);
+}
+
+/// [`forget`] on `gateway`.
+fn forget_on(gateway: Option<&Gateway>, home: &Path, session: &str) {
     let _ = crate::home_fs::remove_file(launch_path(home, session));
     // Its Computer Use session ends on the worker, as the stdio bridge's ended with its pipe.
     crate::computer_use::served::end(session);
-    if let Some(gateway) = current() {
-        let chat = gateway.chats.lock().unwrap_or_else(PoisonError::into_inner).remove(session);
-        if let (Some(chat), Ok(_)) = (chat, tokio::runtime::Handle::try_current()) {
-            let scope = chat.scope.clone();
-            scope.spawn_named("mcp gateway stop", async move { chat.stop().await });
-        }
+    if let Some(gateway) = gateway {
+        gateway.forget_chat(session);
     }
+}
+
+/// A pooled session ended (`hub/pool`: discarded, expired, or the daemon stopping). Its
+/// harness registered the chat's `cmux` server here at its start like any chat's, and its first
+/// `initialize` may have started that server; but a pooled session never reaches the chat close
+/// that [`forget`]s a chat, so the server ran on, the daemon's child, until the idle window
+/// ([`IDLE_STOP`]) let it go. A spare pool that started and ended hundreds of spares in a few
+/// minutes left the daemon parent of hundreds of `cmux mcp serve`, gigabytes of them.
+///
+/// One no chat claimed goes whole: server, launch file and MCP config. One a chat claimed is
+/// that chat's id from then on (the chat starts cold under it, `hub/pool`'s `take`), so only its
+/// server stops, as at a hibernation ([`hibernated`]); the chat's next request starts it again.
+pub fn pooled_ended(home: &Path, session: &str, claimed: bool) {
+    pooled_ended_on(current().as_deref(), home, session, claimed);
+}
+
+/// [`pooled_ended`] on `gateway`.
+fn pooled_ended_on(gateway: Option<&Gateway>, home: &Path, session: &str, claimed: bool) {
+    if claimed {
+        if let Some(gateway) = gateway {
+            gateway.stop_chat(session);
+        }
+        return;
+    }
+    let config = crate::agent_tools::mcp_config_path(home, session);
+    let _ = crate::home_fs::remove_file(crate::bg_hook::denied_path(&config));
+    let _ = crate::home_fs::remove_file(config);
+    forget_on(gateway, home, session);
 }
 
 /// Binds the daemon's gateway ([`bind`]) and makes it the one sessions get. The daemon calls it
@@ -769,6 +868,17 @@ impl Gateway {
         child.as_ref().map(Child::id).filter(|_| server.live())
     }
 
+    /// Drops the chat and stops its server (closed stdin, then SIGTERM and SIGKILL past
+    /// [`STOP_GRACE`]), a request in flight or not: nothing will ask it anything again.
+    fn forget_chat(&self, session: &str) {
+        let chat = self.chats.lock().unwrap_or_else(PoisonError::into_inner).remove(session);
+        if let (Some(chat), Ok(_)) = (chat, tokio::runtime::Handle::try_current()) {
+            chat.release_tools();
+            let scope = chat.scope.clone();
+            scope.spawn_named("mcp gateway stop", async move { chat.stop().await });
+        }
+    }
+
     /// Stops the chat's server and drops its tool servers, unless a request is in flight.
     pub fn stop_chat(&self, session: &str) {
         let chat = self.chats.lock().unwrap_or_else(PoisonError::into_inner).get(session).cloned();
@@ -864,6 +974,7 @@ impl Chat {
             used: gateway.used.clone(),
             inflight: AtomicUsize::new(0),
             shared: gateway.shared.clone(),
+            list_gen: AtomicU64::new(0),
         }
     }
 
@@ -871,19 +982,32 @@ impl Chat {
     /// start the same server but for the session ([`Shared`]).
     fn shape(&self, launch: &Launch) -> String {
         let mut text = serde_json::to_string(launch).unwrap_or_default();
-        // Each chat's own secret: equal launches differ only by it and by the session id.
-        let token = launch.env.iter().find(|(k, _)| k == "ACPMUX_SESSION_TOKEN").map(|(_, v)| v);
-        if let Some(token) = token.filter(|t| !t.is_empty()) {
-            text = text.replace(token.as_str(), TOKEN_MARK);
+        // Each chat's own secrets: equal launches differ only by them and by the session id.
+        for secret in launch_secrets(launch, &self.id) {
+            text = text.replace(&secret, TOKEN_MARK);
         }
         let shape = if self.id.is_empty() { text } else { text.replace(&self.id, SESSION_MARK) };
         format!("{}\n{shape}", stamp(launch))
     }
 
+    /// What a shared answer for `method` asked with `params` is matched on: the params, and for
+    /// any method but `initialize` the chat's own `initialize` too, as the list depends on its
+    /// client (Codex's Computer Use tools are its second choice, `computer_use::mcp`): a Codex
+    /// chat never takes a Claude chat's list, whatever params each sends with it.
+    fn asked(&self, method: &str, params: &Value) -> Value {
+        let params = swap_strings(params, &self.id, SESSION_MARK);
+        if method == "initialize" {
+            return params;
+        }
+        let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let client = kept.initialize.as_ref().map(|i| swap_strings(i, &self.id, SESSION_MARK));
+        json!({"initialize": client, "params": params})
+    }
+
     /// Another chat's answer for `method` asked with `params` ([`Shared`]), for this chat.
     fn shared_answer(&self, launch: &Launch, method: &str, params: &Value) -> Option<Value> {
         let shape = self.shape(launch);
-        let asked = swap_strings(params, &self.id, SESSION_MARK);
+        let asked = self.asked(method, params);
         let by_shape = self.shared.by_shape.lock().unwrap_or_else(PoisonError::into_inner);
         let (_, answers) = by_shape.get(&shape).filter(|(at, _)| at.elapsed() < SHARED_FOR)?;
         let slot = if method == "initialize" { &answers.initialize } else { &answers.list };
@@ -893,8 +1017,13 @@ impl Chat {
 
     /// Keeps this chat's server's `result` for every new chat of its shape ([`Shared`]).
     fn share_answer(&self, launch: &Launch, method: &str, params: &Value, result: &Value) {
+        // A chat's secret is never another chat's answer.
+        let said = result.to_string();
+        if launch_secrets(launch, &self.id).iter().any(|secret| said.contains(secret.as_str())) {
+            return;
+        }
         let shape = self.shape(launch);
-        let asked = swap_strings(params, &self.id, SESSION_MARK);
+        let asked = self.asked(method, params);
         let result = swap_strings(result, &self.id, SESSION_MARK);
         let mut by_shape = self.shared.by_shape.lock().unwrap_or_else(PoisonError::into_inner);
         by_shape.retain(|_, (at, _)| at.elapsed() < SHARED_FOR);
@@ -969,6 +1098,26 @@ impl Chat {
         let _ = crate::agent_tools::write_private(&self.file, &bytes);
     }
 
+    /// Drops the chat's kept list and its shape's shared one, as its server says the list changed
+    /// (on the file too, so a daemon restart never serves it): the next `tools/list` is the
+    /// server's, kept and shared again. A list asked before it is not kept after it.
+    fn forget_list(&self) {
+        self.list_gen.fetch_add(1, Ordering::SeqCst);
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let launch = kept.launch.clone();
+        if let Some(answers) = kept.answers.as_mut() {
+            answers.list = None;
+        }
+        let bytes = serde_json::to_vec(&*kept).unwrap_or_default();
+        drop(kept);
+        let _ = crate::agent_tools::write_private(&self.file, &bytes);
+        let shape = self.shape(&launch);
+        let mut by_shape = self.shared.by_shape.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, answers)) = by_shape.get_mut(&shape) {
+            answers.list = None;
+        }
+    }
+
     fn release_tools(&self) {
         self.tools.lock().unwrap_or_else(PoisonError::into_inner).take();
         self.tools_daemon.release();
@@ -991,15 +1140,22 @@ impl Chat {
 
     /// The running server, or a new one. A server started for anything but `initialize` gets the
     /// harness's kept `initialize` first.
-    async fn server(&self, for_initialize: bool) -> Result<Arc<Server>> {
+    async fn server(self: &Arc<Self>, for_initialize: bool) -> Result<Arc<Server>> {
         let mut slot = self.server.lock().await;
         if let Some(server) = slot.as_ref().filter(|s| s.live()) {
             return Ok(server.clone());
         }
         let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        let server = Arc::new(Server::spawn(&kept.launch, &self.scope).with_context(|| {
-            format!("starting {} for {}", kept.launch.command.display(), self.id)
-        })?);
+        let chat = Arc::downgrade(self);
+        let on_list_changed: ListChanged = Arc::new(move || {
+            if let Some(chat) = chat.upgrade() {
+                chat.forget_list();
+            }
+        });
+        let server =
+            Arc::new(Server::spawn(&kept.launch, &self.scope, on_list_changed).with_context(
+                || format!("starting {} for {}", kept.launch.command.display(), self.id),
+            )?);
         if !for_initialize {
             let params = kept.initialize.unwrap_or_else(|| {
                 json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "acpmux", "version": env!("CARGO_PKG_VERSION")}})
@@ -1029,11 +1185,16 @@ impl Chat {
 
 impl Server {
     /// Starts the server; its reader runs in `scope`. The [`Child`] ends it when dropped.
-    fn spawn(launch: &Launch, scope: &cmux_scope::Scope) -> Result<Self> {
+    fn spawn(
+        launch: &Launch,
+        scope: &cmux_scope::Scope,
+        list_changed: ListChanged,
+    ) -> Result<Self> {
         let mut command = Command::new(&launch.command);
         command
             .args(&launch.args)
             .envs(launch.env.iter().map(|(k, v)| (k, v)))
+            .env(NO_CLIENT_NOTICES_ENV, "1")
             .stdin(cmux_process::Stdio::piped())
             .stdout(cmux_process::Stdio::piped())
             .stderr(cmux_process::Stdio::null());
@@ -1054,7 +1215,7 @@ impl Server {
         let alive = Arc::new(AtomicBool::new(true));
         scope.spawn_named(
             "mcp gateway reader",
-            read_answers(stdout, waiting.clone(), alive.clone()),
+            read_answers(stdout, waiting.clone(), alive.clone(), list_changed),
         );
         Ok(Server {
             child: Mutex::new(Some(child)),
@@ -1124,10 +1285,16 @@ async fn read_answers(
     stdout: tokio::process::ChildStdout,
     waiting: Arc<Mutex<HashMap<String, Waiter>>>,
     alive: Arc<AtomicBool>,
+    list_changed: ListChanged,
 ) {
     let mut lines = BufReader::new(stdout).lines();
     while let Ok(Some(line)) = lines.next_line().await {
         let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
+        if message.get("method").and_then(Value::as_str) == Some("notifications/tools/list_changed")
+        {
+            list_changed();
+            continue;
+        }
         let waiting = &mut *waiting.lock().unwrap_or_else(PoisonError::into_inner);
         if message.get("method").and_then(Value::as_str) == Some("notifications/progress") {
             let token = message.pointer("/params/progressToken");
@@ -1481,6 +1648,7 @@ async fn relay_answer(chat: &Arc<Chat>, message: Value, sse: Option<&mut TcpStre
             return Reply::Json(json!({"jsonrpc": "2.0", "id": id, "result": result}));
         }
     }
+    let list_gen = chat.list_gen.load(Ordering::SeqCst);
     chat.inflight.fetch_add(1, Ordering::SeqCst);
     let sse = sse.filter(|_| message.pointer("/params/_meta/progressToken").is_some());
     let mut streamed = false;
@@ -1490,6 +1658,8 @@ async fn relay_answer(chat: &Arc<Chat>, message: Value, sse: Option<&mut TcpStre
     if let (true, Ok(result)) =
         (answered_from_kept(&method), answer.as_ref().map(|a| a.get("result")))
         && let Some(result) = result
+        // A list the server changed while it was asked is stale: neither kept nor shared.
+        && (method == "initialize" || chat.list_gen.load(Ordering::SeqCst) == list_gen)
     {
         // Only a server's own answer is shared, so the window counts from a real start.
         let launch = chat.kept.lock().unwrap_or_else(PoisonError::into_inner).launch.clone();

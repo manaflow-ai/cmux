@@ -25,8 +25,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -38,6 +40,10 @@ SCHEMA = "cmux.visual-baseline.v1"
 COLLATERAL_TILE_SSIM = 0.9
 OWN = "own"
 DESCRIPTION_LIMIT = 140
+# The status post's rounds through a rate limit: 4 a minute apart fit the comment job's 10 min (gallery-advisory.yml).
+POST_ROUNDS = 5
+POST_WAIT_S = 60
+RATE_LIMITED = re.compile(r"rate limit|HTTP 429|retry-after", re.I)
 
 
 def measure(review: dict, root: Path, shotdiff: str, timeout: int = 60) -> dict:
@@ -111,12 +117,34 @@ def judge(review: dict | None, metrics: dict | None, body: str | None, head_sha:
     return {"state": "success", "description": desc[:DESCRIPTION_LIMIT], "failing": []}
 
 
-def post(repo: str, sha: str, state: str, description: str, target_url: str = "") -> int:
+def post(repo: str, sha: str, state: str, description: str, target_url: str = "", hold: bool = False) -> int:
     args = ["gh", "api", "-X", "POST", f"repos/{repo}/statuses/{sha}", "-f", f"state={state}",
             "-f", f"context={STATUS_CONTEXT}", "-f", f"description={description[:DESCRIPTION_LIMIT]}"]
     if target_url:
         args += ["-f", f"target_url={target_url}"]
-    return subprocess.run(args, stdout=subprocess.DEVNULL).returncode
+    # A rate limit refuses before the call runs, so asking again cannot double the post (the rule of
+    # gh_http.request_through_rate_limit; this file is checked out alone and cannot import it). A refused post left
+    # the status at the capture's `pending` for good, which holds land-judge (cmux#65276, run 46179632277): wait the
+    # limit out, a minute a round, inside the comment job's bound; any other refusal fails at once.
+    # A hold (mark-stale's `pending` before the capture) is asked once and a rate limit there is a warning, not a
+    # failure: the comment job's verdict post is the one that gates and it waits the limit out; a hold that
+    # waited 5 rounds ran out mark-stale's 5-minute bound and reddened it on every PR while the installation's
+    # hourly limit was spent (run 46208372129, cmux#66042, 2026-11-29).
+    rounds = 1 if hold else POST_ROUNDS
+    for attempt in range(rounds):
+        done = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        if done.returncode == 0:
+            return 0
+        sys.stderr.write(done.stderr)
+        limited = bool(RATE_LIMITED.search(done.stderr or ""))
+        if hold and limited:
+            print(f"::warning::{STATUS_CONTEXT}: hold not posted (rate limited); the comment job posts the verdict")
+            return 0
+        if not limited or attempt == rounds - 1:
+            return done.returncode
+        print(f"{STATUS_CONTEXT}: post rate limited; asking again in {POST_WAIT_S}s", file=sys.stderr)
+        time.sleep(POST_WAIT_S)
+    return 1
 
 
 def _load(path: str | None) -> dict | None:
@@ -147,6 +175,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--state", choices=("pending", "success", "failure", "error"))
     p.add_argument("--description", default="")
     p.add_argument("--target-url", default="")
+    p.add_argument("--hold", action="store_true", help="best-effort pending hold: one try, a rate limit only warns")
     args = parser.parse_args(argv)
     if args.cmd == "measure":
         review = _load(args.review) or {}
@@ -161,7 +190,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     doc = _load(args.verdict) or {}
     state = args.state or doc.get("state") or "success"
-    return post(args.repo, args.sha, state, args.description or doc.get("description", ""), args.target_url)
+    return post(args.repo, args.sha, state, args.description or doc.get("description", ""), args.target_url,
+                args.hold)
 
 
 if __name__ == "__main__":
