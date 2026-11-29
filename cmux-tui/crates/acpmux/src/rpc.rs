@@ -33,6 +33,60 @@ struct ErrorLine<'a> {
     message: &'a str,
 }
 
+/// `value`'s line (with its newline) when it is at most `cap` bytes, Ok(None) past it having
+/// written no more than `cap` bytes, Err when it does not serialize.
+fn serialized_within<T: Serialize + ?Sized>(value: &T, cap: usize) -> Result<Option<String>, ()> {
+    /// A writer that refuses the write that would take it past `cap`.
+    struct Capped {
+        buf: Vec<u8>,
+        cap: usize,
+    }
+    impl std::io::Write for Capped {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            if self.buf.len().saturating_add(data.len()) > self.cap {
+                return Err(std::io::Error::other("past the cap"));
+            }
+            self.buf.extend_from_slice(data);
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    // One byte of the cap is the newline.
+    let mut out = Capped { buf: Vec::new(), cap: cap.saturating_sub(1) };
+    match serde_json::to_writer(&mut out, value) {
+        Ok(()) => {
+            out.buf.push(b'\n');
+            // serde_json writes UTF-8 only; a failure here would be a serde_json bug.
+            Ok(String::from_utf8(out.buf).ok())
+        }
+        Err(error) if error.is_io() => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
+/// A notification's line from params borrowed in any form that serializes as their `Value`
+/// would (its keys sorted): the bytes `Message::notification(method, params).bounded_line()`
+/// writes, with no `Value` built or copied for it. None past [`MAX_MESSAGE_BYTES`] or when it
+/// does not serialize: the caller sends the `Message`, which reports it.
+pub fn bounded_notification_line<P: Serialize + ?Sized>(method: &str, params: &P) -> Option<String> {
+    #[derive(Serialize)]
+    struct NotificationLine<'a, P: ?Sized> {
+        jsonrpc: &'static str,
+        method: &'a str,
+        params: &'a P,
+    }
+    let line = serialized_within(
+        &NotificationLine { jsonrpc: "2.0", method, params },
+        MAX_MESSAGE_BYTES,
+    )
+    .ok()
+    .flatten()?;
+    crate::wire_size::observe(crate::wire_size::What::Method(method), line.len());
+    Some(line)
+}
+
 /// A request id. ACP peers use integers or strings.
 pub type Id = Value;
 
@@ -267,34 +321,10 @@ impl Message {
     /// than `cap` bytes of it: a message too large to send is never serialized whole (a 34 MB
     /// `_acpmux/process/list` reply was, only to be refused, 2026-11-11).
     pub fn line_within(&self, cap: usize) -> Option<String> {
-        /// A writer that refuses the write that would take it past `cap`.
-        struct Capped {
-            buf: Vec<u8>,
-            cap: usize,
-        }
-        impl std::io::Write for Capped {
-            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
-                if self.buf.len().saturating_add(data.len()) > self.cap {
-                    return Err(std::io::Error::other("past the cap"));
-                }
-                self.buf.extend_from_slice(data);
-                Ok(data.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        // One byte of the cap is the newline.
-        let mut out = Capped { buf: Vec::new(), cap: cap.saturating_sub(1) };
-        match serde_json::to_writer(&mut out, &self.line()) {
-            Ok(()) => {
-                out.buf.push(b'\n');
-                // serde_json writes UTF-8 only; a failure here would be a serde_json bug.
-                String::from_utf8(out.buf).ok()
-            }
-            Err(error) if error.is_io() => None,
+        match serialized_within(&self.line(), cap) {
+            Ok(line) => line,
             // Not an I/O error: the borrowed form failed to serialize; the value's form decides.
-            Err(_) => Some(self.to_line()).filter(|line| line.len() <= cap),
+            Err(()) => Some(self.to_line()).filter(|line| line.len() <= cap),
         }
     }
 
