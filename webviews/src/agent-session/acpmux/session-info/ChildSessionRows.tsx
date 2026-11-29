@@ -29,9 +29,7 @@ export function ChildSessionRows({
   return (
     <WindowedRows
       items={orderedSessions(sessions)}
-      render={(child) => (
-<ChildSessionRow key={child.sessionId} child={child} onOpen={onOpen} />
-      )}
+      render={(child) => <ChildSessionRow key={child.sessionId} child={child} onOpen={onOpen} />}
     />
   );
 }
