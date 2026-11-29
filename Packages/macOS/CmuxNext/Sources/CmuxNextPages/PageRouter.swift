@@ -167,6 +167,9 @@ public final class PageRouter {
     /// the page view feeds app health. Returns whether the host takes rest beats (the page may stop
     /// beating). Nil (tests, a view not wired) still answers the beat.
     public var heartbeat: (@MainActor (_ handled: UInt64, _ edits: Bool, _ rest: Bool) -> Bool)?
+    /// Whether the person can see the page now (``PageNativeOp/pageSight``): the page view's answer.
+    /// Nil (tests, a view not wired) answers in sight.
+    public var inSight: (@MainActor () -> Bool)?
 
     /// A popup op (`cmux.app.popup.*`, cx-6k6cg) with its params: the page view's WebPopupHost.
     public var popup: (@MainActor (String, [String: Any]) -> JSONValue)?
