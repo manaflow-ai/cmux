@@ -595,6 +595,8 @@
       "nightly-next-hedge-verdict": {
         "Write one row per signer and flag a split verdict": {"nightly_only": "compares nightly-next-one's and the hedge compile's results on the two signer Macs; pull requests run neither (scripts/ci/nightly_next_hedge_verdict.py, docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-hedge.md)"}
       },
+      "nightly-next-variant-from-r2": {
+        "Rebuild the variant artifact from R2": {"pr": "ci-guards.yml:workflow-guard-tests:Validate the variant artifact rebuilt from R2 requires the tested DMG", "note": "scripts/ci/nightly-steps/variant-from-r2.sh with a stand-in downloader (tests/test_nightly_next_variant_from_r2.py); the R2 read itself needs the nightly's keys"}},
       "nightly-next-one": {
         "Write the build manifest for this app-input digest": {"plumbing": true},
         "Hand the deltas job its inputs": {"plumbing": true},
