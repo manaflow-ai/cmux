@@ -70,6 +70,21 @@ else
   products=("${HOST_PRODUCTS[@]}")
 fi
 
+# Why: a failed build's diagnostic is above its last 5 lines (base run 46275212249 printed only `185 | }` and
+# `error: Build failed`), so the full log is kept and, on failure, its error lines and their context are printed.
+build_log="${TMPDIR:-/tmp}/ui-shell-shoot-build.$$.log"
+build_one() {
+  swift build --package-path "$package" --product "$1" > "$build_log" 2>&1
+  local status=$?
+  tail -n 5 "$build_log"
+  if [ "$status" -ne 0 ]; then
+    echo "ui-shell-shoot: $1 did not build; its errors:" >&2
+    grep -E -A6 '(^|: )error: ' "$build_log" | grep -v '^error: Build failed' | head -n 120 >&2
+    grep -E '(^|: )error: ' "$build_log" | sed -n 's/^\(\/[^:]*\):\([0-9]*\):\([0-9]*\): error: \(.*\)$/::error file=\1,line=\2,col=\3::\4/p' | head -n 20
+  fi
+  rm -f "$build_log"
+  return "$status"
+}
 build_args=()
 for product in "${products[@]}"; do build_args+=(--product "$product"); done
 echo "ui-shell-shoot: building ${products[*]} (swift build --package-path Prototypes/UiLayerHost)" >&2
@@ -77,12 +92,10 @@ t=$(now)
 if [ "$mode" = build ] || [ ${#products[@]} -gt 1 ]; then
   # One product per swift build: `--product` takes one name.
   for product in "${products[@]}"; do
-    swift build --package-path "$package" --product "$product" 2>&1 | tail -n 5
-    [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "ui-shell-shoot: $product did not build" >&2; exit 1; }
+    build_one "$product" || { echo "ui-shell-shoot: $product did not build" >&2; exit 1; }
   done
 else
-  swift build --package-path "$package" --product "${products[0]}" 2>&1 | tail -n 5
-  [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "ui-shell-shoot: ${products[0]} did not build" >&2; exit 1; }
+  build_one "${products[0]}" || { echo "ui-shell-shoot: ${products[0]} did not build" >&2; exit 1; }
 fi
 build_s=$(since "$t")
 bin_dir="$(swift build --package-path "$package" --show-bin-path)"

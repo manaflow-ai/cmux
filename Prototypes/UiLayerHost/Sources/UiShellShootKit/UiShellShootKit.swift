@@ -123,6 +123,13 @@ public struct UiShellScene {
         let first = variants.first ?? ""
         self.open = { open(first) }
     }
+
+    /// A scene whose `open` returns what must outlive it for the shot (windows, models a view holds weakly): the
+    /// scene keeps them as long as the shooter holds the scene, so a module's scene needs no static of its own.
+    public init(name: String, module: String, keeping open: @escaping @MainActor () -> [AnyObject]) {
+        let kept = UiShellKept()
+        self.init(name: name, module: module) { kept.objects += open() }
+    }
 }
 
 /// `--variant` for a scene with no variants of its own: the labels of the segmented controls in its window (a
@@ -175,13 +182,6 @@ public enum UiShellVariants {
             }
         }
         return false
-    }
-
-    /// A scene whose `open` returns what must outlive it for the shot (windows, models a view holds weakly): the
-    /// scene keeps them as long as the shooter holds the scene, so a module's scene needs no static of its own.
-    public init(name: String, module: String, keeping open: @escaping @MainActor () -> [AnyObject]) {
-        let kept = UiShellKept()
-        self.init(name: name, module: module) { kept.objects += open() }
     }
 }
 
