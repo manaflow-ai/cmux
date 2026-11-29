@@ -382,6 +382,8 @@ impl Hub {
                         if let Some(retry) = retry {
                             // A sign-in the model API refuses ends the turn at its second retry.
                             tap_hub.end_sign_in_refused(&tap_session, &retry);
+                            // A route that never answered ends it at its fifth.
+                            tap_hub.end_route_unanswered(&tap_session, &retry);
                             tap_hub.turn_retrying(&tap_session, retry);
                         }
                         return logged;
@@ -644,7 +646,11 @@ impl Hub {
             }
             // A background shell, a subagent's too (`processes.rs`).
             if d == "in" && kind == "background_task_update" {
-                tap_hub.note_process(&tap_session, &rec, output.as_deref());
+                let ended = tap_hub.note_process(&tap_session, &rec, output.as_deref());
+                // An end its harness never brings back, to the chat (`harness_end_wake.rs`).
+                if let Some(ended) = ended {
+                    tap_hub.harness_end_wake(&tap_session, ended);
+                }
                 // A dev server's URL, from its output file (`process_preview.rs`).
                 tap_hub.watch_previews(&tap_session);
             }
