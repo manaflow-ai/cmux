@@ -37,6 +37,8 @@ nonisolated final class MacScreenRdHost: Sendable {
         var viewerID: String
         var viewOnly: Bool
         var servers: MacScreenRdServers
+        /// Settings > cmux Remote > Fastest Refresh While Sharing (`remote.fastRefreshWhileSharing`, off by default).
+        var raiseRefresh = false
     }
 
     private let session: Session
@@ -192,7 +194,7 @@ nonisolated final class MacScreenRdHost: Sendable {
                                    turn: session.servers.turn, turnStream: session.servers.turnStream,
                                    display: offer.display.map(String.init) ?? "main", maxFps: offer.maxFps.map { min($0, 120) },
                                    maxWidth: offer.maxWidth, maxKbps: offer.maxKbps, cursor: offer.cursor,
-                                   encodeProfile: offer.encodeProfile))
+                                   encodeProfile: offer.encodeProfile, raiseRefresh: session.raiseRefresh ? true : nil))
                 watchExclusions()
                 for candidate in offer.candidates { process.send(Later(candidate: candidate)) }
             case let .candidate(candidate) where candidate.sdpMid == "cmux-rd":
@@ -348,9 +350,12 @@ nonisolated final class MacScreenRdHost: Sendable {
         var cursor: Bool?
         /// `encode_profile`: the viewer's `a=cmux-rd-encode-profile:` (`ultra`); omitted when nil, the standard profile.
         var encodeProfile: String?
+        /// `raise_refresh`: the shared display at its fastest refresh for this session; omitted when off.
+        var raiseRefresh: Bool?
 
         enum CodingKeys: String, CodingKey {
             case session, viewer, scope, stun, turn, display, cursor
+            case raiseRefresh = "raise_refresh"
             case peerKey = "peer_key"
             case turnStream = "turn_stream"
             case maxFps = "max_fps"
