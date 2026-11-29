@@ -66,8 +66,11 @@ const ONE = snapshotOf(AGENTS.slice(0, 1), false);
 const THREE = snapshotOf(AGENTS.slice(0, 3), false);
 const EIGHT = snapshotOf(AGENTS, true);
 
-/// Each variant pins its arm, so a later default never changes what it shows.
-const pins = (arm: HatHeaderArm) => ({ "composer-hat-header": arm });
+/// Each variant pins its arm, so a later default never changes what it shows. The top bar is the carded
+/// head's (#49833, when `groups` was the default): the one-line head (`line`, the default from 2026-11-25)
+/// and the crown (`crown`, from 2026-11-28) draw no top bar, so the arm drew nothing and every thumb
+/// play waited on a mark that never came. Pin the carded `groups` head too, as ComposerGoal.gallery.ts does.
+const pins = (arm: HatHeaderArm) => ({ "subagent-tray-fold-head": "groups", "composer-hat-header": arm });
 
 const MARK = (n: number) => `.acpmux-hat-deck__mark:nth-child(${n})`;
 const folded = async (ctx: PlayContext) => {
@@ -141,8 +144,10 @@ export default agentPaneEntry({
       experiments: pins("strip"),
     },
     "strip-thumb-eight": {
-      note: "Icon strip over eight (the command's terminal mark second), thumbed to the last: the header reads that line; the time and chevron hold their columns.",
-      play: thumbedTo(8),
+      // Seven marks, not eight: between turns a command only the transcript knows draws no line
+      // (runningTray.ts `trayItems`), and the gallery has no process registry, so the command has no mark.
+      note: "Icon strip over seven subagents, thumbed to the last: the header reads that line; the time and chevron hold their columns.",
+      play: thumbedTo(7),
       snapshot: EIGHT,
       experiments: pins("strip"),
     },

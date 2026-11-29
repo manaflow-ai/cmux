@@ -162,6 +162,53 @@ struct AgentPaneRelaunchWakeTests {
         let handshake = try await Self.ready(page)
         let wake = try #require(handshake["wake"] as? [String: Any], "the subagent's pane came back with no wake state")
         #expect(wake["subagentPane"] as? String == "agent-1", "the subagent's pane came back as its chat's")
+        // The wake is the restored page's only: a page built again after it (a crash, a reload) gets the subagent from the host.
+        #expect(try await Self.ready(page)["subagentPane"] as? String == "agent-1", "a reload after a wake came back as the chat's")
+    }
+
+    /// A subagent's pane whose page is built again while it shows (a crash, a reload, a live web swap:
+    /// no release, so no wake state) comes back on the subagent its last page showed, never as its
+    /// chat: the app's reveal is the first page's only, and each fresh page gets `subagentPane`, which
+    /// the page keeps current (`chat.subagentShown`). A reconnect keeps what its page shows and gets none.
+    @Test func aSubagentsPaneRebuiltWhileShownStaysOnItsSubagent() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "relaunch-wake-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let records = [
+            "tab_sub": AgentSessionRef(host: Self.thisMac, hostName: "This Mac", session: "s-chat", harness: "claude"),
+        ]
+        let tabs = Self.run(file: directory.appending(path: AgentPaneRelaunchWake.fileName), records: records)
+        let page = try #require(tabs.view(for: "tab_sub"))
+        page.model.pendingRevealTurn = "subagent:agent-1"
+        let first = try await Self.ready(page)
+        #expect(first["revealTurn"] as? String == "subagent:agent-1")
+        let rebuilt = try await Self.ready(page)
+        #expect(rebuilt["revealTurn"] == nil, "the app's reveal is the first page's only")
+        #expect(rebuilt["subagentPane"] as? String == "agent-1", "a rebuilt page came back as the chat's")
+
+        // The page opened another of the chat's subagents in place: the next page opens on that one.
+        _ = await page.model.respond(to: AgentPaneRequest(body: ["method": "chat.subagentShown", "params": ["subagent": "agent-2", "title": "Two"]]))
+        #expect(try await Self.ready(page)["subagentPane"] as? String == "agent-2")
+
+        // A reconnect's page is still mounted on what it shows.
+        let reconnect = await page.model.respond(to: AgentPaneRequest(body: ["method": "ready", "params": ["reconnect": true]]))
+        let reconnected = try #require(reconnect["value"] as? [String: Any], "\(reconnect)")
+        #expect(reconnected["subagentPane"] == nil, "a reconnect moved its page off what it showed")
+
+        // The page went back to the chat in place: the next page is the chat's.
+        _ = await page.model.respond(to: AgentPaneRequest(body: ["method": "chat.subagentShown", "params": [:]]))
+        #expect(try await Self.ready(page)["subagentPane"] == nil)
+    }
+
+    /// Only a subagent's reveal opens a subagent's pane, and only while the tab shows its chat.
+    @Test func onlyASubagentRevealOpensASubagentsPane() {
+        #expect(AgentPaneShownSubagent(reveal: "turn-12", session: "s-chat") == nil)
+        #expect(AgentPaneShownSubagent(reveal: "subagent:", session: "s-chat") == nil)
+        #expect(AgentPaneShownSubagent(reveal: "subagent:agent-1", session: nil) == nil)
+        let shown = AgentPaneShownSubagent(reveal: "subagent:agent-1", session: "s-chat")
+        #expect(shown?.subagent(of: "s-chat") == "agent-1")
+        #expect(shown?.subagent(of: "s-other") == nil)
+        #expect(shown?.subagent(of: nil) == nil)
     }
 
     /// A restored New Tab page with chips from the last quit never adopts the prewarmed spare (its

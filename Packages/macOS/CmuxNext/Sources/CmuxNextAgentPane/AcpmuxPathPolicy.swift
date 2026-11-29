@@ -148,6 +148,15 @@ nonisolated enum AcpmuxPathPolicy {
                 }
                 peerCwd = cwd
                 params = fields
+            } else if method == "acp.trust.get", let cwd = fields["cwd"] as? String {
+                // A read of a folder's trust answer reaches nothing in it, so it is not held to the
+                // pane's roots: a chat opened from the CLI (`cmux agents chat new --cwd`) lands in a
+                // workspace whose roots need not hold its folder, and a refused read left the pane
+                // with a stale question it could not clear (cmux#66062). Shape only, as named.
+                guard isPeerFolder(cwd) else { return .failure(Refusal(error: .pathInvalid, requestID: id, method: method)) }
+                fields.removeValue(forKey: "cwd")
+                peerCwd = cwd
+                params = fields
             }
         }
         // Product rule 1: session/new (adopt too) without a cwd gets the pane's workspace root;
