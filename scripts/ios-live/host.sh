@@ -681,6 +681,54 @@ except Exception: print(0)' "$root/state.json")" ;;
     mkdir -p "$root/live-patches"; cp "$patch" "$root/live-patches/$(now_ms).patch"
     state_set patch="$(shasum -a 256 "$patch" | cut -c1-12)" owner="$owner" last_kind=swift swift_ms=$(( $(now_ms) - t0 )) >/dev/null ;;
 
+  test-start)  # test-start OWNER REF MODE [ARG...] [PATCH]: scripts/ci/cmux-next-ios-sim.sh MODE ARGS at REF (+PATCH),
+    # in this slot's own test tree with warm DerivedData, started in the background; prints the run's id.
+    # The slot lease is the admission: no fleet queue. The slot's running app and checkout are not touched.
+    owner="${1:?test-start OWNER REF MODE [ARG...]}"; ref="${2:?}"; shift 2
+    admit "$owner"
+    args=("$@"); patch=""
+    if (( ${#args[@]} > 0 )) && [[ "${args[${#args[@]}-1]}" == ios-live/incoming/*.patch ]]; then
+      patch="$(abs "${args[${#args[@]}-1]}")"; unset 'args[${#args[@]}-1]'
+    fi
+    case "${args[0]:-}" in test|shots|build) ;; *) die "test runs cmux-next-ios-sim.sh test, shots or build (got ${args[0]:-nothing})" ;; esac
+    id="$(date -u +%Y%m%dT%H%M%SZ)-$$"; tdir="$root/tests/$id"; mkdir -p "$tdir"
+    [[ -z "$patch" ]] || cp "$patch" "$tdir/patch"
+    printf '%q ' "${args[@]}" >"$tdir/args"
+    echo "$ref" >"$tdir/ref"; echo "$owner" >"$tdir/owner"; now_ms >"$tdir/queued_ms"
+    # Runs older than a day go (their evidence was fetched or is not wanted).
+    find "$root/tests" -mindepth 1 -maxdepth 1 -type d -mtime +1 -exec rm -rf {} + 2>/dev/null || true
+    ( nohup bash "$self" _test-run "$tdir" </dev/null >"$tdir/run.log" 2>&1 & )
+    echo "$id" ;;
+  _test-run)  # one test run at a time per slot (lease/test.lock), in $root/test-src with $root/test-dd
+    tdir="${1:?}"
+    if [[ "${IOS_LIVE_LOCKED:-}" != "$root/lease/test.lock" ]]; then with_lock wait "$root/lease/test.lock" bash "$self" _test-run "$@"; fi
+    trap 'echo "${rc:-70}" >"$tdir/rc"' EXIT
+    t0=$(now_ms); echo "$t0" >"$tdir/start_ms"
+    patch=""; [[ -f "$tdir/patch" ]] && patch="$tdir/patch"
+    src="$root/test-src"  # checkout() works on $src: here the test tree, never the running app's
+    base="$(checkout "$(cat "$tdir/ref")" "$patch")"; echo "$base" >"$tdir/base"
+    eval "set -- $(cat "$tdir/args")"
+    rc=0
+    (cd "$src" && CMUX_DERIVED_DATA_SLOT="$root/test-dd" CMUX_CI_STEP_KEY="ios-live-${slot:-$person}" \
+      bash scripts/ci/cmux-next-ios-sim.sh "$@") >"$tdir/step.log" 2>&1 || rc=$?
+    for f in SUMMARY.md evidence.zip; do cp "$src/artifacts/ios-sim/$f" "$tdir/" 2>/dev/null || true; done
+    python3 -I -c 'import json,sys; t=[int(open(sys.argv[1]+"/"+n).read()) for n in ("queued_ms","start_ms")]
+json.dump({"wait_s": round((t[1]-t[0])/1000,1), "run_s": round((int(sys.argv[2])-t[1])/1000,1), "rc": int(sys.argv[3])}, open(sys.argv[1]+"/timing.json","w"))' \
+      "$tdir" "$(now_ms)" "$rc" || true ;;
+  test-status)  # test-status ID: "running SECONDS" or "done RC WAIT_S RUN_S"
+    tdir="$root/tests/${1:?test-status ID}"; [[ -d "$tdir" ]] || die "no test run ${1}"
+    if [[ -f "$tdir/rc" ]]; then
+      python3 -I -c 'import json,sys
+try: t=json.load(open(sys.argv[1]+"/timing.json"))
+except Exception: t={"wait_s":"?","run_s":"?"}
+print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' "$tdir"
+    else
+      echo "running $(( ($(now_ms) - $(cat "$tdir/queued_ms")) / 1000 ))"
+    fi ;;
+  test-summary)  # test-summary ID: the run's SUMMARY.md, else its step log's tail
+    tdir="$root/tests/${1:?test-summary ID}"
+    if [[ -s "$tdir/SUMMARY.md" ]]; then cat "$tdir/SUMMARY.md"; else tail -n 60 "$tdir/step.log" 2>/dev/null; tail -n 20 "$tdir/run.log" 2>/dev/null; fi ;;
+
   undo)  # undo OWNER [--all]: take back live code edits; only a live code build has any
     owner="${1:?}"
     has_live_code && [[ "$(state_get build_kind)" == live-code ]] || die "the running app is not a live code build: nothing to undo (use swap)"
