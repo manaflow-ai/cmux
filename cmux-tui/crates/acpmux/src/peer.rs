@@ -71,6 +71,8 @@ mod controls;
 mod list_read;
 #[path = "peer_runtime.rs"]
 mod runtime;
+#[path = "peer_runtime_connect.rs"]
+mod runtime_connect;
 #[path = "peer_runtime_io.rs"]
 mod runtime_io;
 #[path = "peer_runtime_requests.rs"]
