@@ -46,18 +46,29 @@ fn start(cmd: Command, home: &Path, socket: &Path) -> (Child, Value) {
 static MARKS: std::sync::Mutex<Vec<(Instant, String)>> = std::sync::Mutex::new(Vec::new());
 
 /// [`start`], its store in memory or, without `memory`, the home's own on disk, logging at `log`.
-fn start_with(
+fn start_with(cmd: Command, home: &Path, socket: &Path, memory: bool, log: &str) -> (Child, Value) {
+    launch(cmd, home, socket, memory, log, true)
+}
+
+/// [`start_with`]; without `listen` no WebSocket listener, so the CLI's `daemon restart` has no
+/// unsaved listener setting to refuse.
+fn launch(
     mut cmd: Command,
     home: &Path,
     socket: &Path,
     memory: bool,
     log: &str,
+    listen: bool,
 ) -> (Child, Value) {
     cmd.args(["daemon", "run"]);
     if memory {
         cmd.arg("--memory");
     }
-    cmd.args(["--log", log, "--listen", "127.0.0.1:0", "--token", "test-token", "--ready-fd", "1"])
+    cmd.args(["--log", log]);
+    if listen {
+        cmd.args(["--listen", "127.0.0.1:0", "--token", "test-token"]);
+    }
+    cmd.args(["--ready-fd", "1"])
         .env("ACPMUX_HOME", home)
         .env("ACPMUX_SOCKET", socket)
         .stdin(Stdio::null())
@@ -660,7 +671,7 @@ fn a_restart_whose_answer_was_lost_still_ends_as_a_restart_in_place() {
     let home = dir.path();
     let socket = home.join("s.sock");
     config(home, &["start"]);
-    let (child, _) = start(daemon_env::acpmux(home), home, &socket);
+    let (child, _) = launch(daemon_env::acpmux(home), home, &socket, true, "warn", false);
     let pid = u64::from(child.id());
     status_after(&socket, Duration::from_secs(30), |_| true);
     let began = Instant::now();
