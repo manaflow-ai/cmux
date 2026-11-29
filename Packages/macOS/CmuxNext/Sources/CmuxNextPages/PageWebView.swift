@@ -487,6 +487,9 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         router.contextMenu = { [weak self] params in await self?.contextMenu(params) ?? .object(["picked": .null]) }
         router.userGestureEvent = { [weak self] in self?.recentUserGestureEvent() }
         healthFeed = chromium?.healthFeed
+        // A page asks before it reloads itself (cmux.page.sight): a page the person sees, or one drawn
+        // away for its pane to take back, keeps its document.
+        router.inSight = { [weak self] in self.map { $0.isShownForHealth || $0.isDrawnAway } ?? false }
         router.heartbeat = { [weak self] handled, edits, rest in
             guard let self else { return true }
             reportsUnsavedEdits = edits
