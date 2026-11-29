@@ -176,6 +176,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_no_shallow_dev_fetch.py
 
+      - name: Validate that every git fetch skips submodule pins
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_fetch_no_recurse_submodules.py
+
       # Build scripts add a Rust target only when it is missing (rustup target add
       # reaches static.rust-lang.org even for an installed target).
       - name: Validate scripts add only missing Rust targets
@@ -437,6 +441,10 @@ jobs:
       - name: Validate the iOS sim public client names itself (Cloudflare 1010)
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_ios_sim_public_user_agent.py
+
+      - name: Validate the iOS sim public client gives a requeued step its own run budget
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_ios_sim_public_requeue.py
 
       - name: Validate post-merge batch gallery states
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -769,7 +777,7 @@ jobs:
           # where there is no base to compare against.
           if [ -n "${BASE_SHA:-}" ]; then
             if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
-              git fetch --no-tags --depth=1 origin "$BASE_SHA"
+              git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BASE_SHA"
             fi
             ./scripts/ci/lint-ios-conventions-diff.sh "$BASE_SHA"
           else
@@ -788,7 +796,7 @@ jobs:
           python3 tests/test_ci_ios_loading_placeholders.py
           if [ -n "${BASE_SHA:-}" ]; then
             if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
-              git fetch --no-tags --depth=1 origin "$BASE_SHA"
+              git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BASE_SHA"
             fi
             python3 scripts/ci/check-ios-loading-placeholders.py "$BASE_SHA"
           else
@@ -867,7 +875,7 @@ jobs:
           if [[ -n "$CMUX_TEST_REGISTRY_BASE_REF" ]]; then
             # Keep this fetch shallow. With the current base tip, merge-base may
             # be unavailable, and the two-tree diff fallback is the right answer.
-            git fetch --no-tags --depth=1 origin "$CMUX_TEST_REGISTRY_BASE_REF"
+            git fetch --no-recurse-submodules --no-tags --depth=1 origin "$CMUX_TEST_REGISTRY_BASE_REF"
             CMUX_TEST_REGISTRY_BASE_SHA="$(git rev-parse FETCH_HEAD)"
             args=(--base-sha "$CMUX_TEST_REGISTRY_BASE_SHA")
           fi
@@ -910,7 +918,7 @@ jobs:
           failed=()
           check="python3 scripts/cmux-next/media/whats-new-clips.py check"
           if [ -n "$BASE_SHA" ]; then
-            git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null || git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BASE_SHA"
             check="$check --base $BASE_SHA"
           fi
           for command in \
@@ -1639,6 +1647,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_internal_notes.py
 
+      - name: Validate the INTERNAL iOS signer's archive hand-off wait
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_internal_wait_handoff.py
+
       - name: Validate the trusted web complexity workflow
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_web_complexity_trusted_workflow.py
@@ -1932,6 +1944,28 @@ jobs:
       - name: Validate every workflow guard is wired
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_guards_are_wired.py
+
+      # Guards that read .github/workflows/ but no workflow ran (Validate every workflow guard is wired); each passes at
+      # the feat-cmux-next tip.
+      - name: Validate the workflow guards no step ran
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: |
+          python3 tests/test_ci_hot_verify_paths_cover_visual.py
+          python3 tests/test_ci_hot_verify_record_post_token.py
+          python3 tests/test_ci_ios_verify_auto_request.py
+          python3 tests/test_ci_pool_checkout_keyed_by_sparse.py
+          python3 tests/test_ci_rust_workspaces_reads_past_post_merge.py
+          python3 tests/test_ci_tui_clippy_pool_warm.py
+          python3 tests/test_ci_tui_clippy_red_skips_ratchet.py
+          python3 tests/test_ci_tui_darwin_on_linux_fat_runner.py
+          python3 tests/test_cmux_linux_archive.py
+          python3 tests/test_cmux_machine_channel_roll_request.py
+          python3 tests/test_cmux_next_fast_tier_seed_reserved.py
+          python3 tests/test_cmux_next_fast_tier_seed_retry_window.py
+          python3 tests/test_nightly_cargo_net_retry.py
+          python3 tests/test_screen_share_budget_gate.py
+          python3 tests/test_webviews_batch_half.py
+          python3 tests/test_workflow_mac_nounset_empty_array.py
 
       - name: Validate workflow routing and iOS guard fixtures
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2641,7 +2675,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin main
+          git fetch --no-recurse-submodules --no-tags --depth=1 origin main
           git show FETCH_HEAD:scripts/ci/delivery_workflows.py > "$RUNNER_TEMP/delivery_workflows.py"
           NIGHTLY_RULES_PY="$RUNNER_TEMP/delivery_workflows.py" python3 tests/test_nightly_next_supersede.py
 
@@ -2824,6 +2858,10 @@ jobs:
       - name: Validate feat-cmux-next runs these release guards
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_cmux_next_guards_route.py
+
+      - name: Validate a Cargo.lock names its workspace crates at their versions
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_ci_cargo_lock_members.py
 
       - name: Validate cmux-next self-hosted checkouts retry once
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
@@ -3020,6 +3058,12 @@ jobs:
       - name: Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_ci_signing_owned_mac.py
+
+      # PR-time twin of glaeda's runner-hook admission (Leo: "if it stops the nightly it should've stoped the merge"):
+      # a job routed to the signer Macs that glaeda main would refuse at Set up runner fails here (cmux#63757's hedge).
+      - name: Validate every signer-routed job is admitted by glaeda's runner hook
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_signer_admission_twin.py
 
       - name: Validate every nightly job runs on our own Mac minis and the publishers hold the whole Mac
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
@@ -3336,7 +3380,7 @@ jobs:
           CHECKED_OUT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          git fetch --no-tags --filter=blob:none --unshallow origin \
+          git fetch --no-recurse-submodules --no-tags --filter=blob:none --unshallow origin \
             +refs/heads/main:refs/remotes/origin/main "$CHECKED_OUT_SHA"
           git merge-base origin/main HEAD
 

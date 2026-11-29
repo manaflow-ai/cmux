@@ -23,7 +23,7 @@ import { intakeFiles, type IntakeError } from "./intakeFiles";
 import { pastesPlaced } from "./composerCopy";
 import { attachSources } from "./attachmentSources";
 import { ChipRetries } from "./uploadRetry";
-import { type DropOverlayState, HIDDEN_DROP, landDropOverlay, shownForDrop, stepDropOverlay } from "./dropOverlayState";
+import { DragMemo, type DropOverlayState, HIDDEN_DROP, landDropOverlay, stepDropOverlay } from "./dropOverlayState";
 import { isVideoName, useVideoInfo } from "./videoAttachments";
 import { draftShapeOf, localDraftShape, type LocalDraftShape } from "./draftMediaShape";
 import { videoShapeOf } from "./videoShape";
@@ -1104,14 +1104,18 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
       if (other?.text !== undefined) pasteTextInto(event, other.text);
     };
     // This composer's box is not on screen (a parked chat view): another composer takes the drag.
+    // Read once per drag, not per `dragover` (dropOverlayState.ts `DragMemo`).
+    const memo = new DragMemo();
     const unseen = () => {
       const { dropTarget } = live.current.options;
-      return dropTarget !== undefined && !shownForDrop(dropTarget());
+      return dropTarget !== undefined && !memo.shown(dropTarget());
     };
     const removeFileDropLifecycle = installFileDropLifecycle(
       (files) => {
+        const hidden = unseen();
+        memo.clear();
         if (live.current.options.locked?.()) return showDrop(HIDDEN_DROP);
-        if (unseen()) return showDrop(HIDDEN_DROP);
+        if (hidden) return showDrop(HIDDEN_DROP);
         if (refused()) return showDrop(HIDDEN_DROP);
         showDrop(landDropOverlay(dropRef.current, files));
         attachOnce(files, true, "drop");
@@ -1119,9 +1123,10 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
       (active, event) => {
         const { allowImages, dropZone, locked } = live.current.options;
         const closed = locked?.() === true || unseen() || live.current.options.refusal?.() !== undefined;
+        if (!active) memo.clear();
         setDropping(active && !closed);
         if (closed) return showDrop(HIDDEN_DROP);
-        showDrop(stepDropOverlay(dropRef.current, active, event, allowImages, dropZone?.()));
+        showDrop(stepDropOverlay(dropRef.current, active, event, allowImages, dropZone?.(), memo));
       },
     );
     document.addEventListener("paste", paste);
