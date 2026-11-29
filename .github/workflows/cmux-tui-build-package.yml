@@ -284,7 +284,7 @@ jobs:
           # Intel leg was a cold ~37 min compile on a hosted Mac on every full run (13 runs, 13 distinct
           # cmux-tui trees on 2026-11-28, so no cache would hit): ~184 of 200 Intel-Mac min/day. The
           # Linux leg stamps CMUX_TUI_NPM_BOOTSTRAP_VERSION and builds the detector itself
-          # (scripts/ci/macos-cross.sh all). The release workflow keeps darwin_builder mac.
+          # (the cross script's one-command build). The release workflow keeps darwin_builder mac.
           for target in targets:
               target["darwin_on_linux"] = target["target"].endswith("-apple-darwin") and (
                   darwin_builder == "linux"
