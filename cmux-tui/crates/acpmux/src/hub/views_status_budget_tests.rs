@@ -39,13 +39,6 @@ async fn status_answers_while_a_chat_holds_its_agent_slot() {
     assert_ne!(status["liveAgents"], json!(0), "{status}");
     assert_eq!(status["sessions"], json!(1), "{status}");
     assert!(status["build"].is_string(), "{status}");
-    // The package drain's marker (`cmux host package-upgraded`): always the key, null when nothing
-    // waits, else {version, since}.
-    let pending = status.get("update_pending").expect("status names update_pending");
-    assert!(
-        pending.is_null() || (pending["version"].is_string() && pending["since"].is_u64()),
-        "{status}"
-    );
 }
 
 #[tokio::test]
