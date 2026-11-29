@@ -89,7 +89,14 @@ fi
 [[ "${IOSFFI:-}" == true ]] && args+=(--ios-ffi)
 [[ "${FMT:-}" == true ]] || args+=(--no-fmt)
 if [[ "${CLIPPY:-}" == true && -n "${CLIPPY_CHANGED:-}" && -s "$CLIPPY_CHANGED" ]]; then
+  # 15 of the job's 65 minutes (autofix-clippy.sh, CMUX_AUTOFIX_CLIPPY_BUDGET_S): a cold whole-workspace pass
+  # outran the job (run 46278765736), and the repairs after it took 33 cold (run 46267761313: the acpmux protocol
+  # bless 18), so 1 + 15 + 33 stays inside the 57 minutes the last round's push needs. Past it clippy is left and
+  # the other repairs still land; the next run's diff is narrow.
+  CMUX_AUTOFIX_CLIPPY_BUDGET_S="${CMUX_AUTOFIX_CLIPPY_BUDGET_S:-900}" \
   "${CMUX_BASE_AUTOFIX_CLIPPY:-$here/autofix-clippy.sh}" --affected "$repo" <"$CLIPPY_CHANGED" \
     || echo "left: cargo clippy --fix failed (see the job log)"
 fi
-"$autofix" ${args[@]+"${args[@]}"} "$repo"
+# Each later cargo step gets 15 minutes too (base-autofix.sh cargo_step): run 46301641807's cold acpmux bless took 32.
+CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S="${CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S:-900}" \
+  "$autofix" ${args[@]+"${args[@]}"} "$repo"

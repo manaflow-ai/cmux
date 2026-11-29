@@ -71,6 +71,21 @@ else
   products=("${HOST_PRODUCTS[@]}")
 fi
 
+# swift build's compiler errors and its last lines: `tail -n 5` alone kept only "Failed frontend command" and hid the
+# error itself (ui shells build run 46275212249).
+build_product() {
+  local log="$out.build-$1.log" status=0
+  mkdir -p "$(dirname "$log")"
+  swift build --package-path "$package" --product "$1" > "$log" 2>&1 || status=$?
+  # Colour codes come before "error:" on a diagnostic: strip them (perl; macOS sed reads no \x1b) before the match,
+  # and keep the source lines under it (run 46298684086 printed "SwiftCompile ... failed" and code, never the message).
+  if [ "$status" -ne 0 ]; then
+    perl -pe 's/\e\[[0-9;]*m//g' "$log" | grep -E -A4 '(^|: )error: ' | head -n 80 || true
+  fi
+  tail -n 5 "$log"
+  return "$status"
+}
+
 build_args=()
 for product in "${products[@]}"; do build_args+=(--product "$product"); done
 echo "ui-shell-shoot: building ${products[*]} (swift build --package-path Prototypes/UiLayerHost)" >&2
@@ -78,12 +93,10 @@ t=$(now)
 if [ "$mode" = build ] || [ ${#products[@]} -gt 1 ]; then
   # One product per swift build: `--product` takes one name.
   for product in "${products[@]}"; do
-    swift build --package-path "$package" --product "$product" 2>&1 | tail -n 5
-    [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "ui-shell-shoot: $product did not build" >&2; exit 1; }
+    build_product "$product" || { echo "ui-shell-shoot: $product did not build" >&2; exit 1; }
   done
 else
-  swift build --package-path "$package" --product "${products[0]}" 2>&1 | tail -n 5
-  [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "ui-shell-shoot: ${products[0]} did not build" >&2; exit 1; }
+  build_product "${products[0]}" || { echo "ui-shell-shoot: ${products[0]} did not build" >&2; exit 1; }
 fi
 build_s=$(since "$t")
 bin_dir="$(swift build --package-path "$package" --show-bin-path)"
