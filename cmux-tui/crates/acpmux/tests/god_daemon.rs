@@ -2459,6 +2459,17 @@ fn size_run(label: &str, bytes: u64) -> Value {
     rpc.notes.clear();
     let cold_all_logs = wait_all_logs_within(&mut rpc, SIZE_ALL_LOGS);
     let (rss_after_load, _) = daemon.rss();
+    // ACPMUX_CHAT_SIZE_MALLOC=1: glibc's own count (in use against free but kept) at each phase,
+    // through `_acpmux/heap_profile`, which trims after it reads: a diagnostic run, not a measure.
+    let malloc_probe = std::env::var("ACPMUX_CHAT_SIZE_MALLOC").is_ok_and(|v| v == "1");
+    let mut malloc_phases = serde_json::Map::new();
+    let mut malloc_at = |rpc: &mut Rpc, phase: &str, rss: u64| {
+        if malloc_probe {
+            let reply = rpc.call("_acpmux/heap_profile", json!({})).unwrap_or_else(|e| e);
+            malloc_phases.insert(phase.into(), json!({"rss": rss, "malloc": reply["malloc"]}));
+        }
+    };
+    malloc_at(&mut rpc, "load", rss_after_load);
 
     // Metadata saying idle is not enough: startup can restore queued work from the log.
     // Reject that workload instead of attributing its work to opening a settled history.
@@ -2500,6 +2511,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
     // after the last request (cmux_tui_platform::malloc_quiet_trim). Read right after the attach
     // rounds, "idle" was the burst's own pages still held (rssAfterAttach keeps that number).
     let (rss_after_attach, _) = daemon.rss();
+    malloc_at(&mut rpc, "attach", rss_after_attach);
     std::thread::sleep(cmux_tui_platform::malloc_quiet_trim::QUIET + Duration::from_secs(1));
     let (rss_idle, _) = daemon.rss();
     let (rss_idle_anon, rss_idle_file) = daemon.rss_split();
@@ -2597,6 +2609,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
         floor_daemon.stop();
     }
     let (rss_after_reads, _) = daemon.rss();
+    malloc_at(&mut rpc, "reads", rss_after_reads);
 
     // Typing: a prompt to its first token; the first starts the agent host.
     let (mut sends, mut send_error) = (vec![], Value::Null);
@@ -2612,6 +2625,8 @@ fn size_run(label: &str, bytes: u64) -> Value {
     let first_send_ms = sends.first().map(|us| us / 1000);
     let later_sends = sends.get(1..).unwrap_or_default();
     let (rss, peak_rss) = daemon.rss();
+    malloc_at(&mut rpc, "sends", rss);
+    let malloc_phases = Value::Object(malloc_phases);
     let last_before_restart =
         rpc.call("_acpmux/attach", app_attach(&id)).ok().and_then(|a| a["lastSeq"].as_u64());
     drop(rpc);
@@ -2740,7 +2755,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
         "rssAfterAttach": rss_after_attach,
         "rssIdle": rss_idle, "rssIdleAnon": rss_idle_anon, "rssIdleFile": rss_idle_file,
         "rssIdleMaps": rss_idle_maps,
-        "rssAfterReads": rss_after_reads, "heap": heap,
+        "rssAfterReads": rss_after_reads, "heap": heap, "mallocPhases": malloc_phases,
         "firstSendFirstTokenMs": first_send_ms, "sendFirstTokenUs": spread(later_sends),
         "sendError": send_error,
         "rss": rss, "peakRss": peak_rss, "shutdownMs": shutdown_ms,
