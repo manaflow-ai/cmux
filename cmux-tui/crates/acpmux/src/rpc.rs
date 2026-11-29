@@ -1201,6 +1201,8 @@ pub mod method {
     /// why?}`. `moving`: the Cloud took the move and the chat is on its way (`autoSession.moving`).
     /// The person may make any move; a chat's own agent only the ones `chat_place::consent` allows.
     pub const MUX_CHAT_MOVE: &str = "_acpmux/chat_move";
+    /// A guest's fork of someone's shared chat, landed as a new chat (`hub/share_fork_land.rs`).
+    pub const MUX_SHARE_FORK_LAND: &str = "_acpmux/share_fork_land";
     /// The changes kept aside when the Cloud took a chat: `{sessionId, action}` with `show` ->
     /// `{files, patch?}`, `apply` or `discard` -> `{autoSession}`.
     pub const MUX_AUTO_SESSION_LEFTOVER: &str = "_acpmux/auto_session/leftover";

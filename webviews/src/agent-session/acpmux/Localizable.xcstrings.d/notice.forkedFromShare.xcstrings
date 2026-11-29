@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "notice.forkedFromShare" : {
+      "comment" : "Agent pane: one line where a chat forked from someone's shared chat begins; {owner} is the person who shared it, {turn} the turn it was copied at",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forked from {owner}'s session at turn {turn}. Everything above is from that chat."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abgezweigt von der Sitzung von {owner} bei Runde {turn}. Alles darüber stammt aus diesem Chat."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dérivé de la session de {owner} au tour {turn}. Tout ce qui précède vient de ce chat."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "متفرّع من جلسة {owner} عند الدور {turn}. ما فوق هذا من تلك المحادثة."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bifurcado de la sesión de {owner} en el turno {turn}. Todo lo de arriba es de ese chat."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從 {owner} 的工作階段第 {turn} 輪分叉。以上內容皆來自該對話。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从 {owner} 的会话第 {turn} 轮分叉。以上内容均来自该对话。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{owner}님의 세션 {turn}번째 턴에서 분기됨. 위의 내용은 그 채팅입니다."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{owner} のセッションのターン {turn} から分岐。ここより上はそのチャットの内容です。"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Granano iz sesije korisnika {owner} na potezu {turn}. Iznad je iz tog razgovora."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forgrenet fra {owner}s session ved tur {turn}. Det ovenfor er fra den chat."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Derivato dalla sessione di {owner} al turno {turn}. Tutto ciò che è sopra viene da quella chat."
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បំបែកពីវគ្គរបស់ {owner} នៅវេនទី {turn}។ អ្វីៗខាងលើមកពីការជជែកនោះ។"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forgrenet fra {owner}s økt ved tur {turn}. Alt over er fra den chatten."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rozgałęziono z sesji {owner} w turze {turn}. Wszystko powyżej pochodzi z tego czatu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bifurcado da sessão de {owner} no turno {turn}. Tudo acima é desse chat."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ответвлено от сеанса {owner} на ходе {turn}. Всё выше — из того чата."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แยกมาจากเซสชันของ {owner} ที่รอบ {turn} ด้านบนทั้งหมดมาจากแชตนั้น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{owner} kişisinin oturumundan {turn}. turda çatallandı. Yukarıdakilerin hepsi o sohbetten."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відгалужено від сеансу {owner} на ході {turn}. Усе вище — з того чату."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tách từ phiên của {owner} ở lượt {turn}. Mọi thứ phía trên là từ cuộc trò chuyện đó."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

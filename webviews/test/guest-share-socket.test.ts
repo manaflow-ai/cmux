@@ -299,7 +299,7 @@ test("fork_pending, fork_ready and fork_refused reach the page; malformed ones d
 
 test("forkAppUrl: the app's share-fork route carries the room origin, share, fork and claim", async () => {
   const { forkAppUrl } = await import("../src/agent-session/guest/appLink");
-  const { roomOrigin } = await import("../src/agent-session/guest/GuestFork");
+  const { roomOrigin } = await import("../src/agent-session/guest/appLink");
   const origin = roomOrigin("wss://cmux.example/v1/chat-shares/abc/guest", "https://cmux.example/g/abc");
   expect(origin).toBe("https://cmux.example");
   const url = new URL(forkAppUrl("cmux-nightly", origin, { shareId: "abc", forkId: "f 1", claim: "c&1" }));

@@ -163,3 +163,10 @@ function attempt(win: AppOpenWindow, url: string, waitMs: number): Promise<boole
     }
   });
 }
+
+/** The room's HTTP origin from its socket URL (`wss://host/...` is `https://host`). */
+export function roomOrigin(socketUrl: string, base: string): string {
+  const url = new URL(socketUrl, base);
+  const protocol = url.protocol === "wss:" ? "https:" : url.protocol === "ws:" ? "http:" : url.protocol;
+  return `${protocol}//${url.host}`;
+}
