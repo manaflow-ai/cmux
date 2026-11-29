@@ -117,17 +117,19 @@ export const DEFAULT_MAX_SNAPSHOTS = 100;
 /**
  * `mesh` is its own bucket: mesh, device and ACL writes used to spend `write`, so a tenant's mesh churn (production ACL
  * PUTs 429ed on the shared bucket 05:00-05:25Z and 06:25-06:39Z, 2026-11-29) could starve its own VM creates and pauses.
+ * `create` is its own bucket for the same reason (see RateClass).
  */
-export const DEFAULT_RATE_PER_MINUTE: Readonly<Record<RateClass, number>> = { read: 600, write: 60, exec: 300, files: 300, mesh: 60 };
+export const DEFAULT_RATE_PER_MINUTE: Readonly<Record<RateClass, number>> = { read: 600, write: 60, create: 60, exec: 300, files: 300, mesh: 60 };
 /**
  * Off production every tenant is dev/test, and most of its traffic is one shared staging test team: every drill,
- * journey and benchmark spends that one team's bucket. At 60 writes/min (creates, pauses, resumes, deletes and resizes
- * share it) a pause-resume drill starved a benchmark's creates, which failed `VM API: HTTP 429`
- * QuotaExceeded (rate) 943 ms into the create, before any provider call (2026-11-29 06:26Z, cmuxterm-hq#40294), the
- * same shape as the machine-count cap above (#56552). Ten times the default keeps a brake on a runaway loop.
- * Production is unchanged, its listed smoke tenant included.
+ * journey and benchmark spends that one team's bucket. At 60 writes/min, when creates still shared the write bucket
+ * with pauses, resumes, deletes, resizes and mesh writes, a pause-resume drill starved a benchmark's creates: they
+ * failed `VM API: HTTP 429` QuotaExceeded (rate) 943 ms into the create, before any provider call (2026-11-29 06:26Z,
+ * cmuxterm-hq#40294), the same shape as the machine-count cap above (#56552). Creates now spend their own `create`
+ * budget. Ten times the default keeps a brake on a runaway loop. Production is unchanged, its listed smoke tenant
+ * included.
  */
-export const DEV_TEST_RATE_PER_MINUTE: Readonly<Record<RateClass, number>> = { read: 6000, write: 600, exec: 3000, files: 3000, mesh: 600 };
+export const DEV_TEST_RATE_PER_MINUTE: Readonly<Record<RateClass, number>> = { read: 6000, write: 600, create: 600, exec: 3000, files: 3000, mesh: 600 };
 /** Workers accept request bodies up to 100 MB on most plans; stay under it. */
 export const DEFAULT_MAX_UPLOAD_BYTES = 96 * 1024 * 1024;
 
