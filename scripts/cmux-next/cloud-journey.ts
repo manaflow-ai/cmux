@@ -973,6 +973,31 @@ function warmReasonToken(value: unknown): string | null {
   return typeof value === "string" && /^[a-z][a-z0-9_.]{0,39}$/.test(value) && !ID_SHAPE.test(value) ? value : null;
 }
 
+/**
+ * Why a warm named no spare, as the platform said it (SpareWarmRoute: reason, why, spares, spare_skips, fill), in bare
+ * codes and counts only: "reason spare.none; why no_scaler; spares 0; skips capped 2; fill not_due". Empty when the
+ * answer says nothing. Prod stub runs 46306340905 and 46306048363 (codex and claude) recorded only "warm-spare named
+ * no spare" over 11 warms in 168 s, so which gate held the pool empty was not on the row.
+ */
+export function warmMissText(warm: Record<string, unknown> | null | undefined): string {
+  if (!warm || typeof warm !== "object") return "";
+  const token = (v: unknown) => warmReasonToken(v);
+  const parts: string[] = [];
+  const reason = token(warm.reason);
+  if (reason) parts.push(`reason ${reason}`);
+  const why = typeof warm.why === "string" ? token(warm.why) : warm.why && typeof warm.why === "object" ? token((warm.why as Record<string, unknown>).code ?? (warm.why as Record<string, unknown>).reason) : null;
+  if (why) parts.push(`why ${why}`);
+  if (typeof warm.spares === "number" && Number.isFinite(warm.spares)) parts.push(`spares ${warm.spares}`);
+  if (warm.spare_skips && typeof warm.spare_skips === "object") {
+    const skips = Object.entries(warm.spare_skips as Record<string, unknown>).filter(([k, v]) => token(k) && typeof v === "number" && v > 0).map(([k, v]) => `${k} ${v}`);
+    if (skips.length) parts.push(`skips ${skips.slice(0, 8).join(", ")}`);
+  }
+  const fill = warm.fill;
+  const fillWhy = typeof fill === "string" ? token(fill) : fill && typeof fill === "object" ? token((fill as Record<string, unknown>).outcome ?? (fill as Record<string, unknown>).reason ?? (fill as Record<string, unknown>).why) : null;
+  if (fillWhy) parts.push(`fill ${fillWhy}`);
+  return parts.join("; ");
+}
+
 /** Convert the broker's ordered stage timings into the named claim-to-bound split. */
 export function claimToBoundSplit(stages: unknown): PreclaimClaimSplit {
   const out: PreclaimClaimSplit = { claim_answer_ms: null, join_ms: null, guest_bind_ms: null, connect_info_ms: null, bound_ms: null };
@@ -1970,7 +1995,7 @@ async function installPreclaimLogin(api: Api, machine: string, exec: Exec, progr
  * A spare warmed for the account with the person's login copied onto it on spare.ready, as the app's SpareReady path.
  * `readyFrame` and `spareRow` time its refill to ready (preclaimRefillToReady); both null with no spare.
  */
-export type PreparedSpare = { spare: string | null; generation: unknown; leaseId: string | null; request: Record<string, unknown>; readyFrame?: unknown; spareRow?: unknown; warmReason?: string | null; phases?: PreclaimPhases; provider?: "claude" | "codex" };
+export type PreparedSpare = { spare: string | null; generation: unknown; leaseId: string | null; request: Record<string, unknown>; readyFrame?: unknown; spareRow?: unknown; warmReason?: string | null; warmMiss?: string; phases?: PreclaimPhases; provider?: "claude" | "codex" };
 
 /**
  * Where one spare's preclaim time went, each phase's own ms in order (prepareSpareLogin): the warm that names the spare,
@@ -2117,7 +2142,7 @@ export async function prepareSpareLogin(a: {
       lap("installed_warm");
     }
   }
-  return { spare, generation: copy.generation, leaseId, request: a.request, readyFrame, spareRow, warmReason: spare ? null : warmReasonToken(warm.reason), phases, provider };
+  return { spare, generation: copy.generation, leaseId, request: a.request, readyFrame, spareRow, warmReason: spare ? null : warmReasonToken(warm.reason), warmMiss: spare ? undefined : warmMissText(warm), phases, provider };
 }
 
 /**
@@ -2134,14 +2159,14 @@ export async function warmSpareOnly(a: {
   readyBudgetMs?: number;
   warm?: typeof runWarmSpare;
   ready?: (api: Api, machine: string, budgetMs?: number) => Promise<unknown>;
-}): Promise<{ spare: string | null; ready: boolean; phases: PreclaimPhases }> {
+}): Promise<{ spare: string | null; ready: boolean; phases: PreclaimPhases; warmMiss?: string }> {
   const phases: PreclaimPhases = {};
   let mark = Date.now();
   const lap = (name: keyof PreclaimPhases) => { const now = Date.now(); phases[name] = now - mark; mark = now; };
   const warm = await (a.warm ?? runWarmSpare)(a.cmux, a.api, a.stateDir, a.installToken, a.request);
   lap("warm");
   const spare = typeof warm.machine === "string" ? warm.machine : null;
-  if (!spare) return { spare, ready: false, phases };
+  if (!spare) return { spare, ready: false, phases, warmMiss: warmMissText(warm) };
   const api = Object.assign(Object.create(Object.getPrototypeOf(a.api)), a.api, { team: a.wireTeam ?? a.api.team });
   const ready = await (a.ready ?? waitForSpareReady)(api, spare, a.readyBudgetMs).then(() => true, () => false);
   lap("ready_wait");
@@ -7023,7 +7048,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             api, cmux: preclaimLoginCmux!, stateDir: preclaimStateDir!, installToken: install.token, request: { platform, account }, wireTeam, readyBudgetMs: 120_000,
           }), preclaimSpareWait * 1000, { ready: spareWaitListener(homeChat, (ms) => waitForAnySpareReady({ ...api, team: wireTeam }, ms)) });
           const waited = wait ? `; waited ${wait.waited_ms} ms over ${wait.attempts} warm(s)${wait.cold_after_wait ? ", bound ran out" : wait.ready_by === "claim_path" ? ", the claim path's spare ready" : ""}` : "";
-          J.record({ step: name, status: got.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (got.spare ? `agent ${agent}: a spare warmed (no login copy: the spare copy is Claude's)${got.ready ? "" : ", not ready within its bound"}` : "warm-spare named no spare") + waited + preclaimPhasesText(got.phases) });
+          J.record({ step: name, status: got.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (got.spare ? `agent ${agent}: a spare warmed (no login copy: the spare copy is Claude's)${got.ready ? "" : ", not ready within its bound"}` : `warm-spare named no spare${got.warmMiss ? ` (${got.warmMiss})` : ""}`) + waited + preclaimPhasesText(got.phases) });
         } catch (e) {
           J.record({ step: name, status: "skip", ms: Date.now() - t0, detail: `agent ${agent}: warm failed: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
         }
@@ -7052,7 +7077,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           }), preclaimSpareWait * 1000, { ready: spareWaitListener(homeChat, (ms) => waitForAnySpareReady({ ...api, team: wireTeam }, ms)) });
           prepared = got;
           const waited = wait ? `; waited ${wait.waited_ms} ms over ${wait.attempts} warm(s)${wait.cold_after_wait ? ", bound ran out" : wait.ready_by === "claim_path" ? ", the claim path's spare ready" : ""}` : "";
-          J.record({ step: name, status: prepared.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (prepared.spare ? `a spare warmed; the login copied on its spare.ready and reported installed${prepared.generation ? "" : " (no copy generation: no receipt to read)"}` : "warm-spare named no spare: the login goes with the agent's start") + waited + preclaimPhasesText(prepared.phases) });
+          J.record({ step: name, status: prepared.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (prepared.spare ? `a spare warmed; the login copied on its spare.ready and reported installed${prepared.generation ? "" : " (no copy generation: no receipt to read)"}` : `warm-spare named no spare${prepared.warmMiss ? ` (${prepared.warmMiss})` : ""}: the login goes with the agent's start`) + waited + preclaimPhasesText(prepared.phases) });
         } catch (e) {
           prepared = null;
           J.record({ step: name, status: "skip", ms: Date.now() - t0, detail: `the login goes with the agent's start: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
