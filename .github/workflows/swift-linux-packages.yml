@@ -159,6 +159,11 @@ jobs:
     steps:
       # A reused pool workspace can hold a repository the container cannot read (an alternate on the VM's git
       # mirror, a broken index: "index cache-tree records empty sub-tree"); drop it and check out fresh.
+      # The job's clock: the listed group's fleet requests budget their waits from it (below).
+      - name: Job clock
+        if: env.REACHED == '1'
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Checkout
         id: checkout
         if: env.REACHED == '1'
@@ -243,15 +248,34 @@ jobs:
           CMUX_CI_CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
           CLIENT: ${{ steps.fleet.outputs.client }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          # The listed group's timeout-minutes (above); tests/test_ci_fleet_waits_fit_the_job.py keeps them equal.
+          JOB_MINUTES: "45"
         run: |
           set -uo pipefail
           mkdir -p "$RUNNER_TEMP/fleet-suites"
+          # Every suite's wait fits what is left of the job, with 300 s kept for the logs, the
+          # summary and the Mac handoff below. A fixed 40 min queue plus 40 min run per suite, eight at a
+          # time, outlived the job (run 46240468346 cut at 45 min): the runner killed the step and all 36
+          # verdicts and logs were lost. A suite with too little time left is not submitted and reads as
+          # failed ("not run"), so the run stays red and says why, and its siblings' results still print.
+          deadline=$(( ${JOB_STARTED_AT:-$(date +%s)} + JOB_MINUTES * 60 - 300 ))
           suite() {
-            local n="$1" dir="$2" targets="$3" status=0
-            python3 "$CLIENT/ci-client.py" run --class light --kinds linux,mac --spill-after 1800 \
+            local n="$1" dir="$2" targets="$3" status=0 left budget
+            left=$(( deadline - $(date +%s) ))
+            if [ "$left" -lt 300 ]; then
+              echo "not run: $((left > 0 ? left : 0)) s of the job's time left, too little for a suite" > "$RUNNER_TEMP/fleet-suites/$n.log"
+              printf '%s\t%s\t%s\n' 124 "$dir" "$targets" > "$RUNNER_TEMP/fleet-suites/$n.exit"
+              return
+            fi
+            budget=$(( left < 2400 ? left : 2400 ))
+            # timeout(1) bounds the queue wait plus the run as one; its SIGTERM makes the client cancel
+            # the fleet step, so nothing keeps running after this job gives up on it.
+            timeout -s TERM -k 30 "$left" \
+              python3 "$CLIENT/ci-client.py" run --class light --kinds linux,mac --spill-after 1800 \
               --script scripts/ci/package-test-lane.sh --arg=suite --arg="$dir" --arg="$targets" \
               --ref "$HEAD_SHA" --repo manaflow-ai/cmux --no-supersede \
-              --timeout 2400 --queue-timeout 2400 > "$RUNNER_TEMP/fleet-suites/$n.log" 2>&1 || status=$?
+              --timeout "$budget" --queue-timeout "$budget" > "$RUNNER_TEMP/fleet-suites/$n.log" 2>&1 || status=$?
+            [ "$status" != 124 ] || echo "cut at the job's deadline after $left s (queue wait plus run)" >> "$RUNNER_TEMP/fleet-suites/$n.log"
             printf '%s\t%s\t%s\n' "$status" "$dir" "$targets" > "$RUNNER_TEMP/fleet-suites/$n.exit"
           }
           n=0
@@ -444,6 +468,8 @@ jobs:
       run:
         shell: bash
     steps:
+      - name: Job clock
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -467,29 +493,30 @@ jobs:
           CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
           CMUX_CI_CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          # This job's timeout-minutes (above); tests/test_ci_fleet_waits_fit_the_job.py keeps them equal.
+          JOB_MINUTES: "40"
         run: |
           set -uo pipefail
           client="$RUNNER_TEMP/fleet-client"
           mkdir -p "$client" "$RUNNER_TEMP/mac-rows"
-          python3 - "$client" "$CONTROLLER" <<'PY'
-          import hashlib, json, sys, urllib.request
-          from pathlib import Path
-          root, controller = Path(sys.argv[1]), sys.argv[2]
-          (root / "manifest.json").write_bytes(urllib.request.urlopen(f"{controller}/v1/client/manifest", timeout=30).read())
-          for name, digest in json.loads((root / "manifest.json").read_text())["files"].items():
-              if "/" in name or name.startswith("."):
-                  raise SystemExit(f"bad client file name {name!r}")
-              data = urllib.request.urlopen(f"{controller}/v1/client/files/{name}", timeout=30).read()
-              if hashlib.sha256(data).hexdigest() != digest:
-                  raise SystemExit(f"{name}: sha256 mismatch")
-              (root / name).write_bytes(data)
-          PY
+          python3 -I scripts/ci/fleet_client_fetch.py fetch "$client" "$CONTROLLER" --tries 3 || exit 1
+          # A 30 min queue plus a 35 min run outlived the 40 min job, which lost every row's verdict and
+          # log; each row's wait gets what is left of the job, 300 s kept for the summary.
+          deadline=$(( ${JOB_STARTED_AT:-$(date +%s)} + JOB_MINUTES * 60 - 300 ))
           row() {
-            local n="$1" kind="$2" package="$3" extra="$4" rc=0
-            python3 "$client/ci-client.py" run --class light --kinds mac \
-              --script scripts/ci/swift-mac-fallback-rerun.sh --arg="$kind" --arg="$package" --arg="$extra" \
-              --ref "$HEAD_SHA" --repo manaflow-ai/cmux --no-supersede \
-              --timeout 2100 --queue-timeout 1800 > "$RUNNER_TEMP/mac-rows/$n.log" 2>&1 || rc=$?
+            local n="$1" kind="$2" package="$3" extra="$4" rc=0 left budget
+            left=$(( deadline - $(date +%s) ))
+            budget=$(( left < 2100 ? left : 2100 ))
+            if [ "$left" -lt 300 ]; then
+              echo "not run: $((left > 0 ? left : 0)) s of the job's time left" > "$RUNNER_TEMP/mac-rows/$n.log"
+              rc=124
+            else
+              timeout -s TERM -k 30 "$left" \
+                python3 "$client/ci-client.py" run --class light --kinds mac \
+                --script scripts/ci/swift-mac-fallback-rerun.sh --arg="$kind" --arg="$package" --arg="$extra" \
+                --ref "$HEAD_SHA" --repo manaflow-ai/cmux --no-supersede \
+                --timeout "$budget" --queue-timeout "$budget" > "$RUNNER_TEMP/mac-rows/$n.log" 2>&1 || rc=$?
+            fi
             printf '%s\t%s\t%s\n' "$rc" "$kind" "$package" > "$RUNNER_TEMP/mac-rows/$n.exit"
           }
           n=0

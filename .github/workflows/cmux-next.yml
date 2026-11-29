@@ -242,6 +242,8 @@ on:
       - cmux-tui/crates/cmux-agent-pane-policy/policy.json
       - scripts/cmux-next/gen-phone-lane-fields.py
       - cmux-tui/spec/sdk-schema.json
+      - cmux-tui/crates/cmux-window-rules/src/**
+      - cmux-tui/bindings/codegen/swift_ffi/**
       - scripts/ci/cargo-test-selected.sh
       - scripts/cmux-next/herdr-sync.py
       - scripts/cmux-next/bundle-ghostty-resources.sh
@@ -640,6 +642,8 @@ on:
       - cmux-tui/crates/cmux-agent-pane-policy/policy.json
       - scripts/cmux-next/gen-phone-lane-fields.py
       - cmux-tui/spec/sdk-schema.json
+      - cmux-tui/crates/cmux-window-rules/src/**
+      - cmux-tui/bindings/codegen/swift_ffi/**
       - scripts/ci/cargo-test-selected.sh
       - scripts/cmux-next/herdr-sync.py
       - scripts/cmux-next/bundle-ghostty-resources.sh
@@ -2340,9 +2344,58 @@ jobs:
           key: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/bun.lock', 'webviews/bun.lock', 'cmux-tui/frontends/web/bun.lock', 'scripts/react-doctor/bun.lock', 'agent-chat/bun.lock', 'backend/bun.lock') }}
           restore-keys: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-
 
+      # The React Compiler's output (CMUX_VITE_TRANSFORM_CACHE, webviews/reactCompiler.mjs and
+      # scripts/agent-pane/reactCompilerPlugin.mjs), the pattern cmux-tui-build-package.yml uses for the pane.
+      # Without it every run compiled ~1540 functions cold: the agent pane bundle alone took ~9 of the
+      # job's 15-20 minutes on a cmux-linux runner, so these jobs were cancelled at timeout-minutes.
+      # Entries are keyed by each file's exact source, so an old cache is never wrong, only partly used.
+      # A 6-hour bucket; the pane build's own cache (agent-pane-compiler-v1) is the fallback seed.
+      # Best effort: a miss is the cold build every run had.
+      - name: Key the React Compiler cache
+        id: compiler-cache
+        if: ${{ steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          LOCK: ${{ hashFiles('webviews/bun.lock') }}
+        run: |
+          prefix="web-bundles-compiler-v1-$LOCK-"
+          { echo "prefix=$prefix"; echo "key=$prefix$(( $(date +%s) / 21600 ))"; echo "dir=$RUNNER_TEMP/react-compiler-cache"; } >> "$GITHUB_OUTPUT"
+          { echo "seeds<<EOF"; echo "$prefix"; echo "agent-pane-compiler-v1-$LOCK-"; echo "EOF"; } >> "$GITHUB_OUTPUT"
+
+      - name: Restore the React Compiler cache
+        id: compiler-cache-restore
+        if: ${{ steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.compiler-cache.outputs.key != '' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/cache-restore
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+        with:
+          backend: r2
+          path: ${{ steps.compiler-cache.outputs.dir }}
+          key: ${{ steps.compiler-cache.outputs.key }}
+          restore-keys: ${{ steps.compiler-cache.outputs.seeds }}
+
       - name: Build the web bundles for this source key
         if: steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true'
+        env:
+          CMUX_VITE_TRANSFORM_CACHE: ${{ steps.compiler-cache.outputs.dir }}
         run: scripts/cmux-next/build-web-bundles.sh --out-root "$GITHUB_WORKSPACE/web-bundles-out"
+
+      - name: Save the React Compiler cache
+        if: ${{ (steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') && steps.compiler-cache.outputs.key != '' && steps.compiler-cache-restore.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' }}
+        continue-on-error: true
+        uses: ./.github/actions/cache-save
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+        with:
+          backend: r2
+          path: ${{ steps.compiler-cache.outputs.dir }}
+          key: ${{ steps.compiler-cache.outputs.key }}
 
       - name: Cache the web bundles under this source key
         if: steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true'
@@ -3617,6 +3670,8 @@ jobs:
           bash scripts/ci/tests/r2-cache-multipart.test.sh
           # A restore killed by its step timeout left half a cargo target in place (machine channel run 46003645716).
           bash scripts/ci/tests/r2-cache-restore.test.sh
+          # One download per object per metal host, every runner slot reading the host's copy (own-stack F).
+          bash scripts/ci/tests/r2-cache-host-store.test.sh
           # Why: 2026-11-29-at-land-2.md
           bash scripts/ci/tests/cargo-groups-memory.test.sh
           # The same cap for a single cargo build (repro-capsule journey job 140983092431).
@@ -4963,6 +5018,7 @@ jobs:
           echo "ACPMUX_HOME=$RUNNER_TEMP/acpmux-home" >> "$GITHUB_ENV"
           echo "ACPMUX_SOCKET=" >> "$GITHUB_ENV"
       - name: Install checkout tools
+        timeout-minutes: 5
         run: for try in 1 2 3; do apt-get update -qq -o Acquire::Retries=3 && apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 git python3 curl ca-certificates && break; [ "$try" = 3 ] && exit 1; echo "apt try $try failed (a mirror mid-sync?), updating again"; sleep 15; done
       - name: Checkout
         id: checkout
