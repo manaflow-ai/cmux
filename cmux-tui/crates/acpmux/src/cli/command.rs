@@ -456,6 +456,9 @@ pub enum Command {
     /// helper or their subprocesses ran went, and why. Not `exec`: that is `new`'s alias.
     #[command(name = "exec-router", subcommand)]
     Exec(ExecCmd),
+    /// The session router's records (RFD 0220): `ledger`, every create that bypassed placement.
+    #[command(subcommand)]
+    Router(RouterCmd),
     /// A `gh run view` log, served from or kept in this machine's shared cache of finished CI
     /// logs (harness magic `sharedCache`, `ci_log_cache.rs`); the Bash hook puts it before `gh`.
     #[command(name = "ci-log-cache", hide = true)]
@@ -2018,6 +2021,20 @@ mod intent_tests;
 #[cfg(test)]
 #[path = "command_parse_tests.rs"]
 mod parse_tests;
+
+/// `acpmux router ...`.
+#[derive(Debug, clap::Subcommand)]
+pub enum RouterCmd {
+    /// The workaround ledger (`hub/workaround_ledger.rs`): each create on this host that
+    /// bypassed placement (a pinned host at or past its max_lanes, or an unrouted
+    /// `ssh HOST acpmux new`), who launched it, from where, live/max then and why; then the
+    /// count per launcher. Reads `$ACPMUX_HOME/router-ledger.jsonl`, no daemon needed.
+    Ledger {
+        /// The window, e.g. `24h`, `30m`, `7d`.
+        #[arg(long, default_value = "24h")]
+        since: String,
+    },
+}
 
 /// `acpmux exec-router ...`.
 #[derive(Debug, clap::Subcommand)]

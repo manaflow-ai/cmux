@@ -427,6 +427,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             if args.force_admit {
                 meta["forceAdmit"] = json!(true);
             }
+            if let Some(why) = &args.bypass_why {
+                meta[crate::hub::workaround_ledger::WHY_FIELD] = json!(why);
+            }
             if let Some(n) = &launch.name {
                 meta.set("name", json!(n));
                 // Placed or started on another machine, it keeps its name: a taken one gets a

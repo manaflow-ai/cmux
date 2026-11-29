@@ -87,6 +87,7 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "autoPlace",
     "beforePromptId",
     "build",
+    "bypassWhy",
     "callerKind",
     "callerProtocol",
     "callerSession",

@@ -2156,9 +2156,9 @@ async fn dispatch_method(
             };
             if let (Some(reason), Some(by)) = (bypass, s.meta().created_by.as_ref()) {
                 let (live, max) = cap.unwrap_or_default();
-                crate::hub::workaround_ledger::record(
-                    &crate::hub::workaround_ledger::event(reason, by, &s.id, live, max, &params),
-                );
+                crate::hub::workaround_ledger::record(&crate::hub::workaround_ledger::event(
+                    reason, by, &s.id, live, max, &params,
+                ));
             }
             // This connection's own new session: what its `_acpmux/side` may tag (the tour's task).
             conn.note_created(&s.id);

@@ -20,7 +20,12 @@ fn fixture(
         "harness": "codex", "cwd": cwd, "status": "ready", "createdAt": 1, "updatedAt": 1
     }))
     .unwrap();
-    meta.created_by = creator.map(|kind| CreatedBy { kind, workspace: None, session: None, ..Default::default() });
+    meta.created_by = creator.map(|kind| CreatedBy {
+        kind,
+        workspace: None,
+        session: None,
+        ..Default::default()
+    });
     hub.store.save(&meta).unwrap();
     let session = hub.make_session(meta);
     let env = [("PATH".to_owned(), "/usr/bin:/bin".to_owned())].into_iter().collect();

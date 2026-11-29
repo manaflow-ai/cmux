@@ -94,7 +94,6 @@ pub mod composers;
 mod control_asks;
 pub(crate) mod create_key;
 pub mod created_by;
-pub mod workaround_ledger;
 mod credentials;
 mod cursor_ext;
 pub(crate) mod dead_letters;
@@ -103,6 +102,7 @@ mod digest;
 pub(crate) mod dispatch;
 pub(crate) mod draft_attachments;
 mod drafts;
+pub mod workaround_ledger;
 // RFD 0002 steps 1 and 2: nothing consumes the rung until step 3's row field.
 mod acp_version;
 #[cfg_attr(not(test), allow(dead_code))]
