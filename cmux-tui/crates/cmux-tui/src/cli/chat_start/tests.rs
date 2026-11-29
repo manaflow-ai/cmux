@@ -232,6 +232,14 @@ fn a_vm_chat_is_the_cloud_start_chat_run() {
         words(&["--prompt", "go", "--chat-name", "n", "--force"])
     );
     assert!(cloud_words(&start(&["--force", "go"]), &Machine::New).is_err());
+    // Leo, 2026-11-29: "now we need to have stuff better for autocloud": a Cloud chat in a clone.
+    assert_eq!(
+        cloud_words(&start(&["--repo", "manaflow-ai/cmux@main", "go"]), &Machine::New).unwrap(),
+        words(&["--prompt", "go", "--repo", "manaflow-ai/cmux", "--ref", "main"])
+    );
+    assert!(
+        cloud_words(&start(&["--repo", "https://gitlab.com/g/p", "go"]), &Machine::New).is_err()
+    );
 }
 
 /// Leo, 2026-11-10: a Cloud chat runs the Claude model the person asked for. `--model` reaches

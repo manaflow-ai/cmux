@@ -1402,6 +1402,10 @@ path = "tests/test_ci_tailnet_oidc_identity_scope.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tailscale_action_keeps_host_identity.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_target_graph.py"
 lane = "linux-guard"
 
