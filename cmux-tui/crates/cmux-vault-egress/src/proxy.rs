@@ -49,6 +49,12 @@ pub struct Config {
     pub resolver: Resolver,
     /// Model requests to these hosts are held through refusals ([`Hold`]).
     pub hold: Option<Hold>,
+    /// Hosts a CONNECT must never reach as a blind tunnel: a joined machine's hub, whose every
+    /// request without the filled credential is refused. Asked only when the policy does not
+    /// intercept the target; the policy is then read once more (the call may have made it serve
+    /// the host), and a target still not intercepted is answered 503 with `Retry-After`, which
+    /// the agent retries, instead of a tunnel that carries the placeholder for its whole life.
+    pub never_blind: Option<Arc<dyn Fn(&str, u16) -> bool + Send + Sync>>,
 }
 
 impl Config {
@@ -164,7 +170,25 @@ async fn connect(
     let Some((host, port)) = target(&req) else {
         return Ok(status(StatusCode::BAD_REQUEST, "invalid CONNECT target\n"));
     };
-    let intercept = dns_name(&host) && (config.policy)().intercepts(&host, port);
+    let mut intercept = dns_name(&host) && (config.policy)().intercepts(&host, port);
+    // A blind tunnel to the hub carries the placeholder on every request for as long as the
+    // agent keeps the connection, each answered 503 "sent the call without its machine
+    // credential" (lane VMs 2026-11-29: 23 503s in 4 sessions over 40 min after one restart,
+    // on a daemon whose predecessor left no marker). Never open one.
+    if !intercept && dns_name(&host) && config.never_blind.as_ref().is_some_and(|f| f(&host, port))
+    {
+        intercept = (config.policy)().intercepts(&host, port);
+        if !intercept {
+            tracing::warn!(host = %host, port, code = "vault.egress_hub_not_intercepted", "vault egress: refused a blind tunnel to the hub");
+            let mut answer = status(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the machine credential is not served yet\n",
+            );
+            answer.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("2"));
+            return Ok(answer);
+        }
+        tracing::info!(host = %host, port, code = "vault.egress_hub_intercepted_late", "vault egress: hub CONNECT intercepted after a re-read");
+    }
     // A held host unreachable now is still accepted: its requests wait for it ([`Hold`]).
     let held = intercept && config.holds(&host, port);
     let upstream = match open(&config.resolver, &host, port, intercept).await {

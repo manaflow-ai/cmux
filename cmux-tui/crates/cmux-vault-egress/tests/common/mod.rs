@@ -102,6 +102,13 @@ pub fn secrets() -> Policy {
 }
 
 pub async fn harness() -> Harness {
+    harness_with(None).await
+}
+
+/// [`harness`] with a [`Config::never_blind`] predicate.
+pub async fn harness_with(
+    never_blind: Option<Arc<dyn Fn(&str, u16) -> bool + Send + Sync>>,
+) -> Harness {
     let (up, upstream_ca) = upstream().await;
     let authority = Arc::new(Authority::generate().unwrap());
     let policy = Arc::new(Mutex::new(Arc::new(secrets())));
@@ -117,6 +124,7 @@ pub async fn harness() -> Harness {
             .unwrap(),
         resolver: Resolver::Fixed(fixed),
         hold: None,
+        never_blind,
     });
     let listener = cmux_vault_egress::bind().await.unwrap();
     let proxy = listener.local_addr().unwrap();

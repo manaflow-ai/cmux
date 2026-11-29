@@ -405,6 +405,7 @@ fn start(home: &Path) -> Result<Running, &'static str> {
         upstream_tls,
         resolver: Resolver::Dns,
         hold: Some(Hold { applies: Arc::new(toward_hub), timings: Timings::default() }),
+        never_blind: Some(Arc::new(joined_hub)),
     });
     let accepting = runtime.spawn(async move {
         let result = match tokio::net::TcpListener::from_std(listener) {
@@ -577,6 +578,42 @@ fn toward_hub(host: &str, port: u16) -> bool {
         s.name() == crate::joined_model_plane::CREDENTIAL_NAME
             && s.hosts().iter().any(|h| h.matches(host, port))
     })
+}
+
+/// Whether `host:port` is the hub this machine joined, whatever the flag says; if so the machine
+/// credential is served from now on. Asked by the proxy only for a CONNECT it would not intercept
+/// (`cmux_vault_egress::Config::never_blind`): an agent dialing the hub through this proxy was
+/// started for a joined launch, by this daemon or an earlier one, and a daemon whose predecessor
+/// left no marker ([`MACHINE_FILE`]) otherwise gave each such agent a blind tunnel that sent the
+/// placeholder to the hub until the connection closed (a Freestyle lane VM, 2026-11-29: 23 503s
+/// in 4 sessions, each retried every 5-6 min for 40 min). Reads the machine record, not the
+/// credential; the policy read after it reads the credential.
+fn joined_hub(host: &str, port: u16) -> bool {
+    let Some(join) = crate::machine_record::load()
+        .ok()
+        .flatten()
+        .and_then(|record| crate::joined_model_plane::Join::of(&record.hub_origin))
+    else {
+        return false;
+    };
+    if !HostPattern::parse(join.host()).is_some_and(|h| h.matches(host, port)) {
+        return false;
+    }
+    if !MACHINE_CREDENTIAL.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        tracing::info!(
+            port,
+            code = "vault.egress_machine_on_hub_connect",
+            "vault egress: machine credential served from a hub CONNECT"
+        );
+        let dir = crate::config::home().join("vault-egress");
+        if let Err(e) = crate::home_fs::write(&dir.join(MACHINE_CREDENTIAL_FILE), "1\n") {
+            tracing::warn!(code = "vault.egress_machine_credential_not_kept", kind = ?e.kind(), "vault egress machine credential use not kept");
+        }
+        keep_machine_credential(&dir);
+    }
+    // The policy is read again at once, with the credential.
+    *POLICY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    true
 }
 
 /// The secrets the proxy serves now (at most [`POLICY_TTL`] old): the
