@@ -2008,8 +2008,6 @@ async fn dispatch_method(
             let disallowed_tools = disallowed_tools::disallowed_tools(meta)?;
             let additional_directories = crate::hub::additional_dirs::requested(&params).await?;
             let stop_condition = crate::hub::stop_condition::requested(meta)?;
-            // The role addresses it claims as it starts (`hub/start_roles.rs`), checked before
-            // anything is made.
             let start_roles = crate::hub::start_roles::requested(meta)?;
             // Read-only work in a folder not trusted (`hub/restricted.rs`): review, or narrower.
             let restricted = crate::hub::restricted::requested(meta)?;
@@ -2166,14 +2164,7 @@ async fn dispatch_method(
             };
             // This connection's own new session: what its `_acpmux/side` may tag (the tour's task).
             conn.note_created(&s.id);
-            if let Some(tags) = meta.and_then(|m| m.get("tags")).and_then(Value::as_object)
-                && !tags.is_empty()
-            {
-                hub.set_tags(&s, Some(tags), &[], None);
-            }
-            if !start_roles.is_empty() {
-                hub.claim_start_roles(&s, &start_roles);
-            }
+            hub.start_tags_and_roles(&s, meta, &start_roles);
             if remote_start {
                 let peer = super::remote_guard::settles_as_peer(conn.origin, conn.auth, &params);
                 let cloud_mobile = super::remote_guard::cloud_mobile(&params);

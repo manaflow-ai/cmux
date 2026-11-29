@@ -43,6 +43,21 @@ pub(crate) fn requested(meta: Option<&Value>) -> Result<Vec<String>, RpcError> {
 }
 
 impl Hub {
+    /// session/new's `_meta.acpmux.tags` and `roles` on the session just made.
+    pub(crate) fn start_tags_and_roles(
+        &self,
+        session: &Arc<Session>,
+        meta: Option<&Value>,
+        roles: &[String],
+    ) {
+        if let Some(tags) = meta.and_then(|m| m.get("tags")).and_then(Value::as_object)
+            && !tags.is_empty()
+        {
+            self.set_tags(session, Some(tags), &[], None);
+        }
+        self.claim_start_roles(session, roles);
+    }
+
     /// Claims `roles` (already checked by `requested`) for the session just made. A claim
     /// cannot fail for a checked address; one that does is logged and the rest still go.
     pub(crate) fn claim_start_roles(&self, session: &Arc<Session>, roles: &[String]) {

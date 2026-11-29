@@ -69,6 +69,26 @@ pub(in crate::cli) fn claim_on_machine(
     }
 }
 
+/// [`claim_on_machine`] through `cloud exec` on `machine`, when the start named a topic.
+pub(in crate::cli) fn claim(
+    runner: &mut dyn super::super::cloud_start_chat::Runner,
+    address: Option<&str>,
+    machine: &str,
+    session: &str,
+    answer: &mut Value,
+) {
+    use super::super::cloud_start_chat::{GUEST_PRELUDE, exec};
+    if let Some(address) = address {
+        claim_on_machine(
+            |script| exec(runner, machine, script),
+            GUEST_PRELUDE,
+            address,
+            session,
+            answer,
+        );
+    }
+}
+
 #[cfg(test)]
 #[path = "topic_tests.rs"]
 mod tests;
