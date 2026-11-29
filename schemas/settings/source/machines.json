@@ -807,6 +807,40 @@
           ]
         },
         {
+          "key": "autocloud.localShare",
+          "name": "localShare",
+          "note": "AutoCloud's share of this Mac (Leo, 2026-11-29: \"a cohesively styled, maybe globally accessible slider of sorts saying how much of your existing computer you want autocloud to be allowed to use? say like minimum 1%, maximum 99%?\"): the percent of this Mac's resources the chats and work cmux owns may use here before AutoCloud sends the rest to Cloud machines. Settings > Machines draws it as a slider under Auto Places Chats in Cloud, dimmed while that is off; Session Info draws it in the Remote Control row's place and `cmux config set autocloud.localShare N` writes the same key; the acpmux placement model reads it. Not in the sidebar (Leo, 2026-11-29). Only with AutoCloud on (`cloud.autoCloud`) and an active plan.",
+          "title": {
+            "key": "settings.autocloud.localShare",
+            "text": "AutoCloud's Share of This Mac"
+          },
+          "help": {
+            "key": "settings.autocloud.localShare.help",
+            "text": "How much of this Mac AutoCloud's chats and work may use. The rest runs on Cloud machines."
+          },
+          "kind": "number",
+          "range": {
+            "min": 1,
+            "max": 99,
+            "step": 1,
+            "unit": "percent",
+            "placeholder": 50
+          },
+          "default": 50,
+          "keywords": [
+            "autocloud",
+            "cloud",
+            "auto",
+            "share",
+            "percent",
+            "resources",
+            "local",
+            "cpu",
+            "memory",
+            "slider"
+          ]
+        },
+        {
           "key": "cloud.agentMemory.follow",
           "name": "agentMemoryFollow",
           "title": {

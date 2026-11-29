@@ -60,7 +60,7 @@ export function clamp(value: number, range: NumberRange | undefined): number {
   return Math.min(range.max, Math.max(range.min, value));
 }
 
-/** The unit beside a number field ("pt", "ms", "s", "min", "hr", "days", "%", or nothing for counts). */
+/** The unit beside a number field ("pt", "ms", "s", "min", "hr", "days", "%" for fractions and percents, or nothing for counts). */
 export function unitLabel(range: NumberRange | undefined): string {
   switch (shownUnit(range).unit) {
     case "points":
@@ -94,6 +94,7 @@ export function unitLabel(range: NumberRange | undefined): string {
           .find((part) => part.type === "unit")?.value ?? ""
       );
     case "fraction":
+    case "percent":
       return (
         intl
           .NumberFormat(locale(), { style: "percent" })
