@@ -516,7 +516,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let base = theme.backgroundColor
         view.backgroundColor = base
         overrideUserInterfaceStyle = theme.interfaceStyle
-        composerHost?.overrideUserInterfaceStyle = theme.interfaceStyle
         jumpRowHost?.overrideUserInterfaceStyle = theme.interfaceStyle
         lastSentHost?.overrideUserInterfaceStyle = theme.interfaceStyle
         bottomBacking.backgroundColor = base
@@ -675,10 +674,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // composer (in light mode inside a workspace they drew light glass
         // over the black grid).
         keyBar.overrideUserInterfaceStyle = .dark
-        // The composer fills with the terminal theme's background (Leo,
-        // 2026-11-22: "dont draw unnecessary attention by making it light"),
-        // so its text and hairline take the theme's look, light or dark.
-        composer.overrideUserInterfaceStyle = terminalInterfaceStyle
+        composer.overrideUserInterfaceStyle = .dark
         // The pills take the theme too (`TerminalPillLook`): their glass and
         // hairline follow its light or dark look.
         jumpRow.overrideUserInterfaceStyle = terminalInterfaceStyle
