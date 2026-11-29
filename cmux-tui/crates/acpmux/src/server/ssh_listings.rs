@@ -126,11 +126,7 @@ impl SshListings {
             }
         }
         if !owed.is_empty() && !wait.is_zero() {
-            let _ = tokio::time::timeout(
-                wait.min(WAIT_MAX),
-                futures::future::join_all(owed),
-            )
-            .await;
+            let _ = tokio::time::timeout(wait.min(WAIT_MAX), futures::future::join_all(owed)).await;
         }
         let now = crate::store::now_ms();
         let entries = self.lock();

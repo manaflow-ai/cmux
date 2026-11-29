@@ -487,9 +487,11 @@ fn polling_ls_reads_a_down_ssh_peer_once_from_the_daemon() {
     for listed in asks.into_iter().map(|t| t.join().expect("an ls")) {
         assert!(listed.status.success(), "{}", text(&listed));
         let rows = json_of(&listed);
-        let found = rows["sessions"].as_array().unwrap().iter().any(|r| {
-            r["peer"] == "box" && r["name"] == "box/lane-x" && r["via"] == "ssh"
-        });
+        let found = rows["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["peer"] == "box" && r["name"] == "box/lane-x" && r["via"] == "ssh");
         assert!(found, "no box/lane-x over ssh: {rows}");
     }
     assert_eq!(pair.calls("ls"), 1, "{polls} polls of ls read the peer more than once");
