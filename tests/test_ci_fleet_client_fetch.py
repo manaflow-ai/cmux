@@ -168,5 +168,47 @@ class SparseCheckoutsCarryTheFetch(unittest.TestCase):
         self.assertTrue(_checkout_has("scripts/ci", True, "scripts/ci/fleet_client_fetch.py"))
 
 
+# A sparse-checkout job that runs `python3 [-I] scripts/...py` itself must check that script out. #67988 made the iOS
+# gesture-conflicts job run scripts/ci/ios_sim_run.py while its checkout carried only the fleet-client action, so
+# every base run failed in 50 ms with "can't open file .../scripts/ci/ios_sim_run.py" (runs 46297667903, 46293452733).
+LOCAL_PY = re.compile(r"(?m)^\s*(?:[^#\n]*?\|\s*)?python3(?: -I)? (scripts/[\w./-]+\.py)\b")
+# Workflows this guard covers: jobs with one sparse checkout at the workspace root and no later checkout.
+COVERED = (".github/workflows/cmux-next-ios-gestures.yml",)
+
+
+def missing(wf: Path) -> list[str]:
+    import yaml
+
+    bad = []
+    for name, job in ((yaml.safe_load(wf.read_text()) or {}).get("jobs") or {}).items():
+        steps = job.get("steps") or []
+        cos = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout")]
+        if len(cos) != 1:
+            continue
+        w = cos[0].get("with") or {}
+        if w.get("sparse-checkout") is None or str(w.get("path", "")).strip("/"):
+            continue
+        cone = str(w.get("sparse-checkout-cone-mode", True)).lower() != "false"
+        for s in steps:
+            for rel in LOCAL_PY.findall(str(s.get("run", ""))):
+                if not _checkout_has(w.get("sparse-checkout"), cone, rel):
+                    bad.append(f"{wf.relative_to(ROOT)} job {name}: {rel}")
+    return bad
+
+
+class SparseCheckoutRunsItsScripts(unittest.TestCase):
+    def test_gesture_jobs_check_out_what_they_run(self):
+        bad = [b for rel in COVERED for b in missing(ROOT / rel)]
+        self.assertEqual(bad, [], "add each script the job runs to its sparse-checkout list")
+
+    def test_the_ios_live_client_comes_too(self):
+        # ios_sim_run.py tries a warm ios-live slot first through scripts/ios-live/ios-live.
+        import yaml
+
+        wf = yaml.safe_load((ROOT / COVERED[0]).read_text())
+        co = next(s for s in wf["jobs"]["gestures-fleet"]["steps"] if str(s.get("uses", "")).startswith("actions/checkout"))
+        self.assertTrue(_checkout_has(co["with"]["sparse-checkout"], False, "scripts/ios-live/ios-live"))
+
+
 if __name__ == "__main__":
     unittest.main()
