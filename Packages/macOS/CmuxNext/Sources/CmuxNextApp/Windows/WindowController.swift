@@ -14,6 +14,7 @@ import CmuxNextFocusUI
 import CmuxNextLayout
 import CmuxNextAppCore
 import CmuxNextSettings
+import CmuxNextWakeups
 
 /// One window: sidebar, titlebar, and the content of the workspace it shows.
 /// Which workspace that is, plus frame and sidebar width, persist in the
@@ -36,6 +37,13 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     var parked: [String: WorkspaceContentController] = [:]
     /// Orders `parked` by when each was parked (`mountedContents`).
     var parkSerial: UInt64 = 0
+    /// The likely next workspace's settle after a resize (`WindowController+Presettle`): one task, in a frame with idle time.
+    private(set) lazy var presettleQueue = FrameBatchQueue(owner: "WindowController.presettle", budgeted: .background, on: services.mainWork)
+    /// A settle waits in ``presettleQueue``: later resizes before it runs add none.
+    var presettleQueued = false
+    /// Workspaces and terminals settled hidden after a resize, all windows (`debug.layout_counters`).
+    static var presettles: UInt64 = 0
+    static var presettledTerminals: UInt64 = 0
     /// The next Cmd-N's view, built before the key in idle steps on the daemon's reserved workspace (its own slot).
     private(set) lazy var reservedContent = WorkspaceSpareSlot<WorkspaceContentController>(owner: "WorkspaceSpare", on: services.mainWork, wanted: { [weak self] in
         self.map { $0.services.windows.active === $0 && $0.content != nil && $0.services.daemon.reservesWorkspace && $0.services.windows.deferredWindows.isEmpty } ?? false
@@ -404,12 +412,13 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     func windowDidEndSheet(_ notification: Notification) { focus.send(.overlayClosed(.sheet)) }
 
     func windowDidMove(_ notification: Notification) { services.windows.recordSaver.geometryDidChange(state); BackdropImageStore.shared.light.windowDidMove() }
-    func windowDidEndLiveResize(_ notification: Notification) { services.windows.recordSaver.geometryDidChange(state); BackdropImageStore.shared.light.windowDidMove() }
+    func windowDidEndLiveResize(_ notification: Notification) { services.windows.recordSaver.geometryDidChange(state); BackdropImageStore.shared.light.windowDidMove(); presettleAfterResize() }
     /// A resize with no live resize (Zoom, macOS tiling, an Accessibility client such as Rectangle,
     /// a display change) keeps the origin and never ends a live resize: it saves here (#25568).
     func windowDidResize(_ notification: Notification) {
         guard window?.inLiveResize != true else { return }
         services.windows.recordSaver.geometryDidChange(state)
+        presettleAfterResize()
     }
     func windowDidChangeScreen(_ notification: Notification) {
         services.windows.recordSaver.geometryDidChange(state)
