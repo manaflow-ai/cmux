@@ -69,6 +69,7 @@ mod thread_qos;
 use cmux_tui_util::debug_spans;
 #[cfg(unix)]
 pub mod blob_fetch;
+mod browser_grant_ops;
 mod browser_profile_ops;
 mod browser_site_engines;
 pub mod device_setup;

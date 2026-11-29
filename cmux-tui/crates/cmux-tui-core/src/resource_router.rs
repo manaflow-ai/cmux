@@ -287,6 +287,7 @@ fn dispatch_resource_request(
         OperationOwner::Git => crate::git_ops::dispatch(mux, request),
         OperationOwner::History => crate::history_ops::dispatch(mux, request),
         OperationOwner::BrowserProfile => crate::browser_profile_ops::dispatch(mux, request),
+        OperationOwner::BrowserGrant => crate::browser_grant_ops::dispatch(mux, request),
         OperationOwner::Credential => credential::dispatch(mux, request),
         OperationOwner::Config => config::dispatch(mux, request),
         OperationOwner::OpenUrl => open_url::dispatch(mux, request),

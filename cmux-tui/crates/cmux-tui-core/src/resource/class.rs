@@ -114,6 +114,7 @@ impl ResourceOperation {
                 | Self::LanguagePacksEnsure
                 | Self::BrowserDevicesList
                 | Self::BrowserProfileList
+                | Self::BrowserGrantList
                 | Self::SidebarLayoutGet
                 | Self::SidebarGet
                 | Self::ProjectList

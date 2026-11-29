@@ -203,6 +203,180 @@
       },
       "extra": false
     },
+    "BrowserGrant": {
+      "kind": "object",
+      "fields": {
+        "id": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "string",
+            "min_length": 1,
+            "max_length": 64
+          },
+          "description": "The grant's id; browser.grant.revoke names it."
+        },
+        "profile_id": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "string",
+            "min_length": 1,
+            "max_length": 36
+          },
+          "description": "The browser profile the agent borrows the sign-in of."
+        },
+        "agent_scope": {
+          "required": true,
+          "type": {
+            "kind": "enum",
+            "values": [
+              "session",
+              "agent",
+              "workspace"
+            ]
+          },
+          "description": "Who holds the lease: one agent session, one agent, or every agent of a workspace."
+        },
+        "holder": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "string",
+            "min_length": 1
+          },
+          "description": "The holder's id in its scope: a session id, an agent name or a workspace key."
+        },
+        "site": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "string",
+            "min_length": 1,
+            "max_length": 253
+          },
+          "description": "The registrable domain the lease covers."
+        },
+        "tier": {
+          "required": true,
+          "type": {
+            "kind": "enum",
+            "values": [
+              "read",
+              "act",
+              "commit"
+            ]
+          }
+        },
+        "expires_at": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "uint64"
+          },
+          "description": "When the lease ends, in Unix milliseconds."
+        },
+        "expires_in_ms": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "uint64"
+          },
+          "description": "The time left at the read, in milliseconds."
+        },
+        "granted_via": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "string"
+          },
+          "description": "How the person gave it (the chip, the CLI, ...)."
+        }
+      },
+      "extra": false
+    },
+    "BrowserGrantList": {
+      "kind": "object",
+      "fields": {
+        "grants": {
+          "required": true,
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "BrowserGrant"
+            }
+          },
+          "description": "The live leases (neither revoked nor expired), the one that ends first on top."
+        },
+        "site": {
+          "required": false,
+          "type": {
+            "kind": "primitive",
+            "name": "string",
+            "min_length": 1,
+            "max_length": 253
+          },
+          "description": "With site: the registrable domain the request named."
+        },
+        "site_default": {
+          "required": false,
+          "type": {
+            "kind": "enum",
+            "values": [
+              "never",
+              "ask",
+              "read"
+            ]
+          },
+          "description": "With site: what an agent without a lease gets on the site. No per-site default is stored yet: every site answers ask."
+        }
+      },
+      "extra": false
+    },
+    "BrowserGrantRevokeResult": {
+      "kind": "object",
+      "fields": {
+        "id": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "string",
+            "min_length": 1,
+            "max_length": 64
+          }
+        },
+        "site": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "string",
+            "min_length": 1,
+            "max_length": 253
+          }
+        },
+        "revoked_at": {
+          "required": true,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "uint64"
+            }
+          },
+          "description": "When the grant was revoked, in Unix milliseconds."
+        },
+        "changed": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "boolean"
+          },
+          "description": "False when the grant was already revoked."
+        }
+      },
+      "extra": false
+    },
     "BrowserProfileOpenResult": {
       "kind": "object",
       "fields": {
@@ -19213,6 +19387,110 @@
         "selector.invalid",
         "selector.not_found",
         "selector.wrong_parent",
+        "validation.invalid"
+      ]
+    },
+    "browser.grant.list": {
+      "class": "read",
+      "idempotency": "forbidden",
+      "target": "browser_profile",
+      "ancestors": [
+        "machine",
+        "session"
+      ],
+      "params": {
+        "selectors": {
+          "machine": "required",
+          "session": "required"
+        },
+        "fields": {
+          "site": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 8192
+            },
+            "description": "Site scope (the site-info popover): a host, a URL or a registrable domain."
+          },
+          "profile": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 256
+            },
+            "description": "Profile scope (the profile menu): a profile id or exact name. With site, narrows the site's rows to one profile."
+          }
+        },
+        "extra": false,
+        "constraints": [
+          "Names site, profile or both; neither is validation.invalid.",
+          "Answers {grants}: the live browser_grants leases (RFD 0125 D7.2) at that scope, each with its agent (agent_scope and holder), tier and time left. A revoked or expired grant is not a row. With site, also {site, site_default}."
+        ]
+      },
+      "result": {
+        "kind": "ref",
+        "name": "BrowserGrantList"
+      },
+      "errors": [
+        "operation.failed",
+        "origin.forbidden",
+        "selector.ambiguous",
+        "selector.invalid",
+        "selector.not_found",
+        "validation.invalid"
+      ]
+    },
+    "browser.grant.revoke": {
+      "class": "mutation",
+      "idempotency": "required",
+      "target": "browser_profile",
+      "ancestors": [
+        "machine",
+        "session"
+      ],
+      "params": {
+        "selectors": {
+          "machine": "required",
+          "session": "required"
+        },
+        "fields": {
+          "id": {
+            "required": true,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 64
+            },
+            "description": "The grant's id from browser.grant.list."
+          }
+        },
+        "extra": false,
+        "constraints": [
+          "Ends one lease now (the Revoke of an agent row). Revoking a revoked grant answers it with changed false; an unknown id is validation.invalid."
+        ]
+      },
+      "result": {
+        "kind": "apply",
+        "name": "MutationResult",
+        "arguments": [
+          {
+            "kind": "ref",
+            "name": "BrowserGrantRevokeResult"
+          }
+        ]
+      },
+      "errors": [
+        "idempotency.conflict",
+        "operation.failed",
+        "origin.forbidden",
+        "selector.ambiguous",
+        "selector.invalid",
+        "selector.not_found",
         "validation.invalid"
       ]
     },

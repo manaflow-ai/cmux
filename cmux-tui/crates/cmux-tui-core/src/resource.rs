@@ -570,6 +570,10 @@ pub enum ResourceOperation {
     BrowserTabSetProfile,
     #[serde(rename = "browser.profile.list")]
     BrowserProfileList,
+    #[serde(rename = "browser.grant.list")]
+    BrowserGrantList,
+    #[serde(rename = "browser.grant.revoke")]
+    BrowserGrantRevoke,
     #[serde(rename = "browser.profile.create")]
     BrowserProfileCreate,
     #[serde(rename = "browser.profile.open")]
