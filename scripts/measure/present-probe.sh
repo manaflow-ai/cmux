@@ -14,6 +14,7 @@ for arg in "$@"; do
   esac
 done
 work=$(mktemp -d "${TMPDIR:-/tmp}/present-probe.XXXXXX")
+trap 'rm -rf "$work"' EXIT
 xcrun swiftc -O -o "$work/present-probe" scripts/measure/screen-stream-eval/present-probe.swift || exit 3
 mkdir -p "$work/VDisplay.app/Contents/MacOS"
 clang -fobjc-arc -framework AppKit -framework CoreVideo -framework CoreGraphics \
