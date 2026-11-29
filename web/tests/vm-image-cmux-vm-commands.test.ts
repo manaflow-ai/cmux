@@ -417,6 +417,32 @@ printf abcd > "$out"
     // curl retries each dead mirror (--retry 2), so three runs take several seconds.
   }, 60_000);
 
+  // Rolls 46240902473 and 46242423982: the archive hung on every deb and a 2.2 MB batch hit the 300 s step cap.
+  test("after the archive fails once, the rest of the batch tries the snapshot first", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "apt-deb-fetch-order-"));
+    try {
+      const debs: Record<string, { path: string; sha256: string; size: number }> = {};
+      for (const name of ["a", "b"]) {
+        const body = `locked deb ${name}`;
+        const rel = `pool/main/${name}/${name}_1_all.deb`;
+        debs[`${name}=1`] = { path: rel, sha256: createHash("sha256").update(body).digest("hex"), size: body.length };
+        mkdirSync(path.join(dir, "snapshot", path.dirname(rel)), { recursive: true });
+        writeFileSync(path.join(dir, "snapshot", rel), body);
+        // The archive serves only b: a run that still asked it first for b would count it there.
+        if (name === "b") {
+          mkdirSync(path.join(dir, "archive", path.dirname(rel)), { recursive: true });
+          writeFileSync(path.join(dir, "archive", rel), body);
+        }
+      }
+      const command = aptDebFetchCommand(debs, ["a=1", "b=1"], `file://${dir}/snapshot/`, path.join(dir, "out")).replaceAll(UBUNTU_ARCHIVE, `file://${dir}/archive/`);
+      const fetched = await runChild("sh", ["-c", command], { timeout: 20_000, env: { PATH: "/usr/bin:/bin" } });
+      expect(fetched.status).toBe(0);
+      expect(fetched.stdout).toContain("debs 2: kept 0, archive 0, snapshot 2");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   test("the image carries the agent sign-in files the Mac app's Cloud sign-in sources", async () => {
     expect(bake.AGENT_SIGN_IN_FILES.map((f) => f.path)).toEqual(["/etc/cmux/agent-auth.sh", "/etc/cmux/claude-onboarding.py"]);
     await bashSyntax(bake.agentSignInCheckCommand());

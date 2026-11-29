@@ -906,9 +906,13 @@ export function aptDebFetchCommand(debs: Readonly<Record<string, AptDeb>>, pins:
   const fetchDeb = [
     'fetch_deb() { f="$1"; sha="$2"; size="$3"; shift 3;',
     `if printf '%s  %s\\n' "$sha" "$f" | sha256sum -c --quiet - >/dev/null 2>&1; then kept=$((kept+1)); return 0; fi;`,
+    // After the archive fails once, it goes last for the rest of the batch: rolls 46240902473 and 46242423982
+    // (2026-11-29) waited out the archive on every deb and hit the 300 s step cap on a 2.2 MB batch, three times each.
+    '[ "$archive_dead" = 1 ] && [ $# -gt 1 ] && { first="$1"; shift; set -- "$@" "$first"; };',
     'for u in "$@"; do rm -f "$f.part";',
-    `if curl -fsSL --retry 2 --connect-timeout 20 --speed-limit 4096 --speed-time 60 -o "$f.part" "$u" 2>>${log} && [ "$(stat -c %s "$f.part")" = "$size" ] && printf '%s  %s\\n' "$sha" "$f.part" | sha256sum -c --quiet - >/dev/null 2>&1; then`,
+    `if curl -fsSL --retry 2 --connect-timeout 20 --speed-limit 4096 --speed-time 30 -o "$f.part" "$u" 2>>${log} && [ "$(stat -c %s "$f.part")" = "$size" ] && printf '%s  %s\\n' "$sha" "$f.part" | sha256sum -c --quiet - >/dev/null 2>&1; then`,
     `mv -f "$f.part" "$f"; case "$u" in ${UBUNTU_ARCHIVE}*) archive=$((archive+1));; *) snapshot=$((snapshot+1));; esac; return 0; fi;`,
+    `case "$u" in ${UBUNTU_ARCHIVE}*) archive_dead=1;; esac;`,
     `echo "apt-deb: $u did not serve the locked file" >>${log}; done; rm -f "$f.part"; return 1; }`,
   ].join(" ");
   const snapshot = snapshotUri.endsWith("/") ? snapshotUri : `${snapshotUri}/`;
@@ -917,7 +921,7 @@ export function aptDebFetchCommand(debs: Readonly<Record<string, AptDeb>>, pins:
     const urls = [`${UBUNTU_ARCHIVE}${deb.path}`, `${snapshot}${deb.path}`].map(sq).join(" ");
     return `fetch_deb ${sq(aptDebFile(dir, deb))} ${deb.sha256} ${deb.size} ${urls} || { tail -20 ${log}; echo ${sq(`no mirror served ${pin} with its locked sha256`)}; exit 1; }`;
   });
-  return [`mkdir -p ${sq(dir)}`, "kept=0; archive=0; snapshot=0", fetchDeb, ...calls, `echo "debs ${pins.length}: kept $kept, archive $archive, snapshot $snapshot"`].join("; ");
+  return [`mkdir -p ${sq(dir)}`, "kept=0; archive=0; snapshot=0; archive_dead=0", fetchDeb, ...calls, `echo "debs ${pins.length}: kept $kept, archive $archive, snapshot $snapshot"`].join("; ");
 }
 
 /**
