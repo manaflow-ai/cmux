@@ -797,7 +797,7 @@ async fn dispatch_as(
 
 /// A Web turn the daemon resumes itself (a paired phone's steer raised it, or its record is gone
 /// and reads as Web) is not a device prompting a Claude chat of this machine: D13 does not refuse
-/// the continuation (fs-agent-lane-23: 429 `auto resume refused: Only the cmux app on this Mac`,
+/// the continuation (one lane VM: 429 `auto resume refused: Only the cmux app on this Mac`,
 /// the chats left `stranded: agent exited`). A person's retry and a plain Web prompt still are.
 #[tokio::test]
 async fn the_daemons_own_resume_of_a_web_turn_is_not_refused_by_d13() {

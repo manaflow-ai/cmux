@@ -416,7 +416,7 @@ impl Hub {
     /// who sends a prompt, and no device sends this one: the continuation is acpmux's own words.
     /// A cut turn that ran as Web (a paired phone's steer raised it, or its record is gone and
     /// reads as Web) would otherwise be refused on a chat this machine started, and the chat sat
-    /// `stranded: agent exited` (fs-agent-lane-23, 429 refusals in 48 h). Every other Web rule
+    /// `stranded: agent exited` (one lane VM, 429 refusals in 48 h). Every other Web rule
     /// (asking modes, Full access, the sandbox) still holds it.
     pub(crate) fn web_control_verdict_as(
         &self,
