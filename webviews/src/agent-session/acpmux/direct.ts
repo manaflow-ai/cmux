@@ -4998,6 +4998,10 @@ export class AcpmuxDirectClient {
     void this.refreshBrowserWorkspaces();
     this.recheckSenders(this.sessions);
     this.learnChatThread();
+    // A started task's chat the open could not see yet: an open drawn from its attach (#55175)
+    // replays the offer's decision before this list names that chat, so its row takes the chat's
+    // status, and a running chat its hidden attach for the latest tool call, from this list.
+    for (const child of new Set(this.offerChildIds())) this.childChanged(child);
     // Something in this page asked for every chat: a list read anew reads its later pages again.
     if (allSessionsWanted()) this.readAllSessions();
     const shown = this.selectedSessionId;
@@ -5151,6 +5155,7 @@ export class AcpmuxDirectClient {
     const unavailable = chatUnavailable({
       ...(this.missingPeer !== undefined ? { peer: this.missingPeer } : {}),
       peers: this.peerStatus,
+      links: this.peerLinks,
       waitedMs: Date.now() - this.missingSince,
       seenListed: this.missingReason === "leftListWhileShown",
       ambiguousName: this.missingAmbiguous,
@@ -8330,6 +8335,12 @@ export class AcpmuxDirectClient {
     const outputs = [...this.streamedOutputs].filter(([key]) => keys.has(key));
     // The opener's own rows stay: a page that starts inside its turn draws them first.
     const openerSeq = opener?.seq;
+    // The prompts that leave stay on the rail as indexed ones (`shownEarlierPrompts`), as a window's top keeps
+    // them (`shedWindowTop`): count-only, each tick lost its label and its key (`pending:N`), and the turn-end
+    // commit remounted every one of them (56-104 rail entries at 6,000 rows, composer-typing bench --probe).
+    for (const head of this.promptsHeldIn(-Infinity, this.events[cut]!.seq))
+      if (head.seq !== openerSeq) this.shedPrompts.set(head.seq, head);
+    this.shedPromptsVersion += 1;
     this.dropHeldRun(
       0,
       cut,
@@ -8708,6 +8719,7 @@ export class AcpmuxDirectClient {
         at: row.at,
         text: String(row.text ?? "").slice(0, 240),
         ...(row.promptId ? { promptId: row.promptId } : {}),
+        ...(sentByPerson(row) ? {} : { others: true as const }),
       });
     }
     return prompts;
@@ -17629,28 +17641,27 @@ export class AcpmuxDirectClient {
     const sessionId = this.selectedSessionId;
     if (!sessionId || !this.seqHistoryLeft() || !this.firstSeq) return NO_EARLIER_PROMPTS;
     const index = this.promptIndex;
-    if (!index || index.sessionId !== sessionId || index.generation !== this.selectionGeneration) {
-      void this.readPromptIndex(sessionId, this.firstSeq);
-      return NO_EARLIER_PROMPTS;
-    }
+    const current = index && index.sessionId === sessionId && index.generation === this.selectionGeneration;
     // A read that failed (a reconnect cut it, a peer's read deadline) is asked again by the next
     // snapshot past its back-off, PROMPT_INDEX_TRIES reads in all; the rail's hover asks past that.
-    if (index.failed && index.tries < PROMPT_INDEX_TRIES && Date.now() >= index.retryAt) {
+    if (!current) void this.readPromptIndex(sessionId, this.firstSeq);
+    else if (index.failed && index.tries < PROMPT_INDEX_TRIES && Date.now() >= index.retryAt)
       void this.readPromptIndex(sessionId, this.firstSeq, index.tries);
-      return NO_EARLIER_PROMPTS;
-    }
-    if (!index.heads) return NO_EARLIER_PROMPTS;
+    // Until the index names them, the prompts a shed let go of (`shedOlderHeld`, `shedWindowTop`) are the
+    // earlier ones the pane knows; the rest stay count-only (`promptCountAwaited`).
+    const heads = (current && !index.failed && index.heads) || NO_EARLIER_PROMPTS;
+    if (heads === NO_EARLIER_PROMPTS && this.shedPrompts.size === 0) return NO_EARLIER_PROMPTS;
     // The turn opener drawn above the held page is held: only prompts before it are earlier.
     const before = Math.min(this.firstSeq, this.turnOpener?.seq ?? Infinity);
     const kept = this.earlierShown;
-    if (kept && kept.heads === index.heads && kept.before === before && kept.shed === this.shedPromptsVersion)
+    if (kept && kept.heads === heads && kept.before === before && kept.shed === this.shedPromptsVersion)
       return kept.list;
     // Prompts a window let go of from its top (`shedWindowTop`) that the index, read at the open, does not name.
     const list =
       this.shedPrompts.size > 0
-        ? PromptHeads.merged(index.heads, this.shedPrompts.values(), -Infinity, before)
-        : PromptHeads.before(index.heads, before);
-    this.earlierShown = { heads: index.heads, before, list, shed: this.shedPromptsVersion };
+        ? PromptHeads.merged(heads, this.shedPrompts.values(), -Infinity, before)
+        : PromptHeads.before(heads, before);
+    this.earlierShown = { heads, before, list, shed: this.shedPromptsVersion };
     return list;
   }
 
