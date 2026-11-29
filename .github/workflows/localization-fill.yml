@@ -155,12 +155,17 @@ jobs:
         id: ask
         timeout-minutes: 25
         env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           CLAUDE_POOL_URL: ${{ steps.pool.outputs.base-url }}
         run: |
           set -euo pipefail
-          # No shared CLAUDE_CODE_OAUTH_TOKEN (at its weekly cap, it reds or skips every job that shares it): the pool or a loud failure.
-          [ -n "${CLAUDE_POOL_URL:-}" ] || { echo "::error::the Claude login pool did not answer from this runner (see the 'Reach the Claude login pool' step)"; exit 1; }
-          export ANTHROPIC_BASE_URL="$CLAUDE_POOL_URL" ANTHROPIC_AUTH_TOKEN=subrouter2
+          # The pool when it answers; the shared token otherwise. Run 46237596709: the e2e trust credential refused this
+          # workflow's OIDC token (403), so the token stays until a tag:ci credential admits localization-fill.yml.
+          if [ -n "${CLAUDE_POOL_URL:-}" ]; then
+            export ANTHROPIC_BASE_URL="$CLAUDE_POOL_URL" ANTHROPIC_AUTH_TOKEN=subrouter2; unset CLAUDE_CODE_OAUTH_TOKEN
+          else
+            echo "::warning::the Claude login pool did not answer from this runner; using CLAUDE_CODE_OAUTH_TOKEN"
+          fi
           # A per-job prefix: the one-shot VMs' /opt/node is root-owned (EACCES on mkdir lib/node_modules).
           export PATH="$RUNNER_TEMP/npm-global/bin:$PATH"; npm install --global --prefix "$RUNNER_TEMP/npm-global" --no-fund --no-audit @anthropic-ai/claude-code@2.1.284 >/dev/null
           schema='{"type":"object","properties":{"translations":{"type":"array","items":{"type":"object","properties":{"id":{"type":"integer"},"value":{},"localization":{"type":"object"}},"required":["id"]}}},"required":["translations"]}'
@@ -171,7 +176,7 @@ jobs:
             --max-turns 4 --output-format json --json-schema "$schema" < "$RUNNER_TEMP/packet/prompt.txt") > "$RUNNER_TEMP/answer.json" || rc=$?
           # The CLI writes its error into the JSON answer, not stderr: print it, or a failure here says nothing.
           if [ "$rc" -ne 0 ]; then
-            echo "::error::claude -p exited $rc (Claude login pool: $CLAUDE_POOL_URL)"
+            echo "::error::claude -p exited $rc (Claude login pool: ${CLAUDE_POOL_URL:-none, used the shared token})"
             python3 -I -c 'import json,sys
           raw=open(sys.argv[1]).read()
           try:
