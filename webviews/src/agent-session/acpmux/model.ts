@@ -1475,6 +1475,8 @@ export type AcpmuxSnapshot = {
     branch?: string;
     worktree?: string;
     title?: string;
+    /** Where the title came from (acpmux `titleSource`): `kept` is a fork's, the name its chat showed. */
+    titleSource?: string;
     name?: string;
     /** The name it was given (acpmux `displayName`, "Mango"): the header shows it first. */
     displayName?: string;
