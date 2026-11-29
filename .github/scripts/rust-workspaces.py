@@ -681,7 +681,10 @@ def run(repo: Path, root: str) -> int:
         for name, command in commands:
             print(f"::group::{root}: {' '.join(command)}", flush=True)
             # From the workspace so rustup uses the nearest rust-toolchain.toml.
-            if name == "test" and test_jobs > 1:
+            # cargo nextest already runs the binaries side by side, and takes neither --no-run nor cargo's
+            # --message-format: the JOBS-at-a-time path is for plain cargo test only (#66916 met #67103: every
+            # cmux-next-ios/rust run failed "invalid value 'json-render-diagnostics' for '--message-format'").
+            if name == "test" and test_jobs > 1 and command[1] != "nextest":
                 rc, refusals, binaries = test_binaries(command, repo / root, env)
                 print("::endgroup::", flush=True)
                 if rc == 0:

@@ -480,6 +480,19 @@ class RustWorkspacesTests(unittest.TestCase):
             ("own", "test --locked --workspace --doc"),
         ])
 
+    def test_with_nextest_a_test_jobs_entry_still_runs_nextest_not_no_run(self) -> None:
+        # #66916 (nextest) met #67103 (test_jobs = 4): the JOBS-at-a-time path sent nextest `--no-run
+        # --message-format=json-render-diagnostics`, which it refuses, so every cmux-next-ios/rust run was red.
+        self.write(".github/rust-workspaces.toml", (self.repo / ".github/rust-workspaces.toml").read_text()
+                   .replace('root = "ws/crates/own"\n', 'root = "ws/crates/own"\ntest_jobs = 4\n', 1))
+        result = self.script("run", "ws/crates/own", env={**self.env, "FAKE_NEXTEST": "1"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [
+            ("own", "clippy --locked --workspace --all-targets -- -D warnings"),
+            ("own", "nextest run --locked --workspace --no-tests=pass"),
+            ("own", "test --locked --workspace --doc"),
+        ])
+
     def test_run_is_locked_when_the_workspace_tracks_a_lockfile(self) -> None:
         result = self.script("run", "ws/crates/own")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
