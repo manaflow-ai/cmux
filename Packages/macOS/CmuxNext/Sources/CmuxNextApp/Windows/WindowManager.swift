@@ -336,9 +336,6 @@ final class WindowManager {
         services.onboarding.chief.begin(freshInstall: isFirstRun && ChiefIntroStore(defaults: .standard).welcomePending)
         Task {
             let route = services.onboarding.firstRunRoute(isFirstRun: isFirstRun) // the card first: the migration asks on its cmux Classic row
-            // What the launch decided, for the first-run walk's log (goal next-first-run-setup: walk 46246494182's Classic launch
-            // drew no Meet Chief and no card, and nothing said which of these was why).
-            services.daemon.logger.notice("first run: isFirstRun=\(isFirstRun, privacy: .public) firstWorkspace=\(firstWorkspace != nil, privacy: .public) restoredWindows=\(document.windows.count, privacy: .public) route=\(String(describing: route), privacy: .public) meetChief=\(services.onboarding.chief.shows, privacy: .public)")
             await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
             await services.onboarding.showFirstRunSteps(route, isFirstRun: isFirstRun)
             // A new person's first launch: a new agent chat, ready to type (cmux#48416).
