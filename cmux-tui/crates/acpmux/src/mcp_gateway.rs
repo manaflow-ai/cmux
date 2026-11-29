@@ -91,6 +91,10 @@ const MAX_HEAD: usize = 64 * 1024;
 const MAX_BODY: usize = 32 * 1024 * 1024;
 /// The id of the `initialize` the gateway replays to a server it started for a later request.
 const REPLAY_ID: &str = "acpmux-gateway-initialize";
+/// The id of the `tools/list` a new chat's server is started with ([`Gateway::prestart`]).
+const PRESTART_ID: &str = "acpmux-gateway-prestart";
+/// `0` starts a new chat's server on its harness's first request, as before ([`Gateway::prestart`]).
+pub const PRESTART_ENV: &str = "ACPMUX_MCP_GATEWAY_PRESTART";
 
 // test-hook-allow: holds no hook; only the daemon's start sets it, once, and tests bind their own Gateway
 static GATEWAY: OnceLock<Arc<Gateway>> = OnceLock::new();
@@ -804,7 +808,39 @@ impl Gateway {
         self.keep(session, launch)
             .map_err(|e| tracing::warn!("mcp gateway: {session}: {e:#}"))
             .ok()?;
+        self.prestart(session);
         Some(self.endpoint(session))
+    }
+
+    /// A new chat whose start no kept or shared answer covers: its harness's `tools/list` would
+    /// start its `cmux mcp serve`, and that server's first list starts each of its other servers
+    /// (the hosted one is a round trip to the platform) and asks the app for its actions. Claude
+    /// Code's first turn waits on that list (its `system/init` waits for every MCP server's
+    /// `tools/list`): on a fresh Cloud VM most of the 1.6 s between the prompt and init. The
+    /// server starts now, while the harness boots, and lists once, so the harness's own list
+    /// finds its other servers started. The answer is not kept: it was asked with the replayed
+    /// `initialize`, not the harness's. A chat that would have answered from what it kept starts
+    /// nothing, so no chat holds a server it would not have had.
+    fn prestart(&self, session: &str) {
+        if std::env::var(PRESTART_ENV).is_ok_and(|v| v.trim() == "0")
+            || tokio::runtime::Handle::try_current().is_err()
+        {
+            return;
+        }
+        let Some(chat) =
+            self.chats.lock().unwrap_or_else(PoisonError::into_inner).get(session).cloned()
+        else {
+            return;
+        };
+        if chat.has_start_list() {
+            return;
+        }
+        let scope = chat.scope.clone();
+        scope.spawn_named("mcp gateway prestart", async move {
+            if let Err(e) = chat.prestart().await {
+                tracing::debug!("mcp gateway: prestart {}: {e:#}", chat.id);
+            }
+        });
     }
 
     /// The env the chat's `acpmux tools-mcp` would have had, for its servers run here: the
@@ -1065,6 +1101,41 @@ impl Chat {
         let answers = kept.answers.as_ref().filter(|a| a.stamp == stamp(&kept.launch))?;
         let slot = if method == "initialize" { &answers.initialize } else { &answers.list };
         slot.as_ref().filter(|(asked, _)| asked == params).map(|(_, result)| result.clone())
+    }
+
+    /// Whether a `tools/list` of the harness may be answered from a kept or shared list.
+    fn has_start_list(&self) -> bool {
+        let launch = {
+            let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+            let own = kept.answers.as_ref().filter(|a| a.stamp == stamp(&kept.launch));
+            if own.is_some_and(|a| a.list.is_some()) {
+                return true;
+            }
+            kept.launch.clone()
+        };
+        let shape = self.shape(&launch);
+        let by_shape = self.shared.by_shape.lock().unwrap_or_else(PoisonError::into_inner);
+        by_shape.get(&shape).is_some_and(|(at, a)| at.elapsed() < SHARED_FOR && a.list.is_some())
+    }
+
+    /// [`Gateway::prestart`]: the server, started with the replayed `initialize`, lists once.
+    async fn prestart(self: &Arc<Self>) -> Result<()> {
+        self.inflight.fetch_add(1, Ordering::SeqCst);
+        let listed = async {
+            let server = self.server(false).await?;
+            let ask =
+                json!({"jsonrpc": "2.0", "id": PRESTART_ID, "method": "tools/list", "params": {}});
+            let (reply, ()) = server.send(&ask, None).await?;
+            tokio::time::timeout(START_TIMEOUT, reply)
+                .await
+                .map_err(|_| anyhow!("the server did not answer tools/list"))?
+                .map_err(|_| anyhow!("the server ended before it answered tools/list"))?;
+            Ok(())
+        }
+        .await;
+        self.inflight.fetch_sub(1, Ordering::SeqCst);
+        self.touch();
+        listed
     }
 
     /// [`Chat::kept_answer`], else another chat's of the same shape ([`Shared`]), which is then

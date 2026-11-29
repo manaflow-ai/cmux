@@ -15,16 +15,16 @@ use std::sync::Arc;
 pub(super) const TOOLS: &[&str] = &["machine_read", "machine_edit", "machine_exec"];
 
 pub(super) fn tools() -> Vec<Value> {
-    let machine = json!({"type": "string", "description": "The machine's name, as `cmux machines` or list_machines shows it."});
+    let machine = json!({"type": "string", "description": "Its name, as `cmux machines` or list_machines shows it."});
     vec![
         json!({
             "name": "machine_read",
-            "description": "Read on another of the person's signed-in machines (their Mac, from an agent on a VM): a file's text, a folder's entries, files matching a glob, or lines matching a regex. For this machine use your own tools. Paths are absolute, in that machine's home or temp folders. That machine must allow control (Settings > Devices); a refusal says what is missing.",
+            "description": "Read on another of the person's signed-in machines (their Mac, from a VM): a file's text, a folder's entries, glob matches or lines matching a regex. For this machine use your own tools. Paths are absolute, in its home or temp folders. It must allow control (Settings > Devices); a refusal says what is missing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "machine": machine,
-                    "op": {"type": "string", "enum": ["read", "list", "glob", "grep"], "description": "read (default): a file's text and sha256. list: a folder. glob: paths under path matching pattern. grep: lines under path matching the regex pattern."},
+                    "op": {"type": "string", "enum": ["read", "list", "glob", "grep"], "description": "read (default): text and sha256. list: a folder. glob: paths under path matching pattern. grep: lines under path matching pattern."},
                     "path": {"type": "string", "description": "The file, or the folder to list or search."},
                     "pattern": {"type": "string", "description": "glob: a glob such as **/*.swift. grep: a regex."},
                     "glob": {"type": "string", "description": "grep: only files matching this glob."},
@@ -37,7 +37,7 @@ pub(super) fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "machine_edit",
-            "description": "Change a file on another of the person's signed-in machines: write its whole text, replace exact strings in it, or apply a unified diff. An edit names the sha256 machine_read gave, so a file changed since is not overwritten. Its cmux files, system paths, credentials and startup files are refused.",
+            "description": "Change a file on another of the person's signed-in machines: write its whole text, replace exact strings, or apply a unified diff. An edit names machine_read's sha256, so a file changed since is not overwritten. Its cmux files, system paths, credentials and startup files are refused.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -45,7 +45,7 @@ pub(super) fn tools() -> Vec<Value> {
                     "path": {"type": "string", "description": "The file (write, edits)."},
                     "text": {"type": "string", "description": "Write: the file's whole new text."},
                     "edits": {"type": "array", "items": {"type": "object", "properties": {"old": {"type": "string"}, "new": {"type": "string"}}, "required": ["old", "new"]}, "description": "Edit: each old string, found once, becomes new."},
-                    "expect_sha256": {"type": "string", "description": "The file's sha256 from machine_read: required with edits, optional with text."},
+                    "expect_sha256": {"type": "string", "description": "Its sha256 from machine_read: required with edits, optional with text."},
                     "patch": {"type": "string", "description": "A unified diff, applied under cwd."},
                     "cwd": {"type": "string", "description": "Patch: the folder its paths are relative to."}
                 },
@@ -54,14 +54,14 @@ pub(super) fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "machine_exec",
-            "description": "Run one command on another of the person's signed-in machines and return its exit code, stdout and stderr (each up to 256 KB). Only for what that machine alone can do; build and test here. Timeout two minutes by default, at most ten. Destructive commands and ones that touch credentials are refused there.",
+            "description": "Run one command on another of the person's signed-in machines; returns its exit code, stdout and stderr (each up to 256 KB). Only for what that machine alone can do; build and test here. Timeout 2 min by default, at most 10. Destructive and credential commands are refused there.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "machine": machine,
                     "command": {"type": "string", "description": "A shell command line, run by /bin/sh -c."},
-                    "argv": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "Instead of command: the program and its arguments, run with no shell."},
-                    "cwd": {"type": "string", "description": "Its folder, absolute, inside that machine's home or a temp folder (not home itself). Default: that machine's work folder."},
+                    "argv": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "Instead of command: program and arguments, no shell."},
+                    "cwd": {"type": "string", "description": "Its folder, absolute, in that machine's home (not home itself) or a temp folder. Default: its work folder."},
                     "timeout_ms": {"type": "integer", "minimum": 1}
                 },
                 "required": ["machine"]

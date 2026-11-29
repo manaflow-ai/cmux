@@ -1241,6 +1241,10 @@ pub mod method {
     /// One session circuit to a listed machine, opened and closed: `{daemonId}` -> `{ok}` or the
     /// refusal (`reason`). What New Workspace asks first: the far machine asks its person once.
     pub const MUX_MACHINE_ROUTE_PROBE: &str = "_acpmux/machine_route_probe";
+    /// Round trips through the hub carrier's echo service to one of the person's other machines
+    /// (`server/machine_routes.rs`): `{machine, count?}` -> `{machine, daemonId, openMs,
+    /// roundTripsMs, p50Ms, p95Ms, p99Ms, paths}`. Local socket only.
+    pub const MUX_MACHINE_ECHO: &str = "_acpmux/machine_echo";
     /// Signing in enrolls this machine (`server/machine_enroll.rs`): `{accessToken, hub?, userId?,
     /// buildTag?}` -> `{outcome, relay?}`. Local socket only.
     pub const MUX_MACHINE_ENROLL: &str = "_acpmux/machine_enroll";
