@@ -1820,6 +1820,9 @@ pub struct Hub {
     /// The last few `_acpmux/events` replies, kept while their chat's log is unchanged
     /// (`page_replies.rs`).
     pub(crate) page_replies: page_replies::PageReplies,
+    /// Machines whose own remote chain refused a start this daemon forwarded there, which the
+    /// automatic pick puts last while fresh (`start_refusals.rs`).
+    pub(crate) start_refusals: crate::start_refusals::StartRefusals,
 }
 
 /// What a cached closed row was built after: every row's changes (`Events::summary_generation`),
@@ -2175,6 +2178,7 @@ impl Hub {
             workflow_index: Default::default(),
             suggestion_gate,
             page_replies: Default::default(),
+            start_refusals: Default::default(),
             transfer_lease: StdMutex::new(transfer_watch::TRANSFER_LEASE),
             watched_moves: Default::default(),
             transfer_dial: StdMutex::new(None),
@@ -2575,8 +2579,7 @@ impl Hub {
     }
 
     pub(super) fn make_session(&self, mut meta: SessionMeta) -> Arc<Session> {
-        // Hibernated before a restart: marked again, so it draws no row; it wakes on its next
-        // turn or typing, never on an open alone (`idle.rs` `wake_for`).
+        // Hibernated before a restart: marked again; a turn, not an open, wakes it (`wake_for`).
         let hibernated_at = if meta.hibernated_ms != 0 { self.clock_now().max(1) } else { 0 };
         // A Claude chat saved without `steering` (an older build) still steers once adopted.
         meta.steering |= crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
@@ -2811,6 +2814,7 @@ impl Hub {
         self.child_tags.note(&session);
         // Its pull requests wait for a review verdict (`review_queue.rs`).
         self.note_session_prs(&session);
+        self.restore_kept_credential(&session, hibernated_at);
         session
     }
 

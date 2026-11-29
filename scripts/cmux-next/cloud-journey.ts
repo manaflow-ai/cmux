@@ -4559,11 +4559,15 @@ def call(f, s, i, method, p):
             if m.get('error'):
                 err = m['error']
                 text = method + ': ' + json.dumps(err)[:400]
-                raise (Retryable if ((err.get('data') or {}).get('retryable') is True) else RuntimeError)(text)
+                raise (Retryable if restarting(err) else RuntimeError)(text)
             return m.get('result')
 class Retryable(RuntimeError):
     pass
-# acpmux answers a start cut by its own restart with data.retryable (daemon.restarting: "Send the request again in a
+def restarting(err):
+    d = err.get('data') or {}
+    return d.get('retryable') is True or 'daemon.restarting' in (d.get('errorKind'), d.get('reason'))
+# acpmux answers a start cut by its own restart with data.retryable, or errorKind daemon.restarting with no retryable key
+# (run 46207849288, 2026-11-29: code -32603, sent once, @@nostart, staging rolled back) (daemon.restarting: "Send the request again in a
 # few seconds"), and while it restarts its socket refuses connections or is not there yet. The start sends it again
 # for up to RETRY_S, as the app does, and gives up on anything else. A cut start may still have made the session
 # (run 45885585817): the resend's "name is taken" then names that session, which the start takes by name.
@@ -4664,7 +4668,7 @@ if sid is not None:
                     if m.get('error'):
                         err = m['error']
                         text = 'session/prompt: ' + json.dumps(err)[:400]
-                        raise (Retryable if ((err.get('data') or {}).get('retryable') is True) else RuntimeError)(text)
+                        raise (Retryable if restarting(err) else RuntimeError)(text)
                     break
             mark('prompt_accepted')
             print('@@prompted', flush=True)
