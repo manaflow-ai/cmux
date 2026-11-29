@@ -11,33 +11,45 @@ export type PromptHead = { seq: number; at: number; text: string; promptId?: str
 /// only the rows it draws or looks up).
 ///
 /// Plain data, read through the `PromptHeads` functions: a snapshot is copied with `structuredClone` on its way to a
-/// gallery's pane, and a copy keeps typed arrays and strings but no class's methods.
+/// gallery's pane, and a copy keeps typed arrays, arrays and strings but no class's methods.
+///
+/// The columns are shared by every view of them and may hold more than a view's `length` (spare capacity, or prompts
+/// a newer view appended): a view reads only its prefix. `appended` writes past the newest view in place, so a chat
+/// that sheds its oldest prompts into the earlier list (direct.ts `shownEarlierPrompts`) adds each at O(1), never
+/// copying the prompts it already let go of: a copy per shed was O(every prompt) and the chat grown live to 400k rows
+/// stopped drawing its newest turn (bench/chat-felt-scroll.bench.ts).
 export type PromptHeads = {
   /// The prompts this view holds: a prefix of the columns (`PromptHeads.before`).
   readonly length: number;
   readonly seqs: Float64Array;
   readonly ats: Float64Array;
-  /// Every prompt's text joined, and where each starts (one more than `seqs`: the last is the end).
-  readonly texts: string;
-  readonly textStarts: Uint32Array;
+  /// Each prompt's text (the start of it), by index: `texts.length` is how many the columns hold.
+  readonly texts: readonly string[];
   /// The promptIds the same way, when any prompt has one. A promptId an earlier prompt already has is left out (an
   /// empty string), so every prompt's key is its own (railRows.ts `indexedTurn`; model.ts `ticksOf` did the same).
-  readonly promptIds?: string;
-  readonly promptIdStarts?: Uint32Array;
+  readonly promptIds?: readonly string[];
   /// 1 for each prompt the person did not type (`PromptHead.others`), when any is.
   readonly others?: Uint8Array;
 };
 
-function joined(values: readonly string[]): { text: string; starts: Uint32Array } {
-  const starts = new Uint32Array(values.length + 1);
-  let at = 0;
-  for (let index = 0; index < values.length; index += 1) {
-    starts[index] = at;
-    at += values[index]!.length;
-  }
-  starts[values.length] = at;
-  return { text: values.join(""), starts };
+/// Columns of `heads.length + more` prompts at least: `heads`' own when they have the room, else copies with twice
+/// the room, so a run of appends copies each prompt O(1) times.
+function grown(column: Float64Array, used: number, need: number): Float64Array {
+  if (column.length >= need) return column;
+  const next = new Float64Array(Math.max(need, 2 * column.length, 16));
+  next.set(column.subarray(0, used));
+  return next;
 }
+
+function grownBytes(column: Uint8Array | undefined, used: number, need: number): Uint8Array {
+  if (column && column.length >= need) return column;
+  const next = new Uint8Array(Math.max(need, 2 * (column?.length ?? 0), 16));
+  if (column) next.set(column.subarray(0, used));
+  return next;
+}
+
+/// The promptIds a column set holds, built once when an append first names one (`appended`).
+const seenIds = new WeakMap<readonly string[], Set<string>>();
 
 function of(heads: readonly PromptHead[]): PromptHeads {
   const seqs = new Float64Array(heads.length);
@@ -46,7 +58,7 @@ function of(heads: readonly PromptHead[]): PromptHeads {
     seqs[index] = head.seq;
     ats[index] = head.at;
   });
-  const texts = joined(heads.map((head) => head.text));
+  const texts = heads.map((head) => head.text);
   const seen = new Set<string>();
   const ids = heads.map((head) => {
     const id = head.promptId ?? "";
@@ -54,7 +66,6 @@ function of(heads: readonly PromptHead[]): PromptHeads {
     seen.add(id);
     return id;
   });
-  const promptIds = seen.size ? joined(ids) : undefined;
   const others = heads.some((head) => head.others)
     ? Uint8Array.from(heads, (head) => (head.others ? 1 : 0))
     : undefined;
@@ -62,9 +73,63 @@ function of(heads: readonly PromptHead[]): PromptHeads {
     length: heads.length,
     seqs,
     ats,
-    texts: texts.text,
-    textStarts: texts.starts,
-    ...(promptIds ? { promptIds: promptIds.text, promptIdStarts: promptIds.starts } : {}),
+    texts,
+    ...(seen.size ? { promptIds: ids } : {}),
+    ...(others ? { others } : {}),
+  };
+}
+
+/// `heads` then `extra` (each newer than every prompt in `heads` and than the one before it), in one view. Written in
+/// place past `heads` when it is the newest view of its columns, else into copies: O(extra) amortized, whatever
+/// `heads` holds.
+function appended(heads: PromptHeads, extra: readonly PromptHead[]): PromptHeads {
+  if (extra.length === 0) return heads;
+  const used = heads.length;
+  const need = used + extra.length;
+  const inPlace = heads.texts.length === used && Array.isArray(heads.texts);
+  const texts = (inPlace ? heads.texts : heads.texts.slice(0, used)) as string[];
+  const anyId = extra.some((head) => head.promptId);
+  let promptIds = heads.promptIds
+    ? ((inPlace ? heads.promptIds : heads.promptIds.slice(0, used)) as string[])
+    : anyId
+      ? new Array<string>(used).fill("")
+      : undefined;
+  const seqs = grown(inPlace ? heads.seqs : heads.seqs.slice(0, used), used, need);
+  const ats = grown(inPlace ? heads.ats : heads.ats.slice(0, used), used, need);
+  const anyOthers = extra.some((head) => head.others);
+  const others =
+    heads.others || anyOthers
+      ? grownBytes(inPlace ? heads.others : heads.others?.slice(0, used), used, need)
+      : undefined;
+  let seen: Set<string> | undefined;
+  if (promptIds && anyId) {
+    seen = seenIds.get(promptIds);
+    if (!seen) {
+      seen = new Set(promptIds.slice(0, used).filter(Boolean));
+      seenIds.set(promptIds, seen);
+    }
+  }
+  extra.forEach((head, offset) => {
+    const at = used + offset;
+    seqs[at] = head.seq;
+    ats[at] = head.at;
+    texts.push(head.text);
+    if (promptIds) {
+      const id = head.promptId ?? "";
+      if (id && seen && !seen.has(id)) {
+        seen.add(id);
+        promptIds.push(id);
+      } else promptIds.push("");
+    }
+    if (others) others[at] = head.others ? 1 : 0;
+  });
+  if (promptIds && !promptIds.some(Boolean)) promptIds = undefined;
+  return {
+    length: need,
+    seqs,
+    ats,
+    texts,
+    ...(promptIds ? { promptIds } : {}),
     ...(others ? { others } : {}),
   };
 }
@@ -73,6 +138,9 @@ const isOthers = (heads: PromptHeads, index: number): boolean => heads.others?.[
 
 /// `persons` of each view it was asked for: a view's columns never change.
 const personsOf = new WeakMap<PromptHeads, PromptHeads>();
+/// The newest `persons` read of each column set (by its texts column) and how many prompts it read: the columns'
+/// prefix never changes, so a longer view reads on from there.
+const personsRead = new WeakMap<readonly string[], { read: number; persons: PromptHeads }>();
 
 function countBefore(heads: PromptHeads, seq: number): number {
   let low = 0;
@@ -85,17 +153,14 @@ function countBefore(heads: PromptHeads, seq: number): number {
   return low;
 }
 
-const text = (heads: PromptHeads, index: number): string =>
-  heads.texts.slice(heads.textStarts[index]!, heads.textStarts[index + 1]!);
+const text = (heads: PromptHeads, index: number): string => heads.texts[index] ?? "";
 
-const promptId = (heads: PromptHeads, index: number): string | undefined =>
-  heads.promptIds === undefined || !heads.promptIdStarts
-    ? undefined
-    : heads.promptIds.slice(heads.promptIdStarts[index]!, heads.promptIdStarts[index + 1]!) || undefined;
+const promptId = (heads: PromptHeads, index: number): string | undefined => heads.promptIds?.[index] || undefined;
 
 export const PromptHeads = {
   EMPTY: of([]),
   of,
+  appended,
   /// The index of rows as a reader holds them (`user-<seq>` ids): tests and galleries.
   fromRows(rows: readonly AcpmuxRow[]): PromptHeads {
     return of(
@@ -116,15 +181,20 @@ export const PromptHeads = {
   others: isOthers,
   /// Only the prompts the person typed: what the scroll rail ticks (Leo, 2026-11-27: "honestly non-user messages
   /// shouldnt appear in the scroll rail anymore"). `heads` itself when it holds no one else's.
+  /// A view `appended` grew from reads on from where the last one of its columns stopped: O(the prompts new to it).
   persons(heads: PromptHeads): PromptHeads {
-    if (!heads.others || !heads.others.subarray(0, heads.length).includes(1)) return heads;
     const cached = personsOf.get(heads);
     if (cached) return cached;
+    const last = personsRead.get(heads.texts);
+    if (!last && (!heads.others || !heads.others.subarray(0, heads.length).includes(1))) return heads;
+    const from = last && last.read <= heads.length ? last.read : 0;
+    let persons = from > 0 ? last!.persons : PromptHeads.EMPTY;
     const kept: PromptHead[] = [];
-    for (let index = 0; index < heads.length; index += 1)
+    for (let index = from; index < heads.length; index += 1)
       if (!isOthers(heads, index)) kept.push(PromptHeads.head(heads, index));
-    const persons = of(kept);
+    persons = from > 0 ? appended(persons, kept) : of(kept);
     personsOf.set(heads, persons);
+    if (!last || last.read <= heads.length) personsRead.set(heads.texts, { read: heads.length, persons });
     return persons;
   },
   /// The prompt as a row (direct.ts `indexedPromptPlaceholders`).
@@ -183,12 +253,8 @@ export const PromptHeads = {
   /// Where the prompt keyed by `id` is, or -1. A scan of the column: callers keep what they found.
   indexOfPromptId(heads: PromptHeads, id: string): number {
     const ids = heads.promptIds;
-    const starts = heads.promptIdStarts;
-    if (ids === undefined || !starts) return -1;
-    for (let index = 0; index < heads.length; index += 1) {
-      const from = starts[index]!;
-      if (starts[index + 1]! - from === id.length && ids.startsWith(id, from)) return index;
-    }
+    if (ids === undefined) return -1;
+    for (let index = 0; index < heads.length; index += 1) if (ids[index] === id) return index;
     return -1;
   },
 };
