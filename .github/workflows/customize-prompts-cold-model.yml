@@ -32,7 +32,7 @@ concurrency:
 jobs:
   prompts:
     if: github.repository_owner == 'manaflow-ai'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('["blacksmith-4vcpu-ubuntu-2404","blacksmith-8vcpu-ubuntu-2404","blacksmith-16vcpu-ubuntu-2404","blacksmith-32vcpu-ubuntu-2404"]'), vars.LINUX_RUNNER) && vars.LINUX_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_4 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }} # frozen-label: credentialed job, frozen to today's label
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -99,7 +99,7 @@ jobs:
           set -uo pipefail
           picks=()
           for name in $PROMPTS; do picks+=(--recipe "$name"); done
-          python3 scripts/cmux-next/ext-recipe-cold-model.py --prompts --headless --json --model "$MODEL" "${picks[@]}" \
+          python3 scripts/cmux-next/ext-recipe-cold-model.py --prompts --headless --json --model "$MODEL" ${picks[@]+"${picks[@]}"} \
             > "$RUNNER_TEMP/prompts.json"
           status=$?
           python3 - "$RUNNER_TEMP/prompts.json" >> "$GITHUB_STEP_SUMMARY" <<'PY' || true

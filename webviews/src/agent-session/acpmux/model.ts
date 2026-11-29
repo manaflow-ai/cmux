@@ -42,7 +42,7 @@ import type { CapacityWaitState } from "./capacityWait";
 import type { VideoInfo } from "./composer/videoAttachments";
 import type { AttachmentSource } from "./attachments";
 import type { HarnessIconSpec } from "../shared/harnessIcons";
-import type { ChatUnavailable } from "./chatUnavailable";
+import type { ChatOpenRefusal, ChatUnavailable } from "./chatUnavailable";
 import type { ChatPresence, Participant } from "./multiplayer/participants";
 import { editedPaths } from "./toolPaths";
 import type { PermissionClientState } from "./permissions/protocol";
@@ -280,6 +280,12 @@ export type AcpmuxBackgroundRun = {
   /// ended when they all ended alike: a run of only those reads "N subagents stopped".
   subagents?: number;
   subagentEnd?: "finished" | "stopped" | "disconnected" | "failed";
+  /// How many members are rows the harness wrote into the turn (backgroundRuns.ts `harnessWork`),
+  /// each folded as a tool call is: task notifications, messages from other agents (an inbox relay
+  /// counts its messages) and subagents' "Report from" lines.
+  notifications?: number;
+  messages?: number;
+  reports?: number;
   rows: string[];
 };
 
@@ -517,6 +523,11 @@ export type ClaimCheck = {
 /// session, and its title as the row's text names it (conversation/ForkedFromLine.tsx links it).
 export type ForkedFrom = { parentId: string; chat: string };
 
+/// The person's own prompt (typed here or on another of their devices), not another agent's
+/// message, a task's result or harness bookkeeping: what prompt recall and the scroll rail keep.
+export const sentByPerson = (row: AcpmuxRow) =>
+  row.kind === "user" && !row.incoming && !row.received && !row.untyped && row.from === undefined;
+
 export type AcpmuxRow = {
   id: string;
   version: number;
@@ -724,6 +735,9 @@ export type AcpmuxRow = {
   folded?: boolean;
   /// A Worked-for row's actual open state, including a provisional key from paged history.
   foldOpen?: boolean;
+  /// A running turn's header whose fold holds nothing to open yet (turns.ts `liveFoldHidesWork`): its
+  /// first call still runs on the live line, or no step came. It draws no chevron until work lands.
+  foldEmpty?: boolean;
   /// A turn's header ("Worked for", turns.ts `turnHeaderId`) is one row from the turn's start to its
   /// end: `running` while the turn runs ("Working for 32s", its clock ticking from `at`, or held at
   /// `durationMs` once the answer came), unset once it ended.
@@ -972,6 +986,11 @@ export type AcpmuxRow = {
   subagents?: Subagent[];
   /// A start line's: how many of its `subagents` it names; it counts the rest (runningTray.ts `startedLineModel`).
   startedNamed?: number;
+  /// A start line's: every subagent it names ended, none failed (runningTray.ts `startedLine`).
+  startedAllEnded?: true;
+  /// A start line beside its turn's closed "Worked for", whose done lines that fold hides: it reads
+  /// "{name} finished" (conversation/turns.ts `outside`; SubagentStartedLine.tsx).
+  startedEndedLine?: true;
   /// On a background turn's line: the subagent whose report started the turn, which the line names
   /// (subagents/runningTray.ts `withSubagentLines`; conversation/BackgroundTurnLine.tsx).
   subagentReport?: Subagent;
@@ -1393,6 +1412,8 @@ export type AcpmuxSnapshot = {
   peers?: string[];
   /// Each peer's transport by name: `ssh` for an `ssh://` peer, `cloud` for any other (environments.ts).
   peerKinds?: Record<string, "ssh" | "cloud">;
+  /// The workspace registry ID of each peer leased by a Cloud link.
+  peerCloudRegistries?: Record<string, string>;
   /// Whether each peer is connected, as `_acpmux/status` last said (environments.ts).
   peerConnected?: Record<string, boolean>;
   /// Each peer's link state (`connected`, `reconnecting`, …), as `_acpmux/status` last said (environments.ts).
@@ -1557,6 +1578,10 @@ export type AcpmuxSnapshot = {
   /// Composer only: this new chat's first send starts it on a Cloud machine (Cloud picked as where
   /// it runs, `cloud.startChat`), not on this Mac. That machine decides the chat's start mode.
   startsOnCloud?: true;
+  /// Composer only: Auto is picked as where this new chat runs, and its first send may start it on a
+  /// Cloud machine. Its model picker is Cloud's (cloudAgentPick.ts), as with Cloud picked: one pick for
+  /// Cloud and Auto, apart from This Mac's; where Auto runs it here, it starts on that same pick.
+  cloudPicker?: true;
   /// Composer only, with `startsOnCloud`: the permission mode picked for that Cloud start
   /// (cloudModePick.ts), which the send carries (`CloudStart.mode`).
   cloudStartMode?: string;
@@ -1691,6 +1716,7 @@ export type AcpmuxSnapshot = {
     pickable?: boolean;
     /** The declared launcher or route kind; routers cannot represent a harness family. */
     kind?: string;
+    endpoint?: true;
     /** acpmux's family for the harness (`_acpmux/harnesses` `family`): joins it to a catalog harness. */
     family?: string;
     /** `_acpmux/harnesses` `icon`: the profile's own icon value (a brand id, an emoji, an SF
@@ -1717,6 +1743,10 @@ export type AcpmuxSnapshot = {
       effort?: string;
       modelSource?: StartSource;
       effortSource?: StartSource;
+      /** New Tab's own start model when it differs from `model`: the same chain without the saved
+       * default a pick in a chat rewrites (Leo 2026-11-27: "it should purely just be new tab").
+       * Empty when nothing below that pick names a model. */
+      newTab?: { model?: string; modelSource?: StartSource };
     };
     /** A profile from the chat's folder (`<folder>/.cmux/harnesses/<id>.toml`), with its state:
      * enabled, waiting for the user's Enable, waiting for the folder's Trust answer, or broken
@@ -1782,6 +1812,7 @@ export type AcpmuxSnapshot = {
   /** A `cmux://session/<id>` link named this session and the daemon has none: the pane says so
    * instead of showing another chat. Unset once a session is selected. */
   missingSession?: string;
+  openRefusal?: ChatOpenRefusal;
   /** Why `missingSession` is not here: deleted, or on a machine that is not connected (or still
    * connecting, which the pane shows as loading). chatUnavailable.ts. */
   unavailable?: ChatUnavailable;
@@ -1892,13 +1923,6 @@ const MESSAGE_GAP = 0;
 /// A collapsed sub-session disclosure (subagents/AgentCard.css): one 26px line plus its transcript
 /// rhythm margins. Expanded Markdown is measured by the virtual transcript after the reader opens it.
 const cardHeight = (_state: string) => 32;
-
-/// A sub-session reply under its card (SubsessionCallCard.tsx `Cut`): up to three 16px detail lines of
-/// about 60 characters, and the toggle once it is cut.
-function replyHeight(reply: string): number {
-  const lines = reply.split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 60)), 0);
-  return Math.min(lines, 3) * 16 + (lines > 3 ? 20 : 0);
-}
 
 /// The compact tool run rhythm (`conversation.css --cv-tool-row-height` and its run bottom gap).
 const TOOL_RUN_TOP = 0;
@@ -3163,8 +3187,8 @@ function fallbackRowHeight(
   // WorkflowCard: head, metadata, latest line, progress bar and focus line.
   if (row.kind === WORKFLOW_CARD) return finish(124);
   if (row.kind === SUBAGENT_ROW) return finish(row.status === "last" || row.status === "only" ? 56 : 48);
-  // Empty child copy is measured on mount; start with two body lines.
-  if (row.kind === SUBAGENT_EMPTY) return finish(2 * metrics().lineHeight);
+  // Empty child copy (blank while loading, one line after) is one body line.
+  if (row.kind === SUBAGENT_EMPTY) return finish(metrics().lineHeight);
   // The 27px disclosure line, and the live status lines in its place.
   // The running turn's line as its last row is the footer's slot (footerRow(), conversation.css
   // `.cv-worked.is-below`; transcriptGrid.ts MARK_FOOTER_SLOT), so the end-of-turn swap keeps its place.
@@ -5000,6 +5024,7 @@ import { laneNotice } from "./conversation/laneReport";
 import { receivedLook } from "./conversation/receivedLook";
 import { MESSAGE_PREVIEW_LINE_PT, messageLineLook } from "./conversation/messageLineLook";
 import { ROW_METRIC } from "./rowMetric";
+import { replyHeight } from "./replyHeight";
 import { isDiagram, isUnlabeledLang } from "./conversation/codeShape";
 import type { SurgeHold } from "./conversation/surgeHold";
 
