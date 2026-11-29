@@ -3912,9 +3912,9 @@ jobs:
   # Why: 2026-11-29-swift-test-fleet.md
   swift-test-fleet:
     needs: [path_route, push-head-preflight, web-bundles]
-    if: ${{ !cancelled() && !(github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && needs.path_route.outputs.swift == 'true' && needs.push-head-preflight.outputs.current == 'true' && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && vars.CI_CMUX_NEXT_SWIFT_TEST_STEP != '0' && github.event_name != 'pull_request' && needs.path_route.outputs.generated_host != 'swift-test' }}
+    if: ${{ !cancelled() && !(github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && needs.path_route.outputs.swift == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && vars.CI_CMUX_NEXT_SWIFT_TEST_STEP != '0' && github.event_name != 'pull_request' && needs.path_route.outputs.generated_host != 'swift-test' }}
     name: cmux-next swift test (build fleet)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux' }}
     permissions:
       contents: read
     timeout-minutes: 165
@@ -3927,22 +3927,22 @@ jobs:
             .github/actions/fleet-client
             scripts/ci/fleet_client_fetch.py
             scripts/ci/cmux-next-steps/swift-test-fleet-wait.sh
+            scripts/ci/reset-stale-submodules.sh
           persist-credentials: false
+      - run: scripts/ci/reset-stale-submodules.sh
       - id: fleet
         continue-on-error: true
         timeout-minutes: 3
         uses: ./.github/actions/fleet-client
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
-      - name: Run the swift test job as a fleet Mac step
-        id: run
+      - id: run
         env:
           REF: ${{ github.sha }}
           SWIFT_TARGETS: ${{ needs.path_route.outputs.swift_targets }}
           SWIFT_FILTER: ${{ needs.path_route.outputs.swift_filter }}
           SWIFT_PRIORITY_FILTER: ${{ needs.path_route.outputs.swift_priority_filter }}
           XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
-          SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
         run: bash scripts/ci/cmux-next-steps/swift-test-fleet-wait.sh
 
   swift-test:
