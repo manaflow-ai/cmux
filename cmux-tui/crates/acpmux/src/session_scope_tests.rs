@@ -148,9 +148,9 @@ fn the_scope_joins_the_sessions_slice_and_runs_the_harness_after_the_separator()
     assert_eq!(
         argv.join(" "),
         "/usr/bin/systemd-run --user --scope --quiet --collect \
-             --slice=acpmuxsessions.slice --description=acpmux session s1 \
-             -p MemoryMax=536870912 -p TasksMax=4096 -p CPUWeight=50 \
-             -p IOWeight=50 --"
+         --slice=acpmuxsessions.slice --description=acpmux session s1 \
+         -p MemoryMax=536870912 -p TasksMax=4096 -p CPUWeight=50 \
+         -p IOWeight=50 --"
     );
     // The probe stays out of the slice.
     let probe = scope_argv("/usr/bin/systemd-run", None, "acpmux scope probe", &props);
