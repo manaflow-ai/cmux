@@ -19,7 +19,6 @@ import { managedOf, valueOf } from "../store";
 import { ReadOnlyNotice } from "./ReadOnlyBanner";
 import { SearchField } from "./SearchField";
 import { TryOnSlot } from "./TryOnBar";
-import { DoctorNoticeSlot } from "./DoctorNotice";
 import { doctorTreatment } from "../customizeDoctor";
 import { SearchResults } from "./SearchResults";
 import { SectionList } from "./SectionList";
@@ -31,7 +30,7 @@ import { configureKeyStyle, KEY_STYLE_KEY, SHORTCUT_LAYOUT_KEY } from "../../../
 /// The doctor's banner lives in its card's module, a chunk read with its section (cardModules.tsx),
 /// so the page's startup script carries no card (lazyCards.test.ts): the banner reads it when drawn.
 const DoctorNoticeSlot = lazy(() =>
-  import("./CustomizeDoctorCard").then(({ DoctorNoticeSlot }) => ({ default: DoctorNoticeSlot })),
+  import("./DoctorNotice").then(({ DoctorNoticeSlot }) => ({ default: DoctorNoticeSlot })),
 );
 
 /**
