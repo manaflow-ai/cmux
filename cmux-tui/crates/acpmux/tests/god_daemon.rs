@@ -231,7 +231,8 @@ fn startup_axes(gauges: &Value) -> (Value, Value) {
     let (mut phases, mut marks) = (serde_json::Map::new(), serde_json::Map::new());
     for p in gauges["startup"].as_array().into_iter().flatten() {
         let Some(name) = p["name"].as_str() else { continue };
-        if MARKS.contains(&name) {
+        // A mark (a 0 ms phase, each startup step's end among them) says when, not how long.
+        if MARKS.contains(&name) || p["ms"].as_u64() == Some(0) {
             marks.insert(name.to_owned(), p["atMs"].clone());
             continue;
         }
@@ -762,17 +763,20 @@ impl Daemon {
         home: &Path,
         profile: Option<&Path>,
         session: &str,
-    ) -> (u64, u64) {
+    ) -> (u64, u64, Value) {
         let started = Instant::now();
         self.stop();
         let shutdown_ms = ms(started);
         *self = Self::start(scratch, home, profile);
+        let start_ms = ms(started).saturating_sub(shutdown_ms);
         let mut rpc = Rpc::connect(&self.socket);
         rpc.call(
             "initialize",
             json!({"protocolVersion": 1, "clientInfo": {"name": "restart-bench"}}),
         )
         .unwrap();
+        let initialized_ms = ms(started).saturating_sub(shutdown_ms + start_ms);
+        let attach_started = Instant::now();
         let attached = rpc.call(
             "_acpmux/attach",
             json!({"sessionId": session, "waitLogs": false, "limit": PAGE_LIMIT,
@@ -783,7 +787,17 @@ impl Daemon {
             attached["events"].as_array().is_some_and(|events| !events.is_empty()),
             "attach must return a usable transcript page: {attached}"
         );
-        (ms(started), shutdown_ms)
+        let total_ms = ms(started);
+        let attach_ms = ms(attach_started);
+        // Where a slow restart spent its time: the new daemon's own startup phases, read after
+        // the attach, so a breach names its phase (shutdown, start, initialize or attach).
+        let status = rpc.call("_acpmux/status", json!({})).unwrap_or_default();
+        let (phases, marks) = startup_axes(&status["gauges"]);
+        let split = json!({
+            "shutdownMs": shutdown_ms, "startMs": start_ms, "initializeMs": initialized_ms,
+            "attachMs": attach_ms, "startupPhasesMs": phases, "marksMs": marks,
+        });
+        (total_ms, shutdown_ms, split)
     }
 }
 
@@ -1270,7 +1284,7 @@ async fn run_with(shape: Shape, dhat: bool, batches: bool) -> Value {
         let status = rpc.call("_acpmux/status", json!({})).unwrap_or_default();
         let (startup_phases_ms, marks_ms) = startup_axes(&status["gauges"]);
         let (rss, peak_rss) = daemon.rss();
-        let (restart_chat_attach_ms, shutdown_ms) =
+        let (restart_chat_attach_ms, shutdown_ms, restart_split) =
             daemon.restart_to_chat_attach(&scratch, &home, profile.as_deref(), &god);
         drop(rpc);
         daemon.stop();
@@ -1313,6 +1327,7 @@ async fn run_with(shape: Shape, dhat: bool, batches: bool) -> Value {
             "settledSendLongestLine": settled_send_longest,
             "reconnectMs": reconnect_ms, "reconnectMedianMs": reconnect_median_ms,
             "restartChatAttachMs": restart_chat_attach_ms, "shutdownMs": shutdown_ms,
+            "restartSplit": restart_split,
             "rss": rss, "peakRss": peak_rss,
             "fixtureBytes": fixture_bytes, "homeBytes": home_bytes,
             "daemonAddedBytes": daemon_added, "daemonRemovedBytes": daemon_removed,
@@ -1355,7 +1370,8 @@ async fn god_and_small_homes_in_one_harness() {
         let restart_ms = result["restartChatAttachMs"].as_u64().unwrap_or(u64::MAX);
         assert!(
             restart_ms <= 2_000,
-            "Daemon restart -> chat attach exceeded 2 s: {restart_ms} ms; result={result}"
+            "Daemon restart -> chat attach exceeded 2 s: {restart_ms} ms; split={}; result={result}",
+            result["restartSplit"]
         );
         assert!(
             result["shutdownMs"].as_u64().unwrap_or(u64::MAX) <= 1_000,
