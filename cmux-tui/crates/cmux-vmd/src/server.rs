@@ -13,6 +13,7 @@
 //! GET    /v1/snapshots
 //! DELETE /v1/snapshots/{id}
 //! POST   /v1/snapshots/{id}/fork      same body as create (image ignored)
+//! GET    /v1/capacity                 counted capacity for placement (place.rs, vmd-capacity/v1)
 //! GET    /healthz                     (no token)
 //! /v1/vms..., /v1/templates...        cmux-platform's own-host contract (ownhost.rs)
 //! ```
@@ -55,6 +56,7 @@ pub fn router(host: Arc<Host>, own: Arc<OwnHost>, token: String) -> Router {
         .route("/v1/machines/{id}/files", get(read_file).put(write_file))
         .route("/v1/machines/{id}/exec", post(exec))
         .route("/v1/machines/{id}/ports", get(ports))
+        .route("/v1/capacity", get(capacity))
         .route("/v1/snapshots", get(snapshots))
         .route("/v1/snapshots/{id}", delete(remove_snapshot))
         .route("/v1/snapshots/{id}/fork", post(fork))
@@ -147,6 +149,10 @@ async fn resume(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult
 async fn snapshot(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult {
     let (snapshot, timing) = st.host.snapshot(&id).await?;
     Ok((StatusCode::CREATED, Json(json!({"snapshot": snapshot, "timing": timing}))).into_response())
+}
+
+async fn capacity(State(st): State<AppState>) -> ApiResult {
+    Ok(Json(st.host.capacity()).into_response())
 }
 
 async fn snapshots(State(st): State<AppState>) -> ApiResult {

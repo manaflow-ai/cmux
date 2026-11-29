@@ -9,9 +9,11 @@
 
 pub mod cmd;
 pub mod fc;
+pub mod fleet;
 pub mod host;
 pub mod net;
 pub mod ownhost;
+pub mod place;
 pub mod proto;
 pub mod provider;
 pub mod server;

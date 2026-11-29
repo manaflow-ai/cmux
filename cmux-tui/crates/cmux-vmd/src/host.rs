@@ -95,6 +95,19 @@ pub struct Config {
     /// Only a caller that drives the guest through this API should opt in: work the guest starts
     /// on its own (a background build, a model stream it holds) does not count as activity.
     pub idle_pause_seconds: u64,
+    /// The host's name in its capacity report (`GET /v1/capacity`); the kernel's hostname by default.
+    pub name: String,
+}
+
+/// The file in the root that drains a host from placement ([`Host::capacity`]).
+pub const DRAIN_FILE: &str = "drain";
+
+fn kernel_hostname() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .map(|s| s.trim().to_owned())
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "localhost".into())
 }
 
 impl Default for Config {
@@ -111,6 +124,7 @@ impl Default for Config {
             warm_slots: 8,
             max_mem_mib: 0,
             idle_pause_seconds: 0,
+            name: kernel_hostname(),
         }
     }
 }
@@ -522,6 +536,36 @@ impl Host {
         }
         st.reserved_mib += mib;
         Ok(Reservation { host: self, mib })
+    }
+
+    /// This host's counted capacity (`GET /v1/capacity`, [`crate::place::HostCapacity`]): what
+    /// placement across hosts reads. The same books [`Host::reserve`] checks a create against.
+    /// A `drain` file in the root marks the host as taking no new machine (`accepting: false`); a
+    /// create sent straight to it still works, so draining never breaks a caller that names the host.
+    pub fn capacity(&self) -> crate::place::HostCapacity {
+        let accepting = !self.cfg.root.join(DRAIN_FILE).exists();
+        let st = self.lock_state();
+        let held: u64 = st.machines.values().map(|m| u64::from(m.mem_mib)).sum();
+        let vcpus: u32 = st.machines.values().map(|m| u32::from(m.vcpus)).sum();
+        let running = st.machines.values().filter(|m| m.state == RunState::Running).count();
+        let total = mem_total_mib().unwrap_or(self.cfg.max_mem_mib);
+        let net_free =
+            (usize::from(net::MAX_SLOT) + 1).saturating_sub(st.slots.len() - st.warm.len());
+        crate::place::HostCapacity {
+            schema: crate::place::CAPACITY_SCHEMA.to_owned(),
+            host: self.cfg.name.clone(),
+            at_unix_ms: now_ms(),
+            accepting,
+            mem_total_mib: total,
+            reserve_mib: total.saturating_sub(self.cfg.max_mem_mib),
+            max_mem_mib: self.cfg.max_mem_mib,
+            committed_mib: held + st.reserved_mib,
+            vcpus_total: std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(0),
+            vcpus_committed: vcpus,
+            machines_running: running as u32,
+            machines_paused: (st.machines.len() - running) as u32,
+            net_slots_free: u32::try_from(net_free).unwrap_or(u32::MAX),
+        }
     }
 
     pub fn snapshots(&self) -> Vec<SnapshotMeta> {
