@@ -240,14 +240,27 @@ struct TerminalResizeProgramHoldTests {
     }
 
     /// The bound of a Reduce Motion press's terminal hold: its pane shows at the next tick, and a terminal whose program
-    /// never redraws takes its pane's new size within ``TerminalFramePresenter/resizeHoldTicks`` refreshes, so a busy
-    /// program never keeps its old picture for long.
+    /// never redraws takes its pane's new size within ``TerminalFramePresenter/resizeHoldTicks`` refreshes of its grid's
+    /// send, so a busy program never keeps its old picture for long. Counted in the presenter's refreshes (its display
+    /// link's), as RESIZE P0 23 and 24 are, not in test ticks, which a 60 Hz display or a late link runs ahead of (review of
+    /// f7d99d41, finding 3).
     @Test func aReduceMotionPressOfAProgramThatDoesNotRedrawShowsItsTerminalAtTheBound() async throws {
         let screen = try await Self.ringScreen(RingProgram(redraws: false))
         defer { screen.close() }
         screen.root.context.reduceMotionOverride = true
+        let presenter = TerminalFramePresenter.forWindow(screen.window)
+        let owners = screen.sessions.compactMap { $0.io as? AnnouncingTerminalIO }
+        try #require(owners.count == screen.sessions.count, "SETUP: a terminal's IO does not record its reports")
         let session = screen.sessions[1], view = session.surfaceView, host = session.view
         let oldHost = host.bounds.size
+        // p2's first size-only present: the refreshes from the one its grid went in.
+        var waited: UInt64?
+        presenter.presentingHook = { surface, state in
+            guard surface === view, state == GHOSTTY_HOST_FRAME_READY, waited == nil,
+                  let sent = owners[1].reports.withLock({ $0.last?.epoch }) else { return }
+            waited = presenter.currentEpoch &- sent
+        }
+        defer { presenter.presentingHook = nil }
 
         try #require(PaneResize.press("p2", .left, model: screen.model, view: screen.root), "Ctrl-Shift-H on p2 moved nothing")
         await TerminalKeyResizeFrameTests.commit() // the key's turn, its presenter pass and its commit
@@ -255,18 +268,17 @@ struct TerminalResizeProgramHoldTests {
             view.frameOwnership.ahead != nil && view.hostFrame(present: false) == GHOSTTY_HOST_FRAME_READY
         }
         try #require(drawn, "SETUP: Ghostty drew no frame of p2's new size before the tick")
-        var ticks = 0
-        repeat {
-            _ = screen.root.advanceFrame(1.0 / 120)
-            screen.root.layoutSubtreeIfNeeded() // sync-layout: the stepped frame's own layout pass, as the frame tick runs it
-            if ticks == 0 { #expect(host.bounds.width > oldHost.width, "p2's pane did not show its new size at the next tick") }
-            await TerminalKeyResizeFrameTests.refreshOfTime()
-            ticks += 1
-        } while !TerminalKeyResizeFrameTests.showsItsOwnFrame(session) && ticks < 12
-        #expect(TerminalKeyResizeFrameTests.showsItsOwnFrame(session) && ticks <= Int(TerminalFramePresenter.resizeHoldTicks),
-                "p2's terminal took its pane's new size after \(ticks) refreshes, not within the bound \(TerminalFramePresenter.resizeHoldTicks)")
+        _ = screen.root.advanceFrame(1.0 / 120)
+        screen.root.layoutSubtreeIfNeeded() // sync-layout: the stepped frame's own layout pass, as the frame tick runs it
+        #expect(host.bounds.width > oldHost.width, "p2's pane did not show its new size at the next tick")
+        await Self.waitForShownSizes(screen)
+        presenter.presentingHook = nil
         await TerminalKeyResizeFrameTests.settle(screen)
-        #expect(TerminalKeyResizeFrameTests.showsItsOwnFrame(session), "p2's terminal does not rest at its own frame")
+        #expect(TerminalKeyResizeFrameTests.showsItsOwnFrame(session), "p2's terminal never took its pane's new size")
+        let refreshes = try #require(waited, "SETUP: p2 showed no frame of its new size only (its program redrew?)")
+        print("RM press bound: p2's size only shown \(refreshes) refreshes after its grid went")
+        #expect(refreshes <= TerminalFramePresenter.resizeHoldTicks,
+                "p2's terminal took its pane's new size \(refreshes) refreshes after its grid went, not within the bound \(TerminalFramePresenter.resizeHoldTicks)")
     }
 
     /// RESIZE P0 23 (P2 of RESIZE P0 22, trace of film 034647): the hold's bound counts from the refresh in which the
