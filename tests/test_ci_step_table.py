@@ -3349,7 +3349,14 @@ class IosMacosLegTest(unittest.TestCase):
                 self.assertEqual(asked[0], "/repos/o/r/actions/runs/7/attempts/2/jobs?per_page=100&page=1")
 
     def test_it_fails_open(self) -> None:
-        self.assertEqual(self.state(RuntimeError("HTTP 403"))[0], "unknown")
+        # The fake refusal's "ios macos leg: unread (HTTP 403)" stays out of the job log: uncaptured, it read as a live
+        # 403 in base run 46224109531's linux leg (11-29), where ios-kit made no REST read at all.
+        import contextlib
+        import io
+
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(self.state(RuntimeError("HTTP 403"))[0], "unknown")
+        self.assertIn("ios macos leg: unread (HTTP 403)", err.getvalue())
         self.assertEqual(self.state([], {k: v for k, v in self.ENV.items() if k != "GITHUB_RUN_ID"}), ("unknown", []))
         import ios_macos_leg
 
