@@ -2,7 +2,7 @@
 import AppKit
 import ObjectiveC
 
-/// The remote Cocoa click probe (measurement builds, `CMUX_RC_CLICK_PROBE=1`; in-tree pages approach 4, MEASUREMENT
+/// The remote Cocoa click probe (measurement builds, `CMUX_NEXT_RC_CLICK_PROBE=1`; in-tree pages approach 4, MEASUREMENT
 /// BRANCH ONLY). A wheel event handed to the view under a remote page reaches the page, but a press does not
 /// (approaches/remote-cocoa rc-func-a2/b2: 9 of 9 presses unseen). This writes one `rc_click` line to the app's log at
 /// each place a left press passes before the page's own `RenderWidgetHostViewCocoa` forwards it to the host (Chromium's
@@ -24,9 +24,9 @@ import ObjectiveC
 enum ChromiumRemoteClickProbe {
     private static var installed = false
 
-    nonisolated static var isEnabled: Bool { ProcessInfo.processInfo.environment["CMUX_RC_CLICK_PROBE"] == "1" }
+    nonisolated static var isEnabled: Bool { ProcessInfo.processInfo.environment["CMUX_NEXT_RC_CLICK_PROBE"] == "1" }
 
-    /// Installs the probe once (the first remote page); nothing without `CMUX_RC_CLICK_PROBE=1`.
+    /// Installs the probe once (the first remote page); nothing without `CMUX_NEXT_RC_CLICK_PROBE=1`.
     static func installIfEnabled() {
         guard isEnabled, !installed else { return }
         installed = true
