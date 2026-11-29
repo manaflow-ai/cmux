@@ -7,7 +7,7 @@
 #   home=PATH aside_trees=N aside_gib=N aside_app_trees=N rivals_copies=N rivals_gib=N evict_pass_min=N|none unreadable=0|1
 #   host=NAME free_gib=N aside_trees=N aside_gib=N rivals_copies=N rivals_gib=N
 # Usage (any directory, on a fleet Mac): scripts/measure/disk-leftover-readback.sh [HOME...]
-set -uo pipefail
+set -o pipefail  # not -u: macOS /bin/bash 3.2 calls an empty "${a[@]}" unbound (cmux25..33, 2026-11-29)
 shopt -s nullglob
 kib() { du -sk "$@" 2>/dev/null | awk '{s += $1} END {print s + 0}'; }
 gib() { awk -v k="$1" 'BEGIN {printf "%.1f", k / 1048576}'; }

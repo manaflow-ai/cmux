@@ -128,6 +128,7 @@
 .github/workflows/cmux-next-hourly-full-tier.yml
 .github/workflows/cmux-next-ios-kit.yml
 .github/workflows/cmux-next-ios-verify-auto.yml
+.github/workflows/cmux-next-ios-verify-resume.yml
 .github/workflows/cmux-next-iphone-clips.yml
 .github/workflows/cmux-next-media.yml
 .github/workflows/cmux-next-motion-frames.yml
@@ -179,6 +180,7 @@
 .github/workflows/ios-app-store.yml
 .github/workflows/ios-appstore-upload.yml
 .github/workflows/ios-e2e.yml
+.github/workflows/ios-fast-verdict-dispatch.yml
 .github/workflows/ios-internal-nightly-trigger.yml
 .github/workflows/ios-internal-nightly.yml
 .github/workflows/ios-launch-tti-hosted.yml
@@ -393,6 +395,7 @@ Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/KillSwitchesTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SettingsModelsTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TipUpdateCheckTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppsTests/CustomizeChatPageTests.swift
+Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/LaunchSnapshotKeepsModelsTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextSettingsTests/**
 Packages/macOS/CmuxNext/Tests/CmuxNextSettingsTests/NowPlayingSettingTests.swift
 Packages/macOS/CmuxNext/app-ffi-pin.json
@@ -439,6 +442,7 @@ cmux-next-ios/App/CmuxMobileApp-Production.entitlements
 cmux-next-ios/App/CmuxMobileApp-TestFlight-Links.entitlements
 cmux-next-ios/App/CmuxMobileApp-TestFlight.entitlements
 cmux-next-ios/App/CmuxMobileApp.swift
+cmux-next-ios/App/Localizable.xcstrings
 cmux-next-ios/App/PrivacyInfo.xcprivacy
 cmux-next-ios/AppStoreReview/**
 cmux-next-ios/AppStoreReview/known-blockers.json
@@ -486,6 +490,7 @@ cmux-next-ios/rust/crates/**
 cmux-next-ios/rust/crates/cmux-mobile-link-ffi/Cargo.toml
 cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/lib.rs
 cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json
+cmux-next-ios/rust/crates/cmux-mobile-link/**
 cmux-next-ios/rust/crates/cmux-mobile-link/Cargo.toml
 cmux-next-ios/rust/crates/cmux-mobile-link/src/lib.rs
 cmux-next-ios/rust/crates/cmux-mobile-link/tests/roaming.rs
@@ -508,7 +513,6 @@ cmux-tui/Cargo.lock
 cmux-tui/Cargo.toml
 cmux-tui/README.md
 cmux-tui/bindings/RELEASING.md
-cmux-tui/bindings/codegen/swift_app/pick-python.sh
 cmux-tui/bindings/cpp/CMakeLists.txt
 cmux-tui/bindings/go/raw/client.go
 cmux-tui/bindings/go/raw/generated_types.go
