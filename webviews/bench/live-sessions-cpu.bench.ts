@@ -345,8 +345,8 @@ async function runArm(out: string, live: number, open: number) {
   } finally {
     for (const timer of timers) clearInterval(timer);
     await server.close().catch(() => {});
-    daemon.stop(true);
-    statics.stop(true);
+    await daemon.stop(true);
+    await statics.stop(true);
   }
 }
 
