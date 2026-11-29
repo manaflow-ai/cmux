@@ -48,6 +48,8 @@ os.environ["PR_STATUS_SETTLE_SECONDS"] = "0"  # no wait before the status commen
 FEAT_CMUX_NEXT_SKIPS = (
     "github.event.pull_request.base.ref != 'feat-cmux-next'",
     "!startsWith(github.event.pull_request.base.ref, 'feat-cmux-next')",
+    # The grouped form that also skips lane/ bases: !(startsWith(..., 'feat-cmux-next') || startsWith(..., 'lane/')).
+    "!(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next')",
 )
 
 
