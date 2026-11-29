@@ -2811,35 +2811,9 @@ async fn hub_carrier_a_pre_copied_chat_moves_only_its_tail_inside_the_freeze() {
     assert!(copied.staged_carried >= whole.bundle / 2, "{copied:?} vs {whole:?}");
 }
 
-/// How [`move_over_relay`] moves the chat.
-#[derive(Clone, Copy, PartialEq)]
-enum Way {
-    /// Whole, its control as op `move` to B's hook.
-    Whole,
-    /// Pre-copied, its control as op `move` to B's hook.
-    PreCopiedHub,
-    /// Pre-copied, its control from A's `_acpmux/transfer_hub` over B's parked stage circuit.
-    PreCopiedCircuit,
-}
-
-/// What one move over the relay measured, from its freeze (the begin) to its commit.
-#[derive(Debug)]
-struct MoveRun {
-    via: String,
-    dial_ms: Option<u64>,
-    bundle: u64,
-    pages: u64,
-    /// The pages read from the source inside the freeze: one round trip each.
-    page_reads: u64,
-    /// The pages the `move` body carried (`hub/transfer_inline.rs`): no round trip.
-    inline_pages: u64,
-    page_bytes: u64,
-    pages_ms: u64,
-    freeze_ms: u128,
-    carried_in_freeze: u64,
-    staged_carried: u64,
-    staging_ms: u128,
-}
+#[path = "hub_carrier/move_run.rs"]
+mod move_run;
+use move_run::{MoveRun, Way};
 
 async fn move_over_relay(way: Way) -> MoveRun {
     let precopy = way != Way::Whole;

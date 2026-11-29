@@ -47,6 +47,9 @@ use super::*;
 use cmux_json::JsonSet as _;
 use futures::future::BoxFuture;
 
+#[path = "transfer_inline.rs"]
+mod transfer_inline;
+
 /// The file in a move's directory naming the target daemon of a hub move.
 pub(super) const TO_HUB: &str = "to-hub";
 /// The page a pull asks for: its base64 fits a circuit frame ([`MAX_FRAME`]) with room.
@@ -445,7 +448,7 @@ impl Hub {
         };
         let paging = std::time::Instant::now();
         // The small files the source sent in the body answer their reads here: no round trip.
-        let mut pages = super::transfer_inline::Ahead::new(pages, transfer_id, body);
+        let mut pages = transfer_inline::Ahead::new(pages, transfer_id, body);
         let manifest = match (inline, pull) {
             (Some(manifest), _) => manifest.clone(),
             (None, Some(pull)) => pull_manifest(&mut pages, pull).await?,
@@ -811,9 +814,11 @@ impl Hub {
             && body.to_string().len() <= MAX_FRAME / 2
         {
             let mut ahead = body.clone();
-            let budget = super::transfer_inline::INLINE_PAGES_BUDGET;
-            let pages = self.inline_pages(transfer_id, &body["manifest"], budget);
-            if !pages.is_empty() {
+            let budget = transfer_inline::INLINE_PAGES_BUDGET;
+            // Read only for a parked circuit: a move the hub carries pulls its pages.
+            let parked = self.has_parked_move(stage_id);
+            let pages = parked.then(|| self.inline_pages(transfer_id, &body["manifest"], budget));
+            if let Some(pages) = pages.filter(|p| !p.is_empty()) {
                 ahead.set("pages", Value::Array(pages));
             }
             if ahead.to_string().len() > MAX_FRAME / 2 {

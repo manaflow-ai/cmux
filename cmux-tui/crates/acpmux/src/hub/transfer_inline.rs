@@ -4,14 +4,14 @@
 //! body arrived: one sequential round trip per file (`pull_files`), 105 ms each between clouds,
 //! so the pages phase was 110 to 345 ms of every cross-cloud freeze (super-highway bench,
 //! 2026-11-28). The source now reads the small files whole while it builds the body, through
-//! the same [`Server::transfer_read`] a `read` would answer (so the watch marks them paged and
+//! the same [`Hub::transfer_read`] a `read` would answer (so the watch marks them paged and
 //! read as it does for a pull), and sends them as `pages: [{path, data, next, eof}]`. The target
 //! answers those offset-0 reads from the body ([`Ahead`]) and pulls the rest as before, so the
 //! receive, the writes and the commit are the same steps: no turn is lost on either side.
 //!
 //! The wire stays version 1: an old target ignores `pages` and pulls every page.
 
-use super::transfer_pull::PageSource;
+use super::PageSource;
 use super::*;
 use futures::future::BoxFuture;
 use std::collections::HashMap;
@@ -20,7 +20,7 @@ use std::collections::HashMap;
 /// the manifest stay under a circuit frame's half.
 pub(super) const INLINE_PAGES_BUDGET: u64 = 1 << 20;
 
-impl Server {
+impl Hub {
     /// The files of `manifest` (whole, smallest first, at most `budget` raw bytes in all) read
     /// from the source's move `transfer_id` as `read` answers them, each with its `path`.
     pub(super) fn inline_pages(
