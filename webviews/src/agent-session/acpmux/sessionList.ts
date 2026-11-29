@@ -22,6 +22,8 @@ export type AcpmuxSessionEntry = {
   /** The icon it set (acpmux `icon`), drawn in place of its harness mark (`SessionMark`). */
   icon?: HarnessIconSpec;
   title?: string;
+  /** Where the title came from (acpmux `titleSource`): `kept` is a fork's, the name its chat showed. */
+  titleSource?: string;
   name?: string;
   harness?: string;
   /** The harness's own id for the chat (Claude Code's session id): the device chat index lists it too. */
@@ -362,6 +364,7 @@ export function sessionEntry(session: Record<string, any> & { sessionId: string 
     formerNames: formerNamesOf(session.formerNames),
     icon: parseSessionIcon(session.icon),
     title: session.title,
+    titleSource: text(session.titleSource),
     name: session.name,
     harness: session.harness,
     agentSessionId: text(session.agentSessionId),
@@ -542,6 +545,7 @@ export function sessionTitle(
   session: {
     displayName?: string;
     title?: string;
+    titleSource?: string;
     lastPrompt?: string;
     name?: string;
     peer?: string;
@@ -554,6 +558,11 @@ export function sessionTitle(
   // The name it was given (acpmux decides it: a given handle) reads everywhere first.
   const given = session.displayName?.trim();
   if (given) return given;
+  // A fork's title is the name its chat showed (acpmux titles.rs `KEPT`): it reads before the fork's
+  // `<name>-fork` handle, so a fork, a model change that forks the chat in its tab included, keeps the
+  // chat's name (Lucas, 2026-11-28).
+  const kept = session.titleSource === "kept" ? session.title?.trim() : undefined;
+  if (kept) return kept;
   const name = senderSessionName(session.name ?? "", session.peer);
   const bare = name.split("/").pop() ?? name;
   // acpmux names a session `agent` or `agent-N`, and a fork `<name>-fork`, also made unique with `-N`.
@@ -593,11 +602,14 @@ const shown = (value: unknown): string | undefined => {
 /**
  * A folderless workspace's private chat folder, `~/Library/Application Support/cmux/agent-home/<workspace-id>`
  * (AGENT-CWD-FOR-FOLDERLESS-WORKSPACE), or a DEV build's own,
- * `~/Library/Application Support/cmux-next/builds/<key>/agent-home/<workspace-id>` (BuildStatePaths `agentHome`).
+ * `~/Library/Application Support/cmux-next/builds/<key>/agent-home/<workspace-id>` (BuildStatePaths `agentHome`),
+ * or NIGHTLY's `~/Library/Application Support/cmux-next/agent-home/<workspace-id>` (persona walk P1 step 0a082d21).
  * It is not a project, so it is never shown by its id (cmux#53226: a tagged build listed its own by UUID).
  */
 export function isAgentHome(cwd: string | undefined): boolean {
-  return /\/Library\/Application Support\/(?:cmux|cmux-next\/builds\/[^/]+)\/agent-home(?:\/|$)/.test(cwd ?? "");
+  return /\/Library\/Application Support\/(?:cmux|cmux-next|cmux-next\/builds\/[^/]+)\/agent-home(?:\/|$)/.test(
+    cwd ?? "",
+  );
 }
 
 /**

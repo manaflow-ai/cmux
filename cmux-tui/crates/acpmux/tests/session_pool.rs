@@ -529,6 +529,72 @@ async fn a_hinted_switch_takes_a_hidden_session_that_was_never_listed() {
     assert_runs_on_pooled_host(&daemon, &third, &pooled_fake);
 }
 
+/// A create's answer says how it got its agent (`_meta.acpmux.startPool`): `cold` when nothing
+/// was pooled for its shape, `warm` when it took the pooled agent, so a Cloud start's
+/// `session_new` phase tells an agent boot from a warm take (goal `cloud-instant-start`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_create_answer_says_whether_its_agent_came_warm() {
+    let daemon = Daemon::new("startpool", 0);
+    let mut rpc = daemon.rpc().await;
+    let home = daemon.home.clone();
+    let create = |harness: &str| json!({"cwd": home, "mcpServers": [], "_meta": {"acpmux": {"harness": harness}}});
+    let cold = rpc.call("session/new", create("fake")).await;
+    assert_eq!(cold["_meta"]["acpmux"]["startPool"], "cold", "{cold}");
+
+    let warmed =
+        rpc.call("_acpmux/prewarm", json!({"harness": "fakeb", "cwd": home, "wait": true})).await;
+    assert_eq!(warmed["accepted"], true, "{warmed}");
+    wait_pool_ready(&mut rpc, "fakeb").await;
+    let warm = rpc.call("session/new", create("fakeb")).await;
+    let id = warm["sessionId"].as_str().expect("session id");
+    assert!(taken(&daemon, id), "{warm}");
+    assert_eq!(warm["_meta"]["acpmux"]["startPool"], "warm", "{warm}");
+}
+
+/// An `unshaped` create's answer names the pool rules it failed (`startPoolWhy`): a Claude
+/// Code start from a connection that proved no person is `not_person` (the bench's misses and,
+/// we expect, a Cloud VM's chats: its daemon's socket proves no person). Proved, it is pooled.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unshaped_create_says_which_pool_rule_it_failed() {
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_claude.py");
+    let fakeb = json!({"kind": "claude-stdio", "family": "claude", "argv": ["python3", fake]});
+    let daemon = Daemon::with_fakeb_proven("why", &fakeb);
+    let home = daemon.home.clone();
+    let create = json!({"cwd": home, "mcpServers": [], "_meta": {"acpmux": {"harness": "fakeb"}}});
+    let mut script = daemon.rpc().await;
+    let unshaped = script.call("session/new", create.clone()).await;
+    assert_eq!(unshaped["_meta"]["acpmux"]["startPool"], "unshaped", "{unshaped}");
+    assert_eq!(unshaped["_meta"]["acpmux"]["startPoolWhy"], "not_person", "{unshaped}");
+
+    let mut person = daemon.rpc().await;
+    person.prove().await;
+    let cold = person.call("session/new", create).await;
+    assert_eq!(cold["_meta"]["acpmux"]["startPool"], "cold", "{cold}");
+    assert!(cold["_meta"]["acpmux"].get("startPoolWhy").is_none(), "{cold}");
+}
+
+/// A Cloud machine's cmux daemon relays the person's start over the unix socket, which proves no
+/// person, tagged `priority: interactive` (cmux-tui-core `person_priority_tags`): that create
+/// may take the pool's warm Claude Code. An untagged script's create still may not.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_interactive_tagged_script_create_may_take_the_pool() {
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_claude.py");
+    let fakeb = json!({"kind": "claude-stdio", "family": "claude", "argv": ["python3", fake]});
+    let daemon = Daemon::with_fakeb_proven("tagged", &fakeb);
+    let home = daemon.home.clone();
+    let mut script = daemon.rpc().await;
+    let tagged = json!({"cwd": home, "mcpServers": [],
+        "_meta": {"acpmux": {"harness": "fakeb", "tags": {"priority": "interactive"}}}});
+    let cold = script.call("session/new", tagged).await;
+    assert_eq!(cold["_meta"]["acpmux"]["startPool"], "cold", "{cold}");
+    assert!(cold["_meta"]["acpmux"].get("startPoolWhy").is_none(), "{cold}");
+
+    let background = json!({"cwd": home, "mcpServers": [],
+        "_meta": {"acpmux": {"harness": "fakeb", "tags": {"priority": "background"}}}});
+    let unshaped = script.call("session/new", background).await;
+    assert_eq!(unshaped["_meta"]["acpmux"]["startPoolWhy"], "not_person", "{unshaped}");
+}
+
 /// The one pooled host's record, once an ended entry's record is gone (a read of the pool's
 /// folder lists them in no order).
 async fn one_pool_record(daemon: &Daemon) -> Value {
@@ -543,27 +609,41 @@ async fn one_pool_record(daemon: &Daemon) -> Value {
     }
 }
 
-/// Only a bound chat may hold a Claude setup token so Disconnect can withdraw it.
+/// A Claude token naming its connection binding is warmed, and its start takes the warmed agent
+/// (cmux#64930); Disconnect withdraws the binding from the chat, and a withdrawal before any start
+/// ends the pooled agent warmed with it.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_claude_setup_token_is_withdrawable_after_its_bound_start() {
+async fn a_bound_claude_token_is_warmed_taken_and_withdrawable() {
     let fake_claude = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_claude.py");
-    let fakeb =
-        json!({"kind": "claude-stdio", "family": "claude", "argv": ["python3", fake_claude]});
+    // `system/init` only when a turn starts, as Claude Code sends it: the fake's default sends it
+    // at `initialize`, a turn that never ends, which holds the withdrawal `host_pending` whenever
+    // it lands first.
+    let fakeb = json!({"kind": "claude-stdio", "family": "claude", "argv": ["python3", fake_claude],
+        "env": {"FAKE_CLAUDE_INIT_ON_TURN": "1"}});
     let daemon = Daemon::with_fakeb_proven("cred", &fakeb);
     let mut rpc = daemon.rpc().await;
     rpc.prove().await;
     let binding = format!("claude-token:{}", "a".repeat(64));
     let credentials =
         json!({"env": {"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat-fixture"}, "connection": binding});
-    let warmed = rpc
-        .call(
-            "_acpmux/prewarm",
-            json!({"harness": "fakeb", "cwd": daemon.home, "wait": true, "credentials": credentials}),
-        )
-        .await;
-    assert_eq!(warmed["accepted"], false);
-    assert!(daemon.pool_records().is_empty());
+    let prewarm = json!({"harness": "fakeb", "cwd": daemon.home, "wait": true,
+        "credentials": credentials});
+    let method = "agent/credentials.update";
 
+    // Withdrawn before any start: the warmed agent ends.
+    let warmed = rpc.call("_acpmux/prewarm", prewarm.clone()).await;
+    assert_eq!(warmed["accepted"], true, "{warmed}");
+    one_pool_record(&daemon).await;
+    rpc.call(method, json!({"withdrawBindings": [binding]})).await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !daemon.pool_records().is_empty() {
+        assert!(Instant::now() < deadline, "the withdrawn binding's pooled agent still runs");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // Warmed again, then the bound start takes it.
+    let warmed = rpc.call("_acpmux/prewarm", prewarm).await;
+    assert_eq!(warmed["accepted"], true, "{warmed}");
     let started = rpc
         .call(
             "session/new",
@@ -573,15 +653,34 @@ async fn a_claude_setup_token_is_withdrawable_after_its_bound_start() {
         )
         .await;
     let session = started["sessionId"].as_str().expect("session id");
-    assert!(!taken(&daemon, session));
+    assert!(taken(&daemon, session), "the bound start takes the agent warmed with its token");
 
-    let method = "agent/credentials.update";
     let status = rpc.call(method, json!({"sessionId": session})).await;
     assert_eq!(status["connection"], binding);
     assert_eq!(status["held"], true);
     rpc.call(method, json!({"withdrawBindings": [binding]})).await;
     let status = rpc.call(method, json!({"sessionId": session})).await;
     assert_eq!(status["held"], false);
+}
+
+/// A Cloud chat's Claude start names its team route (session env); only a hint naming it serves it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claude_team_route_start_takes_the_hint_that_names_it() {
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_claude.py");
+    let fakeb = json!({"kind": "claude-stdio", "family": "claude", "argv": ["python3", fake]});
+    let daemon = Daemon::with_fakeb_proven("team", &fakeb);
+    let mut rpc = daemon.rpc().await;
+    rpc.prove().await;
+    let start = json!({"cwd": daemon.home, "mcpServers": [],
+        "_meta": {"acpmux": {"harness": "fakeb", "claudeTeamRoute": true}}});
+    for team in [false, true] {
+        let hint =
+            json!({"harness": "fakeb", "cwd": daemon.home, "wait": true, "claudeTeamRoute": team});
+        assert_eq!(rpc.call("_acpmux/prewarm", hint).await["accepted"], true);
+        wait_pool_ready(&mut rpc, "fakeb").await;
+        let started = rpc.call("session/new", start.clone()).await;
+        assert_eq!(taken(&daemon, started["sessionId"].as_str().unwrap()), team, "{started}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -994,6 +1093,55 @@ async fn a_scripts_claude_chat_starts_cold_without_suggestions_and_leaves_the_wa
         "the person's Claude Code had no suggestions (pid {person_pid}; log {log:?})"
     );
     let _ = std::fs::remove_file(&init_log);
+}
+
+/// A Codex bridge reads the suggestion switch when its process starts. The person's warm
+/// bridge stays available after a script creates a chat, whichever setting it read.
+#[tokio::test(flavor = "multi_thread")]
+async fn codex_prompt_suggestions_follow_the_caller_and_the_global_setting() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bin = tempfile::tempdir().unwrap();
+    let codex = bin.path().join("codex");
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_codex_app_server.py"), &codex)
+        .unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let profile = json!({"family": "codex", "argv": [codex, "app-server"]});
+    for enabled in [true, false] {
+        let settings = json!({"agents": {"promptSuggestions": enabled}});
+        let tag = if enabled { "cdxon" } else { "cdxoff" };
+        let daemon = Daemon::with_all(tag, 0, &profile, Some(settings), false, true);
+        let mut script = daemon.rpc().await;
+        let warm = script
+            .call("_acpmux/prewarm", json!({"harness": "fakeb", "cwd": daemon.home, "wait": true}))
+            .await;
+        assert_eq!(warm["accepted"], true, "{warm}");
+        wait_pool_ready(&mut script, "fakeb").await;
+        let pooled = one_pool_record(&daemon).await;
+        let mut person = daemon.rpc().await;
+        person.prove().await;
+        for (rpc, is_person) in [(&mut script, false), (&mut person, true)] {
+            let (id, _) = new_session(rpc, &daemon.home, "fakeb").await;
+            assert_eq!(taken(&daemon, &id), is_person);
+            if is_person {
+                assert_runs_on_pooled_host(&daemon, &id, &pooled);
+            }
+            let reply = rpc
+                .call(
+                    "session/prompt",
+                    json!({"sessionId": id, "prompt": [{"type":"text","text":"hi"}]}),
+                )
+                .await;
+            assert_eq!(reply["stopReason"], "end_turn", "{reply}");
+            let info = rpc.call("_acpmux/info", json!({"sessionId": id})).await;
+            let options = info["configOptions"].as_array().unwrap_or_else(|| panic!("{info}"));
+            assert_eq!(
+                options.iter().any(|option| option["id"] == "prompt-suggestions"),
+                is_person && enabled,
+                "is_person={is_person}, global={enabled}: {options:?}"
+            );
+        }
+    }
 }
 
 /// `sessions.allowFullAccess` off: a pooled chat whose harness started in full access on its own

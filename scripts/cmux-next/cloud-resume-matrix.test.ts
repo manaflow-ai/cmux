@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 import type { ProviderAdapter } from "./resume-slo-provider.ts";
 import { cliExecResult } from "./cloud-journey.ts";
@@ -353,4 +354,14 @@ describe("the resume arm's route (run 45389803263: every resume sample read HTTP
     const e = await matrix.resumeRouteCall("https://platform.example", "vm_1", auth, answering(409, { code: "machine.conflict" })).catch((x: Error) => x);
     expect(armUnavailable((e as Error).message)).toBe(false);
   });
+});
+
+test("a hold signs in again before its read: a 3600 s hold outlives the hour-long Stack token (runs 46183236460, 46183263817 read `unread` 7 of 7)", () => {
+  const src = readFileSync(new URL("./cloud-resume-matrix.ts", import.meta.url), "utf8");
+  const hold = src.indexOf("await sleep(pause_s * 1000);");
+  const refresh = src.indexOf("await deps.refreshAuth?.();", hold);
+  const read = src.indexOf("pause did not hold", hold);
+  expect(hold).toBeGreaterThan(0);
+  expect(refresh).toBeGreaterThan(hold);
+  expect(refresh).toBeLessThan(read);
 });
