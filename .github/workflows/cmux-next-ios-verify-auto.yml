@@ -562,8 +562,14 @@ jobs:
             # conclusion decides, not the run's.
             [[ "$conclusion" =~ ^(failure|cancelled)$ && "$attempt" -lt 3 && "$id" != "$GITHUB_RUN_ID" ]] || continue
             (( n + v < CATCH_UP_MAX )) || break
-            job="$(gh api "repos/$REPO/actions/runs/$id/jobs" \
-              --jq '.jobs[] | select(.name == "cmux ios verify" and .conclusion == "failure") | .id' 2>/dev/null | head -n 1)"
+            # Guarded and pipe-free: under the runner's `bash -e` with pipefail, a failed jobs read inside a bare
+            # `job="$(gh api ... 2>/dev/null | head -n 1)"` ended the step with exit 1 and no output (run 46298059257,
+            # job 141456450312), turning the base red. One unreadable run is skipped, not fatal.
+            if ! job="$(gh api "repos/$REPO/actions/runs/$id/jobs" \
+                 --jq 'first(.jobs[] | select(.name == "cmux ios verify" and .conclusion == "failure") | .id) // empty' 2>/dev/null)"; then
+              echo "::warning title=cmux ios verify (auto)::could not read the jobs of run $id; skipped it"
+              continue
+            fi
             [[ "$job" =~ ^[0-9]+$ ]] || continue
             if gh run rerun "$id" --job "$job" --repo "$REPO"; then
               v=$((v + 1))
