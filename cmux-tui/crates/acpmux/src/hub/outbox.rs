@@ -46,8 +46,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
-use super::outbox_reserve::{RESERVE_BYTES, make_reserve, reserve_path};
+pub(crate) mod reserve;
 use crate::rpc::RpcError;
+use reserve::{RESERVE_BYTES, make_reserve, reserve_path};
 
 /// How long a delivered or failed message stays readable by `send --status`.
 pub const KEEP_SETTLED_MS: u64 = 24 * 60 * 60 * 1000;
