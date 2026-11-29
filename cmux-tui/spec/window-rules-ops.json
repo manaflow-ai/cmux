@@ -47,6 +47,12 @@
       "The workspace, screen and group verbs' rules (cmux-window-rules `workspaces`): bulk closes and",
       "their question, the question each destructive action asks, description and status writes, a",
       "workspace's directory, going to a group, a group's chain, screen closes and moves."
+    ],
+    "Close": [
+      "What a close asks first and whether it earns an undo toast (cmux-window-rules `close`)."
+    ],
+    "Launch": [
+      "Where a launch lands and whether its snapshot is stale (cmux-window-rules `launch`, cmuxterm-hq#12660)."
     ]
   },
   "types": {
@@ -340,7 +346,75 @@
     },
     "GroupRow": {"file": "Workspaces", "access": "internal", "conforms": ["Encodable"], "fields": [["id", "String"], ["pending", "Bool"]]},
     "ScreenClose": {"file": "Workspaces", "doc": "Which screens a screen close verb takes.", "conforms": ["Encodable", "Sendable"], "cases": ["others", "toRight", "toLeft"]},
-    "GroupScreen": {"file": "Workspaces", "access": "internal", "conforms": ["Encodable"], "fields": [["group", "String?"], ["pinned", "Bool"]]}
+    "GroupScreen": {"file": "Workspaces", "access": "internal", "conforms": ["Encodable"], "fields": [["group", "String?"], ["pinned", "Bool"]]},
+    "ClosingTab": {"file": "Close", "hand": true, "fields": [["kind", "String"], ["dead", "Bool"], ["page", "Bool"], ["newTabPage", "Bool"], ["url", "String?"], ["unsentDraft", "Bool"], ["agentAtWork", "Bool"], ["agent", "String?"], ["statusWorking", "Bool"]]},
+    "Toast": {"file": "Close", "hand": true, "fields": [["decision", "String"]]},
+    "Warnings": {
+      "file": "Close", "doc": "The close warning settings (`app.warnBeforeClosingTab`, `app.warnBeforeClosingAgentSession`).",
+      "conforms": ["Encodable", "Equatable", "Sendable"], "init": true, "fields": [["warnTab", "Bool"], ["warnAgent", "Bool"]]
+    },
+    "Reads": {"file": "Close", "hand": true, "fields": [["agents", "[String?]"], ["others", "[Int]"]]},
+    "Reads.ProgramFacts": {"fields": [["commandSinceMs", "UInt64?"], ["promptSinceMs", "UInt64?"], ["agentDone", "Bool?"], ["programStatus", "Bool"]]},
+    "TerminalAnswer": {
+      "file": "Close", "doc": "What the daemon said one asked terminal runs.", "conforms": ["Encodable", "Equatable", "Sendable"], "init": true,
+      "fields": [
+        ["title", "String", {"doc": "The tab's title, named when the terminal gave no answer."}],
+        ["answered", "Bool", {"doc": "False: no answer in time, which never confirms that no program runs."}],
+        ["program", "String?", {"doc": "The foreground program; nil for the shell only."}]
+      ]
+    },
+    "Warning": {"file": "Close", "hand": true, "fields": [["kind", "String"], ["name", "String?"], ["programs", "[String]?"], ["unanswered", "[String]?"]]},
+    "CloseReadsAnswer": {"file": "Close", "access": "internal", "conforms": ["Decodable"], "fields": [["reads", "Reads?"]]},
+    "CloseWarningAnswer": {"file": "Close", "access": "internal", "conforms": ["Decodable"], "fields": [["warning", "Warning?"]]},
+    "LaunchSnapshotFacts": {
+      "file": "Launch", "doc": "What the app knows of the snapshot it drew before the daemon answered, and of the daemon that answered.",
+      "conforms": ["Encodable", "Equatable", "Sendable"], "init": true,
+      "fields": [
+        ["snapshotSession", "String?", {"doc": "The snapshot tree's registry id (its session); nil from an older daemon's file."}],
+        ["liveSession", "String?", {"doc": "The live daemon's registry id."}],
+        ["shown", "String?", {"doc": "The workspace the launch window showed from the snapshot."}],
+        ["listed", "[String]", {"doc": "Every workspace the launch window listed from the snapshot."}],
+        ["live", "[String]", {"doc": "Those of `shown` and `listed` the live tree has."}]
+      ]
+    },
+    "TabStanding": {
+      "file": "Launch", "doc": "The saved tab in the live tree: listed and running, listed with its process ended (the daemon relaunches it), or not listed.",
+      "conforms": ["Encodable", "Sendable"], "cases": ["live", "ended", "gone"]
+    },
+    "LaunchLast": {"file": "Launch", "access": "internal", "conforms": ["Encodable"], "init": true, "fields": [["kind", "String"], ["workspace", "String?", {"default": null}], ["pane", "String?", {"default": null}], ["tab", "String?", {"default": null}]]},
+    "LaunchAnswer": {"file": "Launch", "access": "internal", "conforms": ["Decodable"], "fields": [["kind", "String"], ["why", "String?"], ["workspace", "String?"], ["pane", "String?"], ["tab", "String?"]]},
+    "FrontSaved": {"file": "Launch", "access": "internal", "conforms": ["Encodable"], "fields": [["dead", "Bool"], ["relaunch", "Bool"]]},
+    "FrontLive": {"file": "Launch", "access": "internal", "conforms": ["Encodable"], "fields": [["home", "Bool"], ["tab", "FrontSaved?"]]},
+    "PendingHome": {
+      "file": "Launch", "conforms": ["Encodable", "Equatable", "Sendable"], "init": true,
+      "doc": "What a relaunch's pending Home landing reads (cmux-window-rules `launch::pending_home`): the saved front window it is for, the active window, whether the front window is open, Home's workspace is listed, and whether the front window shows another workspace or page than the restore did, now (`moved`) or at any time since (`movedSinceRestore`, latched by the window: leaving and coming back still drops the landing).",
+      "fields": [["window", "String"], ["active", "String?"], ["windowOpen", "Bool"], ["homeReady", "Bool"], ["moved", "Bool"], ["movedSinceRestore", "Bool"]]
+    },
+    "FreshFacts": {
+      "file": "Launch", "doc": "What the app knows when a launch decides whether it opens something fresh (cmux-window-rules `launch::FreshFacts`).",
+      "conforms": ["Encodable", "Equatable", "Sendable"], "init": true,
+      "fields": [
+        ["emptyTree", "Bool", {"doc": "The tree has no workspace of the person's own (`needsFirstWorkspace`, read with the Home `ensure_home` named)."}],
+        ["noSavedWindowOpen", "Bool", {"doc": "Saved windows exist and none of them is open (#31514)."}],
+        ["classicHome", "Bool"],
+        ["homeEnsured", "Bool", {"doc": "`ensure_home` named a Home workspace."}],
+        ["homeNotEnsuredYet", "Bool", {"doc": "An `ensure_home` is in flight, or this launch ensures Home and none answered yet."}]
+      ]
+    },
+    "FreshLanding": {
+      "file": "Launch", "doc": "What a launch opens fresh (cmux-window-rules `launch::fresh_landing`).", "conforms": ["Decodable", "Sendable"],
+      "cases": [
+        ["home", "Home, the Chief's workspace."], ["newTab", "A new workspace on its New Tab page."],
+        ["waitForHome", "Nothing yet: ask again once the facts change."],
+        ["saved", "Nothing fresh: the saved windows reopen (``launchLanding(front:workspace:)``)."]
+      ]
+    },
+    "UndoState": {"file": "ClosedHistory", "hand": true, "fields": [["expected", "[UndoState.Expected]"]]},
+    "UndoState.Tab": {"fields": [["id", "String"], ["index", "Int"]]},
+    "UndoState.Expected": {"fields": [["token", "UInt64"], ["tabs", "[UndoState.Tab]"], ["panes", "[String]"], ["costly", "Bool"], ["items", "[String]"], ["recorded", "Int"]]},
+    "UndoOutcome": {"file": "ClosedHistory", "access": "internal", "conforms": ["Decodable"], "fields": [["outcome", "String"], ["dropped", "[UInt64]?"]]},
+    "RecordedItem": {"file": "ClosedHistory", "hand": true, "fields": [["id", "String"], ["kind", "String"], ["pane", "String?"], ["tabs", "Int"]]},
+    "UndoRecorded": {"file": "ClosedHistory", "access": "internal", "conforms": ["Decodable"], "fields": [["matched", "[Bool]"], ["settled", "[Settled]"]]}
   },
   "ops": {
     "window_target_ordinal": {
@@ -596,6 +670,55 @@
     "window_workspace_screen_group_move": {
       "file": "Workspaces", "method": "screenGroupMoveAnswer", "access": "internal",
       "params": [["_ group", "String"], ["forward", "Bool"], ["screens", "[GroupScreen]"]], "reply": "Index", "returns": "index"
+    },
+    "window_close_toast": {
+      "file": "Close", "method": "closeToast", "doc": "Whether closing `tabs` together earns the undo toast; nil when the FFI does not answer.",
+      "params": [["_ tabs", "[ClosingTab]"]], "reply": "Toast"
+    },
+    "window_close_reads": {
+      "file": "Close", "method": "closeReadsAnswer", "access": "internal",
+      "params": [["_ tabs", "[ClosingTab]"], ["warnTab", "Bool"], ["warnAgent", "Bool"]], "reply": "CloseReadsAnswer"
+    },
+    "window_close_warning": {
+      "file": "Close", "method": "closeWarningAnswer", "access": "internal",
+      "params": [["agents", "[String?]"], ["answers", "[TerminalAnswer]"], ["unansweredAsks", "Bool"], ["warnTab", "Bool"], ["warnAgent", "Bool"]],
+      "reply": "CloseWarningAnswer"
+    },
+    "window_close_known_to_ask": {
+      "file": "Close", "method": "knownToAsk", "access": "internal",
+      "params": [["reads", "Reads"], ["tabs", "[Reads.ProgramFacts]"], ["warnTab", "Bool"], ["warnAgent", "Bool"]],
+      "reply": {"ask": "Bool"}, "returns": "ask", "or": false
+    },
+    "window_launch_snapshot_verdict": {
+      "file": "Launch", "method": "launchSnapshotVerdict", "access": "internal",
+      "params": [["_ facts", "LaunchSnapshotFacts"]], "request": "whole", "reply": {"verdict": "String"}, "returns": "verdict"
+    },
+    "window_launch_landing": {
+      "file": "Launch", "method": "launchLandingAnswer", "access": "internal", "sample": {"last": {"kind": "nothing"}, "workspaceLive": false, "tab": "gone"},
+      "params": [["last", "LaunchLast"], ["workspaceLive", "Bool"], ["tab", "TabStanding"]], "reply": "LaunchAnswer"
+    },
+    "window_launch_front_landing": {
+      "file": "Launch", "method": "frontLandingAnswer", "access": "internal",
+      "params": [["page", "String?"], ["workspace", "String?"], ["pane", "String?"], ["tab", "String?"], ["live", "FrontLive?"]],
+      "reply": {"landing": "LaunchAnswer?"}, "returns": "landing"
+    },
+    "window_launch_pending_home": {
+      "file": "Launch", "method": "pendingHomeStep", "access": "internal",
+      "params": [["_ facts", "PendingHome"]], "request": "whole", "reply": {"step": "String", "window": "String?"}, "returns": ["step", "window"]
+    },
+    "window_launch_fresh_landing": {
+      "file": "Launch", "method": "freshLandingAnswer", "access": "internal",
+      "params": [["_ facts", "FreshFacts"]], "request": "whole", "reply": {"kind": "FreshLanding"}, "returns": "kind"
+    },
+    "window_close_undo_expect": {
+      "file": "ClosedHistory", "method": "expectCloseAnswer", "access": "internal",
+      "params": [["_ state", "UndoState"], ["token", "UInt64"], ["tabs", "[UndoState.Tab]"], ["panes", "[String]"], ["costly", "Bool"]],
+      "reply": {"state": "UndoState", "announced": "UndoOutcome"}, "returns": ["state", "announced"]
+    },
+    "window_close_undo_record": {
+      "file": "ClosedHistory", "method": "recordClosedAnswer", "access": "internal",
+      "params": [["_ state", "UndoState"], ["items", "[RecordedItem]"]],
+      "reply": {"state": "UndoState", "recorded": "UndoRecorded"}, "returns": ["state", "recorded"]
     }
   }
 }

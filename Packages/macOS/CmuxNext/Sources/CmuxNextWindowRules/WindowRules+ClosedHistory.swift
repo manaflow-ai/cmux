@@ -95,11 +95,8 @@ extension WindowRules {
     /// Nil when the FFI does not answer (nothing waits).
     public func expectClose(_ state: UndoState, token: UInt64, tabs: [(id: String, index: Int)], panes: [String],
                             costly: Bool) -> (state: UndoState, announced: Announced)? {
-        struct Request: Encodable { var state: UndoState, token: UInt64, tabs: [UndoState.Tab], panes: [String], costly: Bool }
-        struct Outcome: Decodable { var outcome: String, dropped: [UInt64]? }
-        struct Reply: Decodable { var state: UndoState, announced: Outcome }
-        let request = Request(state: state, token: token, tabs: tabs.map { UndoState.Tab(id: $0.id, index: $0.index) }, panes: panes, costly: costly)
-        guard let reply = call("window_close_undo_expect", request, as: Reply.self) else { return nil }
+        guard let reply = expectCloseAnswer(state, token: token, tabs: tabs.map { UndoState.Tab(id: $0.id, index: $0.index) },
+                                            panes: panes, costly: costly) else { return nil }
         let announced: Announced = switch reply.announced.outcome {
         case "empty": .empty
         case "repeated": .repeated
@@ -126,11 +123,7 @@ extension WindowRules {
     /// Files each recorded item under its waiting gesture: whether one took each item, and the
     /// gestures that settled. Nil when the FFI does not answer.
     public func recordClosed(_ state: UndoState, items: [RecordedItem]) -> (state: UndoState, matched: [Bool], settled: [Settled])? {
-        struct Request: Encodable { var state: UndoState, items: [RecordedItem] }
-        struct Recorded: Decodable { var matched: [Bool], settled: [Settled] }
-        struct Reply: Decodable { var state: UndoState, recorded: Recorded }
-        guard let reply = call("window_close_undo_record", Request(state: state, items: items), as: Reply.self) else { return nil }
-        return (reply.state, reply.recorded.matched, reply.recorded.settled)
+        recordClosedAnswer(state, items: items).map { ($0.state, $0.recorded.matched, $0.recorded.settled) }
     }
 
     /// How a settled close's toast shows.
