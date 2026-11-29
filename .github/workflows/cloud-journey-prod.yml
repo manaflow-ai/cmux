@@ -199,6 +199,13 @@ jobs:
             # The session records' words when the login is refused before any text (run 46109302040, 04:47Z: ten
             # "claude.system.api_retry: attempt N/14 rate_limit" and a usage_limits record, then no reply in 300 s;
             # the gate read "reply no" and kept the login, so the next hour spent another 300 s on it).
+            # A login run whose every slot was spent goes on to the team's model route by itself (claude-login-pool.ts's
+            # team-mode fallback; run 46235291578 replied that way at 06:47Z). When that fallback found no team upstream
+            # (team gateway offline: run 46239718110, 07:49Z, "team-mode fallback: infra: team upstream missing") its
+            # error still carries "usage limit", which read as spent and moved every later tick to the machine route's
+            # skip. No login run could follow, so the gate never read a newer one: from 08:49Z every tick was a skip with
+            # no sample. That run says the team route was down; the login route is the one that tries it again.
+            elif grep -q "team-mode fallback: infra: team upstream missing" <<<"$full"; then replied=team-down
             elif grep -Eqi "usage limit|hit your (session |weekly |opus )?limit|(5-hour|weekly|session) limit|limit reached|api_retry: attempt [0-9]+/[0-9]+ rate_limit|usage_limits=[1-9]" <<<"$full"; then replied=spent
             fi
             verdict="$c, reply $replied (run $id)"; break
@@ -288,7 +295,8 @@ jobs:
           # zig-global-cache keys it by job, Zig version and week, and saves once per key.
           use-cache: false
       - name: Restore the Zig global cache
-        if: env.SELECTED == 'true'
+        # A skipped tick has no setup-zig, so `zig env` exits 127 and turns the skip red (run 46249286032, 09:47Z).
+        if: env.SELECTED == 'true' && steps.gate.outputs.skip != 'true'
         uses: ./.github/actions/zig-global-cache
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         if: env.SELECTED == 'true' && steps.gate.outputs.skip != 'true'
