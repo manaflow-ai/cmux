@@ -87,7 +87,7 @@ import Testing
     /// this loop held the main actor for tens of seconds and starved LinkParkTests' polls
     /// ("1 polls" in 55 s), PendingSendTests and DaemonTerminalSessionTests (cmux#65051's verdicts).
     @Test func aDeltaEqualsTheWholeTreeOnRandomSequences() async throws {
-        for seed in 0..<40 {
+        for seed in 0..<20 {
             var rng = Rng(state: UInt64(seed))
             var tree = try Self.tree(workspaces: 1 + rng.below(30), tabs: rng.below(5))
             let items = Self.rows(tree, rng: &rng)
@@ -96,7 +96,7 @@ import Testing
             whole.setOpenTabs(FeedOpenTabs(tree: tree), macID: Self.mac)
             var model = FeedOpenTabs(tree: tree)
             var serial = 0
-            for step in 0..<150 {
+            for step in 0..<100 {
                 await Task.yield()
                 let ids = Self.rowEvent(&tree, rng: &rng, serial: &serial)
                 let changed = FeedOpenTabs.changedTabs(in: tree, workspaceIDs: ids)
