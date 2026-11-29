@@ -2627,6 +2627,10 @@ path = "tests/test_ios_readiness_gate_wait.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_next_canary_latency.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_risk_tier_freeze_status_post.py"
 lane = "linux-guard"
 
