@@ -307,8 +307,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_fleet_client_fetch.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_fleet_client_fetch.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_fleet_compilation_cache.py"
@@ -563,6 +562,10 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 [[test]]
 
 path = "tests/test_ci_layout_reducer_warm_target.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_fast_cold_mac.py"
 lane = "linux-guard"
 
 [[test]]
