@@ -73,6 +73,13 @@ public final class WorkspaceSync {
     @ObservationIgnored var nextFrame: @MainActor (@escaping @MainActor () -> Void) -> Void = NextDisplayFrame.schedule
     /// Live publications made (tests: at most one a frame).
     @ObservationIgnored private(set) var publications = 0
+    /// Runs as the daemon line goes, before its last frame goes out (`stopUpdates`): the session
+    /// hands over what it gathered for its own next frame (the chats' asks, `MacSession`).
+    @ObservationIgnored var onLineGoing: (@MainActor () -> Void)?
+    /// The chats' asks being mapped after the line went (`publishAsksAfterTheLine`; tests wait).
+    @ObservationIgnored private var asksAfterTheLine: Task<Void, Never>?
+    /// The chats' open asks and titles as the rows map them (`setPending`; tests).
+    var chatAsks: (pending: [String: Bool], titles: [String: String]) { (agents.pending, agents.chatTitles) }
     @ObservationIgnored private var initializing = false
     @ObservationIgnored private var dirty = false
     /// The daemon takes `known` on `list-workspaces` (`list-workspaces-known-v1` in its
@@ -434,6 +441,9 @@ public final class WorkspaceSync {
     }
 
     private func stopUpdates() {
+        onLineGoing?()
+        // The chats' asks no drain mapped yet (`setPending`), published below.
+        let asksWaiting = pendingChanged
         setupTask?.cancel()
         setupTask = nil
         eventTask?.cancel()
@@ -448,20 +458,44 @@ public final class WorkspaceSync {
         pendingChanged = false
         // The frame's gathered events are in the projection already: `tree` keeps them, so a
         // redial whose list answers `unchanged` keeps the newest tree, not the one before them. Its
-        // row changes reach the store now, so a row that changed in that frame shows its last state
-        // while the Mac is away. A frame that changed rows' membership is not published: `onTree`
-        // is a live list arriving (the store marks the Mac's data live), wrong for a line that is
-        // going, and the next bind's first list brings it.
+        // rows reach the store now, with its agent flag, on this connection: a row that changed in
+        // that frame shows its last state while the Mac is away, and an ask the person answered in
+        // the terminal resolves (the next connection's first sight of the agent is no change, so
+        // only this one can tell). A frame that also changed which rows exist goes as rows too: the
+        // store updates the rows it holds and skips the others (`AppStore.updateWorkspaces`), and
+        // the next bind's first list brings the membership. Never `onTree`: a live list arriving
+        // (the store marks the Mac's data live), wrong for a line that is going.
         if let pending = pendingPublication {
             pendingPublication = nil
             tree = pending.tree
-            if !pending.topology, let onRows {
+            if let onRows {
                 publications += 1
                 onRows(pending.tree, pending.changedWorkspaceIDs, pending.agentChanged)
             }
         }
+        if asksWaiting { publishAsksAfterTheLine() }
         initializing = false
         dirty = false
+    }
+
+    /// The chats' asks changed (`setPending`) and no drain mapped them before the line went: they
+    /// are mapped on this line's projection and their rows go out, unless a newer bind replaced
+    /// the projection first (its list is built from the same roster, so it shows them). Without
+    /// it, a chat's row missed its Needs you until the next bind's list.
+    private func publishAsksAfterTheLine() {
+        guard tree != nil else { return }
+        let projection = projection
+        let agents = agents
+        let activity = activity
+        asksAfterTheLine = Task { [weak self] in
+            let update = try? await projection.updateAgents(agents: agents, activity: activity)
+            guard let self, let update, self.projection === projection, self.client == nil else { return }
+            tree = update.tree
+            publications += 1
+            // Never with the agent flag: the Feed reads that as this connection's agents, and the
+            // line it came on is gone.
+            onRows?(update.tree, update.changedWorkspaceIDs, false)
+        }
     }
 
     /// Setup can fail after the client has started its reader. Clear the
@@ -484,6 +518,7 @@ public final class WorkspaceSync {
 
     /// Returns once every queued event has been applied to the projection (tests).
     func waitForUpdates() async {
+        await asksAfterTheLine?.value
         var awaited: Task<Void, Never>?
         while let task = updateTask ?? refreshTask, task != awaited {
             awaited = task
