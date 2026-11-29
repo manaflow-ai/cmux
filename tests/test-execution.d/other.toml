@@ -14,6 +14,10 @@ path = "tests/test_actions_artifact_prune.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_adhoc_seal_tools.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_advisory_job_names.py"
 lane = "linux-guard"
 
