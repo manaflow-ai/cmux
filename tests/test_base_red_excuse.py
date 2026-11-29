@@ -3166,7 +3166,7 @@ class StatusOnlyChecks(unittest.TestCase):
         why = str(refused.exception)
         self.assertIn("never a base red", why)
         self.assertIn("look queue was full", why)
-        self.assertIn("hot-verify.py look", why)
+        self.assertIn("cmux-ci hot-verify N --look --record", why)
         self.assertNotIn("which tested", why)
         self.assertFalse([r for r in self.gh.routes if r.endswith("/actions/runs/10")])  # the status decides
 

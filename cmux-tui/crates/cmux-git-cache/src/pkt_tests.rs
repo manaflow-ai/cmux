@@ -80,8 +80,9 @@ fn sideband_pack_only_when_a_multiplexed_pack_follows() {
     let v2_negotiating =
         format!("{}0001{}0000", encode("command=fetch\n"), encode(&format!("want {A}\n")));
     assert!(!sideband_pack(v2_negotiating.as_bytes(), true));
-    let v0 =
-        |caps: &str| format!("{}0000{}", encode(&format!("want {A} {caps}\n")), encode("done\n"));
+    let v0 = |caps: &str| {
+        format!("{}0000{}", encode(&format!("want {A} {caps}\n")), encode("done\n"))
+    };
     assert!(sideband_pack(v0("multi_ack side-band-64k ofs-delta").as_bytes(), false));
     assert!(sideband_pack(v0("side-band").as_bytes(), false));
     assert!(!sideband_pack(v0("multi_ack ofs-delta").as_bytes(), false));
@@ -108,6 +109,22 @@ fn whole_clone_only_without_haves_filters_or_depth() {
     ] {
         assert!(!whole_clone(v2(&encode(&partial)).as_bytes(), true), "{partial}");
     }
+}
+
+#[test]
+fn filtered_only_with_a_filter_line() {
+    let req = |extra: &str| {
+        format!(
+            "{}0001{}{}{}0000",
+            encode("command=fetch\n"),
+            encode(&format!("want {A}\n")),
+            extra,
+            encode("done\n")
+        )
+    };
+    assert!(filtered(req(&encode("filter blob:none\n")).as_bytes()));
+    assert!(!filtered(req("").as_bytes()));
+    assert!(!filtered(req(&encode(&format!("have {B}\n"))).as_bytes()));
 }
 
 fn band(n: u8, data: &[u8]) -> Vec<u8> {
