@@ -46,7 +46,10 @@ extension TerminalResizeProgramHoldTests {
                 "the next frame tick did not show p2's grown pane (\(TerminalKeyResizeFrameTests.text(host.bounds.size))): the press waited for its program's redraw")
         #expect(!screen.root.screenViews.values.contains { $0.frameInput.snapWaitsForContent },
                 "the press still waits after its first frame tick")
-        // The terminal trails its pane: the program's last picture at its old size, top-left in the grown pane.
+        // The terminal trails its pane past the tick's own presenter pass and commit (review of f7d99d41, finding 4): the
+        // program's last picture at its old size, top-left in the grown pane, its frame held for the program's redraw.
+        await TerminalKeyResizeFrameTests.commit()
+        #expect(TerminalFramePresenter.forWindow(screen.window).isWaiting(view), "p2's new size does not wait for its program's redraw")
         #expect(view.bounds.size == oldSurface,
                 "p2's terminal took its new size \(TerminalKeyResizeFrameTests.text(view.bounds.size)) before its program redrew (was \(TerminalKeyResizeFrameTests.text(oldSurface)))")
         if let wanted = view.frameOwnership.wanted {
@@ -61,5 +64,59 @@ extension TerminalResizeProgramHoldTests {
         await TerminalKeyResizeFrameTests.settle(screen)
         // Whether p2's redraw came within the hold's bound depends on the host's speed: diagnostics only.
         print("snapped key resize, reduce motion \(reduceMotion): p2 size-only presents \(presents.sizeOnly.filter { $0.hasPrefix("p2:") })")
+    }
+
+    /// Review of f7d99d41 (finding 1): a held key repeats faster than a busy program redraws, so a press's snap can show
+    /// while the last press's terminal frame still waits for its program. When that frame lands, the new press's size goes
+    /// to Ghostty with its grid to the program and waits for the redraw at it, as a drag's does. Before, its grid went
+    /// only after its size showed, so that frame showed the program's last picture padded or clipped at the new size.
+    /// p1 | p2 full-screen programs that print nothing on their own; Reduce Motion on; Ctrl-Shift-H on p2, then in the turn
+    /// of its snap's tick (no refresh between) a second Ctrl-Shift-H, its pass and its snap's tick; then p2's program
+    /// redraws at the first press's grid.
+    @Test func aSnappedKeyPressWhileTheLastPressesFrameWaitsSendsItsGridBeforeItsSizeShows() async throws {
+        let screen = try await Self.ringScreen(RingProgram(redraws: false))
+        defer { screen.close() }
+        screen.root.context.reduceMotionOverride = true
+        let presenter = TerminalFramePresenter.forWindow(screen.window)
+        let session = screen.sessions[1], view = session.surfaceView, io = screen.ios[1]
+        try #require(PaneResize.press("p2", .left, model: screen.model, view: screen.root), "Ctrl-Shift-H on p2 moved nothing")
+        await TerminalKeyResizeFrameTests.commit() // the key's turn, its presenter pass and its commit
+        let drawn = await TerminalKeyResizeFrameTests.commits(screen, seconds: 2) { _ in
+            view.frameOwnership.ahead != nil && view.hostFrame(present: false) == GHOSTTY_HOST_FRAME_READY
+        }
+        try #require(drawn, "SETUP: Ghostty drew no frame of p2's first press before its tick")
+        let first = try #require(view.fittedGrid, "SETUP: p2 fits no grid at its first press's size")
+        let reached = await TerminalKeyResizeFrameTests.commits(screen, seconds: 2) { _ in
+            io.resizes.last.map { $0.columns == first.columns && $0.rows == first.rows } == true
+        }
+        try #require(reached, "SETUP: p2's first grid \(first) did not reach its program (PTY at \(String(describing: io.resizes.last)))")
+        // One turn: the first snap's tick, the second press, its pass and its snap's tick.
+        _ = screen.root.advanceFrame(1.0 / 120)
+        screen.root.layoutSubtreeIfNeeded() // sync-layout: the stepped frame's own layout pass, as the frame tick runs it
+        let firstSize = try #require(view.frameOwnership.inFlight, "SETUP: p2's first snap asked no frame")
+        try #require(PaneResize.press("p2", .left, model: screen.model, view: screen.root), "the second Ctrl-Shift-H moved nothing")
+        presenter.pass()
+        _ = screen.root.advanceFrame(1.0 / 120)
+        screen.root.layoutSubtreeIfNeeded() // sync-layout: the stepped frame's own layout pass, as the frame tick runs it
+        let second = try #require(view.frameOwnership.wanted?.size, "SETUP: p2 wants no size")
+        try #require(second.width > firstSize.width && view.frameOwnership.inFlight == firstSize,
+                     "SETUP: the second snap did not show while the first frame waited (in flight \(String(describing: view.frameOwnership.inFlight)), wanted \(TerminalKeyResizeFrameTests.text(second)))")
+
+        // p2's program redraws at the first grid: that frame lands, and the second size goes to Ghostty.
+        io.send(.output(Self.ring(cols: first.columns, rows: first.rows)))
+        var gridFirst: Bool?, held = false
+        _ = await TerminalKeyResizeFrameTests.commits(screen, seconds: 2) { _ in
+            let gridSent = io.resizes.last.map { $0.columns != first.columns || $0.rows != first.rows } == true
+            let shown = view.bounds.size == second
+            if gridFirst == nil, gridSent || shown { (gridFirst, held) = (gridSent && !shown, presenter.isWaiting(view)) }
+            return gridFirst != nil
+        }
+        #expect(gridFirst == true,
+                "p2's second size showed before its grid reached the program (PTY at \(String(describing: io.resizes.last)), terminal at \(TerminalKeyResizeFrameTests.text(view.bounds.size))): the program's last picture showed at the new size")
+        #expect(held && view.programHoldTicks == TerminalFramePresenter.resizeHoldTicks,
+                "p2's second size does not wait for its program's redraw (waiting \(held), hold \(view.programHoldTicks))")
+        if let grid = io.resizes.last { io.send(.output(Self.ring(cols: grid.columns, rows: grid.rows))) }
+        await TerminalKeyResizeFrameTests.settle(screen)
+        #expect(TerminalKeyResizeFrameTests.showsItsOwnFrame(session), "p2's terminal does not rest at its own frame")
     }
 }
