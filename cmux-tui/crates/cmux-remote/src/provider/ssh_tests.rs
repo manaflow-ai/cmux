@@ -1,4 +1,8 @@
 use super::*;
+// Scripts are written by a child `sh`: a write descriptor held here would
+// leak into a sibling test's fork and fail its exec with ETXTBSY.
+#[cfg(unix)]
+use crate::ssh_control::tests::write_executable;
 
 #[cfg(unix)]
 #[tokio::test]
@@ -32,18 +36,16 @@ async fn close_lets_the_remote_command_observe_eof_before_reaping_ssh() {
 /// `args`, says `stderr` on its stderr and exits.
 #[cfg(unix)]
 fn fake_ssh(directory: &std::path::Path, stderr: &str) -> (String, std::path::PathBuf) {
-    use std::os::unix::fs::PermissionsExt as _;
     let args = directory.join("args");
     let script = directory.join("ssh");
-    std::fs::write(
+    write_executable(
         &script,
         format!(
             "#!/bin/sh\necho \"$*\" >> '{}'\nprintf '%s\\n' '{stderr}' >&2\nexit 255\n",
             args.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        )
+        .as_bytes(),
+    );
     (script.to_str().unwrap().to_owned(), args)
 }
 
@@ -196,11 +198,9 @@ async fn a_banner_timeout_gives_later_redials_the_callers_timeout() {
 #[cfg(unix)]
 #[tokio::test]
 async fn another_lane_of_the_same_redial_does_not_wait_for_a_live_stderr() {
-    use std::os::unix::fs::PermissionsExt as _;
     let directory = tempfile::tempdir().unwrap();
     let script = directory.path().join("ssh");
-    std::fs::write(&script, "#!/bin/sh\nexec sleep 30\n").unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&script, b"#!/bin/sh\nexec sleep 30\n");
     let group = group_with(script.to_str().unwrap().to_owned(), &[]).await;
     let request = || LinkRequest { lane: cmux_remote_protocol::Lane::Interactive, generation: 1 };
 
@@ -224,10 +224,8 @@ fn a_callers_shorter_connect_timeout_stays() {
 /// A fake `ssh` that says nothing and exits `code`.
 #[cfg(unix)]
 fn quiet_ssh(directory: &std::path::Path, code: u8) -> String {
-    use std::os::unix::fs::PermissionsExt as _;
     let script = directory.join(format!("ssh-{code}"));
-    std::fs::write(&script, format!("#!/bin/sh\nexit {code}\n")).unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&script, format!("#!/bin/sh\nexit {code}\n").as_bytes());
     script.to_str().unwrap().to_owned()
 }
 
