@@ -238,6 +238,18 @@ pub(super) fn judge(
     judge_everywhere(list, machine_name, machine, scope, &[])
 }
 
+/// `created_at` as Unix ms: the service writes `2026-11-09T00:00:00Z` as well as
+/// `2026-11-09T00:00:00.123Z` (or more fraction digits); the shared parser takes only the last.
+fn made_millis(text: &str) -> Option<u64> {
+    let body = text.trim().strip_suffix('Z')?;
+    let (whole, fraction) = body.split_once('.').unwrap_or((body, ""));
+    if whole.len() != 19 || !fraction.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let millis: String = fraction.chars().chain("000".chars()).take(3).collect();
+    cmux_conversation::parse_rfc3339_millis(&format!("{whole}.{millis}Z"))
+}
+
 /// Of the listed machines that are the Run's (its id or its title), the one its cleanup deletes
 /// now: one not already being deleted, the Run's own id first, then the one made first.
 ///
@@ -255,9 +267,7 @@ fn next_to_kill<'a>(
     let made = |row: &Value| {
         ["created_at", "createdAt"].iter().find_map(|key| match row.get(*key)? {
             Value::Number(n) => n.as_f64().map(|n| if n < 1e11 { n * 1000.0 } else { n }),
-            Value::String(text) => {
-                cmux_conversation::parse_rfc3339_millis(text).map(|at| at as f64)
-            }
+            Value::String(text) => made_millis(text).map(|at| at as f64),
             _ => None,
         })
     };

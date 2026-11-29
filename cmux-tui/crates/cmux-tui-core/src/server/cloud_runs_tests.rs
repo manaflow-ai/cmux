@@ -423,3 +423,13 @@ fn a_run_machine_and_its_same_titled_work_machine_are_both_deleted_agent_first()
     let only = list(true, Some("u1"), Some("t1"), json!([deleting]), json!([]));
     assert!(matches!(judge(&only, NAME, None, U1_T1), Judgement::Wait(_)));
 }
+
+/// The service's `created_at` with no fraction, or with more than three digits, still orders.
+#[test]
+fn a_machine_made_at_a_whole_second_still_orders_by_when_it_was_made() {
+    let at = made_millis("2026-11-09T00:00:00Z").unwrap();
+    assert_eq!(made_millis("2026-11-09T00:00:00.000Z"), Some(at));
+    assert_eq!(made_millis("2026-11-09T00:00:00.5Z"), Some(at + 500));
+    assert_eq!(made_millis("2026-11-09T00:00:00.123456Z"), Some(at + 123));
+    assert_eq!(made_millis("yesterday"), None);
+}
