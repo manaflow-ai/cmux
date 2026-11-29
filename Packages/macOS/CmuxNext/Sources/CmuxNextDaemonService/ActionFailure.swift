@@ -19,6 +19,18 @@ public struct ActionFailure: Error, Hashable, CustomStringConvertible {
         self.details = details
     }
 
+    /// ERROR as a failure carrying `details` too (a failed Cloud start's facts of the machine it deletes): an
+    /// ActionFailure keeps its own words and flags, any other error its text.
+    public static func of(_ error: Error, adding details: [String: String]) -> ActionFailure {
+        guard let failure = error as? ActionFailure else { return ActionFailure(message: CloudStrings.errorText(error), details: details) }
+        return failure.with(message: failure.message, details: failure.details.merging(details) { kept, _ in kept })
+    }
+
+    /// The same failure in other words (and `details`, unchanged when nil).
+    public func with(message: String, details: [String: String]? = nil) -> ActionFailure {
+        ActionFailure(message: message, isNotFound: isNotFound, isQuiet: isQuiet, details: details ?? self.details)
+    }
+
     /// The cmux-tui daemon does not serve `capability`.
     public static func needsDaemonCapability(_ capability: String) -> ActionFailure {
         ActionFailure(message: RefusalStrings.needsDaemonCapability(capability))

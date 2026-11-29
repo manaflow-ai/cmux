@@ -57,9 +57,7 @@ extension CloudHandlers {
                 return .success(try await work())
             } catch let failure as ActionFailure {
                 if !captured { CloudPresenter.failure(failure, in: window(context)) }
-                var work = ActionWorkFailure(refusal: failure.isNotFound ? .notFound : .unavailable, reason: failure.message)
-                work.details = failure.details // a failed start's facts of the machine it deleted reach the caller (`data`)
-                return .failure(work)
+                return .failure(ActionWorkFailure(refusal: failure.isNotFound ? .notFound : .unavailable, reason: failure.message, details: failure.details))
             } catch {
                 logger.error("\(label, privacy: .public) failed: \(String(describing: error), privacy: .public)")
                 if !captured { CloudPresenter.failure(error, in: window(context)) }
