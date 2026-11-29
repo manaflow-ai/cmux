@@ -396,7 +396,7 @@ PARTS = [
     # Infinite items (scripts/measure/infinite-items.py, CMUX-571): a release acpmux and headless cmux-tui with 10, 100
     # and 1,000 workspaces (a terminal tab and an agent chat each) through simulated days; memory vs empty, idle CPU
     # and growth per day, the rows behind goal infinite-items-flat in cmuxterm-hq's NOW.
-    {"name": "infinite-items", "where": "linux", "kind": "webui", "needs": "infinite-items"},
+    {"name": "infinite-items", "where": "linux", "kind": "webui", "needs": "infinite-items", "feeds_goal": "infinite-items-flat"},
     # A 1,000,000-event chat (webviews/bench/million-event-chat.bench.ts, CMUX-571, cmux#37713): the pane client's open,
     # one older page and its heap, for long turns and for 4-record turns. Its own part (about 2 minutes).
     {"name": "web-ui-million", "where": "linux", "kind": "webui", "needs": "web-ui-million"},
@@ -404,7 +404,7 @@ PARTS = [
     # goal memory-per-chat in cmuxterm-hq's NOW): renderer PSS empty and at 10, MB per chat and the ratio to empty
     # (chat_pages_memory.n10.ratio_vs_empty), a Linux reading that does not wait for the one Mac measure host. Its own
     # part: the suite's default benches already fill its 30-minute cap (about 1 minute).
-    {"name": "web-ui-memory", "where": "linux", "kind": "webui", "needs": "web-ui-memory"},
+    {"name": "web-ui-memory", "where": "linux", "kind": "webui", "needs": "web-ui-memory", "feeds_goal": "memory-per-chat"},
     # A chat at any length (webviews/bench/chat-100k-flat.bench.ts, goal chats-flat-at-any-length in cmuxterm-hq's NOW):
     # a 100k-row chat opened and grown live, one and 20 at once, against empty chats: renderer idle CPU, streaming CPU
     # and PSS, and the worst of those ratios (chat_100k_flat.ratio_max). Its own part, under a 45-minute run cap.
@@ -422,20 +422,22 @@ PARTS = [
     # The god chat's length curve (webviews/bench/god-length-curve.bench.ts, goal god-chat-ratios): the god session
     # opened at 1k, 10k and 100k turns and one turn streamed live; per-token, per-thought ms and heap at each and the
     # 100k / 1k ratio (god_length_curve.ratio_max, target 1.2: it has to stay flat). Its own part.
-    {"name": "web-ui-god-curve", "where": "linux", "kind": "webui", "needs": "web-ui-god-curve", "run_seconds": 2700},
+    {"name": "web-ui-god-curve", "where": "linux", "kind": "webui", "needs": "web-ui-god-curve", "run_seconds": 2700,
+     "feeds_goal": "god-chat-ratios"},
     # Its 20 chats grown live to 100k rows each, about 28 minutes on its own (chat_100k_flat.grown_many.*): a 55-minute
     # run cap (run_seconds), not the 30 minutes it timed out against on 2026-11-17 (bench cap 1770 s).
     {"name": "web-ui-flat-grown", "where": "linux", "kind": "webui", "needs": "web-ui-flat", "run_seconds": 3300,
      "feeds_goal": "chats-flat-at-any-length"},
     # The sim's stress ladder (webviews/bench/sim-ladder.bench.ts, goal sim-fidelity-flat-ladder in cmuxterm-hq's NOW):
     # chats and browser tabs at 1, 10 and 100, the cost per added item at 100 over at 10 on renderer CPU, script ms/s,
-    # PSS and the focused chat's frame p95 (sim_ladder.ratio_max). Its own part, under the 30-minute run cap.
+    # PSS and the focused chat's frame p95 (sim_ladder.ratio_max). Its own part, under a 45-minute run cap (the bench's
+    # 2,400 s in web-ui-suite.ts: a noisy tabs rung reads up to 180 s of windows, sim-ladder.bench.ts CPU_WINDOWS_MAX).
     # goal: both parts feed NOW's sim_ladder_marginal_ratio_max and sim_fidelity_divergence_max, so once due they go
     # right after the build (part_order). Without it a part that failed in the newest tip went behind every stale
     # part: both failed at b4a3f5019f7f (2026-11-25, "reads visible ..., not hidden", before cmux#57063), stored no
     # row, and at tip c2b1760e0a63 sat 4th and 5th of 23 Linux parts behind one controller request a tick, so the
     # two rows read the same values from 2026-11-25 02:20Z on.
-    {"name": "web-ui-ladder", "where": "linux", "kind": "webui", "needs": "web-ui-ladder",
+    {"name": "web-ui-ladder", "where": "linux", "kind": "webui", "needs": "web-ui-ladder", "run_seconds": 2700,
      "goal": "sim-fidelity-flat-ladder"},
     {"name": "web-ui-fidelity", "where": "linux", "kind": "webui", "needs": "web-ui-ladder",
      "goal": "sim-fidelity-flat-ladder"},
@@ -450,7 +452,8 @@ PARTS = [
     # One orchestrator chat with 16 sub-sessions, local and Cloud, all streaming (webviews/bench/orchestrator-16.bench.ts,
     # RFD 0167 row 12): every frame's time with the frame limit off; webui.orchestrator.c16.frame_ms_p99 is NOW's
     # competitive.orchestrator.p99_frame_ms_16_children. Its own part.
-    {"name": "web-ui-orchestrator", "where": "linux", "kind": "webui", "needs": "web-ui-orchestrator"},
+    {"name": "web-ui-orchestrator", "where": "linux", "kind": "webui", "needs": "web-ui-orchestrator",
+     "feeds_goal": "competitive-orchestrator-16"},
     # The power-user input stress harness's long seed (webviews/bench/power-user-bursts.bench.ts, Leo 2026-11-22: "we
     # need to test like power users more often"): 150 seeded waves of overlapping input bursts in Chromium and WebKit;
     # frame p95/p99, input to paint, caret lag, dropped keys, stray layout shift and blank frames per input class
@@ -460,7 +463,8 @@ PARTS = [
     # Leo 2026-11-21: "reach a settled page (zero layout shift after first paint, streaming included) within 2x of a
     # derived bound"): webui.settled_page.score_max is NOW's settled_page_score_max. The suite marks it ownPart, so the
     # web-ui part never ran it and the row read unknown. Its own part, about 3 minutes.
-    {"name": "web-ui-settled", "where": "linux", "kind": "webui", "needs": "web-ui-settled"},
+    {"name": "web-ui-settled", "where": "linux", "kind": "webui", "needs": "web-ui-settled",
+     "feeds_goal": "settled-page-ceiling"},
     # One live chat's disk growth (scripts/measure/chat-disk-growth.py, the same goal): a release acpmux streams one
     # chat to 100k rows on simulated time against an empty chat; bytes per simulated hour and their ratio
     # (chat_disk.growth_ratio). About 30 s after the build, which runs first under its own cap.

@@ -514,6 +514,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_ios_fast_cold_mac.py
 
+      - name: Validate reload-build neither builds acpmux cold nor waits past its deadline
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_reload_build_no_cold_wait.py
+
       - name: Validate the cmux machine channel lane
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_machine_channel_lane.py
@@ -2342,6 +2346,10 @@ jobs:
       - name: Validate reload-build cache keys
         if: ${{ !cancelled() && matrix.group == 'app-host-cache' }}
         run: python3 tests/test_ci_reload_build_cache_keys.py
+
+      - name: Validate web bundle jobs restore the React Compiler cache
+        if: ${{ !cancelled() && matrix.group == 'app-host-cache' }}
+        run: python3 tests/test_ci_web_bundles_compiler_cache.py
 
       - name: Validate local build cache preflight
         if: ${{ !cancelled() && matrix.group == 'app-host-cache' }}

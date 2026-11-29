@@ -115,10 +115,10 @@ def now() -> str:
 GH_TRIES = max(int(os.environ.get("CMUX_IOS_VERIFY_GH_TRIES", "4")), 1)
 GH_BACKOFF_S = float(os.environ.get("CMUX_IOS_VERIFY_GH_BACKOFF_S", "5"))
 
-def sh(*cmd: str, check: bool = True, cwd: Path | None = None) -> str:
+def sh(*cmd: str, check: bool = True, cwd: Path | None = None, env: dict | None = None) -> str:
     tries = GH_TRIES if cmd and cmd[0] == "gh" else 1
     for i in range(tries):
-        p = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
+        p = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=env)
         if not p.returncode or i + 1 == tries or not proof_record.gh_transient(p.returncode, p.stderr):
             break
         print(f"ios verify: {' '.join(cmd[:3])} failed ({p.returncode}): {p.stderr.strip()[-200:]}; "
@@ -524,7 +524,7 @@ def head_takes_slim(head: str) -> bool:
 # auto.yml) runs this tool from the protected branch, so the head's scripts run in a worktree of the head, with no
 # token in their environment (SCRUBBED): head code never sees the token that posts the record.
 SCRUBBED = ("GH_TOKEN", "GITHUB_TOKEN", "TOKENS", "GH_TOKEN_SPARES", "CI_POOL_GH_TOKEN", "CI_POOL_GH_TOKEN_SPARES",
-            "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", *AGENT_KEYS)
+            "CMUX_IOS_VERIFY_POST_TOKEN", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", *AGENT_KEYS)
 SCRIPTS_AT: Path | None = None
 
 
@@ -569,6 +569,7 @@ def bytes_in(d: Path) -> int:
 
 
 FETCH_TRIES = 3
+FETCH_RETRY_WAIT_S = float(os.environ.get("CMUX_IOS_VERIFY_FETCH_RETRY_WAIT_S", "60"))
 
 
 def fetch_read(step_id: str, into: Path, timeout: int | None = None,
@@ -581,14 +582,23 @@ def fetch_read(step_id: str, into: Path, timeout: int | None = None,
     is left."""
     bound = FETCH_TIMEOUT_S if timeout is None else timeout
     deadline = time.monotonic() + bound
+    first = None
     for i in range(FETCH_TRIES):
         got, why = read_once(step_id, into, max(int(deadline - time.monotonic()), 1), stall)
-        if not why or not why.startswith("cmux-ci artifact exited") or deadline - time.monotonic() < 30 \
-                or i + 1 == FETCH_TRIES:
+        if not why:
             return got, why
-        print(f"ios verify: artifact of step {step_id}: {why}; reading again ({i + 2}/{FETCH_TRIES})",
-              file=sys.stderr, flush=True)
-        time.sleep(FETCH_POLL_S)
+        first = first or why
+        if not why.startswith("cmux-ci artifact exited") or deadline - time.monotonic() < 30 \
+                or i + 1 == FETCH_TRIES:
+            # A retry that stalls says less than the error that ended the first read (#66163's comment,
+            # 2026-11-29, said "still reading after 57 s at 0.0 MB" for a controller outage): name both.
+            return got, why if why == first else f"{first}; read again: {why}"
+        # A controller outage fails every read at once (2026-11-29: three tries spent in seconds), so wait
+        # out a short one before the next try, leaving the rest of the bound to the read.
+        wait = min(FETCH_RETRY_WAIT_S * (i + 1), max(deadline - time.monotonic() - 30, 0) / 2)
+        print(f"ios verify: artifact of step {step_id}: {why}; reading again in {wait:.0f} s "
+              f"({i + 2}/{FETCH_TRIES})", file=sys.stderr, flush=True)
+        time.sleep(max(wait, FETCH_POLL_S))
     return got, why
 
 
@@ -802,7 +812,12 @@ def pr_view(pr: str | None, repo: str | None) -> dict:
             "number,headRefName,headRefOid,baseRefName,url,isCrossRepository,body"]
     if repo:
         args += ["--repo", repo]
-    return gh_json(*args)
+    view = gh_json(*args)
+    if not view:
+        # An empty answer (quota, or the lane broker on a busy minute) parses to None; post_proof read
+        # view["headRefOid"] and crashed after every step had passed. Stop with a retry note instead.
+        raise SystemExit(f"ios verify: gh pr view {pr or '(current branch)'} printed nothing (quota or broker busy); nothing ran, retry")
+    return view
 
 
 def fetch_head(view: dict) -> str:
@@ -996,6 +1011,15 @@ def visual_diff_body(body: str, line: str | None) -> str:
     return f"{VISUAL_DIFF_START}\n{line}\n{VISUAL_DIFF_END}\n" + clean
 
 
+def post_env() -> dict | None:
+    """The environment of the two writes (the comment, the PR body edit). The automatic run reads on the CI pool's
+    tokens, which are read-only, so GitHub refused every post ("Resource not accessible by integration (addComment)",
+    run 46250069353, 2026-11-29); its workflow mints a cmux-bot token that may write pull requests and issues and
+    hands it over as CMUX_IOS_VERIFY_POST_TOKEN, for these writes only. Unset: the writes use GH_TOKEN, as reads do."""
+    token = os.environ.get("CMUX_IOS_VERIFY_POST_TOKEN")
+    return {**os.environ, "GH_TOKEN": token} if token else None
+
+
 def post_proof(repo: str, number: int, head: str, record: dict, body: str, work: Path) -> bool:
     """Check the head before publishing and again before updating its current body."""
     current = pr_view(str(number), repo)
@@ -1003,7 +1027,7 @@ def post_proof(repo: str, number: int, head: str, record: dict, body: str, work:
         return False
     comment = work / "comment.md"
     comment.write_text(body)
-    output = sh("gh", "pr", "comment", str(number), "--repo", repo, "--body-file", str(comment))
+    output = sh("gh", "pr", "comment", str(number), "--repo", repo, "--body-file", str(comment), env=post_env())
     urls = VISUAL_DIFF_URL.findall(output)
     proof_url = urls[-1] if urls else None
     current = pr_view(str(number), repo)
@@ -1014,7 +1038,7 @@ def post_proof(repo: str, number: int, head: str, record: dict, body: str, work:
     if updated != original:
         description = work / "pr-body.md"
         description.write_text(updated)
-        sh("gh", "pr", "edit", str(number), "--repo", repo, "--body-file", str(description))
+        sh("gh", "pr", "edit", str(number), "--repo", repo, "--body-file", str(description), env=post_env())
     return True
 
 

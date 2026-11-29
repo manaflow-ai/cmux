@@ -22,6 +22,7 @@ import json
 import os
 import platform
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -974,6 +975,28 @@ class NamedStepTest(unittest.TestCase):
         self.assertIn("swift-ran", out)
         code, _ = self.step("lint", system="Darwin")
         self.assertEqual(code, 2)
+
+    def test_a_timed_out_step_whose_output_a_stray_session_holds_still_ends(self) -> None:
+        # A process the step put in its own session is outside the killed group and keeps the output pipe open:
+        # the read after the kill ends at DRAIN_TIMEOUT with what was printed (batch 46231028589's linux job hung 3 h+).
+        with tempfile.TemporaryDirectory() as d:
+            pid_file = Path(d) / "pid"
+            run = f"echo before; setsid bash -c 'echo $$ > {pid_file}; exec sleep 60' & sleep 5"
+            step = table(f"[step.stray]\njob = \"linux\"\ntimeout = 1\nrun = {json.dumps(run)}").steps["stray"]
+            try:
+                with mock.patch.object(ci_steps, "DRAIN_TIMEOUT", 1):
+                    began = time.monotonic()
+                    result = ci_steps.run_step(step)
+                self.assertLess(time.monotonic() - began, 20)
+                self.assertIsNone(result.code)
+                self.assertIn("before", result.output)
+                self.assertIn("still holds it", result.output)
+            finally:
+                if pid_file.exists():
+                    try:
+                        os.kill(int(pid_file.read_text().strip()), signal.SIGKILL)
+                    except (ProcessLookupError, ValueError):
+                        pass
 
     def test_the_fleet_entry_runs_ci_run_step(self) -> None:
         script = (ROOT / "scripts" / "ci" / "run-step.sh").read_text()

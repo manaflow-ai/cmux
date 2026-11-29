@@ -4538,3 +4538,29 @@ describe("stubRouteVerdict", () => {
     expect(journey.stubRouteVerdict("settings.json base URL host: 127.0.0.1:1; pid 9: claude :: CLAUDE_CODE_OAUTH_TOKEN base host ", true)).toStartWith("cause: unknown");
   });
 });
+
+describe("claudeStubSettingsProgram: the stub's placeholder key never outranks a launch credential", () => {
+  // cloud-move-kill run 46241763436: settings.json's journey-stub key outranked the CLAUDE_CODE_OAUTH_TOKEN the start
+  // passed, so every chat turn reached the stub on journey-stub and the stub step failed in every leg that reached it.
+  const run = (placeholderKey: boolean, seed?: object, credentials = false) => {
+    const home = mkdtempSync(join(tmpdir(), "claude-stub-settings-"));
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    if (seed) writeFileSync(join(home, ".claude/settings.json"), JSON.stringify(seed));
+    if (credentials) writeFileSync(join(home, ".claude/.credentials.json"), "{}");
+    const program = journey.claudeStubSettingsProgram(placeholderKey).replaceAll("/home/cmux", home);
+    const r = spawnSync("python3", ["-I", "-", "4321", join(home, ".config/cmux/agent-auth")], { input: program, encoding: "utf8" });
+    expect(r.stdout.trim()).toBe("stub-ready");
+    const settings = JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8"));
+    expect(readFileSync(join(home, ".config/cmux/agent-auth/claude"), "utf8")).toBe("own\n");
+    rmSync(home, { recursive: true, force: true });
+    return settings.env;
+  };
+  test("an agent on its launch credential gets the stub's base URL and no key", () => {
+    expect(run(false)).toEqual({ ANTHROPIC_BASE_URL: "http://127.0.0.1:4321" });
+  });
+  test("a keyless agent gets the placeholder key, unless a login or a key is already there", () => {
+    expect(run(true)).toEqual({ ANTHROPIC_BASE_URL: "http://127.0.0.1:4321", ANTHROPIC_API_KEY: "journey-stub" });
+    expect(run(true, undefined, true)).toEqual({ ANTHROPIC_BASE_URL: "http://127.0.0.1:4321" });
+    expect(run(true, { env: { ANTHROPIC_API_KEY: "mine", X: "1" } })).toEqual({ ANTHROPIC_BASE_URL: "http://127.0.0.1:4321", ANTHROPIC_API_KEY: "mine", X: "1" });
+  });
+});

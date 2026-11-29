@@ -341,11 +341,6 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
       moved_areas="$(grep . <<<"$moved_areas" | sort -u || true)"
       todo="$( { printf '%s\n' "$todo"; git diff --name-only --no-renames "$actions_from" "$repair" -- "${action_exports[@]}"; } | grep . | sort -u)"
     fi
-    # CMUX_BASE_AUTOFIX_UNPROVEN names a file for a bad made-at (a workflow defect, no move): base-autofix-land.sh
-    # fails the run for it even when it leaves the held files to the next run (#65735 made those green).
-    if [[ -n "${CMUX_BASE_AUTOFIX_UNPROVEN:-}" ]]; then
-      printf '%s\n' "$actions_unproven" "$settings_unproven" | grep . > "$CMUX_BASE_AUTOFIX_UNPROVEN" || true
-    fi
     if [[ -n "$actions_unproven" ]]; then
       echo "::error::$actions_unproven; they wait." >&2
       moved_areas="$(printf '%s\nactions\n' "$moved_areas" | grep . | sort -u)"
