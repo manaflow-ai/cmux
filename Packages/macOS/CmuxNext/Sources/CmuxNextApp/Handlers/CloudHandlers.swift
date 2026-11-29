@@ -46,7 +46,14 @@ enum CloudHandlers {
     static func bind(_ id: ActionID, _ registry: ActionRegistry, reason: @escaping @MainActor () -> String?,
                      _ body: @escaping @MainActor (ActionInvocation) throws -> Void) {
         registry.bind(id, unavailable: reason, invoke: { [weak registry] invocation in
-            do { try body(invocation) } catch { registry?.refuse(thrown: error) }
+            CloudMachineMiss.clear()
+            do { try body(invocation) } catch {
+                guard let registry else { return }
+                // A machine the app does not hold yet (a list not loaded since launch, or one that left it
+                // out) is confirmed before the run is refused; then the body runs again.
+                guard let miss = CloudMachineMiss.take(error, invocation) else { return registry.refuse(thrown: error) }
+                registry.settle(miss.confirmingRun(registry, body: body, invocation), of: id, invocation)
+            }
         })
     }
 
@@ -120,6 +127,7 @@ enum CloudHandlers {
         // The Cloud machine id (`cloud diagnostics`, `new-machine`), or the `machine_…`
         // resource id `cmux machine list` prints for a connected one.
         let found = named.flatMap { id in machines.session(id) ?? machines.cloud.first(where: { $0.daemon.identity?.machineResourceID?.rawValue == id }) }
+        if let named, found == nil { CloudMachineMiss.note(named, context.services) }
         let active = context.services.windows.active.flatMap { machines.session($0.state.machineID) }
         let lookup: [String: Any] = ["named": named as Any, "namedFound": found != nil, "byUser": origin(of: invocation) == .user,
                                      "activeFound": active != nil, "cloudCount": machines.cloud.count]
