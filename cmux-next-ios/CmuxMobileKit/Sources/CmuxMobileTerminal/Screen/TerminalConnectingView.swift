@@ -172,46 +172,35 @@ enum TerminalLoadWatch {
 
 /// The connecting cover past ``TerminalLoadWatch/bound``: what is going on and Retry, centered
 /// on the page, in place of the skeleton.
-public struct TerminalLoadStalledPanel: View {
+struct TerminalLoadStalledPanel: View {
     let state: TerminalConnectionState
-    /// The link's own status line for the Mac (``TerminalModel/linkStatus``): a network that
-    /// blocks the link says so there, and that is the reason shown, over the generic words.
-    let linkStatus: String?
     let retry: @MainActor () async -> Void
 
-    public init(state: TerminalConnectionState, linkStatus: String? = nil, retry: @escaping @MainActor () async -> Void) {
-        self.state = state
-        self.linkStatus = linkStatus
-        self.retry = retry
-    }
-
     /// Keep failure copy with the action that resolves it; an ongoing attach has no notice.
-    static func notice(_ state: TerminalConnectionState, linkStatus: String? = nil) -> (title: String, detail: String)? {
-        // "Offline" alone repeats the title: the generic reason stays.
-        let status = linkStatus.flatMap { $0.isEmpty || $0 == "Offline" ? nil : $0 }
+    static func notice(_ state: TerminalConnectionState) -> (title: String, detail: String)? {
         switch state {
         case .failed:
-            return ("Can't reach this terminal", status ?? "Check that the Mac is on and cmux is open.")
+            return ("Can't reach this terminal", "Check that the Mac is on and cmux is open.")
         case .offline:
-            return (state.quietLine ?? "Your Mac is offline", status ?? "The terminal opens when it is back.")
+            return (state.quietLine ?? "Your Mac is offline", "The terminal opens when it is back.")
         case .attached, .connecting, .reattaching:
             return nil
         }
     }
 
     /// Whether the panel draws Retry: for every state it can show in, words or none. A
-    /// connecting or reattaching page says nothing (``notice(_:linkStatus:)`` is nil) yet
+    /// connecting or reattaching page says nothing (``notice(_:)`` is nil) yet
     /// still has its way out (Leo, 2026-11-27: "Hidden-error changes keep Retry tested.";
     /// held by `HiddenWordsKeepRetryTests`).
     static func offersRetry(_ state: TerminalConnectionState) -> Bool { !state.isAttached }
 
-    public var body: some View {
+    var body: some View {
         VStack(spacing: 12) {
             Image(systemName: "terminal")
                 .font(.system(size: 28, weight: .regular))
                 .foregroundStyle(Color.white.opacity(0.6))
                 .accessibilityHidden(true)
-            if let notice = Self.notice(state, linkStatus: linkStatus) {
+            if let notice = Self.notice(state) {
                 Text(verbatim: notice.title)
                     .font(.headline)
                     .foregroundStyle(Color.white)
