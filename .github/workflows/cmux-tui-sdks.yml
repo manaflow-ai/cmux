@@ -20,6 +20,7 @@ on:
     paths:
       - "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d/**"
       - "schemas/agent-pane/stylesheet-guard.json"
+      - "schemas/deeplinks/web-routes.json"
       - "schemas/settings/source/general.json"
       - "webviews/src/apps/scene/extTemplateScenes.json"
       - "schemas/type-scale/scene-type.json"
@@ -213,6 +214,7 @@ on:
       - "schemas/sidebar-hover-card-rules/vectors.json"
       - "schemas/sidebar-item-info/vectors.json"
       - "schemas/sidebar-drag-geometry/vectors.json"
+      - "schemas/sidebar-row-rules/vectors.json"
       - "Packages/Shared/CmuxScreenKit/Sources/CCmuxScreenKit/include/cmux_screen_kit.h"
       - "schemas/sidebar-region-layout/vectors.json"
       - "schemas/settings/source/notifications.json"
@@ -225,10 +227,12 @@ on:
       - "schemas/settings/source/row-facts.json"
       - "schemas/settings/source/samples.json"
       - "schemas/window-registry/vectors.json"
+      - "schemas/window-registry-store/vectors.json"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "schemas/agent-pane/stylesheet-guard.json"
+      - "schemas/deeplinks/web-routes.json"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d/**"
       - "schemas/settings/source/general.json"
       - "webviews/src/apps/scene/extTemplateScenes.json"
@@ -423,6 +427,7 @@ on:
       - "schemas/sidebar-hover-card-rules/vectors.json"
       - "schemas/sidebar-item-info/vectors.json"
       - "schemas/sidebar-drag-geometry/vectors.json"
+      - "schemas/sidebar-row-rules/vectors.json"
       - "Packages/Shared/CmuxScreenKit/Sources/CCmuxScreenKit/include/cmux_screen_kit.h"
       - "schemas/sidebar-region-layout/vectors.json"
       - "schemas/settings/source/notifications.json"
@@ -435,6 +440,7 @@ on:
       - "schemas/settings/source/row-facts.json"
       - "schemas/settings/source/samples.json"
       - "schemas/window-registry/vectors.json"
+      - "schemas/window-registry-store/vectors.json"
   workflow_dispatch:
 
 concurrency:
@@ -1451,6 +1457,18 @@ jobs:
           python3 cmux-tui/bindings/conformance/runner.py \
             --require python,typescript,rust,go,java,cpp,zig \
             --cmux-tui-bin "$GITHUB_WORKSPACE/cmux-tui/target/debug/cmux-tui"
+
+      # Processes and idle CPU stay flat in sessions: one daemon, a host and a shell per terminal (plus the one
+      # spare host kept ahead of the next new tab, R81), and N idle
+      # terminals cost at most 1% + 0.02% each (cmux-tui/scripts/idle-scale-gate.py; fanout-budget-gate,
+      # Leo: "we need to improve cmux"). Same exact headless daemon as above.
+      - name: Idle scale gate (processes and idle CPU flat in sessions)
+        if: ${{ steps.tree.outputs.hit != 'true' }}
+        run: |
+          python3 cmux-tui/scripts/test_idle_scale_gate.py
+          python3 cmux-tui/scripts/idle-scale-gate.py \
+            --bin "$GITHUB_WORKSPACE/cmux-tui/target/debug/cmux-tui" --counts 1,50 \
+            --out "$RUNNER_TEMP/idle-scale-gate.json"
 
       # cmux::raw::ByteAttachment, the typed state calls, Home (ensure_home,
       # conversation tabs, typed conversation results), and tab groups, closed

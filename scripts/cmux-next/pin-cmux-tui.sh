@@ -82,7 +82,7 @@
 #   none (tree mode records `none` in cmux-app-host.sha256; a pin without the
 #   app_host fields stays valid), and the daemon then does not serve apps-v1.
 #   The first-party Cloud app server rides the same way: cmux-tui-cloud-server-<target>
-#   goes beside it as cmux-cloud (cmux-cloud.sha256; cloud_server_url= and
+#   goes beside it as cmux-cloud-plugin (cmux-cloud-plugin.sha256; cloud_server_url= and
 #   cloud_server_sha256= in the pin); without it the supervisor answers
 #   apps.server_missing for cmux/cloud.
 #   The browser host rides the same way too: cmux-tui-browser-host-<target> goes
@@ -110,7 +110,7 @@
 #
 # Usage: pin-cmux-tui.sh fetch [--tree|--pin] | fetch-acpmux | path [--tree|--pin] | key [--version v1|v2|v2-legacy] [--rev <rev>]
 #        | app-host-path [--tree|--pin] (where fetch puts the app host)
-#        | cloud-server-path [--tree|--pin] (where fetch puts cmux-cloud)
+#        | cloud-server-path [--tree|--pin] (where fetch puts cmux-cloud-plugin)
 #        | browser-host-path [--tree|--pin] (where fetch puts cmux-browser-host)
 #        | agent-screen-detection-path [--tree|--pin] (where fetch puts cmux-agent-screen-detection)
 #        | launch-preread-path [--tree|--pin] (where fetch puts cmux-launch-preread)
@@ -495,6 +495,8 @@ else:
 # Prints how cmux-tui artifacts runs of commit <sha> are doing, one line,
 # from their jobs, so a waiter follows the run's live state instead of only "active":
 #   building             a run is making progress: nothing below holds for it
+#   compiling            as building, while a preflight or build job is unfinished; only with
+#                        CMUX_TUI_TREE_REPORT_COMPILING=1 (else such a run reads "building")
 #   rebuilding           as building, but its primary macOS leg failed (a runner shutdown, mostly)
 #                        and build-darwin-fallback is rebuilding it, so the tree lands about
 #                        30 min later than a clean run's; await-tree-client.sh waits for it
@@ -545,6 +547,7 @@ runs = {str(r.get("id")): r for r in json.load(open(os.path.join(jobs_dir, "runs
 # primary macOS leg is left out: build-darwin-fallback rebuilds it when it fails.
 REQUIRED = re.compile(r"^(cmux-tui tree preflight$|build(-linux|-darwin-fallback)?( / |$)|publish (to R2|tree-addressed))")
 DARWIN_PRIMARY = re.compile(r"^build / .*-apple-darwin")
+PREBUILD = re.compile(r"^(cmux-tui tree preflight$|build(-linux|-darwin-fallback)?( / |$))")
 # cmux-tui-artifacts-retry re-runs a failed run's failed jobs until attempt MAX_ATTEMPTS
 # (scripts/ci/cmux_tui_artifacts_retry.py): an active attempt before the last is not final.
 # A completed failure retains its error; callers give retries two observations to start.
@@ -587,6 +590,15 @@ for run_id in sorted(os.listdir(os.path.join(jobs_dir, "jobs"))):
     if any(DARWIN_PRIMARY.match(j.get("name", "")) and j.get("conclusion") in ("failure", "timed_out", "cancelled")
            for j in jobs):
         print("rebuilding"); sys.exit(0)
+    # CMUX_TUI_TREE_REPORT_COMPILING=1 (await-tree-client.sh with CMUX_TUI_TREE_CLIENT_COMPILING_ENDS=1):
+    # "compiling" while a preflight or build job is unfinished, or none is listed yet, so the tree is
+    # still a build plus a publish away; "building" once only publishing is left. 2026-11-29: NIGHTLY
+    # 46207768934 (48c3f00f) waited the signer's full 240 s at 01:03Z on tree 78556a30, whose
+    # artifacts run 46207769022 was still compiling and ended failed at 01:52Z.
+    if os.environ.get("CMUX_TUI_TREE_REPORT_COMPILING") == "1":
+        pre = [j for j in jobs if PREBUILD.match(j.get("name", ""))]
+        if not pre or any(j.get("status") != "completed" for j in pre):
+            print("compiling"); sys.exit(0)
     print("building"); sys.exit(0)
 print(("failed " + failed[0]) if failed else ("stalled " + stalled[0]) if stalled else "none")
 PY
@@ -598,6 +610,7 @@ PY
 #   building <commit>  an active run of <commit> (a candidate's first, then any
 #                      same-key run) is making progress (artifacts_run_progress)
 #   rebuilding <commit> as building, while that run rebuilds its failed primary macOS leg
+#   compiling <commit>  as building, while that run still compiles (CMUX_TUI_TREE_REPORT_COMPILING=1)
 #   stuck <why>        active runs exist, and none of them is making progress: a
 #                      build failed on its last retry attempt, or waits for a runner
 #                      past CMUX_TUI_TREE_RUNNER_STALL_SECONDS
@@ -618,7 +631,7 @@ tree_publisher() {
         [[ "$state" == active ]] || ended=true
         progress="$(artifacts_run_progress "$candidate")"
         case "$progress" in
-          building|rebuilding) echo "$progress $candidate"; return 0 ;;
+          building|rebuilding|compiling) echo "$progress $candidate"; return 0 ;;
           unknown) unknown=true ;;
           # The first read observed an active run; preserve it across list lag.
           none) [[ "$state" != active ]] || { echo "building $candidate"; return 0; } ;;
@@ -638,7 +651,7 @@ tree_publisher() {
       *)
         progress="$(artifacts_run_progress "$found")"
         case "$progress" in
-          rebuilding) echo "rebuilding $found"; return 0 ;;
+          rebuilding|compiling) echo "$progress $found"; return 0 ;;
           building|none) echo "building $found"; return 0 ;;
           unknown) echo unknown; return 0 ;;
           *) stuck="the run of ${found:0:12} is $progress"; skip="$skip $found" ;;
@@ -1158,7 +1171,7 @@ local_build_matches() {
 }
 
 # Fetches a companion binary of tree <key> into <dir>: cmux-tui-<artifact>-<target>
-# (app-host -> cmux-app-host, cloud-server -> cmux-cloud, browser-host ->
+# (app-host -> cmux-app-host, cloud-server -> cmux-cloud-plugin, browser-host ->
 # cmux-browser-host, host -> cmux-tui-host, holder -> cmux-holder, agent-screen-detection ->
 # cmux-agent-screen-detection, launch-preread -> cmux-launch-preread) that
 # the commit named by
@@ -1252,7 +1265,7 @@ fetch_tree_companions() {
     return 0
   fi
   fetch_tree_companion "$1" "$2" app-host cmux-app-host
-  fetch_tree_companion "$1" "$2" cloud-server cmux-cloud
+  fetch_tree_companion "$1" "$2" cloud-server cmux-cloud-plugin
   fetch_tree_companion "$1" "$2" browser-host cmux-browser-host
   fetch_tree_companion "$1" "$2" host cmux-tui-host
   fetch_tree_companion "$1" "$2" holder cmux-holder
@@ -2088,10 +2101,12 @@ fetch_pin() {
     rm -f "$dir/cmux-app-host"
   fi
   if [[ -n "$pin_cloud_server_url" ]]; then
-    fetch_pinned "$pin_cloud_server_url" "$pin_cloud_server_sha256" "$dir/cmux-cloud" cmux-cloud
+    fetch_pinned "$pin_cloud_server_url" "$pin_cloud_server_sha256" "$dir/cmux-cloud-plugin" cmux-cloud-plugin
   else
-    rm -f "$dir/cmux-cloud"
+    rm -f "$dir/cmux-cloud-plugin"
   fi
+  # Its name before CMUX-938: cmux-cloud is the cmux Cloud CLI that people type.
+  rm -f "$dir/cmux-cloud"
   if [[ -n "$pin_browser_host_url" ]]; then
     fetch_pinned "$pin_browser_host_url" "$pin_browser_host_sha256" "$dir/cmux-browser-host" cmux-browser-host
   else
@@ -2163,11 +2178,11 @@ PY
     cloud_server_url=""
     if [[ "$cloud_server_sha256" =~ ^[0-9a-f]{64}$ ]]; then
       cloud_server_url="$BASE/$commit/cmux-tui-cloud-server-$TARGET"
-      download "$cloud_server_url" "$temp_dir/cmux-cloud"
-      [[ "$(sha256_of "$temp_dir/cmux-cloud")" == "$cloud_server_sha256" ]] || {
+      download "$cloud_server_url" "$temp_dir/cmux-cloud-plugin"
+      [[ "$(sha256_of "$temp_dir/cmux-cloud-plugin")" == "$cloud_server_sha256" ]] || {
         echo "error: $cloud_server_url does not match its manifest" >&2; exit 1; }
     else
-      echo "note: $commit published no cmux-cloud; the pin bundles none"
+      echo "note: $commit published no Cloud app server; the pin bundles none"
     fi
     browser_host_url=""
     if [[ "$browser_host_sha256" =~ ^[0-9a-f]{64}$ ]]; then
@@ -2260,10 +2275,10 @@ PY
     mode_from_args "$@"
     [[ "$mode" == tree ]] && TARGET="$(host_tree_target)"
     if [[ "$mode" == tree ]]; then
-      echo "$(tree_dir "$(checkout_tree_key)")/cmux-cloud"
+      echo "$(tree_dir "$(checkout_tree_key)")/cmux-cloud-plugin"
     else
       read_pin
-      echo "$repo_root/cmux-tui/target/hosted/$pin_commit/cmux-cloud"
+      echo "$repo_root/cmux-tui/target/hosted/$pin_commit/cmux-cloud-plugin"
     fi
     ;;
   acpmux-path)

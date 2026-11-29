@@ -55,7 +55,7 @@ scale. Ranks match the RFD: 1 is the highest risk.
 | 2 | Sidebar row mapping | `Packages/macOS/CmuxNext/Sources/CmuxNextBridge/SidebarMapping+Face.swift` | `ChiefFaceFlushBenchTests`, `SidebarChiefLagTests` | 1,104 rows × 5 Chiefs | yes: `cmux-next-sidebar-bench.yml` by path (cmux#61230) | none |
 | 2 | Chief pictures | `Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/ChiefMascotPicks.swift` | `ChiefFaceFlushBenchTests`, `SidebarChiefLagTests` | 160 KB | yes: `cmux-next-sidebar-bench.yml` by path (cmux#61230) | none |
 | 3 | Agent pane transport (daemon → pane) | `Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane` | `AgentPaneTransportBench`, `AgentPaneTransportBenchParse`, `AgentPaneBridgeHopBench`, `AgentPageProviderBridgeGapBench`, `ChatTailJSONPathBench`, `AcpmuxPaneInboundScanBench`, `app-stream-bytes` | 300-1,000 frames; app-stream-bytes uses 20 chats | no (env-gated or no threshold) | No budget on a pull request; frames only reach hundreds, not a 100k-row chat. |
-| 4 | acpmux daemon (send, watch, list) | `cmux-tui/crates/acpmux` | `v2`, `icount`, `turn_overhead`, `acpmux-watch-bytes`, `agent-turn`, `daemon-latency`, `coord-sim`, `session-benches`, `AcpmuxChatRowsBench` | 20 chats; `AcpmuxChatRowsBench` 100k rows (ratio ≤ 1.2) | partly: cmux-tui-spec checks that v2 emits its rows (no timing); `AcpmuxChatRowsBench` when its target runs | v2 timing runs after merge only. |
+| 4 | acpmux daemon (send, watch, list) | `cmux-tui/crates/acpmux` | `v2`, `icount`, `turn_overhead`, `acpmux-watch-bytes`, `agent-turn`, `daemon-latency`, `coord-sim`, `session-benches`, `AcpmuxChatRowsBench` | 20 chats; `AcpmuxChatRowsBench` 100k rows (ratio ≤ 1.2) | partly: cmux-tui-spec checks that v2 emits its rows; its acpmux tests job runs v2 row 8 (`v2_pr08_*`: 20 live chats against 11k/500, 30 peers, ≤ 1.2x, under 180 s); `AcpmuxChatRowsBench` when its target runs | The other v2 rows' timing runs after merge only. |
 | 4 | acpmux core | `cmux-tui/crates/acpmux-core` | `v2`, `icount` | synthetic | no timing on a PR | Same as above. |
 | 5 | Chat index and transcripts (Rust) | `cmux-tui/crates/cmux-chat-index` | `chat-size`, `transcript-shifts` | 1 MB-4 GB; 50k rows | no | Manual or cron only. |
 | 6 | Agent chat transcript (web) | `webviews/src/agent-session` | `webviews/bench/transcript-*.bench.ts`, `webviews/bench/chat-*.bench.ts`, `webviews/bench/million-event-chat.bench.ts`, `snappy`, `typing`, `pane-resize-drag` | 100k rows and 1M events exist | report only: chat-open-perf-report (no fail) | About 150 web benches never fail a pull request. |
@@ -218,13 +218,20 @@ whether it fails on a number.
 | `ChiefFaceFlushBenchTests` | pending lane/main-thread-sync-bridge (CmuxNextAppTests) | none | one flush under 250 ms at 1,104 rows × 5 Chiefs, 160 KB |
 | `ChatTailJSONPathBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/ChatTailJSONPathBench.swift` | `CMUX_CHAT_TAIL_BENCH` | after faster than before |
 | `ChiefLiveLayoutPerformanceTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefLiveLayoutPerformanceTests.swift` | `CMUX_CHIEF_LIVE_PERF` | no |
+| `ClassicUpgradeSimulationPerfTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ClassicUpgradeSimulationPerfTests.swift` | `CMUX_CLASSIC_UPGRADE_PERF` | no |
 | `CloseTabRoundTripBench` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/CloseTabRoundTripBench.swift` | `CMUX_TRACE_FILE` | yes |
 | `CmdPRankBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextPaletteTests/CmdPRankBench.swift` | `CMUX_CMDP_RANK_BENCH` | no |
 | `CmuxDialogLatencyBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextDesignTests/CmuxDialogLatencyBench.swift` | `CMUX_DIALOG_BENCH` | no |
 | `ExtensionsMenuPerformanceTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/ExtensionsMenuPerformanceTests.swift` | a display | yes: open and hover within a frame, calibrated to the host (`FrameBudgetCalibration`) |
+| `HomeBackgroundLoadPerfTests` | `Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/HomeBackgroundLoadPerfTests.swift` | none | yes: frame under background load p95 < 4 ms, live-line store pass p95 < 2 ms |
+| `HomeListLoadPerfTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileInstantPerfTests/HomeListLoadPerfTests.swift` | none | yes: five whole-list reads on one task allocate < 10 MB |
+| `HomeStateChangePerfTests` | `Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/HomeStateChangePerfTests.swift` | none | yes: a commit derives ≤ 40 rows again |
+| `HomeStreamingPerfTests` | `Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/HomeStreamingPerfTests.swift` | none | yes: streaming frame p95 < 12 ms, p99 < 20 ms |
+| `InstantPerfTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileInstantPerfTests/InstantPerfTests.swift` | `CMUX_INSTANT_PERF_STRICT` makes the small-case budget fail (else warns) | yes: small p95 frame within one frame |
 | `KeyRouterBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/KeyRouterBench.swift` | `CMUX_BENCH` | no |
 | `KeyboardInjectBenchUITests` | `cmux-next-ios/UITests/KeyboardInjectBenchUITests.swift` | UI test plan | no |
 | `KeyboardMotionBenchUITests` | `cmux-next-ios/UITests/KeyboardMotionBenchUITests.swift` | `cmux-next-ios-keyboard-motion.yml` (push) | no |
+| `LargeSessionChiefFacesPerfTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/LargeSessionChiefFacesPerfTests.swift` | none | yes: a large-session sidebar flush under `flushBound` |
 | `LayoutDragBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/LayoutDragBench.swift` | `CMUX_DRAG_BENCH` | no |
 | `LinkSmoothnessBenchTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/LinkSmoothnessBenchTests.swift` | none | yes |
 | `MachineWorkspaceResourceLookupBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MachineWorkspaceResourceLookupBenchTests.swift` | none | a lookup at 11,000 workspaces at most 4x one at 110 (#61663) |
@@ -249,6 +256,7 @@ whether it fails on a number.
 | `SidebarScrollBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarScrollBench.swift` | none (a harness other tests drive) | yes, through `SidebarChiefLagTests` (cmux#61230) |
 | `SidebarStructuralChangeBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarStructuralChangeBenchTests.swift` | none | no (prints 100 vs 10,789) |
 | `SnappySendBenchUITests` | `cmux-next-ios/UITests/SnappySendBenchUITests.swift` | UI test plan | no |
+| `SnapshotSaveGatePerfTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileInstantPerfTests/SnapshotSaveGatePerfTests.swift` | none | yes: a gated event costs ≤ 0.05 ms |
 | `SpaceSwitchBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SpaceSwitchBench.swift` | none | no |
 | `TabStripFollowsPaneTickBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TabStripFollowsPaneTickBench.swift` | `CMUX_KEY_RESIZE_STRIP_BENCH` | no |
 | `TabStripSelectionBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TabStripSelectionBench.swift` | none | no |
@@ -262,6 +270,7 @@ whether it fails on a number.
 | `TerminalReadFirstR1Bench` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/TerminalReadFirstR1Bench.swift` | `CMUX_READ_FIRST_R1` | no |
 | `TranscriptReadFirstR1Bench` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/TranscriptReadFirstR1Bench.swift` | none | no |
 | `WorkspaceCacheSaveBurstPerfTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileInstantPerfTests/WorkspaceCacheSaveBurstPerfTests.swift` | none | burst of 50 or 500 saves writes ≤ 2 times, wall ≤ 3 single writes |
+| `WorkspacesCachePerfTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileInstantPerfTests/WorkspacesCachePerfTests.swift` | none | no |
 | `WorkspaceSyncPerformanceTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/WorkspaceSyncPerformanceTests.swift` | none | no |
 
 A row whose path cell reads "pending <branch>" is a suite on an open branch: the test lets it be absent until the branch lands, then wants its path.
@@ -324,6 +333,7 @@ and gates nothing. The rest run in the perf cron's web UI suite or by hand.
 | `webviews/bench/edit-turns-stream.bench.ts` | streaming | no |
 | `webviews/bench/streaming-text-frames.bench.ts` | streaming | no |
 | `webviews/bench/live-turn-rows.bench.ts` | streaming | no |
+| `webviews/bench/live-sessions-cpu.bench.ts` | renderer CPU per live session and per open hidden page | no |
 | `webviews/bench/delta-renders.bench.ts` | streaming | no |
 | `webviews/bench/tool-call-burst.bench.ts` | streaming | no |
 | `webviews/bench/turn-end-fold-timing.bench.ts` | streaming | no |
@@ -334,6 +344,10 @@ and gates nothing. The rest run in the perf cron's web UI suite or by hand.
 | `webviews/bench/state-growth.bench.ts` | memory | no |
 | `webviews/bench/page-row-store.bench.ts` | row store | no |
 | `webviews/bench/height-index.bench.ts` | row store | no |
+| `webviews/bench/notes-check-dedupe.bench.ts` | changelog notes check, defect de-duplication (#65703) | no |
+| `webviews/bench/people-picker-filter.bench.ts` | people picker row list (#61643) | no |
+| `webviews/bench/task-manager-rows.bench.ts` | Task Manager process table (#60981) | no |
+| `webviews/bench/web-connection-shift.bench.ts` | web app connection-state layout shift (#51628) | no |
 | `webviews/bench/virtual-list-item-keys.bench.ts` | lists | no |
 | `webviews/bench/visible-lists.bench.ts` | lists | no |
 | `webviews/bench/update-one.bench.ts` | lists | no |
@@ -353,6 +367,10 @@ and gates nothing. The rest run in the perf cron's web UI suite or by hand.
 | `webviews/bench/scene-lazy-stack-*.bench.ts` | scenes | no |
 | `webviews/bench/forum-search.bench.ts` | forum search typing | no |
 | `webviews/bench/github-*.bench.ts*` | GitHub page | no |
+| `webviews/bench/notes-check-dedupe.bench.ts` | pre-publish notes check defect de-duplication, old scan vs index | no |
+| `webviews/bench/people-picker-filter.bench.ts` | PeoplePicker row list (`shownPeople`), up to 20,000 people | no |
+| `webviews/bench/task-manager-rows.bench.ts` | Task Manager process table mount and sample, N processes | no |
+| `webviews/bench/web-connection-shift.bench.ts` | web app layout shift when its link changes state | no |
 
 ## Scheduled probes used as benches
 

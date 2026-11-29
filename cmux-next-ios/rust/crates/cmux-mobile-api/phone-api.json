@@ -11622,6 +11622,7 @@
         "topic": true,
         "via": true,
         "vmBoundary": true,
+        "waitForLink": true,
         "waitStart": true,
         "workflowAllowedTools": true,
         "workspaceId": true,
@@ -16277,7 +16278,7 @@
           "type": "string"
         },
         "stalledSince": {
-          "description": "Since when it has stalled: no tool call in flight and no sign of its\nmodel since then, for `stalledTurnMs` or more (`hub/activity.rs`);\nnull while it has not.",
+          "description": "Since when it has stalled: no tool call in flight and no sign of its\nmodel since then, for `stalledTurnMs` or more, or a call in flight\n2 min past the bound it declared, from then (`hub/activity.rs`);\nnull while it has not.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -16297,6 +16298,18 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "wchan": {
+          "anyOf": [
+            {
+              "$ref": "#/types/acpmux.Wchan"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What it sleeps on (RFD 0179 idea 12): its oldest tool call in flight; null while none is."
         }
       },
       "required": [
@@ -16307,7 +16320,8 @@
         "stalledSince",
         "startedAt",
         "turnId",
-        "turnSeq"
+        "turnSeq",
+        "wchan"
       ],
       "type": "object"
     },
@@ -16555,6 +16569,43 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "acpmux.Wchan": {
+      "description": "A running turn's oldest tool call in flight (`TurnSummary::wchan`, `hub/activity.rs`).",
+      "properties": {
+        "boundMs": {
+          "description": "The bound it declared at its start (`rawInput.timeout`, ms); null when it declared none.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "startedAt": {
+          "description": "When acpmux first saw it, ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "title": {
+          "description": "Its title, masked (`secret_scan`) and cut; null while untitled.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "toolCallId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "boundMs",
+        "startedAt",
+        "title",
+        "toolCallId"
+      ],
       "type": "object"
     },
     "daemon.ActivitySnapshot": {

@@ -1249,7 +1249,11 @@ test("ordinary placement changes the open picker and resetting it restores the l
 // cmux#63167: with no route bound, the Account row named "CLI login" whatever the harness signs in
 // with (a chat on SR2). It names the sign-in acpmux reports; a bound route still names its account.
 for (const [why, routes, signIn, shown] of [
-  ["a reported sign-in", { accounts: [] }, "SR2 token (sr2 claude)", "SR2 token"],
+  ["a reported sign-in", { accounts: [] }, "Claude subscription (keychain)", "Claude subscription"],
+  // cmux#66547: a launcher's pool is not an account of its own; the row names the default as a
+  // new chat on the harness does.
+  ["a launcher's sign-in", { accounts: [] }, "SR2 token (sr2 claude)", "CLI login"],
+  ["a launcher's renamed sign-in", { accounts: [] }, "SR2 account pool (sr2 claude)", "CLI login"],
   ["no reported sign-in", { accounts: [] }, undefined, "CLI login"],
   [
     "a bound route",

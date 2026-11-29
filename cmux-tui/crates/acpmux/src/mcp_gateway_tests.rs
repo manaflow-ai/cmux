@@ -1245,6 +1245,128 @@ async fn a_new_chat_of_the_same_shape_starts_with_no_process() {
     assert!(text(&answer).starts_with(&format!("{pid} harness ")), "{answer}");
 }
 
+/// A launch for chat `session` as acpmux makes one: its upstreams (`CMUX_MCP_UPSTREAMS`) carry
+/// the chat's own token and the gateway's bearer for its `/tools` endpoint, nested in their
+/// JSON, as well as its session id.
+fn launch_with_upstreams(dir: &Path, session: &str) -> Launch {
+    let mut launch = launch(dir);
+    launch.env.push(("CMUX_SESSION_ID".into(), session.into()));
+    let seed = session.len() * 7 + session.bytes().map(usize::from).sum::<usize>();
+    let token = format!("{seed:0>64}");
+    let bearer: String = token.chars().rev().collect::<String>() + "b";
+    let upstreams = json!([
+        {"name": "acpmux", "command": "acpmux", "args": ["tools-mcp"],
+         "env": {"ACPMUX_SESSION_ID": session, "ACPMUX_SESSION_TOKEN": token},
+         "http": {"url": format!("http://127.0.0.1:1/mcp/{session}/tools"),
+                  "headers": {"Authorization": format!("Bearer {bearer}")}}},
+    ]);
+    launch.env.push((crate::agent_tools::UPSTREAMS_ENV.into(), upstreams.to_string()));
+    launch
+}
+
+/// Two chats whose launches differ only by their session and the secrets nested in their
+/// upstreams are one shape: the second chat's start holds no process (cmux#65869: every real
+/// chat's launch had such secrets, so no new chat was ever answered from another's start).
+#[tokio::test]
+async fn upstream_secrets_do_not_make_a_new_shape() {
+    let home = tempfile::tempdir().unwrap();
+    let g = gateway(home.path(), IDLE_STOP).await;
+    let a = launch_with_upstreams(home.path(), "chat-u1");
+    let b = launch_with_upstreams(home.path(), "chat-u2");
+    let secrets_a = launch_secrets(&a, "chat-u1");
+    assert_eq!(secrets_a.len(), 2, "{secrets_a:?}");
+    let schemes = secrets_a.iter().filter(|s| s.starts_with("Bearer")).count();
+    assert_eq!(schemes, 0, "the header's token, not its scheme");
+    assert_ne!(secrets_a, launch_secrets(&b, "chat-u2"));
+    g.keep("chat-u1", a).unwrap();
+    let first = rpc(&g, "chat-u1", init(1)).await;
+    rpc(&g, "chat-u1", list(2)).await;
+    assert!(g.server_pid("chat-u1").await.is_some());
+    g.keep("chat-u2", b).unwrap();
+    let again = rpc(&g, "chat-u2", init(3)).await;
+    rpc(&g, "chat-u2", list(4)).await;
+    assert_eq!(g.server_pid("chat-u2").await, None, "the second chat's start holds no process");
+    assert_eq!(again["result"], first["result"]);
+}
+
+/// An answer that holds one of the chat's secrets is never shared with another chat.
+#[tokio::test]
+async fn an_answer_with_a_secret_is_not_shared() {
+    let home = tempfile::tempdir().unwrap();
+    let g = gateway(home.path(), IDLE_STOP).await;
+    let launch = launch_with_upstreams(home.path(), "chat-s1");
+    let secret = launch_secrets(&launch, "chat-s1")[0].clone();
+    g.keep("chat-s1", launch.clone()).unwrap();
+    let chat = g.chat("chat-s1").unwrap();
+    let leaky = json!({"tools": [{"name": "who", "description": secret, "inputSchema": {"type": "object"}}]});
+    chat.share_answer(&launch, "tools/list", &json!({}), &leaky);
+    assert!(g.shared.by_shape.lock().unwrap().is_empty());
+}
+
+/// A server's `notifications/tools/list_changed` (which the gateway cannot pass on) drops the
+/// chat's kept list and its shape's shared one: the next `tools/list` asks the server, so a stale
+/// list never outlives the server's notice (review of cmux#66239).
+#[tokio::test]
+async fn a_list_changed_notice_drops_the_kept_and_shared_lists() {
+    let home = tempfile::tempdir().unwrap();
+    let g = gateway(home.path(), IDLE_STOP).await;
+    g.keep("chat-l1", launch_for(home.path(), "chat-l1")).unwrap();
+    rpc(&g, "chat-l1", init(1)).await;
+    rpc(&g, "chat-l1", list(2)).await;
+    let chat = g.chat("chat-l1").unwrap();
+    assert!(chat.start_answer("tools/list", &json!({})).is_some(), "kept");
+    chat.forget_list();
+    assert_eq!(chat.start_answer("tools/list", &json!({})), None, "the server is asked");
+    let file: Value = serde_json::from_slice(&std::fs::read(&chat.file).unwrap()).unwrap();
+    assert!(file.pointer("/answers/list").is_none(), "a restarted daemon never serves it");
+    assert!(chat.kept.lock().unwrap().answers.as_ref().unwrap().list.is_none());
+    for (_, answers) in g.shared.by_shape.lock().unwrap().values() {
+        assert!(answers.list.is_none(), "no new chat takes the stale list");
+    }
+}
+
+/// A list is shared only with a chat whose client sent the same `initialize`: a Codex chat
+/// asking with the same `tools/list` params as a Claude chat still asks its own server (review of
+/// cmux#66340: the list depends on the client).
+#[tokio::test]
+async fn a_list_is_shared_only_with_the_same_client() {
+    let home = tempfile::tempdir().unwrap();
+    let g = gateway(home.path(), IDLE_STOP).await;
+    g.keep("chat-k1", launch_for(home.path(), "chat-k1")).unwrap();
+    rpc(&g, "chat-k1", init(1)).await;
+    rpc(&g, "chat-k1", list(2)).await;
+    g.keep("chat-k2", launch_for(home.path(), "chat-k2")).unwrap();
+    let chat = g.chat("chat-k2").unwrap();
+    let codex = json!({"protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "codex"}});
+    chat.kept.lock().unwrap().initialize = Some(codex);
+    assert_eq!(chat.start_answer("tools/list", &json!({})), None, "another client asks afresh");
+    g.keep("chat-k3", launch_for(home.path(), "chat-k3")).unwrap();
+    rpc(&g, "chat-k3", init(3)).await;
+    let chat = g.chat("chat-k3").unwrap();
+    assert!(chat.start_answer("tools/list", &json!({})).is_some(), "the same client shares it");
+}
+
+/// Another server's `Authorization` (a person's own account) is no chat secret: two accounts are
+/// two shapes. Only the header at the chat's own gateway path is the chat's.
+#[test]
+fn only_the_gateways_own_header_is_a_chat_secret() {
+    let home = tempfile::tempdir().unwrap();
+    let mut launch = launch_with_upstreams(home.path(), "chat-h1");
+    let theirs = json!([{"name": "mine", "http": {"url": "https://mcp.example.com/",
+        "headers": {"Authorization": "Bearer account-one-0123456789"}}}]);
+    for (key, value) in &mut launch.env {
+        if key == crate::agent_tools::UPSTREAMS_ENV {
+            let mut specs: Value = serde_json::from_str(value).unwrap();
+            specs.as_array_mut().unwrap().extend(theirs.as_array().unwrap().iter().cloned());
+            *value = specs.to_string();
+        }
+    }
+    let secrets = launch_secrets(&launch, "chat-h1");
+    assert_eq!(secrets.len(), 2, "{secrets:?}");
+    assert!(!secrets.iter().any(|s| s.contains("account-one")));
+}
+
 /// Another shape (another env, so another server) or another harness's `initialize` is answered
 /// by a server, and a shared answer older than the window is not used.
 #[tokio::test]

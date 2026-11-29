@@ -666,6 +666,9 @@ jobs:
           # The cloud-claim part reads the production Cloud journey's probe.json artifacts (actions: read); no other
           # part gets a token.
           GH_TOKEN: ${{ matrix.part == 'cloud-claim' && github.token || '' }}
+          # Its reads go on with the CI pool Apps once the repo's GITHUB_TOKEN hour is spent (cloud-claim-rows.py
+          # read_tokens): with github.token alone the part stored no rows for over 24 h (cmux#24569, 2026-11-29).
+          PERF_CRON_POOL_TOKENS: ${{ matrix.part == 'cloud-claim' && format('{0} {1}', secrets.CI_POOL_TOKEN_1, secrets.CI_POOL_TOKEN_2) || '' }}
         run: |
           set -uo pipefail
           cp "$RUNNER_TEMP/perf-cron.py" scripts/cmux-next/perf-cron-tip.py

@@ -156,7 +156,7 @@ async fn a_required_team_start_routes_past_a_per_home_file_without_the_origin() 
     assert_eq!(got[1], ("ANTHROPIC_API_KEY".to_owned(), PLACEHOLDER_KEY.to_owned()));
     // Another plane's per-home file still gets no team route from the image.
     std::fs::write(dir.join("model-plane.env"), "export OPENAI_BASE_URL='https://x/v1'\n").unwrap();
-    assert_eq!(required_team_pair(&inputs, |_| async { true }).await, None);
+    assert!(required_team_pair(&inputs, |_| async { true }).await.is_err());
 }
 
 #[tokio::test]

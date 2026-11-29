@@ -299,6 +299,7 @@ export const ROW_LEVELS: {
     "agentPane.display.statusVerbs.mode": "more",
     "agentPane.showMachineLoadWarnings": "more",
     "agentPane.display.statusVerbs.custom": "hidden",
+    "agentPane.display.liveLineTokens": "more",
     "agentPane.display.width": "more",
     "agentPane.display.vscodeMinimap": "hidden",
     "agentPane.display.chatListStatusPills": "hidden",
@@ -452,12 +453,12 @@ export const ROW_LEVELS: {
     appearance: [
       {
         into: "settings.group.densityMotion",
-        from: ["appearance.1", "settings.group.motion", "settings.group.colorTransition"],
+        from: ["appearance.2", "settings.group.motion", "settings.group.colorTransition"],
         title: "Density and Motion",
       },
       {
         into: "settings.group.windowBackground",
-        from: ["settings.group.surfaces", "appearance.7", "appearance.8"],
+        from: ["settings.group.surfaces", "appearance.10"],
         title: "Window Background",
       },
     ],
@@ -551,7 +552,7 @@ export const ROW_LEVELS: {
     chat: [
       {
         into: "chat.1",
-        from: ["chat.2"],
+        from: ["chat.4"],
         title: "Layout and Text",
       },
     ],

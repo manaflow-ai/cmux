@@ -179,8 +179,8 @@ def walk(obj, pred, out=None) -> list:
     return out
 
 
-def open_button(state: dict) -> tuple[dict | None, list[str]]:
-    """The Open button in a get_window_state reply, and every button's role and name seen. cua-driver's AX tree
+def open_button(state: dict, want: str = "Open") -> tuple[dict | None, list[str]]:
+    """The button named WANT (Open) in a get_window_state reply, and every button's role and name seen. cua-driver's AX tree
     gives each element an element_token and not always a frame, so either one makes it pressable."""
     labels, hit = [], None
     for element in walk(state, lambda o: isinstance(o, dict) and "role" in o
@@ -190,7 +190,7 @@ def open_button(state: dict) -> tuple[dict | None, list[str]]:
         name = next((str(element.get(k)).strip() for k in ("title", "label", "description", "value")
                      if str(element.get(k) or "").strip()), "")
         labels.append(f"{element.get('role')}:{name}"[:60])
-        if hit is None and name == "Open":
+        if hit is None and name == want:
             hit = element
     if hit is None:
         # Some cua-driver builds give the tree as text lines (`[12] AXButton "Open"`), not as element objects.
@@ -198,12 +198,33 @@ def open_button(state: dict) -> tuple[dict | None, list[str]]:
             for line in text.splitlines():
                 for index, role, name in TEXT_TREE_BUTTON.findall(line):
                     labels.append(f"{role}:{name}"[:60])
-                    if hit is None and name.strip() == "Open":
+                    if hit is None and name.strip() == want:
                         hit = {"role": role, "element_index": int(index), "name": name.strip(), "line": line.strip()[:200]}
                         token = TEXT_TREE_TOKEN.search(line)
                         if token:
                             hit["element_token"] = token.group(1)
+    if hit is not None and "element_index" in hit and "element_token" not in hit:
+        # Text-tree drivers take an index only as `<snapshot_id>:<index>` from the same get_window_state reply
+        # ("Call get_window_state, then pass \"<snapshot_id>:5\"": startup-matrix fresh-install 2026-11-29, step
+        # d20b5883, both rounds refused, so Open was never pressed and the launch sat 150 s on the prompt).
+        sid = snapshot_id(state)
+        if sid:
+            hit["element_token"] = f"{sid}:{hit['element_index']}"
     return hit, labels
+
+
+def snapshot_id(state) -> str | None:
+    """The snapshot id of a get_window_state reply: a snapshot_id key anywhere in it, or `snapshot_id: X` in its text."""
+    for found in walk(state, lambda o: isinstance(o, dict) and o.get("snapshot_id")):
+        return str(found["snapshot_id"])
+    for text in walk(state, lambda o: isinstance(o, str) and "snapshot" in o):
+        m = SNAPSHOT_ID.search(text)
+        if m:
+            return m.group(1)
+    return None
+
+
+SNAPSHOT_ID = re.compile(r'snapshot[_ ]id\W{0,3}([\w.-]+)')
 
 
 TEXT_TREE_BUTTON = re.compile(r'\[(\d+)\]\s*(AX\w*Button)\b[^"\n]*"([^"\n]*)"')
@@ -656,6 +677,10 @@ def self_test() -> int:
     finally:
         cua = real
     assert reply.get("ok") and reply["pressed_by"] == "target" and len(reply["refused"]) == 2, (reply, calls)
+    hit, _ = open_button({"snapshot_id": "s42", "tree": '[7] AXButton "Cancel"\n[8] AXButton "Open"'})
+    assert hit["element_token"] == "s42:8" and press_candidates(hit)[0] == {"element_token": "s42:8"}, hit
+    hit, _ = open_button({"tree": 'snapshot_id: s43\n[8] AXButton "Open"'})
+    assert hit["element_token"] == "s43:8", hit
     hit, labels = open_button({"elements": [{"role": "AXButton", "title": "Open", "element_token": "t1"}]})
     assert hit and hit["element_token"] == "t1" and labels == ["AXButton:Open"], (hit, labels)
     shape = tree_shape({"window": {"role": "AXWindow"}, "markdown": "x" * 50})

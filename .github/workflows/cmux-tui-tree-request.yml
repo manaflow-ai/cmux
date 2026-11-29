@@ -124,7 +124,7 @@ jobs:
       # tries again rather than failing: run 46170141626 (2026-11-28 17:24Z), dispatched to publish the tree the NEXT
       # nightly's signing step needs, got HTTP 403 on its first runs listing (core 0 left) and requested nothing.
       - name: Wait out the API limit on every gh call
-        run: bash scripts/ci/gh_budget_wait.sh --install
+        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 70
 
       - name: Dispatch one publisher when the tree is missing
         id: request

@@ -846,10 +846,15 @@ jobs:
           # First, so the publish job runs on what was recorded even when an extra before app times out.
           echo "count=$(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1]))))' "$out/plan.json")" >> "$GITHUB_OUTPUT"
           # The clips stop 12 min before this job's own timeout-minutes, read from this file, so the
-          # deadline follows the cap whatever it is set to.
-          cap=$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["jobs"]["tour"]["timeout-minutes"])' \
-            .github/workflows/cmux-next-media.yml 2>/dev/null) || cap=120
-          case "$cap" in ''|*[!0-9]*) cap=120 ;; esac
+          # deadline follows the cap whatever it is set to. Read with awk, not PyYAML: the minis'
+          # python3 has no yaml, so the read failed silently, the cap fell back to 120 of 180 min and
+          # the clips stopped an hour early (run 46220164293, job 141213039221: "Job cap 120 min",
+          # stopped at 05:14Z in the before app's reload, so every before was lost).
+          cap=$(awk '/^  tour:$/ { t = 1; next } t && /^  [^ #]/ { exit }
+                     t && /^    timeout-minutes:/ { print $2; exit }' .github/workflows/cmux-next-media.yml)
+          case "$cap" in
+            ''|*[!0-9]*) echo "::warning title=What's New clip::no tour timeout-minutes read; the clips use 120 min"; cap=120 ;;
+          esac
           TOUR_DEADLINE=$(( ${TOUR_JOB_START:-$(date +%s)} + (cap - 12) * 60 ))
           echo "Job cap ${cap} min; clips stop in $(( TOUR_DEADLINE - $(date +%s) )) s."
           # A command, stopped with SIGTERM (tour.py unwinds and stops its app) at the job's clock.
@@ -1010,7 +1015,8 @@ jobs:
     needs: [route, tour]
     if: ${{ github.event_name == 'pull_request' && !cancelled() && needs.route.result == 'success' && needs.route.outputs.wanted == 'true' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 5
+    # The dispatch takes seconds; the rest is its one wait for a reset when every identity is spent.
+    timeout-minutes: 70
     # actions: write starts the publisher; nothing here can write pr-media.
     permissions:
       actions: write
@@ -1036,13 +1042,65 @@ jobs:
           name: cmux-next-media-context
           path: ${{ runner.temp }}/context/context.json
           retention-days: 3
+      - name: Mint the dispatch's cmux-bot token
+        id: cmux-bot-token
+        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-actions: write
       - name: Start the publisher on feat-cmux-next
         env:
-          GH_TOKEN: ${{ github.token }}
+          # Tried in this order: the CI pool tokens (swapped by run id), cmux-bot, then github.token, the repository's
+          # job token every workflow shares (tests/test_ci_pr_dispatch_pool.py).
+          POOL_1: ${{ secrets.CI_POOL_TOKEN_1 }}
+          POOL_2: ${{ secrets.CI_POOL_TOKEN_2 }}
+          CMUX_BOT: ${{ steps.cmux-bot-token.outputs.token }}
+          JOB_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          gh workflow run cmux-next-media.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next \
-            -f publish_run="$GITHUB_RUN_ID"
+          set -uo pipefail
+          names=(); tokens=()
+          pools=("pool-1:$POOL_1" "pool-2:$POOL_2")
+          (( GITHUB_RUN_ID % 2 == 0 )) || pools=("pool-2:$POOL_2" "pool-1:$POOL_1")
+          for pair in "${pools[@]}" "cmux-bot:$CMUX_BOT" "github.token:$JOB_TOKEN"; do
+            [[ -n "${pair#*:}" ]] && { names+=("${pair%%:*}"); tokens+=("${pair#*:}"); }
+          done
+          err="$(mktemp)"
+          # Any refusal moves to the next identity at once; 2 means every one refused for the rate limit.
+          dispatch_all() {
+            local i spent=0
+            for i in "${!tokens[@]}"; do
+              if GH_TOKEN="${tokens[$i]}" "$@" 2>"$err"; then used="${names[$i]}"; return 0; fi
+              cat "$err" >&2
+              if grep -qiE 'rate limit|HTTP 429' "$err"; then spent=$((spent + 1)); fi
+              echo "::notice::${names[$i]} refused the dispatch; trying the next identity"
+            done
+            [[ "$spent" -lt "${#tokens[@]}" ]] && return 1
+            soonest=""
+            for i in "${!tokens[@]}"; do
+              r="$(GH_TOKEN="${tokens[$i]}" gh api rate_limit --jq '.resources.core.reset' 2>/dev/null || echo 0)"
+              [[ "$r" =~ ^[0-9]+$ && "$r" -gt 0 ]] && { [[ -z "$soonest" || "$r" -lt "$soonest" ]] && soonest="$r"; }
+            done
+            return 2
+          }
+          start() {
+            dispatch_all gh workflow run cmux-next-media.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next \
+              -f publish_run="$GITHUB_RUN_ID"
+          }
+          rc=0; start || rc=$?
+          if [[ "$rc" == 2 ]]; then
+            [[ -n "$soonest" ]] || { echo "::error::every identity (${names[*]}) is rate limited and no reset was readable"; exit 1; }
+            wait_s=$(( soonest - $(date +%s) + 5 ))
+            [[ "$wait_s" -le 3900 ]] || { echo "::error::every identity (${names[*]}) is rate limited; the soonest resets in ${wait_s}s"; exit 1; }
+            echo "Every identity (${names[*]}) is rate limited; waiting ${wait_s}s for the soonest reset."
+            [[ "$wait_s" -le 0 ]] || sleep "$wait_s"
+            rc=0; start || rc=$?
+          fi
+          [[ "$rc" == 0 ]] || { echo "::error::could not start the publisher: $(tail -n 1 "$err")"; exit 1; }
+          echo "started the publisher on $used" >> "$GITHUB_STEP_SUMMARY"
           echo "::notice::The tour is published by a cmux-next-media run on feat-cmux-next (publish_run=$GITHUB_RUN_ID)."
 
   publish:

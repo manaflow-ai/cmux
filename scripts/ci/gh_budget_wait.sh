@@ -8,9 +8,11 @@
 # legacy-identity-target's feed compare and in the daemon attestation). Waiting
 # for the reset relaxes nothing: the same call runs, with the same token, later.
 #
-#   gh_budget_wait.sh --install      put this wrapper first on PATH as `gh` for the
+#   gh_budget_wait.sh --install [--job-minutes N]
+#                                    put this wrapper first on PATH as `gh` for the
 #                                    rest of the job (GITHUB_PATH); every later gh
-#                                    call, scripts' included, goes through it
+#                                    call, scripts' included, goes through it. N is
+#                                    the job's timeout-minutes: no wait runs past it
 #   gh_budget_wait.sh --reserve N    wait (once, bounded) until the core budget has
 #                                    at least N calls left; never fails
 #   gh_budget_wait.sh --backoff TRY [WHAT]
@@ -46,6 +48,8 @@ set -u
 
 ledger_dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gh-budget-wait"
 max_total="${GH_BUDGET_WAIT_MAX_SECONDS:-3600}"
+# Seconds a wait leaves before the job's deadline, for the call itself and the steps after it.
+leave="${GH_BUDGET_WAIT_LEAVE_SECONDS:-90}"
 attempts="${GH_BUDGET_WAIT_ATTEMPTS:-6}"
 throttled='rate limit exceeded|secondary rate limit|abuse detection|too many requests|HTTP 429'
 # Go's net/http errors for a request that was never sent.
@@ -108,13 +112,33 @@ log_wait() {
   fi
 }
 
-# Sleep for $1 seconds within this job's total, logging why. Fails when the total is spent.
+# The epoch second the runner kills this job, or nothing when unknown: JOB_END_EPOCH when set,
+# else the deadline --install --job-minutes recorded. A wait the runner would cut off in its
+# sleep shows as a cancelled job, not a failed call (run 46225859760's gallery comment: its
+# check was judged, then the post slept through a rate limit into the 10-minute kill).
+job_deadline() {
+  local end="${JOB_END_EPOCH:-}"
+  [ -n "$end" ] || end="$(cat "$ledger_dir/deadline" 2>/dev/null || true)"
+  case "$end" in '' | *[!0-9]*) ;; *) echo "$end" ;; esac
+}
+
+# Sleep for $1 seconds within this job's total and before its deadline, logging why. Fails when
+# the total is spent or no room is left before the deadline.
 wait_for_budget() {
-  local want="$1" why="$2" until="${3:-for the budget to reset}" spent remaining
+  local want="$1" why="$2" until="${3:-for the budget to reset}" spent remaining deadline room
   spent="$(waited_so_far)"
   remaining=$((max_total - spent))
   [ "$remaining" -gt 0 ] || return 1
   [ "$want" -le "$remaining" ] || want="$remaining"
+  deadline="$(job_deadline)"
+  if [ -n "$deadline" ]; then
+    room=$((deadline - leave - $(date +%s)))
+    if [ "$room" -le 0 ]; then
+      log_wait "$why; not waiting: the job's time limit is too close (deadline $deadline, ${leave}s kept for what follows)"
+      return 1
+    fi
+    [ "$want" -le "$room" ] || want="$room"
+  fi
   # Reserved before sleeping, so a caller's timeout that kills this mid-wait still leaves it counted.
   # A reservation that cannot be written is not waited (later steps could not see it).
   mkdir -p "$ledger_dir" 2>/dev/null &&
@@ -141,6 +165,15 @@ if [ "${1:-}" = "--install" ]; then
   chmod +x "$ledger_dir/bin/gh"
   echo "$ledger_dir/bin" >>"$GITHUB_PATH"
   echo "gh calls in this job wait through a rate limit (real gh: $real)"
+  # --job-minutes N: the job's timeout-minutes, counted from now (install runs in the job's first
+  # steps, so this errs late by their seconds; the leave margin covers them).
+  if [ "${2:-}" = "--job-minutes" ]; then
+    case "${3:-}" in
+      '' | *[!0-9]*) echo "::warning title=GitHub API budget::--job-minutes wants a whole number of minutes, got '${3:-}'; waits are not bounded by the job's time limit" ;;
+      *) echo $(($(date +%s) + $3 * 60)) >"$ledger_dir/deadline"
+         echo "no wait runs within ${leave}s of the job's ${3}-minute limit" ;;
+    esac
+  fi
   exit 0
 fi
 

@@ -673,6 +673,29 @@ def pr_media_files(get=None) -> set[str] | None:
             if isinstance(e, dict) and e.get("type") == "blob" and isinstance(e.get("path"), str)}
 
 
+def pr_media_git_files(remote: str = f"https://github.com/{REPO}.git") -> set[str] | None:
+    """Every whats-new/ path on pr-media, read with git (a tree-only fetch of REMOTE's pr-media into a scratch
+    bare repository, then ls-tree), or None when that fails. Git over HTTPS does not spend the REST quota that
+    `gh api` does: the runners' installation token ran out on 2026-11-29 (cmux run 46235816397, "API rate
+    limit exceeded for installation"), pr_media_files read no tree, and the plan fell back to a raw HEAD per
+    clip, which rate-limits too. So the plan reads this first and pr_media_files only when it fails. The
+    scratch repository leaves the checkout's objects, refs and shallow file alone."""
+    ref = "refs/cmux-whats-new/pr-media"
+    try:
+        with tempfile.TemporaryDirectory(prefix="whats-new-pr-media-") as scratch:
+            run(["git", "init", "-q", "--bare", scratch], text=True)
+            run(["git", "-C", scratch, "fetch", "-q", "--no-tags", "--depth=1", "--filter=blob:none", remote,
+                 f"+refs/heads/{BRANCH}:{ref}"], text=True, timeout=120)
+            out = run(["git", "-C", scratch, "ls-tree", "-r", "--name-only", ref, "--", "whats-new/"],
+                      text=True).stdout
+    except Exception as error:  # ClipError (git failed), a timeout, no git: the REST tree read is next
+        print(f"::warning title=What's New clip::no pr-media tree read with git ({type(error).__name__}); "
+              "asking the REST API", file=sys.stderr)
+        return None
+    files = {line for line in out.splitlines() if line.startswith("whats-new/")}
+    return files or None
+
+
 def listed(files: set[str] | None, fallback):
     """An `exists` or `marker` reader for plan: a URL under URL_PREFIX that FILES does not list is not there
     (False, or None for a marker), one it lists (or any URL, when FILES is None) is asked through FALLBACK."""
@@ -1189,6 +1212,37 @@ def check(specs: Path = SPECS, highlights: Path = HIGHLIGHTS) -> list[str]:
     return problems
 
 
+def pictureless(base: str, head: str = "HEAD", root: Path = ROOT) -> list[str]:
+    """The New or Improved highlights base..head adds that nothing can picture: no spec here (clips/ID.json, which
+    the nightly tour records, with its before for an Improved one), no `clip:` or `gallery:` line, and no webviews/
+    source or gallery file changed, the files whats-new-gallery.py plan infers a state from. Nothing records those
+    (workspace-row-mark-read-unread, #66177, 2026-11-28: a context menu change with none of the four reached the
+    nightly with no picture and no before/after). On 2026-11-29, 98 of origin/feat-cmux-next's 337 New or Improved
+    highlights were like it, all from before this check."""
+    git = lambda *a: run(["git", "-C", str(root), *a], text=True).stdout
+    folder = "release-notes/next/highlights"
+    added = git("diff", "--no-renames", "--diff-filter=A", "--name-only", base, head, "--", folder).split()
+    changed = git("diff", "--no-renames", "--diff-filter=AM", "--name-only", base, head, "--", "webviews").split()
+    gallery = any(n.startswith("webviews/") and (re.search(r"\.gallery\.tsx?$", n) or (
+        n.startswith("webviews/src/") and not re.search(r"\.test\.tsx?$", n))) for n in changed)
+    present = set(git("ls-tree", "-r", "--name-only", head, "--", "release-notes/next/clips").split())
+    problems = []
+    for path in sorted(added):
+        clip_id = Path(path).stem
+        if not path.endswith(".md"):
+            continue
+        meta = front_matter(git("show", f"{head}:{path}"))
+        category = meta.get("category", "new").lower() or "new"
+        if category not in {"new", "improved"} or "clip" in meta or "gallery" in meta or gallery:
+            continue
+        if f"release-notes/next/clips/{clip_id}.json" in present:
+            continue
+        problems.append(f"{clip_id}.md: {'an' if category == 'improved' else 'a'} {category.title()} highlight needs a picture: add "
+                        f"release-notes/next/clips/{clip_id}.json (the nightly tour records it"
+                        + (", and its before" if category == "improved" else "") + "), or a `gallery:` line")
+    return problems
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="command", required=True)
@@ -1204,7 +1258,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("publish")
     p.add_argument("id")
     p.add_argument("file", type=Path)
-    sub.add_parser("check")
+    k = sub.add_parser("check")
+    k.add_argument("--base", help="also: each New or Improved highlight base..HEAD adds has a picture source")
     n = sub.add_parser("plan")
     n.add_argument("--base", required=True)
     n.add_argument("--head", required=True)
@@ -1252,7 +1307,9 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(record_iphone(a.id, simctl, a.udid, a.bundle_id, a.app, a.out)))
             return 0
         if a.command == "plan":
-            files = pr_media_files()
+            files = pr_media_git_files()
+            if files is None:
+                files = pr_media_files()
             rows = plan(a.base, a.head, a.tours, a.limit, exists=listed(files, published), app=a.app,
                         marker=listed(files, failure_marker), tips=nightly_tips)
             a.out.write_text(json.dumps(rows, indent=2) + "\n")
@@ -1282,7 +1339,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"::warning title=What's New clip::{problem}")
             return 0
         if a.command == "check":
-            problems = check()
+            problems = check() + (pictureless(a.base) if a.base else [])
             for problem in problems:
                 print(problem, file=sys.stderr)
             return 1 if problems else 0
