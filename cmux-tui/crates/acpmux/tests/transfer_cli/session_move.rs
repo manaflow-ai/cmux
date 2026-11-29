@@ -2,33 +2,12 @@
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 
-/// Stand in only for the SSH operations the CLI needs. No host SSH, credentials or network are
-/// used; the socket symlink reaches the other test daemon's real RPC server.
-///
-/// With `link` (the target's WebSocket port, a one-way delay in milliseconds) it also carries the
-/// daemon's own peer link: `ssh -W` is a TCP connection to that port, each chunk held for the
-/// delay in both directions as a link of that latency holds it, and the remote config read
-/// answers with the target's `config.json` and peer token.
-pub(super) fn fake_ssh(
-    home: &Path,
-    target_home: &Path,
-    target_socket: &Path,
-    link: Option<(u16, u64)>,
-) -> String {
-    let bin = home.join("bin");
-    std::fs::create_dir(&bin).unwrap();
-    let script = format!(
-        r#"#!/usr/bin/env python3
-import json, os, pathlib, signal, sys
-home = {home}
-socket = {socket}
-link = {link}
-args = sys.argv[1:]
-# session_move.rs PLAIN_SCRIPT, the folder a move makes on the target, by its exact text:
-# other scripts (the carry's APPLY_SCRIPT) also read `d` and `mkdir -p`.
-PLAIN = 'read -r d || exit 2; mkdir -p -- "$d"'
-UNPACK = 'tar -xzf "$b" -C "$d"'
-POSIX = "exec /bin/sh -c '"
+/// The host master a daemon's peer stream rides (`peer_ssh_channel.rs`), for a fake ssh: its login
+/// (`ssh -f -N`) touches the ControlPath, and `ssh -O forward -L SOCK:127.0.0.1:PORT` binds a
+/// detached forwarder at SOCK to `resolve(PORT)`, an `(addr, delay)` (None: refuse, so the daemon
+/// uses `-W`), alive as long as that path. Python defining `stand_in_master(args, resolve)`,
+/// which exits for those two and returns for the rest; `relay` and `splice` come with it.
+pub(super) const STAND_IN_MASTER: &str = r#"
 def relay(read, write, close, delay):
     # Each chunk is held `delay` seconds, as a link of that one-way latency holds it.
     import queue, threading, time
@@ -55,6 +34,92 @@ def relay(read, write, close, delay):
             out.join()
             return
         held.put((time.monotonic() + delay, data))
+def splice(addr, delay, rd, wr, close):
+    # One stream to the peer's port: `rd`/`wr`/`close` are the near end (stdin and stdout for
+    # `-W`, an accepted connection for a master's forward).
+    import socket as net, threading
+    peer = net.create_connection(addr)
+    peer.setsockopt(net.IPPROTO_TCP, net.TCP_NODELAY, 1)
+    threading.Thread(
+        target=relay,
+        args=(rd, peer.sendall, lambda: peer.shutdown(net.SHUT_WR), delay),
+        daemon=True).start()
+    relay(lambda: peer.recv(65536), wr, close, delay)
+def stand_in_master(args, resolve):
+    master = args[args.index('-S') + 1].replace('%%', '%') if '-S' in args else None
+    if '-f' in args and '-N' in args and master:
+        # The host's master login (`peer_ssh_channel.rs` `login_argv`): there is no real master, so
+        # its ControlPath stands for one: what a daemon checks before it asks for a forward.
+        pathlib.Path(master).touch()
+        sys.exit(0)
+    if '-O' in args and args[args.index('-O') + 1] == 'forward' and master:
+        # A stream over the master (`forward_argv`): listen at the unix socket `-L` names and
+        # forward each connection to the peer's port, as a master does, for as long as the
+        # stand-in master's path lives (the test's home).
+        import socket as net, threading, time
+        local = args[args.index('-L') + 1].split(':', 1)[0]
+        found = resolve(int(args[args.index('-L') + 1].rsplit(':', 1)[1]))
+        if not found:
+            sys.exit(1)
+        addr, delay = found
+        if os.fork():
+            deadline = time.monotonic() + 10
+            while not os.path.exists(local) and time.monotonic() < deadline:
+                time.sleep(0.02)
+            sys.exit(0 if os.path.exists(local) else 1)
+        os.setsid()
+        if os.fork():
+            os._exit(0)
+        listener = net.socket(net.AF_UNIX, net.SOCK_STREAM)
+        listener.bind(local)
+        listener.listen(64)
+        listener.settimeout(1)
+        def serve(conn):
+            def write_out(data):
+                conn.sendall(data)
+            try:
+                splice(addr, delay, lambda: conn.recv(65536), write_out,
+                       lambda: conn.shutdown(net.SHUT_WR))
+            except OSError:
+                pass
+            conn.close()
+        while os.path.exists(master):
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                continue
+            threading.Thread(target=serve, args=(conn,), daemon=True).start()
+        os._exit(0)
+"#;
+
+/// Stand in only for the SSH operations the CLI needs. No host SSH, credentials or network are
+/// used; the socket symlink reaches the other test daemon's real RPC server.
+///
+/// With `link` (the target's WebSocket port, a one-way delay in milliseconds) it also carries the
+/// daemon's own peer link: `ssh -W` is a TCP connection to that port, each chunk held for the
+/// delay in both directions as a link of that latency holds it, and the remote config read
+/// answers with the target's `config.json` and peer token.
+pub(super) fn fake_ssh(
+    home: &Path,
+    target_home: &Path,
+    target_socket: &Path,
+    link: Option<(u16, u64)>,
+) -> String {
+    let bin = home.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let script = format!(
+        r#"#!/usr/bin/env python3
+import json, os, pathlib, signal, sys
+{master}
+home = {home}
+socket = {socket}
+link = {link}
+args = sys.argv[1:]
+# session_move.rs PLAIN_SCRIPT, the folder a move makes on the target, by its exact text:
+# other scripts (the carry's APPLY_SCRIPT) also read `d` and `mkdir -p`.
+PLAIN = 'read -r d || exit 2; mkdir -p -- "$d"'
+UNPACK = 'tar -xzf "$b" -C "$d"'
+POSIX = "exec /bin/sh -c '"
 def peer_port():
     # The peer's WebSocket port and the delay to hold each chunk: `link`'s, else the one the
     # target's config names whatever port was asked for, held FAKE_SSH_DELAY_MS (the daemon's
@@ -67,61 +132,7 @@ def peer_port():
         return None
     host, port = at.rsplit(':', 1)
     return (host, int(port)), int(os.environ.get('FAKE_SSH_DELAY_MS') or 0) / 1000
-def splice(addr, delay, rd, wr, close):
-    # One stream to the peer's port: `rd`/`wr`/`close` are the near end (stdin and stdout for
-    # `-W`, an accepted connection for a master's forward).
-    import socket as net, threading
-    peer = net.create_connection(addr)
-    peer.setsockopt(net.IPPROTO_TCP, net.TCP_NODELAY, 1)
-    threading.Thread(
-        target=relay,
-        args=(rd, peer.sendall, lambda: peer.shutdown(net.SHUT_WR), delay),
-        daemon=True).start()
-    relay(lambda: peer.recv(65536), wr, close, delay)
-master = args[args.index('-S') + 1].replace('%%', '%') if '-S' in args else None
-if '-f' in args and '-N' in args and master:
-    # The host's master login (`peer_ssh_channel.rs` `login_argv`): there is no real master, so
-    # its ControlPath stands for one: what a daemon checks before it asks for a forward.
-    pathlib.Path(master).touch()
-    sys.exit(0)
-if '-O' in args and args[args.index('-O') + 1] == 'forward' and master:
-    # A stream over the master (`forward_argv`): listen at the unix socket `-L` names and
-    # forward each connection to the peer's port, as a master does, for as long as the
-    # stand-in master's path lives (the test's home).
-    import socket as net, threading, time
-    local = args[args.index('-L') + 1].split(':', 1)[0]
-    found = peer_port()
-    if not found:
-        sys.exit(1)
-    addr, delay = found
-    if os.fork():
-        deadline = time.monotonic() + 10
-        while not os.path.exists(local) and time.monotonic() < deadline:
-            time.sleep(0.02)
-        sys.exit(0 if os.path.exists(local) else 1)
-    os.setsid()
-    if os.fork():
-        os._exit(0)
-    listener = net.socket(net.AF_UNIX, net.SOCK_STREAM)
-    listener.bind(local)
-    listener.listen(64)
-    listener.settimeout(1)
-    def serve(conn):
-        def write_out(data):
-            conn.sendall(data)
-        try:
-            splice(addr, delay, lambda: conn.recv(65536), write_out,
-                   lambda: conn.shutdown(net.SHUT_WR))
-        except OSError:
-            pass
-        conn.close()
-    while os.path.exists(master):
-        try:
-            conn, _ = listener.accept()
-        except OSError:
-            continue
-        threading.Thread(target=serve, args=(conn,), daemon=True).start()
-    os._exit(0)
+stand_in_master(args, lambda port: peer_port())
 if '-W' in args and link:
     def write_out(data):
         while data:
@@ -185,6 +196,7 @@ else:
 "#,
         home = serde_json::to_string(&target_home.to_string_lossy()).unwrap(),
         socket = serde_json::to_string(&target_socket.to_string_lossy()).unwrap(),
+        master = STAND_IN_MASTER,
         link = link.map_or("None".to_owned(), |(port, delay)| format!("({port}, {delay})")),
     );
     let ssh = bin.join("ssh");
