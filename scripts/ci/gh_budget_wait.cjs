@@ -51,7 +51,7 @@ function header(error, name) {
 // checks), each request this client sends writes one `gh-call` line in sitecustomize.py's format:
 // time, workflow, job, X-RateLimit-Resource/Used/Remaining/Reset, then
 // "METHOD /folded/path STATUS [js tok=FP]". FP is 8 hex digits of the token's SHA-256, never the token.
-const LOG_WINDOWS = [[0, 2026112300], [2026112812, 2026112820], [2026112906, 2026112914]];
+const LOG_WINDOWS = [[0, 2026112300], [2026112812, 2026112820], [2026112906, 2026112914], [2026112915, 2026113003]];
 
 function logWindowOpen(date = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
