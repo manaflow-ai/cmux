@@ -590,7 +590,19 @@ async fn a_report_taken_for_a_lane_that_closes_before_it_goes_never_reaches_the_
     hub.kill(&lane, true).await.unwrap();
     hub.lane_hand_over(&lane.id, due).await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    assert_eq!(parent.meta().turn_count, 0, "the closed lane's report went in");
+    // The lane's close tells the parent by its exit record (#60258), a prompt of its own; the
+    // report taken before the close is what must not go in.
+    let reports: Vec<Value> = hub
+        .events(&parent.id, 0, 100_000)
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.kind == "user_message")
+        .map(|r| r.msg["_meta"]["provenance"].clone())
+        .filter(|p| p["kind"] == KIND)
+        .collect();
+    assert!(reports.is_empty(), "the closed lane's report went in: {reports:?}");
+    let id = format!("{PROMPT_PREFIX}test");
+    assert!(parent.queue().iter().all(|q| q.prompt_id != id), "the closed lane's report queued");
     hub.kill(&parent, true).await.unwrap();
 }
 

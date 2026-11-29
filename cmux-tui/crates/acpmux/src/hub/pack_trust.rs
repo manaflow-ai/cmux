@@ -121,8 +121,10 @@ impl Hub {
     }
 
     /// Removes the seal scratch a gone daemon left in chat `id`'s pack store (module docs).
+    /// The folder's path only (`session_path`): `session_dir` would write a fork's referenced
+    /// history into its own log first, at every start, for a sweep that reads no record.
     pub(in crate::hub) fn sweep_pack_work(&self, id: &str) {
-        let Some(chat) = self.store.session_dir(id) else { return };
+        let Some(chat) = self.store.session_path(id) else { return };
         sweep_pack_work_in(&chat.join(PACK_DIR));
     }
 
