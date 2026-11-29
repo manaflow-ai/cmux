@@ -272,6 +272,10 @@ const WEB_ANIMATIONS: Record<string, { count: number; what: string }> = {
     count: 1,
     what: "one motion for the thread when several movers shift its rows at once",
   },
+  "src/agent-session/acpmux/conversation/rowFlip.ts": {
+    count: 1,
+    what: "the transcript rows under a toggled disclosure play from where they were drawn to their new place; rows, never a menu",
+  },
   "src/agent-session/acpmux/conversation/unpopMorph.ts": {
     count: 2,
     what: "a queued prompt taken back plays its send in reverse into the field",
