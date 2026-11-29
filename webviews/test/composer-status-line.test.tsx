@@ -9,12 +9,12 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, jest, test } from "
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { ComposerStatusLine } from "../src/agent-session/acpmux/ComposerStatusLine";
 import {
-  ComposerStatusLine,
   STATUS_LINE_SETTLE_MS,
   useComposerStatusLine,
   type AskStatusLine,
-} from "../src/agent-session/acpmux/ComposerStatusLine";
+} from "../src/agent-session/acpmux/useComposerStatusLine";
 import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
@@ -101,7 +101,7 @@ test("the line draws, and is asked for again only when the chat's state changes"
   await pastSettle();
   expect(shown()).toBe("main +0");
   const line = host.querySelector(".acpmux-composer-status-line");
-  expect(line?.getAttribute("title")).toBe("main +0");
+  expect(line?.textContent).toBe("main +0");
 
   // The same state again asks nothing: no timer.
   await draw(ask, "chat-1", "idle|0");
