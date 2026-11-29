@@ -32,6 +32,7 @@ import { STARTED_LINE_NAMES, withSubagentLines, type DoneLineCache } from "../su
 import { SUBAGENT_STARTED } from "../subagents/subagentRows";
 import { subagentNamed } from "../subagents/subsessions";
 import { checkIntegrity, opensTurn as integrityTurnOpens, type IntegrityRule } from "./integrity";
+import { continuesTurn } from "../turnStart";
 import type { SimScenario, SimStep } from "./script";
 
 /** One drawn row as a probe sees it. */
@@ -417,8 +418,11 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
         if (aboveAt >= 0 && layout.marks)
           probe.toolGap = transcriptGap(layout.marks[aboveAt]!, MARK_STEP) * (layout.scale ?? 1);
       }
-      // The turn's head: its header line, or the first row under its opening row.
-      if (!headAt.has(own) && ((prevDrawn?.opens && prevDrawn.turn === own) || isHeader(row))) {
+      // The turn's head: its header line, or the first row under its opening row. A person's steer typed before
+      // the turn drew anything is a second message stacked under the prompt (compact-steer's user, user,
+      // compaction, worked), not the head: the head is the header drawn under it.
+      const personSteer = continuesTurn(row) && !row.incoming && !row.received;
+      if (!headAt.has(own) && !personSteer && ((prevDrawn?.opens && prevDrawn.turn === own) || isHeader(row))) {
         probe.head = true;
         headAt.set(own, at);
       }
