@@ -123,6 +123,8 @@ main() {
       Packages/*.swift | ios/cmux/*.swift) return 0 ;;
       # The iPhone app's uniffi Swift bindings (base-autofix.sh 5a), from the tip's own crate.
       cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/*) return 0 ;;
+      # The phone's app-level API contract (base-autofix.sh 5b2), from the tip's own crates (#66097).
+      cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.json | cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.surface.json) return 0 ;;
       web/data/cmux-shortcuts.generated.json | cmux-tui/crates/cmux-app-host/generated/* | cmux-tui/crates/cmux-app-host/schema/merged/* \
         | Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/*) ((actions_current)) ;;
       schemas/defaults/cmux-next.json) ((actions_current && settings_current)) ;;
