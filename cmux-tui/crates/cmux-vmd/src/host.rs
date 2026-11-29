@@ -282,14 +282,20 @@ struct InFlight<'a> {
 
 impl Drop for InFlight<'_> {
     fn drop(&mut self) {
-        let mut st = self.host.lock_state();
-        if let Some(n) = st.inflight.get_mut(&self.id) {
-            *n = n.saturating_sub(1);
-            if *n == 0 {
-                st.inflight.remove(&self.id);
-            }
-        }
-        st.last_active.insert(self.id.clone(), Instant::now());
+        self.host.end_call(&self.id);
+    }
+}
+
+/// A machine kept awake (counted busy, so no idle pause) until this drops, then its activity
+/// time: a forwarded connection holds one while it is open.
+pub struct Awake {
+    host: Arc<Host>,
+    id: String,
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        self.host.end_call(&self.id);
     }
 }
 
@@ -1320,6 +1326,27 @@ impl Host {
             eprintln!("cmux-vmd: resumed {id} on demand to {operation} it: {t}");
         }
         Ok(call)
+    }
+
+    /// Resume `id` if it is paused and keep it busy until the guard drops, as a guest call does.
+    pub async fn hold_awake(self: &Arc<Self>, id: &str) -> Result<Awake> {
+        let call = std::mem::ManuallyDrop::new(
+            self.begin_guest_call(id, "forward a connection to").await?,
+        );
+        // The count `call` took moves to the owned guard, which ends it.
+        Ok(Awake { host: self.clone(), id: call.id.clone() })
+    }
+
+    /// End one counted call of `id`: drop it from in flight and mark the machine active now.
+    fn end_call(&self, id: &str) {
+        let mut st = self.lock_state();
+        if let Some(n) = st.inflight.get_mut(id) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                st.inflight.remove(id);
+            }
+        }
+        st.last_active.insert(id.to_owned(), Instant::now());
     }
 
     /// The idle-pause window of `m`, or None when it has none: its label, else the host's.
