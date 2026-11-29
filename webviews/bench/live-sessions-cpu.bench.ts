@@ -273,12 +273,20 @@ async function runArm(out: string, live: number, open: number) {
     }
     // Each page's own draw work (Chromium's Performance domain): style recalcs and layouts a second, and the ms a
     // second of style, layout, script and all its tasks, so a per-row loop on screen shows apart from the stream.
-    const METRICS = ["RecalcStyleCount", "LayoutCount", "RecalcStyleDuration", "LayoutDuration", "ScriptDuration", "TaskDuration"];
+    const METRICS = [
+      "RecalcStyleCount",
+      "LayoutCount",
+      "RecalcStyleDuration",
+      "LayoutDuration",
+      "ScriptDuration",
+      "TaskDuration",
+    ];
     const metricsOf = async (cdp: CDPSession) => {
       const { metrics } = (await cdp.send("Performance.getMetrics")) as { metrics: { name: string; value: number }[] };
       return new Map(metrics.filter((m) => METRICS.includes(m.name)).map((m) => [m.name, m.value]));
     };
-    for (const { cdp } of pages) await cdp.send("Performance.enable", { timeDomain: "threadTicks" }).catch(() => cdp.send("Performance.enable"));
+    for (const { cdp } of pages)
+      await cdp.send("Performance.enable", { timeDomain: "threadTicks" }).catch(() => cdp.send("Performance.enable"));
     const m0 = await Promise.all(pages.map(({ cdp }) => metricsOf(cdp)));
     const pids = renderers(server.process().pid!);
     const t0 = cpuTicks(pids);
@@ -306,7 +314,9 @@ async function runArm(out: string, live: number, open: number) {
       pages.map(({ page }) =>
         page
           .evaluate(() => {
-            const debug = (window as { cmuxDebug?: { loops?: () => { loops: number; animations: { animationName?: string }[] } } }).cmuxDebug;
+            const debug = (
+              window as { cmuxDebug?: { loops?: () => { loops: number; animations: { animationName?: string }[] } } }
+            ).cmuxDebug;
             const report = debug?.loops?.();
             if (report) return { loops: report.loops, names: report.animations.map((a) => a.animationName ?? "?") };
             const running = document.getAnimations().filter((a) => a.playState === "running");
@@ -361,7 +371,9 @@ try {
     if (open > 1) console.log(`LSC-DRAW l${live}.o${open} hidden(${open - 1}): ${fmt(r.hidden)}`);
     const shownLoops = r.loops.at(-1)!;
     const hiddenLoops = r.loops.slice(0, -1).reduce((sum, l) => sum + Math.max(l.loops, 0), 0);
-    console.log(`LSC-LOOPS l${live}.o${open} shown=${shownLoops.loops} [${[...new Set(shownLoops.names)].join(",")}] hidden_total=${hiddenLoops}`);
+    console.log(
+      `LSC-LOOPS l${live}.o${open} shown=${shownLoops.loops} [${[...new Set(shownLoops.names)].join(",")}] hidden_total=${hiddenLoops}`,
+    );
     for (const row of r.top) console.log(`LSC-TOP l${live}.o${open} ${row.ms}ms ${row.pct}% ${row.name}`);
     perfRow({ name: `live_sessions_cpu.l${live}.o${open}.renderer_cpu_pct`, p95: r.cpuPct, unit: "%", clock: "cpu" });
   }
