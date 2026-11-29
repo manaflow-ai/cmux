@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46316937454",
+  "recorded_at": "2026-11-29T22:49:15Z",
+  "reason": "cmux-tui 0a99b146850f changes the image's cmux-tui (pinned 98d08c922f3b)",
+  "dry_run": false,
+  "cmux_tui": "0a99b146850f96a846e9775b18517b70ac6088cf",
+  "fixes": [
+    {
+      "sha": "e290b75cefe58cef1acdc26e70d8fe2c3367e156",
+      "mergedAt": "2026-11-29T13:33:49-08:00",
+      "subject": "base red: visible-only scans cmux-tui-lib where its code is"
+    },
+    {
+      "sha": "5f2738553f2b9e266cb420292a7edbdd9ee6b3d1",
+      "mergedAt": "2026-11-29T21:27:12Z",
+      "subject": "cmux-tui-core: drop unnecessary qualifications from #67316 (base clippy red) (#68480)"
+    },
+    {
+      "sha": "d19ef094f4b950d6191aa3cf2710967d2f92c47d",
+      "mergedAt": "2026-11-29T21:23:20Z",
+      "subject": "acpmux self-update: a marker with no committed_at no longer hides a newer R2 channel (#67708)"
+    },
+    {
+      "sha": "73e2717699c77289ffb842281d091d0ad5e31bb4",
+      "mergedAt": "2026-11-29T21:19:00Z",
+      "subject": "cmux NEXT daemon: repair replayed chats in parallel so restart attaches within 2 s (#67911)"
+    },
+    {
+      "sha": "9468c5dd808a53ed96bee91c5967dd61fba40c1d",
+      "mergedAt": "2026-11-29T21:18:36Z",
+      "subject": "test(acpmux): subagent_retry give-up tests use a dropped connection (hub_integration reds, cmux#66705) (#68409)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-29T22:49:15Z",
+    "snapshot_id": "sh-f0662f33d1484cadaeae350ee32dba02",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46316937454): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "1da170e1796377f830102c06a3601dfdc1a254ea",
+    "image": "cloud-native-auto-0a99b146-46316937454-1",
+    "revision": "ci-46316937454-1",
+    "at": "2026-11-29T22:49:15Z"
+  },
+  "rolled_back": false
+}
