@@ -339,6 +339,15 @@ struct AgentChatsScreen: View {
         }
     }
 
+    // The list's own load only, never a "Connecting…" line.
+    private var loading: some View {
+        // placeholder-ok: no cached chat page exists for this Mac yet.
+        CmuxSpinner(label: Text("Loading chats…"))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityIdentifier("agentChats.loading")
+            .placeholderBound("agentChats.loading", .milliseconds(2000))
+    }
+
     private var list: some View {
         let rows = model.visible
         return List {
