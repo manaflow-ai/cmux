@@ -238,6 +238,21 @@ def added_lines(repo: Path, base: str, head: str) -> dict[str, set[int]]:
     return added
 
 
+def defining_files(repo: Path, head: str | None, names: set[str]) -> list[str]:
+    """The Rust files at HEAD (None: the working tree) that define, or implement Default for, any of NAMES: one
+    `git grep` instead of reading every file."""
+    alt = "|".join(sorted(names))
+    pattern = rf"(struct|Default for)[[:space:]]+({alt})([^[:alnum:]_]|$)"
+    args = ["grep", "-l", "-E", "-z", pattern, *([head] if head else []), "--", "*.rs"]
+    try:
+        out = git(repo, *args)
+    except subprocess.CalledProcessError:
+        return []  # no match (exit 1)
+    prefix = f"{head}:" if head else ""
+    files = [p[len(prefix):] if p.startswith(prefix) else p for p in out.split("\0") if p]
+    return [p for p in files if not VENDORED.search(p)]
+
+
 def read_at(repo: Path, head: str | None, path: str) -> str | None:
     try:
         if head is None:
@@ -257,10 +272,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--repo", default=".")
     args = ap.parse_args(argv)
     repo = Path(args.repo).resolve()
-    paths = rust_files(repo)
-    index = struct_index(repo, paths)
     rows = []
     if args.cmd == "list":
+        paths = rust_files(repo)
+        index = struct_index(repo, paths)
         for path in paths:
             text = read_at(repo, None, path)
             if text and "{" in text:
@@ -270,10 +285,22 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{len(rows)} test literal(s) of a Default struct name every field", file=sys.stderr)
         return 0
     head = None if args.head == "HEAD" else args.head
+    texts = {}
+    names: set[str] = set()
     for path, lines in sorted(added_lines(repo, args.base, args.head).items()):
         text = read_at(repo, head, path)
-        if text:
-            rows += [(path, line, name, dflt) for line, name, dflt in findings(path, text, index, lines)]
+        if not text:
+            continue
+        code = strip_code(text)
+        if not test_spans(path, code):
+            continue
+        texts[path] = (text, lines)
+        for lineno, line in enumerate(code.splitlines(), 1):
+            if lineno in lines:
+                names.update(m.group(2) for m in LITERAL.finditer(line))
+    index = struct_index(repo, defining_files(repo, head, names)) if names else {}
+    for path, (text, lines) in texts.items():
+        rows += [(path, line, name, dflt) for line, name, dflt in findings(path, text, index, lines)]
     for path, line, name, dflt in rows:
         how = HOW if dflt else HOW_NO_DEFAULT.format(name=name)
         print(f"::error file={path},line={line}::{path}:{line}: this test builds `{name}` (defined in another file) "
