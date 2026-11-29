@@ -83,7 +83,8 @@ def narrow(candidates: list[tuple[Path, str]], modules: list[str]) -> list[tuple
 
 
 def resolve(expr: str, consts: dict[str, list[tuple[Path, str]]], depth: int = 0) -> str:
-    expr = re.sub(r"\s+", "", expr)
+    # rustfmt leaves a trailing comma when it breaks a push over lines: `.push(\n    a::B,\n)`.
+    expr = re.sub(r"\s+", "", expr).rstrip(",")
     if expr.startswith('"'):
         return expr.strip('"')
     *modules, name = expr.split("::")
