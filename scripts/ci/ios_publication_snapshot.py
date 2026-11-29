@@ -48,6 +48,37 @@ def date(value):
     return result.astimezone(timezone.utc)
 
 
+def http_failure(url, error):
+    """One line naming the failed read: status, path, GitHub/ASC message and rate-limit headers.
+
+    The 2026-11-29 base red printed only `HTTP Error 403: Forbidden`, which cannot tell a
+    rate limit from a permission refusal. Bodies here never echo the bearer token.
+    """
+    parsed = urllib.parse.urlsplit(url)
+    try:
+        body = error.read(4096).decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001 - diagnostics must not mask the original failure
+        body = ""
+    try:
+        message = json.loads(body).get("message") or body
+    except (ValueError, AttributeError):
+        message = body
+    message = " ".join(str(message).split())[:300]
+    limits = [f"{name}={error.headers.get(name)}" for name in
+              ("x-ratelimit-remaining", "x-ratelimit-reset", "x-ratelimit-resource", "retry-after")
+              if error.headers is not None and error.headers.get(name) is not None]
+    return (f"publication read failed: HTTP {error.code} on {parsed.netloc}{parsed.path}: "
+            f"{message or error.reason}" + (f" ({', '.join(limits)})" if limits else ""))
+
+
+class ReadFailure(RuntimeError):
+    """A failed read: the one-line diagnosis, plus the status and headers callers branch on."""
+    def __init__(self, message, code, headers):
+        super().__init__(message)
+        self.code = code
+        self.headers = headers
+
+
 def rate_limited(error):
     if error.code == 429:
         return True
@@ -76,8 +107,11 @@ class Reader:
         if token:
             headers["Authorization"] = f"Bearer {token}"
         request = urllib.request.Request(url, headers=headers)
-        with urllib.request.build_opener(NoRedirect).open(request, timeout=60) as response:
-            data = response.read(1_000_001)
+        try:
+            with urllib.request.build_opener(NoRedirect).open(request, timeout=60) as response:
+                data = response.read(1_000_001)
+        except urllib.error.HTTPError as error:
+            raise ReadFailure(http_failure(url, error), error.code, error.headers) from None
         if len(data) > 1_000_000:
             raise ValueError("publication response exceeds 1 MB bound")
         return json.loads(data)
@@ -90,8 +124,11 @@ class Reader:
             headers["Authorization"] = f"Bearer {self.github_token}"
         body = json.dumps({"query": query, "variables": variables}).encode()
         request = urllib.request.Request(GRAPHQL, data=body, headers=headers, method="POST")
-        with urllib.request.build_opener(NoRedirect).open(request, timeout=60) as response:
-            data = response.read(1_000_001)
+        try:
+            with urllib.request.build_opener(NoRedirect).open(request, timeout=60) as response:
+                data = response.read(1_000_001)
+        except urllib.error.HTTPError as error:
+            raise ReadFailure(http_failure(GRAPHQL, error), error.code, error.headers) from None
         if len(data) > 1_000_000:
             raise ValueError("publication response exceeds 1 MB bound")
         return json.loads(data)
@@ -112,12 +149,16 @@ class Reader:
             raise ValueError("source prefix must be hexadecimal")
         try:
             result = self.read(GITHUB + "commits/" + prefix).get("sha", "")
-        except urllib.error.HTTPError as error:
+        except ReadFailure as error:
             # Every workflow shares one GITHUB_TOKEN REST budget an hour; when it is spent
             # (403 with x-ratelimit-remaining 0, or 429) resolve the prefix over GraphQL.
             if not rate_limited(error):
                 raise
-            data = self.graphql(OBJECT_QUERY, {"expression": prefix})
+            try:
+                data = self.graphql(OBJECT_QUERY, {"expression": prefix})
+            except ReadFailure as fallback:
+                raise ReadFailure(f"{error}; GraphQL fallback: {fallback}", fallback.code,
+                                  fallback.headers) from None
             obj = ((data.get("data") or {}).get("repository") or {}).get("object") or {}
             result = obj.get("oid", "")
         if not SHA.fullmatch(result) or not result.startswith(prefix):

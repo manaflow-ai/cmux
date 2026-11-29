@@ -240,27 +240,47 @@ class ReaderTests(unittest.TestCase):
         # own budget and resolves the same abbreviated SHA.
         import urllib.error
         reader = publication.Reader("asc", "github")
-        limited = urllib.error.HTTPError(publication.GITHUB + "commits/" + "a" * 12, 403, "Forbidden",
-                                         headers("X-RateLimit-Remaining", "0"), io.BytesIO(b"{}"))
+        limited = publication.ReadFailure("publication read failed: HTTP 403", 403,
+                                          headers("X-RateLimit-Remaining", "0"))
         with patch.object(reader, "read", side_effect=limited), \
              patch.object(reader, "graphql", return_value={"data": {"repository": {"object": {"oid": "a" * 40}}}}) as graphql:
             self.assertEqual(reader.source("a" * 12), "a" * 40)
         self.assertEqual(graphql.call_args.args[1], {"expression": "a" * 12})
-        forbidden = urllib.error.HTTPError(publication.GITHUB + "commits/x", 403, "Forbidden",
-                                           headers("X-RateLimit-Remaining", "17"), io.BytesIO(b"{}"))
+        forbidden = publication.ReadFailure("publication read failed: HTTP 403", 403,
+                                            headers("X-RateLimit-Remaining", "17"))
         with patch.object(reader, "read", side_effect=forbidden), patch.object(reader, "graphql") as graphql:
-            with self.assertRaises(urllib.error.HTTPError):
+            with self.assertRaises(publication.ReadFailure):
                 reader.source("a" * 12)
             graphql.assert_not_called()
 
     def test_graphql_fallback_requires_full_matching_sha(self):
         import urllib.error
         reader = publication.Reader("asc", "github")
-        limited = urllib.error.HTTPError("u", 429, "Too Many", {}, io.BytesIO(b"{}"))
+        limited = publication.ReadFailure("publication read failed: HTTP 429", 429, headers("Retry-After", "60"))
         with patch.object(reader, "read", side_effect=limited), \
              patch.object(reader, "graphql", return_value={"data": {"repository": {"object": {"oid": "b" * 40}}}}):
             with self.assertRaises(ValueError):
                 reader.source("a" * 12)
+
+
+    def test_http_failure_names_status_path_message_and_rate_limit(self):
+        import email.message
+        import urllib.error
+        headers = email.message.Message()
+        headers["x-ratelimit-remaining"] = "0"
+        headers["x-ratelimit-reset"] = "1764421200"
+        body = io.BytesIO(b'{"message": "API rate limit exceeded for installation ID 1."}')
+        url = publication.GITHUB + "commits/" + "a" * 12
+        error = urllib.error.HTTPError(url, 403, "Forbidden", headers, body)
+        reader = publication.Reader("asc-secret", "gh-secret")
+        with patch.object(publication.urllib.request.OpenerDirector, "open", side_effect=error):
+            with self.assertRaises(RuntimeError) as raised:
+                reader.source("a" * 12)
+        text = str(raised.exception)
+        self.assertIn("HTTP 403 on api.github.com/repos/manaflow-ai/cmux/commits/aaaaaaaaaaaa", text)
+        self.assertIn("API rate limit exceeded", text)
+        self.assertIn("x-ratelimit-remaining=0", text)
+        self.assertNotIn("secret", text)
 
 
 if __name__ == "__main__":
