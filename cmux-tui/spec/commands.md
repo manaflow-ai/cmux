@@ -9141,6 +9141,50 @@ refusals preserve their code; invalid fields fail before an HTTP call. Neither
 this command nor its reads change focus. CLI/MCP use requires the person's own
 API authorization, the token the caller brings; this command never grants one.
 
+### vault-env
+
+| Field | Value |
+| --- | --- |
+| name | `vault-env` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `vault-env-v1` |
+
+Settings › Environment reads and edits the person's own vault (RFD 0222 (c)1), the
+store `cmux machine vault` edits from the CLI, on the same off-loop worker, admission,
+origin check and install token as `cloud-environment`: the verified app or a process of
+this machine's user on the local Unix socket; a link peer, a WebSocket or remote
+connection and an in-process app are refused (`forbidden`). Redirects are disabled.
+
+Required fields: `platform_origin`, `access_token`, `action` and `params` (object).
+Actions and their params:
+
+- `list`, `{}`: `GET /v1/vault/env`, answers `{entries: [{name, revision, updatedAt,
+  delivery, allowedHosts, keyShaped}]}`. `delivery` is `env` (a variable written to the
+  machine) or `proxy` (a secret the egress proxy adds for `allowedHosts`); a hub that
+  sends none predates the proxy and reads `env`.
+- `set`, `{name, value, delivery?, allowedHosts?}`: `PUT /v1/vault/env/{name}` with
+  `{valueBase64, fingerprint, delivery?, allowedHosts?}`; the daemon base64s the value,
+  computes its SHA-256 fingerprint and wipes every copy once sent. Answers `{name,
+  revision, warning?}`.
+- `policy`, `{name, delivery?, allowedHosts?}` (at least one): `PUT
+  /v1/vault/env/{name}/policy`, answers `{name, revision, delivery, allowedHosts, warning?}`.
+- `rm`, `{name}`: `DELETE /v1/vault/env/{name}`, answers `{name, revision}`.
+- `grants`, `{}`: `GET /v1/vault/grants`, answers `{grants: [{kind, id, entries?,
+  expiresAt, grantedAt}]}`; `kind` is `joined` or `cloud`, `expiresAt` 0 is revoked.
+
+A name is `[A-Za-z_][A-Za-z0-9_]*`, at most 128 bytes, and not one the machine owns
+(`PATH`, `HOME`, `LD_*`, `CMUX_*` and the rest of cmux-platform `RESERVED_ENV_NAMES`);
+`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `OPENAI_API_KEY` are allowed but proxy
+only. A value is 1 to 16384 bytes with no NUL. Hosts are at most 16 lowercase DNS
+names, optionally `*.` and `:port`. Refusals before any HTTP call answer
+`cloud_conversation_rejected` with `reason`: `vault.invalid_name`,
+`vault.key_shaped_variable` (`env` delivery for a name ending in `TOKEN`, `API_KEY`,
+`SECRET`, `PASSWORD` and the like, or a model key), `vault.invalid_hosts`,
+`vault.invalid_value` or `vault.invalid`. A platform `vault.*` code reaches `reason`
+unchanged; any other refusal is `http_<status>`. Upstream messages are never
+forwarded. No reply carries a value or a fingerprint; diagnostics redact params and the
+install token. Neither this command nor its reads change focus.
+
 ### cloud-conversation-thread
 
 | Field | Value |
@@ -11172,6 +11216,38 @@ other param (a session, a model, `inline`, `_meta`) is `agent_session.bad_reques
 The side question approves reads on this machine, so only the chat's owner asks
 one: an observation attachment gets `agent_session.read_only`, and a teammate's
 or link guest's attachment, or the Cloud mobile carrier's, `agent_session.not_trusted`.
+
+### agent-session-host-call
+
+`agent-session-host-call-v1` (advertised with `agent-session-attach-v1`,
+cmux#66086): an agent in a chat whose acpmux runs on this machine asks the app
+that shows the chat for one v2 operation on the chat's own place there (a Cloud
+chat renaming the Mac workspace that shows it). This daemon only carries the
+call; the app decides with its own allowlist (`CloudCallerPolicy`) and refuses
+everything else.
+
+- `{id, cmd:"agent-session-host-call", agent_session, operation, params}` from a
+  process on this machine (a local unix connection; a remote link, a WebSocket
+  or a teammate's proxied link is `agent_session.not_trusted`) goes, as the
+  stream event `agent-session-host-call {surface, call:{callId, operation,
+  params}}`, to the owner's live, writable attachment of that session whose
+  connection echoed `agent-session-host-call-v1` in `set-client-info`. It answers
+  `{result}` once the app replied, or `{refused:{code, message}}`: the app's
+  refusal as worded, `host_call.no_app` when no such attachment exists, or
+  `host_call.timeout` after 15 seconds. `operation` is lowercase words, `.` and
+  `_` (at most 64 bytes) and `params` an object of at most 16 KiB, else
+  `agent_session.bad_request`; at most 64 calls wait at once (`agent_session.limit`).
+- `{id, cmd:"agent-session-host-reply", surface, call_id, result | error:{code,
+  message}}` is the app's answer, accepted only from the connection and tab the
+  call went to and only once (else `agent_session.not_attached`). The Native
+  owner carrier admits it; the call verb is never remote.
+
+The cmux CLI and MCP server on a machine no app owns carry the chat's own-place
+calls this way (`cmux-tui` `cli/cloud_host_call.rs`): an agent session
+(`CMUX_AGENT_SESSION`) with no terminal here, calling `workspace.rename`,
+`tab.rename`, `notification.create`, `workspace_status.*`,
+`workspace_progress.*`, `workspace_log.append`, `workspace.get` or `tab.get` with
+no id. With `host_call.no_app` the call runs on this machine as before.
 
 ### agent-session-context
 
