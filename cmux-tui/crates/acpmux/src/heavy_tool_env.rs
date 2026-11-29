@@ -13,6 +13,13 @@
 //! - `GOMAXPROCS`: one per [`GO_WORKER_BYTES`] of room, at most the scope's cores.
 //! - `CARGO_BUILD_JOBS`: one rustc per [`RUSTC_JOB_BYTES`] of room, at most the scope's cores.
 //!
+//! - `CLAUDE_CODE_TOOL_MEMORY_LIMIT`: the room, in bytes. Claude Code then runs every command it
+//!   starts (Bash, MCP and LSP servers, hooks, subagents) in its own tool cgroup beside the
+//!   harness's scope (`<session slice>/claude-code-bash`), capped there, and tells the agent a
+//!   command died at the limit. Before, they ran in the harness's `run-r*.scope` itself, so a lint
+//!   at the session's cap took the agent's room with it (p4's census, 2026-11-29: 8 kills of
+//!   tsgolint in vm-d6adf898's run-r scope). Other harnesses ignore it.
+//!
 //! The room is the scope's `MemoryMax` less [`HARNESS_RESERVE`] for the agent beside the tool
 //! (at most half). A background task's env is its session harness's (`hub/bg_tasks.rs`
 //! `bg_env`), so it gets the same values; its own scope is the session's total less the same
@@ -30,7 +37,8 @@ pub(crate) const GO_WORKER_BYTES: u64 = 3 * GIB / 2;
 pub(crate) const RUSTC_JOB_BYTES: u64 = 2 * GIB;
 
 /// The variables these tools read.
-pub(crate) const KEYS: [&str; 3] = ["GOMEMLIMIT", "GOMAXPROCS", "CARGO_BUILD_JOBS"];
+pub(crate) const KEYS: [&str; 4] =
+    ["GOMEMLIMIT", "GOMAXPROCS", "CARGO_BUILD_JOBS", "CLAUDE_CODE_TOOL_MEMORY_LIMIT"];
 
 /// The values for a scope with `budget` on a host of `host_cores`; empty with no memory ceiling.
 pub(crate) fn for_budget(budget: &Budget, host_cores: u64) -> Vec<(&'static str, String)> {
@@ -49,6 +57,7 @@ pub(crate) fn for_budget(budget: &Budget, host_cores: u64) -> Vec<(&'static str,
         (KEYS[0], format!("{}MiB", (room / 10 * GO_HEAP_TENTHS) >> 20)),
         (KEYS[1], per(GO_WORKER_BYTES)),
         (KEYS[2], per(RUSTC_JOB_BYTES)),
+        (KEYS[3], room.to_string()),
     ]
 }
 

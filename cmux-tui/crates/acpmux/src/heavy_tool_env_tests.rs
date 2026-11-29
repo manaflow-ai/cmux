@@ -19,6 +19,11 @@ fn lane_19s_slot_sizes_tsgolint_and_cargo_to_its_room() {
     assert_eq!(get(&vars, "GOMAXPROCS"), "9");
     // 7 rustc at 2 GB in 14.9 GB, not 24 at once.
     assert_eq!(get(&vars, "CARGO_BUILD_JOBS"), "7");
+    // Claude Code's own commands leave the harness's scope for a tool cgroup of the same room.
+    assert_eq!(
+        get(&vars, "CLAUDE_CODE_TOOL_MEMORY_LIMIT"),
+        ((16_900u64 << 20) - 2 * G).to_string()
+    );
 }
 
 #[test]
@@ -38,6 +43,7 @@ fn a_small_scope_still_runs_one_job_and_keeps_half_for_the_agent() {
     assert_eq!(get(&vars, "GOMEMLIMIT"), "716MiB");
     assert_eq!(get(&vars, "GOMAXPROCS"), "1");
     assert_eq!(get(&vars, "CARGO_BUILD_JOBS"), "1");
+    assert_eq!(get(&vars, "CLAUDE_CODE_TOOL_MEMORY_LIMIT"), G.to_string());
 }
 
 #[test]

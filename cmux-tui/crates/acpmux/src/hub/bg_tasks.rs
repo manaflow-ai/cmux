@@ -942,8 +942,9 @@ async fn bg_spawn(
         .spawn()
         .with_context(|| format!("start the task's runner ({})", runner.program().display()))?;
     if let Some(pid) = child.id() {
-        // The task's scope joins its session's slice, which holds the session's total
-        // (`session_total.rs`); the hosts slice when that is off or not made.
+        // The task's scope joins its session's tasks slice, which all its tasks share at the
+        // session's total less the harness's reserve (`session_total.rs`); the session slice,
+        // else the hosts slice, when that is off or not made.
         let slice = if crate::agent_host::scope::moves() {
             crate::session_total::ensure(&spec.session_id, std::time::Duration::from_secs(2)).await
         } else {

@@ -782,8 +782,9 @@ pub async fn start_on_supervisor(
             return Err(Err(anyhow!("the task did not start")));
         };
         if spec.gate {
-            // The task's scope joins its session's slice, which holds the session's total
-            // (`session_total.rs`); the hosts slice when that is off or not made.
+            // The task's scope joins its session's tasks slice, which all its tasks share at the
+            // session's total less the harness's reserve (`session_total.rs`); the session slice,
+            // else the hosts slice, when that is off or not made.
             let slice =
                 crate::session_total::ensure(&spec.session_id, Duration::from_secs(2)).await;
             crate::agent_host::scope::place_in(pid as u32, slice, class).await;
