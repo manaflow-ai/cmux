@@ -183,3 +183,20 @@ fn no_connection_reads_the_app_words() {
     assert_eq!(no_connection("something else"), None);
     assert_eq!(no_connection("No Cloud connection serves "), None);
 }
+
+#[test]
+fn no_connection_reads_words_at_every_boundary_without_a_panic() {
+    // Multi-byte text right before and after each phrase, and phrases cut at the end of the message.
+    let found = no_connection(
+        "é→No Cloud connection serves claude… then run `ü` again. Inference gateway of team ☃: x→.",
+    )
+    .expect("read");
+    assert_eq!(
+        (found.again.as_deref(), found.gateway_team.as_deref(), found.gateway_code.as_deref()),
+        (Some("ü"), Some("☃"), Some("x→"))
+    );
+    assert_eq!(found.agent, "claude");
+    let cut = no_connection("é No Cloud connection serves claude then run `").expect("read");
+    assert_eq!((cut.again, cut.connect_url), (None, None));
+    assert_eq!(no_connection("No Cloud connection serves é").map(|n| n.agent), None);
+}
