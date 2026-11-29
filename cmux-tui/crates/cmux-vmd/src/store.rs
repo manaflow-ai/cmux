@@ -25,7 +25,6 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
-use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 
 /// What the cold tier needs from a bucket.
@@ -129,7 +128,9 @@ pub struct S3Store {
 impl S3Store {
     pub fn new(cfg: S3Config) -> Result<Self> {
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let http = reqwest::Client::builder()
+        // The person named this store in the root-only env file, so the egress gate lets it through.
+        cmux_egress::allow_named(&cfg.endpoint);
+        let http = cmux_egress::client_builder("cmux_vmd::store")
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(300))
             .pool_max_idle_per_host(64)
@@ -255,10 +256,18 @@ pub(crate) struct SignInput<'a> {
     pub now: SystemTime,
 }
 
+/// HMAC-SHA256 (RFC 2104), written out so it has no failure path: any key length is valid.
 fn hmac(key: &[u8], data: &[u8]) -> Vec<u8> {
-    let mut m = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("hmac takes any key length");
-    m.update(data);
-    m.finalize().into_bytes().to_vec()
+    const BLOCK: usize = 64;
+    let mut k = [0u8; BLOCK];
+    if key.len() > BLOCK {
+        k[..32].copy_from_slice(&Sha256::digest(key));
+    } else {
+        k[..key.len()].copy_from_slice(key);
+    }
+    let pad = |b: u8| k.iter().map(|x| x ^ b).collect::<Vec<u8>>();
+    let inner = Sha256::new().chain_update(pad(0x36)).chain_update(data).finalize();
+    Sha256::new().chain_update(pad(0x5c)).chain_update(inner).finalize().to_vec()
 }
 
 /// The headers of a SigV4-signed request with no query string: `host`, `x-amz-date`,

@@ -21,7 +21,6 @@ cmux-process.workspace = true
 cmux-scope.workspace = true
 cmux-tui-machine-protocol.workspace = true
 hex.workspace = true
-hmac.workspace = true
 libc.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
