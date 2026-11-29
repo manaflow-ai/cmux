@@ -94,7 +94,11 @@ pub(super) fn takes(start: &Start, machine: &Machine, attach: bool) -> Option<St
         && !start.wait
         && start.timeout.is_none()
         && !start.allow_large
-        && !start.timings;
+        && !start.timings
+        // The Cloud start's own: a chat started here first would drop them.
+        && start.account.is_none()
+        && !start.make_room
+        && !start.no_focus;
     match machine {
         _ if !plain => None,
         Machine::New => Some("new".to_owned()),
