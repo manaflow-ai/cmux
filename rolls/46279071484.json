@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46279071484",
+  "recorded_at": "2026-11-29T15:52:23Z",
+  "reason": "image inputs changed in b19e33471115136048e93dd4f20829e73c8c80ed..3a226d4e36dedca5a842eec833acfea45c93e9b6; cmux-tui stays 0d98fc1abad8 (the Cloud machine channel serves it)",
+  "dry_run": false,
+  "cmux_tui": "0d98fc1abad800844a109b823f98eee48058ef50",
+  "fixes": [
+    {
+      "sha": "3a226d4e36dedca5a842eec833acfea45c93e9b6",
+      "mergedAt": "2026-11-29T15:33:10Z",
+      "subject": "cloud image smoke: a guest 5 s late to its first exec is the provider's stall, not the image's (roll 46265509897) (#68117)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-29T15:52:23Z",
+    "snapshot_id": "sh-c8a12d4b5a214c37a6b6a1a8f485652b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46279071484): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8fb381d06b6b0d4eebd9f8043b1df3aa40968c12",
+    "image": "cloud-native-auto-0d98fc1a-46279071484-1",
+    "revision": "ci-46279071484-1",
+    "at": "2026-11-29T15:52:23Z"
+  },
+  "rolled_back": false
+}
