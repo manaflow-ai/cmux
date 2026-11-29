@@ -64,6 +64,10 @@ NOW = dt.datetime(2026, 9, 24, 10, 30, tzinfo=dt.timezone.utc)
 SMALL, LARGE, OLD = pool.DEFAULT_RUNNER, pool.LARGE_RUNNER, pool.MACOS_15_RUNNER
 XCODE_15 = "/Applications/Xcode_26.3.app"
 PINS = {"CMUX_CI_XCODE_APP_MACOS_15": XCODE_15}
+# A job on the macos_15 pool takes the macOS 26 Xcode while the pool has failed over to Blacksmith macOS 26
+# (.github/runners.json), since select-ci-xcode.sh fails on a pinned app the image does not carry.
+MACOS_15_POOL_XCODE = ("(vars.CI_PAID_MACOS_OVERFLOW != '1' && endsWith(fromJSON(vars.RUNNER_POOLS).macos_15, 'vcpu-macos-26') "
+                       "&& vars.CMUX_CI_XCODE_APP_MACOS_26 || vars.CMUX_CI_XCODE_APP_MACOS_15)")
 
 
 FORK_SETTINGS = {"lane": SMALL, "overflow": "", "order": "", "max_queued": "", "queue_rounds": "0"}
@@ -1184,6 +1188,29 @@ class OwnedPools(unittest.TestCase):
         self.assertIn("pins Xcode 27.2", problems[0])
         self.assertEqual(pool.slot_problems(raw, "/Applications/Xcode_26.6.app"), [])
         self.assertEqual(pool.slot_problems(json.dumps({"glaeda-ios-sim": 36}), "/Applications/Xcode_27.2.app"), [])
+
+    def test_routable_xcode_follows_the_slots_when_the_pin_names_no_pool(self):
+        # 2026-11-28 23:18Z on: the pin was 27.2, every slot 26.6, and owned PR capacity was 0.
+        raw = json.dumps({"glaeda-std-xcode-26.6": 60, "glaeda-gui-std-xcode-26.6": 10, "glaeda-ios-sim": 36})
+        routed, drift = pool.routable_xcode_app("/Applications/Xcode_27.2.app", raw)
+        self.assertEqual(routed, "/Applications/Xcode_26.6.app")
+        self.assertIn("pins Xcode 27.2", drift)
+        self.assertIn("glaeda-std-xcode-26.6", pool.owned_pools(routed))
+        # The variable's own check still fails, so the drift is fixed at the source.
+        self.assertTrue(pool.slot_problems(raw, "/Applications/Xcode_27.2.app"))
+        # A pin that some slot matches, no slots, capability-only slots or a class-only entry: unchanged.
+        for pin, slots_raw in (("/Applications/Xcode_26.6.app", raw), ("/Applications/Xcode_27.2.app", ""),
+                               ("/Applications/Xcode_27.2.app", json.dumps({"glaeda-ios-sim": 36})),
+                               ("/Applications/Xcode_27.2.app", json.dumps({"std": 40})),
+                               ("", raw)):
+            self.assertEqual(pool.routable_xcode_app(pin, slots_raw), (pin, ""), (pin, slots_raw))
+        # Mid-migration slots for two versions, neither the pin: the most machines win, the newest on a tie.
+        mixed = {"glaeda-std-xcode-26.6": 10, "glaeda-std-xcode-27.2": 30}
+        self.assertEqual(pool.routable_xcode_app("/Applications/Xcode_27.0.app", json.dumps(mixed))[0],
+                         "/Applications/Xcode_27.2.app")
+        tie = {"glaeda-std-xcode-26.6": 10, "glaeda-std-xcode-27.2": 10}
+        self.assertEqual(pool.routable_xcode_app("/Applications/Xcode_27.0.app", json.dumps(tie))[0],
+                         "/Applications/Xcode_27.2.app")
 
     def test_slots_ignore_anything_malformed(self):
         self.assertEqual(pool.slots('{"%s": 11, "blacksmith-6vcpu-macos-26": 5, "glaeda-std-xcode-26.3": 0,'
@@ -2605,9 +2632,9 @@ class Wiring(unittest.TestCase):
         # tests/test_ci_fork_runner_routing.py); main's dispatch still does.
         same = "contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name)"
         dispatch_lane = (f"(inputs.pr_xcode_app || (github.event_name != 'pull_request' || {same}) "
-                         "&& vars.CMUX_CI_XCODE_APP_PR || vars.CMUX_CI_XCODE_APP_MACOS_15)")
+                         f"&& vars.CMUX_CI_XCODE_APP_PR || {MACOS_15_POOL_XCODE})")
         main_dispatch = ("${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')"
-                         f" && {dispatch_lane} || vars.CMUX_CI_XCODE_APP_MACOS_15 }}}}")
+                         f" && {dispatch_lane} || {MACOS_15_POOL_XCODE} }}}}")
         macos = self.workflow("ci-macos.yml")["jobs"]
         for job in ("macos-compile-admission",):
             self.assertEqual(macos[job]["env"]["CMUX_CI_XCODE_APP"], main_dispatch, job)
@@ -2623,7 +2650,7 @@ class Wiring(unittest.TestCase):
             self.assertEqual(step["env"]["XCODE_APP"],
                              "${{ steps.macos-pool.outputs.xcode_app || "
                              "contains(fromJSON(env.CI_OWNED_HEAD_REPOS), github.event.pull_request.head.repo.full_name) && vars.CMUX_CI_XCODE_APP_PR "
-                             "|| vars.CMUX_CI_XCODE_APP_MACOS_15 }}", step_id)
+                             f"|| {MACOS_15_POOL_XCODE} }}}}", step_id)
 
     def test_reusable_inputs_default_to_todays_route(self):
         for name, keys in (("ci-macos.yml", ("pr_runner", "pr_retry_runner", "pr_xcode_app")),
@@ -2720,9 +2747,10 @@ class Wiring(unittest.TestCase):
         self.assertIn("contains(inputs.pr_owned_jobs, ' swift-package ')", env_of(job)["CMUX_CI_XCODE_APP"])
         self.assertIn("inputs.pr_xcode_app || vars.CMUX_CI_XCODE_APP_PR", env_of(job)["CMUX_CI_XCODE_APP"])
         self.assertEqual(runs_on_of(job).count("swift-package"), 1)
-        # The fork pull request keeps the label (a fork's run has no variables); every other run reads the pool.
-        self.assertEqual(runs_on_of(job).count("'blacksmith-6vcpu-macos-15'"), 1)
-        self.assertEqual(runs_on_of(job).count("fromJSON(vars.RUNNER_POOLS).macos_15"), 1)
+        # The fork pull request and every other non-owned run name the macOS 15 label itself, not the macos_15 pool:
+        # the pool fails over to macOS 26 (.github/runners.json), which has no SDK 15 helper Xcode (2026-11-28).
+        self.assertEqual(runs_on_of(job).count("'blacksmith-6vcpu-macos-15'"), 2)
+        self.assertEqual(runs_on_of(job).count("fromJSON(vars.RUNNER_POOLS).macos_15"), 0)
         # The Xcode follows the same condition: the lane pin on the owned
         # label, the macOS 15 pin everywhere else.
         self.assertIn("inputs.owned_head_repos", env_of(job)["CMUX_CI_XCODE_APP"])
@@ -3220,6 +3248,33 @@ class IOSRouting(unittest.TestCase):
         # An unread listing (None) is not a dead pool: keep the first pin pool.
         route, _ = ios_route(requested="owned", runners=None)
         self.assertEqual(json.loads(route.runs_on), [MINI, IOS_SIM])
+
+    def test_owned_without_a_fallback_queues_on_held_off_carriers(self):
+        # feat-cmux-next run 46207146302: every glaeda-std-xcode-27.2 carrier was held off by its mini's gate
+        # (GitHub lists that as offline), so the cmux-next lane, which has no fallback route, went red.
+        def carrier(status, *labels):
+            return {"status": status, "busy": False, "labels": [{"name": name} for name in labels]}
+
+        held = [carrier("offline", MINI, IOS_SIM), carrier("offline", LIGHT, IOS_SIM)]
+        route = ios_pool.resolve("test-ios", "owned", "", ios_owned="", owned="1",
+                                 owned_slots=json.dumps({IOS_SIM: 2}), pr_xcode_app=PR_XCODE, order="",
+                                 max_queued="", measure=lambda: None, now=NOW, list_runners=lambda: held,
+                                 held_waits=True)
+        self.assertEqual(json.loads(route.runs_on), [MINI, IOS_SIM])
+        route = ios_pool.resolve("test-ios", "owned", "", ios_owned="", owned="1",
+                                 owned_slots=json.dumps({IOS_SIM: 2}), pr_xcode_app=PR_XCODE, order="",
+                                 max_queued="", measure=lambda: None, now=NOW, list_runners=lambda: held[1:],
+                                 held_waits=True)
+        self.assertEqual(json.loads(route.runs_on), [LIGHT, IOS_SIM])
+        # A caller with a fallback still refuses, and no registered carrier refuses everyone.
+        with self.assertRaisesRegex(ValueError, f"{MINI} 0 of 1 registered"):
+            ios_route(requested="owned", runners=held)
+        for runners in ([], [carrier("online", MINI)]):
+            with self.assertRaisesRegex(ValueError, "0 of 0 registered"):
+                ios_pool.resolve("test-ios", "owned", "", ios_owned="", owned="1",
+                                 owned_slots=json.dumps({IOS_SIM: 2}), pr_xcode_app=PR_XCODE, order="",
+                                 max_queued="", measure=lambda: None, now=NOW, list_runners=lambda: runners,
+                                 held_waits=True)
 
     def test_owned_refuses_when_the_listing_answers_with_no_runners(self):
         # An empty listing is the API's answer, not a failed read: zero carriers registered.
@@ -4437,7 +4492,7 @@ class IrohReleaseGateWiring(unittest.TestCase):
                                          f"{self.BLACKSMITH}) }}}}")
         self.assertEqual(env_of(job)["CMUX_CI_XCODE_APP"],
                          "${{ github.run_attempt == 1 && needs.runner.outputs.label != '' && "
-                         "vars.CMUX_CI_XCODE_APP_PR || vars.CMUX_CI_XCODE_APP_MACOS_15 }}")
+                         f"vars.CMUX_CI_XCODE_APP_PR || {MACOS_15_POOL_XCODE} }}}}")
         names = [step.get("name") for step in job["steps"]]
         self.assertLess(names.index("Take this Mac's gui token"), names.index("Run deterministic version-skew gate"))
 
@@ -5052,6 +5107,9 @@ class SharedRunnerStateTests(unittest.TestCase):
                     run = step.get("run")
                     if not isinstance(run, str):
                         continue
+                    # A `files=(...)` list only copies a picker's source (nightly.yml's "Read the preflight
+                    # without a git fetch" archives it from the host's mirror); it runs nothing.
+                    run = re.sub(r"(?m)^\s*files=\(.*\)\s*$", "", run)
                     # The compile report's `gap` subcommand only reads git;
                     # the default invocation is the runner picker.
                     hits = [script for script in scripts if f"scripts/ci/{script}" in with_moved_step_scripts(run) and not (

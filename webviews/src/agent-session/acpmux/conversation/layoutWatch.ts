@@ -18,9 +18,10 @@
 // `startLayoutWatch`, which reads those boxes from the DOM once per frame while it is on.
 //
 // Cost and stop condition: on only in dev, while the perf watch is on, or when asked
-// (`localStorage["cmux.layoutWatch"] = "1"`); one frame callback per frame reading the visible rows'
+// (`localStorage["cmux.layoutWatch"] = "1"`; "0" keeps it off even with perf on); one frame callback per frame reading the visible rows'
 // boxes; it stops when its stop function is called (the transcript unmounts) and pauses while the page
 // is hidden. First PR: warn-only (console and overlay), never a failure.
+import { cssEscape } from "../../../cssEscape";
 
 /// Reader input this recent explains any move.
 export const INPUT_GRACE_MS = 300;
@@ -306,6 +307,7 @@ export function leftovers(root: ParentNode): ShiftFlag[] {
         cause: "reflow",
         deltaPx: 0,
         frame: frameCount,
+        // l10n-allow: a layout probe's developer finding, not shown
         detail: "inline translate left after settle",
       });
   }
@@ -317,6 +319,7 @@ export function leftovers(root: ParentNode): ShiftFlag[] {
         cause: "resize",
         deltaPx: 0,
         frame: frameCount,
+        // l10n-allow: a layout probe's developer finding, not shown
         detail: "fold kept an inline height after settle",
       });
   for (const ghost of root.querySelectorAll<HTMLElement>(".acpmux-row--fold-ghost"))
@@ -326,6 +329,7 @@ export function leftovers(root: ParentNode): ShiftFlag[] {
       cause: "unmount",
       deltaPx: 0,
       frame: frameCount,
+      // l10n-allow: a layout probe's developer finding, not shown
       detail: "ghost left after settle",
     });
   return flags;
@@ -379,12 +383,16 @@ export function resetLayoutWatch(): void {
 
 /// Whether the watch runs on this page: dev builds, the perf watch, or asked for by hand.
 export function layoutWatchWanted(perfOn: boolean): boolean {
-  if (perfOn) return true;
+  let asked: string | null = null;
   try {
-    if (globalThis.localStorage?.getItem("cmux.layoutWatch") === "1") return true;
+    asked = globalThis.localStorage?.getItem("cmux.layoutWatch") ?? null;
   } catch {
-    // A page with no storage (a sandboxed frame) watches only in dev.
+    // A page with no storage (a sandboxed frame) watches only in dev or with perf.
   }
+  // "0" turns it off even with perf on: a bench that counts renders through perf measures the chat as it
+  // ships (perf watch off by default, so no watcher), not with a row scan every frame (composer-typing.bench.ts).
+  if (asked === "0") return false;
+  if (perfOn || asked === "1") return true;
   return Boolean(import.meta.env?.DEV) && import.meta.env?.MODE !== "test";
 }
 
@@ -506,7 +514,7 @@ export function startLayoutWatch(scroller: HTMLElement, options: LayoutWatchOpti
 }
 
 function outline(scroller: HTMLElement, item: ShiftFlag): void {
-  const row = scroller.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${CSS.escape(item.rowId)}"]`);
+  const row = scroller.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${cssEscape(item.rowId)}"]`);
   if (!row) return;
   row.dataset.layoutFlag = item.invariant;
   // One timer per flag, ended by itself (stop condition: 600 ms).

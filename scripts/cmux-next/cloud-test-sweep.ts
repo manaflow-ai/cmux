@@ -103,8 +103,45 @@ export function statusCounts(rows: any[]): Record<string, number> {
   return out;
 }
 
+/**
+ * A machine name with its run's own parts taken out (a `jr-`/`aj-`/`ts-` tag, a `vm_` id, any digit run), so the
+ * machines one workflow makes count as one family. 2026-11-29 00:43Z: this account held 90 machines (48 running), none
+ * a day old, and the staging journey failed on the owner object's "Durable Object is overloaded" (backend run
+ * 46206237045) while every sweep logged only state counts, so nothing said which workflow held them.
+ */
+export function nameFamily(name: unknown): string {
+  const n = typeof name === "string" ? name.trim() : "";
+  if (!n) return "(no name)";
+  return n.replace(/\b(?:jr|aj|ts)-[0-9a-z]+\b/g, "<tag>").replace(/\bvm_[0-9a-f]+\b/g, "<vm>").replace(/\d+/g, "N").slice(0, 80);
+}
+
+/**
+ * The FAMILIES most rows carry, most first, each with its counts by status, its oldest row's age in minutes and how
+ * many rows were active in the last hour: who holds a scope's machines, and whether they are live runs or leftovers.
+ * Run 46213544972 (2026-11-29 01:57Z) held 104 (50 running) and picked 0, and the family table could not say whether
+ * the 44 `cloud journey auto <tag>` rows were inside their 90 min ttl or a leak the platform's reaper missed.
+ */
+export type HeldFamily = { family: string; count: number; by_status: Record<string, number>; oldest_min: number | null; active_1h: number };
+export function heldByFamily(rows: any[], limit = 12, nowMs = Date.now()): HeldFamily[] {
+  const groups = new Map<string, any[]>();
+  for (const r of rows) {
+    const f = nameFamily(r?.name);
+    const g = groups.get(f);
+    if (g) g.push(r);
+    else groups.set(f, [r]);
+  }
+  return [...groups.entries()]
+    .map(([family, g]) => {
+      const born = g.map((r) => r?.created_at).filter((t): t is number => typeof t === "number" && Number.isFinite(t));
+      const active = g.filter((r) => typeof r?.last_active_at === "number" && nowMs - r.last_active_at <= 3_600_000).length;
+      return { family, count: g.length, by_status: statusCounts(g), oldest_min: born.length ? Math.floor((nowMs - Math.min(...born)) / 60_000) : null, active_1h: active };
+    })
+    .sort((a, b) => b.count - a.count || a.family.localeCompare(b.family))
+    .slice(0, limit);
+}
+
 /** The summary table: one row per deleted (or, with --dry-run, picked) machine. */
-export function summaryMarkdown(report: { backend: string; dry_run: boolean; min_age_hours: number; scopes: Array<{ scope: string; before: Record<string, number>; picks: Array<SweepPick & { ok?: boolean; error?: string | null }> }> }): string {
+export function summaryMarkdown(report: { backend: string; dry_run: boolean; min_age_hours: number; scopes: Array<{ scope: string; before: Record<string, number>; families?: ReturnType<typeof heldByFamily>; picks: Array<SweepPick & { ok?: boolean; error?: string | null }> }> }): string {
   const total = report.scopes.reduce((n, s) => n + s.picks.length, 0);
   const lines = [
     `### Staging test account sweep (${report.backend}${report.dry_run ? ", dry run" : ""})`,
@@ -116,6 +153,12 @@ export function summaryMarkdown(report: { backend: string; dry_run: boolean; min
     ...report.scopes.map((s) => `| ${s.scope} | ${Object.entries(s.before).map(([k, v]) => `${k} ${v}`).join(", ") || "none"} | ${s.picks.length} |`),
     "",
   ];
+  const fams = report.scopes.flatMap((s) => (s.families ?? []).map((f) => ({ scope: s.scope, ...f })));
+  if (fams.length) {
+    lines.push("Held by name family:", "", "| scope | family | machines | by status | oldest | active in 1 h |", "|---|---|---:|---|---:|---:|");
+    for (const f of fams) lines.push(`| ${f.scope} | ${f.family.replace(/\|/g, "/")} | ${f.count} | ${Object.entries(f.by_status).map(([k, v]) => `${k} ${v}`).join(", ")} | ${f.oldest_min === null || f.oldest_min === undefined ? "?" : `${f.oldest_min} min`} | ${f.active_1h ?? "?"} |`);
+    lines.push("");
+  }
   if (total) {
     lines.push("| scope | machine | name | status | created | last active | result |", "|---|---|---|---|---|---|---|");
     for (const s of report.scopes) for (const p of s.picks) lines.push(`| ${s.scope} | ${p.id} | ${p.name.replace(/\|/g, "/")} | ${p.status} | ${p.created} | ${p.last_active ?? ""} | ${report.dry_run ? "picked" : p.ok ? "deleted" : `refused: ${p.error ?? "?"}`} |`);
@@ -165,6 +208,32 @@ export async function readWithRetry(send: () => Promise<Answer>, name: string, t
   }
   throw new Error(`${name}: HTTP ${r.status} ${JSON.stringify(r.body?.error ?? r.body).slice(0, 300)}${tries > 1 && retryableRead(r) ? ` (after ${tries} tries)` : ""}`);
 }
+/** Tries of one cloud.machine.delete (same idempotency key each time) before the sweep reads where the machine stands. */
+export const DELETE_TRIES = 3;
+
+/**
+ * One cloud.machine.delete, resent under its idempotency key while its answer can still change (5xx, 409, 423, 429,
+ * no answer). A machine already gone (404, not_found) counts as deleted. If the last answer is
+ * `mutation.indeterminate` (the provider call was cut off and may have acted; cloud-machine-ops.ts PROVIDER) or a
+ * transport failure, the machine is read again: deleting, deleted or no longer listed counts as deleted, anything
+ * else stays refused, naming the status read. Run 46140030779 (2026-11-28 11:28Z) went red on one failed journey
+ * machine whose three deletes all answered mutation.indeterminate, with no read of where the machine stood after.
+ */
+export async function deleteMachine(send: () => Promise<Answer>, recheck: () => Promise<string | null>, tries = DELETE_TRIES, wait: (ms: number) => Promise<unknown> = sleep): Promise<{ ok: boolean; error: string | null }> {
+  let error = "";
+  for (let attempt = 1; attempt <= tries; attempt++) {
+    const a = await send();
+    const code = String(a.body?.error?.code ?? "");
+    if ((a.status === 200 && a.body?.ok === true) || a.status === 404 || /not[_.-]?found/i.test(code)) return { ok: true, error: null };
+    error = code || `HTTP ${a.status}`;
+    if (a.status >= 400 && a.status < 500 && ![409, 423, 429].includes(a.status)) return { ok: false, error };
+    if (attempt < tries) await wait(2000 * attempt);
+  }
+  if (error !== "mutation.indeterminate" && error !== "transport") return { ok: false, error };
+  const status = await recheck().catch(() => "unread");
+  if (status === null || status === "deleting" || status === "deleted") return { ok: true, error: null };
+  return { ok: false, error: `${error} (still ${status || "?"})` };
+}
 const argValue = (flag: string, argv: string[]) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : undefined; };
 
 export async function main(argv = process.argv.slice(2)): Promise<number> {
@@ -210,28 +279,25 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
 
   const now = Date.now();
   const minAgeMs = hours * 3_600_000;
-  const report = { backend: backend.name, api: backend.api, tag, dry_run: dryRun, min_age_hours: hours, scopes: [] as Array<{ scope: string; before: Record<string, number>; picks: Array<SweepPick & { ok?: boolean; error?: string | null }> }> };
+  const report = { backend: backend.name, api: backend.api, tag, dry_run: dryRun, min_age_hours: hours, scopes: [] as Array<{ scope: string; before: Record<string, number>; families?: ReturnType<typeof heldByFamily>; picks: Array<SweepPick & { ok?: boolean; error?: string | null }> }> };
   let budget = MAX_DELETES;
   let refused = 0;
   for (const { scope, team } of teams) {
     const rows = await listAllMachines((p) => read(team, "cloud.machine.list", p), 40, { partial: true });
     const picks = sweepPicks(rows, now, minAgeMs, team === null ? null : me).slice(0, budget);
     budget -= picks.length;
-    const entry = { scope, before: statusCounts(rows), picks: picks as Array<SweepPick & { ok?: boolean; error?: string | null }> };
+    const entry = { scope, before: statusCounts(rows), families: heldByFamily(rows, 12, now), picks: picks as Array<SweepPick & { ok?: boolean; error?: string | null }> };
     report.scopes.push(entry);
     say(JSON.stringify({ scope, held: rows.length, by_status: entry.before, picked: picks.length }));
+    for (const f of entry.families) say(JSON.stringify({ scope, family: f.family, held: f.count, by_status: f.by_status, oldest_min: f.oldest_min, active_1h: f.active_1h }));
     if (dryRun) continue;
     for (const p of entry.picks) {
-      let a: Answer = { status: 0, body: {} };
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        a = await op(team, "cloud.machine.delete", { machine: p.id }, `${tag}-delete-${p.id}`);
-        const gone = a.status === 404 || /not[_.-]?found/i.test(String(a.body?.error?.code ?? ""));
-        if ((a.status === 200 && a.body?.ok === true) || gone) { p.ok = true; p.error = null; break; }
-        p.ok = false;
-        p.error = String(a.body?.error?.code ?? `HTTP ${a.status}`);
-        if (a.status >= 400 && a.status < 500 && ![409, 423, 429].includes(a.status)) break;
-        await sleep(2000 * attempt);
-      }
+      const recheck = async () => {
+        const now = await listAllMachines((q) => read(team, "cloud.machine.list", q), 40, { partial: true });
+        const r = now.find((x: any) => String(x?.id ?? x?.machine_id ?? "") === p.id);
+        return r ? String(r.status ?? "") : null;
+      };
+      Object.assign(p, await deleteMachine(() => op(team, "cloud.machine.delete", { machine: p.id }, `${tag}-delete-${p.id}`), recheck));
       if (!p.ok) refused++;
       say(JSON.stringify({ delete: p.id, name: p.name, status: p.status, created: p.created, ok: p.ok, error: p.error }));
     }

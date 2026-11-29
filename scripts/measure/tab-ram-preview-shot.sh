@@ -59,7 +59,7 @@ done
 cleanup() {
   "$side" remove "$name" >/dev/null 2>&1 || true
   [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
-  for file in "${harness_files[@]}"; do
+  for file in ${harness_files[@]+"${harness_files[@]}"}; do
     [[ -f "$file" ]] && grep -q "^id = \"$harness\"" "$file" && rm -f "$file"
   done
   rm -rf "$work"
@@ -70,7 +70,7 @@ trap 'exit 143' TERM
 
 fake="$root/cmux-tui/crates/acpmux/tests/fake_agent.py"
 [[ -f "$fake" ]] || { echo "TRP FAIL rig: no $fake" >&2; exit 3; }
-for file in "${harness_files[@]}"; do
+for file in ${harness_files[@]+"${harness_files[@]}"}; do
   mkdir -p "$(dirname "$file")"
   printf 'schema = 1\nid = "%s"\nname = "Stand-in agent"\nprotocol = "acp"\ncommand = "/usr/bin/python3"\nargs = ["%s"]\n' \
     "$harness" "$fake" >"$file"
@@ -83,6 +83,7 @@ ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHT
 hdiutil detach "$mnt" >/dev/null; mnt=""
 "$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux tab RAM preview" >&2 || exit 3
 app="$("$side" path "$name")"
+eval "$("$side" cli-env "$name")"  # the copy's CLI at the copy, not the runner's acpmux
 "$side" launch "$name" --front -- --skip-onboarding >&2 || exit 3
 python3 scripts/measure/tab-ram-preview-shot.py --app "$app" --pid-file "$CMUX_SIDE_ROOT/$name/pid" \
   --control-socket "$("$side" socket "$name")" --harness "$harness" --cwd "$work/chats" --dmg "$dmg" \

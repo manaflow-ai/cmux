@@ -27,6 +27,11 @@
    PR's `cmux/ios-fast` gate job is rerun so it reads it: the gate needs a passing proof at the current head.
 
 --plan prints the selection and the steps without running anything.
+
+--queue-timeout S stops waiting for a simulator step still in the fleet queue after S seconds (cmux-ci's exit 75):
+the step keeps its place, nothing is posted, and this exits QUEUED_EXIT (75). The same command at the same head later
+attaches to the same steps (their keys; the controller answers a key with the step it already has, queued, running or
+done), so it posts once they ran. A run with a pair-e2e step ignores it: the signed-in session has to follow its step.
 """
 
 from __future__ import annotations
@@ -150,6 +155,75 @@ def delegated(selection: dict) -> list[dict]:
 
 # ---------- run ----------
 
+def sign_in(step: dict) -> str | None:
+    """The `cmux-ci run --sign-in` profile a step needs. pair-e2e signs both apps in to the dev Cloud; with no
+    session it falls back to CMUX_UITEST_STACK_EMAIL/PASSWORD or ~/.secrets/cmuxterm-dev.env, which fleet Macs
+    do not hold, so an unsigned pair-e2e exits 1 at pairing ("DEBUG dev credential: set ...") after a
+    45-minute Mac build (#59658 attempt 7, step 9c79c4ec8782598d8441941a).
+    The session is minted on the submitting machine (cmux-ci's signin_session), so this signs in only where that
+    machine holds the agent account. main() stops before any step when a pair-e2e would go unsigned
+    (unsigned_pair), so no Mac build is spent on a step that can only fail at pairing; the automatic run
+    (cmux-next-ios-verify-auto.yml) holds the account from the repository's CMUX_DOGFOOD_STACK_* pair."""
+    if step["mode"] != "pair-e2e":
+        return None
+    return "agent" if has_agent_account() else None
+
+
+AGENT_KEYS = ("CMUX_UITEST_STACK_EMAIL", "CMUX_UITEST_STACK_PASSWORD")
+AGENT_FILES = (".secrets/cmuxterm-dev.env", ".secrets/cmux.env")  # cmux-ci signin_session.SECRET_FILES
+
+
+def has_agent_account(environ=os.environ, home: str | None = None) -> bool:
+    """Whether `cmux-ci run --sign-in agent` can mint a session here: both agent keys in the environment, or in
+    one of the secrets files it reads. Reads names only; never returns a value."""
+    if all(environ.get(k) for k in AGENT_KEYS):
+        return True
+    for rel in AGENT_FILES:
+        try:
+            text = (Path(home or Path.home()) / rel).read_text()
+        except OSError:
+            continue
+        names = {line.split("=", 1)[0].strip().removeprefix("export ").strip()
+                 for line in text.splitlines() if "=" in line and line.split("=", 1)[1].strip()}
+        if all(k in names for k in AGENT_KEYS):
+            return True
+    return False
+
+
+UNSIGNED_EXIT = 3  # main(): a pair-e2e would go unsigned; nothing ran and nothing is posted
+QUEUED_EXIT = 75  # main(): a step was still queued at IOS_VERIFY_QUEUE_TIMEOUT_S; it keeps its place, nothing is posted
+# cmux-ci run exits 75 when --queue-timeout passes before the step leaves the queue. Over 12 h to 01:24Z 11-29, 39
+# auto runs held a mac-gateway runner to the 150 min job timeout waiting on the simulator class (p90 queue wait
+# 273-295 min), 4657 runner-minutes; no run that verified anything took over 60 min. A queued step is no verdict:
+# a failing record would turn the cmux/ios-fast gate red for a head nothing judged, so the gate stays pending.
+
+
+STALE_TOOLING_EXIT = 4  # main(): --no-merge-base on a head older than a fix to the simulator tooling it would run
+# The simulator steps run at --ref HEAD (cmux-ci run takes one ref), so cmux-next-ios-sim.sh and the pair harness are
+# the head's copies even when this loop is the base's (cmux-next-ios-verify-auto.yml). cmux#62242 at 964d43e3 forked
+# before cmux#65147: a 71 min Mac app build, then pair-e2e failed at its credential, a fix the base already had.
+SIM_TOOLING = (SIM_SCRIPT, "scripts/ci/cmux_next_pair_e2e.py", "scripts/ci/ios_verify.py", "scripts/ci/proof_record.py")
+
+
+def stale_tooling(head: str, base_ref: str, files: tuple[str, ...] = SIM_TOOLING) -> list[str]:
+    """The simulator tooling files the base changed after HEAD forked that HEAD's copy still lacks: a run at HEAD
+    would spend Mac hours on the old harness. A file the head already carries as the base has it does not count."""
+    fork = git("merge-base", base_ref, head, check=False)
+    if not fork:
+        return []
+    changed = git("diff", "--name-only", fork, base_ref, "--", *files, check=False).split()
+    return [f for f in changed
+            if git("rev-parse", "-q", "--verify", f"{head}:{f}", check=False)
+            != git("rev-parse", "-q", "--verify", f"{base_ref}:{f}", check=False)]
+
+
+def unsigned_pair(steps: list[dict], reused: dict) -> list[str]:
+    """The pair-e2e steps this run would send unsigned (not read back with --from-step). Each builds the Mac app
+    (45-60 min on a fleet Mac) and then exits 1 at pairing, so a proof with one can only fail: cmux#59658 attempt 7
+    and cmux#56372 (step bc44f3331ab09c7100d021ea) each spent a Mac build and hours of simulator queue to learn it."""
+    return [s["name"] for s in steps if s["mode"] == "pair-e2e" and s["name"] not in reused and not sign_in(s)]
+
+
 def step_key(step: dict, head: str, pr: int, strict: bool = False, attempt: str = "1") -> str:
     """Identify one simulator submission by its work, keeping its head and shard visible in fleet logs.
 
@@ -159,7 +233,10 @@ def step_key(step: dict, head: str, pr: int, strict: bool = False, attempt: str 
     The digest leaves the head out (the key's full-sha head field carries it), so a newer head's step matches the older
     queued one "commits aside" and cmux-ci's supersede replaces it rather than queueing both."""
     shard = step["name"].split(":", 1)[0].replace(" ", "").replace("/", "of")
-    workload = json.dumps([SIM_SCRIPT, ARTIFACT, step["args"], strict, attempt], separators=(",", ":"))
+    work = [SIM_SCRIPT, ARTIFACT, step["args"], strict, attempt]
+    if sign_in(step):  # a signed-in step is new work: never reuse the unsigned step that failed on its credential
+        work.append(f"sign-in={sign_in(step)}")
+    workload = json.dumps(work, separators=(",", ":"))
     digest = hashlib.sha256(workload.encode()).hexdigest()[:32]
     pinned = f"-{step['worker']}" if strict else ""
     return f"ios-verify-{pr}-{head}-{step['mode']}-{shard}{pinned}-{digest}"
@@ -209,7 +286,7 @@ def placements_for(step: dict, workers: list[str], strict: bool, leased: set[str
 
 
 def run_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "1",
-             workers: list[str] | None = None, leased: set[str] | None = None) -> dict:
+             workers: list[str] | None = None, leased: set[str] | None = None, queue_s: int | None = None) -> dict:
     """Run STEP on the first placement the controller takes. A placement refused for a reservation lease (and only
     that refusal) moves to the next; under --pin-strict the refusal is the result."""
     refused = []
@@ -217,8 +294,8 @@ def run_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "1",
         # A fallback gets its own key: off --pin-strict the key leaves the worker out, so the refused step's key
         # would dedupe the retry back onto the refusal.
         tries = attempt if not refused else f"{attempt}-fallback{len(refused)}"
-        run = dispatch_step({**step, "worker": where}, head, pr, strict, tries)
-        if strict or where is None or run["result"] == "pass" or not LEASE_REFUSAL.search(run["tail"]):
+        run = dispatch_step({**step, "worker": where}, head, pr, strict, tries, queue_s)
+        if strict or where is None or run["result"] in ("pass", "queued") or not LEASE_REFUSAL.search(run["tail"]):
             run["refused_workers"] = refused
             return run
         print(f"ios verify: {step['name']}: {where} is held by a reservation lease; trying the next placement",
@@ -227,7 +304,15 @@ def run_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "1",
     return run
 
 
-def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "1") -> dict:
+def queue_timeout(environ=os.environ) -> int | None:
+    """Seconds a step may wait in the fleet queue (IOS_VERIFY_QUEUE_TIMEOUT_S); unset or not a positive int: no
+    bound, the client waits as it always did."""
+    raw = (environ.get("IOS_VERIFY_QUEUE_TIMEOUT_S") or "").strip()
+    return int(raw) if raw.isdigit() and int(raw) > 0 else None
+
+
+def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "1",
+                  queue_s: int | None = None) -> dict:
     cmd = ["cmux-ci", "run", "--class", "simulator", "--script", SIM_SCRIPT, "--ref", head,
            "--key", step_key(step, head, pr, strict, attempt),
            "--sim-features", "none", "--artifact", ARTIFACT, "--priority", "agent",
@@ -239,14 +324,49 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
         cmd += ["--target-worker", step["worker"]]
     if strict:
         cmd.append("--pin-strict")
+    if sign_in(step):
+        cmd += ["--sign-in", sign_in(step)]
+    elif step["mode"] == "pair-e2e":
+        print(f"ios verify: {step['name']}: no agent account on this machine, so the step goes unsigned and fails "
+              "at pairing on a fleet Mac with no dev credential; run it from a machine with "
+              "~/.secrets/cmuxterm-dev.env (CMUX_UITEST_STACK_EMAIL/_PASSWORD)", file=sys.stderr, flush=True)
     for a in step["args"]:
         cmd += ["--arg", a]
+    wait = queue_timeout() if queue_s is None else max(queue_s, 0)
+    if wait and not sign_in(step):
+        cmd += ["--queue-timeout", str(wait)]
+    else:
+        wait = 0
     t0 = time.monotonic()
     code, text = stream(cmd, step["name"])
     m = BROKER_ID.search(text) or STEP_ID.search(text)
     return {"name": step["name"], "mode": step["mode"], "worker": step["worker"], "args": step["args"],
-            "step": m.group(1) if m else None, "result": "pass" if code == 0 else "fail",
+            "step": m.group(1) if m else None,
+            "result": "pass" if code == 0 else "queued" if wait and code == QUEUED_EXIT else "fail",
             "exit": code, "seconds": round(time.monotonic() - t0), "tail": text.strip()[-400:]}
+
+
+def finished_step(step: dict, head: str, ids: list[str]) -> dict | None:
+    """STEP's result read from a simulator step that already ran (--from-step), or None when no ID ran this work.
+
+    A proof whose poster died after its step finished (cmux#38805: 12/12 green on aws-m4pro-4, then the caller's
+    timeout, exit 124) could not be posted again: re-sending the step answered HTTP 409 "step_key already names a
+    different step" once the controller had dropped the pin, and a changed key queues the whole run again. Each ID is
+    read with `cmux-ci status`. It counts only when it ran this tool's script at HEAD with STEP's args, so another
+    head's or another shard's pass is never borrowed."""
+    for sid in ids:
+        p = subprocess.run(["cmux-ci", "status", sid], capture_output=True, text=True, timeout=120)
+        try:
+            job = json.loads(p.stdout) if p.returncode == 0 else {}
+        except ValueError:
+            job = {}
+        if job.get("ref") != head or job.get("script") != SIM_SCRIPT or job.get("args") != step["args"]:
+            continue
+        ok = job.get("state") == "done" and job.get("exit_code") == 0
+        return {"name": step["name"], "mode": step["mode"], "worker": job.get("worker") or step["worker"],
+                "args": step["args"], "step": sid, "result": "pass" if ok else "fail",
+                "exit": job.get("exit_code"), "seconds": 0, "tail": f"read from finished step {sid} ({job.get('state')})"}
+    return None
 
 
 # Where a flow's `scripts` run, and with which environment. By default the checkout this tool runs from (a person's
@@ -254,7 +374,7 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
 # auto.yml) runs this tool from the protected branch, so the head's scripts run in a worktree of the head, with no
 # token in their environment (SCRUBBED): head code never sees the token that posts the record.
 SCRUBBED = ("GH_TOKEN", "GITHUB_TOKEN", "TOKENS", "GH_TOKEN_SPARES", "CI_POOL_GH_TOKEN", "CI_POOL_GH_TOKEN_SPARES",
-            "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+            "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", *AGENT_KEYS)
 SCRIPTS_AT: Path | None = None
 
 
@@ -278,10 +398,26 @@ def run_script(script: str) -> dict:
 
 # ---------- captures ----------
 
-def fetch(step_id: str, into: Path) -> list[Path]:
+FETCH_TIMEOUT_S = int(os.environ.get("CMUX_IOS_VERIFY_FETCH_TIMEOUT_S", "240"))
+
+
+def fetch(step_id: str, into: Path, timeout: int | None = None) -> list[Path]:
+    """STEP_ID's screenshots and video, or none when its artifact cannot be read within TIMEOUT seconds.
+
+    The download had no bound: from a lane VM the artifact route ran at ~35 KB/s, so cmux#62161's proof (12/12 green
+    on cmux28) died to its caller's timeout twice while fetching evidence, and baseline() fetches up to 15 more zips.
+    The verdict comes from the steps, not the pictures, so a slow route costs the screen diff, never the post."""
     into.mkdir(parents=True, exist_ok=True)
     z = into / "evidence.zip"
-    if subprocess.run(["cmux-ci", "artifact", step_id, str(z)], capture_output=True).returncode or not z.is_file():
+    bound = FETCH_TIMEOUT_S if timeout is None else timeout
+    try:
+        p = subprocess.run(["cmux-ci", "artifact", step_id, str(z)], capture_output=True, timeout=bound)
+    except subprocess.TimeoutExpired:
+        print(f"ios verify: artifact of step {step_id} not read within {bound} s; posting without its screens",
+              file=sys.stderr, flush=True)
+        z.unlink(missing_ok=True)
+        return []
+    if p.returncode or not z.is_file():
         return []
     with zipfile.ZipFile(z) as zf:
         for n in zf.namelist():
@@ -465,8 +601,10 @@ def rerun_gate(repo: str, sha: str) -> str:
             jobs = gh_json("api", f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100")
             for j in jobs.get("jobs", []):
                 if j["name"] == GATE_JOB and j.get("status") == "completed" and j.get("conclusion") != "skipped":
-                    sh("gh", "run", "rerun", str(run["id"]), "--job", str(j["id"]), "--repo", repo)
-                    return f"reran {GATE_JOB} (job {j['id']})"
+                    how = proof_record.rerun_gate_job(repo, run["id"], j["id"])
+                    return f"reran {GATE_JOB} (job {j['id']}; {how})"
+    except subprocess.CalledProcessError as e:
+        return f"gate not rerun: {e}: {e.stderr or ''}".rstrip(": ")
     except SystemExit as e:
         return f"gate not rerun: {e}"
     return "gate job has not run yet: it reads the proof when it does"
@@ -496,6 +634,59 @@ def scrub_hosts(body: str, hosts: list[str]) -> str:
     for n in sorted(names, key=len, reverse=True):
         body = re.sub(rf"(?<![\w.-]){re.escape(n)}(?![\w-])", "a fleet worker", body)
     return body
+
+
+VISUAL_DIFF_START = "<!-- cmux-ios-visual-diff:start -->"
+VISUAL_DIFF_END = "<!-- cmux-ios-visual-diff:end -->"
+VISUAL_DIFF_URL = re.compile(r"https://github\.com/[^\s]+#issuecomment-\d+")
+
+
+def visual_diff_line(record: dict, proof_url: str | None) -> str | None:
+    """A claim only for a passing proof with measured comparisons against NIGHTLY."""
+    baseline = record.get("baseline") or {}
+    captures = record.get("captures") or []
+    if record.get("verdict") != "pass" or baseline.get("source") != "nightly" or not captures:
+        return None
+    if (not re.fullmatch(r"[0-9a-f]{40}", str(baseline.get("nightly_sha") or ""))
+            or proof_record.problems(record) or not proof_url or not VISUAL_DIFF_URL.fullmatch(proof_url)):
+        return None
+    if not all(c.get("verdict") in ("same", "changed")
+               and type(c.get("diff_ratio")) in (int, float) and 0 <= c["diff_ratio"] <= 1 for c in captures):
+        return None
+    changed = sum(c["verdict"] == "changed" for c in captures)
+    return (f"Visual-diff: {proof_url} ({changed} changed, {len(captures) - changed} unchanged "
+            f"vs NIGHTLY at `{baseline.get('nightly_sha', '')[:10]}`; head `{record['head_sha']}`)")
+
+
+def visual_diff_body(body: str, line: str | None) -> str:
+    """Replace only our prepended block; keep user text and the final footer intact."""
+    block = re.compile(rf"(?ms)^{re.escape(VISUAL_DIFF_START)}\n.*?^{re.escape(VISUAL_DIFF_END)}\n?")
+    clean = block.sub("", body)
+    if not line:
+        return clean
+    return f"{VISUAL_DIFF_START}\n{line}\n{VISUAL_DIFF_END}\n" + clean
+
+
+def post_proof(repo: str, number: int, head: str, record: dict, body: str, work: Path) -> bool:
+    """Check the head before publishing and again before updating its current body."""
+    current = pr_view(str(number), repo)
+    if current["headRefOid"] != head:
+        return False
+    comment = work / "comment.md"
+    comment.write_text(body)
+    output = sh("gh", "pr", "comment", str(number), "--repo", repo, "--body-file", str(comment))
+    urls = VISUAL_DIFF_URL.findall(output)
+    proof_url = urls[-1] if urls else None
+    current = pr_view(str(number), repo)
+    if current["headRefOid"] != head:
+        return False
+    original = current.get("body") or ""
+    updated = visual_diff_body(original, visual_diff_line(record, proof_url))
+    if updated != original:
+        description = work / "pr-body.md"
+        description.write_text(updated)
+        sh("gh", "pr", "edit", str(number), "--repo", repo, "--body-file", str(description))
+    return True
 
 
 def summary_md(record: dict) -> str:
@@ -540,8 +731,17 @@ def main(argv: list[str] | None = None) -> int:
                     help="comma-separated worker hints; by default the fleet places two shards")
     ap.add_argument("--pair-e2e", choices=("auto", "always", "never"), default="auto")
     ap.add_argument("--no-merge-base", action="store_true")
+    ap.add_argument("--stale-tooling-ok", action="store_true",
+                    help="with --no-merge-base, run even when the base has newer simulator tooling than the head")
     ap.add_argument("--pin-strict", action="store_true", help="never fall back off the named workers")
     ap.add_argument("--attempt", default="1", help="use a new attempt ID to rerun an identical failed simulator step")
+    ap.add_argument("--from-step", action="append", default=[], metavar="ID",
+                    help="post from this finished simulator step instead of running it again (repeatable)")
+    ap.add_argument("--queue-timeout", type=int, default=None,
+                    metavar="S", help="stop waiting for a step still queued after S seconds; it keeps its place, "
+                    f"nothing is posted, exit {QUEUED_EXIT} (default: IOS_VERIFY_QUEUE_TIMEOUT_S, unset: wait without limit)")
+    ap.add_argument("--queued-out", metavar="PATH", help=f"on exit {QUEUED_EXIT}, write the queued step ids here, "
+                    "joined by '.' (the workflow's parked key)")
     ap.add_argument("--plan", action="store_true")
     ap.add_argument("--no-post", action="store_true")
     ap.add_argument("--out", help="write the record here too")
@@ -570,7 +770,7 @@ def main(argv: list[str] | None = None) -> int:
     base_sha = git("merge-base", f"origin/{view['baseRefName']}", head)
     manifest = json.loads(select_flows.MANIFEST.read_text())
     changed = select_flows.changed_from_git(base_sha, head)
-    selection = select_flows.select(manifest, changed)
+    selection = select_flows.select(manifest, changed, edited=select_flows.edited_flows(manifest, base_sha, head))
     steps = plan(selection, manifest["flows"], workers, a.pair_e2e)
     if a.plan:
         print(json.dumps({"head": head, "ios": selection["ios"], "flows": selection["flows"],
@@ -588,13 +788,57 @@ def main(argv: list[str] | None = None) -> int:
         runs = [no_flows_run(changed)]
         video, base_meta, captures = None, None, []
     else:
-        leased = set() if a.pin_strict or not workers else leased_hosts()
+        reused = {}
+        for s in steps if a.from_step else []:
+            got = finished_step(s, head, a.from_step)
+            if got is None:
+                raise SystemExit(f"ios verify: no --from-step ran {s['name']} at {head[:12]}")
+            reused[s["name"]] = got
+        stale = [] if merged or a.stale_tooling_ok or not steps else stale_tooling(head, f"origin/{view['baseRefName']}")
+        if stale:
+            print(f"ios verify: base-merge first: {view['baseRefName']} changed {', '.join(stale)} after {head[:12]} "
+                  "forked, and the simulator steps run the head's copy, so this run would test the old harness and can "
+                  "fail on a fix the base already has. Nothing ran and nothing was posted. Run it without "
+                  "--no-merge-base (or merge the base into the PR), or pass --stale-tooling-ok to run it anyway",
+                  file=sys.stderr, flush=True)
+            return STALE_TOOLING_EXIT
+        unsigned = unsigned_pair(steps, reused)
+        if unsigned:
+            print(f"ios verify: {', '.join(unsigned)} needs the agent account to sign both apps in, and this machine "
+                  f"has none ({'/'.join(AGENT_KEYS)} in the environment, or ~/{AGENT_FILES[0]}); an unsigned step "
+                  "builds the Mac app and then fails at pairing. Nothing ran and nothing was posted. Run this from a "
+                  "machine with the account (a coordinator Mac), or let cmux-next-ios-verify-auto.yml run it",
+                  file=sys.stderr, flush=True)
+            return UNSIGNED_EXIT
+        leased = set() if a.pin_strict or not workers or reused else leased_hosts()
+        # A signed-in pair-e2e step needs this client to follow it to the end (cmux-ci --sign-in), so a run that has
+        # one waits as before; parking the others would only queue it again after they ran.
+        queue_s = 0 if any(sign_in(s) for s in steps if s["name"] not in reused) else (
+            queue_timeout() or 0 if a.queue_timeout is None else max(a.queue_timeout, 0))
         with cf.ThreadPoolExecutor(max_workers=len(steps) + len(selection["scripts"]) or 1) as pool:
-            futs = [pool.submit(run_step, s, head, int(view["number"]), a.pin_strict, a.attempt, workers, leased)
+            futs = [pool.submit(lambda r: r, reused[s["name"]]) if s["name"] in reused else
+                    pool.submit(run_step, s, head, int(view["number"]), a.pin_strict, a.attempt, workers, leased,
+                                queue_s)
                     for s in steps]
             futs += [pool.submit(run_script, s) for s in selection["scripts"]]
             runs = [f.result() for f in futs]
+        queued = [r for r in runs if r.get("result") == "queued"]
+        if queued:
+            for r in queued:
+                print(f"ios verify: {r['name']}: step {r.get('step') or '?'} still in the fleet queue after "
+                      f"{queue_s} s; it keeps its place", file=sys.stderr, flush=True)
+            print(f"ios verify: nothing posted at {head[:10]}; the same command at this head attaches to the same "
+                  "steps and posts once they ran", file=sys.stderr, flush=True)
+            if a.queued_out:
+                Path(a.queued_out).write_text(".".join(sorted({str(r["step"]) for r in queued if r.get("step")})))
+            return QUEUED_EXIT
         runs += delegated(selection)
+        queued = [r["name"] for r in runs if r.get("result") == "queued"]
+        if queued:
+            print(f"ios verify: {', '.join(queued)} still queued for a simulator worker after {queue_timeout()} s; the "
+                  "step keeps its place and a rerun at this head picks it up by its key. No verdict, nothing posted: "
+                  "cmux/ios-fast stays pending", file=sys.stderr, flush=True)
+            return QUEUED_EXIT
         shots, video = [], None
         for r in runs:
             if r.get("step") and r["mode"] == "test":
@@ -632,9 +876,9 @@ def main(argv: list[str] | None = None) -> int:
     if a.out:
         Path(a.out).write_text(json.dumps(record, indent=1))
     if not a.no_post:
-        f = work / "comment.md"
-        f.write_text(body)
-        sh("gh", "pr", "comment", str(view["number"]), "--repo", repo, "--body-file", str(f))
+        if not post_proof(repo, view["number"], head, record, body, work):
+            print("ios verify: PR head moved; proof was not applied to the new head", file=sys.stderr)
+            return 1
         print(rerun_gate(repo, head), file=sys.stderr)
     else:
         print(body)
