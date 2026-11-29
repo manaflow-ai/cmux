@@ -34,10 +34,10 @@ struct MovePaneToWorkspaceTests {
             let panesBefore = panes(destination.id).count
             let moving = first.tabs.map { Live($0, services) }
             #expect(moving.count == 2)
-            #expect(services.registry.perform("pane.moveToWorkspace", invocation: Self.move(first, to: destination)))
+            try await Self.run(Self.move(first, to: destination), services)
             // Both tabs in one pane of the destination, in their strip order, beside what it had.
             try await PinnedPageTests.until({ panes(destination.id).contains { $0.tabs.map(\.id) == moving.map(\.tab) } }, report: {
-                "destination panes \(panes(destination.id).map { $0.tabs.map(\.id) }); moving \(moving.map(\.tab))"
+                "destination panes \(panes(destination.id).map { $0.tabs.map(\.id) }); moving \(moving.map(\.tab)) now in \(moving.map { services.workspaceID(ofTab: $0.tab) ?? "none" })"
             })
             #expect(panes(destination.id).count == panesBefore + 1, "the pane did not arrive as its own pane")
             try Self.expectAlive(moving, services)
@@ -58,7 +58,7 @@ struct MovePaneToWorkspaceTests {
                                             report: { "source panes \(panes().map { $0.tabs.map(\.id) })" })
             let pane = try #require(panes().first)
             let moving = pane.tabs.map { Live($0, services) }
-            #expect(services.registry.perform("pane.moveToWorkspace", invocation: Self.move(pane, to: destination)))
+            try await Self.run(Self.move(pane, to: destination), services)
             try await PinnedPageTests.until({ services.workspace(id: source.id) == nil }, report: {
                 "the emptied workspace stayed open: panes \(panes().map { $0.tabs.map(\.id) }); moving \(moving.map(\.tab)) now in \(moving.map { services.workspaceID(ofTab: $0.tab) ?? "none" })"
             })
@@ -106,6 +106,17 @@ struct MovePaneToWorkspaceTests {
     static func move(_ pane: PaneModel, to workspace: WorkspaceModel) -> ActionInvocation {
         ActionInvocation(target: ActionTargetRef(kind: .pane, id: pane.id),
                          arguments: ["workspace": .target(ActionTargetRef(kind: .workspace, id: workspace.id))], origin: .user)
+    }
+
+    /// Runs the move as the CLI does (its work awaited): it is offered, and the daemon took every step.
+    static func run(_ invocation: ActionInvocation, _ services: AppServices, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        var performed = false
+        let work = services.registry.capturingWork { performed = services.registry.perform("pane.moveToWorkspace", invocation: invocation) }
+        #expect(performed, sourceLocation: sourceLocation)
+        for task in work {
+            let failure = await task.value
+            #expect(failure == nil, "the move failed: \(failure.map(String.init(describing:)) ?? "")", sourceLocation: sourceLocation)
+        }
     }
 
     /// Every tab of `live` is still open with its terminal unchanged.
