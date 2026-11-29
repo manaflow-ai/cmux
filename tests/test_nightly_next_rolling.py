@@ -762,6 +762,23 @@ class SlotCapTests(unittest.TestCase):
                 go, reason = self.decide([({**retry, "status": "pending"}, [])], slots)
                 self.assertFalse(go, reason)
 
+    def test_a_head_retry_beside_a_run_past_its_slot_yields(self):
+        """2026-11-29: push run 46214298365 of b9665b95 left nightly-next-one's slot at 02:25 and ran its tail to
+        02:33. Tick 46215681987 at 02:27 saw it beside the head's retry 46215755555 (in resolve), so the retry was
+        not the lone open run: it read the retry as building and promoted nothing; no nightly built 02:25-02:55.
+        A run whose nightly-next-one finished holds nothing, so the retry is skipped as if it were alone."""
+        retry = run(2, 1, head_sha=HEAD, event="workflow_dispatch", display_title="Retry nightly-next (1 of 2)")
+        done = (run(1, 30, head_sha="c" * 40), [*one_job("completed", minutes_ago=2),
+                                                job("generate-nightly-deltas (arm64)", "in_progress", 2, "mac")])
+        for slots in (1, 2):
+            with self.subTest(slots=slots):
+                go, reason = self.decide([done, (retry, SET_UP)], slots)
+                self.assertTrue(go, reason)
+                self.assertIn("ignoring the retry", reason)
+            with self.subTest(slots=slots, beside="a run still building holds as before"):
+                go, reason = self.decide([(run(1, 30, head_sha="c" * 40), ONE_BUILDING), (retry, SET_UP)], slots)
+                self.assertFalse(go, reason)
+
     def test_split_job_group_does_not_gain_a_second_signer_slot(self):
         jobs = [*BUILDING, {**job("nightly-next-one", "completed"), "conclusion": "skipped"}]
         go, reason = self.decide([(run(1, 20, head_sha=HEAD), jobs)], 2)
