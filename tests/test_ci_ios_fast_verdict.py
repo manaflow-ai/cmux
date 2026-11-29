@@ -870,5 +870,6 @@ class LinuxAppBuildTest(unittest.TestCase):
         run = next(s for s in jobs["ios-fast"]["steps"] if "ios_fast_verdict.sh" in s.get("run", ""))
         self.assertEqual(run["env"]["CMUX_IOS_APP_BUILD_LINUX"], "${{ vars.CMUX_IOS_APP_BUILD_LINUX || 'shadow' }}")
 
+
 if __name__ == "__main__":
     unittest.main()
