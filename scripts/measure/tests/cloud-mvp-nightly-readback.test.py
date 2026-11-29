@@ -95,6 +95,70 @@ class ReadTest(unittest.TestCase):
             chat({"elements": [{"role": "AXTextArea", "label": "Type a question", "element_index": 3},
                                {"role": "AXButton", "label": "This Mac", "element_index": 4}]})
 
+
+    def test_the_plan_is_read_from_the_server_and_named_in_the_failure(self):
+        """Run 46205074618 failed "no Runs On" with no plan value, so the account and the app could not be told apart."""
+        import io
+        import json
+        import tempfile
+        import urllib.request
+        store = Path(tempfile.mkdtemp()) / "store.json"
+        store.write_text(json.dumps({"accessToken": "tok"}))
+        sent = []
+
+        class Reply(io.BytesIO):
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def urlopen(request, timeout):
+            sent.append((request.full_url, request.headers.get("Authorization"), json.loads(request.data)))
+            return Reply(json.dumps({"value": {"plan_state": "none", "plan_id": None, "max_size": None}}).encode())
+        old = rb.lkr.rpc, urllib.request.urlopen
+        rb.lkr.rpc = lambda sock, method, timeout=0: {"backend": "https://api.example/", "team_id": None}
+        urllib.request.urlopen = urlopen
+        try:
+            plan = rb.server_plan("sock", store)
+        finally:
+            rb.lkr.rpc, urllib.request.urlopen = old
+        self.assertEqual(sent, [("https://api.example/v1/read", "Bearer tok", {"op": "cloud.plan.get", "params": {}})])
+        self.assertEqual(plan["plan_state"], "none")
+        self.assertNotIn("tok", json.dumps(plan))
+        self.assertEqual(rb.plan_text(plan), "none (plan_id None, max_size None)")
+        self.assertTrue(rb.plan_text({"error": "no backend"}).startswith("unread (no backend"))
+
+    def test_a_refusal_with_the_apps_team_is_named_not_dropped(self):
+        """Run 46247726750: the plan read active only without the team header (team None) while the app, which sends
+        x-cmux-team, hid Runs On; the team read's refusal was dropped, so the line could not say why."""
+        import io
+        import json
+        import tempfile
+        import urllib.error
+        import urllib.request
+        store = Path(tempfile.mkdtemp()) / "store.json"
+        store.write_text(json.dumps({"accessToken": "tok"}))
+
+        class Reply(io.BytesIO):
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def urlopen(request, timeout):
+            if request.headers.get("X-cmux-team"):
+                raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {}, io.BytesIO(b'{"error":"not a member"}'))
+            return Reply(json.dumps({"value": {"plan_state": "active", "plan_id": "pro", "max_size": "lg"}}).encode())
+        old = rb.lkr.rpc, urllib.request.urlopen
+        rb.lkr.rpc = lambda sock, method, timeout=0: {"backend": "https://api.example", "team_id": "t-1"}
+        urllib.request.urlopen = urlopen
+        try:
+            plan = rb.server_plan("sock", store)
+        finally:
+            rb.lkr.rpc, urllib.request.urlopen = old
+        self.assertEqual(plan["team_refused"], {"team": "t-1", "http": 403, "error": '{"error":"not a member"}'})
+        self.assertEqual(rb.plan_text(plan), 'active (plan_id pro, max_size lg) without a team; with team t-1 the server '
+                                             'answered HTTP 403: {"error":"not a member"}')
+        self.assertNotIn("tok", json.dumps(plan))
+
     def toggle(self, screens):
         """step_toggle on a stand-in chat whose tree is SCREENS[face] for the chip's face, plus the menu once open."""
         state = {"face": "Auto · This Mac", "open": False}
@@ -208,6 +272,41 @@ class AppTrustTest(unittest.TestCase):
         finally:
             rb.lkr.rpc = old
         self.assertNotIn("app_trust", gate)
+
+
+class WindowPickTest(unittest.TestCase):
+    """Run 46245369027: Cmd-N and the window shot went to a window that was not the one on screen (an all-white shot,
+    the person's window still on its terminal). The pick takes an on-screen window first, then the key one."""
+
+    def pick(self, windows):
+        old = rb.lkr.cua
+        rb.lkr.cua = lambda tool, args, timeout=90: {"structuredContent": {"windows": windows}}
+        try:
+            return rb.lkr.window_of(1)
+        finally:
+            rb.lkr.cua = old
+
+    def test_a_larger_off_screen_window_loses_to_the_one_on_screen(self):
+        self.assertEqual(self.pick([
+            {"window_id": 83, "is_on_screen": False, "bounds": {"width": 1200, "height": 800}},
+            {"window_id": 72, "is_on_screen": True, "bounds": {"width": 1100, "height": 720}}]), 72)
+
+    def test_the_key_window_wins_among_those_on_screen(self):
+        self.assertEqual(self.pick([
+            {"window_id": 5, "is_on_screen": True, "bounds": {"width": 1400, "height": 900}},
+            {"window_id": 6, "is_on_screen": True, "is_key": True, "bounds": {"width": 1100, "height": 720}}]), 6)
+
+    def test_no_on_screen_field_keeps_the_largest(self):
+        self.assertEqual(self.pick([
+            {"window_id": 1, "bounds": {"width": 300, "height": 200}},
+            {"window_id": 2, "bounds": {"width": 1100, "height": 720}}]), 2)
+
+    def test_the_composer_miss_names_where_cmd_n_went(self):
+        step = {"cmd_n_window": 83, "windows": [rb.window_brief(
+            {"window_id": 83, "title": "", "is_on_screen": False, "bounds": {"width": 1100, "height": 720}})]}
+        note = rb.windows_note(step)
+        self.assertIn("window 83", note)
+        self.assertIn("'on_screen': False", note)
 
 
 if __name__ == "__main__":

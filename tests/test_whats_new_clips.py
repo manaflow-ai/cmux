@@ -438,6 +438,21 @@ class NightlyTourTests(unittest.TestCase):
             self.assertIsNone(clips.pr_media_files(get=lambda path: root[:1]))
         self.assertIs(clips.listed(None, clips.failure_marker), clips.failure_marker)
 
+    def test_pr_media_git_files_reads_the_branch_tree_without_the_rest_api(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            remote = self.history(tmp)
+            git(remote, "checkout", "-q", "-b", "pr-media")
+            self.commit(remote, "clips", 1_800_000_000, {
+                "whats-new/fade/clip-auto-after.webp": "x",
+                "whats-new/tab/clip-auto-before.failed.json": "{}",
+                "other/ignored.txt": "y"})
+            files = clips.pr_media_git_files(remote=str(remote))
+            self.assertEqual(files, {"whats-new/fade/clip-auto-after.webp",
+                                     "whats-new/tab/clip-auto-before.failed.json"})
+            with mock.patch("sys.stderr", io.StringIO()) as err:
+                self.assertIsNone(clips.pr_media_git_files(remote=str(Path(tmp, "missing"))))
+            self.assertIn("asking the REST API", err.getvalue())
+
     def commit(self, repo, message, when, files):
         """Commits FILES ({relative path: text}) at WHEN (seconds since the epoch); returns the commit."""
         import os
@@ -719,6 +734,29 @@ class NightlyTourTests(unittest.TestCase):
             raise clips.ClipError("gh exited 1")
         with mock.patch("sys.stdout"):
             self.assertEqual(clips.nightly_tips(1_800_000_000, get=fails), [])
+
+    def test_notes_tips_are_the_shipped_heads_newest_first_without_the_rest_api(self):
+        index = {"builds": [
+            {"build": "4624602551001", "date": "2026-11-29", "head": "c" * 40},
+            {"build": "4612861738601", "date": "2026-11-28", "head": "b" * 40},
+            {"build": "4620000000001", "date": "2026-11-28", "head": "d" * 40},
+            {"build": "4600000000001", "date": "2026-11-27", "head": "a" * 40},
+            {"build": "4590000000001", "date": "2026-11-27", "head": "not a sha"}]}
+        asked = []
+        until = 1_795_827_600  # 2026-11-28T01:00:00Z
+        tips = clips.notes_tips(until, read=lambda url: asked.append(url) or index)
+        self.assertEqual(asked, [clips.NOTES_INDEX])
+        self.assertEqual(tips, ["d" * 40, "b" * 40, "a" * 40])  # 11-29 is after UNTIL's day
+        def down(url):
+            raise OSError("down")
+        with mock.patch("sys.stdout"):
+            self.assertEqual(clips.notes_tips(until, read=down), [])
+        with mock.patch.object(clips, "notes_tips", lambda until: ["e" * 40]), \
+             mock.patch.object(clips, "nightly_tips", lambda until: self.fail("asked REST")):
+            self.assertEqual(clips.shipped_tips(until), ["e" * 40])
+        with mock.patch.object(clips, "notes_tips", lambda until: []), \
+             mock.patch.object(clips, "nightly_tips", lambda until: ["f" * 40]):
+            self.assertEqual(clips.shipped_tips(until), ["f" * 40])
 
     def test_before_only_rows_take_no_plan_limit_slot(self):
         # The tour of 2026-11-16 (nightly-next 3674b7fcca): one row of the tip, six Improved highlights waiting
