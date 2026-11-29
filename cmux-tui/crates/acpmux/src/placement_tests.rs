@@ -1003,3 +1003,67 @@ fn role_holders_fold_into_machine_roles() {
     fold_role_holders(&mut reg);
     assert_eq!(reg, once);
 }
+
+/// A host whose health says a Claude start from another machine has no sign-in there is left out
+/// of a Claude pick, in `down` with why; Codex work and this machine keep it, and a host that
+/// says nothing (an older build) stays a candidate (2026-11-29: `--machine auto` picked such
+/// hosts and every Claude start there failed at create).
+#[test]
+fn a_claude_pick_leaves_out_a_host_with_no_claude_sign_in() {
+    let mut unsigned = health(40.0, 32, 1.0, 200.0, 0);
+    unsigned["signIn"] = json!({"claude": {"remote": false}});
+    let all = || vec![c("big", unsigned.clone()), c("small", health(10.0, 8, 1.0, 200.0, 0))];
+    let mut down = Vec::new();
+    let kept = signed_in(all(), "claude", &mut down);
+    assert_eq!(kept.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["small"]);
+    assert_eq!(down.len(), 1);
+    assert_eq!(down[0].0, "big");
+    assert!(down[0].1.contains("no Claude sign-in"), "{down:?}");
+    let v = with_down(place(&kept, Some(&registry()), Work::Agent), &down);
+    assert_eq!(v["pick"], "small");
+    assert_eq!(host(&v, "big")["ok"], false);
+
+    let mut down = Vec::new();
+    assert_eq!(signed_in(all(), "codex", &mut down).len(), 2);
+    assert!(down.is_empty());
+    assert_eq!(place(&all(), Some(&registry()), Work::Agent)["pick"], "big");
+
+    let mut here = c("big", unsigned.clone());
+    here.local = true;
+    assert!(claude_signin_refusal(&here).is_none(), "this machine signs in its own way");
+    let mut said_yes = unsigned.clone();
+    said_yes["signIn"] = json!({"claude": {"remote": true}});
+    assert!(claude_signin_refusal(&c("big", said_yes)).is_none());
+}
+
+/// A host whose RAM headroom past `reserved_gb` is short of one lane's measured peak has under one
+/// lane of room, however many `per_lane_gb` slices it holds: one lint, type check or rustc must fit
+/// (2026-11-29: a held GCP lane VM, 31 GB and no swap, hung when one lane's `tsgolint` reached
+/// 5.7 GB). A build needs a build's peak; `lanes.peak_gb` overrides the agent default.
+#[test]
+fn a_host_takes_a_lane_only_with_ram_for_one_peak() {
+    let reg = json!({"machines": {
+        "tight": {"lanes": {"reserved_gb": 2, "per_lane_gb": 2, "max_lanes": 8, "build": true}},
+        "roomy": {"lanes": {"reserved_gb": 2, "per_lane_gb": 2, "max_lanes": 20, "build": true}},
+        "sized": {"lanes": {"reserved_gb": 2, "per_lane_gb": 2, "max_lanes": 8, "peak_gb": 2}}
+    }});
+    // 7 GB free: 2.5 lanes of `per_lane_gb`, but 5 GB is short of a 6 GB peak.
+    let tight = || c("tight", health(7.0, 16, 1.0, 200.0, 2));
+    let v = place(&[tight()], Some(&reg), Work::Agent);
+    assert_eq!(host(&v, "tight")["ok"], false, "{v}");
+    assert_eq!(host(&v, "tight")["room"].as_f64(), Some(0.0));
+    let v = place(&[tight(), c("roomy", health(30.0, 16, 1.0, 200.0, 2))], Some(&reg), Work::Agent);
+    assert_eq!(v["pick"], "roomy");
+    assert_eq!(
+        host(&v, "roomy")["room"].as_f64(),
+        Some(14.0),
+        "past one peak, per_lane_gb counts the lanes"
+    );
+    // A host measured lighter keeps its per-lane count.
+    let v = place(&[c("sized", health(7.0, 16, 1.0, 200.0, 2))], Some(&reg), Work::Agent);
+    assert_eq!(v["pick"], "sized");
+    // 12 GB free holds an agent lane's peak, not a build's.
+    let mid = c("roomy", health(12.0, 16, 1.0, 200.0, 0));
+    assert_eq!(host(&place(&[mid.clone()], Some(&reg), Work::Agent), "roomy")["ok"], true);
+    assert_eq!(host(&place(&[mid], Some(&reg), Work::Build), "roomy")["ok"], false);
+}
