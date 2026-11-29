@@ -135,7 +135,10 @@ fn checked_name(params: &Map<String, Value>) -> Result<&str, CloudError> {
 
 /// The request's `{delivery?, allowedHosts?}`, checked, as the platform takes them; `None` when
 /// it names neither.
-fn policy(params: &Map<String, Value>, name: &str) -> Result<Option<Map<String, Value>>, CloudError> {
+fn policy(
+    params: &Map<String, Value>,
+    name: &str,
+) -> Result<Option<Map<String, Value>>, CloudError> {
     let mut out = Map::new();
     match params.get("delivery") {
         None => {}
@@ -213,10 +216,7 @@ impl CloudConversations {
                         "The value must be 1 to 16384 bytes with no NUL byte.",
                     ));
                 }
-                let mut fingerprint = String::with_capacity(64);
-                for byte in Sha256::digest(value.as_bytes()) {
-                    fingerprint.push_str(&format!("{byte:02x}"));
-                }
+                let mut fingerprint = hex::encode(Sha256::digest(value.as_bytes()));
                 let mut body = json!({
                     "valueBase64": base64::engine::general_purpose::STANDARD.encode(value.as_bytes()),
                     "fingerprint": fingerprint,
