@@ -10,12 +10,15 @@
 
 import type { RowRange } from "../model";
 
-/// More rows than this, not mounted in the last commit, coming in above the view in one commit wait
-/// a frame. A followed reply that grows lets one or two in at a time; those still mount at once.
+/// At most this many rows not mounted in the last commit come in above a followed view in one commit:
+/// the ones nearest the view first, the rest in the next frames, this many a frame. A followed reply
+/// that grows lets one or two in at a time; those mount at once. About 0.8 ms of build and style a row
+/// at 6,000 rows, so a frame's share stays well under a long task.
 export const ENTERING_ABOVE_MAX = 8;
 
 /// `ranges` (sorted, not overlapping: mergeRowRanges) with the rows above `viewFirst` that `mounted`
-/// does not hold taken out, when more than `max` of them would come in; else undefined (mount all).
+/// does not hold taken out past the `max` nearest the view, when more than `max` would come in; else
+/// undefined (mount all).
 export function clipEnteringAbove(
   ranges: readonly RowRange[],
   viewFirst: number,
@@ -23,29 +26,37 @@ export function clipEnteringAbove(
   mounted: ReadonlySet<string>,
   max = ENTERING_ABOVE_MAX,
 ): RowRange[] | undefined {
-  let entering = 0;
-  for (const { first, last } of ranges) {
-    for (let index = first; index < Math.min(last, viewFirst); index += 1) {
-      const id = idAt(index);
-      if (id === undefined || !mounted.has(id)) entering += 1;
+  const isNew = (index: number) => {
+    const id = idAt(index);
+    return id === undefined || !mounted.has(id);
+  };
+  // The entering rows nearest the view that this commit takes: from the view up.
+  let allowed = max;
+  let reach = viewFirst;
+  let clipped = false;
+  for (let at = ranges.length - 1; at >= 0 && !clipped; at -= 1) {
+    const { first, last } = ranges[at]!;
+    for (let index = Math.min(last, viewFirst) - 1; index >= first; index -= 1) {
+      if (!isNew(index)) continue;
+      if (allowed === 0) {
+        clipped = true;
+        break;
+      }
+      allowed -= 1;
+      reach = index;
     }
   }
-  if (entering <= max) return undefined;
+  if (!clipped) return undefined;
   const out: RowRange[] = [];
+  const add = (first: number, last: number) => {
+    const run = out.at(-1);
+    if (run && run.last === first) run.last = last;
+    else out.push({ first, last });
+  };
   for (const { first, last } of ranges) {
-    for (let index = first; index < Math.min(last, viewFirst); index += 1) {
-      const id = idAt(index);
-      if (id === undefined || !mounted.has(id)) continue;
-      const run = out.at(-1);
-      if (run && run.last === index) run.last = index + 1;
-      else out.push({ first: index, last: index + 1 });
-    }
-    if (last > viewFirst) {
-      const from = Math.max(first, viewFirst);
-      const run = out.at(-1);
-      if (run && run.last === from) run.last = last;
-      else out.push({ first: from, last });
-    }
+    for (let index = first; index < Math.min(last, viewFirst); index += 1)
+      if (index >= reach || !isNew(index)) add(index, index + 1);
+    if (last > viewFirst) add(Math.max(first, viewFirst), last);
   }
   return out;
 }
