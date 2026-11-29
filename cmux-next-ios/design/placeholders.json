@@ -3,6 +3,16 @@
   "max_bound_ms": 2000,
   "known_over_bound": [
     {
+      "id": "tabgrid.terminal.placeholder",
+      "item": "item 1a (mobile-open-fast)",
+      "fix": "cmux#54985"
+    },
+    {
+      "id": "tabgrid.terminal.connecting",
+      "item": "item 1a (mobile-open-fast)",
+      "fix": "cmux#54985"
+    },
+    {
       "id": "tabgrid.terminal.unavailable",
       "item": "item 1a (mobile-open-fast)",
       "fix": "cmux#54985"
@@ -13,19 +23,9 @@
       "fix": "cmux#54993"
     },
     {
-      "id": "feed.connecting",
-      "item": "item 3 (conn-chip-ios-surfaces)",
-      "fix": "cmux#54994"
-    },
-    {
       "id": "workspaces.mac.connecting",
       "item": "item 3 (conn-chip-ios-surfaces)",
       "fix": "cmux#53778"
-    },
-    {
-      "id": "cloud.chat.connecting",
-      "item": "item 3 (conn-chip-ios-surfaces)",
-      "fix": "cmux#54994"
     }
   ],
   "patterns": [
@@ -59,14 +59,6 @@
     }
   ],
   "placeholders": [
-    {
-      "id": "agentChats.loading",
-      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentChatsScreen.swift",
-      "line": 302,
-      "bound_ms": 2000,
-      "waits_for": "the agent chats list's first load",
-      "root_fix": "1c"
-    },
     {
       "id": "agents.loading",
       "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentChooser.swift",
@@ -228,6 +220,22 @@
       "root_fix": "1c"
     },
     {
+      "id": "tabgrid.terminal.connecting",
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalTabPage.swift",
+      "line": 274,
+      "bound_ms": 1000,
+      "waits_for": "the tab grid's terminal card before its first frame: a skeleton of bars",
+      "root_fix": "1a"
+    },
+    {
+      "id": "tabgrid.terminal.placeholder",
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalTabPage.swift",
+      "line": 321,
+      "bound_ms": 1000,
+      "waits_for": "the tab grid's terminal card with no snapshot or screen text: a black card with the program's name",
+      "root_fix": "1a"
+    },
+    {
       "id": "tabgrid.terminal.unavailable",
       "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/TerminalTabContent.swift",
       "line": 142,
@@ -308,7 +316,7 @@
     },
     {
       "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RecoveryGalleryRoot.swift",
-      "text": "CmuxSpinner(label: Text(\"Loading chats…\")).frame(height: 120)",
+      "text": "CmuxSpinner(label: Text(\"Connecting to your Mac…\")).frame(height: 120)",
       "reason": "design gallery"
     },
     {

@@ -154,7 +154,7 @@ fn open_bounded(
     max_bytes: Option<u64>,
 ) -> (Link, Value) {
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     if capability {
         handle_command(
             mux,
@@ -506,7 +506,7 @@ fn a_bounded_resume_replays_one_screen_after_a_long_time_away() {
 fn the_capability_is_advertised() {
     let (mux, _surface) = quiet_surface("resume-identify");
     let (writer, _outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let identity =
         handle_command(&mux, client, command(json!({"cmd": "identify"})), &writer).unwrap();
     let capabilities = identity["capabilities"].as_array().expect("capabilities");

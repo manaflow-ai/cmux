@@ -128,6 +128,7 @@ jobs:
           set -euo pipefail
           # Run 46143957278: rustc was SIGKILLed (out of memory) compiling acpmux on a
           # pooled runner. A second pass at -j 2 keeps what the first built and fits.
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           if ! cargo build -p cmux-tui --bin cmux-tui --locked; then
             echo "::warning::cargo build failed (likely out of memory); building again at -j 2"
             cargo build -j 2 -p cmux-tui --bin cmux-tui --locked
