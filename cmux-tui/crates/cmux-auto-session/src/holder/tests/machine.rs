@@ -97,6 +97,39 @@ fn a_failed_import_is_tried_again() {
 }
 
 #[test]
+fn an_import_that_never_finishes_backs_off_and_a_new_assignment_starts_over() {
+    use crate::consts::IMPORT_RETRY_MAX_MS;
+    // A base commit the remote does not have: every try fails. Before, each tick tried again:
+    // a mirror fetch or a whole clone every RENEW_MS, 360 an hour per chat.
+    let (mut chat, _) = step(Chat::new(Side::Machine, 0), assigned(AssignmentKind::Takeover, 2), 0);
+    let (mut imports, mut at, mut last_gap) = (1, 0, 0);
+    let mut tried_at = 0;
+    while at < 3_600_000 {
+        (chat, _) = step(chat, Event::ImportFailed { epoch: 2 }, at);
+        loop {
+            at = chat.wake_at().expect("a next tick");
+            let (next, effects) = step(chat, Event::Tick, at);
+            chat = next;
+            if has(&effects, "import") {
+                imports += 1;
+                last_gap = at - tried_at;
+                tried_at = at;
+                break;
+            }
+        }
+    }
+    assert_eq!(imports, 17, "imports in the first hour");
+    assert!(last_gap <= IMPORT_RETRY_MAX_MS + RENEW_MS, "{last_gap}");
+    assert!(last_gap >= IMPORT_RETRY_MAX_MS, "{last_gap}");
+    // A newer assignment is a new try at once, and its first failure retries at the next tick.
+    let (chat, effects) = step(chat, assigned(AssignmentKind::Takeover, 3), at);
+    assert_eq!(effects[0], Effect::Import { reason: ImportReason::Takeover, epoch: 3 });
+    assert_eq!((chat.import_failures, chat.import_retry_at), (0, None));
+    let (chat, _) = step(chat, Event::ImportFailed { epoch: 3 }, at + 1);
+    assert!(has(&step(chat, Event::Tick, at + RENEW_MS).1, "import"));
+}
+
+#[test]
 fn a_create_and_a_delivery_are_imported_for_their_reason() {
     for (kind, reason) in [
         (AssignmentKind::Create, ImportReason::Create),
