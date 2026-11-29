@@ -10,8 +10,13 @@ nonisolated enum RustSidebarClient {
     static let initialCapacity = 4096
 
     static func call<Request: Encodable, Response: Decodable>(_ operation: String, _ request: Request, as: Response.Type) -> Response? {
+        guard let data = try? JSONEncoder().encode(request), let reply = raw(operation, data) else { return nil }
+        return try? JSONDecoder().decode(Response.self, from: reply)
+    }
+
+    /// One call with a request already in JSON; the reply's JSON, or nil when Rust refuses it.
+    static func raw(_ operation: String, _ data: Data) -> Data? {
         SidebarPerfCounters.add(.ffiCalls)
-        guard let data = try? JSONEncoder().encode(request) else { return nil }
         var capacity = initialCapacity
         for _ in 0..<2 {
             var output = [UInt8](repeating: 0, count: capacity); var outputLength = 0
@@ -24,7 +29,7 @@ nonisolated enum RustSidebarClient {
                 continue
             }
             guard code == CMUX_LAYOUT_REDUCER_OK, outputLength <= capacity else { return nil }
-            return try? JSONDecoder().decode(Response.self, from: Data(output.prefix(outputLength)))
+            return Data(output.prefix(outputLength))
         }
         return nil
     }

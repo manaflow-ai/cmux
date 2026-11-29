@@ -147,3 +147,47 @@ fn the_writes_round_trip_through_json() {
     let back: Vec<Write> = serde_json::from_value(wire).unwrap();
     assert_eq!(back, list);
 }
+
+/// The app's two calls: `writes` with every record, then `apply` over the earlier reply's writes
+/// (passed back as they came) and only the records they name, so an untouched record never travels.
+#[test]
+fn the_app_passes_the_writes_back_and_only_the_records_they_name() {
+    let all = json!({
+        "g1": {"id": "g1", "section": "sec_pinned", "group": {"name": "Old", "color": "red", "collapsed": true}, "shows_label": true},
+        "a": {"id": "a", "section": "sec_pinned", "shows_label": true, "label": "A"},
+        "b": {"id": "b", "section": "sec_main", "parent": "g9", "shows_label": true},
+    });
+    let ops = json!([
+        {"op": "group.update", "id": "g1", "patch": {"name": "New", "color": null}},
+        {"op": "group.create", "id": "g2", "name": "Fresh", "items": ["b"], "profile": "work"},
+        {"op": "item.update", "id": "a", "patch": {"label": null, "span": 2}},
+        {"op": "item.update", "id": "g2", "patch": {"shows_label": false}},
+        {"op": "item.move", "id": "a"},
+    ]);
+    let request: Request = serde_json::from_value(json!({"op": "writes", "ops": ops, "items": all})).unwrap();
+    let writes = respond(request)["writes"].clone();
+    assert_eq!(writes.as_array().map(Vec::len), Some(4));
+    // The app reads each write's id off its one key.
+    let ids: Vec<&str> = writes
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w.as_object().unwrap().values().next().unwrap()["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["g1", "g2", "a", "g2"]);
+    let named = json!({"g1": all["g1"], "a": all["a"]});
+    let request: Request =
+        serde_json::from_value(json!({"op": "apply", "writes": writes, "items": named})).unwrap();
+    let items = respond(request)["items"].clone();
+    assert_eq!(
+        items["g1"],
+        json!({"id": "g1", "section": "sec_pinned", "group": {"name": "New", "collapsed": true}, "shows_label": true})
+    );
+    assert_eq!(items["a"], json!({"id": "a", "section": "sec_pinned", "shows_label": true, "span": 2}));
+    assert_eq!(
+        items["g2"],
+        json!({"id": "g2", "section": "sec_main", "parent": "g9", "group": {"name": "Fresh", "collapsed": false},
+               "shows_label": false, "room": "work"})
+    );
+    assert!(items.get("b").is_none());
+}
