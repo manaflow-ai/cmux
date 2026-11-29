@@ -304,8 +304,11 @@ mod permission_groups;
 pub(crate) mod permission_modes;
 mod permissions;
 pub mod person;
+pub(crate) mod reply_slot;
 /// Four session states, never unknown (`hub/session_state.rs`).
 pub(crate) mod session_state;
+#[cfg(any(test, feature = "test-support"))]
+mod test_sessions;
 mod wait_edges;
 // The person's prompts to a held chat wait to go in together (`person_hold.rs`).
 mod person_hold;
@@ -496,6 +499,7 @@ mod transfer_in;
 mod transfer_out;
 pub mod transfer_park;
 pub mod transfer_pull;
+mod transfer_secrets;
 mod transfer_watch;
 #[cfg(test)]
 mod translator_queue_tests;
@@ -2630,6 +2634,7 @@ impl Hub {
             meta_writer: Default::default(),
             message_ids: StdMutex::new(None),
             log_deferral: StdMutex::new(Default::default()),
+            reply_slot: Default::default(),
             loading: AtomicBool::new(false),
             replaying: StdMutex::new(Vec::new()),
             caught_up: AtomicBool::new(true),
@@ -2825,24 +2830,6 @@ impl Hub {
         // Its pull requests wait for a review verdict (`review_queue.rs`).
         self.note_session_prs(&session);
         self.restore_kept_credential(&session, hibernated_at);
-        session
-    }
-
-    /// Changes a session's metadata in place, with no record or save (tests outside the hub).
-    #[cfg(test)]
-    pub(crate) fn edit_test_meta(&self, session: &Session, edit: impl FnOnce(&mut SessionMeta)) {
-        edit(&mut session.meta.lock_or_recover());
-        // A change no record carries, as any direct metadata write is (`list_order.rs`).
-        self.events.row_changed(session);
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn insert_test_session(&self, meta: SessionMeta) -> Arc<Session> {
-        let id = meta.id.clone();
-        let session = self.make_session(meta);
-        self.sessions.lock_or_recover().insert(id, session.clone());
-        self.update_live_session_index(&session);
-        self.session_came(&session);
         session
     }
 
@@ -3527,6 +3514,8 @@ impl Hub {
                 m.harness_sandbox.observe(&record.kind, &record.msg, record.at);
             }
         }
+        // Its last replies: O(1), once a read seeded them (`reply_slot.rs`).
+        reply_slot::observe(session, &record);
         // The cost ledger's index: O(1), no IO (its writer thread writes the file).
         self.ledger.observe(session, &record);
         // Its row's sequence numbers and date moved, sent or not: its cached closed row is stale.
@@ -3978,7 +3967,7 @@ impl Hub {
         // counted first, so the cap below leaves out only a line whose record is not appended
         // yet. A caught-up chat takes no lock here (a replay never waits for an append).
         self.catch_up_tail(&session);
-        let last = session.meta().last_seq;
+        let last = session.read_meta(|m| m.last_seq);
         #[cfg(test)]
         log_load::catch_up_note(&log_load::NOTE_BEFORE_REPLAY_SCAN, "scans the log");
         self.store.scan(id, after, &mut |record| record.seq <= last && visit(record))
@@ -3993,7 +3982,7 @@ impl Hub {
         let Some(session) = live else { return self.store.newest_window(id, u64::MAX, n) };
         self.warm_chat(&session);
         self.catch_up_tail(&session);
-        let last = session.meta().last_seq;
+        let last = session.read_meta(|m| m.last_seq);
         self.store.newest_window(id, last.saturating_add(1), n)
     }
 
