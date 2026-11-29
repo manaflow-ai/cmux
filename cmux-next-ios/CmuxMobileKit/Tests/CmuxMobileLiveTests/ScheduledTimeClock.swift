@@ -44,15 +44,31 @@ final class ScheduledStopwatch: @unchecked Sendable {
     private var charged = Duration.zero
     private var ticker: Task<Void, Never>?
 
-    init(slice: Duration = .milliseconds(20), sliceCharge: Duration = .milliseconds(100)) {
-        ticker = Task.detached { [weak self] in
-            var last = ContinuousClock.now
-            while !Task.isCancelled {
-                try? await Task.sleep(for: slice)
-                let now = ContinuousClock.now
-                guard let self else { return }
-                self.add(min(last.duration(to: now), sliceCharge))
-                last = now
+    /// `onMainActor` ticks on the main actor, so the time counted is the time the main actor
+    /// ran: a `@MainActor` state machine (the terminal's liveness check) is timed by the turns it
+    /// got, not by the turns the kit's other suites, which share that actor, held it for.
+    init(slice: Duration = .milliseconds(20), sliceCharge: Duration = .milliseconds(100), onMainActor: Bool = false) {
+        if onMainActor {
+            ticker = Task { @MainActor [weak self] in
+                var last = ContinuousClock.now
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: slice)
+                    let now = ContinuousClock.now
+                    guard let self else { return }
+                    self.add(min(last.duration(to: now), sliceCharge))
+                    last = now
+                }
+            }
+        } else {
+            ticker = Task.detached { [weak self] in
+                var last = ContinuousClock.now
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: slice)
+                    let now = ContinuousClock.now
+                    guard let self else { return }
+                    self.add(min(last.duration(to: now), sliceCharge))
+                    last = now
+                }
             }
         }
     }

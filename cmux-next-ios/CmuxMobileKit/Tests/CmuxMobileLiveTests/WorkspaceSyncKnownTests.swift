@@ -26,19 +26,25 @@ import Testing
         #expect(channel.knownSent.first?.isEmpty == true)
 
         let before = channel.listBytes
+        // `bind` checks the list once more in the background after its setup (`refresh()`):
+        // on a loaded runner that check lands among the five lists below, answered
+        // `unchanged` too (ios-fast run 46241493786 read 6). Count the five from here, and
+        // allow that one check.
+        let unchangedBefore = channel.unchangedReplies
         let clock = ContinuousClock()
         let started = clock.now
         for _ in 0..<5 { _ = try await sync.listNow() }
         let elapsed = clock.now - started
         let bytes = channel.listBytes - before
         #expect(channel.wholeReplies == wholeLists, "a list of the held tree read the whole tree again")
-        #expect(channel.unchangedReplies == 5)
+        let unchanged = channel.unchangedReplies - unchangedBefore
+        #expect(unchanged == 5 || unchanged == 6, "the five lists of the held tree read \(unchanged) unchanged answers")
         #expect(channel.knownSent.last?["tree_revision"] as? String == channel.treeRevision)
         #expect(bytes < 5 * 400, "unchanged answers took \(bytes) bytes")
         #expect(published == publishedBefore, "an unchanged answer republished the tree")
         #expect(sync.tree?.workspaces.count == 1_000)
         print("KNOWN-PHONE workspaces=1000 whole_reply_bytes=\(channel.wholeReplyBytes) "
-              + "unchanged_reply_bytes=\(bytes / 5) five_unchanged_lists=\(elapsed)")
+              + "unchanged_reply_bytes=\(bytes / max(unchanged, 1)) five_unchanged_lists=\(elapsed)")
 
         // A change moves the revision: the next list is the whole tree again.
         channel.bumpRevision()
