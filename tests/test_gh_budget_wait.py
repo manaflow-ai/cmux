@@ -74,6 +74,8 @@ class Harness:
             "GITHUB_PATH": str(self.github_path),
             "FAKE_STATE": str(self.state),
             "GH_BUDGET_WAIT_MAX_SECONDS": "2",
+            "GH_BUDGET_WAIT_SPREAD_SECONDS": "0",
+            "GH_TOKEN_PACE_PY": str(base / "no-pace.py"),
             **env,
         }
         installed = subprocess.run(["bash", str(SCRIPT), "--install"], env=self.env,
@@ -297,6 +299,23 @@ class WrapperTests(unittest.TestCase):
         slept = int((h.state / "slept").read_text())
         self.assertTrue(100 <= slept <= 106, slept)
 
+    def test_waiters_released_at_one_reset_wake_spread_then_ask_the_pace(self) -> None:
+        # 2026-11-29: the hour from 03:55:26Z spent 2,659 calls in 5 minutes (run 46219794657).
+        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="900", RESET_IN="100",
+                         GH_BUDGET_WAIT_SPREAD_SECONDS="300")
+        fake_pace = h.runner_temp / "pace.py"
+        fake_pace.write_text("import sys\nprint('job-token-pace: gh-budget-wait at=1 used=9 allowed=8 ahead=1 waited=7')\n")
+        h.env["GH_TOKEN_PACE_PY"] = str(fake_pace)
+        fake_sleep = Path(h.env["PATH"].split(":")[0]) / "sleep"
+        fake_sleep.write_text('#!/bin/bash\necho "$1" >> "$FAKE_STATE/slept"\n')
+        fake_sleep.chmod(0o755)
+        result = h.gh("api", "x")
+        self.assertEqual(result.returncode, 0, result)
+        slept = int((h.state / "slept").read_text().split()[0])
+        self.assertTrue(105 <= slept <= 405, slept)
+        self.assertIn("job-token-pace: gh-budget-wait", result.stderr)
+        self.assertEqual(h.waited(), slept + 7)
+
     def test_a_loud_failure_with_merged_streams_goes_to_the_summary(self) -> None:
         # billing-nightly.yml's storekit step reads `$(gh api ... 2>&1)`: no annotation in its data.
         h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="900", RESET_IN="3000")
@@ -315,8 +334,10 @@ class WrapperTests(unittest.TestCase):
         github_env = h.runner_temp / "github_env"
         h.env["GITHUB_ENV"] = str(github_env)
         subprocess.run(["bash", str(SCRIPT), "--install"], env=h.env, capture_output=True, text=True, check=True)
-        line = github_env.read_text().strip()
+        line, pace = github_env.read_text().strip().splitlines()
         self.assertEqual(line, f"GH_BUDGET_WAIT_JS={h.runner_temp}/gh-budget-wait/gh_budget_wait.cjs")
+        self.assertEqual(pace, f"GH_TOKEN_PACE_PY={h.runner_temp}/gh-budget-wait/github_token_pace.py")
+        self.assertTrue(Path(pace.split("=", 1)[1]).is_file())
         self.assertEqual(Path(line.split("=", 1)[1]).read_text(), JS.read_text())
 
     def test_install_without_gh_is_a_warning(self) -> None:
