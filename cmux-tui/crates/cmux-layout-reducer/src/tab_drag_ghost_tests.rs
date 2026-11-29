@@ -220,10 +220,7 @@ fn layout_unfolds_the_card_around_the_tab_and_scales_about_the_grab() {
     assert_eq!(l.scale, 0.5);
     assert_eq!(l.on_screen_point(l.pivot), l.pivot);
     assert_eq!(l.on_screen_point(Point::new(160., 134.)), Point::new(150., 124.));
-    assert_eq!(
-        l.on_screen_rect(Rect::new(140., 114., 20., 10.)),
-        Rect::new(140., 114., 10., 5.)
-    );
+    assert_eq!(l.on_screen_rect(Rect::new(140., 114., 20., 10.)), Rect::new(140., 114., 10., 5.));
 }
 
 #[test]
@@ -254,7 +251,12 @@ fn a_cancelled_drag_restores_and_releases_once() {
     let s = lifecycle_step(Phase::Dragging, LifecycleEvent::Cancel);
     assert_eq!(
         s,
-        LifecycleStep { phase: Phase::Restored, begins_commit: false, restore: true, release: true }
+        LifecycleStep {
+            phase: Phase::Restored,
+            begins_commit: false,
+            restore: true,
+            release: true
+        }
     );
     let again = lifecycle_step(s.phase, LifecycleEvent::Cancel);
     assert_eq!((again.restore, again.release, again.phase), (false, false, Phase::Restored));
@@ -265,19 +267,32 @@ fn a_commit_settles_once_and_a_rejected_one_restores() {
     let c = lifecycle_step(Phase::Dragging, LifecycleEvent::BeginCommit);
     assert!(c.begins_commit && c.phase == Phase::Committing && !c.restore && !c.release);
     assert!(!lifecycle_step(c.phase, LifecycleEvent::BeginCommit).begins_commit);
-    assert!(!lifecycle_step(c.phase, LifecycleEvent::Cancel).release, "cancel after commit is a no-op");
+    assert!(
+        !lifecycle_step(c.phase, LifecycleEvent::Cancel).release,
+        "cancel after commit is a no-op"
+    );
     let foreign = lifecycle_step(c.phase, LifecycleEvent::Settle { current: false, ok: true });
     assert_eq!((foreign.phase, foreign.release), (Phase::Committing, false));
     let ok = lifecycle_step(c.phase, LifecycleEvent::Settle { current: true, ok: true });
     assert_eq!(
         ok,
-        LifecycleStep { phase: Phase::Settled, begins_commit: false, restore: false, release: true }
+        LifecycleStep {
+            phase: Phase::Settled,
+            begins_commit: false,
+            restore: false,
+            release: true
+        }
     );
     assert!(!lifecycle_step(ok.phase, LifecycleEvent::Settle { current: true, ok: true }).release);
     let rejected = lifecycle_step(c.phase, LifecycleEvent::Settle { current: true, ok: false });
     assert_eq!(
         rejected,
-        LifecycleStep { phase: Phase::Restored, begins_commit: false, restore: true, release: true }
+        LifecycleStep {
+            phase: Phase::Restored,
+            begins_commit: false,
+            restore: true,
+            release: true
+        }
     );
     assert!(Phase::Settled.is_ended() && Phase::Restored.is_ended());
     assert!(!Phase::Dragging.is_ended() && !Phase::Committing.is_ended());

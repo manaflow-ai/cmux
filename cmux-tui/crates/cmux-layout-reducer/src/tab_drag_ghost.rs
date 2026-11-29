@@ -155,11 +155,7 @@ pub fn admit_edges(p: SpringParameters, start: &mut Spring, extent: &mut Spring)
     }
     let far = start.velocity + extent.velocity;
     let low = admitted(p, start.velocity, start.target - start.value);
-    let high = admitted(
-        p,
-        far,
-        (start.target + extent.target) - (start.value + extent.value),
-    );
+    let high = admitted(p, far, (start.target + extent.target) - (start.value + extent.value));
     if low == start.velocity && high == far {
         return;
     }
@@ -319,17 +315,9 @@ impl GhostMotion {
 
     #[must_use]
     pub fn is_settled(&self) -> bool {
-        [
-            self.dx,
-            self.dy,
-            self.dw,
-            self.dh,
-            self.cardness,
-            self.opacity,
-            self.scale,
-        ]
-        .iter()
-        .all(Spring::settled)
+        [self.dx, self.dy, self.dw, self.dh, self.cardness, self.opacity, self.scale]
+            .iter()
+            .all(Spring::settled)
     }
 
     pub fn snap(&mut self) {
@@ -437,9 +425,7 @@ pub struct WindowCandidate {
 /// through.
 #[must_use]
 pub fn frontmost_window(point: Point, ordered: &[WindowCandidate]) -> Option<usize> {
-    ordered
-        .iter()
-        .position(|c| c.is_visible && c.is_content && c.frame.contains(point))
+    ordered.iter().position(|c| c.is_visible && c.is_content && c.frame.contains(point))
 }
 
 /// `TabDragLifecycle.Phase`, without the commit's transaction id (the app
