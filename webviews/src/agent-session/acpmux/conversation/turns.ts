@@ -1563,14 +1563,18 @@ function shapedTurn(
     const body = sinceAboveWorked(supersededFooters(runs, turn, endedByPerson, user.at, live, stacked));
     // A running turn's line drawn below stays its last row, under the prompts it holds (a steer
     // waiting for the agent, a prompt that failed to send).
-    const liveLine = held.length && body.at(-1)?.below ? body.splice(-1) : [];
+    // Not a compaction's line over prompts that wait for its end (sent, not steered in): it stays
+    // where its note lands when the compaction ends, so the note takes its place and the prompts never
+    // move down under the note (Leo, 2026-11-29: "when you press enter, the stuff should just start playing").
+    const overWaiting = body.at(-1)?.liveState === "compacting" && held.length > 0 && held.every(waitsForCompaction);
+    const liveLine = held.length && body.at(-1)?.below && !overWaiting ? body.splice(-1) : [];
     // A prompt sent after the latest turn ended that acpmux has not written yet (its record and the
     // turn it opens come over the event stream, seconds later on a busy daemon) draws the Thinking
     // line under it already, as the chat's first prompt does (`waiting`): from the send on the chat
     // reads as working, never as a finished turn with a bubble under it (Leo, 2026-11-04: "WHY DOES
     // IT LOOK KLIKE YOU'RE NOT RESPONDING HERE???", "this is bad. it looks like you're not working.").
     // The line is the first prompt's (`waiting` above), by id, so the turn that opens goes on with it.
-    const sent = last && liveLine.length === 0 ? sentAfterTurn(held) : undefined;
+    const sent = last && liveLine.length === 0 && !overWaiting ? sentAfterTurn(held) : undefined;
     const sentRow = sent ? sentLine(sent) : undefined;
     const line = sent && sentRow ? [...sentHeader(sent, sentRow, expanded), sentRow] : liveLine;
     // Its date line comes in the send's frame too, as the turn it opens draws it (`showsTimestamp`
@@ -4588,6 +4592,16 @@ function codexLiveTurn(
     });
   return [...rows, line];
 }
+
+/// The pane's own row of a prompt the person sent while a compaction runs that waits for its end:
+/// not a steer into the turn (`sentSteer`), so it starts after the compaction's note.
+const waitsForCompaction = (row: AcpmuxRow | undefined) =>
+  row?.kind === "user" &&
+  row.pending === true &&
+  row.delivery?.state === "sending" &&
+  row.delivery.queued !== true &&
+  sentByPerson(row) &&
+  !row.failed;
 
 /// The turn's compaction still running, with nothing from the agent since: no reply or call after
 /// it. A note after it (a failover, a background task's end) leaves it running, and so does a prompt

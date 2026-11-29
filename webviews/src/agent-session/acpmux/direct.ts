@@ -9828,8 +9828,11 @@ export class AcpmuxDirectClient {
       // running turn (Lucas, 2026-11-14).
       if (bgDoneNotice(msg)) return;
       // The person's steer waiting only for its turn to show: its bubble stays where it is and
-      // steers in as a steer sent a moment later does (`steersOnStart`).
-      if (id && msg.steerOnStart === true && this.optimisticPromptRows.has(id)) {
+      // steers in as a steer sent a moment later does (`steersOnStart`). So does the prompt next in
+      // line behind a running compaction (acpmux hub/queue.rs `afterCompaction`): it starts when the
+      // compaction ends, so it never passes through the composer's queue row, whose mount and unmount
+      // moved the composer (Leo, 2026-11-29: "when you press enter, the stuff should just start playing").
+      if (id && (msg.steerOnStart === true || msg.afterCompaction === true) && this.optimisticPromptRows.has(id)) {
         this.steersOnStart.set(id, event);
         this.queueAuthors.set(id, promptAuthor(msg) ?? null);
         this.promptAccepts.get(id)?.();
