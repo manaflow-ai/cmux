@@ -31,7 +31,10 @@ import type { TypingLoadOptions } from "./typingLoadDebug";
 // automation and captures. `acpLog` and `acpLogExport` read the pane's ACP
 // wire log (wire.ts), which is always kept.
 
-export type FlingOptions = { nominal_ms?: number; wait?: boolean };
+/// `distance_px` caps how far the fling travels from the bottom (default: to the top of what is loaded), so two
+/// chats of different lengths fling at the same speed: one flung bottom-to-top in the same seconds moves as many
+/// viewports a frame as it is long, and its frames measure the speed, not the chat.
+export type FlingOptions = { nominal_ms?: number; wait?: boolean; distance_px?: number };
 
 export type AcpmuxDebug = {
   /// Replaces the transcript with `count` synthetic rows, with the worked turn of
@@ -47,7 +50,8 @@ export type AcpmuxDebug = {
   /// "waiting-steers", or with the worked turn under a running goal, the Goal banner over the composer
   /// (goalFixture.ts), when it is "goal", or with two finished subagents whose report cards a capture opens
   /// (subagentReportFixture.ts) when it is "subagent-report", or with a reply holding the user's ```mermaid
-  /// chart (mermaidFixture.ts) when it is "mermaid".
+  /// chart (mermaidFixture.ts) when it is "mermaid", or with `count` synthetic rows whose prompts each carry a
+  /// screenshot (imagesFixture.ts) when it is "images".
   seedRows(count?: number, fixture?: string, agents?: number): Promise<Record<string, unknown>>;
   startFling(seconds?: number, options?: FlingOptions): Promise<Record<string, unknown>>;
   flingStats(): Record<string, unknown>;
@@ -215,6 +219,7 @@ export function createAcpmuxDebug(
         subagentReportLog,
         CAPPED_ID,
         goalSnapshot,
+        imageRows,
       } = await import("./debugFixtures");
       const trayStep = (count: number) =>
         Number.isInteger(count) && count > 0 && count < SUBAGENT_TRAY_STEPS ? count : 0;
@@ -250,10 +255,12 @@ export function createAcpmuxDebug(
                                 ? waitingSteersRows(Date.now() - 90_000)
                                 : fixture === "subagent-report"
                                   ? subagentReportRows(Date.now() - 5_000_000)
-                                  : syntheticRows(
-                                      Math.max(3, Math.floor(count)),
-                                      fixture === "short" ? "short" : "mixed",
-                                    );
+                                  : fixture === "images"
+                                    ? imageRows(Math.max(3, Math.floor(count)))
+                                    : syntheticRows(
+                                        Math.max(3, Math.floor(count)),
+                                        fixture === "short" ? "short" : "mixed",
+                                      );
       const start = performance.now();
       const committed = acpmuxPerf.nextCommit();
       host.replaceRows(
@@ -323,7 +330,9 @@ export function createAcpmuxDebug(
             : Math.max(1, median(warmup.slice(1).map((time, index) => time - warmup[index])));
         scroller.scrollTop = scroller.scrollHeight;
         const from = scroller.scrollTop;
-        geometry = { distance: from, viewport: scroller.clientHeight };
+        const cap = options.distance_px;
+        const distance = cap !== undefined && cap > 0 ? Math.min(from, cap) : from;
+        geometry = { distance, viewport: scroller.clientHeight };
         acpmuxPerf.resetFrames();
         await new Promise<void>((resolve) => {
           let start: number | undefined;
@@ -332,7 +341,7 @@ export function createAcpmuxDebug(
             start ??= now;
             timestamps.push(now);
             const progress = Math.min(1, (now - start) / duration);
-            scroller.scrollTop = from * (1 - progress);
+            scroller.scrollTop = from - distance * progress;
             announceScroll(scroller);
             acpmuxPerf.markFrame(
               now,
