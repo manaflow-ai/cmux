@@ -146,7 +146,16 @@ urllib.request.urlopen(urllib.request.Request(sys.argv[1] + "/done", data=b"{}",
     headers={"X-Eval-Token": open(sys.argv[2]).read().strip()}), timeout=10).close()' "$viewer_url" "$work/peer-token" || true
   viewer_url=""
 }
-trap 'viewer_done; rm -rf "$work"' EXIT
+# rig_quit: the launcher's rig (and its peer relay) ends with this step, on every exit.
+rig_pid="" rig_root=""
+rig_quit() {
+  [[ -n "$rig_pid" ]] || return 0
+  python3 -I "$vs" rig-call --root "$rig_root" '{"cmd": "quit"}' >/dev/null 2>&1
+  for _ in $(seq 1 50); do kill -0 "$rig_pid" 2>/dev/null || break; sleep 0.2; done
+  kill "$rig_pid" 2>/dev/null; wait "$rig_pid" 2>/dev/null
+  rig_pid=""
+}
+trap 'viewer_done; rig_quit; [[ -n "$rig_root" ]] && rm -rf "$rig_root"; rm -rf "$work"' EXIT
 mkdir -p "$out"
 self=$(hostname -s)
 self_ip=$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null)
@@ -166,7 +175,6 @@ except OSError as e:
     print("errno=%s %s %s" % (e.errno, errno.errorcode.get(e.errno or 0, "?"), e.strerror or type(e).__name__))' "$1" "$2"
 }
 peer_port=4181
-rig_root=""
 if [[ -n "$peer_token" ]]; then
   printf '%s\n' "$peer_token" >"$work/peer-token"; chmod 600 "$work/peer-token"
   # Each cmux-ci step has its own HOME, so the two halves share no home-relative --root: both use one
@@ -202,22 +210,55 @@ fi
 target=""
 [[ -n "$peer_token" ]] && [[ -z "$partner_ip" ]] && { echo "peer-token= needs partner-ip=" >&2; exit 2; }
 via_args=(--via ssh)
+if [[ -n "$peer_token" && "$source" == screen ]]; then
+  # source=screen: the rig (it starts the host and posts the input) runs in the launcher app's grants, which a
+  # step's own processes lack (screen-stream-eval.sh rig=); the legs reach it at --root. It starts before the
+  # viewer is dialed: its peer_relay child makes that dial, below.
+  mkdir -p "$rig_root" && chmod 700 "$rig_root"
+  bash scripts/measure/screen-stream-eval.sh "rig=$rig_root" >"$work/rig.log" 2>&1 &
+  rig_pid=$!
+  up=0
+  for _ in $(seq 1 600); do  # up to 2 min: the first run on a Mac installs the launcher
+    python3 -I "$vs" rig-call --root "$rig_root" '{"cmd": "ping"}' 2>/dev/null | grep -q '"ok": *true' && { up=1; break; }
+    kill -0 "$rig_pid" 2>/dev/null || break
+    sleep 0.2
+  done
+  echo "SSVP rig up=$up $(grep -m1 SCREEN-STREAM-EVAL-RIG "$work/rig.log")" | tee -a "$work/probe.txt"
+  if [[ "$up" != 1 ]]; then
+    tail -20 "$work/rig.log" | tee -a "$work/probe.txt"
+    pack; exit 3
+  fi
+fi
 if [[ -n "$peer_token" ]]; then
   # The viewer half starts with its step: wait for its server up to 30 min (it may queue behind the host's).
   url="http://$partner_ip:$peer_port"
+  # The step's own sockets to the LAN get EHOSTUNREACH where macOS Local Network privacy denies this step's
+  # python (2026-11-29: the host half "SSVP peer ... [Errno 65] No route to host" while its viewer served, and
+  # the same host's launcher-held rig reached the LAN). With the rig up, every /run and /done goes through its
+  # peer_relay child on 127.0.0.1, which dials the viewer with the launcher's Local Network grant.
+  if [[ -n "$rig_pid" ]]; then
+    relay=$(python3 -I "$vs" rig-call --root "$rig_root" "{\"cmd\": \"peer_relay\", \"to\": \"$url\"}" 2>&1)
+    echo "SSVP relay ${relay:0:300}" | tee -a "$work/probe.txt"
+    relay_port=$(printf '%s' "$relay" | python3 -I -c 'import json, sys; r = json.load(sys.stdin); print(r["port"] if r.get("ok") else "")' 2>/dev/null)
+    [[ "$relay_port" =~ ^[0-9]+$ ]] || { echo "SSVP no peer relay from the rig" | tee -a "$work/probe.txt"; pack; exit 3; }
+    url="http://127.0.0.1:$relay_port"
+  fi
   # Each try's last line names its error (`URLError ... [Errno 65] No route to host` is macOS Local Network
   # privacy refusing this step the LAN; a refused or timed-out connect is a viewer not up yet).
-  echo "SSVP tcp $partner_ip:22 $(tcp_check "$partner_ip" 22)" | tee -a "$work/probe.txt"
+  echo "SSVP tcp $partner_ip:22 $(tcp_check "$partner_ip" 22) (this step's own socket)" | tee -a "$work/probe.txt"
   echo "SSVP route $(route -n get "$partner_ip" 2>&1 | awk '/gateway|interface/ {printf "%s ", $0}' | tr -s ' ')" \
     | tee -a "$work/probe.txt"
   unreach=0
   for _ in $(seq 1 360); do
     got=$(python3 -I - "$url" "$work/peer-token" <<'PY' 2>&1 | tail -1
-import json, sys, urllib.request
+import json, sys, urllib.error, urllib.request
 token = open(sys.argv[2]).read().strip()
 req = urllib.request.Request(sys.argv[1] + "/run", method="POST", headers={"X-Eval-Token": token},
                              data=json.dumps({"cmd": "hostname -s", "timeout": 10}).encode())
-res = json.loads(urllib.request.urlopen(req, timeout=10).read())
+try:
+    res = json.loads(urllib.request.urlopen(req, timeout=45).read())
+except urllib.error.HTTPError as e:  # the relay's 502 carries the dial's own error
+    sys.exit("HTTP %s %s" % (e.code, e.read().decode(errors="replace")[-300:]))
 print(res["out"].strip() if res.get("rc") == 0 else "rc=%s" % res.get("rc"))
 PY
     )
@@ -303,25 +344,6 @@ if [[ "$host" == nightly ]]; then
   echo "SSVP host NIGHTLY ${version:-?} $dmg helper=$helper helper_version=${helper_version:-?}" | tee -a "$work/probe.txt"
 fi
 
-# source=screen over the peer route: the rig (it starts the host and posts the input) runs in the launcher app's
-# grants, which a step's own processes lack (screen-stream-eval.sh rig=); the legs reach it at --root.
-rig_pid=""
-if [[ "$source" == screen && -n "$rig_root" ]]; then
-  mkdir -p "$rig_root" && chmod 700 "$rig_root"
-  bash scripts/measure/screen-stream-eval.sh "rig=$rig_root" >"$work/rig.log" 2>&1 &
-  rig_pid=$!
-  up=0
-  for _ in $(seq 1 600); do  # up to 2 min: the first run on a Mac installs the launcher
-    python3 -I "$vs" rig-call --root "$rig_root" '{"cmd": "ping"}' 2>/dev/null | grep -q '"ok": *true' && { up=1; break; }
-    kill -0 "$rig_pid" 2>/dev/null || break
-    sleep 0.2
-  done
-  echo "SSVP rig up=$up $(grep -m1 SCREEN-STREAM-EVAL-RIG "$work/rig.log")" | tee -a "$work/probe.txt"
-  if [[ "$up" != 1 ]]; then
-    tail -20 "$work/rig.log" | tee -a "$work/probe.txt"
-    kill "$rig_pid" 2>/dev/null; rm -rf "$rig_root"; pack; exit 3
-  fi
-fi
 link=wired loss_args=() profile_args=() suffix=
 [[ "$host_ip_kind" == tailnet ]] && link=wired-tailnet
 [[ -n "$profile" ]] && { profile_args=(--encode-profile "$profile"); suffix="-$profile"; }
@@ -353,13 +375,9 @@ for kind in ${inputs//,/ }; do
   cat "$work/run-$kind.jsonl" >>"$work/run.jsonl" 2>/dev/null
   [[ "$leg" == 0 ]] || rc=$leg
 done
-if [[ -n "$rig_pid" ]]; then
-  python3 -I "$vs" rig-call --root "$rig_root" '{"cmd": "quit"}' >/dev/null 2>&1
-  for _ in $(seq 1 50); do kill -0 "$rig_pid" 2>/dev/null || break; sleep 0.2; done
-  kill "$rig_pid" 2>/dev/null; wait "$rig_pid" 2>/dev/null
-fi
+viewer_done  # the viewer half ends now, not at its hold (through the relay, so before the rig quits)
+rig_quit
 [[ -n "$rig_root" ]] && rm -rf "$rig_root"
-viewer_done  # the viewer half ends now, not at its hold
 echo "SSVP done rc=$rc host=$self ($host) viewer=$partner link=$link inputs=$inputs at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 pack
 [[ "$rc" == 0 ]] || exit 1
