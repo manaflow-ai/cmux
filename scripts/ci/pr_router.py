@@ -379,7 +379,7 @@ def route(event: dict, callees: dict, files: list[str] | None,
         gates, gate_reason = landing_gates(config, files) if landing_affected else ([], "")
         if (name == IOS_VERDICT_CALLEE and (head_tier.land_affected((tier, tier_reason))
                                              or head_tier.land_ask_held((tier, tier_reason))) and ios_verdict_on()
-                and ios_touched(files)):
+                and ios_touched(files) and not ios_fast_at_land(event)):
             # A landing head on the affected tier starts no full-tier job, so without this nothing iOS compiles
             # before the merge and the base breaks for the iOS developer an hour later (IOS_VERDICT_CALLEE).
             start.append(name)
@@ -518,6 +518,42 @@ def preflight_same_head(event: dict, decided: tuple[str, str], callees: dict, sa
 IOS_VERDICT_CALLEE = "pr-pipeline.yml"
 
 
+# vars.CI_IOS_FAST_AT_LAND=1 (unset: as before): with ready-to-land on, only the `labeled` event that hands the pull
+# request to land (adding ready-to-land, or full-ci) runs the ios fast verdict, not every later push while the label
+# sits (an agent's push, land's update-branch, a base merge), as CI_PR_LINUX_AT_LAND does for pr-pipeline.yml's linux.
+# That event is also the one `cmux ios verify (auto)` runs on (CI_IOS_VERIFY_AT_LAND), so the build and the proof start
+# together. Such a head posts `cmux/ios-fast` pending with the label-gate words (IOS_AT_LAND_PENDING; land-judge's
+# land_tier.GATE_SAID): land-judge re-adds ready-to-land at the head it lands (engine.ios_fast_refusal's label_cycle),
+# the same pulse CI_PR_LINUX_AT_LAND already makes there, and that event runs the verdict (a pass on the same iOS
+# inputs is reused, no Mac). Nothing lands without `cmux/ios-fast` success at its head. pr pipeline / ios fast verdict
+# was 1,114 runner-min in the 3 h to 2026-11-29 11Z (about 8.9k a day). Leo, 2026-11-29: "whatever we need to cut,
+# we cut."
+IOS_AT_LAND_VAR = "CI_IOS_FAST_AT_LAND"
+IOS_AT_LAND_PENDING = ("iOS-affecting: the fast verdict runs when ready-to-land is added again at this head "
+                       "(CI_IOS_FAST_AT_LAND=1; land re-adds it)")
+
+
+def ios_fast_at_land(event: dict) -> bool:
+    """Whether EVENT's head defers the ios fast verdict to the land handoff (IOS_AT_LAND_VAR): the switch is 1, the
+    land rule applies (a ready same-repo pull request into feat-cmux-next), ready-to-land is on, and EVENT is not the
+    `labeled` event adding ready-to-land or full-ci."""
+    if os.environ.get(IOS_AT_LAND_VAR, "").strip() != "1" or not head_tier.land_rule_applies(event):
+        return False
+    if head_tier.LAND_LABEL not in head_tier.labels_of(event):
+        return False
+    added = str((event.get("label") or {}).get("name") or "") if event.get("action") == "labeled" else ""
+    return added not in (head_tier.LAND_LABEL, FULL_CI)
+
+
+def ios_fast_deferred(event: dict, start: list[str], decided: tuple[str, str] | None) -> bool:
+    """Whether the ios fast verdict would have run at EVENT's head and IOS_AT_LAND_VAR defers it: the pipeline starts
+    there, or the head is one route() starts the verdict alone on (the affected or land-ask tier)."""
+    if not ios_fast_at_land(event):
+        return False
+    tiered = decided is not None and (head_tier.land_affected(decided) or head_tier.land_ask_held(decided))
+    return IOS_VERDICT_CALLEE in start or tiered
+
+
 # The step table's steps that mirror a nightly step (ci/steps.toml `nightly`: the notices generation) run on a landing
 # head of the affected tier when the change routes them, with every input kept (ci_steps.nightly_gate_steps). 11-26 to
 # 11-27: 8 nightly failures in a row from 4 causes, each found only at the nightly (#59540's IJG-licensed jpeg-encoder;
@@ -590,8 +626,12 @@ def ios_touched(files: list[str] | None) -> bool:
 # so the router skips the runner exactly where its plan would say run=false. Unknown, unreadable or any error starts it.
 # Leo, 2026-11-28: "de facto, im asking for 99% fewer minutes of ci time, period." vars.CI_IOS_FAST_ROUTER_SKIP=0
 # starts the runner on every pipeline again.
-def ios_fast_skip(files: list[str] | None) -> tuple[bool, str]:
-    """(whether pr-pipeline.yml's ios fast verdict runner skips at this head, why)."""
+def ios_fast_skip(files: list[str] | None, event: dict | None = None) -> tuple[bool, str]:
+    """(whether pr-pipeline.yml's ios fast verdict runner skips at this head, why). EVENT: the pull_request event, for
+    IOS_AT_LAND_VAR (a later push of a ready-to-land pull request skips; its status waits for the land's label)."""
+    if event is not None and ios_fast_at_land(event):
+        return True, (f"{IOS_AT_LAND_VAR}=1: a later push of a {head_tier.LAND_LABEL} pull request; the verdict runs "
+                      f"on the {head_tier.LAND_LABEL} event land adds at the head it lands")
     if os.environ.get("CI_IOS_FAST_ROUTER_SKIP", "1").strip() == "0":
         return False, "CI_IOS_FAST_ROUTER_SKIP=0: the runner plans"
     if not files:
@@ -797,7 +837,8 @@ def land_status(event: dict, decided: tuple[str, str]) -> str:
             or head_tier.full_carried(decided) or head_tier.same_head_carried(decided) else "pending")
 
 
-def ios_status(event: dict, files: list[str] | None, start: list[str], land: str) -> tuple[str, str]:
+def ios_status(event: dict, files: list[str] | None, start: list[str], land: str,
+               decided: tuple[str, str] | None = None) -> tuple[str, str]:
     """The `cmux/ios-fast` commit status for EVENT's head (pr-router.yml posts it; the ios fast verdict's own result
     replaces a `pending` one, pr-router.yml's ios-fast-status job): ("", "") where the land rule does not apply.
     `success` at once for a head that touches nothing iOS builds (scripts/ci/ios_fast_verdict.py affects, the ios-kit
@@ -810,6 +851,9 @@ def ios_status(event: dict, files: list[str] | None, start: list[str], land: str
         return "success", "iOS fast verdict is off (vars.CI_IOS_FAST_VERDICT=0): the ios job's kit tests still run"
     if not ios_touched(files):
         return "success", "Touches nothing iOS builds (cmux-next-ios, the packages it links, the FFI's Rust crates)"
+    if ios_fast_deferred(event, start, decided):
+        # Never a carried success: this head is one the verdict would have built, so it waits for land's label.
+        return "pending", IOS_AT_LAND_PENDING
     if "pr-pipeline.yml" in start:
         return "pending", "iOS fast verdict runs on this head: the changed iOS targets, the app and its UI tests compile"
     if land == "success":
@@ -1147,11 +1191,11 @@ def main(argv: list[str]) -> int:
         # rule's rerun is the land tier itself, on the label land pulsed, so it keeps success (else land pulses again).
         held = (carried or rows) and not head_tier.full_rerun(decided)
         status = "pending" if status and held else status
-        write_outputs(start, why, files, table, status, ios_status(event, files, start, status),
+        write_outputs(start, why, files, table, status, ios_status(event, files, start, status, decided),
                       ui_status(event, files), only,
                       preflight_same_head(event, decided, callees, same_head, candidates,
                                           preflight_web(event, callees, files, start)),
-                      ios_fast_skip(files))
+                      ios_fast_skip(files, event))
         return 0
     if mode == "check":
         problems = check(callees, ENTRY.read_text(), ENTRY.parent)

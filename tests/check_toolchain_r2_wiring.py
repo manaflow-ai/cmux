@@ -4,6 +4,9 @@
   same version, so the restore can never put one version down and the installer ask for another.
 - Every Node or Bun version a restore step names (a literal) has a line in scripts/ci/toolchain-archives.sha256.
 - Every exact-version setup step of the Freestyle-heavy workflows has its restore step.
+- Every restore step in a Mac job sets TOOLCHAIN_R2_ALL "1" (on the step or the job): without it the restore skips
+  a non-Freestyle runner, so on the self-hosted Macs setup-node reads GitHub's version manifest and the
+  installation's hourly limit refuses it (Cloud chat proof runs 46236449453, 46245954782 on 2026-11-29).
 - The Rust action restores before it installs; the seed workflow seeds every pin.
 """
 import re
@@ -42,6 +45,11 @@ for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
                 name = f"node-v{version}-linux-x64.tar.gz" if kind == "node" else f"bun-v{version}-linux-x64.zip"
                 if name not in pins:
                     errors.append(f"{where}: no pin for {name} in toolchain-archives.sha256")
+            if re.search(r"mac", str(body.get("runs-on", "")), re.I) and "1" not in (
+                str((step.get("env") or {}).get("TOOLCHAIN_R2_ALL", "")),
+                str((body.get("env") or {}).get("TOOLCHAIN_R2_ALL", "")),
+            ):
+                errors.append(f"{where}: a Mac job's restore step without TOOLCHAIN_R2_ALL \"1\" (it skips the self-hosted Macs)")
             restored[(path.name, job)] = restored.get((path.name, job), 0) + 1
 for wanted in (("ci-web.yml", None), ("cmux-next-pr-autofix.yml", "repair"), ("cmux-next.yml", None)):
     if not any(w == wanted[0] and (wanted[1] is None or j == wanted[1]) for (w, j) in restored):

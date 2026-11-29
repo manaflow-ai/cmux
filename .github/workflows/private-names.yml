@@ -28,6 +28,10 @@ jobs:
     # The checker fetch's wait (at most 240 s) and the checker's PRIVATE_NAMES_READ_BOUND_S (300 s), inside 10 minutes.
     timeout-minutes: 10
     steps:
+      - name: Record the job's deadline for rate-limit waits
+        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 10 * 60 ))" >> "$GITHUB_ENV"'
+
       # cmux-bot's installation budget first: the routing App runs past its hourly cap and answers 403 then.
       - name: Mint the private checker read token (cmux-bot)
         id: bot-token
@@ -137,6 +141,12 @@ jobs:
             [ "$wait" -ge 1 ] || wait=1
             if [ "$wait" -le "$FETCH_WAIT_S" ]; then
               echo "::notice::every App token's budget refused the checker fetch; fetching again in ${wait}s"
+              # The job's deadline (JOB_END_EPOCH, scripts/ci/job_deadline.sh): a wait the runner would cut off is a named red, not a cancel.
+              if [ -n "${JOB_END_EPOCH:-}" ] && [ "${wait:-0}" -gt $((JOB_END_EPOCH - 90 - $(date +%s))) ]; then
+                until_z="$(date -u -d "@$(($(date +%s) + wait))" +%H:%MZ 2>/dev/null || date -u -r "$(($(date +%s) + wait))" +%H:%MZ)"
+                echo "::error title=GitHub rate limit::rate-limited until $until_z; not waiting ${wait}s: the job ends first (JOB_END_EPOCH). Rerun after $until_z."
+                exit 1
+              fi
               sleep "$wait"
               fetch_round || true
             fi

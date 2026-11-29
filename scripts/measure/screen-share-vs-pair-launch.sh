@@ -75,7 +75,9 @@ r = (w or {}).get("reservation") or {}
 held = r.get("state") == "reserved" and (r.get("until") or 0) > time.time()
 import re
 lid = re.search(r"lease-[A-Za-z0-9-]+", r.get("purpose") or "")
-if held and lid and os.environ.get("LEASES") and lid.group(0) not in os.environ["LEASES"]:
+# Only a live row names its lease in brackets ("[lease-...]"); the list also prints ended leases bare ("lease lease-...
+# of cmux17 ended ..."), so a bare substring match kept a swept lease live (2026-11-29 09:20Z, rc=6 on a Mac you hold).
+if held and lid and os.environ.get("LEASES") and "[%s]" % lid.group(0) not in os.environ["LEASES"]:
     print("mine")  # its row still reads state=reserved: let the state check pass it too
     sys.exit()
 if held and r.get("owner") in mine:
