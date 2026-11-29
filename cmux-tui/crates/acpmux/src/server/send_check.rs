@@ -120,29 +120,54 @@ pub(crate) async fn route(
     } else if !target.contains('/')
         && !valid_role(&target)
         && hub.resolve(&target).is_err()
-        && hub.resolve_remote(&target).is_none()
         && let Some(mesh) = hub.mesh.get()
+        && let Ok(book) = read_book(hub, &mesh).await
     {
-        match read_book(hub, &mesh).await {
-            Ok(book) => match bare_name(&book, &target, coming(hub, &target)) {
-                Check::Successor(key) => {
-                    target = key;
-                    request["sessionId"] = json!(target);
-                }
-                Check::Refuse(text) => return Err(refusal(&target, text)),
-                Check::Queue(why) => unchecked = why,
-            },
-            // Queued as before, and its answer says the name was not checked.
-            Err(why) => unchecked = Some(format!("not checked: {why}")),
+        match bare_id(&book, &target) {
+            Check::Successor(key) => {
+                target = key;
+                request["sessionId"] = json!(target);
+            }
+            Check::Refuse(text) => return Err(refusal(&target, text)),
+            Check::Queue(_) => {}
         }
     }
     Ok((target, unchecked))
 }
 
+/// A send to `target` the hub did not answer in time, about to be kept for the outbox's retry
+/// (`server/outbox.rs` `queue`): `Err` refuses it in the call when the hub's book (one bounded
+/// read) says it names no session and nothing is starting one by that name ([`bare_name`] for a
+/// bare name, [`in_book`] for `HOST/NAME`). A book that does not answer keeps it, unchecked.
+/// Team addresses and roles are left to their own checks.
+pub(crate) async fn unanswered(
+    hub: &Hub,
+    mesh: &Arc<dyn MeshHub>,
+    target: &str,
+) -> Result<(), RpcError> {
+    if target.starts_with('@') || valid_role(target) {
+        return Ok(());
+    }
+    let Ok(book) = read_book(hub, mesh).await else { return Ok(()) };
+    let coming = coming(hub, target);
+    let found = if target.contains('/') {
+        match in_book(&book, target) {
+            Check::Refuse(_) if coming => Check::Queue(None),
+            other => other,
+        }
+    } else {
+        bare_name(&book, target, coming)
+    };
+    match found {
+        Check::Refuse(text) => Err(refusal(target, text)),
+        _ => Ok(()),
+    }
+}
+
 /// A session named `target` may still come here: a start of that name runs now
 /// (`mesh_control_send::starting`) or one just answered (`Hub::recent_create`), and the book
 /// lists it only on the next heartbeat.
-fn coming(hub: &Hub, target: &str) -> bool {
+pub(crate) fn coming(hub: &Hub, target: &str) -> bool {
     super::mesh_control_send::starting::pending(target) || hub.recent_create(target).is_some()
 }
 
@@ -153,8 +178,9 @@ fn starting_note(target: &str) -> String {
     )
 }
 
-/// A bare `target` (no host, not a role) nothing here or on a peer has, against one read of the
-/// hub's book. `coming`: a start of that name runs here or just answered.
+/// A bare `target` (no host, not a role) nothing here or on a peer has, whose post the hub did
+/// not answer within its wait (`mesh_send::post_or_queue`), against one read of the hub's book.
+/// `coming`: a start of that name runs here or just answered.
 ///
 /// An id goes as [`bare_id`] says. A name no live session on the book has, has had
 /// (`formerNames`) or answers to as its handle, and no start here is bringing, is no session,

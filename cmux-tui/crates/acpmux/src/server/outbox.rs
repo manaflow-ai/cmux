@@ -199,6 +199,10 @@ pub(super) async fn queue(
                     });
                 }
                 super::mesh_send::Posted::Queue { post, why, unreached } => {
+                    // Kept, it would answer success (exit 0) and fail 9 minutes later as
+                    // `mesh.unknown_recipient`: a name the book lists nowhere, with no start of
+                    // it running here, is refused now (`send_check::unanswered`).
+                    super::send_check::unanswered(hub, &mesh, &target).await?;
                     hub_post = Some((post, why));
                     hub_unreached = unreached;
                 }
