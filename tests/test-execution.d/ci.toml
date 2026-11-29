@@ -488,6 +488,10 @@ path = "tests/test_ci_ios_loading_placeholders.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_ios_verify_detach.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_ios_verify_queue_park.py"
 lane = "linux-guard"
 
