@@ -50,6 +50,19 @@ describe("approved service boot images", () => {
     ] });
   });
 
+  it("lists a staged first image (rolloutPct) second for a team outside its share, and still boots it on an explicit pick", async () => {
+    const staged = { id: "cloud-native-auto-new-2", revision: "r2", displayName: "Staged", snapshotId: SNAPSHOT, services: ["cloud-driver"], rolloutPct: 0 };
+    const previous = { id: "cloud-native-auto-old-1", revision: "r1", displayName: "Previous", snapshotId: SNAPSHOT, services: ["cloud-driver"] };
+    const t = await harness({ bootImages: JSON.stringify([staged, previous]) });
+    const key = await service(t);
+    expect(await (await t.request("/v1/vm-images", headers(key))).json()).toEqual({ order: "configured", items: [
+      { id: "cloud-native-auto-old-1", revision: "r1", displayName: "Previous" },
+      { id: "cloud-native-auto-new-2", revision: "r2", displayName: "Staged" },
+    ] });
+    const created = await t.request("/v1/vms", headers(key), { method: "POST", body: { image: { id: staged.id, revision: staged.revision }, labels: { role: "cloud" } } });
+    expect(created.status).toBe(201);
+  });
+
   it("keeps an appended image last even when its id sorts first", async () => {
     const older = { id: "cloud-native-auto-f00d-9", revision: "r1", displayName: "Older", snapshotId: SNAPSHOT, services: ["cloud-driver"] };
     const appended = { id: "cloud-native-auto-0abc-12", revision: "r2", displayName: "Appended", snapshotId: SNAPSHOT, services: ["cloud-driver"] };
