@@ -573,6 +573,28 @@ async fn an_unshaped_create_says_which_pool_rule_it_failed() {
     assert!(cold["_meta"]["acpmux"].get("startPoolWhy").is_none(), "{cold}");
 }
 
+/// A Cloud machine's cmux daemon relays the person's start over the unix socket, which proves no
+/// person, tagged `priority: interactive` (cmux-tui-core `person_priority_tags`): that create
+/// may take the pool's warm Claude Code. An untagged script's create still may not.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_interactive_tagged_script_create_may_take_the_pool() {
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_claude.py");
+    let fakeb = json!({"kind": "claude-stdio", "family": "claude", "argv": ["python3", fake]});
+    let daemon = Daemon::with_fakeb_proven("tagged", &fakeb);
+    let home = daemon.home.clone();
+    let mut script = daemon.rpc().await;
+    let tagged = json!({"cwd": home, "mcpServers": [],
+        "_meta": {"acpmux": {"harness": "fakeb", "tags": {"priority": "interactive"}}}});
+    let cold = script.call("session/new", tagged).await;
+    assert_eq!(cold["_meta"]["acpmux"]["startPool"], "cold", "{cold}");
+    assert!(cold["_meta"]["acpmux"].get("startPoolWhy").is_none(), "{cold}");
+
+    let background = json!({"cwd": home, "mcpServers": [],
+        "_meta": {"acpmux": {"harness": "fakeb", "tags": {"priority": "background"}}}});
+    let unshaped = script.call("session/new", background).await;
+    assert_eq!(unshaped["_meta"]["acpmux"]["startPoolWhy"], "not_person", "{unshaped}");
+}
+
 /// The one pooled host's record, once an ended entry's record is gone (a read of the pool's
 /// folder lists them in no order).
 async fn one_pool_record(daemon: &Daemon) -> Value {

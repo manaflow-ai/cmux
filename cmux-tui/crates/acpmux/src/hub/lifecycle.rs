@@ -371,7 +371,11 @@ impl Hub {
             (starter.is_some(), "agent_starter"),
             (
                 super::pool::uses_prompt_suggestions(&profile)
-                    && !super::host_level::made_for_a_person(meta.created_by.as_ref(), person),
+                    && !super::host_level::pool_serves_person(
+                        meta.created_by.as_ref(),
+                        person,
+                        priority.as_deref(),
+                    ),
                 "not_person",
             ),
             (!meta.session_env.is_empty(), "session_env"),
