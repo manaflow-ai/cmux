@@ -469,6 +469,14 @@ final class CloudService {
     @ObservationIgnored private(set) var recordReadsOutstanding: [Int: String] = [:]
     /// Omitted machines awaiting a newer status read; retired as soon as that read finishes.
     @ObservationIgnored private var deferredRecordRemovals: [String: Int] = [:]
+    /// Omitted machines whose record is being read before they go (``confirmRecord(_:)``): a list
+    /// omission alone never removes a machine.
+    @ObservationIgnored private var omissionChecks: [String: Task<Void, Never>] = [:]
+    /// Reads one machine's record; nil reads it with ``machineRecord(_:)`` (a test answers here).
+    @ObservationIgnored var recordReader: (@MainActor (String) async throws -> CloudMachine)?
+    /// The id ``CloudHandlers/machine(_:_:)`` last missed: a bound Cloud run clears it before its body and
+    /// takes it right after the body throws (``CloudHandlers/bind(_:_:_:reason:_:)``), so it never outlives a run.
+    @ObservationIgnored var machineMiss: String?
 
     /// Lists the app server's machines and reconciles sessions: new live machines connect,
     /// gone machines disconnect, records update in place. A stale list (see
@@ -625,11 +633,73 @@ final class CloudService {
             guard !recordReadsOutstanding.contains(where: { $0.key > read && $0.value == machineID }) else { continue }
             deferredRecordRemovals[machineID] = nil
             recordReadApplied[machineID] = max(read, recordReadApplied[machineID, default: 0])
-            // A list omission is not proof that the provider VM was destroyed: retired
-            // provider rows can be filtered while the VM still exists. Revoke delivered
-            // access, but retain the broker target/auth mode unless destruction is explicit.
-            removeConfirmedMachine(machineID, destructionConfirmed: false)
+            // A list omission is not proof the machine is gone: a list read during a relaunch or a
+            // backend blip can leave out a running machine (06:09Z, 2026-11-29: the app forgot a running
+            // machine and refused a send to it). Its own record decides: not_found or destroyed removes
+            // it, a live record keeps it, an unread record keeps it until the next list asks again.
+            guard omissionChecks[machineID] == nil, machines.session(machineID) != nil else { continue }
+            // task-owner: one record read per omitted machine, cancelled with the account (dropAllMachines).
+            // main-hop-allow: one network record read per omitted machine (not per frame); its only main work is
+            // the one model apply ``confirmRecord(_:)`` makes, the same as a refresh's reconcile.
+            omissionChecks[machineID] = Task { @MainActor [weak self] in
+                guard let self else { return }
+                let check = await confirmRecord(machineID)
+                guard !Task.isCancelled else { return }
+                omissionChecks[machineID] = nil
+                if case .unread(let reason) = check {
+                    logger.error("omitted machine kept, its record unread: \(reason, privacy: .public)")
+                }
+            }
         }
+    }
+
+    /// What one machine's own record said (``confirmRecord(_:)``).
+    enum RecordCheck: Equatable {
+        /// The machine is live and the app has its session.
+        case live
+        /// The platform answered not_found or destroyed: the app holds no session for it.
+        case gone
+        /// The record could not be read; `reason` says why.
+        case unread(String)
+    }
+
+    /// Reads `machineID`'s record where it was made (`cloud.machine.get`) and applies it as a newer read
+    /// than any list asked before: a live record adds or updates its session, and only not_found or
+    /// destroyed removes it. The one confirmation a list omission (``reconcile(_:read:connectsAtRead:)``)
+    /// and an action naming a machine the app does not hold (``CloudHandlers/machine(_:_:)``) wait on.
+    func confirmRecord(_ machineID: String) async -> RecordCheck {
+        guard !policyDisabled else { return .unread(unavailableReason ?? CloudStrings.noMachine) }
+        let account = listAccount
+        let read = beginRecordRead(machineID: machineID)
+        defer { finishRecordRead(read) }
+        var record: CloudMachine?
+        do {
+            record = try await (recordReader ?? { [weak self] id in
+                guard let self else { throw CancellationError() }
+                return try await self.machineRecord(id)
+            })(machineID)
+        } catch let failure as CloudAppOpFailure where failure.code == "cmux.cloud.not_found" {
+            record = nil
+        } catch {
+            return .unread(CloudStrings.errorText(error))
+        }
+        // A read that outlived its account (a sign-out, a team switch) changes nothing.
+        guard !Task.isCancelled, !policyDisabled, account == listAccount else { return .unread(CloudStrings.signInFirst) }
+        guard let record, record.status != .destroyed else {
+            // A newer read that saw the machine (a list asked after this read) keeps it.
+            if read > recordReadApplied[machineID, default: 0] {
+                recordReadApplied[machineID] = read
+                removeConfirmedMachine(machineID, destructionConfirmed: true)
+            }
+            return machines.session(machineID) == nil ? .gone : .live
+        }
+        if let session = machines.session(machineID) {
+            apply(record, to: session, read: read)
+        } else if read > recordReadApplied[machineID, default: 0] {
+            recordReadApplied[machineID] = read
+            addSession(changes.applyingPending(to: setup.machineEnvironment(record, account: account, defaults: move.ledger), read: read))
+        }
+        return machines.session(machineID) == nil ? .unread(unavailableReason ?? CloudStrings.noMachine) : .live
     }
 
     /// Remove the app session after an authoritative omission or destroyed detail; an omission may be a
@@ -699,6 +769,8 @@ final class CloudService {
         recordReadApplied = [:]
         recordReadsOutstanding = [:]
         deferredRecordRemovals = [:]
+        for check in omissionChecks.values { check.cancel() }
+        omissionChecks = [:]
         machines.cloudLimits = nil; planReadError = nil
         hasLoadedMachines = false
         listLoadedAt = nil
