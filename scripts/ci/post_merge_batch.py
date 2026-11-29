@@ -366,6 +366,7 @@ class Suite:
     workflow: str
     paths: list[str]
     jobs: dict[str, str] = field(default_factory=dict)  # job id -> display name
+    leg_probes: list[str] = field(default_factory=list)  # job ids whose probe runs the red matrix leg alone
 
     def reached(self, files: list[str]) -> bool:
         if not self.paths:
@@ -386,7 +387,27 @@ class Suite:
         (its router, the red job itself when it is ungated) and none of its gated ones. cmd_judge falls back to the
         whole suite when the red job did not run that way. POST_MERGE_PROBE_WHOLE_SUITE=1 restores the old whole-suite
         probe for every job with no manifest id."""
-        return self.job_id(display) or ("" if os.environ.get("POST_MERGE_PROBE_WHOLE_SUITE") == "1" else lone_only(display))
+        job_id = self.job_id(display)
+        if job_id:
+            return leg_only(job_id, display) if job_id in self.leg_probes else job_id
+        return "" if os.environ.get("POST_MERGE_PROBE_WHOLE_SUITE") == "1" else lone_only(display)
+
+
+# A probe of one red matrix leg ran every leg: `web / Web tests (3/4)` went red, and each probe of its chain ran all 4
+# web-tests shards (11-28 14:08Z-11-29 02:22Z: 943 runner-min of probes, most of them web shards the bisect never read;
+# run 46207347316 at 02c5c925 ran shards 1, 2 and 4 and failed on them while 3/4, the one it bisected, passed). A job
+# id listed in its suite's "leg_probes" (.github/post-merge-batch.json) takes `ID-N`, N the leg's first number, and the
+# callee's matrix runs that leg alone. POST_MERGE_PROBE_LEG=0 probes every leg again.
+LEG_PROBE_ENV = "POST_MERGE_PROBE_LEG"
+
+
+def leg_only(job_id: str, display: str) -> str:
+    """`job_id-N` for the matrix leg named display ('Web tests (3/4)' -> 'web-tests-3'); job_id when display names no
+    numbered leg or POST_MERGE_PROBE_LEG=0."""
+    leg = re.search(r" \((\d+)[^)]*\)$", display)
+    if not leg or (os.environ.get(LEG_PROBE_ENV) or "1").strip() == "0":
+        return job_id
+    return f"{job_id}-{leg.group(1)}"
 
 
 # A probe of a red job with no manifest id ran the whole suite before 2026-11-27: `cmux-tui-spec / changes` (a ~1 min
@@ -405,7 +426,8 @@ def lone_only(display: str) -> str:
 def load_manifest(path: Path = MANIFEST) -> dict[str, Suite]:
     data = json.loads(path.read_text())
     return {
-        key: Suite(key=key, workflow=spec["workflow"], paths=list(spec.get("paths") or []), jobs=dict(spec.get("jobs") or {}))
+        key: Suite(key=key, workflow=spec["workflow"], paths=list(spec.get("paths") or []), jobs=dict(spec.get("jobs") or {}),
+                     leg_probes=list(spec.get("leg_probes") or []))
         for key, spec in data["suites"].items()
     }
 
