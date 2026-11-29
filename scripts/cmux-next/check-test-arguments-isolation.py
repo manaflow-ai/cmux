@@ -212,8 +212,14 @@ def scopes_of(code: str, default_main: bool) -> tuple[Scope, list[Scope]]:
     return top, types
 
 
+ARGS_HINT = re.compile(r"@Test\s*\([^)]*?\barguments\s*:", re.S)
+
+
 def check_file(path: Path, rel: str, default_main: bool) -> list[str]:
-    code = strip_comments_and_strings(path.read_text(encoding="utf-8", errors="replace"))
+    raw = path.read_text(encoding="utf-8", errors="replace")
+    if "arguments" not in raw or not ARGS_HINT.search(raw):
+        return []
+    code = strip_comments_and_strings(raw)
     if not re.search(r"@Test\s*\([^)]*\barguments\s*:", code, re.S):
         return []
     top, types = scopes_of(code, default_main)
@@ -270,8 +276,8 @@ def main(argv: list[str]) -> int:
     args = ap.parse_args(argv)
     root = args.root.resolve()
     main_raw, v5_raw = test_target_modes(root)
-    main_dirs = [d.resolve() for d in main_raw]
-    v5_dirs = [d.resolve() for d in v5_raw]
+    main_dirs = tuple(str(d.resolve()) + "/" for d in main_raw)
+    v5_dirs = tuple(str(d.resolve()) + "/" for d in v5_raw)
     files = [f if f.is_absolute() else root / f for f in args.files] if args.files else [
         p for p in sorted(root.glob("Packages/**/Tests/**/*.swift")) if ".build" not in p.parts]
     hits: list[str] = []
@@ -279,9 +285,9 @@ def main(argv: list[str]) -> int:
         if f.suffix != ".swift" or not f.is_file():
             continue
         rf = f.resolve()
-        if any(d == rf.parent or d in rf.parents for d in v5_dirs):
+        if str(rf).startswith(v5_dirs):
             continue  # Swift 5 mode: a warning there, and the target compiles
-        default_main = any(d == rf.parent or d in rf.parents for d in main_dirs)
+        default_main = str(rf).startswith(main_dirs)
         hits += check_file(f, str(rf.relative_to(root)) if root in rf.parents else str(f), default_main)
     for h in hits:
         print(h)

@@ -1791,6 +1791,14 @@ jobs:
         continue-on-error: true
         run: scripts/cmux-next/check-test-notification-centers.sh "$GITHUB_WORKSPACE/Packages/macOS/CmuxNext"
 
+      # Why: cmuxterm-hq docs/handbook/test-argument-reads-main-actor.md (cmux#67167 broke CmuxNextAppTests' compile)
+      - name: Test arguments read no main-actor value
+        id: test-arguments-isolation
+        continue-on-error: true
+        run: |
+          python3 -I scripts/cmux-next/tests/test_check_test_arguments_isolation.py
+          python3 -I scripts/cmux-next/check-test-arguments-isolation.py
+
       - name: String tables (21 languages)
         id: l10n
         continue-on-error: true
@@ -2188,6 +2196,7 @@ jobs:
             ${{ steps.crash-safety.outcome }}|Crash safety
             ${{ steps.raw-kvc.outcome }}|Private KVC is checked
             ${{ steps.test-notification-centers.outcome }}|Tests inject their notification center
+            ${{ steps.test-arguments-isolation.outcome }}|Test arguments read no main-actor value
             ${{ steps.l10n.outcome }}|String tables (21 languages)
             ${{ steps.module-resources.outcome }}|Module resource bundles
             ${{ steps.scrollbars.outcome }}|Scrollbars thin, one style
