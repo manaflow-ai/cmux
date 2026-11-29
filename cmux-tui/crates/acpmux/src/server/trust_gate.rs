@@ -80,7 +80,7 @@ pub(super) async fn check(
         let family = resolve_family(hub, harness).await;
         return folder_answered(
             paths.clone(),
-            source.meta().cwd.to_string_lossy().into_owned(),
+            source.read_meta(|m| m.cwd.clone()).to_string_lossy().into_owned(),
             family,
             web,
         )
@@ -166,7 +166,7 @@ fn is_untrusted(e: &RpcError) -> bool {
 /// prompt yet) is not one, nor are the turns of a conversation it adopted (replayed, not run, so
 /// no `last_turn`) or a fork's copy of its parent's: the pane's first prompt still waits.
 fn running(session: &crate::hub::Session) -> bool {
-    session.meta().last_turn.is_some() || session.turn().is_some()
+    session.read_meta(|m| m.last_turn.clone()).is_some() || session.turn().is_some()
 }
 
 /// A chat whose agent already runs is never held up by an open trust question (a lane a

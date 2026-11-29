@@ -230,7 +230,7 @@ impl Hub {
         let Some(transfer_id) = session
             .moving()
             .filter(|m| super::names_a_move(m))
-            .filter(|_| session.meta().moved_to.is_none())
+            .filter(|_| session.read_meta(|m| m.moved_to.clone()).is_none())
         else {
             return Err(transfer_error("not_moving", "this chat is in no move to end"));
         };
@@ -263,7 +263,7 @@ impl Hub {
                 ),
             ));
         }
-        let moved_to = session.meta().moved_to;
+        let moved_to = session.read_meta(|m| m.moved_to.clone());
         Ok(json!({"sessionId": session.id, "transferId": transfer_id,
                   "ended": if moved_to.is_some() { "committed" } else { "given back" },
                   "movedTo": moved_to}))

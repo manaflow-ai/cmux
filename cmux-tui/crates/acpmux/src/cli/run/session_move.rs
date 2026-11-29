@@ -563,8 +563,9 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
     } else {
         None
     };
-    let over_hub = hub_target.is_some() || holders.iter().any(Option::is_some);
-    if let Some(why) = secret_offer::refusal(&args.send_env, over_hub, |k| std::env::var(k).ok()) {
+    let from_holder = holders.iter().any(Option::is_some);
+    if let Some(why) = secret_offer::refusal(&args.send_env, from_holder, |k| std::env::var(k).ok())
+    {
         bail!(why);
     }
     let mut outcomes = Vec::new();
@@ -1003,7 +1004,7 @@ async fn move_steps(
                 }
                 o.env_lacking = lacking.clone();
                 let env = |k: &str| std::env::var(k).ok();
-                let (sent, refused) = secret_offer::offered(&args.send_env, lacking, env);
+                let (sent, refused) = secret_offer::offered(&args.send_env, Some(lacking), env);
                 refused.iter().for_each(|r| eprintln!("{}: {r}", o.name));
                 offer = sent;
             }
@@ -1667,6 +1668,16 @@ fn checkout_of(cwd: &Path) -> Result<Option<Checkout>> {
     let default_branch = git(&top, &["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"])
         .and_then(|h| origin_head(&h));
     Ok(Some(Checkout { top, branch, origin, dirty: !status.is_empty(), default_branch }))
+}
+
+/// `before` (a [`checkout_of`] answer) with its branch and its uncommitted changes read again,
+/// the two that can change while a chat runs: two git calls in place of [`checkout_of`]'s six.
+fn checkout_refreshed(before: Checkout) -> Result<Checkout> {
+    let top = &before.top;
+    let branch = git(top, &["symbolic-ref", "-q", "--short", "HEAD"]).filter(|b| !b.is_empty());
+    let status = git(top, &["status", "--porcelain", "--untracked-files=normal"])
+        .ok_or_else(|| anyhow!("git status failed in {}", top.display()))?;
+    Ok(Checkout { branch, dirty: !status.is_empty(), ..before })
 }
 
 /// Pushes HEAD of `top` to the full ref `dest` on `origin` (`refs/heads/BRANCH`, or a

@@ -1097,6 +1097,9 @@ impl Store for JournalStore {
     fn stop_reason(&self) -> Option<tokio::sync::watch::Receiver<Option<String>>> {
         Some(self.inner.stop.subscribe())
     }
+    fn appended_lsn(&self) -> Option<u64> {
+        Some(self.inner.journal.last_lsn())
+    }
     fn durability(&self) -> Option<Durability> {
         let inner = Arc::downgrade(&self.inner);
         let asker = Arc::downgrade(&self.inner);

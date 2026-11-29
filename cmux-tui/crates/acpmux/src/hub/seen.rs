@@ -165,7 +165,7 @@ impl Hub {
         self.left_off(session, was_attended, seen_through.map_or(seq, |t| t.min(seq)));
         self.recap_visibility(session);
         self.events.row_changed(session);
-        session.meta().last_return.filter(|_| after == Look::Attending)
+        session.read_meta(|m| m.last_return).filter(|_| after == Look::Attending)
     }
 
     /// The last client showing the chat to a person who attends stopped: the person has seen it
@@ -183,7 +183,7 @@ impl Hub {
         drop(meta);
         if missed_turn {
             self.mark_unread_unless_work_below(session);
-            let unread = session.meta().unread;
+            let unread = session.read_meta(|m| m.unread);
             self.save_meta(session);
             if unread {
                 let status = session.status().to_string();

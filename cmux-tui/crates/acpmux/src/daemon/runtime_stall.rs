@@ -35,7 +35,15 @@
 //! capture's own time is not read as the process not running: all 17 "this whole process did not
 //! run" lines that day came right after a capture that took 5 to 87 s on the slow disk.
 //!
-//! A diagnostic only: it never stops, restarts or signals the daemon.
+//! On 2026-11-29 a daemon on cmux16 sat 22 hours at 0% CPU with every worker on one std mutex
+//! (a `Session::inbox_load` re-entry), and nothing ended it: Leo, "anyways it mostly just doesnt
+//! load". A recorder alone leaves a wedge running until a person kills it. So a stall still going
+//! at [`STALL_EXIT`] (`ACPMUX_STALL_EXIT_SECS` overrides it, `off` or `0` turns it off) is taken
+//! as one the runtime will not leave: the watch takes a last capture, logs it, and ends the
+//! process through the stop's hard exit (this daemon's own child agents, its pid file and its
+//! end within the exit's bound) with [`EXIT_RUNTIME_STALL`], so the supervisor or the next client
+//! starts a fresh daemon. It never signals anything else, and a stall that recovers before the
+//! bound only logs.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -55,6 +63,33 @@ pub(crate) const STALL: Duration = Duration::from_secs(5);
 /// A stall still going at this age is captured a second time.
 // timeout: the second capture's age, no event to wait for; when passed it captures again
 pub(crate) const SECOND_CAPTURE: Duration = Duration::from_secs(60);
+/// A stall still going at this age ends the daemon ([`Step::Wedged`]): a minute in which no
+/// worker ran a single task is a wedge (a lock no task gives back), not load. At load 60 a worker
+/// waits hundreds of milliseconds for a core, and the waiter replaces a silent holder at 15 s.
+// timeout: bound on a held runtime; when passed the process exits non-zero for a fresh start
+pub(crate) const STALL_EXIT: Duration = Duration::from_secs(60);
+/// Overrides [`STALL_EXIT`] in whole seconds; `off` or `0` turns the exit off.
+pub(crate) const STALL_EXIT_ENV: &str = "ACPMUX_STALL_EXIT_SECS";
+/// The daemon's exit status when its runtime stayed held past [`STALL_EXIT`].
+pub(crate) const EXIT_RUNTIME_STALL: i32 = super::stop_causes::EXIT_RUNTIME_STALL;
+
+/// The stall exit's bound from `value` (the env's): none when off, never under [`STALL`].
+pub(crate) fn stall_exit_from(value: Option<&str>) -> Option<Duration> {
+    let bound = match value.map(str::trim) {
+        None | Some("") => STALL_EXIT,
+        Some("off") | Some("0") => return None,
+        Some(secs) => match secs.parse::<u64>() {
+            Ok(secs) => Duration::from_secs(secs),
+            Err(_) => STALL_EXIT,
+        },
+    };
+    Some(bound.max(STALL))
+}
+
+fn stall_exit() -> Option<Duration> {
+    stall_exit_from(std::env::var(STALL_EXIT_ENV).ok().as_deref())
+}
+
 /// The most captures in one hour, whatever the stalls: a runtime that stalls every minute
 /// writes a few files, not hundreds.
 pub(crate) const MAX_CAPTURES_PER_HOUR: usize = 6;
@@ -78,6 +113,8 @@ pub(crate) enum Step {
     Recovered { stopped: Duration },
     /// This thread itself did not run for `gap`: the process or machine stopped, not the runtime.
     ProcessLate { gap: Duration },
+    /// The stall outlasted the exit's bound: capture (when the hourly bound allows) and exit.
+    Wedged { silent: Duration, capture: bool },
 }
 
 /// The check's state: sans I/O, so a test feeds times instead of stalling a runtime.
@@ -87,6 +124,8 @@ pub(crate) struct Watch {
     stall: Option<Stall>,
     /// When captures were taken (watch time), the last hour's.
     captures: Vec<Duration>,
+    /// A stall this old ends the daemon; none never does.
+    exit_after: Option<Duration>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -98,6 +137,11 @@ struct Stall {
 }
 
 impl Watch {
+    /// A watch whose stall past `exit_after` is [`Step::Wedged`].
+    pub(crate) fn exiting(exit_after: Option<Duration>) -> Self {
+        Self { exit_after, ..Self::default() }
+    }
+
     /// One check at `now` (time since the watch's origin): the newest beat at `beat` on the same
     /// clock, and how late this thread's own sleep came back.
     pub(crate) fn check(&mut self, now: Duration, beat: Duration, own_late: Duration) -> Step {
@@ -115,12 +159,15 @@ impl Watch {
             };
         }
         let first = self.stall.is_none();
+        let wedged = self.exit_after.is_some_and(|bound| silent >= bound);
         let stall = self.stall.get_or_insert(Stall { beat, taken: 0 });
-        let due = match stall.taken {
-            0 => true,
-            1 => silent >= SECOND_CAPTURE,
-            _ => false,
-        };
+        // The exit's own capture is the last word on what held it, whatever was taken before.
+        let due = wedged
+            || match stall.taken {
+                0 => true,
+                1 => silent >= SECOND_CAPTURE,
+                _ => false,
+            };
         self.captures.retain(|&at| now.saturating_sub(at) < Duration::from_secs(3600));
         let capture = due && self.captures.len() < MAX_CAPTURES_PER_HOUR;
         if due {
@@ -129,6 +176,9 @@ impl Watch {
         }
         if capture {
             self.captures.push(now);
+        }
+        if wedged {
+            return Step::Wedged { silent, capture };
         }
         // One line when it starts and one per capture; the rest of a long stall is quiet.
         if first || capture { Step::Stalled { silent, capture, first } } else { Step::Fine }
@@ -238,6 +288,8 @@ pub(crate) fn start() {
     };
     stamp();
     runtime.spawn(GATE.own_beat());
+    #[cfg(debug_assertions)]
+    test_wedge(&runtime);
     let dir = crate::config::home().join("stalls");
     let spawned = std::thread::Builder::new()
         .name("acpmux-stall-watch".into())
@@ -248,8 +300,16 @@ pub(crate) fn start() {
 }
 
 fn watch(runtime: tokio::runtime::Handle, dir: PathBuf) {
+    let exit_after = stall_exit();
+    if let Some(bound) = exit_after {
+        tracing::debug!(
+            exit_after_s = bound.as_secs(),
+            "stall watch: a held runtime ends the daemon"
+        );
+    }
     drive(
         None,
+        exit_after,
         std::thread::sleep,
         || origin().elapsed(),
         || Duration::from_millis(BEAT_MS.load(Ordering::Relaxed)),
@@ -262,12 +322,13 @@ fn watch(runtime: tokio::runtime::Handle, dir: PathBuf) {
 /// this thread's own work, not the process not running. `rounds` bounds it for a test.
 pub(crate) fn drive(
     rounds: Option<usize>,
+    exit_after: Option<Duration>,
     mut sleep: impl FnMut(Duration),
     mut now: impl FnMut() -> Duration,
     mut beat: impl FnMut() -> Duration,
     mut act: impl FnMut(Step),
 ) {
-    let mut state = Watch::default();
+    let mut state = Watch::exiting(exit_after);
     let mut last = now();
     let mut done = 0;
     while rounds.is_none_or(|r| done < r) {
@@ -308,7 +369,49 @@ fn act(runtime: &tokio::runtime::Handle, dir: &Path, step: Step) {
                 "the daemon's runtime has run no task: every worker is blocked or busy"
             );
         }
+        Step::Wedged { silent, capture } => {
+            let counts = counts(runtime);
+            let file = capture.then(|| capture_stacks(dir)).flatten();
+            tracing::error!(
+                silent_ms = silent.as_millis() as u64,
+                %counts,
+                stacks = file.as_ref().map(|f| f.display().to_string()).unwrap_or_else(|| "none".into()),
+                status = EXIT_RUNTIME_STALL,
+                "the daemon's runtime has run no task for too long: a wedge it will not leave; exiting for a fresh start"
+            );
+            super::stop_watchdog::exit_wedged();
+        }
     }
+}
+
+/// Debug builds only: with `ACPMUX_TEST_WEDGE_RUNTIME` set, once the file `test-wedge` appears in
+/// the home every worker blocks on one std mutex no one gives back, as on cmux16 on 2026-11-29
+/// (`tests/runtime_wedge.rs`). Release builds have no seam.
+#[cfg(debug_assertions)]
+fn test_wedge(runtime: &tokio::runtime::Handle) {
+    if std::env::var_os("ACPMUX_TEST_WEDGE_RUNTIME").is_none() {
+        return;
+    }
+    static HELD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let trigger = crate::config::home().join("test-wedge");
+    let workers = runtime.metrics().num_workers();
+    let handle = runtime.clone();
+    let _ = std::thread::Builder::new().name("acpmux-test-wedge".into()).spawn(move || {
+        while !trigger.exists() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let guard = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        // More tasks than workers: each idle worker takes one and blocks in it.
+        for _ in 0..workers.saturating_mul(4).max(4) {
+            handle.spawn(async {
+                let _held = HELD.lock();
+            });
+        }
+        std::mem::forget(guard);
+        loop {
+            std::thread::park();
+        }
+    });
 }
 
 /// The thread ids of the runtime's workers, as they first park.

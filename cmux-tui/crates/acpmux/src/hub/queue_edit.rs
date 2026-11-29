@@ -41,7 +41,7 @@ fn queued_agent_command(session: &Session, prompt_id: &str) -> bool {
             None => return false,
         }
     };
-    lists_command(session.meta().available_commands.as_deref(), &name)
+    lists_command(session.read_meta(|m| m.available_commands.clone()).as_deref(), &name)
 }
 
 /// Whether an `available_commands_update` lists the command `name` (case aside).
@@ -614,7 +614,8 @@ impl Hub {
         mine?;
         self.check_steer(session, control, device)?;
         let child = session.child.lock().await.clone();
-        let (Some(child), Some(sid)) = (child, session.meta().agent_session_id) else {
+        let (Some(child), Some(sid)) = (child, session.read_meta(|m| m.agent_session_id.clone()))
+        else {
             return Ok(Some("steer"));
         };
         let ask = child.request(method::MUX_STEP_NOW, json!({"sessionId": sid}));
@@ -650,7 +651,8 @@ impl Hub {
         // Who may steer may take one back; taking it back raises no turn's control.
         self.web_control_check(session, control, device)?;
         let child = session.child.lock().await.clone();
-        let (Some(child), Some(sid)) = (child, session.meta().agent_session_id) else {
+        let (Some(child), Some(sid)) = (child, session.read_meta(|m| m.agent_session_id.clone()))
+        else {
             return Ok(false);
         };
         // No timeout: the drop is already on its way, so only the agent's answer (or its end)
