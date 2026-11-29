@@ -66,8 +66,11 @@ jobs:
     # 15:33Z to 18:30Z on 2026-11-21 that was 280 of the 672 CI runs this condition let through.
     if: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || vars.CI_QUOTA_HOLD != '1' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.conclusion != 'skipped') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: reads the pull request and mostly waits; keeps CI's Linux pool free
-    # CI has completed, so its reads return at once.
-    timeout-minutes: 10
+    # CI has completed, so its reads return at once: over the 24 h to 09Z 2026-11-29, 6753 green plans took p50 19 s,
+    # p95 25 s, max 358 s. The 19 that never ended were a one-job runner that went silent (each at its timeout plus
+    # GitHub's 5 min cancel wait: 900 s with timeout-minutes 10, 4.7 runner-h of nothing). 7 min keeps the slowest
+    # green plan with a minute to spare and ends a lost runner's job 3 min sooner.
+    timeout-minutes: 7
     permissions:
       actions: read
       contents: read
