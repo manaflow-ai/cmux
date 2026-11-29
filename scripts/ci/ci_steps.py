@@ -186,6 +186,9 @@ class Step:
     nightly: tuple[str, ...] = ()
     # Runs on a landing head of the affected tier when routed, as a `nightly` step does (the module's docs).
     land_gate: bool = False
+    # A repo file of globs, one a line (`#` comments), added to `inputs`: a list a check keeps exact because it is
+    # derived (ci/test-reads.txt, scripts/ci/python_tests_reading_changes.py --write), not kept by hand.
+    inputs_from: str = ""
 
 
 TIERS = ("pr", "push")
@@ -267,7 +270,15 @@ def parse(doc: dict) -> Table:
             tier=raw.get("tier", "pr"),
             nightly=tuple(raw.get("nightly", ())),
             land_gate=raw.get("land_gate", False),
+            inputs_from=raw.get("inputs_from", ""),
         )
+        if step.inputs_from:
+            listed = ROOT / step.inputs_from
+            if not listed.is_file():
+                raise TableError(f"step {name}: `inputs_from` {step.inputs_from} is not a file")
+            step = replace(step, inputs=step.inputs + tuple(
+                line.strip() for line in listed.read_text(encoding="utf-8").splitlines()
+                if line.strip() and not line.startswith("#")))
         if step.tier not in TIERS:
             raise TableError(f"step {name}: `tier` is one of {TIERS}")
         if step.job not in jobs:
@@ -457,7 +468,7 @@ def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: 
         changed = None if paths is None else sorted(paths)
     doc = {
         "v": STEP_KEY_VERSION,
-        "step": {f: getattr(step, f) for f in Step.__dataclass_fields__ if f not in ("title", "about", "pr_scope", "remote")},
+        "step": {f: getattr(step, f) for f in Step.__dataclass_fields__ if f not in ("title", "about", "pr_scope", "remote", "inputs_from")},
         "setup": table.setup.get(step.job, ""),
         "tools": {t: table.tools[t] for t in sorted(step.needs)},
         "pipeline": pipeline,
