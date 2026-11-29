@@ -2,7 +2,6 @@
 import CmuxSpinner
 import CmuxTabsKit
 import CmuxMobileDesign
-import CmuxMobileLinkFFI
 import CmuxMobileModel
 import CmuxMobileScreenSharing
 import SwiftUI
@@ -41,8 +40,6 @@ public struct WorkspaceScreen: View {
     @State private var holder = SourceHolder()
     private let makeSource: @MainActor () -> WorkspaceTabsSource
     @State private var showsGrid: Bool
-    /// The tab overview's columns at this page's width.
-    @State private var overviewColumnCount = 2
     @State private var renameText = ""
     @State private var renameID: String?
     @State private var renamePlaceholder = "Name"
@@ -80,16 +77,6 @@ public struct WorkspaceScreen: View {
     public var body: some View {
         TabsView(source: source, isShowingOverview: $showsGrid)
             .tabsKitTheme(.mobile)
-            // The overview shows as many columns as the page's width fits (Rust's
-            // `overview_columns`): two on a phone, more on an unfolded screen.
-            .environment(\.tabsKitOverviewColumns, overviewColumnCount)
-            .onGeometryChange(for: Int.self) { proxy in
-                Int(overviewColumns(width: Double(proxy.size.width)))
-            } action: { columns in
-                overviewColumnCount = columns
-                // Agent cards draw their pictures at the grid's card size.
-                if source.overviewColumns != columns { source.overviewColumns = columns }
-            }
             .overlay(alignment: .top) {
                 // Select Tabs puts its Close | More where Back is.
                 if showsGrid, !source.isSelectingTabs {

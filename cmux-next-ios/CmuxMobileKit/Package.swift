@@ -269,7 +269,7 @@ let package = Package(
                 .product(name: "CmuxMobileBillingUI", package: "CmuxMobileBilling", condition: .when(platforms: [.iOS])),
                 .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
                 .product(name: "CmuxSpinner", package: "CmuxSpinner"),
-                // The window's layout at its size (one pane or two), decided in Rust.
+                // `canImport(CmuxMobileLinkFFI)` turns on the pair-request cards (PairRequestsOverlay).
                 .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
             ]
         ),
