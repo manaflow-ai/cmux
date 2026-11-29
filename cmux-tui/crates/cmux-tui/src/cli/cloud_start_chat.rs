@@ -802,6 +802,10 @@ pub(super) trait Runner {
     /// The run reached the start mark `name` (start_stages.rs [`super::start_stages::MARKS`]); a runner that times
     /// nothing ignores it.
     fn stage(&mut self, _name: &str) {}
+    /// A step starts (`cloud start-session`, `link send`, an app call), `at_ms` into the run: with `--json`, one
+    /// `{"step", "at_ms"}` line on stderr (never part of the answer), so a start a caller kills mid-step left the
+    /// step it stalled in as its last stderr line, never a silent wait. A runner that says nothing ignores it.
+    fn step_begins(&mut self, _step: &str, _at_ms: u128) {}
     /// One app control call (`cloud.machine_stream`): its result, or the app's refusal. None: no app answered on a
     /// socket (a runner that reaches none).
     fn app(
@@ -945,6 +949,12 @@ impl Runner for SelfRunner {
         match self.global.output {
             OutputMode::Human => eprintln!("{line}"),
             _ => eprintln!("{}", json!({"progress": line})),
+        }
+    }
+
+    fn step_begins(&mut self, step: &str, at_ms: u128) {
+        if !matches!(self.global.output, OutputMode::Human) {
+            eprintln!("{}", json!({"step": step, "at_ms": at_ms}));
         }
     }
 
@@ -1481,6 +1491,19 @@ fn run_once(runner: &mut dyn Runner, request: &Request) -> Outcome {
         if error.pointer("/details/cleanup").is_some());
     if deadline.passed(&mut timed) && !rolled_back && !waited_out(&outcome) {
         outcome = progress.late(request);
+        // The step the deadline passed in, by name, so a stall says where it stalled (cloud.start_pending's
+        // message and `details.stopped_at`), never only that time ran out.
+        if let (Some(stopped), Outcome::Failed { error, .. }) = (timed.stopped_at(), &mut outcome) {
+            let step = at(&stopped, "step").as_str().unwrap_or_default().to_owned();
+            let secs = at(&stopped, "running_ms").as_u64().unwrap_or_default() / 1000;
+            if let Some(message) = error.get("message").and_then(Value::as_str) {
+                let message = format!("{message} (stopped in `{step}`, {secs}s into it)");
+                error["message"] = json!(message);
+            }
+            if let Some(details) = error.get_mut("details").and_then(Value::as_object_mut) {
+                details.insert("stopped_at".to_owned(), stopped);
+            }
+        }
     }
     if let (Some(id), Outcome::Done(answer)) = (progress.made.as_deref(), &mut outcome)
         && at(answer, "machine_id").as_str() == Some(id)
@@ -1538,6 +1561,11 @@ fn run_once(runner: &mut dyn Runner, request: &Request) -> Outcome {
 /// At most this many steps in `stages_ms`; a long wait's polls past it are counted, not listed.
 const STAGES_KEPT: usize = 48;
 
+/// A `cmux` step's name: its first two words (`cloud start-session`).
+fn step_words(args: &[String]) -> String {
+    args.iter().take(2).map(String::as_str).collect::<Vec<_>>().join(" ")
+}
+
 /// A [`Runner`] that times each step it runs: its words (`cloud start-session`), when it began and how long it took,
 /// in milliseconds since the run began.
 struct Timed<'a> {
@@ -1547,18 +1575,47 @@ struct Timed<'a> {
     more: usize,
     /// The start marks the run took itself ([`Runner::stage`]).
     marks: super::start_stages::Marks,
+    /// The newest step, when it began and, once it did, ended: what a deadline names ([`Timed::stopped_at`]). A step
+    /// bounded by the deadline ends at it, so the newest step is the one the time ran out in.
+    newest: Option<(String, Instant, Option<Instant>)>,
 }
 
 impl<'a> Timed<'a> {
     fn new(inner: &'a mut dyn Runner) -> Self {
         let began = inner.now();
         let marks = super::start_stages::Marks::new(began);
-        Self { inner, began, stages: Vec::new(), more: 0, marks }
+        Self { inner, began, stages: Vec::new(), more: 0, marks, newest: None }
+    }
+
+    /// `step` starts now: said on the runner's stderr and kept until it ends.
+    fn begin(&mut self, step: &str) -> Instant {
+        let from = self.inner.now();
+        self.inner.step_begins(step, from.saturating_duration_since(self.began).as_millis());
+        self.newest = Some((step.to_owned(), from, None));
+        from
+    }
+
+    fn end(&mut self, to: Instant) {
+        if let Some((_, _, end)) = &mut self.newest {
+            *end = Some(to);
+        }
+    }
+
+    /// The step a deadline stopped: the newest, `{step, at_ms, running_ms}` (to its end, or to now while it runs).
+    fn stopped_at(&mut self) -> Option<Value> {
+        let (step, from, to) = self.newest.clone()?;
+        let now = to.unwrap_or_else(|| self.inner.now());
+        Some(json!({
+            "step": step,
+            "at_ms": from.saturating_duration_since(self.began).as_millis(),
+            "running_ms": now.saturating_duration_since(from).as_millis(),
+        }))
     }
 
     /// A step that is not a `cmux` child (an app call, a link wait), from `from` to now.
     fn mark(&mut self, step: &str, from: Instant, code: i32) {
         let to = self.inner.now();
+        self.end(to);
         if self.stages.len() < STAGES_KEPT {
             self.stages.push(json!({
                 "step": step,
@@ -1581,8 +1638,9 @@ impl Timed<'_> {
     /// A `cmux` step that ran from `from` to now: its words, times, code and the app's own split of it.
     fn record(&mut self, args: &[String], from: Instant, ran: &Ran) {
         let to = self.inner.now();
+        self.end(to);
         if self.stages.len() < STAGES_KEPT {
-            let step = args.iter().take(2).map(String::as_str).collect::<Vec<_>>().join(" ");
+            let step = step_words(args);
             let mut entry = json!({
                 "step": step,
                 "at": from.saturating_duration_since(self.began).as_millis(),
@@ -1607,14 +1665,14 @@ impl Timed<'_> {
 
 impl Runner for Timed<'_> {
     fn cmux(&mut self, args: &[String]) -> Ran {
-        let from = self.inner.now();
+        let from = self.begin(&step_words(args));
         let ran = self.inner.cmux(args);
         self.record(args, from, &ran);
         ran
     }
 
     fn cmux_by(&mut self, args: &[String], until: Instant) -> Ran {
-        let from = self.inner.now();
+        let from = self.begin(&step_words(args));
         let ran = self.inner.cmux_by(args, until);
         self.record(args, from, &ran);
         ran
@@ -1626,7 +1684,7 @@ impl Runner for Timed<'_> {
         until: Instant,
         later: &mut dyn FnMut(&mut dyn Runner) -> Option<Instant>,
     ) -> Ran {
-        let from = self.inner.now();
+        let from = self.begin(&step_words(args));
         let ran = self.inner.cmux_by_unless(args, until, later);
         self.record(args, from, &ran);
         ran
@@ -1664,7 +1722,7 @@ impl Runner for Timed<'_> {
         after: u64,
         wait: Duration,
     ) -> Result<Value, link_wait::Failure> {
-        let from = self.inner.now();
+        let from = self.begin("link observe");
         let answer = self.inner.observe(socket, surface, after, wait);
         self.mark("link observe", from, i32::from(answer.is_err()));
         answer
@@ -1678,7 +1736,7 @@ impl Runner for Timed<'_> {
         text: &str,
         wait: Duration,
     ) -> Result<Value, link_wait::SendFailure> {
-        let from = self.inner.now();
+        let from = self.begin("link send");
         let answer = self.inner.send_link(socket, surface, prompt_id, text, wait);
         self.mark("link send", from, i32::from(answer.is_err()));
         answer
@@ -1690,7 +1748,7 @@ impl Runner for Timed<'_> {
         params: Value,
         timeout: Duration,
     ) -> Option<Result<Value, Value>> {
-        let from = self.inner.now();
+        let from = self.begin(method);
         let answer = self.inner.app(method, params, timeout);
         self.mark(
             method,
