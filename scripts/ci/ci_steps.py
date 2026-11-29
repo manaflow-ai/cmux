@@ -872,12 +872,20 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                 def run_and_print(step: Step) -> Result:
                     # fail_fast: once a blocking step is red the job is red and the re-run runs every step again,
                     # so a step not yet started would only spend the machine (253 of 493 linux runs were red on
-                    # 11-28 and held 3835 of 6006 runner-min). Steps already running finish.
+                    # 11-28 and held 3835 of 6006 runner-min). A step already running stops too, as a remote wait
+                    # does: #67181's linux job (141274038697) was red at 07:52:27 and held its runner to 07:57:09
+                    # for guard-steps-reached, 4.7 of its 6 min.
                     if fail_fast and red.is_set() and not alone_on_red:
                         print(f"::notice title=Step table::step {step.name} skipped: blocking step "
                               f"{red_name[0]} failed (fail-fast)", file=out)
                         return Result(step, 0, 0.0, "", skipped=True)
-                    result = run_step(step, env)
+                    stop = red if fail_fast and not alone_on_red else None
+                    result = run_step(step, env, stop)
+                    if stop is not None and result.code is None and stop.is_set() and red_name \
+                            and red_name[0] != step.name:
+                        print(f"::notice title=Step table::step {step.name} stopped: blocking step "
+                              f"{red_name[0]} failed (fail-fast)", file=out)
+                        result = Result(step, 0, result.seconds, result.output, skipped=True)
                     print_log(result, out)
                     if contended and result.code is None and result.step.blocks and not step.alone:
                         return result  # judged after the batch: it may run again alone (contended_retries)
