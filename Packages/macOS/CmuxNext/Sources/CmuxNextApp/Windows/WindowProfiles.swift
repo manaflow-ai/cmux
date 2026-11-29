@@ -29,10 +29,20 @@ enum WindowProfiles {
         return membership.contains(workspace, in: profile)
     }
 
+    /// `workspace` of `session` (the registry id of the daemon listing it) qualified without looking it up again.
+    static func qualified(_ workspace: WorkspaceModel, session: String) -> RoomMembership.Workspace {
+        RoomMembership.Workspace(session: session, key: workspace.key?.rawValue ?? workspace.id)
+    }
+
     static func visible(_ members: [String], profile: ProfileID, machines: MachineRegistry) -> [String] {
         // No rooms, or none pinning or following anything while `default` shows: every member shows, none is read.
         guard let membership = membership(machines), profile != .defaultProfile || !membership.pins.isEmpty || membership.follows.values.contains(where: { !$0.isEmpty }) else { return members }
-        return members.filter { shows($0, profile: profile, machines: machines, membership: membership) }
+        // One lookup for the pass: each daemon's list is read once, not once per member (field hang 68046daecf).
+        let lookup = machines.workspaceLookup()
+        return members.filter { id in
+            guard let (workspace, daemon) = lookup(id), let session = daemon.store.registryID else { return true }
+            return membership.contains(qualified(workspace, session: session), in: profile)
+        }
     }
 
     /// `visible` without the workspaces whose close is under way (`ClosingWorkspaces`), unless none would be left; plus `keeping`, a member just sent here whose pin has not landed (notify-banner-click).
@@ -64,6 +74,10 @@ enum WindowProfiles {
     static func workspaces(of daemon: DaemonService, in room: ProfileID, machines: MachineRegistry) -> [WorkspaceModel] {
         // No rooms, or none pinning or following anything while `default` shows: no workspace's session or key is read.
         guard let membership = membership(machines), room != .defaultProfile || !membership.pins.isEmpty || membership.follows.values.contains(where: { !$0.isEmpty }) else { return daemon.store.workspaces }
-        return daemon.store.workspaces.filter { shows($0.id, profile: room, machines: machines, membership: membership) }
+        // The list names its own daemon: qualify each workspace by it, never look it up again by id (field hangs
+        // 68046daecf, 8037fb8209: a lookup per workspace was one observation access, and for a remote daemon one
+        // local miss and one remote-daemon array, each, on the main thread of every sidebar pass).
+        guard let session = daemon.store.registryID else { return daemon.store.workspaces }
+        return daemon.store.workspaces.filter { membership.contains(qualified($0, session: session), in: room) }
     }
 }

@@ -161,6 +161,25 @@ final class MachineRegistry {
         return remoteDaemons.lazy.compactMap { daemon in daemon.store.workspace(id: id).map { ($0, daemon) } }.first
     }
 
+    /// ``workspace(id:)`` for many ids in one pass: a daemon's list is read (tracked) once, the first time a lookup
+    /// reaches that daemon, and the remote daemons are listed once, so a pass over N ids costs N index lookups, not N
+    /// observation accesses and N remote-daemon arrays (field hangs 68046daecf, 8037fb8209, 7b687e835f).
+    func workspaceLookup() -> (String) -> (WorkspaceModel, DaemonService)? {
+        let local = self.local
+        _ = local.store.workspaces
+        var remotes: [DaemonService]?
+        var read = Set<ObjectIdentifier>()
+        return { id in
+            if let workspace = local.store.workspace(indexedID: id) { return (workspace, local) }
+            if remotes == nil { remotes = self.remoteDaemons }
+            for daemon in remotes ?? [] {
+                if read.insert(ObjectIdentifier(daemon)).inserted { _ = daemon.store.workspaces }
+                if let workspace = daemon.store.workspace(indexedID: id) { return (workspace, daemon) }
+            }
+            return nil
+        }
+    }
+
     /// The daemon holding pane `pane` (by identity): this Mac's by one index lookup, else a remote's (``firstRemote(where:)``).
     func daemon(forPane pane: PaneModel) -> DaemonService { local.store.pane(pane.handle) === pane ? local : firstRemote { $0.store.pane(pane.handle) === pane } ?? local }
 
