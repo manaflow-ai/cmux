@@ -33,7 +33,7 @@ fn titles(reply: &Value) -> Vec<&str> {
 fn one_post_answers_one_row_and_eviction_answers_a_removal() {
     let mux = test_mux();
     let writer = test_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     for index in 0..256 {
         post(&mux, &format!("notice-{index}"));
     }
@@ -60,7 +60,7 @@ fn one_post_answers_one_row_and_eviction_answers_a_removal() {
 fn old_clients_and_limited_reads_keep_the_whole_answer() {
     let mux = test_mux();
     let writer = test_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     post(&mux, "first");
     post(&mux, "second");
     let whole = list(&mux, client, &writer, None, None);
