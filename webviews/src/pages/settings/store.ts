@@ -285,6 +285,7 @@ export class SettingsStore {
   private disposed = false;
   /** Ends a disconnect's grace (``DISCONNECT_GRACE_MS``). */
   private graceTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly disconnectGraceMs: number;
   private openingThemeFile = false;
   private themeColorsRequested = false;
   /** The last composed state and what it was composed from (getSnapshot answers it while equal). */
@@ -308,8 +309,9 @@ export class SettingsStore {
 
   constructor(
     private readonly client: SettingsClient,
-    options: { transport?: SettingsTransport; queryClient?: QueryClient } = {},
+    options: { transport?: SettingsTransport; queryClient?: QueryClient; disconnectGraceMs?: number } = {},
   ) {
+    this.disconnectGraceMs = options.disconnectGraceMs ?? DISCONNECT_GRACE_MS;
     this.transport = options.transport ?? pageTransport(client);
     this.queryClient = options.queryClient ?? createSettingsQueryClient();
     // Each key's read, so a cache observer (useSettingsState) and a refetch know how to read it.
@@ -2004,7 +2006,7 @@ export class SettingsStore {
     this.graceTimer = setTimeout(() => {
       this.graceTimer = undefined;
       if (!this.disposed && !this.ui.connected && this.ui.settling) this.updateUi({ settling: false });
-    }, DISCONNECT_GRACE_MS);
+    }, this.disconnectGraceMs);
     this.updateUi({ connected: false, settling: true });
   }
 
