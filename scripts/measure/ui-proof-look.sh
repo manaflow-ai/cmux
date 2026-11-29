@@ -71,6 +71,15 @@ if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
   echo "UPL nightly commit $short is $commit"
 fi
 
+# A fleet step source has no origin, and hot-verify plan reads origin/feat-cmux-next (fetching it from origin when
+# absent): add origin as the public repository, and seed that ref from the step's own commit, which the controller
+# runs only at a commit on feat-cmux-next or main, so the plan needs no fetch for it.
+if ! git -C "$root" remote get-url origin >/dev/null 2>&1; then
+  git -C "$root" remote add origin https://github.com/manaflow-ai/cmux.git
+  echo "UPL no origin remote: added the public repository"
+fi
+git -C "$root" rev-parse --verify -q refs/remotes/origin/feat-cmux-next >/dev/null \
+  || git -C "$root" update-ref refs/remotes/origin/feat-cmux-next HEAD
 # A fleet step source is a partial clone of a bundle the step removes after checkout, with no origin: any later
 # fetch then lazy-fetches the objects the filter left out (a thin pack's bases) from that bundle and dies
 # ("could not fetch ... from promisor remote", step 0a796e7a). Point a promisor that is gone at the public repository.

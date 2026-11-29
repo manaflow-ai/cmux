@@ -1024,14 +1024,18 @@ exit "$rc"
 [step.unix-only-on-windows]
 job = "linux"
 timeout = 120
-title = "acpmux, cmux-tui-core and cmux-tui build on Windows (unix-only uses)"
-about = "no std::os::unix, std::os::fd, net::Unix*, Windows-missing libc item, unix-only crate, main-less target or use of a crate module or item declared only under cfg(unix) in acpmux (or its dev-dependency cmux-fault), cmux-tui-core or cmux-tui outside a cfg(unix) item or module"
+title = "acpmux, cmux-tui-core, cmux-tui, cmux-host and cmux-browser-host build on Windows (unix-only uses)"
+about = "no std::os::unix, std::os::fd, net::Unix*, Windows-missing libc item, unix-only crate, main-less target or use of a crate module or item declared only under cfg(unix) in acpmux (or its dev-dependency cmux-fault), cmux-tui-core, cmux-tui, cmux-host or cmux-browser-host outside a cfg(unix) item or module"
 inputs = [
   "cmux-tui/Cargo.toml",
   "cmux-tui/crates/acpmux/**",
   "cmux-tui/crates/cmux-fault/**",
   "cmux-tui/crates/cmux-tui-core/**",
   "cmux-tui/crates/cmux-tui/**",
+  "cmux-tui/crates/cmux-host/**",
+  "cmux-tui/crates/cmux-browser-host/**",
+  "cmux-tui/crates/cmux-tui-lib/**",
+  ".github/workflows/cmux-tui-windows-check.yml",
   "scripts/ci/unix_only_on_windows.py",
   "scripts/ci/libc_windows_gnu.txt",
   "tests/test_ci_unix_only_on_windows.py",
@@ -1538,7 +1542,7 @@ inputs = [
 run = '''
 base="$(git rev-parse HEAD^1)"
 git cat-file -e "$base^{commit}"
-scripts/ci/new_red_only.sh "UI text budget" -- python3 -I scripts/cmux-next/check-ui-text-budget.py --base "$base" .
+NEW_RED_ONLY_LINES=' words, budget |: stale row |: new row ' scripts/ci/new_red_only.sh "UI text budget" -- python3 -I scripts/cmux-next/check-ui-text-budget.py --base "$base" .
 '''
 
 [step.next-base-red-classifier]
@@ -5347,7 +5351,21 @@ case "$word" in
   fail) ;;
   *) echo "::warning title=Swift test compile::no verdict ($word) at $head; the tip test compile checks it after the merge"; exit 0 ;;
 esac
-base_word="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$base" "${args[@]}")" || base_word=none
+# A pull request with no merge commit (its head conflicts with its base): HEAD^1 is the head's own parent, not the
+# base, so there is no base verdict to ask for (a push's HEAD^1 is its base, and is read). And the base read gets only what is left of the step's 1800 s: with the head's read
+# and the base's each allowed 1500 s, #48385's job 141189370856 (2026-11-29 01:44:46-02:16:05Z) read the head's
+# fail, then waited on its parent until the step's timeout made the job red 31 min in.
+if [ "$pr" != "-" ] && ! git rev-parse -q --verify 'HEAD^2' >/dev/null; then
+  echo "::warning title=Swift test compile (no merge commit)::$head does not compile a test target ($packages); it conflicts with its base, so no base verdict is read"
+  exit 0
+fi
+left=$((1740 - SECONDS))
+if [ "$left" -lt 60 ]; then
+  echo "::warning title=Swift test compile (no time for the base)::$head does not compile a test target ($packages); the step has ${left} s left, too little to read the base ${base:0:12}"
+  exit 0
+fi
+# A later --wait wins (argparse keeps the last).
+base_word="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$base" "${args[@]}" --wait "$((left < 1500 ? left : 1500))")" || base_word=none
 if [ "$base_word" = pass ]; then
   echo "::error title=Swift test compile::a test target this change reaches does not compile at $head ($packages), and the base ${base:0:12} compiles it"
   exit 1

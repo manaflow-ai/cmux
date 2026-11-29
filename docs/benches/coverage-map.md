@@ -55,7 +55,7 @@ scale. Ranks match the RFD: 1 is the highest risk.
 | 2 | Sidebar row mapping | `Packages/macOS/CmuxNext/Sources/CmuxNextBridge/SidebarMapping+Face.swift` | `ChiefFaceFlushBenchTests`, `SidebarChiefLagTests` | 1,104 rows × 5 Chiefs | yes: `cmux-next-sidebar-bench.yml` by path (cmux#61230) | none |
 | 2 | Chief pictures | `Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/ChiefMascotPicks.swift` | `ChiefFaceFlushBenchTests`, `SidebarChiefLagTests` | 160 KB | yes: `cmux-next-sidebar-bench.yml` by path (cmux#61230) | none |
 | 3 | Agent pane transport (daemon → pane) | `Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane` | `AgentPaneTransportBench`, `AgentPaneTransportBenchParse`, `AgentPaneBridgeHopBench`, `AgentPageProviderBridgeGapBench`, `ChatTailJSONPathBench`, `AcpmuxPaneInboundScanBench`, `app-stream-bytes` | 300-1,000 frames; app-stream-bytes uses 20 chats | no (env-gated or no threshold) | No budget on a pull request; frames only reach hundreds, not a 100k-row chat. |
-| 4 | acpmux daemon (send, watch, list) | `cmux-tui/crates/acpmux` | `v2`, `icount`, `turn_overhead`, `acpmux-watch-bytes`, `agent-turn`, `daemon-latency`, `coord-sim`, `session-benches`, `AcpmuxChatRowsBench` | 20 chats; `AcpmuxChatRowsBench` 100k rows (ratio ≤ 1.2) | partly: cmux-tui-spec checks that v2 emits its rows (no timing); `AcpmuxChatRowsBench` when its target runs | v2 timing runs after merge only. |
+| 4 | acpmux daemon (send, watch, list) | `cmux-tui/crates/acpmux` | `v2`, `icount`, `turn_overhead`, `acpmux-watch-bytes`, `agent-turn`, `daemon-latency`, `coord-sim`, `session-benches`, `AcpmuxChatRowsBench` | 20 chats; `AcpmuxChatRowsBench` 100k rows (ratio ≤ 1.2) | partly: cmux-tui-spec checks that v2 emits its rows; its acpmux tests job runs v2 row 8 (`v2_pr08_*`: 20 live chats against 11k/500, 30 peers, ≤ 1.2x, under 180 s); `AcpmuxChatRowsBench` when its target runs | The other v2 rows' timing runs after merge only. |
 | 4 | acpmux core | `cmux-tui/crates/acpmux-core` | `v2`, `icount` | synthetic | no timing on a PR | Same as above. |
 | 5 | Chat index and transcripts (Rust) | `cmux-tui/crates/cmux-chat-index` | `chat-size`, `transcript-shifts` | 1 MB-4 GB; 50k rows | no | Manual or cron only. |
 | 6 | Agent chat transcript (web) | `webviews/src/agent-session` | `webviews/bench/transcript-*.bench.ts`, `webviews/bench/chat-*.bench.ts`, `webviews/bench/million-event-chat.bench.ts`, `snappy`, `typing`, `pane-resize-drag` | 100k rows and 1M events exist | report only: chat-open-perf-report (no fail) | About 150 web benches never fail a pull request. |
@@ -333,6 +333,7 @@ and gates nothing. The rest run in the perf cron's web UI suite or by hand.
 | `webviews/bench/edit-turns-stream.bench.ts` | streaming | no |
 | `webviews/bench/streaming-text-frames.bench.ts` | streaming | no |
 | `webviews/bench/live-turn-rows.bench.ts` | streaming | no |
+| `webviews/bench/live-sessions-cpu.bench.ts` | renderer CPU per live session and per open hidden page | no |
 | `webviews/bench/delta-renders.bench.ts` | streaming | no |
 | `webviews/bench/tool-call-burst.bench.ts` | streaming | no |
 | `webviews/bench/turn-end-fold-timing.bench.ts` | streaming | no |

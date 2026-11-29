@@ -74,6 +74,7 @@ pub(crate) mod ls_ssh;
 pub mod ls_table;
 pub mod machine_auth;
 pub mod memory;
+pub(crate) mod one_shot;
 pub(crate) mod owned_child;
 pub mod scorecard;
 pub mod standing_grant;
@@ -130,6 +131,7 @@ pub mod shutdown;
 pub(crate) mod soft_delete;
 pub(crate) use crate::slow_notice;
 pub mod care;
+pub mod care_paused;
 #[cfg(test)]
 mod skill_coverage_tests;
 pub mod ssh_join;

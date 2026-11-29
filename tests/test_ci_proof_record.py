@@ -657,7 +657,7 @@ class VisualDiff(unittest.TestCase):
             views = [{"headRefOid": HEAD, "body": "outdated"},
                      {"headRefOid": HEAD, "body": old}]
             calls = []
-            def run(*args):
+            def run(*args, **kw):
                 calls.append(args)
                 if args[2] == "comment":
                     return self.URL + "\n"

@@ -3979,7 +3979,7 @@ impl Hub {
         // counted first, so the cap below leaves out only a line whose record is not appended
         // yet. A caught-up chat takes no lock here (a replay never waits for an append).
         self.catch_up_tail(&session);
-        let last = session.meta().last_seq;
+        let last = session.read_meta(|m| m.last_seq);
         #[cfg(test)]
         log_load::catch_up_note(&log_load::NOTE_BEFORE_REPLAY_SCAN, "scans the log");
         self.store.scan(id, after, &mut |record| record.seq <= last && visit(record))
@@ -3994,7 +3994,7 @@ impl Hub {
         let Some(session) = live else { return self.store.newest_window(id, u64::MAX, n) };
         self.warm_chat(&session);
         self.catch_up_tail(&session);
-        let last = session.meta().last_seq;
+        let last = session.read_meta(|m| m.last_seq);
         self.store.newest_window(id, last.saturating_add(1), n)
     }
 

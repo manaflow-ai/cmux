@@ -347,6 +347,26 @@
     "rivals-nightly.yml": {
       "kind": "publish",
       "why": "benches shipped rival apps on a fleet Mac, a probe of live systems"
+    },
+    "chat-size-ladder.yml": {
+      "kind": "check",
+      "why": "the post-merge batch calls it (cmux-next-post-merge.yml); a push of its own file only registers the dispatch and its jobs skip"
+    },
+    "cloud-machine-rollout-step.yml": {
+      "kind": "publish",
+      "why": "steps the Cloud machine channel's staged rollout from the signed channel file (RFD 0224 phase 3); a push of its own file only registers it"
+    },
+    "cmux-next-agent-conn-chaos.yml": {
+      "kind": "check",
+      "why": "a push of its own file only registers this dispatch-run chaos suite; its fleet job skips on a push"
+    },
+    "cmux-next-ios-gestures-tip.yml": {
+      "kind": "check",
+      "why": "the iOS gesture matrix on the tip at most once per 30 minutes, by design (RFD 0023 tier B, #65721)"
+    },
+    "cmux-patch-bundle.yml": {
+      "kind": "publish",
+      "why": "signs and publishes the patch bundles hosts apply (RFD 0224 phase 5)"
     }
   }
 }
