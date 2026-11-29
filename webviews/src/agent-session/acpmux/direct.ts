@@ -633,6 +633,11 @@ const baseModel = (model: string | undefined) => model?.replace(/\[1m\]$/i, "");
 type PromptIndexRead = {
   sessionId: string;
   generation: number;
+  /// The seq the index was read below: it names every prompt before it.
+  before: number;
+  /// The rows it was read for (`rowsGeneration`, `rowsPeer`), as its heads landed.
+  rowsGeneration?: number;
+  rowsPeer?: string;
   /// The index once read, as columns (promptHeads.ts): no object a prompt.
   heads?: PromptHeads;
   failed?: boolean;
@@ -641,6 +646,18 @@ type PromptIndexRead = {
   tries: number;
   retryAt: number;
 };
+/// A chat's read prompt index kept past a switch (`AcpmuxDirectClient.promptIndexKept`), with the
+/// rows it was read for.
+type KeptPromptIndex = {
+  heads: PromptHeads;
+  before: number;
+  rowsGeneration?: number;
+  rowsPeer?: string;
+};
+/// How many switched-away chats keep their prompt index, and how many prompts they keep in all: a
+/// 1M-row chat's 500k prompts are about 18 MB of columns (promptHeads.ts).
+const PROMPT_INDEX_KEPT_CHATS = 4;
+const PROMPT_INDEX_KEPT_PROMPTS = 600_000;
 /// How long a prompt index read may take before it counts as failed and may be read again: a peer's
 /// own read deadline is 30 s (acpmux `server/peer_forward.rs`).
 /// How long a hand-off turn asked as a send started its chat stays that send's (`handoffAhead`): the
@@ -3483,6 +3500,8 @@ export class AcpmuxDirectClient {
 
   /** Drops everything that belongs to the previously selected session, before another one attaches. */
   private resetSessionState(cause = "reset"): void {
+    // A switch away keeps the chat's read prompt index for a switch back (`promptIndexKept`).
+    if (cause === "select" || cause === "leave") this.keepPromptIndex();
     // The chat's unsent prompts come back as Not sent rows once the reset and its caller are done
     // (the rows go below): from the host's store, before acpmux answers anything.
     queueMicrotask(() => void this.restoreUnsentPrompts());
@@ -7483,6 +7502,7 @@ export class AcpmuxDirectClient {
       // The prompt index was read for the held history that just went: read it again.
       this.promptIndex?.cancel?.();
       this.promptIndex = undefined;
+      if (this.selectedSessionId) this.promptIndexKept.delete(this.selectedSessionId);
       this.usageFromSeq = Infinity;
       this.forkedAtSeq = undefined;
       this.usage = undefined;
@@ -17683,6 +17703,13 @@ export class AcpmuxDirectClient {
   /// index with `hasMore: false`); a daemon without the index reads the bounded `user_message`
   /// page the request also names, which covers what it holds.
   private promptIndex?: PromptIndexRead;
+  /// The prompt indexes read for the chats switched away from (`keepPromptIndex`), newest last, so a switch back
+  /// takes its index from here instead of reading and parsing it again (`readPromptIndex`). The log only appends,
+  /// so an index read below `before` still names every prompt below it; a replaced history drops its chat's.
+  /// Base: every switch back to a 1M-row chat read its whole index again, 72.6 MB of replies parsed and rebuilt
+  /// into columns after the first paint (bench/chat-felt-open.bench.ts; Leo, 2026-11-29: "ya ok i'd like us to
+  /// aim for smooth 120hz tbh").
+  private promptIndexKept = new Map<string, KeptPromptIndex>();
   /// `shownEarlierPrompts`' last answer, by what it was read from.
   private earlierShown?: { heads: PromptHeads; before: number; list: PromptHeads; shed: number };
 
@@ -17748,10 +17775,51 @@ export class AcpmuxDirectClient {
     return this.readPromptIndex(sessionId, this.firstSeq, index.tries);
   }
 
+  /// Keeps the selected chat's read index (`promptIndexKept`) as it is switched away from, within
+  /// PROMPT_INDEX_KEPT_CHATS chats and PROMPT_INDEX_KEPT_PROMPTS prompts, the oldest let go of first.
+  private keepPromptIndex(): void {
+    const index = this.promptIndex;
+    if (!index?.heads || index.failed || index.read) return;
+    if (index.heads.length === 0 || index.heads.length > PROMPT_INDEX_KEPT_PROMPTS) return;
+    this.promptIndexKept.delete(index.sessionId);
+    this.promptIndexKept.set(index.sessionId, {
+      heads: index.heads,
+      before: index.before,
+      rowsGeneration: index.rowsGeneration,
+      rowsPeer: index.rowsPeer,
+    });
+    let prompts = 0;
+    for (const kept of this.promptIndexKept.values()) prompts += kept.heads.length;
+    // ends: each pass deletes the oldest entry
+    for (const [id, kept] of this.promptIndexKept) {
+      if (this.promptIndexKept.size <= PROMPT_INDEX_KEPT_CHATS && prompts <= PROMPT_INDEX_KEPT_PROMPTS) break;
+      this.promptIndexKept.delete(id);
+      prompts -= kept.heads.length;
+    }
+  }
+
+  /// The kept index of `sessionId` that names every prompt before `before`, cut to those: the same
+  /// prompts a read below `before` answers.
+  private keptPromptIndex(sessionId: string, before: number): PromptHeads | undefined {
+    const kept = this.promptIndexKept.get(sessionId);
+    if (!kept) return undefined;
+    if (
+      before > kept.before ||
+      kept.rowsPeer !== this.rowsPeer ||
+      (kept.rowsGeneration !== undefined &&
+        this.rowsGeneration !== undefined &&
+        !sameGeneration(kept.rowsGeneration, this.rowsGeneration))
+    ) {
+      this.promptIndexKept.delete(sessionId);
+      return undefined;
+    }
+    return PromptHeads.before(kept.heads, before);
+  }
+
   private readPromptIndex(sessionId: string, before: number, tries = 0): Promise<boolean> {
     const generation = this.selectionGeneration;
     this.promptIndex?.cancel?.();
-    const entry: PromptIndexRead = { sessionId, generation, tries: tries + 1, retryAt: 0 };
+    const entry: PromptIndexRead = { sessionId, generation, before, tries: tries + 1, retryAt: 0 };
     this.promptIndex = entry;
     let finish!: (value: boolean) => void;
     entry.read = new Promise<boolean>((resolve) => {
@@ -17770,6 +17838,17 @@ export class AcpmuxDirectClient {
       entry.cancel = undefined;
       if (this.closed || this.promptIndex !== entry || generation !== this.selectionGeneration) {
         settle(false);
+        return;
+      }
+      // A switch back: the index read when the chat was last open names these prompts (`promptIndexKept`).
+      const kept = this.keptPromptIndex(sessionId, before);
+      if (kept) {
+        entry.read = undefined;
+        entry.heads = kept;
+        entry.rowsGeneration = this.rowsGeneration;
+        entry.rowsPeer = this.rowsPeer;
+        this.emit();
+        settle(true);
         return;
       }
       // Each page's heads, newest page first: older pages arrive after newer ones, and the columns
@@ -17820,6 +17899,8 @@ export class AcpmuxDirectClient {
             }
             entry.read = undefined;
             entry.heads = PromptHeads.of(pages.length === 1 ? pages[0] : pages.reverse().flat());
+            entry.rowsGeneration = this.rowsGeneration;
+            entry.rowsPeer = this.rowsPeer;
             this.emit();
             settle(true);
           })
@@ -19064,6 +19145,7 @@ export class AcpmuxDirectClient {
     this.closed = true;
     this.toastSink = undefined;
     this.promptIndex?.cancel?.();
+    this.promptIndexKept.clear();
 
     clearTimeout(this.hiddenDraw);
     clearTimeout(this.otherChatsDraw);
