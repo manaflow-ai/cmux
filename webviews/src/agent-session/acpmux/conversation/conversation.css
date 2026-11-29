@@ -3414,9 +3414,25 @@ body {
   display: none;
 }
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-status-indicators="static"]) .cv-shimmer__row:has(> .cv-roll-out),
+  /* The clip is the line's own box, the box its soft edge (motion.css `data-text-roll`) masks, so the
+     words leave through the edge's transparent end (Leo, 2026-11-29: "on the thinking to tool call
+     swapover thing, you need to be fading the top edge as the thing gets traded out so that it's not
+     a weird jarring cut at the top"). The words' row clipped them too, 6 px inside the line (a 20 px
+     row centred in the line's row), where the edge had already come to full ink: the old words' tops
+     were sliced off at full ink every roll, and the new words' feet at the bottom
+     (thinking-swap-top-edge.test.ts). The old words also fade as they rise (`cv-roll-out-ink`), so
+     the edge's own easing back to nothing as the roll lands never meets them at full ink, and their
+     copy, parked above the words' row once the roll ends, leaves no descender in the line's top.
+     Other looks for the gallery (`data-live-edge`, TurnTransitions.gallery.tsx): `row`, the clip
+     before this; `clip`, the clip at the line with no fade; `deep`, this with a 40% edge. */
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-status-indicators="static"]) .cv-worked--live:has(.cv-roll-out) {
     overflow-y: clip;
+  }
+  :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-status-indicators="static"]) [data-live-edge="row"] .cv-shimmer__row:has(> .cv-roll-out) {
+    overflow-y: clip;
+  }
+  :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-status-indicators="static"]) [data-live-edge="deep"] .cv-worked--live[data-text-roll] {
+    --ui-text-roll-fade: 40%;
   }
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-status-indicators="static"]) .cv-roll-out {
     display: block;
@@ -3429,7 +3445,9 @@ body {
     user-select: none;
     -webkit-user-select: none;
     color: var(--cv-text-dim);
-    animation: cv-roll-out var(--ui-text-roll-ms, 180ms) var(--ui-text-roll-ease, ease-out) both;
+    animation:
+      cv-roll-out var(--ui-text-roll-ms, 180ms) var(--ui-text-roll-ease, ease-out) both,
+      cv-roll-out-ink var(--ui-text-roll-ms, 180ms) linear both;
   }
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-status-indicators="static"]) .cv-roll-out::before {
     content: attr(data-lead);
@@ -3455,10 +3473,15 @@ body {
     user-select: none;
     -webkit-user-select: none;
     color: var(--cv-text-dim);
-    animation: cv-roll-out var(--ui-text-roll-ms, 180ms) var(--ui-text-roll-ease, ease-out) both;
+    animation:
+      cv-roll-out var(--ui-text-roll-ms, 180ms) var(--ui-text-roll-ease, ease-out) both,
+      cv-roll-out-ink var(--ui-text-roll-ms, 180ms) linear both;
   }
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-status-indicators="static"]) .cv-roll-out__tail::after {
     content: attr(data-tail);
+  }
+  :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-status-indicators="static"]) :is([data-live-edge="row"], [data-live-edge="clip"]) :is(.cv-roll-out, .cv-roll-out__tail) {
+    animation: cv-roll-out var(--ui-text-roll-ms, 180ms) var(--ui-text-roll-ease, ease-out) both;
   }
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-status-indicators="static"]) .cv-worked--live[data-roll="odd"] > .cv-worked__count,
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-status-indicators="static"]) .cv-worked--live[data-roll="odd"] > .cv-shimmer__row > :is(.cv-worked__time, .cv-worked__own) {
@@ -3663,6 +3686,17 @@ body {
   }
   to {
     translate: 0 -100%;
+  }
+}
+/* The leaving words' ink as they roll out (`.cv-roll-out`): full while they cross the words' row, gone
+   by the time they reach the line's top, where the soft edge has eased back to a hard one. */
+@keyframes cv-roll-out-ink {
+  0%,
+  35% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
   }
 }
 @keyframes cv-roll-in-odd {
