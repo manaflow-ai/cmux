@@ -226,8 +226,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var tapStoppedScroll = false
     /// A vertical drag in a full-screen app scrolls the app (T-SCROLL-12).
     let tuiScroll = TerminalTUIScrollController()
-    /// Leo, 2026-11-23: a full-screen app's row jumps while the finger scrolls it.
-    let tuiSmoother = TerminalTUISmoother()
     /// A plain scroll over the app's history the phone keeps (Leo, 2026-11-24).
     let tuiReader = TerminalTUIReader()
     /// The alternate screen at the Mac's grid, zoomed and panned (`TerminalViewController+Zoom`).
@@ -1692,7 +1690,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         frameLog.stop()
         #endif
         panFrames.finish()
-        tuiSmoother.reset()
         stopBlankWatch()
         stopFollowFallback()
         if chrome == .embedded, let image = snapshot() { model.snapshot = image }
@@ -1864,12 +1861,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if let full = surface.screenText() { parts.append("screenText.lines=\(full.split(separator: "\n", omittingEmptySubsequences: false).count)") }
         return parts.joined(separator: " | ")
     }
-
-    /// The bench's content position (points): where the rows were drawn this frame, the page's
-    /// scroll offset on the primary screen, the full-screen app's presented rows on the alternate one.
-    var debugContentY: CGFloat { model.isTUI ? tuiSmoother.contentY : -scrollView.contentOffset.y }
-    /// The bench's row height (points).
-    var debugRowHeight: CGFloat { cell.height }
 
     /// DEBUG diagnostics for the demo timeline.
     var debugState: String {
@@ -3394,7 +3385,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if model.isTUI, freezeView != nil, heldFrameMayGo() { unfreeze() }
         // The pinned header shows the frame just presented, in this transaction.
         if tuiHeaderRows > 0 { applyTUIHeader() }
-        if model.isTUI { tuiSmoother.presented() }
         guard !model.isTUI, cell.height > 0 else { return }
         let scale = view.window?.screen.scale ?? surface.renderScale
         let rowPixels = Int((cell.height * scale).rounded())
@@ -3705,7 +3695,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             tuiReader.close()
             tuiSelection.clear()
             tuiScroll.stopMomentum()
-            tuiSmoother.reset()
             endGridHold(layout: false)
             apply(replayHold.cancel(), pageWide: true)
             scrollView.isScrollEnabled = true
@@ -4573,22 +4562,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             guard let self, cell.height > 0 else { return dy }
             let rows = Double(dy / cell.height)
             let forward = model.session.panHeldRows(rows)
-            // Painted here: the smoother glides these rows as it does the app's.
-            if forward != rows { tuiSmoother.wheelSent() }
             return forward == rows ? dy : CGFloat(forward) * cell.height
         }
-        tuiScroll.wheelSent = { [weak self] in
-            guard let self else { return }
-            tuiSmoother.wheelSent()
-            #if DEBUG
-            rttLog.wheelSent()
-            #endif
-        }
-        tuiSmoother.geometry = { [weak self] in
-            guard let self, model.isTUI, surface.superview === tuiHost, cell.height > 0 else { return nil }
-            let scale = view.window?.screen.scale ?? surface.renderScale
-            return (surface, cell.height, scale, max(tuiRows, feedHostRows ?? 0))
-        }
+        #if DEBUG
+        tuiScroll.wheelSent = { [weak self] in self?.rttLog.wheelSent() }
+        #endif
         tuiScroll.install(in: tuiClip, surface: surface, tap: tuiTap)
     }
 

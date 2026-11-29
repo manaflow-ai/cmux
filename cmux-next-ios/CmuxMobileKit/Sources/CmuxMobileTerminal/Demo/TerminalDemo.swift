@@ -226,7 +226,7 @@ final class TerminalDemoDriver {
         if selected.contains("projection") { await projection() }
         if selected.contains("scrollbench") { await scrollBench() }
         if selected.contains("historyfling") { await historyFling() }
-        for variant in ["primary", "mouse", "keys", "primary-load", "mouse-load", "keys-load", "primary-slow", "mouse-slow"]
+        for variant in ["primary", "mouse", "keys", "primary-load", "mouse-load", "keys-load"]
         where selected.contains("tuipan-\(variant)") { await tuiPan(variant) }
         if selected.contains("altproj") { await alternateProjection() }
         for variant in ["keys", "keys-load"] where selected.contains("tuiheld-\(variant)") { await tuiHeld(variant) }
@@ -419,10 +419,8 @@ final class TerminalDemoDriver {
     /// pans: `primary-load` redraws its live region every 16 ms, the
     /// full-screen app adds a row and redraws its whole screen every 16 ms.
     private func tuiPan(_ variant: String) async {
-        // `-slow`: the UI test drags slowly, as a reader does (the demo runs the same).
-        let base = variant.hasSuffix("-slow") ? String(variant.dropLast(5)) : variant
-        let load = base.hasSuffix("-load")
-        let screen = load ? String(base.dropLast(5)) : base
+        let load = variant.hasSuffix("-load")
+        let screen = load ? String(variant.dropLast(5)) : variant
         (model.session as? MockTerminalSession)?.stampsRedraws = true
         model.composerText = screen == "primary"
             ? (load ? "claudecli 12000 16" : "claudecli 1500 80")
@@ -436,8 +434,7 @@ final class TerminalDemoDriver {
         }
         session.batchesInputPerTurn = true
         defer { session.batchesInputPerTurn = false }
-        let meter = TerminalPanMeter(window: window, sends: { [weak session] in session?.sends ?? 0 },
-                                     position: { [weak controller] in controller?.debugContentY })
+        let meter = TerminalPanMeter(window: window, sends: { [weak session] in session?.sends ?? 0 })
         let bytes = session.bytesFromPhone, fetches = session.historyFetches, sends = session.sends
         let scrolls = session.appScrolls
         session.paintSamples = []
@@ -451,7 +448,7 @@ final class TerminalDemoDriver {
             if let lastUp = meter.lastTouchUp, meter.touchesDown == 0, CACurrentMediaTime() - lastUp > 4 { break }
         }
         meter.stop()
-        let result = meter.summary + meter.smoothness(rowHeight: controller.debugRowHeight) + " bytes=\(session.bytesFromPhone - bytes) sends=\(session.sends - sends)"
+        let result = meter.summary + " bytes=\(session.bytesFromPhone - bytes) sends=\(session.sends - sends)"
             + " appScrolls=\(session.appScrolls - scrolls) fetches=\(session.historyFetches - fetches) touches=\(meter.touches) isTUI=\(model.isTUI)"
             + Self.paintNote(session.paintSamples)
         model.demoNote = "tuipan-\(variant) done " + result
@@ -1081,19 +1078,13 @@ final class TerminalPanMeter: NSObject {
     /// Sends to the "Mac" so far, read every frame.
     private let sends: () -> Int
     private var lastSends = 0
-    /// Where the content was drawn (points), read every measured frame (``TerminalScrollSmoothness``).
-    private let position: () -> CGFloat?
-    private var lastPosition: CGFloat?
-    /// How far it moved each measured frame (points).
-    private var steps: [CGFloat] = []
     /// Measured frames that had a send, and the most sends in one frame.
     private var sendFrames = 0
     private var maxSendsPerFrame = 0
 
-    init(window: UIWindow, sends: @escaping () -> Int = { 0 }, position: @escaping () -> CGFloat? = { nil }) {
+    init(window: UIWindow, sends: @escaping () -> Int = { 0 }) {
         self.window = window
         self.sends = sends
-        self.position = position
         lastSends = sends()
         super.init()
         watcher.changed = { [weak self] down, time in
@@ -1118,11 +1109,8 @@ final class TerminalPanMeter: NSObject {
         if link.duration > 0 { period = link.duration }
         let sent = sends()
         defer { lastSends = sent }
-        let y = position()
-        defer { lastPosition = y }
         guard active, let lastFrame else { return }
         intervals.append(link.timestamp - lastFrame)
-        if let y, let lastPosition { steps.append(abs(y - lastPosition)) }
         if sent > lastSends { sendFrames += 1 }
         maxSendsPerFrame = max(maxSendsPerFrame, sent - lastSends)
     }
@@ -1141,15 +1129,8 @@ final class TerminalPanMeter: NSObject {
         }
         let hitches = intervals.filter { $0 > period * 1.5 }.count
         let stalls = intervals.filter { $0 > 0.05 }.count
-        return "frames=\(intervals.count) p50=\(ms(0.5)) p95=\(ms(0.95)) p99=\(ms(0.99)) max=\(ms(1)) hitches=\(hitches) stalls=\(stalls)"
+        return "frames=\(intervals.count) p50=\(ms(0.5)) p95=\(ms(0.95)) max=\(ms(1)) hitches=\(hitches) stalls=\(stalls)"
             + " sendFrames=\(sendFrames) maxSendsPerFrame=\(maxSendsPerFrame) periodMs=\(String(format: "%.1f", period * 1000))"
-    }
-}
-
-extension TerminalPanMeter {
-    /// How smoothly the content moved while measured (`motionFrames=0` when it never moved).
-    func smoothness(rowHeight: CGFloat) -> String {
-        TerminalScrollSmoothness(steps: steps)?.note(rowHeight: rowHeight) ?? " motionFrames=0"
     }
 }
 
