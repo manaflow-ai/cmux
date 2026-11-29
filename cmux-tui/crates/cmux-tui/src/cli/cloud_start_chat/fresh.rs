@@ -29,7 +29,12 @@
 //! listed as provisioning or starting, is waited on while it boots, read again every [`BOOT_EVERY`]; once it
 //! runs it gets [`UP_BOUND`] to connect and start its agent; all of it within [`COLD_BOUND`] of the start. A machine
 //! already running at the bound (the 11-17 bad image pin: running, its session host never on the relay) is given up
-//! there, as before.
+//! there, as before, unless the app's link to it holds (the row's `linked`): that machine is up and its start is
+//! under way, so it too gets one [`UP_BOUND`], within [`COLD_BOUND`]. Production, 2026-11-29 (cmux
+//! `cloud-chat-proof`, run 46245954782): a cold machine (created 37.8 s, linked 23.0 s later, approvals keyed
+//! restart 17.5 s) was running and linked at the 90 s bound; the run deleted it about 2 s before the app's start on
+//! it answered ok (start 20.9 s, at about 100 s), and the retry's machine then lost its start to its own approvals
+//! restart (`daemon.restarting`), so the run failed though its first machine worked.
 
 use std::time::{Duration, Instant, SystemTime};
 
@@ -113,6 +118,8 @@ pub(super) struct Boot {
     booting: bool,
     /// Any read found it booting (the answer's `booted`).
     waited: bool,
+    /// A read already gave the machine its one [`UP_BOUND`] (running after booting, or running and linked).
+    upped: bool,
     /// What the last read saw of the machine (the answer's `stage`), so a give-up names where it stopped:
     /// `creating` (its create still on its way), its listed status, `not listed`, `list unread`, or `start` when
     /// no read was made (the start answered or stopped before its bound).
@@ -124,8 +131,10 @@ pub(super) struct Boot {
 enum Seen {
     /// Its create is still on its way, or it is listed as provisioning or starting: it is coming up.
     Booting,
-    /// Listed as running.
+    /// Listed as running, with no link of the app's to it (or a row that does not say).
     Running,
+    /// Listed as running, and the app's link to its daemon holds (the row's `linked`): up, its start under way.
+    Linked,
     /// Listed as deleting or deleted: the app gave the machine up itself (its start refused it, e.g. Claude's model
     /// route not on the machine) and is about to answer why. Production, 2026-11-29 03:30Z (cmuxterm-hq
     /// `cloud-chat-replies-production`, run 46217072103): the run gave up here and answered `cloud.machine_stuck`
@@ -148,13 +157,15 @@ impl Boot {
             cap,
             booting: false,
             waited: false,
+            upped: false,
             stage: "start".to_owned(),
         }
     }
 
     /// The start's new end, asked when its `until` came with it still running: [`BOOT_EVERY`] on while the machine
-    /// boots, [`UP_BOUND`] on once it runs after booting, never past `cap`. `None` gives the machine up: running
-    /// already at the bound (a hang, not a boot), running for its whole [`UP_BOUND`], or `cap` reached.
+    /// boots, [`UP_BOUND`] on once it runs after booting or is found running and linked (once), never past `cap`.
+    /// `None` gives the machine up: running unlinked already at the bound (a hang, not a boot), running for its whole
+    /// [`UP_BOUND`], or `cap` reached.
     pub(super) fn later(&mut self, runner: &mut dyn Runner) -> Option<Instant> {
         if runner.now() >= self.cap {
             return None;
@@ -167,12 +178,17 @@ impl Boot {
                 self.waited = true;
                 now + BOOT_EVERY
             }
-            Seen::Running if self.booting => {
+            Seen::Running | Seen::Linked if self.booting => {
                 self.booting = false;
+                self.upped = true;
+                now + UP_BOUND
+            }
+            Seen::Linked if !self.upped => {
+                self.upped = true;
                 now + UP_BOUND
             }
             Seen::Deleting => now + BOOT_EVERY,
-            Seen::Running | Seen::Other => return None,
+            Seen::Running | Seen::Linked | Seen::Other => return None,
         };
         let next = next.min(self.cap);
         (next > now).then(|| {
@@ -199,6 +215,7 @@ impl Boot {
         if let Some(row) = rows("machines").iter().find(|row| named(row, "title")) {
             at(row, "status").as_str().unwrap_or("no status").clone_into(&mut self.stage);
             return match at(row, "status").as_str() {
+                Some("running") if at(row, "linked").as_bool() == Some(true) => Seen::Linked,
                 Some("running") => Seen::Running,
                 // The app lists a create's machine as provisioning until its daemon connects or the list
                 // says otherwise (CloudMachineSession `effectiveStatus`); starting is a machine on its way up.
