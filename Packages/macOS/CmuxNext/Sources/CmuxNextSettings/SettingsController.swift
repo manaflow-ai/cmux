@@ -351,6 +351,7 @@ public final class SettingsController {
 
     /// Coalesces bursts of file events into one load of the latest content.
     func requestReload() {
+        ThemeReloadTimeline.mark(.main)
         reloadRequested = true
         guard reloadTask == nil else { return }
         reloadTask = Task { [weak self] in
@@ -365,14 +366,17 @@ public final class SettingsController {
     private func loadOnce() async {
         let (file, reader, team, lastGood, builds) = (file, managedReader, teamPolicy, fileRoot, buildDefaults)
         let (valid, lastTheme, looksFolder) = (Self.validValues, lastGoodThemeFile, sidebarLooksFolder)
-        adopt(await Task.detached {
+        let loaded = await Task.detached {
             let managed = reader.read()
             let source: Result<String, any Error>
             do { source = .success(try await file.source()) } catch { source = .failure(error) }
             return Self.loaded(source, managed: managed, team: team, lastGood: lastGood, valid: valid,
                                configDirectory: file.url.deletingLastPathComponent(), buildDefaults: builds, lastGoodTheme: lastTheme,
                                sidebarLooksFolder: looksFolder)
-        }.value)
+        }.value
+        ThemeReloadTimeline.mark(.read)
+        adopt(loaded)
+        ThemeReloadTimeline.mark(.applied)
     }
 
     /// The launch's first load, on the calling thread: the first window
@@ -648,6 +652,7 @@ extension SettingsController {
         let urls = [ThemeFileSetting.folder(configDirectory: directory)] + (name.map { [ThemeFileSetting.url(named: $0, configDirectory: directory)] } ?? [])
         let watchers = urls.map { url in
             ConfigFileWatcher(url: url) { [weak self] in
+                ThemeReloadTimeline.watcherFired()
                 Task { @MainActor in self?.requestReload() }
             }
         }
