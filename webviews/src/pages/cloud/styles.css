@@ -719,7 +719,7 @@ select {
 
 .cloud-month-allowance {
   display: grid;
-  gap: 2px;
+  gap: var(--grid-half-step);
 }
 
 .cloud-month-allowance p {
