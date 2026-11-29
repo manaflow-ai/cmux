@@ -101,7 +101,7 @@ jobs:
           web_changed=false
           if [ "$EVENT_NAME" = "pull_request" ]; then
             if git rev-parse -q --verify HEAD^2 >/dev/null; then
-              if git diff --name-only HEAD^1 HEAD | grep -Eq '^web/'; then
+              if git diff --name-only HEAD^1 HEAD | grep -E '^web/' >/dev/null; then
                 web_changed=true
               fi
             else

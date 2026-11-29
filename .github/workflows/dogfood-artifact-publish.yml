@@ -213,7 +213,7 @@ jobs:
         run: |
           set -euo pipefail
           existing="$(gh api "repos/$GH_REPO/issues/$PR/comments?per_page=100" --paginate \
-            --jq ".[] | select(.body | contains(\\\"$MARKER\\\")) | .id" | head -n1)"
+            --jq ".[] | select(.body | contains(\\\"$MARKER\\\")) | .id" | awk 'NR==1')"
           BODY_PATH="$RUNNER_TEMP/dogfood-comment.md" \
             python3 - <<'PY'
           import os
@@ -429,7 +429,7 @@ jobs:
 
           CI build time: $BUILD_TIME. Surfaces: New Tab, terminal workspace, seeded agent pane, Home, Settings.
           EOF
-          existing="$(gh api "repos/$GH_REPO/issues/$PR/comments?per_page=100" --paginate --jq ".[] | select(.body | contains(\"$MARKER\")) | .id" | head -n1)"
+          existing="$(gh api "repos/$GH_REPO/issues/$PR/comments?per_page=100" --paginate --jq ".[] | select(.body | contains(\"$MARKER\")) | .id" | awk 'NR==1')"
           if [ -n "$existing" ]; then
             gh api -X PATCH "repos/$GH_REPO/issues/comments/$existing" -F body=@"$body" >/dev/null
           else
