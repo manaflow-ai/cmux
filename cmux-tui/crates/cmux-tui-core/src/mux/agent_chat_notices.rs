@@ -243,6 +243,7 @@ fn cache_ttl_scheduler(mux: &Weak<Mux>, receiver: mpsc::Receiver<CacheTtlCommand
                         level: NotificationLevel::Info,
                         restated: false,
                         failure: None,
+                        failed_at_ms: None,
                     };
                     live.post_agent_chat_notice(&entry.target.session, &notice);
                 }
@@ -356,6 +357,20 @@ impl Mux {
                 && row.title == notice.title
                 && row.body == notice.body
         }) {
+            return;
+        }
+        // A dead agent posts `stopped responding` when its chat goes lost; once acpmux classifies
+        // the turn, a daemon that restarted in between sees only the failed turn, under another
+        // key. That is the same death: one notice.
+        if let Some(ended) = notice.failed_at_ms
+            && self.notification_rows(usize::MAX).unwrap_or_default().iter().any(|(row, _)| {
+                row.surface
+                    .is_some_and(|row_surface| tabs.iter().any(|(tab, _)| *tab == row_surface))
+                    && row.title.ends_with("stopped responding")
+                    && row.created_at_ms + DEAD_TURN_LOST_LEAD_MS >= ended
+                    && row.created_at_ms <= ended + DEAD_TURN_LOST_LAG_MS
+            })
+        {
             return;
         }
         // Chats that fail the same way within a minute are one notice.
@@ -1234,10 +1249,17 @@ struct Chat {
     /// summaries until the same dead turn is classified, so that classification cannot post a
     /// second notice.
     notified_lost: bool,
+    /// When its last turn ended (ms), when acpmux says.
+    last_turn_ended_ms: Option<u64>,
     /// The list position this row came with ([`ListCursor`]): a push of a lower one is older
     /// than it. 0 when acpmux names none.
     list_seq: u64,
 }
+
+/// How long before a failed turn ended its `stopped responding` notice may have posted.
+const DEAD_TURN_LOST_LEAD_MS: u64 = 120_000;
+/// How long after it ended (clock skew between acpmux and the daemon).
+const DEAD_TURN_LOST_LAG_MS: u64 = 5_000;
 
 struct Notice {
     event: Option<AgentEvent>,
@@ -1251,6 +1273,9 @@ struct Notice {
     restated: bool,
     /// The class of a failed turn, which folds it with the same class of other chats.
     failure: Option<FailureCode>,
+    /// When the failed turn ended (ms): a dead agent's failure after the restart that follows
+    /// a `stopped responding` notice for the same death (`post_agent_chat_notice`).
+    failed_at_ms: Option<u64>,
 }
 
 impl Chat {
@@ -1303,6 +1328,7 @@ impl Chat {
             works_below: summary["subagentsWorkingSince"].is_u64(),
             notified_turn: None,
             notified_lost: false,
+            last_turn_ended_ms: summary["lastTurn"]["endedAt"].as_u64(),
             last_message: summary["lastMessage"]["text"].as_str().unwrap_or_default().to_owned(),
             last_seq: summary["lastSeq"].as_u64().unwrap_or(0),
             asks: HashSet::new(),
@@ -1355,6 +1381,7 @@ impl Chat {
             level: NotificationLevel::Warning,
             restated: false,
             failure: None,
+            failed_at_ms: None,
         })
     }
 
@@ -1401,6 +1428,7 @@ impl Chat {
                     level: NotificationLevel::Info,
                     restated: false,
                     failure: None,
+                    failed_at_ms: None,
                 }),
                 "failed" => {
                     let text = self.last_error.as_ref().unwrap_or(&self.last_message);
@@ -1416,6 +1444,7 @@ impl Chat {
                             level: NotificationLevel::Error,
                             restated: false,
                             failure: Some(code),
+                            failed_at_ms: self.last_turn_ended_ms,
                         });
                     }
                 }
@@ -1437,6 +1466,7 @@ impl Chat {
                 level: NotificationLevel::Warning,
                 restated: before.is_none(),
                 failure: None,
+                failed_at_ms: None,
             });
         }
         if self.indicator == "lost" && was != "lost" {
@@ -1468,6 +1498,7 @@ impl Chat {
                 level: NotificationLevel::Error,
                 restated: false,
                 failure: None,
+                failed_at_ms: None,
             });
         }
         notices
@@ -1486,6 +1517,7 @@ fn fold_failure(folds: &mut FailureFolds, notice: &Notice, now: Instant) -> Opti
         level: notice.level,
         restated: notice.restated,
         failure: notice.failure,
+        failed_at_ms: notice.failed_at_ms,
     };
     let Some(code) = notice.failure else { return Some(own()) };
     match folds.admit(code, now) {
@@ -1496,6 +1528,7 @@ fn fold_failure(folds: &mut FailureFolds, notice: &Notice, now: Instant) -> Opti
             title: format!("{count} chats {}", code.plural_headline()),
             restated: false,
             failure: None,
+            failed_at_ms: None,
             ..own()
         }),
     }

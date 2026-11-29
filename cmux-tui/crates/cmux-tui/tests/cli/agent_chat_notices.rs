@@ -440,10 +440,11 @@ fn a_killed_agent_posts_one_notice_and_dedupes_after_daemon_restart() {
         }
     };
     let first_id = first["id"].clone();
+    // The only chat that errors is the target, so every agent error is its own, on whichever
+    // surface it sits: a restarted daemon numbers surfaces anew.
     let target_errors = |daemon: &Daemon| -> Vec<Value> {
         all_notices(daemon)
             .into_iter()
-            .filter(|row| tabs.contains(&row["surface"].as_u64().unwrap_or_default()))
             .filter(|row| row["source"] == "agent" && row["level"] == "error")
             .collect()
     };
@@ -463,9 +464,15 @@ fn a_killed_agent_posts_one_notice_and_dedupes_after_daemon_restart() {
 
     restart(&daemon);
     marker.prompt(&marker_session, "marker after restart");
-    notice(&daemon, marker_surface, |row| {
-        row["body"].as_str().is_some_and(|body| body.contains("marker after restart"))
-    });
+    // The restarted daemon numbers surfaces anew, so the marker's notice is found on any tab.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !all_notices(&daemon)
+        .iter()
+        .any(|row| row["body"].as_str().is_some_and(|body| body.contains("marker after restart")))
+    {
+        assert!(Instant::now() < deadline, "no notice after restart: {:?}", all_notices(&daemon));
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let after_restart = target_errors(&daemon);
     assert_eq!(
         after_restart.len(),
