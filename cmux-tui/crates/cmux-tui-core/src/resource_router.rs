@@ -1172,6 +1172,8 @@ mod split_fit_tests;
 #[cfg(test)]
 mod split_focus_tests;
 #[cfg(test)]
+mod terminal_after_tests;
+#[cfg(test)]
 mod terminal_get_tests;
 #[cfg(test)]
 mod tests;
