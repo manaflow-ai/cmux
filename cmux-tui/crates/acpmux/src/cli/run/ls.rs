@@ -270,7 +270,8 @@ pub(super) async fn cells(json_out: bool) -> Result<()> {
         other => other.get("sessions").and_then(Value::as_array).map_or(&[][..], Vec::as_slice),
     };
     let registry = crate::placement::load_registry();
-    let report = crate::cell_report::report(registry.as_ref(), rows, now);
+    let report =
+        crate::cell_report::report(registry.as_ref(), rows, now, &crate::pairing::machine_name());
     if json_out {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
