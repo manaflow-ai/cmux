@@ -479,9 +479,11 @@ struct WeakCEFTab {
     init(_ tab: CEFTab) { self.tab = tab }
 }
 
-/// trace knob (side ref, never merged): `CMUX_TRACE_AGENT_CREATE_IN_APPEARANCE=1` makes every page shown before its
+/// trace knob (side ref, never merged): `CMUX_NEXT_TRACE_AGENT_CREATE_IN_APPEARANCE=1` makes every page shown before its
 /// browser exists, in a pane whose Chromium window is live, get its browser from the agent relay at the end of the turn
-/// its view appeared, before that turn's frame commits: the state a rebuilt page's next agent command produces.
+/// its view appeared, before that turn's frame commits: the state a rebuilt page's next agent command produces. The
+/// name carries the CMUX_NEXT_ prefix: the launch strips every other inherited CMUX variable
+/// (`LaunchIdentity.inheritedKeys`), and did strip the first name, CMUX_TRACE_AGENT_CREATE_IN_APPEARANCE.
 enum CEFTraceKnob {
-    static let agentCreatesInAppearanceTurn = ProcessInfo.processInfo.environment["CMUX_TRACE_AGENT_CREATE_IN_APPEARANCE"] == "1"
+    static let agentCreatesInAppearanceTurn = ProcessInfo.processInfo.environment["CMUX_NEXT_TRACE_AGENT_CREATE_IN_APPEARANCE"] == "1"
 }
