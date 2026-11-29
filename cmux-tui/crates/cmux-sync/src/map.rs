@@ -279,18 +279,24 @@ impl<K: Ord + Clone, V: Clone> Replica<K, V> {
     /// the snapshot already holds (a crash between a compaction's save and the journal's removal)
     /// changes nothing.
     pub fn replay(&mut self, line: Snapshot<K, V>) {
-        let known = line.entries.iter().all(|(_, e)| self.history.contains_key(&e.dot));
+        // Held: in the history, or beaten by the key's winner (a beaten edit leaves the history).
+        let held = |(key, e): &(K, Entry<V>)| {
+            self.history.contains_key(&e.dot)
+                || self.entries.get(key).is_some_and(|mine| mine.stamp > e.stamp)
+        };
+        let known = line.entries.iter().all(held);
         if known && self.vv.dominates(&line.vv) {
             return;
         }
+        // Each line's edit takes the key through `win`, as it did live: an edit a later line
+        // beats leaves the history with it, and one already beaten is not kept.
         for (key, entry) in line.entries {
-            self.history.entry(entry.dot.clone()).or_insert_with(|| (key.clone(), entry.clone()));
             let wins = match self.entries.get(&key) {
                 Some(mine) => entry.stamp > mine.stamp,
                 None => true,
             };
             if wins {
-                self.entries.insert(key, entry);
+                self.win(key, entry);
             }
         }
         self.vv.join(&line.vv);
