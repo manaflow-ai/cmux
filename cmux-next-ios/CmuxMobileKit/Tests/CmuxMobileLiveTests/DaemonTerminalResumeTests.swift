@@ -46,7 +46,9 @@ private final class ResumingDaemon: @unchecked Sendable {
         case "identify":
             var capabilities = lock.withLock { advertises } ? ["terminal-resume-v1", "terminal-resume-bounded-v1"] : []
             if lock.withLock({ historyRows }) > 0 { capabilities.append("attach-replay-history-rows-v1") }
-            return [reply(["capabilities": capabilities])]
+            // A real cmux-tui names its boot generation beside the capabilities;
+            // the session keys a byte resume on it (`knownDaemon`).
+            return [reply(["capabilities": capabilities, "generation": Self.generation])]
         case "attach-surface":
             let through = Self.replay.utf8.count + Self.tail.utf8.count
             let asked = object["resume_offset"] as? Int
@@ -161,6 +163,7 @@ private final class ResumingDaemon: @unchecked Sendable {
         session.start { events.append($0) }
         try await waitUntil { daemon.attaches.count == 3 && session.isAttached && !session.onBackgroundChannel }
         let attaches = daemon.attaches
+        try #require(attaches.count == 3, "the live attach, the background prefetch, the return to live")
         #expect(attaches[0]["replay_history_rows"] as? Int == 0, "the live attach's first frame is unchanged: the screen alone")
         #expect(attaches[0]["resume_offset"] == nil)
         #expect(attaches[1]["resume_offset"] == nil, "the prefetch replaces the mirror with the history")
