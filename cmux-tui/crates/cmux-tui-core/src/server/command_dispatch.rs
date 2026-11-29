@@ -742,7 +742,7 @@ fn dispatch_command(
         Command::UpdateBrowserProfile(params) => browser_profiles::update(mux, params),
         Command::MoveBrowserProfile(params) => browser_profiles::move_to(mux, params),
         Command::DeleteBrowserProfile(params) => browser_profiles::delete(mux, client, params),
-        Command::AskBrowserWall(params) => browser_wall::ask(params),
+        Command::AskBrowserWall(params) => browser_wall::ask(mux, params),
         Command::AnswerBrowserWall(params) => browser_wall::answer(mux, client, params),
         Command::EndBrowserWallSession(params) => browser_wall::end_session(params),
         Command::ListBookmarks(params) => bookmarks::list(mux, params),

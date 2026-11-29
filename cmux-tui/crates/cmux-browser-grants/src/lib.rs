@@ -18,7 +18,7 @@ pub use site::{normalize_host, site_of};
 mod wall;
 pub use wall::{
     CHIP_CHOICES, ChipChoice, ChipGrant, REMEMBER_LEASE_MS, WallAsks, WallChip, WallSignal,
-    sign_in_wall,
+    lease_refused_url, sign_in_wall,
 };
 
 /// How long a lease lasts when the grant names no expiry: "scoped to that
