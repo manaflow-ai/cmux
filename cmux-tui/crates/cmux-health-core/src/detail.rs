@@ -185,15 +185,7 @@ pub fn receipt_started(kind: Kind, action: RepairAction, attempt: u32, max: u32)
     if action == RepairAction::HoldReplace {
         return "Asked the launcher to let the current session service finish starting.".into();
     }
-    if action == RepairAction::ProbePage {
-        return format!("{}; nothing is reloaded while it answers.", doing(action));
-    }
     format!("{} (attempt {attempt} of {max}){}.", doing(action), kept(kind))
-}
-
-/// The receipt of a probe the page did not answer.
-pub fn receipt_probe_unanswered() -> String {
-    "It did not answer; repairing it.".into()
 }
 
 /// The receipt of the host's result.

@@ -672,9 +672,8 @@ impl Health {
             if stale || ok || r.attempt != 0 || r.action != action || !waiting {
                 return;
             }
+            // A probe is a question, not a repair: no receipt either way.
             r.probe_until = Some(now);
-            let receipt = (action, Outcome::Failed, detail::receipt_probe_unanswered());
-            self.receipt(id.to_string(), now, receipt);
             self.refresh(slot, now, None);
             return;
         }
@@ -904,8 +903,6 @@ impl Health {
                         r.sent += 1;
                         let (action, token, id) = (r.action, r.sent, part.id.clone());
                         out.push(Action { id, kind, action, attempt: 0, token, label, cause });
-                        let words = detail::receipt_started(kind, action, 0, policy::MAX_REPAIRS);
-                        receipts.push((action, Outcome::Started, words));
                         State::Repairing
                     } else {
                         deadline = Some(now);
@@ -990,8 +987,8 @@ impl Health {
             (level, _) => {
                 // Not a stuck the model repairs: any episode is over.
                 r.started_at = None;
-                let probed = r.probe_until.take().is_some() && r.action == RepairAction::ProbePage;
-                if r.attempt > 0 || r.failed || probed {
+                r.probe_until = None;
+                if r.attempt > 0 || r.failed {
                     if level == State::Healthy {
                         receipts.push((r.action, Outcome::Ok, detail::receipt_recovered(kind)));
                     }
