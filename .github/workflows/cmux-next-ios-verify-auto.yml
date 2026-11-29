@@ -1,7 +1,8 @@
 name: cmux ios verify (auto)
 # A dispatched run names its PR and head, so a reader (cmuxterm-hq tools/fleet-reconcilers/ios_fast_orphan.py, which
 # re-requests a head left waiting for its proof) can tell whether that head's verify is already queued or running.
-run-name: ${{ github.event_name == 'workflow_dispatch' && format('cmux ios verify #{0} at {1}', inputs.pr, inputs.sha) || '' }}
+# Quoted: an unquoted " #" starts a YAML comment and cut the expression short (workflow start lint, run 46219355187).
+run-name: "${{ github.event_name == 'workflow_dispatch' && format('cmux ios verify #{0} at {1}', inputs.pr, inputs.sha) || github.workflow }}"
 
 # `cmux ios verify` on every iOS pull request head, by itself. pr-router.yml's ios-fast-status holds `cmux/ios-fast`
 # at "Build passed; ... no proof record" until a passing ios-flows record (scripts/ci/proof_record.py) sits on the

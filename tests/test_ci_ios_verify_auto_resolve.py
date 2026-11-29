@@ -70,6 +70,7 @@ class ResolveTest(unittest.TestCase):
 
     def test_a_dispatched_run_names_its_pr_and_head(self):
         self.assertIn("format('cmux ios verify #{0} at {1}', inputs.pr, inputs.sha)", DOC["run-name"])
+        self.assertTrue(DOC["run-name"].rstrip().endswith("}}"), DOC["run-name"])  # never cut by a YAML comment
 
 
 if __name__ == "__main__":
