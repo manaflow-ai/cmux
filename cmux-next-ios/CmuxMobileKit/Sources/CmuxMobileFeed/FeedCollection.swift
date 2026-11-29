@@ -120,7 +120,12 @@ final class FeedCollectionView: UITableView {
                 MainActor.assumeIsolated { self?.onWidthChange?(width) }
             }
         }
+        #if DEBUG
+        // The shift probe tells the table's own offset moves (estimate swaps) from the scroll's.
+        FeedShiftProbe.shared.tableLayout { super.layoutSubviews() }
+        #else
         super.layoutSubviews()
+        #endif
     }
 }
 
@@ -418,6 +423,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // Any re-measure off the top keeps the reader's row (a refresh error, the sync state, the
         // needs-you chip change the header's height).
         let anchor = !syncAtTop() && !jumpingToTop ? visibleAnchor() : nil
+        #if DEBUG
+        FeedShiftProbe.shared.did("header \(Int(headerHeight))->\(Int(height))\(anchor == nil ? " no anchor" : "")")
+        #endif
         headerHeight = height
         reconfigureHeader()
         // The table reads the header's new height.
@@ -604,6 +612,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // jump's animation short wherever it was (the pill then left the person mid-list).
         // A fold line's toggle keeps no anchor either: its rows come and go below it, under the table's animation.
         var anchor = syncAtTop() || jumpingToTop || animated ? nil : visibleAnchor()
+        #if DEBUG
+        FeedShiftProbe.shared.did("apply +\(plan.inserted.count) re\(plan.reconfigure.count)\(plan.orderChanged ? " order" : "")\(anchor == nil ? " no anchor" : "")\(animated ? " animated" : "")\(mounted != nil ? " relayout" : "")")
+        #endif
         let previousOrder = shownOrder
         let previousSet = shownSet
         shownOrder = next.map(\.id)
@@ -1150,6 +1161,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // its end stays where the person tapped and its start is not left far above the screen.
         let anchor = jumpingToTop ? nil
             : kept.flatMap { toggledRowAnchor($0) } ?? (syncAtTop() ? nil : visibleAnchor(excluding: Set(present)))
+        #if DEBUG
+        FeedShiftProbe.shared.did("resize \(present.count)\(kept != nil ? " kept" : "")\(anchor == nil ? " no anchor" : "")\(animated ? " animated" : "")")
+        #endif
         for (id, key) in keys {
             shownKeys[id] = key
             shownHeights[id] = layouts.cached(key)?.height ?? 1
