@@ -1,0 +1,161 @@
+{
+  "version": 1,
+  "build": "4623581776701",
+  "notes": "notes/4623581776701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": null,
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 66845,
+      "title": "bench-scale: agent-style busy terminals and a perf record of the owner",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66902,
+      "title": "acpmux harness parity nightly: urgent step with a deadline so the base gate starts (exit 75 red)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66746,
+      "title": "acpmux: on Linux, watch a Codex root as its session folders, not whole",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66727,
+      "title": "cloud-journey: split the create's before-entry wait into route, worker, call and cold start (rfd0135)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66796,
+      "title": "bench_memory: an `open` that starts nothing falls back to a direct launch (memory-per-chat)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66765,
+      "title": "fix(composer gallery): the inline paste scenes pick Attachments Inline",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66891,
+      "title": "cmux-next: the tip Swift suite's layout reducer test reuses a warm Cargo target",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66842,
+      "title": "ci: carry the same-head verdict to the compile preflight's web bundle build",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65911,
+      "title": "cmux NEXT toasts: an agent's or a background notice with no real action goes to the log, never a toast; one card per kind",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66782,
+      "title": "Cloud MVP readback: give the side copy its own keychain in the step HOME",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 65894,
+      "title": "paste-anywhere base red: test drift (ready stub, inline view) + stale echo dropping a pasted chip",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66933,
+      "title": "cueval: lean claude -p boot (--bare, no session file, no slash commands)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66883,
+      "title": "ci: fleet/test-compile stops waiting for a record after 120 s, not 300 s",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 63302,
+      "title": "perf: draw the visible transcript natively in Rust (flag nativeTranscript, off)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66737,
+      "title": "rd viewer: the host's ended/refused reason is the session's end reason, and its welcome is logged",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66927,
+      "title": "ffi re-pin: a young head far behind the tip keeps its CI",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66929,
+      "title": "screen-share-vs-pair-launch: a Mac under your own lease counts as online",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66620,
+      "title": "ci: fleet-wait steps run beside the linux job's other steps (remote = true)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66501,
+      "title": "Transcript: a send no longer redraws existing rows' content; return-keeps-layout counts the rail commit",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66237,
+      "title": "Agent browser tabs open right after the agent's own tab",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66953,
+      "title": "measure: noteStall bench adds a one-collector arm; measure fetches skip auto-gc",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66854,
+      "title": "cmux-vm: queue a person's start of an existing machine ahead of creates for a provider slot",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66700,
+      "title": "cmux ios verify: run from any checkout (a worktree at the PR head; a fresh base for an old checkout)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66800,
+      "title": "ci(nightly): shelf and visual-gate reporters find their issue by one title search, not every open issue",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66375,
+      "title": "ci: a pull request's dispatch goes out on the CI pool and cmux-bot before github.token",
+      "author": "quota-goblin-9013[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
