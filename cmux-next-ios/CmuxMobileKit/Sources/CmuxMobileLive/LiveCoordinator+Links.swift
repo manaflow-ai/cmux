@@ -97,6 +97,11 @@ extension LiveCoordinator {
             guard let self, let session else { return }
             self.updateDiagnostics(session)
         }
+        // The list's channel lost under a link that stays up: bound again by itself, bounded.
+        session.workspaces.onChannelLost = { [weak self, weak session] in
+            guard let self, let session, let link = session.servedLink, session.currentLink === link else { return }
+            self.rebindWorkspaces(session, link)
+        }
         session.workspaces.onTree = { [weak self, weak session] tree in
             guard let self, let session else { return }
             session.daemonError = nil
@@ -465,40 +470,89 @@ extension LiveCoordinator {
     /// Opens the `daemon` channel and loads the workspaces; a failure or a
     /// Mac that never answers shows as a failure with Retry.
     private func bindWorkspaces(_ session: MacSession, _ link: any MacLink, prepared: Result<WorkspaceSync.Prepared, LinkError>? = nil) {
+        startWorkspacesBind(session, link)
+        Task { [weak self] in await self?.loadWorkspaces(session, link, prepared: prepared) }
+    }
+
+    private func startWorkspacesBind(_ session: MacSession, _ link: any MacLink) {
         session.daemonError = nil
         updateDiagnostics(session)
         armWorkspacesDeadline(session, link)
+    }
+
+    private func loadWorkspaces(_ session: MacSession, _ link: any MacLink, prepared: Result<WorkspaceSync.Prepared, LinkError>?) async {
         let macID = session.macID
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                let cached = self.store.workspaces.filter { $0.macID == macID }
-                if let prepared {
-                    await session.workspaces.bind(try prepared.get(), macID: macID, cached: cached)
-                } else {
-                    let daemon = try await link.openChannel(service: "daemon", args: [:])
-                    ConnectTimeline.shared.mark("daemon_channel_open")
-                    await session.workspaces.bind(daemon, macID: macID, cached: cached)
+        do {
+            let cached = store.workspaces.filter { $0.macID == macID }
+            if let prepared {
+                await session.workspaces.bind(try prepared.get(), macID: macID, cached: cached)
+            } else {
+                let daemon = try await link.openChannel(service: "daemon", args: [:])
+                ConnectTimeline.shared.mark("daemon_channel_open")
+                await session.workspaces.bind(daemon, macID: macID, cached: cached)
+            }
+            // The link may have moved on (closed, or this Mac was removed).
+            if let error = session.workspaces.lastError, session.currentLink === link, store.macData[macID]?.source != .live {
+                session.daemonError = error
+                updateDiagnostics(session)
+                store.handleMacData(.failed("Offline"), macID: macID)
+                // The link reached the Mac; cmux on it did not answer (cmux#52200).
+                store.macFailure[macID] = .serviceDown
+            } else if session.currentLink === link, store.macFailure[macID] == .serviceDown {
+                store.macFailure[macID] = nil
+            }
+        } catch {
+            log.error("daemon channel: \(String(describing: error), privacy: .public)")
+            if session.currentLink === link {
+                session.daemonError = LinkController.reason(error)
+                updateDiagnostics(session)
+                store.handleMacData(.failed("Offline"), macID: macID)
+                store.macFailure[macID] = .serviceDown
+            }
+        }
+    }
+
+    /// Binds the workspaces again on `link` after their channel was lost under it
+    /// (`WorkspaceSync.onChannelLost`): soon, then 1 s, 2 s, 4 s, 8 s, 15 s apart
+    /// (`RetryBounds.workspacesRebindDelay`), while `link` stays this Mac's served link and nothing
+    /// else bound them. Before, nothing did while the link stayed up: the list stopped updating and
+    /// every folder tap failed on the closed channel ("Couldn't expand …", 2026-11-28). After the
+    /// last try the list says Offline, with Retry.
+    private func rebindWorkspaces(_ session: MacSession, _ link: any MacLink) {
+        // One loop at a time: it checks the list after each of its binds.
+        guard session.workspacesRebind == nil else { return }
+        let macID = session.macID
+        // task-owner: stored in `session.workspacesRebind`; ends when a bind holds, the link moves on or the tries run out
+        session.workspacesRebind = Task { [weak self, weak session, clock] in
+            var attempt = 0
+            while let delay = RetryBounds.workspacesRebindDelay(attempt: attempt) {
+                attempt += 1
+                do { try await clock.sleep(for: delay) } catch {
+                    session?.workspacesRebind = nil
+                    return
                 }
-                // The link may have moved on (closed, or this Mac was removed).
-                if let error = session.workspaces.lastError, session.currentLink === link, self.store.macData[macID]?.source != .live {
-                    session.daemonError = error
-                    self.updateDiagnostics(session)
-                    self.store.handleMacData(.failed("Offline"), macID: macID)
-                    // The link reached the Mac; cmux on it did not answer (cmux#52200).
-                    self.store.macFailure[macID] = .serviceDown
-                } else if session.currentLink === link, self.store.macFailure[macID] == .serviceDown {
-                    self.store.macFailure[macID] = nil
+                // Bound again meanwhile (Retry, a new link's serve), or the link moved on: its own bind follows.
+                guard let self, let session, self.sessions[macID] === session, session.currentLink === link,
+                      session.servedLink === link, session.link.phase.isConnected, session.workspaces.daemon == nil else {
+                    session?.workspacesRebind = nil
+                    return
                 }
-            } catch {
-                log.error("daemon channel: \(String(describing: error), privacy: .public)")
-                if session.currentLink === link {
-                    session.daemonError = LinkController.reason(error)
-                    self.updateDiagnostics(session)
-                    self.store.handleMacData(.failed("Offline"), macID: macID)
-                    self.store.macFailure[macID] = .serviceDown
+                log.info("workspaces: binding again after their channel was lost (attempt \(attempt, privacy: .public))")
+                self.startWorkspacesBind(session, link)
+                await self.loadWorkspaces(session, link, prepared: nil)
+                if session.workspaces.daemon != nil, session.workspaces.lastError == nil {
+                    session.workspacesRebind = nil
+                    return
                 }
             }
+            guard let self, let session else { return }
+            session.workspacesRebind = nil
+            guard self.sessions[macID] === session, session.currentLink === link, session.workspaces.daemon == nil else { return }
+            log.error("workspaces: didn't bind after \(attempt, privacy: .public) tries: waiting for Retry")
+            session.daemonError = session.workspaces.lastError ?? "the Mac closed the workspaces channel"
+            self.updateDiagnostics(session)
+            self.store.handleMacData(.failed("Offline"), macID: macID)
+            self.store.macFailure[macID] = .serviceDown
         }
     }
 

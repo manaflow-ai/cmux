@@ -75,6 +75,9 @@ final class MacSession {
     var chatsRebind: Task<Void, Never>?
     var daemonError: String?
     var workspacesTimeout: Task<Void, Never>?
+    /// The workspaces bound again by themselves after their channel was lost on a link that stays
+    /// up (bounded, `RetryBounds.workspacesRebindDelay`); a bind that holds or a newer link ends it.
+    var workspacesRebind: Task<Void, Never>?
     /// The link fed this Mac's data and connection state (cleared when it closes).
     var fedData = false
     /// The Mac's host predates the `version` service (link protocol 1).

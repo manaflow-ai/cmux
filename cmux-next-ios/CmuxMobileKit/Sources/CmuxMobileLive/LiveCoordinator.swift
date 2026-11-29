@@ -1195,6 +1195,8 @@ public final class LiveCoordinator {
         session.quietStatusTask?.cancel()
         session.stallTask?.cancel()
         session.workspacesTimeout?.cancel()
+        session.workspacesRebind?.cancel()
+        session.workspacesRebind = nil
         session.acpmux.cancelWaiters()
         // Signed out: the unbind below ends each chat's link, which saves its kept copy; nothing
         // of the account may be written back after sign-out deleted it.
