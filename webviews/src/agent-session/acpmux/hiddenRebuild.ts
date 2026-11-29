@@ -13,10 +13,20 @@
 // It never rebuilds a page that holds what a reload would lose (`pageReleaseHold`: an unsent prompt, a
 // selection, an open popup, an edited field), and at most once per `MIN_GAP_MS` per tab (sessionStorage), so
 // a chat that keeps streaming rebuilds at most that often.
+//
+// Nor a page the person can see (Leo, 2026-11-29: "every now and then the entire chat re-renders. every now
+// andthen the settings page refreshes. why? we can't be having these weird intermittent refreshes"). CEF flaps
+// `visibilityState` hidden and visible within milliseconds on his Mac, so hidden there is only a hint: before it
+// reloads, the page asks the host (`cmux.page.sight`, PageRouter+Swipe.swift), which answers from its view (the
+// window shown and not covered or minimized, the pane showing the page, or the page drawn away for a pane to take
+// back). In sight, or a failed ask, it keeps its document and looks again later; an older host without the op
+// leaves it to its own visibility, as before.
 
 import { pageDrawn } from "../../pages/shared/drawnAway";
+import { isPageError } from "../../pages/shared/pageClient";
 import { prepareSwap } from "../../pages/shared/swapHandoff";
 import { pageReleaseHold } from "../../pages/shared/webSwap";
+import { pageHostClient } from "./pageHostClient";
 
 /** Wire frames since the document started past which a page counts as grown (a 100k-row chat grown live takes
  * ~200k; opening one fresh takes a few hundred). */
@@ -30,6 +40,8 @@ export const RECHECK_MS = 15_000;
 export const MIN_GAP_MS = 5 * 60_000;
 /** sessionStorage (it survives the reload): when this tab last rebuilt. */
 export const LAST_REBUILD_KEY = "cmux.hiddenRebuild.at";
+/** Host op: whether the person can see this page now (`{}` → `{inSight}`). */
+export const PAGE_SIGHT_OP = "cmux.page.sight";
 
 let frames = 0;
 
@@ -57,6 +69,23 @@ export interface HiddenRebuildOptions {
   reload?: () => void;
   /** The page's timers (tests drive them by hand). */
   timers?: HiddenRebuildTimers;
+  /** Asks the host whether the person can see the page: true in sight, false out of sight, null when
+   * the host does not know the op (an older app: the page goes by its own visibility, as before). A
+   * rejection keeps the page. Default: `cmux.page.sight` on the page host client. */
+  askHost?: () => Promise<boolean | null>;
+}
+
+/** `cmux.page.sight` on the page host: true in sight, false out of sight, null for a host without the op. */
+export async function askHostSight(): Promise<boolean | null> {
+  const client = pageHostClient();
+  if (!client) return null;
+  try {
+    const reply = await client.call<{ inSight?: unknown }>(PAGE_SIGHT_OP, {});
+    return reply?.inSight !== false;
+  } catch (error) {
+    if (isPageError(error) && error.code === "cmux.protocol.unknown_op") return null;
+    throw error;
+  }
 }
 
 export interface HiddenRebuildTimers {
@@ -88,12 +117,15 @@ export function installHiddenRebuild(doc: Document = document, options: HiddenRe
   const recheckMs = options.recheckMs ?? RECHECK_MS;
   const minGapMs = options.minGapMs ?? MIN_GAP_MS;
   const now = options.now ?? Date.now;
+  const askHost = options.askHost ?? askHostSight;
   const reload = options.reload ?? (() => view.location.reload());
   const timers: HiddenRebuildTimers = options.timers ?? {
     set: (run, ms) => view.setTimeout(run, ms),
     clear: (id) => view.clearTimeout(id),
   };
   let timer: number | undefined;
+  // Bumped by every visibility change and the uninstall: a host answer for an older look is dropped.
+  let epoch = 0;
   const clear = () => {
     if (timer !== undefined) timers.clear(timer);
     timer = undefined;
@@ -103,6 +135,21 @@ export function installHiddenRebuild(doc: Document = document, options: HiddenRe
     const block = rebuildBlock(doc, grownFrames, minGapMs, now());
     if (block === "shown") return;
     if (block) return void (timer = timers.set(look, recheckMs));
+    const asked = epoch;
+    askHost().then(
+      (inSight) => {
+        if (asked !== epoch) return;
+        if (inSight === true) return void (timer = timers.set(look, recheckMs));
+        rebuild();
+      },
+      () => {
+        if (asked === epoch) timer = timers.set(look, recheckMs);
+      },
+    );
+  };
+  const rebuild = () => {
+    // The page may have come back while the host answered.
+    if (rebuildBlock(doc, grownFrames, minGapMs, now())) return void (timer = timers.set(look, recheckMs));
     try {
       view.sessionStorage.setItem(LAST_REBUILD_KEY, String(now()));
     } catch {
@@ -113,12 +160,14 @@ export function installHiddenRebuild(doc: Document = document, options: HiddenRe
     reload();
   };
   const changed = () => {
+    epoch++;
     clear();
     if (!pageDrawn(doc)) timer = timers.set(look, hiddenMs);
   };
   doc.addEventListener("visibilitychange", changed);
   changed();
   return () => {
+    epoch++;
     clear();
     doc.removeEventListener("visibilitychange", changed);
   };
