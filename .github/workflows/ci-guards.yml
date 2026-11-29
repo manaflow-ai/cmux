@@ -452,6 +452,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_advisory_job_names.py
 
+      - name: Validate the ad hoc seal re-signs the copy's bundled daemon
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_adhoc_seal_tools.py
+
       - name: Validate motion frames dispatch
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_motion_frames_dispatch.py
