@@ -156,7 +156,11 @@ async fn new(daemon: &Arc<Client>, args: &Value) -> Value {
                 .await
                 .ok()
                 .and_then(Result::ok);
-            tokio::spawn(late_start(name.clone(), argv, run, id.clone()));
+            // Owned by this MCP server's process: its end ends the wait (its own bound: LATE_WAIT).
+            static LATE: std::sync::OnceLock<cmux_scope::Scope> = std::sync::OnceLock::new();
+            let late = LATE.get_or_init(|| cmux_scope::Scope::new("late new starts"));
+            let _task =
+                late.spawn_named("late new start", late_start(name.clone(), argv, run, id.clone()));
             return still_starting(&name, id.as_deref());
         }
     };
