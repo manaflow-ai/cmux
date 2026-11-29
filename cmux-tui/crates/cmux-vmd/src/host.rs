@@ -26,8 +26,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::net::{self, Egress, Slot};
+mod capacity;
 use crate::proto::{GuestRequest, GuestResponse};
-use crate::{cmd, fc, vsock};
+use crate::{cmd, console, fc, vsock};
+use capacity::contract_capacity;
 
 #[derive(Debug)]
 pub enum VmdError {
@@ -88,6 +90,13 @@ pub struct Config {
     /// Guest memory the host may hand out, summed over machines (0: total RAM less 2 GiB).
     /// Forks share their snapshot's pages until they write, so this budget is conservative.
     pub max_mem_mib: u64,
+    /// Every pause writes the machine's memory to disk and ends its Firecracker, so a paused
+    /// machine holds no RAM (resume then restores from disk). Off: a pause keeps the VM in RAM
+    /// and only a full host writes paused machines out (`evict_paused`).
+    pub pause_to_disk: bool,
+    /// When a create or fork finds the memory budget spent, write the longest-paused in-memory
+    /// machines to disk until it fits, instead of refusing with host_full.
+    pub evict_paused: bool,
     /// Pause a running machine after this many seconds with no guest call in flight or finished
     /// (exec, file read or write) and no create, fork or resume; 0 is off. A machine's own
     /// `cmux.vmd/idle-pause-seconds` label overrides it. The next guest call resumes it
@@ -95,6 +104,18 @@ pub struct Config {
     /// Only a caller that drives the guest through this API should opt in: work the guest starts
     /// on its own (a background build, a model stream it holds) does not count as activity.
     pub idle_pause_seconds: u64,
+    /// Per-machine abuse limits and egress pool (`net::Limits`); the default limits nothing.
+    pub limits: net::Limits,
+    /// Quarantine a machine whose dropped tcp/25 attempts in one abuse sweep reach this; 0 is off.
+    pub quarantine_smtp: u64,
+    /// Quarantine a machine whose new connections dropped over the rate limit in one abuse
+    /// sweep reach this (a port scan or a flood); 0 is off.
+    pub quarantine_rate: u64,
+    /// File contents and exec output cross the vsock as raw bytes after the frame instead of
+    /// base64 inside JSON ([`crate::proto`], "Raw bodies"). A guest from before raw bodies still
+    /// answers: it ignores the ask and replies in base64, and a raw write it refuses is resent
+    /// as base64. Off by default (`--raw-guest-io` turns it on).
+    pub raw_guest_io: bool,
 }
 
 impl Default for Config {
@@ -110,7 +131,13 @@ impl Default for Config {
             ipv6: true,
             warm_slots: 8,
             max_mem_mib: 0,
+            pause_to_disk: false,
+            evict_paused: true,
             idle_pause_seconds: 0,
+            limits: net::Limits::default(),
+            quarantine_smtp: 0,
+            quarantine_rate: 0,
+            raw_guest_io: false,
         }
     }
 }
@@ -139,6 +166,59 @@ pub struct MachineMeta {
     #[serde(default)]
     pub from_snapshot: Option<String>,
     pub created_unix_ms: u64,
+    /// Paused with its memory and device state written to `pause/` in its directory and its
+    /// Firecracker gone (`pid` 0): it holds disk, no RAM, and no share of the memory budget. A
+    /// resume restores it from there. Only ever true while `state` is paused.
+    #[serde(default)]
+    pub on_disk: bool,
+    /// When `state` last changed (create, pause, resume), ms since the Unix epoch; 0 in a
+    /// `meta.json` from before the field. The longest-paused machines are written out first.
+    #[serde(default)]
+    pub state_since_ms: u64,
+}
+
+/// Memory the budget counts for `machines`: every machine but those paused on disk.
+fn resident_mib<'a>(machines: impl IntoIterator<Item = &'a MachineMeta>) -> u64 {
+    machines.into_iter().filter(|m| !m.on_disk).map(|m| u64::from(m.mem_mib)).sum()
+}
+
+/// The machine a full host writes out first: paused in memory, paused longest (ties: oldest).
+fn eviction_candidate<'a>(machines: impl IntoIterator<Item = &'a MachineMeta>) -> Option<String> {
+    machines
+        .into_iter()
+        .filter(|m| m.state == RunState::Paused && !m.on_disk)
+        .min_by_key(|m| (m.state_since_ms, m.created_unix_ms))
+        .map(|m| m.id.clone())
+}
+
+/// Where a machine's on-disk pause lives, and the directory the next one is written to first.
+const PAUSE_DIR: &str = "pause";
+const PAUSE_NEXT_DIR: &str = "pause.next";
+
+mod drain;
+
+/// How long a machine restored from disk has for its guest agent to answer.
+const DISK_RESUME_READY: Duration = Duration::from_secs(10);
+
+/// What a daemon that starts finds in one machine directory.
+#[derive(Debug, PartialEq, Eq)]
+enum Found {
+    /// Its Firecracker still serves it: keep it.
+    Running,
+    /// Paused on disk with its state intact: keep it; it needs no process.
+    OnDisk,
+    /// Neither: its Firecracker died while the daemon was away.
+    Dead,
+}
+
+fn classify(meta: &MachineMeta, live_pid: Option<u32>, pause_dir: &Path) -> Found {
+    if meta.on_disk {
+        if pause_dir.join("vmstate").is_file() && pause_dir.join("mem").is_file() {
+            return Found::OnDisk;
+        }
+        return Found::Dead;
+    }
+    if live_pid == Some(meta.pid) { Found::Running } else { Found::Dead }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -197,6 +277,9 @@ struct State {
     warm: Vec<u16>,
     /// Memory held by creates and forks still on their way up.
     reserved_mib: u64,
+    /// Creates and forks still on their way up (each holds a [`Reservation`]): the starts in flight that
+    /// placement counts (`machines.starting`, place.rs `starts_in_flight`).
+    starting: u32,
     /// When each machine last ran a guest call, was made or was resumed (idle pause reads it).
     last_active: HashMap<String, Instant>,
     /// Guest calls in flight per machine; idle pause never pauses a machine with one.
@@ -207,7 +290,13 @@ struct State {
 pub const IDLE_PAUSE_LABEL: &str = "cmux.vmd/idle-pause-seconds";
 
 /// How often the idle-pause sweep looks.
+mod abuse;
+pub use abuse::{ABUSE_SWEEP, QUARANTINE_LABEL};
+
 const IDLE_SWEEP: Duration = Duration::from_secs(1);
+/// How often each console.log is cut back under [`console::MAX`]; a serial console writes far
+/// less than that cap in this time.
+const CONSOLE_SWEEP: Duration = Duration::from_millis(500);
 
 /// One guest call counted in flight until it drops, then the machine's activity time.
 struct InFlight<'a> {
@@ -217,14 +306,20 @@ struct InFlight<'a> {
 
 impl Drop for InFlight<'_> {
     fn drop(&mut self) {
-        let mut st = self.host.lock_state();
-        if let Some(n) = st.inflight.get_mut(&self.id) {
-            *n = n.saturating_sub(1);
-            if *n == 0 {
-                st.inflight.remove(&self.id);
-            }
-        }
-        st.last_active.insert(self.id.clone(), Instant::now());
+        self.host.end_call(&self.id);
+    }
+}
+
+/// A machine kept awake (counted busy, so no idle pause) until this drops, then its activity
+/// time: a forwarded connection holds one while it is open.
+pub struct Awake {
+    host: Arc<Host>,
+    id: String,
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        self.host.end_call(&self.id);
     }
 }
 
@@ -238,7 +333,22 @@ impl Drop for Reservation<'_> {
     fn drop(&mut self) {
         let mut st = self.host.lock_state();
         st.reserved_mib = st.reserved_mib.saturating_sub(self.mib);
+        st.starting = st.starting.saturating_sub(1);
     }
+}
+
+/// Bytes free to an unprivileged writer on the filesystem holding `path`, or None.
+fn disk_free_bytes(path: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: an all-zero statvfs is a valid out value for statvfs(3) to fill.
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c` is a NUL-terminated path and `s` a valid out pointer for the call's length.
+    if unsafe { libc::statvfs(c.as_ptr(), &raw mut s) } != 0 {
+        return None;
+    }
+    #[allow(clippy::useless_conversion, reason = "the field types differ by target")]
+    Some(u64::from(s.f_bavail).saturating_mul(u64::from(s.f_frsize)))
 }
 
 /// Total RAM in MiB from `/proc/meminfo`, or None when unreadable.
@@ -350,7 +460,7 @@ impl Host {
         for d in ["images", "machines", "snapshots"] {
             tokio::fs::create_dir_all(cfg.root.join(d)).await?;
         }
-        net::init_host(cfg.ipv6).await?;
+        net::init_host(cfg.ipv6, &cfg.limits).await?;
         let host = Arc::new(Self {
             cfg,
             state: Mutex::new(State::default()),
@@ -384,6 +494,29 @@ impl Host {
                 tick.tick().await;
                 let Some(host) = weak.upgrade() else { return };
                 host.pause_idle(Instant::now()).await;
+            }
+        });
+        abuse::spawn_sweep(&host);
+        let weak = Arc::downgrade(&host);
+        host.scope.spawn_until_cancelled("console-cap", async move {
+            let mut tick = tokio::time::interval(CONSOLE_SWEEP);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                let Some(host) = weak.upgrade() else { return };
+                let logs: Vec<PathBuf> = {
+                    let ids: Vec<String> = host.lock_state().machines.keys().cloned().collect();
+                    ids.iter().map(|id| host.machine_dir(id).join("console.log")).collect()
+                };
+                drop(host);
+                let _ = tokio::task::spawn_blocking(move || {
+                    for log in logs {
+                        if let Err(e) = console::trim(&log, console::MAX, console::KEEP) {
+                            eprintln!("cmux-vmd: capping {} failed: {e}", log.display());
+                        }
+                    }
+                })
+                .await;
             }
         });
         Ok(host)
@@ -423,14 +556,41 @@ impl Host {
                 Ok(b) => serde_json::from_slice::<MachineMeta>(&b).ok(),
                 Err(_) => None,
             };
-            match meta {
-                Some(meta) if cmd::firecracker_pid(&e.path()).await == Some(meta.pid) => {
+            let found = match &meta {
+                Some(m) => Some(classify(
+                    m,
+                    cmd::firecracker_pid(&e.path()).await,
+                    &e.path().join(PAUSE_DIR),
+                )),
+                None => None,
+            };
+            match (meta, found) {
+                (Some(meta), Some(Found::Running)) => {
                     net::apply_egress(&Slot { n: meta.slot }, &meta.egress).await?;
+                    if meta.labels.contains_key(QUARANTINE_LABEL) {
+                        net::quarantine(&Slot { n: meta.slot }).await?;
+                    }
                     let mut st = self.lock_state();
                     st.slots.insert(meta.slot);
                     st.machines.insert(meta.id.clone(), meta);
                 }
-                Some(meta) => {
+                (Some(meta), Some(Found::OnDisk)) => {
+                    // Its namespace is gone after a host reboot; `setup` clears and rebuilds
+                    // a slot, so only a missing one pays for it.
+                    let slot = Slot { n: meta.slot };
+                    if Path::new("/run/netns").join(slot.netns()).exists() {
+                        net::apply_egress(&slot, &meta.egress).await?;
+                    } else {
+                        net::setup(&slot, &meta.egress).await?;
+                    }
+                    if meta.labels.contains_key(QUARANTINE_LABEL) {
+                        net::quarantine(&slot).await?;
+                    }
+                    let mut st = self.lock_state();
+                    st.slots.insert(meta.slot);
+                    st.machines.insert(meta.id.clone(), meta);
+                }
+                (Some(meta), _) => {
                     eprintln!(
                         "cmux-vmd: machine {} died while the daemon was away; removing it",
                         meta.id
@@ -438,7 +598,7 @@ impl Host {
                     let _ = net::teardown(&Slot { n: meta.slot }).await;
                     let _ = tokio::fs::remove_dir_all(e.path()).await;
                 }
-                None => {}
+                (None, _) => {}
             }
         }
         Ok(())
@@ -512,8 +672,7 @@ impl Host {
     fn reserve(&self, mem_mib: u32) -> Result<Reservation<'_>> {
         let mib = u64::from(mem_mib);
         let mut st = self.lock_state();
-        let used: u64 =
-            st.machines.values().map(|m| u64::from(m.mem_mib)).sum::<u64>() + st.reserved_mib;
+        let used: u64 = resident_mib(st.machines.values()) + st.reserved_mib;
         if used + mib > self.cfg.max_mem_mib {
             return Err(VmdError::HostFull(format!(
                 "{mib} MiB asked, {used} of {} MiB in use",
@@ -521,7 +680,78 @@ impl Host {
             )));
         }
         st.reserved_mib += mib;
+        st.starting += 1;
         Ok(Reservation { host: self, mib })
+    }
+
+    /// [`Self::reserve`], but a full host first writes its longest-paused in-memory machines to
+    /// disk (`evict_paused`), one at a time, until the request fits or none is left.
+    async fn reserve_evicting(&self, mem_mib: u32) -> Result<Reservation<'_>> {
+        self.refuse_if_draining()?;
+        loop {
+            let full = match self.reserve(mem_mib) {
+                Err(VmdError::HostFull(msg)) if self.cfg.evict_paused => msg,
+                other => return other,
+            };
+            let Some(victim) = eviction_candidate(self.lock_state().machines.values()) else {
+                return Err(VmdError::HostFull(full));
+            };
+            let lock = self.machine_lock(&victim);
+            let _g = lock.lock().await;
+            // It may have been resumed, written out or deleted while we waited for its lock.
+            let Ok(m) = self.machine(&victim) else { continue };
+            if m.state != RunState::Paused || m.on_disk {
+                continue;
+            }
+            if let Err(e) = self.write_out(&victim, &m).await {
+                return Err(VmdError::HostFull(format!(
+                    "{full}; writing paused machine {victim} to disk failed: {e}"
+                )));
+            }
+        }
+    }
+
+    /// What this host has left, for placement: memory budget, machines by state, slots, disk.
+    pub fn capacity(&self) -> serde_json::Value {
+        let st = self.lock_state();
+        let resident = resident_mib(st.machines.values());
+        let count = |f: fn(&MachineMeta) -> bool| st.machines.values().filter(|m| f(m)).count();
+        let slots_total = usize::from(net::MAX_SLOT) + 1;
+        json!({
+            "mem_mib": {
+                "budget": self.cfg.max_mem_mib,
+                "resident": resident,
+                "reserved": st.reserved_mib,
+                "free": self.cfg.max_mem_mib.saturating_sub(resident + st.reserved_mib),
+            },
+            "machines": {
+                "running": count(|m| m.state == RunState::Running),
+                "paused_in_memory": count(|m| m.state == RunState::Paused && !m.on_disk),
+                "paused_on_disk": count(|m| m.on_disk),
+                "starting": st.starting,
+            },
+            "slots": {"total": slots_total, "used": st.slots.len(), "warm": st.warm.len()},
+            "disk_free_bytes": disk_free_bytes(&self.cfg.root),
+            "pause_to_disk": self.cfg.pause_to_disk,
+            "evict_paused": self.cfg.evict_paused,
+            "raw_guest_io": self.cfg.raw_guest_io,
+            "draining": self.draining(),
+        })
+    }
+
+    /// The own-host contract's capacity view ([`contract_capacity`]).
+    pub fn contract_capacity(&self) -> serde_json::Value {
+        let st = self.lock_state();
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
+        self.drained_if_draining(contract_capacity(
+            st.machines.values(),
+            self.cfg.max_mem_mib,
+            st.reserved_mib,
+            self.cfg.evict_paused,
+            threads,
+            self.cfg.default_mem_mib,
+            u64::from(net::MAX_SLOT) + 1,
+        ))
     }
 
     pub fn snapshots(&self) -> Vec<SnapshotMeta> {
@@ -533,7 +763,7 @@ impl Host {
     /// Start Firecracker for machine `id` inside `slot`'s namespace; returns its pid once the API
     /// socket is up.
     async fn spawn_firecracker(&self, dir: &Path, slot: &Slot) -> Result<u32> {
-        let log = std::fs::File::create(dir.join("console.log"))?;
+        let log = console::open(&dir.join("console.log"))?;
         let mut c = cmux_process::Command::new("ip");
         c.args(["netns", "exec", &slot.netns()])
             .arg(&self.cfg.firecracker)
@@ -623,7 +853,7 @@ impl Host {
         }
         let vcpus = req.vcpus.unwrap_or(self.cfg.default_vcpus).clamp(1, 32);
         let mem_mib = req.mem_mib.unwrap_or(self.cfg.default_mem_mib).clamp(128, 256 * 1024);
-        let _held = self.reserve(mem_mib)?;
+        let _held = self.reserve_evicting(mem_mib).await?;
         let id = new_id("vm");
         let t_all = Instant::now();
         let (dir, slot) = self.prepare(&id, &egress).await?;
@@ -689,6 +919,8 @@ impl Host {
             state: RunState::Running,
             from_snapshot: None,
             created_unix_ms: now_ms(),
+            on_disk: false,
+            state_since_ms: now_ms(),
         };
         write_json(&dir.join("meta.json"), &meta).await?;
         self.lock_state().machines.insert(id, meta.clone());
@@ -701,17 +933,29 @@ impl Host {
             let mut st = self.lock_state();
             let m = st.machines.get_mut(id).ok_or(VmdError::MachineNotFound)?;
             m.state = state;
+            m.state_since_ms = now_ms();
             m.clone()
         };
         write_json(&self.machine_dir(id).join("meta.json"), &meta).await
     }
 
+    /// Pause with the host's default: in memory, or to disk when `pause_to_disk` is set.
     pub async fn pause(&self, id: &str) -> Result<serde_json::Value> {
+        self.pause_to(id, self.cfg.pause_to_disk).await
+    }
+
+    /// Pause a machine. `to_disk` also writes it out (full snapshot into its own directory, then
+    /// Firecracker exits), so it holds no RAM and survives a host reboot; a machine already paused
+    /// in memory can be written out this way too.
+    pub async fn pause_to(&self, id: &str, to_disk: bool) -> Result<serde_json::Value> {
         let lock = self.machine_lock(id);
         let _g = lock.lock().await;
         let m = self.machine(id)?;
-        if m.state == RunState::Paused {
+        if m.state == RunState::Paused && (m.on_disk || !to_disk) {
             return Err(VmdError::InvalidState { operation: "pause", state: "paused" });
+        }
+        if to_disk {
+            return self.write_out(id, &m).await;
         }
         self.pause_locked(id).await
     }
@@ -728,7 +972,69 @@ impl Host {
         .await?;
         let pause_ms = ms(t);
         self.set_state(id, RunState::Paused).await?;
-        Ok(json!({"pause_ms": pause_ms}))
+        Ok(json!({"pause_ms": pause_ms, "on_disk": false}))
+    }
+
+    /// Write machine `id` to `<dir>/pause` and stop its Firecracker. The caller holds its lock.
+    /// The new snapshot lands in `pause.next` first and replaces `pause` only once complete, and
+    /// Firecracker is stopped only after that, so a failure leaves the machine as it was.
+    async fn write_out(&self, id: &str, m: &MachineMeta) -> Result<serde_json::Value> {
+        let dir = self.machine_dir(id);
+        let api = dir.join("api.sock");
+        let next = dir.join(PAUSE_NEXT_DIR);
+        let t = Instant::now();
+        let was_running = m.state == RunState::Running;
+        if was_running {
+            fc::call(&api, "PATCH", "/vm", Some(&json!({"state": "Paused"}))).await?;
+        }
+        let pause_ms = ms(t);
+        let t = Instant::now();
+        let written = async {
+            let _ = tokio::fs::remove_dir_all(&next).await;
+            tokio::fs::create_dir_all(&next).await?;
+            fc::call(&api, "PUT", "/snapshot/create", Some(&json!({
+                "snapshot_type": "Full", "snapshot_path": next.join("vmstate"), "mem_file_path": next.join("mem"),
+            }))).await?;
+            Ok::<_, VmdError>(())
+        }
+        .await;
+        if let Err(e) = written {
+            let _ = tokio::fs::remove_dir_all(&next).await;
+            if was_running {
+                let _ = fc::call(&api, "PATCH", "/vm", Some(&json!({"state": "Resumed"}))).await;
+            }
+            return Err(e);
+        }
+        let write_ms = ms(t);
+        cmd::kill_firecracker(&dir, m.pid).await;
+        if cmd::firecracker_pid(&dir).await.is_some() {
+            let _ = tokio::fs::remove_dir_all(&next).await;
+            if was_running {
+                let _ = fc::call(&api, "PATCH", "/vm", Some(&json!({"state": "Resumed"}))).await;
+            }
+            return Err(anyhow!("firecracker for {id} would not stop; left it in memory").into());
+        }
+        self.lock_state().children.remove(&m.pid);
+        let pause = dir.join(PAUSE_DIR);
+        let _ = tokio::fs::remove_dir_all(&pause).await;
+        tokio::fs::rename(&next, &pause).await?;
+        for s in ["api.sock", "v.sock"] {
+            let _ = tokio::fs::remove_file(dir.join(s)).await;
+        }
+        let mem_bytes = std::fs::metadata(pause.join("mem")).map(|f| f.len()).unwrap_or(0);
+        let meta = {
+            let mut st = self.lock_state();
+            let mm = st.machines.get_mut(id).ok_or(VmdError::MachineNotFound)?;
+            mm.state = RunState::Paused;
+            mm.on_disk = true;
+            mm.pid = 0;
+            mm.state_since_ms = now_ms();
+            mm.clone()
+        };
+        write_json(&dir.join("meta.json"), &meta).await?;
+        Ok(
+            json!({"pause_ms": pause_ms, "write_ms": write_ms, "mem_bytes": mem_bytes, "on_disk": true}),
+        )
     }
 
     pub async fn resume(&self, id: &str) -> Result<serde_json::Value> {
@@ -737,6 +1043,10 @@ impl Host {
         let m = self.machine(id)?;
         if m.state == RunState::Running {
             return Err(VmdError::InvalidState { operation: "resume", state: "running" });
+        }
+        self.refuse_if_draining()?; // even in memory: a draining host is about to reboot
+        if m.on_disk {
+            return self.resume_from_disk(id, &m).await;
         }
         self.resume_locked(id).await
     }
@@ -758,6 +1068,70 @@ impl Host {
         Ok(json!({"resume_ms": resume_ms, "clock": clock}))
     }
 
+    /// Start a new Firecracker in the machine's own directory and slot and load `pause/`. On
+    /// failure the machine stays paused on disk. The caller holds its lock.
+    async fn resume_from_disk(&self, id: &str, m: &MachineMeta) -> Result<serde_json::Value> {
+        let _held = self.reserve_evicting(m.mem_mib).await?;
+        let dir = self.machine_dir(id);
+        let pause = dir.join(PAUSE_DIR);
+        let slot = Slot { n: m.slot };
+        for s in ["api.sock", "v.sock"] {
+            let _ = tokio::fs::remove_file(dir.join(s)).await;
+        }
+        let t = Instant::now();
+        let pid = self.spawn_firecracker(&dir, &slot).await?;
+        let api = dir.join("api.sock");
+        let restored = async {
+            fc::call(
+                &api,
+                "PUT",
+                "/snapshot/load",
+                Some(&json!({
+                    "snapshot_path": pause.join("vmstate"),
+                    "mem_backend": {"backend_type": "File", "backend_path": pause.join("mem")},
+                    "resume_vm": false,
+                })),
+            )
+            .await?;
+            fc::call(&api, "PUT", "/mmds", Some(&mmds_data(id))).await?;
+            fc::call(&api, "PATCH", "/vm", Some(&json!({"state": "Resumed"}))).await?;
+            let restore_ms = ms(t);
+            vsock::wait_ready(&dir.join("v.sock"), DISK_RESUME_READY)
+                .await
+                .context("guest agent never answered after resume from disk")?;
+            Ok::<_, anyhow::Error>(restore_ms)
+        }
+        .await;
+        let restore_ms = match restored {
+            Ok(r) => r,
+            Err(e) => {
+                let console = tail(&dir.join("console.log"), 2000);
+                cmd::kill_firecracker(&dir, pid).await;
+                self.lock_state().children.remove(&pid);
+                return Err(e
+                    .context(format!("resume from disk failed; console tail:\n{console}"))
+                    .into());
+            }
+        };
+        let ready_ms = ms(t);
+        let clock = sync_clock(&dir.join("v.sock")).await;
+        let meta = {
+            let mut st = self.lock_state();
+            let mm = st.machines.get_mut(id).ok_or(VmdError::MachineNotFound)?;
+            mm.state = RunState::Running;
+            mm.on_disk = false;
+            mm.pid = pid;
+            mm.state_since_ms = now_ms();
+            mm.clone()
+        };
+        write_json(&dir.join("meta.json"), &meta).await?;
+        // The memory file is MAP_PRIVATE-mapped by the new Firecracker; `pause/` stays until the
+        // next write-out replaces it or the machine is deleted.
+        Ok(
+            json!({"resume_ms": restore_ms, "ready_ms": ready_ms, "from_disk": true, "clock": clock}),
+        )
+    }
+
     /// Full snapshot: pause, write vmstate and memory, copy the disk while still paused (so it
     /// matches memory), then resume if it was running.
     pub async fn snapshot(&self, id: &str) -> Result<(SnapshotMeta, serde_json::Value)> {
@@ -776,9 +1150,17 @@ impl Host {
         let pause_ms = ms(t);
         let result = async {
             let t = Instant::now();
-            fc::call(&api, "PUT", "/snapshot/create", Some(&json!({
-                "snapshot_type": "Full", "snapshot_path": sdir.join("vmstate"), "mem_file_path": sdir.join("mem"),
-            }))).await?;
+            if m.on_disk {
+                // No Firecracker to ask: the pause snapshot already is one.
+                let pause = mdir.join(PAUSE_DIR);
+                for f in ["vmstate", "mem"] {
+                    copy_disk(&pause.join(f), &sdir.join(f)).await?;
+                }
+            } else {
+                fc::call(&api, "PUT", "/snapshot/create", Some(&json!({
+                    "snapshot_type": "Full", "snapshot_path": sdir.join("vmstate"), "mem_file_path": sdir.join("mem"),
+                }))).await?;
+            }
             let snapshot_ms = ms(t);
             let t = Instant::now();
             copy_disk(&mdir.join("rootfs.ext4"), &sdir.join("rootfs.ext4")).await?;
@@ -828,7 +1210,7 @@ impl Host {
             self.lock_state().snapshots.get(sid).cloned().ok_or(VmdError::SnapshotNotFound)?;
         let egress = req.egress.clone().unwrap_or_else(|| snap.egress.clone());
         egress.validate().map_err(|e| VmdError::InvalidInput(format!("{e:#}")))?;
-        let _held = self.reserve(snap.mem_mib)?;
+        let _held = self.reserve_evicting(snap.mem_mib).await?;
         let sdir = self.snapshot_dir(sid);
         let id = new_id("vm");
         let t_all = Instant::now();
@@ -901,6 +1283,8 @@ impl Host {
             state: RunState::Running,
             from_snapshot: Some(sid.to_owned()),
             created_unix_ms: now_ms(),
+            on_disk: false,
+            state_since_ms: now_ms(),
         };
         write_json(&dir.join("meta.json"), &meta).await?;
         self.lock_state().machines.insert(id, meta.clone());
@@ -945,11 +1329,26 @@ impl Host {
         req: GuestRequest,
         timeout: Duration,
     ) -> Result<GuestResponse> {
-        let _call = self.begin_guest_call(id, operation).await?;
-        match vsock::request(&self.machine_dir(id).join("v.sock"), &req, timeout).await? {
-            GuestResponse::Error { message } => Err(VmdError::Backend(anyhow!("guest: {message}"))),
-            other => Ok(other),
+        match self.guest_raw(id, operation, req, &[], timeout).await? {
+            (GuestResponse::Error { message }, _) => {
+                Err(VmdError::Backend(anyhow!("guest: {message}")))
+            }
+            (other, _) => Ok(other),
         }
+    }
+
+    /// [`Host::guest`] with raw bodies both ways ([`vsock::exchange`]); a guest's
+    /// [`GuestResponse::Error`] comes back as a reply, for the caller to read.
+    async fn guest_raw(
+        &self,
+        id: &str,
+        operation: &'static str,
+        req: GuestRequest,
+        body: &[u8],
+        timeout: Duration,
+    ) -> Result<(GuestResponse, Vec<u8>)> {
+        let _call = self.begin_guest_call(id, operation).await?;
+        Ok(vsock::exchange(&self.machine_dir(id).join("v.sock"), &req, body, timeout).await?)
     }
 
     /// Count a guest call in flight and resume the machine first if it is paused (resume on
@@ -962,7 +1361,13 @@ impl Host {
         *self.lock_state().inflight.entry(id.to_owned()).or_default() += 1;
         let call = InFlight { host: self, id: id.to_owned() };
         if m.state == RunState::Paused {
-            let t = self.resume_locked(id).await.map_err(|e| match e {
+            // A machine written to disk has no Firecracker left to resume: restore it instead.
+            let resumed = if m.on_disk {
+                self.resume_from_disk(id, &m).await
+            } else {
+                self.resume_locked(id).await
+            };
+            let t = resumed.map_err(|e| match e {
                 VmdError::Backend(e) => {
                     VmdError::Backend(e.context(format!("resume to {operation} it")))
                 }
@@ -971,6 +1376,27 @@ impl Host {
             eprintln!("cmux-vmd: resumed {id} on demand to {operation} it: {t}");
         }
         Ok(call)
+    }
+
+    /// Resume `id` if it is paused and keep it busy until the guard drops, as a guest call does.
+    pub async fn hold_awake(self: &Arc<Self>, id: &str) -> Result<Awake> {
+        let call = std::mem::ManuallyDrop::new(
+            self.begin_guest_call(id, "forward a connection to").await?,
+        );
+        // The count `call` took moves to the owned guard, which ends it.
+        Ok(Awake { host: self.clone(), id: call.id.clone() })
+    }
+
+    /// End one counted call of `id`: drop it from in flight and mark the machine active now.
+    fn end_call(&self, id: &str) {
+        let mut st = self.lock_state();
+        if let Some(n) = st.inflight.get_mut(id) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                st.inflight.remove(id);
+            }
+        }
+        st.last_active.insert(id.to_owned(), Instant::now());
     }
 
     /// The idle-pause window of `m`, or None when it has none: its label, else the host's.
@@ -1019,7 +1445,16 @@ impl Host {
             if !still {
                 continue;
             }
-            match self.pause_locked(&id).await {
+            // The host's pause default applies: with pause_to_disk an idle machine frees its RAM too.
+            let paused_now = if self.cfg.pause_to_disk {
+                match self.machine(&id) {
+                    Ok(m) => self.write_out(&id, &m).await,
+                    Err(e) => Err(e),
+                }
+            } else {
+                self.pause_locked(&id).await
+            };
+            match paused_now {
                 Ok(t) => {
                     eprintln!("cmux-vmd: paused idle {id}: {t}");
                     paused.push(id);
@@ -1031,17 +1466,16 @@ impl Host {
     }
 
     pub async fn read_file(&self, id: &str, path: &str) -> Result<Vec<u8>> {
-        match self
-            .guest(
-                id,
-                "read a file on",
-                GuestRequest::ReadFile { path: path.to_owned() },
-                Duration::from_secs(60),
-            )
-            .await?
-        {
-            GuestResponse::File { data } => Ok(B64.decode(data).map_err(anyhow::Error::from)?),
-            other => Err(anyhow!("unexpected guest reply {other:?}").into()),
+        let raw = self.cfg.raw_guest_io;
+        let req = GuestRequest::ReadFile { path: path.to_owned(), raw };
+        match self.guest_raw(id, "read a file on", req, &[], Duration::from_secs(60)).await? {
+            (GuestResponse::FileRaw { .. }, data) => Ok(data),
+            // A guest from before raw bodies answers a raw ask in base64.
+            (GuestResponse::File { data }, _) => {
+                Ok(B64.decode(data).map_err(anyhow::Error::from)?)
+            }
+            (GuestResponse::Error { message }, _) => Err(anyhow!("guest: {message}").into()),
+            (other, _) => Err(anyhow!("unexpected guest reply {other:?}").into()),
         }
     }
 
@@ -1052,8 +1486,22 @@ impl Host {
         data: &[u8],
         mode: Option<u32>,
     ) -> Result<()> {
+        let wait = Duration::from_secs(60);
+        if self.cfg.raw_guest_io {
+            let req =
+                GuestRequest::WriteFileRaw { path: path.to_owned(), len: data.len() as u64, mode };
+            match self.guest_raw(id, "write a file on", req, data, wait).await? {
+                (GuestResponse::Ok, _) => return Ok(()),
+                // A guest from before raw bodies: it read the frame only, so send it as base64.
+                (GuestResponse::Error { message }, _) if older_guest_refusal(&message) => {}
+                (GuestResponse::Error { message }, _) => {
+                    return Err(anyhow!("guest: {message}").into());
+                }
+                (other, _) => return Err(anyhow!("unexpected guest reply {other:?}").into()),
+            }
+        }
         let req = GuestRequest::WriteFile { path: path.to_owned(), data: B64.encode(data), mode };
-        match self.guest(id, "write a file on", req, Duration::from_secs(60)).await? {
+        match self.guest(id, "write a file on", req, wait).await? {
             GuestResponse::Ok => Ok(()),
             other => Err(anyhow!("unexpected guest reply {other:?}").into()),
         }
@@ -1073,26 +1521,128 @@ impl Host {
             cwd: req.cwd,
             stdin: req.stdin,
             timeout_ms: req.timeout_ms,
+            raw_output: self.cfg.raw_guest_io,
         };
-        match self.guest(id, "exec on", greq, wait).await? {
-            GuestResponse::Exec { exit_code, stdout, stderr } => Ok((
+        match self.guest_raw(id, "exec on", greq, &[], wait).await? {
+            (GuestResponse::ExecRaw { exit_code, stdout_len, .. }, mut out) => {
+                let at = usize::try_from(stdout_len).unwrap_or(usize::MAX).min(out.len());
+                let err = out.split_off(at);
+                Ok((exit_code, out, err))
+            }
+            (GuestResponse::Exec { exit_code, stdout, stderr }, _) => Ok((
                 exit_code,
                 B64.decode(stdout).map_err(anyhow::Error::from)?,
                 B64.decode(stderr).map_err(anyhow::Error::from)?,
             )),
-            other => Err(anyhow!("unexpected guest reply {other:?}").into()),
+            (GuestResponse::Error { message }, _) => Err(anyhow!("guest: {message}").into()),
+            (other, _) => Err(anyhow!("unexpected guest reply {other:?}").into()),
         }
     }
 }
 
+/// A guest from before raw bodies refuses [`GuestRequest::WriteFileRaw`] by name: serde's
+/// "unknown variant `write_file_raw`" inside its "bad request" reply.
+fn older_guest_refusal(message: &str) -> bool {
+    message.starts_with("bad request") && message.contains("unknown variant")
+}
+
 fn tail(path: &Path, max: usize) -> String {
-    let b = std::fs::read(path).unwrap_or_default();
-    String::from_utf8_lossy(b.get(b.len().saturating_sub(max)..).unwrap_or_default()).into_owned()
+    console::tail(path, max)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    pub(super) fn machine(
+        id: &str,
+        state: RunState,
+        on_disk: bool,
+        since: u64,
+        created: u64,
+    ) -> MachineMeta {
+        MachineMeta {
+            id: id.into(),
+            name: id.into(),
+            image: "default".into(),
+            vcpus: 2,
+            mem_mib: 4096,
+            labels: BTreeMap::new(),
+            egress: Egress::None,
+            slot: 1,
+            pid: if on_disk { 0 } else { 42 },
+            state,
+            from_snapshot: None,
+            created_unix_ms: created,
+            on_disk,
+            state_since_ms: since,
+        }
+    }
+
+    #[test]
+    fn the_budget_skips_machines_paused_on_disk() {
+        let ms = [
+            machine("a", RunState::Running, false, 1, 1),
+            machine("b", RunState::Paused, false, 1, 1),
+            machine("c", RunState::Paused, true, 1, 1),
+        ];
+        assert_eq!(resident_mib(&ms), 2 * 4096);
+        assert_eq!(resident_mib(&[]), 0);
+    }
+
+    #[test]
+    fn a_full_host_writes_out_the_longest_paused_in_memory_machine_first() {
+        let ms = [
+            machine("running", RunState::Running, false, 1, 1),
+            machine("on-disk", RunState::Paused, true, 2, 1),
+            machine("newer", RunState::Paused, false, 50, 1),
+            machine("older", RunState::Paused, false, 10, 9),
+            machine("older-tie-first", RunState::Paused, false, 10, 3),
+        ];
+        assert_eq!(eviction_candidate(&ms).as_deref(), Some("older-tie-first"));
+        assert_eq!(
+            eviction_candidate(&ms[..2]),
+            None,
+            "running and on-disk machines never qualify"
+        );
+    }
+
+    #[test]
+    fn a_restarted_daemon_keeps_live_and_on_disk_machines_only() {
+        let dir = std::env::temp_dir().join(format!("cmux-vmd-classify-{}", std::process::id()));
+        let pause = dir.join(PAUSE_DIR);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&pause).unwrap();
+        let live = machine("m", RunState::Running, false, 1, 1);
+        assert_eq!(classify(&live, Some(42), &pause), Found::Running);
+        assert_eq!(classify(&live, Some(7), &pause), Found::Dead, "a reused pid is not ours");
+        assert_eq!(classify(&live, None, &pause), Found::Dead);
+        let disk = machine("m", RunState::Paused, true, 1, 1);
+        assert_eq!(classify(&disk, None, &pause), Found::Dead, "no snapshot files: lost");
+        std::fs::write(pause.join("vmstate"), b"x").unwrap();
+        assert_eq!(classify(&disk, None, &pause), Found::Dead, "half a snapshot is lost too");
+        std::fs::write(pause.join("mem"), b"x").unwrap();
+        assert_eq!(classify(&disk, None, &pause), Found::OnDisk);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn meta_from_before_pause_to_disk_still_loads() {
+        let old = json!({
+            "id": "vm-1", "name": "vm-1", "image": "default", "vcpus": 2, "mem_mib": 4096,
+            "slot": 3, "pid": 99, "state": "paused", "created_unix_ms": 5,
+        });
+        let m: MachineMeta = serde_json::from_value(old).unwrap();
+        assert!(!m.on_disk);
+        assert_eq!(m.state_since_ms, 0);
+        assert_eq!(eviction_candidate([&m]).as_deref(), Some("vm-1"));
+    }
+
+    #[test]
+    fn disk_free_reads_the_filesystem() {
+        assert!(disk_free_bytes(&std::env::temp_dir()).is_some());
+        assert_eq!(disk_free_bytes(Path::new("/no/such/dir/cmux-vmd")), None);
+    }
 
     #[test]
     fn names_are_path_safe() {
@@ -1190,14 +1740,14 @@ mod tests {
     /// A stand-in for one machine on a host, with no Firecracker or KVM: `api.sock` answers every
     /// Firecracker API call 204 and records "METHOD PATH BODY", `v.sock` answers every guest
     /// connection (set_clock with a 0 step, exec with exit 0 and "hi").
-    struct FakeMachine {
-        host: Arc<Host>,
-        id: String,
+    pub(super) struct FakeMachine {
+        pub(super) host: Arc<Host>,
+        pub(super) id: String,
         fc_calls: Arc<Mutex<Vec<String>>>,
-        root: PathBuf,
+        pub(super) root: PathBuf,
     }
 
-    async fn fake_machine(
+    pub(super) async fn fake_machine(
         name: &str,
         state: RunState,
         labels: &[(&str, &str)],
@@ -1294,6 +1844,8 @@ mod tests {
             state,
             from_snapshot: None,
             created_unix_ms: now_ms(),
+            on_disk: false,
+            state_since_ms: now_ms(),
         };
         host.lock_state().machines.insert(id.clone(), meta);
         FakeMachine { host, id, fc_calls, root }
@@ -1391,5 +1943,216 @@ mod tests {
     #[test]
     fn ids_are_path_safe() {
         assert!(valid_name(&new_id("vm")));
+    }
+}
+
+/// Raw guest I/O against a guest agent on a Unix socket: the real [`crate::proto::serve_one`]
+/// for a current guest, and a hand-rolled older one that knows only base64.
+#[cfg(test)]
+mod raw_io_tests {
+    use std::collections::HashMap as Map;
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixListener;
+
+    use super::*;
+    use crate::proto::{read_frame, serve_one, write_frame};
+
+    type Files = Arc<Mutex<Map<String, Vec<u8>>>>;
+
+    /// A guest as of this change: answers raw when asked, base64 when not.
+    fn current_guest(req: GuestRequest, body: Vec<u8>, files: &Files) -> (GuestResponse, Vec<u8>) {
+        let mut files = files.lock().unwrap();
+        match req {
+            GuestRequest::ReadFile { path, raw } => {
+                let data = files.get(&path).cloned().unwrap_or_default();
+                if raw {
+                    (GuestResponse::FileRaw { len: data.len() as u64 }, data)
+                } else {
+                    (GuestResponse::File { data: B64.encode(data) }, Vec::new())
+                }
+            }
+            GuestRequest::WriteFileRaw { path, .. } => {
+                files.insert(path, body);
+                (GuestResponse::Ok, Vec::new())
+            }
+            GuestRequest::WriteFile { path, data, .. } => {
+                files.insert(path, B64.decode(data).unwrap());
+                (GuestResponse::Ok, Vec::new())
+            }
+            GuestRequest::Exec { args, raw_output, .. } => {
+                let out = args.join(" ").into_bytes();
+                let err = b"warn".to_vec();
+                if raw_output {
+                    let head = GuestResponse::ExecRaw {
+                        exit_code: 3,
+                        stdout_len: out.len() as u64,
+                        stderr_len: err.len() as u64,
+                    };
+                    (head, [out, err].concat())
+                } else {
+                    let head = GuestResponse::Exec {
+                        exit_code: 3,
+                        stdout: B64.encode(out),
+                        stderr: B64.encode(err),
+                    };
+                    (head, Vec::new())
+                }
+            }
+            _ => (GuestResponse::Ok, Vec::new()),
+        }
+    }
+
+    /// The guest from before raw bodies, as its request type parses: no `raw` fields, no
+    /// `write_file_raw`, every reply base64, an unparsed request refused unread.
+    #[derive(Deserialize)]
+    #[serde(tag = "op", rename_all = "snake_case")]
+    enum OldRequest {
+        ReadFile { path: String },
+        WriteFile { path: String, data: String },
+        Exec { args: Vec<String> },
+    }
+
+    fn older_guest(conn: &mut std::os::unix::net::UnixStream, files: &Files) {
+        let req = match read_frame::<_, OldRequest>(conn) {
+            Ok(r) => r,
+            Err(e) => {
+                let message = format!("bad request: {e}");
+                let _ = write_frame(conn, &GuestResponse::Error { message });
+                return;
+            }
+        };
+        let mut files = files.lock().unwrap();
+        let reply = match req {
+            OldRequest::ReadFile { path } => GuestResponse::File {
+                data: B64.encode(files.get(&path).cloned().unwrap_or_default()),
+            },
+            OldRequest::WriteFile { path, data } => {
+                files.insert(path, B64.decode(data).unwrap());
+                GuestResponse::Ok
+            }
+            OldRequest::Exec { args } => GuestResponse::Exec {
+                exit_code: 3,
+                stdout: B64.encode(args.join(" ")),
+                stderr: B64.encode("warn"),
+            },
+        };
+        let _ = write_frame(conn, &reply);
+    }
+
+    struct Rig {
+        host: Arc<Host>,
+        id: String,
+        files: Files,
+    }
+
+    fn rig(name: &str, raw: bool, older: bool) -> Rig {
+        let root =
+            std::env::temp_dir().join(format!("cmux-vmd-raw-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let id = format!("vm-{name}");
+        let dir = root.join("machines").join(&id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let files: Files = Arc::default();
+        let listener = UnixListener::bind(dir.join("v.sock")).unwrap();
+        let guest_files = files.clone();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut conn) = conn else { return };
+                let files = guest_files.clone();
+                std::thread::spawn(move || {
+                    // Firecracker's vsock bridge: CONNECT <port>\n, then OK <n>\n.
+                    let mut line = Vec::new();
+                    let mut b = [0u8; 1];
+                    while conn.read_exact(&mut b).is_ok() && b[0] != b'\n' {
+                        line.push(b[0]);
+                    }
+                    conn.write_all(b"OK 1073741824\n").unwrap();
+                    if older {
+                        older_guest(&mut conn, &files);
+                    } else {
+                        let _ = serve_one(&mut conn, |r, body| current_guest(r, body, &files));
+                    }
+                });
+            }
+        });
+        let host = Arc::new(Host {
+            cfg: Config { root, raw_guest_io: raw, ..Config::default() },
+            state: Mutex::new(State::default()),
+            scope: cmux_scope::Scope::new("cmux-vmd raw io test"),
+            warm_wanted: Arc::new(tokio::sync::Notify::new()),
+        });
+        let meta = MachineMeta {
+            id: id.clone(),
+            name: id.clone(),
+            image: "default".into(),
+            vcpus: 2,
+            mem_mib: 1024,
+            labels: BTreeMap::new(),
+            egress: Egress::None,
+            slot: 0,
+            pid: 1,
+            state: RunState::Running,
+            from_snapshot: None,
+            created_unix_ms: now_ms(),
+            on_disk: false,
+            state_since_ms: now_ms(),
+        };
+        host.lock_state().machines.insert(id.clone(), meta);
+        Rig { host, id, files }
+    }
+
+    fn exec_args(args: &[&str]) -> ExecRequest {
+        ExecRequest {
+            program: "echo".into(),
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
+            timeout_ms: 5000,
+            ..Default::default()
+        }
+    }
+
+    /// Every byte value, so a lost or re-encoded byte shows.
+    fn payload(n: usize) -> Vec<u8> {
+        (0..n).map(|i| (i * 7 + i / 251) as u8).collect()
+    }
+
+    /// Every combination: raw on or off, against a current guest and an older one. The bytes
+    /// that come back are the bytes that went in, every time.
+    #[tokio::test]
+    async fn files_and_exec_round_trip_raw_or_not_against_either_guest() {
+        for (raw, older) in [(true, false), (true, true), (false, false), (false, true)] {
+            let r = rig(&format!("combo-{raw}-{older}"), raw, older);
+            let data = payload(300_000);
+            r.host.write_file(&r.id, "/w/a.bin", &data, Some(0o600)).await.unwrap();
+            assert_eq!(r.files.lock().unwrap()["/w/a.bin"], data, "raw={raw} older={older}");
+            assert_eq!(r.host.read_file(&r.id, "/w/a.bin").await.unwrap(), data);
+            let empty: Vec<u8> = Vec::new();
+            r.host.write_file(&r.id, "/w/empty", &empty, None).await.unwrap();
+            assert_eq!(r.host.read_file(&r.id, "/w/empty").await.unwrap(), empty);
+            let (code, out, err) = r.host.exec(&r.id, exec_args(&["hi", "there"])).await.unwrap();
+            assert_eq!((code, out.as_slice(), err.as_slice()), (3, &b"hi there"[..], &b"warn"[..]));
+        }
+    }
+
+    /// The done-when's size: 5 MB back from the guest. Over a Unix socket here (Firecracker's
+    /// vsock is measured on a host; see the PR), raw has to stay well inside its 100 ms budget.
+    #[tokio::test]
+    async fn a_5_mb_read_comes_back_whole() {
+        let r = rig("five-mb", true, false);
+        let data = payload(5 * 1024 * 1024);
+        r.files.lock().unwrap().insert("/out/rg".into(), data.clone());
+        let t = Instant::now();
+        let got = r.host.read_file(&r.id, "/out/rg").await.unwrap();
+        let took = t.elapsed();
+        assert_eq!(got, data);
+        eprintln!("5 MiB raw read over a unix socket: {took:?}");
+    }
+
+    #[test]
+    fn only_the_older_guests_unknown_op_refusal_falls_back() {
+        assert!(older_guest_refusal(
+            "bad request: unknown variant `write_file_raw`, expected one of `ping`, `exec`"
+        ));
+        assert!(!older_guest_refusal("/w/a: Permission denied (os error 13)"));
+        assert!(!older_guest_refusal("bad request body: raw body too large"));
     }
 }

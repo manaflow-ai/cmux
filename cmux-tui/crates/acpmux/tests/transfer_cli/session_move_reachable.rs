@@ -58,9 +58,19 @@ import json, os, pathlib, signal, socket as net, sys, threading
 home = {home}
 socket = {socket}
 args = sys.argv[1:]
+{master}
 # session_move.rs PLAIN_SCRIPT, the folder a move makes on the target, by its exact text:
 # other scripts (the carry's APPLY_SCRIPT) also read `d` and `mkdir -p`.
 PLAIN = 'read -r d || exit 2; mkdir -p -- "$d"'
+# The host's master (`peer_ssh_channel.rs`): a login (`-f -N`) leaves its socket at `-S` and
+# exits; a forward over it (`-O forward`) is refused, so a stream falls back to `-W` (as on a
+# master that refuses forwards).
+if '-f' in args and '-N' in args:
+    if '-S' in args:
+        open(args[args.index('-S') + 1], 'a').close()
+    sys.exit(0)
+if '-O' in args and args[args.index('-O') + 1] == 'forward':
+    sys.exit(255)
 if '-W' in args:
     host, port = args[args.index('-W') + 1].rsplit(':', 1)
     s = net.create_connection((host, int(port)))
@@ -100,6 +110,7 @@ elif 'peer.token' in command:
 else:
     sys.exit(1)
 "#,
+        master = super::session_move::FAKE_SSH_MASTER,
         home = serde_json::to_string(&target.home.to_string_lossy()).unwrap(),
         socket = serde_json::to_string(&target.socket.to_string_lossy()).unwrap(),
     );
