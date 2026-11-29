@@ -13,7 +13,7 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin" "$tmp/cg/ci.slice/r2.service"
 printf '#!/bin/sh\necho "${FAKE_NPROC:-96}"\n' > "$tmp/bin/getconf"; chmod +x "$tmp/bin/getconf"
 echo "0::/ci.slice/r2.service" > "$tmp/proc-cgroup"
-printf 'MemTotal:       %d kB\n' $((512 * 1048576)) > "$tmp/meminfo"
+printf 'MemTotal:       %d kB\n' $((1024 * 1048576)) > "$tmp/meminfo"
 echo max > "$tmp/cg/memory.max"
 echo $((112 * 1073741824)) > "$tmp/cg/ci.slice/memory.max"
 export PATH="$tmp/bin:$PATH" CARGO_GROUPS_CGROUP_ROOT="$tmp/cg" CARGO_GROUPS_PROC_CGROUP="$tmp/proc-cgroup" CARGO_GROUPS_MEMINFO="$tmp/meminfo"
@@ -30,7 +30,7 @@ check "14 GiB cmux-linux slot" "$(FAKE_NPROC=8 bash "$script" 2>/dev/null)" 2
 # 2. Memory to spare (16 cores, 128 GiB): nothing, so cargo keeps every core.
 echo $((128 * 1073741824)) > "$tmp/cg/ci.slice/r2.service/memory.max"
 check "memory to spare" "$(FAKE_NPROC=16 bash "$script" 2>/dev/null)" ""
-# 3. No limit anywhere, or no /proc cgroup: nothing.
+# 3. No limit anywhere, or no /proc cgroup, on a host whose MemTotal (1 TiB) holds every core: nothing.
 echo max > "$tmp/cg/ci.slice/r2.service/memory.max"; echo max > "$tmp/cg/ci.slice/memory.max"
 check "uncapped" "$(bash "$script" 2>/dev/null)" ""
 check "no cgroup file" "$(CARGO_GROUPS_PROC_CGROUP="$tmp/none" bash "$script" 2>/dev/null)" ""
