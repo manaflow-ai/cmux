@@ -189,6 +189,32 @@ class GuardTests(unittest.TestCase):
         for leak in (TEAM, VM, logs.base.tag(TEAM), logs.base.tag(VM), "hunter2", "token=abc"):
             self.assertNotIn(leak, text)
 
+    def test_window_ranks_durable_object_cpu_by_rpc_method(self):
+        # Staging CloudDO answered "Durable Object is overloaded" in drill windows (2026-11-28): the window sums
+        # cpuTimeMs and wallTimeMs per shape and ranks the shapes in the header, so one read names the hot path.
+        def rpc(method, cpu, wall):
+            e = event("not json", status=200)
+            del e["$workers"]["event"]["request"], e["$workers"]["event"]["response"]
+            e["$workers"].update({"entrypoint": "CloudDO", "cpuTimeMs": cpu, "wallTimeMs": wall,
+                                  "event": {"rpcMethod": method}})
+            return e
+        evs = [rpc("machineGet", 3, 40), rpc("machineGet", 5, 60), rpc("advance", 120, 900),
+               rpc("team_abcdef12", 999, 1), rpc("has space", 999, 1)]
+        path = event_file({"service": PROD, "id": "window", "needles": "CloudDO"})
+        try:
+            code, _, _, upload = run_main(["--from", "2026-11-11T13:20:00Z", "--from-event", path],
+                                          response={"result": {"events": {"events": evs}}})
+        finally:
+            os.unlink(path)
+        self.assertEqual(code, 0)
+        _, header, rows = upload.call_args.args
+        ranked = [(r.get("rpc"), r["n"], r["cpu_ms"]) for r in header["cpu_by_shape"]]
+        self.assertEqual(ranked, [(None, 2, 1998), ("advance", 1, 120), ("machineGet", 2, 8)])
+        self.assertEqual({r.get("entry") for r in header["cpu_by_shape"]}, {"CloudDO"})
+        get = next(r for r in rows if r.get("rpc") == "machineGet")
+        self.assertEqual((get["n"], get["cpu_ms"], get["wall_ms"], get["cpu_max_ms"]), (2, 8, 100, 5))
+        self.assertNotIn("team_abcdef12", json.dumps([header, rows]))
+
     def test_cmux_vm_store_failure_keeps_its_sqlstate(self):
         # 2026-11-28 21:02Z: production "cmux-vm store query failed" rows read with no code; TOKEN dropped 53300.
         def store_line(code):
@@ -1163,7 +1189,9 @@ class TeamOfTests(unittest.TestCase):
         self.assertNotIn(VM, public)
         self.assertNotIn(TEAM, json.dumps([header, rows]))
 
-    def test_none_or_several_teams_refuse_before_a_team_query(self):
+    def test_none_or_several_teams_publish_the_machine_read(self):
+        """Run 46216484085 (2026-11-29): a 1-minute team_of read named 0 teams, exited 1 and showed on NOW as a base
+        red of feat-cmux-next; the machine's own lines, already fetched, are the read instead."""
         cases = {
             "none": [event({"msg": LISTED, "machine": VM})],
             "several": [event({"msg": LISTED, "machine": VM, "team": TEAM}),
@@ -1175,11 +1203,14 @@ class TeamOfTests(unittest.TestCase):
             with self.subTest(case=name):
                 code, out, query, up = run_main(self.args("team_of:" + VM),
                                                 response={"result": {"events": {"events": events}}})
-                self.assertIsInstance(code, SystemExit)
-                self.assertIn("not one", str(code))
-                self.assertNotIn(VM, str(code))
+                self.assertEqual(code, 0)
+                self.assertNotIn(VM, out)
                 self.assertEqual(query.call_count, 1)
-                up.assert_not_called()
+                header = up.call_args.args[1]
+                self.assertEqual(header["id_kind"], "vm")
+                self.assertEqual(header["id"], logs.base.tag(VM))
+                self.assertEqual(header["team_of"], logs.base.tag(VM))
+                self.assertNotEqual(header["team_of_teams"], 1)
 
     def test_refuses_on_cmux_vm_and_bad_forms(self):
         for ident, service in (("team_of:" + VM, VM_STAGING), ("team_of:" + TEAM, STAGING), ("team_of:", STAGING)):
