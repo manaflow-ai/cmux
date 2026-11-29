@@ -7,7 +7,7 @@
 //!   `goal_set`) and still `running`. A purge (the chat is gone, nothing to revive) and a chat an
 //!   import replaces (it did not end) send nothing.
 //! - It goes to the chat's owner, the session that started it: the lane link's parent, else the
-//!   meta's parent link ([`super::lane_fanout::parent_of`]: lineage, sub-session starter, creating
+//!   meta's parent link (`lane_fanout::parent_of`: lineage, sub-session starter, creating
 //!   agent), walked up past closed parents as an exit record is (`exit_notify.rs`); and to the
 //!   goal's readback address (`goal.extra.readback`) when it names one. A target that closed the
 //!   chat itself is not told: it knows.
@@ -45,7 +45,7 @@ pub(crate) fn address(m: &SessionMeta) -> String {
 /// Where the notice of chat `m` goes, first hop of each: its owner (`link_parent`, the lane
 /// link's, else its meta's parent link), then its goal's readback address; no repeats, not itself.
 pub(crate) fn targets(m: &SessionMeta, link_parent: Option<String>) -> Vec<String> {
-    let owner = link_parent.or_else(|| super::lane_fanout::parent_of(m));
+    let owner = link_parent.or_else(|| crate::hub::lane_fanout::parent_of(m));
     let readback = m
         .goal
         .as_ref()
@@ -115,7 +115,7 @@ pub(crate) fn prompt_id(m: &SessionMeta) -> String {
 impl Hub {
     /// Captures the `closed_undone` notice of `session`, closed by `closer` (its session, when an
     /// agent closed it), and sends it in the background (module docs). Call before `lane_retire`.
-    pub(super) fn chat_died_soon(&self, session: &Arc<Session>, closer: Option<String>) {
+    pub(in crate::hub) fn chat_died_soon(&self, session: &Arc<Session>, closer: Option<String>) {
         if session.replaced.load(Ordering::SeqCst) || session.purging.load(Ordering::SeqCst) {
             return;
         }
@@ -139,7 +139,7 @@ impl Hub {
                 let to = match hub.exit_route(&from, &first) {
                     Ok(r) => r.to,
                     Err(why) => {
-                        tracing::info!(session = %from, to = %first, "chat died notice not sent: {why}");
+                        tracing::info!(session = %from, to = %first, "chat died: not sent: {why}");
                         continue;
                     }
                 };
