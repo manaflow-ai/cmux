@@ -129,6 +129,19 @@ fn a_parked_runtimes_rest_is_neither_late_nor_a_stall() {
     assert!(steps.iter().all(|s| *s == Step::Fine), "{steps:?}");
 }
 
+/// A rest that ends at its bound, every worker still parked, is a runtime that ran every task it
+/// had: the beat is now (cmux20-bench, 2026-11-29: the beat stayed at the last park, so each
+/// 30 s rest bound read as a 30 s stall, logged a WARN and ran `sample` on an idle daemon).
+#[test]
+fn a_rest_that_ends_at_its_bound_on_a_parked_runtime_beats() {
+    HOOKED.store(true, Ordering::Relaxed);
+    BEAT_MS.store(0, Ordering::Relaxed);
+    let before = u64::try_from(origin().elapsed().as_millis()).unwrap();
+    assert!(rest_for(Duration::from_millis(50), || true), "it rested");
+    let beat = BEAT_MS.load(Ordering::Relaxed);
+    assert!(beat >= before + 40, "the beat stayed {beat} ms, the rest began at {before} ms");
+}
+
 /// 2026-11-28: all 17 "this whole process did not run" lines came right after a capture that took
 /// 5 to 87 s. A capture's own time is the watch's work, not the process stopping.
 #[test]

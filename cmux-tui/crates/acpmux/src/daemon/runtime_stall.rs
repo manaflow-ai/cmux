@@ -245,6 +245,11 @@ fn all_parked(metrics: &tokio::runtime::RuntimeMetrics) -> bool {
 /// Sleeps while `idle` says the runtime is parked, until a worker unparks (at most
 /// [`IDLE_REST_BOUND`]); whether it slept.
 fn rest(idle: impl Fn() -> bool) -> bool {
+    rest_for(IDLE_REST_BOUND, idle)
+}
+
+/// [`rest`], at most `bound`.
+pub(crate) fn rest_for(bound: Duration, idle: impl Fn() -> bool) -> bool {
     if !HOOKED.load(Ordering::Relaxed) {
         return false;
     }
@@ -257,7 +262,7 @@ fn rest(idle: impl Fn() -> bool) -> bool {
     }
     let _turn = REST
         .1
-        .wait_timeout_while(turn, IDLE_REST_BOUND, |_| RESTING.load(Ordering::SeqCst))
+        .wait_timeout_while(turn, bound, |_| RESTING.load(Ordering::SeqCst))
         .unwrap_or_else(|e| e.into_inner());
     RESTING.store(false, Ordering::SeqCst);
     true
