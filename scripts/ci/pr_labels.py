@@ -112,9 +112,12 @@ def pr_kind(cfg, title, files):
 
 
 def may_touch(cfg, pr):
-    """A bot's pull request into a listed base. A person's PR, or one whose base is unknown, is left alone."""
+    """A bot's or a listed agent account's pull request into a listed base. Anyone else's PR, or one whose base is
+    unknown, is left alone."""
     bases = cfg.get("label_pr_bases")
-    return pr.get("author_type") == "Bot" and (not bases or pr.get("base") in bases)
+    agents = {login.lower() for login in cfg.get("label_pr_authors") or []}
+    by_agent = pr.get("author_type") == "Bot" or (pr.get("author") or "").lower() in agents
+    return by_agent and (not bases or pr.get("base") in bases)
 
 
 def plan_pr(cfg, pr):

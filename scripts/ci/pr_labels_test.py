@@ -35,6 +35,11 @@ class Rules(unittest.TestCase):
     def test_a_persons_pr_is_never_touched(self):
         self.assertIsNone(pl.plan_pr(self.cfg, pr(author="someone", author_type="User", body=FOOTER)))
 
+    def test_a_listed_agent_account_pr_is_labeled_like_a_bots(self):
+        got = pl.plan_pr(self.cfg, pr(author="TeamLeaderLeo", author_type="User", body=FOOTER))
+        self.assertEqual(got, pl.plan_pr(self.cfg, pr(body=FOOTER)))
+        self.assertTrue(got)
+
     def test_other_base_is_not_touched(self):
         self.assertIsNone(pl.plan_pr(self.cfg, pr(base="main", body=FOOTER)))
         self.assertIsNone(pl.plan_pr(self.cfg, pr(base=None, body=FOOTER)))
