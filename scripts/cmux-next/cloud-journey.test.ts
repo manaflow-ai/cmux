@@ -4538,3 +4538,33 @@ describe("stubRouteVerdict", () => {
     expect(journey.stubRouteVerdict("settings.json base URL host: 127.0.0.1:1; pid 9: claude :: CLAUDE_CODE_OAUTH_TOKEN base host ", true)).toStartWith("cause: unknown");
   });
 });
+
+describe("claudeStubSettingsProgram", () => {
+  // Run the program as the machine would, with /home/cmux pointed at a temp dir, and read back settings.json's env.
+  const run = (placeholderKey: boolean, copiedLogin: boolean): Record<string, string> => {
+    const home = mkdtempSync(join(tmpdir(), "stub-settings-"));
+    try {
+      mkdirSync(join(home, ".claude"), { recursive: true });
+      if (copiedLogin) writeFileSync(join(home, ".claude", ".credentials.json"), "{}");
+      const program = journey.claudeStubSettingsProgram(placeholderKey).replaceAll("/home/cmux", home);
+      const r = spawnSync("bash", ["-c", `port=40001; ${program}`], { encoding: "utf8" });
+      expect(r.stdout).toContain("stub-ready");
+      expect(readFileSync(join(home, ".config", "cmux", "agent-auth", "claude"), "utf8")).toBe("own\n");
+      return JSON.parse(readFileSync(join(home, ".claude", "settings.json"), "utf8")).env;
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  };
+
+  test("a chat on the start's launch credential gets no placeholder key (it outranks CLAUDE_CODE_OAUTH_TOKEN; run 46242865763)", () => {
+    expect(run(false, false)).toEqual({ ANTHROPIC_BASE_URL: "http://127.0.0.1:40001" });
+  });
+
+  test("a Claude with no login at all gets the placeholder key, so its turn reaches the stub (#67137)", () => {
+    expect(run(true, false)).toEqual({ ANTHROPIC_BASE_URL: "http://127.0.0.1:40001", ANTHROPIC_API_KEY: "journey-stub" });
+  });
+
+  test("a copied login keeps the key unset", () => {
+    expect(run(true, true)).toEqual({ ANTHROPIC_BASE_URL: "http://127.0.0.1:40001" });
+  });
+});
