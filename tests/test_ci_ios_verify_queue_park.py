@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import subprocess
 import sys
 import unittest
@@ -64,6 +65,37 @@ class DispatchStepTest(unittest.TestCase):
         self.assertNotIn("--queue-timeout", cmd)
 
 
+class StepQueueBoundTest(unittest.TestCase):
+    """The others' queue bound: the flag, or the 60-min fallback beside a signed step, never unbounded."""
+    steps = [{"name": "sim1", "mode": "test"}, {"name": "sim2", "mode": "pair-e2e"}]
+    env = {"IOS_VERIFY_QUEUE_TIMEOUT_S": "3600"}
+
+    def bound(self, flag, signed: bool, reused=None, env=None) -> int:
+        with mock.patch.object(ios_verify, "sign_in", lambda s: "agent" if signed and s["mode"] == "pair-e2e" else None):
+            return ios_verify.step_queue_bound(self.steps, reused or {}, flag, self.env if env is None else env)
+
+    def test_flag_without_a_signed_step(self) -> None:
+        self.assertEqual(self.bound(600, signed=False), 600)
+        self.assertEqual(self.bound(None, signed=False), 3600)
+
+    def test_signed_step_keeps_the_others_bounded(self) -> None:
+        # Run 46229212428: a signed step beside it left an unsigned shard queued 130 min, to the job's timeout.
+        self.assertEqual(self.bound(600, signed=True), 3600)
+
+    def test_reused_signed_step_does_not_count(self) -> None:
+        self.assertEqual(self.bound(600, signed=True, reused={"sim2": {}}), 600)
+
+    def test_the_workflow_sets_the_fallback(self) -> None:
+        # Unset, a signed run's other shards would wait unbounded again (to the job's 150 min timeout).
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next-ios-verify-auto.yml").read_text()
+        m = re.search(r'IOS_VERIFY_QUEUE_TIMEOUT_S: "(\d+)"', text)
+        self.assertIsNotNone(m)
+        self.assertTrue(0 < int(m.group(1)) < 150 * 60 - 30 * 60, m.group(1))
+
+    def test_no_fallback_set_is_the_old_wait(self) -> None:
+        self.assertEqual(self.bound(600, signed=True, env={}), 0)
+
+
 class RequeueDecideTest(unittest.TestCase):
     now = dt.datetime(2026, 11, 28, 23, 0, tzinfo=dt.timezone.utc)
 
@@ -100,6 +132,54 @@ class RequeueDecideTest(unittest.TestCase):
         self.assertEqual(rq.decide(self.entry(), "o/r", self.now, self.gh(head="b" * 40), self.ci("queued"))[0],
                          "drop")
 
+    def marked(self, since_h: float, n: int, last_h: float) -> dict:
+        e = self.entry(hours=last_h)
+        e["key"] += f"-t{int((self.now - dt.timedelta(hours=since_h)).timestamp())}-n{n}"
+        return e
+
+    def test_marked_key_parses(self) -> None:
+        e = self.marked(2, 3, 1)
+        self.assertEqual(rq.parse(e["key"]), (65000, SHA, ["abc123def", "0123abcd"]))
+        self.assertEqual(rq.park_marks(e["key"])[1], 3)
+        self.assertEqual(rq.park_marks(self.entry()["key"]), (None, 1))
+        # A request job's `none` park (no fleet step yet) takes the marks on its re-park too.
+        self.assertEqual(rq.parse(f"ios-verify-parked-65000-{SHA}-none-t17-n2"), (65000, SHA, []))
+        self.assertEqual(rq.park_marks(f"ios-verify-parked-65000-{SHA}-none-t17-n2"), (17, 2))
+
+    def test_age_counts_from_first_park_not_the_repark(self) -> None:
+        # Re-parked 30 min ago, first parked 13 h ago: the 12 h bound holds (it reset on every re-park before).
+        self.assertEqual(rq.decide(self.marked(13, 20, 0.5), "o/r", self.now, self.gh(), self.ci("unread"))[0], "drop")
+
+    def test_backoff_per_park(self) -> None:
+        self.assertEqual([rq.backoff_s(n) // 60 for n in (1, 2, 3, 4, 5, 9)], [20, 40, 80, 160, 180, 180])
+        self.assertEqual(rq.decide(self.marked(2, 3, 1), "o/r", self.now, self.gh(), self.ci("unread"))[0], "wait")
+        self.assertEqual(rq.decide(self.marked(3, 3, 1.5), "o/r", self.now, self.gh(), self.ci("unread"))[0],
+                         "dispatch")
+        self.assertEqual(rq.decide(self.entry(hours=0.2), "o/r", self.now, self.gh(), self.ci("unread"))[0], "wait")
+
+    def test_backoff_waits_before_any_read(self) -> None:
+        boom = lambda *cmd, **kw: self.fail("read during backoff")  # noqa: E731
+        self.assertEqual(rq.decide(self.marked(2, 3, 1), "o/r", self.now, boom, boom)[0], "wait")
+
+    def test_dispatch_passes_marks_back(self) -> None:
+        e = self.marked(3, 3, 1.5)
+        calls = []
+
+        def fake(*cmd, **kw):
+            calls.append(cmd)
+            if cmd[:2] == ("gh", "workflow"):
+                return done(0)
+            if "caches?key=" in " ".join(cmd) and "DELETE" not in cmd:
+                return done(0, json.dumps({"actions_caches": [e]}))
+            return done(0, f"open\t{SHA}\n")
+
+        with mock.patch.object(rq, "run", fake), mock.patch.object(rq, "parked", lambda repo: [e]), \
+                mock.patch.object(rq, "decide", lambda *a, **k: ("dispatch", "x")):
+            rq.main(["--repo", "o/r"])
+        sent = next(c for c in calls if c[:2] == ("gh", "workflow"))
+        self.assertIn(f"parked_since={rq.park_marks(e['key'])[0]}", sent)
+        self.assertIn("park_n=3", sent)
+
     def test_pr_not_read_waits(self) -> None:
         bad = lambda *cmd, **kw: done(1)  # noqa: E731
         self.assertEqual(rq.decide(self.entry(), "o/r", self.now, bad, self.ci("done"))[0], "wait")
@@ -130,9 +210,13 @@ class WorkflowTest(unittest.TestCase):
         park = next(s for s in steps if str(s.get("uses", "")).startswith("actions/cache/save@"))
         self.assertEqual(park["with"]["key"], "${{ steps.verify.outputs.parked }}")
         self.assertIn(rq.PARKED_PREFIX, verify["run"])
+        # The re-park keeps the first park time and counts parks, in the form rq.KEY reads.
+        self.assertIn("-t$since-n$n", verify["run"])
+        self.assertEqual(verify["env"]["PARKED_SINCE"], "${{ inputs.parked_since }}")
 
     def test_dispatch_input_matches_requeue(self) -> None:
-        self.assertIn("queue_timeout", self.on["workflow_dispatch"]["inputs"])
+        for name in ("queue_timeout", "parked_since", "park_n"):
+            self.assertIn(name, self.on["workflow_dispatch"]["inputs"])
         self.assertEqual(rq.WORKFLOW, WORKFLOW.name)
 
 

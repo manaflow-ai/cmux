@@ -30,6 +30,12 @@
  * creates beside them waited 10-61 s for a slot with up to 28 queued, and failed creates held a slot each for their
  * whole 45 s provider budget. A start is one short provider call, so it delays the creates behind it by about that.
  * The cap is the same: a start still takes a slot.
+ *
+ * Such a start is never refused at once on the estimated wait; it waits up to its budget, then wait_expired. The
+ * estimate counts holds learned from creates, which the provider can hold for their whole 45 s budget, so it said
+ * "past 25 s" while a slot was a few seconds away. Staging 2026-11-29 07:07-07:11Z (after the change above): 10 of
+ * 14 starts failed in 68-90 ms with no provider call, while 3 slots were held by creates (one held 45 s) and the 4
+ * starts admitted waited 0.1-19.9 s.
  */
 import { Schema } from "effect";
 import type { LedgerStorage } from "./storage.ts";
@@ -76,11 +82,18 @@ export const queueWaitFor = (settings: CreateAdmissionSettings, deadlineAt: numb
     : Math.min(CREATE_QUEUE_WAIT_CEILING_MS, Math.floor(deadlineAt - now - CREATE_DEADLINE_MARGIN_MS));
 
 /**
- * How long a create's provider call may run, its background polls included (upstream/live-create.ts): under the 300 s
- * a caller's create waits. The slot is held for all of it, so the lease derives from it. 45 s, not 240 s: a create the
- * provider holds gives its slot back sooner (CREATE_SEND_TIMEOUT_MS has the staging data; a patch, not the cause).
+ * How long a create may hold its slot, and its POST may go unanswered (upstream/live-create.ts): under the 300 s a
+ * caller's create waits. The lease derives from it. 45 s, not 240 s: a create the provider holds gives its slot back
+ * sooner (CREATE_SEND_TIMEOUT_MS has the staging data; a patch, not the cause). A create the provider accepted (202)
+ * gives its slot back here too but is polled on, to PROVIDER_CREATE_ANSWER_WAIT_MS.
  */
 export const PROVIDER_CREATE_BUDGET_MS = 45_000;
+
+/**
+ * How long after its send a create the provider accepted (202) is polled for its answer (upstream/live-create.ts
+ * createAnswerBy), held under the caller's deadline less CREATE_DEADLINE_MARGIN_MS. Its slot is not held for this.
+ */
+export const PROVIDER_CREATE_ANSWER_WAIT_MS = 150_000;
 
 /**
  * A slot outlives the longest provider call it covers, then frees itself (a Worker that died mid-create). It was a
@@ -258,8 +271,10 @@ export class CreateAdmissionQueue {
       this.take(slots, holder, now, now, settings, background, tenant);
       return { admitted: true, waitedMs: 0, inFlight: slots.size, queued: this.waiters.length };
     }
+    // A person's start is not refused on the estimate: it waits its whole budget, since it is near the front and the
+    // estimate is learned from creates' holds (see the header).
     const estimate = this.estimateMs(ahead + 1, slots, now, settings);
-    if (estimate > settings.queueWaitMs) {
+    if (!(resume && !background) && estimate > settings.queueWaitMs) {
       return { admitted: false, reason: "queue_full", waitedMs: 0, inFlight: slots.size, queued: this.waiters.length, retryAfterMs: estimate };
     }
     return new Promise<CreateAdmission>((answer) => {
@@ -324,8 +339,16 @@ export class CreateAdmissionQueue {
   private canTake(slots: Map<string, Slot>, settings: CreateAdmissionSettings, background: boolean, tenant?: string): boolean {
     if (slots.size >= settings.cap) return false;
     if (background && backgroundHeld(slots) >= backgroundCap(settings.cap)) return false;
-    if (tenant !== undefined && [...slots.values()].filter((slot) => slot.tenant === tenant).length >= backgroundCap(settings.cap)) return false;
+    // A tenant's share (cap - 1) keeps one slot for another tenant. It binds only while another tenant waits: with
+    // nobody else queued, a slot the tenant may not take sits idle. Staging 2026-11-29 09:12-09:32Z: vm_create rows
+    // showed admitInFlight 2 with admitQueued 11-15 (one team's creates queued, a third slot idle), waits to 155 s.
+    if (tenant !== undefined && this.otherTenantWaiting(tenant) && [...slots.values()].filter((slot) => slot.tenant === tenant).length >= backgroundCap(settings.cap)) return false;
     return true;
+  }
+
+  /** Whether any waiter belongs to a tenant other than `tenant` (a waiter with no tenant counts as another). */
+  private otherTenantWaiting(tenant: string): boolean {
+    return this.waiters.some((waiter) => waiter.tenant !== tenant);
   }
 
   private take(slots: Map<string, Slot>, holder: string, startedMs: number, now: number, settings: CreateAdmissionSettings, background = false, tenant?: string) {
