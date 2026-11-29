@@ -73,17 +73,3 @@ fn a_chat_with_auto_off_reads_as_running_here() {
     was_away.keep_in_cloud = true;
     assert_eq!(AutoRecord::row_of(Some(&was_away)), off);
 }
-
-#[test]
-fn the_row_names_the_cloud_machine_that_holds_the_chat() {
-    let mut record = AutoRecord { machine: Some("vm_7".into()), ..AutoRecord::on() };
-    record.state = State::Cloud;
-    assert_eq!(record.row()["machine"], json!("vm_7"));
-    // Auto off: the chat runs here, whatever the record last held.
-    record.auto = false;
-    assert!(record.row().get("machine").is_none());
-    // An older record has none and reads so.
-    let old: AutoRecord = serde_json::from_value(json!({"auto": true})).unwrap();
-    assert_eq!(old.machine, None);
-    assert!(old.row().get("machine").is_none());
-}

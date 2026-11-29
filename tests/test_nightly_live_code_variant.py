@@ -39,8 +39,6 @@ STUBS = {
     "scripts/cmux-next/cef-cache-root.sh": "#!/bin/sh\necho /tmp/cef\n",
     "scripts/ci/run-xcodebuild-with-diagnostics.sh": '#!/bin/bash\nshift\nexec "$@"\n',
     "scripts/ci/nightly-steps/release-build-summary.sh": "",
-    # The release build sources the egress probe (app-build-release.sh); no network here.
-    "scripts/ci/github-egress-direct.sh": "github_egress_probe() { :; }\ngithub_egress_retry_direct() { return 1; }\n",
 }
 
 
@@ -99,12 +97,12 @@ class NightlyLiveCodeVariant(unittest.TestCase):
                 self.assertIn("LD_EXPORT_SYMBOLS=YES", args)
                 # The live code variant keeps its own optimization, not the size settings.
                 self.assertFalse([a for a in args if a.startswith("CMUX_SWIFT_OPT_")])
-                self.assertIn("OTHER_LDFLAGS=$(inherited) -Xlinker -no_fixup_chains -Xlinker -no_deduplicate -Xlinker -export_dynamic", args)
+                self.assertIn("OTHER_LDFLAGS=$(inherited) -Xlinker -no_fixup_chains -Xlinker -no_deduplicate", args)
                 self.assertEqual(args[-1], "build")
 
     def test_the_relink_passes_the_list(self) -> None:
         args = self.build(CMUX_LIVE_CODE_BUILD="1", CMUX_LIVE_CODE_INTERPOSABLE_LIST="/tmp/list.txt")
-        self.assertIn("OTHER_LDFLAGS=$(inherited) -Xlinker -no_fixup_chains -Xlinker -no_deduplicate -Xlinker -export_dynamic -Xlinker -interposable_list "
+        self.assertIn("OTHER_LDFLAGS=$(inherited) -Xlinker -no_fixup_chains -Xlinker -no_deduplicate -Xlinker -interposable_list "
                       "-Xlinker \"/tmp/list.txt\"", args)
 
     def variant(self, check_status: int) -> subprocess.CompletedProcess:

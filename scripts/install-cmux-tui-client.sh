@@ -4,8 +4,7 @@
 # picks its program from argv[0]; plans/cmux-next/cli.md). When the manifest publishes
 # cmux-tui-app-host-<target>, the app host goes to Contents/Resources/bin/cmux-app-host,
 # where the daemon looks for it; cmux-tui-cloud-server-<target> (the first-party Cloud
-# app server, cmux/cloud) goes beside it as bin/cmux-cloud-plugin (never bin/cmux-cloud: that is the
-# cmux Cloud CLI people type, and bin/ is first on PATH in cmux terminals; CMUX-938). The app carries the exact client that talks to cmux
+# app server, cmux/cloud) goes beside it as bin/cmux-cloud. The app carries the exact client that talks to cmux
 # Cloud machines, so the Machines panel needs no separate install.
 # cmux-tui-browser-host-<target> goes beside bin/cmux as bin/cmux-browser-host, where
 # the daemon looks for it (the sibling of its own executable), but only once
@@ -239,8 +238,6 @@ install_binary() {
     rm -rf "${DEST_DIR:?}/$name"
     ln -s cmux "$DEST_DIR/$name"
   done
-  # The Cloud server's name before CMUX-938, a link or a copy: never leave it on PATH.
-  rm -f "$DEST_DIR/cmux-cloud"
 }
 
 # acpmux is linked into the binary; bin/acpmux runs it through argv[0].
@@ -258,7 +255,7 @@ check_acpmux() {
 # The companions this bundle may carry: the browser host and the agent
 # screen-detection plugin only while their license notices are mapped (see the
 # header).
-COMPANIONS=(cmux-app-host cmux-cloud-plugin cmux-tui-host cmux-holder cmux-launch-preread)
+COMPANIONS=(cmux-app-host cmux-cloud cmux-tui-host cmux-holder cmux-launch-preread)
 BUNDLE_MAP="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/cmux-next/notices/bundle-map.json"
 bundle_map_has() { # <installed name>
   python3 -c 'import json,sys; sys.exit(0 if any(e.get("path") == "Contents/Resources/bin/" + sys.argv[2] for e in json.load(open(sys.argv[1]))["entries"]) else 1)' "$BUNDLE_MAP" "$1" 2>/dev/null
@@ -307,10 +304,6 @@ if [[ -n "${CMUX_TUI_CLIENT_LOCAL:-}" ]]; then
     rm -f "$DEST_DIR/$companion"
     if [[ -f "$(dirname "$CMUX_TUI_CLIENT_LOCAL")/$companion" ]]; then
       install -m 755 "$(dirname "$CMUX_TUI_CLIENT_LOCAL")/$companion" "$DEST_DIR/$companion"
-    elif [[ "$companion" == cmux-cloud-plugin && -f "$(dirname "$CMUX_TUI_CLIENT_LOCAL")/cmux-cloud" && ! -L "$(dirname "$CMUX_TUI_CLIENT_LOCAL")/cmux-cloud" ]]; then
-      # A client set whose producer stages the Cloud server by its Cargo name (the fleet
-      # recipes). Not a link: a bundle's bin/cmux-cloud from before CMUX-938 links to its cmux.
-      install -m 755 "$(dirname "$CMUX_TUI_CLIENT_LOCAL")/cmux-cloud" "$DEST_DIR/$companion"
     fi
   done
   verify_probe
@@ -511,7 +504,7 @@ install_companion() {
   for arch in "${VERIFY_ARCHS[@]}"; do lipo "$dest" -verify_arch "$arch"; done
 }
 is_folded cmux-app-host || install_companion cmux-tui-app-host cmux-app-host
-is_folded cmux-cloud-plugin || install_companion cmux-tui-cloud-server cmux-cloud-plugin
+is_folded cmux-cloud || install_companion cmux-tui-cloud-server cmux-cloud
 install_companion cmux-tui-host cmux-tui-host
 install_companion cmux-tui-holder cmux-holder
 install_companion cmux-tui-launch-preread cmux-launch-preread 1

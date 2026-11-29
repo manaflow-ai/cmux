@@ -8,7 +8,6 @@ import {
   REBAKE_SLUG_PREFIX,
   listAllSnapshots,
   pruneSelection,
-  rebakeVersionOfRow,
   rebakeInputFiles,
   rebakeInputsKey,
   rebakeVersion,
@@ -65,28 +64,6 @@ describe("pruneSelection", () => {
 
   test("refuses a keep below one", () => {
     expect(() => pruneSelection(snapshots, [{ images: [] }], 0)).toThrow();
-  });
-
-  test("a rebake snapshot that lost its slug is still pruned, by the slug its display name carries", () => {
-    const [old, , newest] = versions;
-    const rows: SnapshotRow[] = [
-      // the bake's slug moved to a later snapshot (--replace-slug blanks the old holder)
-      { id: "sh-lost-bake", slug: "", displayName: `cmux devbox ${REBAKE_SLUG_PREFIX}${old} (epoch 2026-09-01-r3, abcdef0123)` },
-      // a size whose slug collided and was never assigned
-      { id: "sh-lost-md", slug: null, displayName: `cmux devbox ${REBAKE_SLUG_PREFIX}${old}-md (4 vCPU · 8192 MiB · 40960 MiB)` },
-      { id: "sh-new", slug: `${REBAKE_SLUG_PREFIX}${newest}` },
-      // never the rebake's: a hand bake's name, a pointer slug, an unnamed snapshot
-      { id: "sh-hand", slug: null, displayName: "cmux devbox cmux-devbox-agents-1014b-md (4 vCPU · 8192 MiB · 40960 MiB)" },
-      { id: "sh-pointer", slug: "cmux-devbox", displayName: `cmux devbox ${REBAKE_SLUG_PREFIX}${old} (epoch 2026-09-01-r3, abcdef0123)` },
-      { id: "sh-unnamed", slug: null, displayName: null },
-    ];
-    expect(rebakeVersionOfRow(rows[0])).toBe(old);
-    expect(rebakeVersionOfRow(rows[1])).toBe(old);
-    expect(rebakeVersionOfRow(rows[4])).toBeNull();
-    expect(pruneSelection(rows, [{ images: [] }], 1).map((row) => row.id).sort()).toEqual(["sh-lost-bake", "sh-lost-md"]);
-    // a manifest row is kept, slug or not
-    const manifest = { images: [{ imageId: "sh-lost-md", defaultForKind: false }] } as never;
-    expect(pruneSelection(rows, [manifest], 1).map((row) => row.id)).toEqual(["sh-lost-bake"]);
   });
 });
 

@@ -15,7 +15,7 @@ final class FeedSpringInsertUITests: XCTestCase {
         app.launch()
 
         let all = feedChipsAfterSetup(app)
-        // Finished: plain events only; the live responses land on top.
+        // Finished: no open asks pinned above the events, so the live responses land on top.
         app.buttons["Finished"].firstMatch.tap()
         let topFrame = all.frame
         let list = app.tables["feed.list"]

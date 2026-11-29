@@ -231,9 +231,8 @@ def main() -> int:
             continue
         element = matches[0]
         element_id = element.get("element_id", element.get("id"))
-        # Default (background) delivery: fleet Macs keep "Allow foreground input" off, and a forced foreground
-        # move is refused there with foreground_not_allowed (cmux-ci step d3b0db3ec613054556f64f17).
-        moved = copy.cu("move_pointer", {"window_id": main_window, "element_id": element_id})
+        moved = copy.cu("move_pointer", {"window_id": main_window, "element_id": element_id,
+                                         "delivery": "foreground"})
         attempt = {"name": name, "element": {k: element.get(k) for k in ("element_id", "id", "role", "label",
                                                                           "title", "frame")},
                    "moved": {k: moved.get(k) for k in ("exit", "json", "output", "stderr")}}

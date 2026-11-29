@@ -122,7 +122,7 @@ for arm in base head; do
     depth=()
     [[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth 1)
     for remote in origin /Users/Shared/cmux-build-fleet/git/cmux.git https://github.com/manaflow-ai/cmux.git; do
-      git fetch --no-recurse-submodules --quiet ${depth[@]+"${depth[@]}"} "$remote" "$ref" 2>/dev/null && break
+      git fetch --quiet ${depth[@]+"${depth[@]}"} "$remote" "$ref" 2>/dev/null && break
     done
   fi
   git worktree add --quiet --detach "$scratch/$arm" "$ref" || { echo "CHAT-TYPING-AB cannot check out $arm $ref" >&2; exit 3; }
@@ -230,7 +230,7 @@ for arm in ("base", "head"):
             modes = json.load(open(os.path.join(d, "acp.json"))).get("modes") or {}
             for mode, r in modes.items():
                 summ = (r.get("summary", r) if isinstance(r, dict) else {}) or {}
-                for part in ("to_listener", "to_before_input", "to_edited", "to_work"):
+                for part in ("to_listener", "to_work"):
                     p50, p95 = stat(summ.get(f"typing_{part}"))
                     if p95 is not None:
                         rows[f"acp.{mode}.typing.{part}"] = {"p50": p50, "p95": p95}

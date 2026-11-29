@@ -173,26 +173,15 @@ fn a_turn_end_hides_the_cursor_of_the_running_worker_and_never_starts_one() {
 
     let endpoint = f.host.endpoint(ENDPOINT_WAIT);
     let (mut w, mut r) = agent(&endpoint);
-    // A click at a point glides the cursor there (a click by element is a background
-    // accessibility action that draws none); the screenshot gives the point its geometry.
-    let calls = [
-        ("screenshot", json!({"window_id": "1"})),
-        ("click", json!({"window_id": "1", "x": 10, "y": 100})),
-    ];
-    for (id, (name, arguments)) in calls.into_iter().enumerate() {
-        writeln!(
-            w,
-            "{}",
-            json!({"id": id, "method": "tools/call", "name": name, "session": "terminal:T1:42",
-            "arguments": arguments, "call_id": format!("c{id}")})
-        )
-        .unwrap();
-        assert_eq!(recv(&mut r)["result"]["is_error"], false, "{name}");
-    }
-    let moved = lock(&drawn.0)
-        .iter()
-        .any(|e| matches!(e, cmux_computer_use::cursor::CursorEvent::Move { .. }));
-    assert!(moved, "the click drew the cursor: {:?}", lock(&drawn.0));
+    writeln!(
+        w,
+        "{}",
+        json!({"id": 1, "method": "tools/call", "name": "click", "session": "terminal:T1:42",
+        "arguments": {"window_id": "1", "element_id": "e1"}, "call_id": "c"})
+    )
+    .unwrap();
+    assert_eq!(recv(&mut r)["result"]["is_error"], false);
+    assert!(!lock(&drawn.0).is_empty(), "the click drew the cursor");
     assert!(drawn.hides().is_empty());
 
     // The terminal's agent turn ended (the daemon's prefix form): its cursor hides.

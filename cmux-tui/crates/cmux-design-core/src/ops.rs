@@ -32,7 +32,6 @@ pub fn call(op: &str, request: &Value) -> OpResult {
         return Err(OpError::Unknown);
     };
     match area {
-        "app" => crate::app::call(name, request),
         "core" => core(name, request),
         "dialog" => crate::dialog::call(name, request),
         "hover" => crate::hover::call(name, request),
@@ -41,7 +40,6 @@ pub fn call(op: &str, request: &Value) -> OpResult {
         "motion" => crate::motion::call(name, request),
         "overlay" => crate::overlay::call(name, request),
         "toast" => crate::toast::call(name, request),
-        "theme" => crate::theme::call(name, request),
         "tokens" => crate::tokens::call(name, request),
         "wallpaper" => crate::wallpaper::call(name, request),
         "window" => crate::window::call(name, request),

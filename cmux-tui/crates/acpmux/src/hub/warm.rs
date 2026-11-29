@@ -26,19 +26,17 @@ impl Hub {
         let mut seen_cwds = std::collections::HashSet::new();
         let mut warmed = Vec::new();
         for session in candidates {
-            let cwd = session.read_meta(|m| m.cwd.clone()).to_string_lossy().into_owned();
+            let cwd = session.meta().cwd.to_string_lossy().into_owned();
             if !seen_cwds.insert(cwd.clone()) || warmed.len() >= limit {
                 continue;
             }
             // A session at its owner's VM boundary starts only for the owner's own clients
             // (`vm_boundary.rs`).
-            if session.read_meta(|m| m.vm_boundary) && !owner {
+            if session.meta().vm_boundary && !owner {
                 tracing::info!(session = %session.id, "not warmed: at its owner's VM boundary");
                 continue;
             }
-            if let Some(reason) =
-                crate::protected_folders::unasked_refusal(&session.read_meta(|m| m.cwd.clone()))
-            {
+            if let Some(reason) = crate::protected_folders::unasked_refusal(&session.meta().cwd) {
                 tracing::info!(session = %session.id, "not warmed: {reason}");
                 continue;
             }
@@ -53,9 +51,7 @@ impl Hub {
                 Some(child) => child.is_alive().await,
                 None => false,
             };
-            if !running
-                && !self.background_start_admitted(&session.read_meta(|m| m.harness.clone()))
-            {
+            if !running && !self.background_start_admitted(&session.meta().harness) {
                 tracing::info!(session = %session.id, "not warmed: background starts are paused");
                 continue;
             }

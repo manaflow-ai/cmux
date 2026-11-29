@@ -149,7 +149,8 @@ pub fn apply(checkout: &Path, delta: &TreeDelta) -> Result<usize, String> {
     use std::os::unix::fs::PermissionsExt as _;
     let at = |p: &B64| checkout.join(std::ffi::OsStr::from_bytes(&p.0));
     let chmod = |path: &Path, mode: u32| {
-        crate::home_fs::set_mode(path, mode).map_err(|e| format!("chmod {}: {e}", path.display()))
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+            .map_err(|e| format!("chmod {}: {e}", path.display()))
     };
     let mut changed = 0;
     let mut dirs: Vec<&PathMode> = delta.dirs.iter().collect();
@@ -157,7 +158,7 @@ pub fn apply(checkout: &Path, delta: &TreeDelta) -> Result<usize, String> {
     for d in &dirs {
         let path = at(&d.path);
         if std::fs::symlink_metadata(&path).is_err() {
-            crate::home_fs::create_dirs(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            std::fs::create_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             changed += 1;
         }
     }
@@ -174,7 +175,7 @@ pub fn apply(checkout: &Path, delta: &TreeDelta) -> Result<usize, String> {
     for g in gone {
         let path = at(g);
         if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir())
-            && crate::home_fs::remove_dir(&path).is_ok()
+            && std::fs::remove_dir(&path).is_ok()
         {
             changed += 1;
         }

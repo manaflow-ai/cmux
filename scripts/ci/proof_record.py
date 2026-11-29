@@ -32,7 +32,6 @@ import os
 import re
 import subprocess
 import sys
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -87,28 +86,6 @@ def problems(record: object) -> list[str]:
         if not isinstance(c, dict) or c.get("verdict") not in CAPTURE_VERDICTS:
             out.append(f"captures[{i}] verdict is not one of {', '.join(CAPTURE_VERDICTS)}")
     return out
-
-
-# A gh call worth trying again: one that died of a signal (SIGPIPE, -13: the gh shim's hub socket closed under it,
-# before gh ran) or answered a transient error. A real refusal (no such PR, no permission) is not.
-GH_TRANSIENT = re.compile(r"HTTP 5\d\d|HTTP 429|timed? ?out|connection (reset|refused)|unexpected EOF|TLS handshake|"
-                          r"temporar|secondary rate limit|broken pipe|no such host|i/o timeout", re.I)
-
-
-def gh_transient(rc: int, stderr: str) -> bool:
-    return rc < 0 or rc in (141, 143) or bool(GH_TRANSIENT.search(stderr or ""))
-
-
-def gh_run(cmd: list[str], tries: int = 4, backoff_s: float = 5.0, **kw) -> subprocess.CompletedProcess:
-    """CMD (a gh call) run with capture, tried again while it fails transiently; the last answer is returned."""
-    for i in range(tries):
-        p = subprocess.run(cmd, capture_output=True, text=True, **kw)
-        if not p.returncode or i + 1 == tries or not gh_transient(p.returncode, p.stderr):
-            return p
-        print(f"{' '.join(cmd[:3])} failed ({p.returncode}): {p.stderr.strip()[-200:]}; trying again "
-              f"({i + 2}/{tries})", file=sys.stderr, flush=True)
-        time.sleep(backoff_s * (i + 1))
-    return p
 
 
 # The longest comment render returns: the lane-gh broker refuses a body past 32768, GitHub one past 65536.
@@ -223,18 +200,7 @@ def gate(record: dict | None, suite: str) -> tuple[str, str]:
     if record is None:
         return "pending", f"Waiting for the {suite} proof at this head: run `cmux ios verify`"
     if record["verdict"] != "pass":
-        failed = [r["name"] for r in record["runs"] if r.get("result") == "fail"]
-        not_run = [r for r in record["runs"] if r.get("result") == "error"]
-        changed = (record.get("visual") or {}).get("unjustified") or []
-        if not_run and not failed and not changed:
-            # A step that never ran says so: an `error` the rerun clears, not a test red to chase (cmux#65607).
-            # A status description holds 140 characters and the gate job prefixes "Build passed; ": the reason
-            # gives way, the next step stays.
-            head, tail = f"{suite} proof at this head did not run (", "); rerun `cmux ios verify`"
-            why = "; ".join(f"{r['name']}: {r.get('reason') or 'not placed'}" for r in not_run)
-            room = 140 - len("Build passed; ") - len(head) - len(tail)
-            return "error", head + (why if len(why) <= room else why[:room - 3] + "...") + tail
-        failed += [r["name"] for r in not_run]
+        failed = [r["name"] for r in record["runs"] if r.get("result") in ("fail", "error")]
         return "failure", f"{suite} proof at this head failed: {', '.join(failed) or 'see the record'}"
     took = (record.get("timing") or {}).get("push_to_proof_s")
     flows = (record.get("selection") or {}).get("flows") or []

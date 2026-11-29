@@ -29,12 +29,8 @@ use crate::wire;
 pub struct PopConfig {
     /// The control port phones BIND to and their leg runs on.
     pub bind: SocketAddr,
-    /// The address BIND_OK reports for relayed ports, and the one they bind on
-    /// unless `relay_bind_ip` names another.
+    /// The address relayed ports bind on and BIND_OK reports.
     pub public_ip: IpAddr,
-    /// The local address relayed ports bind on when the public one is not on
-    /// the box (a cloud VM behind 1:1 NAT: bind 0.0.0.0, report the public IP).
-    pub relay_bind_ip: Option<IpAddr>,
     pub authority: TicketAuthority,
     /// Phone-leg egress rate; 0 sends as fast as the leg offers.
     pub leg_rate_kbit: u64,
@@ -50,7 +46,6 @@ impl PopConfig {
         Self {
             bind,
             public_ip: bind.ip(),
-            relay_bind_ip: None,
             authority: TicketAuthority::open(),
             leg_rate_kbit: 0,
             lifetime: Duration::from_secs(600),
@@ -177,16 +172,13 @@ impl Pop {
                 return wire::encode_error(wire::E_CAPACITY);
             }
         }
-        let local_ip = self.config.relay_bind_ip.unwrap_or(self.config.public_ip);
-        let relayed = match UdpSocket::bind(SocketAddr::new(local_ip, 0)).await {
+        let relayed = match UdpSocket::bind(SocketAddr::new(self.config.public_ip, 0)).await {
             Ok(s) => s,
             Err(_) => return wire::encode_error(wire::E_CAPACITY),
         };
         let Ok(relayed_addr) = relayed.local_addr() else {
             return wire::encode_error(wire::E_CAPACITY);
         };
-        // What the phone advertises: the public address, at the port bound here.
-        let relayed_addr = SocketAddr::new(self.config.public_ip, relayed_addr.port());
         let (tx, rx) = mpsc::channel(4096);
         let generation = {
             let mut registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);

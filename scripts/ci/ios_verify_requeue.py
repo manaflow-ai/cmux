@@ -18,15 +18,6 @@ keyed PARKED_PREFIX + "PR-HEAD-ID.ID" (one cheap list here, no artifact or comme
    controller answers with the step it has, done or archived, and posts the record), and drops the key.
 
 A dispatched run that finds a step queued again (a step another head superseded) parks it again.
-
-Each re-park is a new cache entry with a new created_at, so before 2026-11-29 a head whose steps stayed queued was
-never MAX_AGE_S old: the same open heads (#47897, #48371, #51212, #54057, #55847, #57488) were dispatched every
-15-20 min all day, each run ~2-3 min of a Mac gateway runner to park again, and duplicate dispatches cancelled each
-other (06:21-07:38Z 11-29: 200 dispatched runs for 175 heads). The key now carries the first park time and the park
-count (-tEPOCH-nN; the dispatch passes them back as parked_since and park_n, and the re-park writes n+1), so MAX_AGE_S
-counts from the first park, and a head re-parked n times waits backoff_s(n) (20, 40, 80, 160, then 180 min) after its
-last park before the next dispatch: ~7 dispatches in 12 h in place of ~40. Leo, 2026-11-27: "de facto, im asking for
-99% fewer minutes of ci time, period."
 """
 
 from __future__ import annotations
@@ -40,9 +31,7 @@ import subprocess
 import sys
 
 PARKED_PREFIX = "ios-verify-parked-"
-# `none`: a request job parked a head no fleet step holds yet (it got no dispatch through a spent rate limit).
-# -tEPOCH-nN: the first park time and the park count a re-park carries (absent on a first park and on older keys).
-KEY = re.compile(r"^ios-verify-parked-(\d+)-([0-9a-f]{40})-([0-9a-f.]+|none)(?:-t(\d+)-n(\d+))?$")
+KEY = re.compile(r"^ios-verify-parked-(\d+)-([0-9a-f]{40})-([0-9a-f.]+)$")
 # The controller's states for a step that has not ended yet (build-fleet/ci-client.py); any other answer, an unread
 # step included, ends the wait: the dispatched run reattaches by key, or runs the step again.
 LIVE = {"queued", "claimed", "leased", "preparing", "running", "artifact_pending"}
@@ -50,13 +39,6 @@ MAX_AGE_S = 12 * 3600
 MAX_DISPATCH = 10
 WORKFLOW = "cmux-next-ios-verify-auto.yml"
 REQUEUE_QUEUE_TIMEOUT = "120"
-BACKOFF_FIRST_S = 20 * 60
-BACKOFF_MAX_S = 180 * 60
-
-
-def backoff_s(n: int) -> int:
-    """Seconds after its n-th park before a head is dispatched again: 20 min doubling, capped at 180 min."""
-    return min(BACKOFF_FIRST_S * 2 ** max(n - 1, 0), BACKOFF_MAX_S)
 
 
 def run(*cmd: str, timeout: int = 120) -> subprocess.CompletedProcess:
@@ -67,21 +49,8 @@ def parse(key: str) -> tuple[int, str, list[str]] | None:
     m = KEY.match(key)
     if not m:
         return None
-    ids = [] if m.group(3) == "none" else [i for i in m.group(3).split(".") if i]
+    ids = [i for i in m.group(3).split(".") if i]
     return int(m.group(1)), m.group(2), ids
-
-
-def park_marks(key: str) -> tuple[int | None, int]:
-    """(first park epoch or None for a key from before the marks, park count) of a parked key."""
-    m = KEY.match(key)
-    if not m or m.group(4) is None:
-        return None, 1
-    return int(m.group(4)), max(int(m.group(5)), 1)
-
-
-def created_epoch(entry: dict) -> int:
-    made = entry.get("created_at") or entry.get("last_accessed_at") or ""
-    return int(dt.datetime.fromisoformat(made.replace("Z", "+00:00")).timestamp())
 
 
 def age_s(created_at: str, now: dt.datetime) -> float:
@@ -109,13 +78,8 @@ def decide(entry: dict, repo: str, now: dt.datetime, gh=run, ci=run) -> tuple[st
     if got is None:
         return "drop", "not a parked key"
     pr, sha, ids = got
-    since, n = park_marks(entry["key"])
-    last = age_s(entry.get("created_at") or entry.get("last_accessed_at") or "", now)
-    first = now.timestamp() - since if since is not None else last
-    if first > MAX_AGE_S:
-        return "drop", f"first parked over {MAX_AGE_S // 3600} h ago"
-    if last < backoff_s(n):
-        return "wait", f"park {n} was {int(last // 60)} min ago; next dispatch at {backoff_s(n) // 60} min"
+    if age_s(entry.get("created_at") or entry.get("last_accessed_at") or "", now) > MAX_AGE_S:
+        return "drop", f"parked over {MAX_AGE_S // 3600} h"
     p = gh("gh", "api", f"repos/{repo}/pulls/{pr}", "--jq", '[.state, .head.sha] | @tsv')
     if p.returncode != 0:
         return "wait", f"#{pr} not read"
@@ -147,12 +111,8 @@ def main(argv: list[str] | None = None) -> int:
             continue
         if verdict == "dispatch":
             pr, sha, _ = parse(key)
-            since, n = park_marks(key)
-            if since is None:
-                since = created_epoch(entry)
             p = run("gh", "workflow", "run", WORKFLOW, "--repo", a.repo, "--ref", "feat-cmux-next",
-                    "-f", f"pr={pr}", "-f", f"sha={sha}", "-f", f"queue_timeout={REQUEUE_QUEUE_TIMEOUT}",
-                    "-f", f"parked_since={since}", "-f", f"park_n={n}")
+                    "-f", f"pr={pr}", "-f", f"sha={sha}", "-f", f"queue_timeout={REQUEUE_QUEUE_TIMEOUT}")
             if p.returncode != 0:
                 print(f"  dispatch refused: {p.stderr.strip()[-300:]}; kept for the next pass")
                 continue

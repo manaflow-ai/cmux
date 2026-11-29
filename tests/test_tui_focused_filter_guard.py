@@ -582,13 +582,10 @@ def test_focused_dogfood_builds_the_macos_target_on_linux() -> None:
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     build = workflow["jobs"]["build-artifacts"]["with"]
 
-    assert build["darwin_builder"] == "${{ inputs.mode == 'full' && 'mac-arm64' || 'linux' }}"
+    assert build["darwin_builder"] == "${{ inputs.mode == 'full' && 'mac' || 'linux' }}"
     assert build["build_agent_plugin"] == "${{ inputs.mode == 'full' }}"
-    # No Intel Mac slice in the dogfood gate: npm/PyPI need it, so they run
-    # only in the release workflows.
-    assert build["package_npm"] is False
-    assert build["package_pypi"] is False
-    assert build["target_set"] == "${{ inputs.mode == 'full' && 'linux-macos-arm64' || 'macos-arm64' }}"
+    assert build["package_npm"] == "${{ inputs.mode == 'full' }}"
+    assert build["package_pypi"] == "${{ inputs.mode == 'full' }}"
 
 
 def test_hosted_verification_gate_reports_every_selected_job_before_failing() -> None:

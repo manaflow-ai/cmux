@@ -122,11 +122,6 @@ on:
       qcow2: { type: boolean, required: false, default: false }
       roll: { type: boolean, required: false, default: false }
       cmux_tui_commit: { type: string, required: false, default: "" }
-      # The pre-merge canary (cloud-vm-image-canary.yml, on a PR into feat-cmux-next): this trusted checkout of the base
-      # takes only the PR's guest payload at canary_head_sha (files the bake writes into the builder VM, plus the
-      # input lock), commits it locally so the layer keys see it, and bakes + smokes it. No PR code runs on the runner.
-      canary_pr: { type: string, required: false, default: "" }
-      canary_head_sha: { type: string, required: false, default: "" }
     # The Freestyle key and the UI test login are repository secrets, which a called workflow gets only when its
     # caller passes them (the image roll passes exactly these three). Optional, so a direct dispatch is unchanged.
     # A secret of the bake job's environment still takes precedence over a passed one. prod-copy never runs this
@@ -156,7 +151,7 @@ permissions:
 # A first-session probe bakes nothing and boots only its own machines, so it queues apart from the bakes: one
 # pending slot per group, and a bake dispatched behind a pending probe would otherwise cancel it (and the reverse).
 concurrency:
-  group: cloud-vm-image-bake-${{ github.ref }}${{ inputs.mode == 'first-session' && '-probe' || '' }}${{ inputs.roll && '-roll' || '' }}${{ inputs.canary_pr && format('-canary-{0}', inputs.canary_pr) || '' }}
+  group: cloud-vm-image-bake-${{ github.ref }}${{ inputs.mode == 'first-session' && '-probe' || '' }}${{ inputs.roll && '-roll' || '' }}
   cancel-in-progress: false
 
 env:
@@ -270,55 +265,6 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-
-      # The pre-merge canary only. The checkout above is the trusted base (pull_request_target runs the base's
-      # workflow at the base's commit). From the PR it takes data and guest payload, never runner code: the input
-      # lock (read by the base's lock.ts and lock test) and the files bake.ts writes into the builder VM, which
-      # holds no key. Only regular files: a symlink would make the runner read its own files into the guest.
-      # The local commit lets layers.ts (git ls-tree HEAD) key the layers on the PR's payload.
-      - name: Take the PR's guest payload (pre-merge canary)
-        if: inputs.canary_head_sha != ''
-        working-directory: .
-        env:
-          PR: ${{ inputs.canary_pr }}
-          HEAD_SHA: ${{ inputs.canary_head_sha }}
-          ROLL: ${{ inputs.roll && 'true' || '' }}
-          KEEP: ${{ inputs.keep_snapshot && 'true' || '' }}
-          MODE: ${{ inputs.mode }}
-        run: |
-          set -euo pipefail
-          refuse() { echo "::error title=Image canary::$1"; exit 1; }
-          [ "$MODE" = bake ] && [ -z "$ROLL" ] && [ -z "$KEEP" ] || refuse "a canary is mode bake, never a roll, never kept"
-          [[ "$PR" =~ ^[0-9]+$ ]] || refuse "canary_pr must be a PR number"
-          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || refuse "canary_head_sha must be a full commit sha"
-          git fetch --no-recurse-submodules --no-tags --depth=1 origin "+refs/pull/$PR/head:refs/canary/head"
-          [ "$(git rev-parse refs/canary/head)" = "$HEAD_SHA" ] || refuse "PR #$PR moved past $HEAD_SHA; the run for its new head tests that"
-          payload=(
-            images/cmux-vm/inputs.lock.json
-            images/cmux-vm/guest
-            images/cmux-vm/chief
-            images/cmux-vm/machine-health
-            images/cmux-vm/net-baseline
-            web/services/vms/images/shell
-            web/services/vms/hygiene/cmux-machine-hygiene
-          )
-          bad="$(git ls-tree -r "$HEAD_SHA" -- "${payload[@]}" | awk '$1 != "100644" && $1 != "100755"')"
-          [ -z "$bad" ] || refuse "the PR's payload has entries that are not regular files: $bad"
-          # The PR's payload replaces the base's whole: a file or a path the PR deleted is gone here too.
-          git rm -r -q --ignore-unmatch -- "${payload[@]}"
-          present=()
-          for p in "${payload[@]}"; do git cat-file -e "$HEAD_SHA:$p" 2>/dev/null && present+=("$p"); done
-          [ "${#present[@]}" -eq 0 ] || git checkout "$HEAD_SHA" -- ${present[@]+"${present[@]}"}
-          git -c user.name=cmux-image-canary -c user.email=image-canary@invalid commit -q --allow-empty \
-            -m "image canary: PR #$PR payload at $HEAD_SHA"
-          {
-            echo "### Image canary: PR #$PR at \`$HEAD_SHA\`"
-            echo "Runner code is the base's (\`$GITHUB_SHA\`); the PR's payload files that differ from it:"
-            echo '```'
-            git diff --stat HEAD~1 HEAD || true
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          git diff --stat HEAD~1 HEAD
 
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash

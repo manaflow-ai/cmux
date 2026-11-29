@@ -267,7 +267,6 @@ python3 -I scripts/cmux-next/tests/test_hot_verify_ci.py
 python3 -I scripts/cmux-next/tests/test_rj_rows.py
 # Why: 2026-11-24-checks-27.md
 python3 -I scripts/cmux-next/tests/test_rj_update.py
-python3 -I scripts/cmux-next/tests/test_rj_seed.py
 # Why: 2026-11-24-checks-28.md
 python3 -I scripts/cmux-next/tests/test_renderer_rest.py
 # Why: 2026-11-24-checks-29.md

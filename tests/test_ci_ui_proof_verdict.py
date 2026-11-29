@@ -425,7 +425,7 @@ class LookFailedTest(unittest.TestCase):
         state, desc = u.look_failed(self.CANCELLED, 61289)
         self.assertEqual(state, "failure")
         self.assertTrue(desc.startswith(u.LOOK_FAILED + ": " + self.CANCELLED))
-        self.assertIn("cmux-ci hot-verify 61289 --look --record", desc)
+        self.assertIn("hot-verify.py look --pr 61289 --record", desc)
         self.assertLessEqual(len(desc), 140)
         self.assertIn("one more look is queued", u.look_failed(self.CANCELLED, 1, again=True)[1])
         self.assertLessEqual(len(u.look_failed("x " * 200, 1)[1]), 140)
@@ -513,7 +513,7 @@ class LookFailedTest(unittest.TestCase):
         self.assertEqual(self.gate(RuntimeError("403"))[0], "pending")
 
     @staticmethod
-    def node(n, state, created, desc="Visual change, no look at this head: cmux-ci hot-verify 1 --look --record"):
+    def node(n, state, created, desc="Visual change, no look at this head: hot-verify.py look"):
         return {"number": n, "headRefOid": f"{n:040d}", "commits": {"nodes": [{"commit": {"status": {"context": (
             {"state": state, "createdAt": created, "description": desc} if state else None)}}}]}}
 
@@ -755,26 +755,6 @@ class LookFailedTest(unittest.TestCase):
         self.assertEqual(sj["permissions"].get("statuses"), "write")
         self.assertIn("ui_proof_verdict.py sweep", sj["steps"][-1]["run"])
 
-
-
-class LookHintTest(unittest.TestCase):
-    """The hint an agent is told to run for a waiting look must parse as written: `hot-verify.py look --pr N --record`
-    exits 2 (--source, --app, --out are required); `cmux-ci hot-verify N --look --record` works from any host."""
-
-    WORKS = "cmux-ci hot-verify {pr} --look --record"
-
-    def test_every_look_hint_names_a_command_that_parses(self) -> None:
-        for rel in ("scripts/ci/ui_proof_verdict.py", "scripts/ci/pr_router.py", "scripts/ci/base_red_excuse.py"):
-            text = (ROOT / rel).read_text()
-            self.assertNotRegex(text, r"hot-verify\.py look --pr", f"{rel} hints a look command that exits 2")
-        self.assertEqual(u.LOOK_CMD, self.WORKS)
-
-    def test_pending_and_failed_descriptions_name_the_working_command(self) -> None:
-        self.assertIn(self.WORKS.format(pr=7), u.look_failed("cancelled", 7)[1])
-        state, desc = u.verdict("app", "", {}, [], 7)
-        self.assertEqual(state, "pending")
-        self.assertIn(self.WORKS.format(pr=7), desc)
-        self.assertNotIn("hot-verify.py", desc)
 
 
 class BaseMergeCarryTest(unittest.TestCase):

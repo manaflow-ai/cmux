@@ -107,6 +107,8 @@ cmux-tui/crates/cmux-daemon-launch-core/include/cmux_daemon_launch.h	cmux_daemon
 cmux-tui/crates/cmux-daemon-launch-core/include/cmux_daemon_launch.h	cmux_daemon_launch_watch_free
 cmux-tui/crates/cmux-daemon-launch-core/include/cmux_daemon_launch.h	cmux_daemon_launch_watch_new
 cmux-tui/crates/cmux-design-core/include/cmux_design.h	cmux_design_abi_version
+cmux-tui/crates/cmux-design-core/include/cmux_design.h	cmux_design_bytes_free
+cmux-tui/crates/cmux-design-core/include/cmux_design.h	cmux_design_call
 cmux-tui/crates/cmux-host-budget/include/cmux_host_budget_ffi.h	cmux_host_budget_ffi_abi_version
 cmux-tui/crates/cmux-host-budget/include/cmux_host_budget_ffi.h	cmux_host_budget_judge_json
 cmux-tui/crates/cmux-host-budget/include/cmux_host_budget_ffi.h	cmux_host_budget_local_verdict_json
@@ -170,18 +172,6 @@ cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_s
 cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_sidebar_mirror_view
 cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_sidebar_needs_you
 cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_sidebar_project_rows
-cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_tab_drag_ghost_grab_point
-cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_tab_drag_ghost_layout
-cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_tab_drag_ghost_motion_new
-cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_tab_drag_ghost_motion_presented
-cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_tab_drag_ghost_motion_set_has_preview
-cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_tab_drag_ghost_motion_set_target
-cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_tab_drag_ghost_motion_snap
-cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_tab_drag_ghost_motion_step
-cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_tab_drag_ghost_on_screen_point
-cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_tab_drag_ghost_on_screen_rect
-cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_tab_drag_lifecycle_step
-cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_tab_drag_window_pick
 cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_tab_drop_edge_pane_edge
 cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_window_close_selection_kept
 cmux-tui/crates/cmux-palette-ranker/include/cmux_palette_ranker.h	cmux_global_search_apply

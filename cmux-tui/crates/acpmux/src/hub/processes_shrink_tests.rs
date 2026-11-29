@@ -173,7 +173,7 @@ async fn a_fold_read_a_window_at_a_time_is_the_fold_read_whole() {
     let (hub, session) = logged_chat(300).await;
     let fold = |after: u64, before: u64, window: u64| {
         let mut table = ProcessTable { loaded: true, ..ProcessTable::default() };
-        assert!(hub.fold_processes_by(&session, &mut table, after, before, window, As::Whole));
+        assert!(hub.fold_processes_by(&session, &mut table, after, before, window));
         table.into_saved()
     };
     let whole = fold(0, u64::MAX, u64::MAX);
@@ -196,37 +196,10 @@ async fn a_fold_of_many_windows_returns_its_freed_pages_once() {
     let fold = |window: u64| {
         let mut table = ProcessTable { loaded: true, ..ProcessTable::default() };
         let before = crate::heap_return::returns_on_this_thread();
-        assert!(hub.fold_processes_by(&session, &mut table, 0, u64::MAX, window, As::Whole));
+        assert!(hub.fold_processes_by(&session, &mut table, 0, u64::MAX, window));
         crate::heap_return::returns_on_this_thread() - before
     };
     assert_eq!(fold(u64::MAX), 0, "one window");
     assert_eq!(fold(17), 1, "many windows");
-    hub.shutdown_all().await;
-}
-
-/// A fold of the log shrunk as it reads ([`As::Shrunk`]) holds no more ended rows than the live
-/// table does, and once shrunk is the whole fold shrunk: the same rows, the same dropped ones.
-/// Leo, 2026-11-19: "we need to be able to have infinite chats, infinitely long chats, that sort
-/// of thing on, you know, current day hardware" (a 1 GB chat's two folds at once held every
-/// process it ran: its daemon's peak).
-#[tokio::test]
-async fn a_fold_shrunk_as_it_reads_is_the_whole_fold_shrunk() {
-    let (hub, session) = logged_chat(3 * SHRINK_AT).await;
-    let fold = |held: As| {
-        let mut table = ProcessTable { loaded: true, ..ProcessTable::default() };
-        assert!(hub.fold_processes_by(&session, &mut table, 0, u64::MAX, 97, held));
-        table
-    };
-    let whole = fold(As::Whole);
-    assert!(whole.processes.len() >= 3 * SHRINK_AT, "{}", whole.processes.len());
-    let mut shrunk = fold(As::Shrunk);
-    let live = shrunk.running.len() + shrunk.daemon_running.len();
-    assert!(shrunk.processes.len() - live <= SHRINK_AT, "{}", shrunk.processes.len());
-    let mut whole = whole;
-    whole.shrink(true);
-    shrunk.shrink(true);
-    let (whole, shrunk) = (whole.into_saved(), shrunk.into_saved());
-    assert_eq!(shrunk.rows, whole.rows);
-    assert_eq!(shrunk.dropped.count, whole.dropped.count);
     hub.shutdown_all().await;
 }

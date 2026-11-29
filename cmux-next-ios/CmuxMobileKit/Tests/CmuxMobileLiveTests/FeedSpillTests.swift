@@ -91,31 +91,6 @@ import Testing
         store.useSpill(nil)
     }
 
-    /// An open ask older than the window stays in memory, below the window's 500 events. A page
-    /// read back from disk holds events newer than that ask: they go above it, at their time, and
-    /// the next re-read of the history moves nothing. Before, the page went after the ask, so the
-    /// ask showed above newer events until the next `mergeHistory` re-sorted it under the reader.
-    @Test func anOpenAskPastTheWindowStaysInTimeOrderWhenOlderEventsComeBack() async {
-        let store = FeedStore(items: [])
-        store.useSpill(Self.spill())
-        store.insert(Self.item(0, ask: true), atTop: true)
-        for index in 1...700 { store.insert(Self.item(index), atTop: true) }
-        #expect(store.olderOnDisk == 200)
-        #expect(store.items.last?.id == "e0")
-
-        await store.loadOlderPage()
-        let timeOrder = (101...700).reversed().map { "e\($0)" } + ["e0"]
-        #expect(store.items.map(\.id) == timeOrder)
-        #expect(store.visibleItems.map(\.id) == timeOrder)
-        // The Mac re-reports its history: nothing moves.
-        store.mergeHistory([Self.item(700)])
-        #expect(store.visibleItems.map(\.id) == timeOrder)
-
-        while store.olderOnDisk > 0 { await store.loadOlderPage() }
-        #expect(store.visibleItems.map(\.id) == (0...700).reversed().map { "e\($0)" })
-        store.useSpill(nil)
-    }
-
     @Test func memoryWarningKeepsTheNewestAndEveryOpenAsk() async {
         let store = FeedStore(items: [])
         store.useSpill(Self.spill())

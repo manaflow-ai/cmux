@@ -30,7 +30,7 @@ impl World {
 
     fn shared(&self, share: &Share) -> Map<String, Value> {
         let taken = BTreeSet::from(["cmux".to_owned()]);
-        claude_with(&self.claude, share, &BTreeMap::new(), &self.chat, &taken, |_, spec| {
+        claude_with(&self.claude, share, &BTreeMap::new(), &self.chat, &taken, |spec| {
             Some(serde_json::to_value(spec).unwrap())
         })
     }
@@ -134,11 +134,11 @@ command = "cmux"
 "#;
     let taken = BTreeSet::from(["cmux".to_owned()]);
     let cwd = Path::new("/work");
-    let got = codex_with(text, &Share::All, &BTreeMap::new(), cwd, &taken, |name, spec| {
+    let got = codex_with(text, &Share::All, &BTreeMap::new(), cwd, &taken, |spec| {
         assert_eq!(spec.command, "npx");
         assert_eq!(spec.env.get("A").map(String::as_str), Some("1"));
         assert_eq!(spec.cwd.as_deref(), Some(cwd));
-        Some(json!({"name": name, "command": "/bin/acpmux", "args": ["mcp-shim", spec.key()]}))
+        Some(("/bin/acpmux".to_owned(), vec!["mcp-shim".to_owned(), spec.key()]))
     });
     assert_eq!(got.len(), 1);
     assert_eq!(got[0]["name"], "fs");

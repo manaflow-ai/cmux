@@ -68,9 +68,7 @@ priority = 50
 # the ordinary writer's progress under the same 48 sessions, joins it for its
 # p95 of 1 s. Two percentile budgets joined too: a keystroke echo's p95 and p99
 # beside a 64 MiB transfer each way (cmux-remote interactive_latency_e2e), and
-# the policy gate's hook round trip p50 (acpmux start_mode), and an overlay
-# rename's p50 beside 100k names against 10k (cmux-projection, under
-# CMUX_STRESS=1). Add a test
+# the policy gate's hook round trip p50 (acpmux start_mode). Add a test
 # only when its subject is latency; a test that fails under load for another
 # reason (a shared resource, a race) gets that cause fixed instead.
 [test-groups]
@@ -89,7 +87,6 @@ filter = '''
 | (binary_id(cmux-tui-core) & test(=state::group_update_latency_tests::ordinary_registry_writers_progress_while_personal_writes_stay_queued))
 | (binary_id(cmux-remote::interactive_latency_e2e) & test(=interactive_echo_stays_responsive_during_bidirectional_bulk_transfer))
 | (binary_id(acpmux::start_mode) & test(=the_policy_gate_round_trip_under_approve_all_is_measured))
-| (binary_id(cmux-projection) & test(=overlay::names_tests::stress_bench_rename_beside_a_build_tree))
 | binary_id(acpmux::stop_watchdog)
 '''
 test-group = 'timing-alone'

@@ -1074,38 +1074,6 @@ fn a_saved_tracker_reads_on_after_a_restart_and_keeps_the_day_known() {
     assert_eq!(over.refresh(&source, now + MINUTE_MS, &models()).unwrap().tokens24h, None);
 }
 
-/// A saved tracker whose transcript is still the length it read it to gives its stats without
-/// reading the transcript ([`Tracker::settled`]), as of the time asked, and the day known; once
-/// the transcript grew, none: the pass reads it. A daemon's first read on a host too loaded for
-/// its first pass to finish answered every row with no `usageStats` (2026-11-29).
-#[test]
-fn a_saved_tracker_with_nothing_written_since_settles_without_a_read() {
-    let home = tempfile::tempdir().unwrap();
-    let (source, path) = claude(home.path());
-    let saved = home.path().join("usage-trackers/chat-1.json");
-    let now = ms("2026-10-30T12:20:00Z");
-    append(&path, &[assistant("msg_0", "2026-10-30T11:10:00Z", usage(3, 0, 0, 4), false)]);
-    let mut before = Tracker::default();
-    assert_eq!(before.refresh(&source, now, &models()).unwrap().tokens24h, Some(7));
-    assert!(before.save_if_due(&saved, now));
-
-    let later = now + 5 * MINUTE_MS;
-    let mut loaded = Tracker::load(&saved).unwrap();
-    let settled = loaded.settled(&source, later, &models()).expect("nothing written since");
-    assert_eq!(settled.tokens24h, Some(7));
-    assert_eq!(settled.calls24h, Some(1));
-    assert_eq!(settled.updated_at, later);
-
-    // A day on, the minute it counted is out of the window.
-    let mut loaded = Tracker::load(&saved).unwrap();
-    assert_eq!(loaded.settled(&source, now + DAY_MS, &models()).unwrap().tokens24h, Some(0));
-
-    append(&path, &[assistant("msg_1", "2026-10-30T12:21:00Z", usage(5, 0, 0, 6), false)]);
-    let mut loaded = Tracker::load(&saved).unwrap();
-    assert!(loaded.settled(&source, later, &models()).is_none(), "it grew: the pass reads it");
-    assert!(Tracker::default().settled(&source, later, &models()).is_none(), "never read");
-}
-
 /// A loaded tracker saves again only once it read something and its last save is a minute old;
 /// a save of another version, or one that is not JSON, reads as none.
 #[test]

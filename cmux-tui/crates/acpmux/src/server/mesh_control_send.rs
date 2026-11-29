@@ -52,37 +52,6 @@ fn local_only(hub: &Hub, conn: &Conn) -> Result<(), RpcError> {
         return Err(RpcError::new(-32003, "mesh controls require this daemon's local socket")
             .with_data(json!({"reason": "mesh.local_only"})));
     }
-    no_remote_caller(hub, conn)
-}
-
-/// Whether a `session/new` for a machine only the mesh hub reaches starts there through the
-/// hub's start control (`start_through_hub`): from this daemon's own socket, as `acpmux session
-/// start --machine` does, or from the app's pane, its "New Agent Chat on" a machine. The app's
-/// start goes on marked `via: "app"` (`remote_guard::mark_forwarded`), so the daemon there holds
-/// it to the folder-trust gate as a peer's forward of the app's start (`trust_gate::gated`).
-/// Before, the app's pick of such a machine was refused as no peer (cmux#57593). A Web client,
-/// a peer's forward and a gated start on the local socket (the phone's) still are.
-pub(super) fn hub_start_admits(origin: Origin, auth: ConnAuth, params: &Value) -> bool {
-    match origin {
-        Origin::Local => auth == ConnAuth::LocalSocket && !super::trust_gate::gated(origin, params),
-        Origin::LocalApp => auth == ConnAuth::LocalApp,
-        Origin::Web | Origin::Peer => false,
-    }
-}
-
-/// A start through the hub: one `hub_start_admits` lets through, from no remote-controlled turn.
-fn start_admitted(hub: &Hub, conn: &Conn, params: &Value) -> Result<(), RpcError> {
-    if !hub_start_admits(conn.origin, conn.auth, params) {
-        return Err(RpcError::new(
-            -32003,
-            "a start through the mesh hub comes from this daemon's local socket or the app",
-        )
-        .with_data(json!({"reason": "mesh.local_only"})));
-    }
-    no_remote_caller(hub, conn)
-}
-
-fn no_remote_caller(hub: &Hub, conn: &Conn) -> Result<(), RpcError> {
     if let Some(caller) = conn.caller() {
         let caller = hub.resolve(caller)?;
         // This existing check detects both the current and last remote-controlled turn.
@@ -195,15 +164,11 @@ async fn start_through(
     params: &Value,
     host: &str,
 ) -> Result<Value, RpcError> {
-    start_admitted(hub, conn, params)?;
+    local_only(hub, conn)?;
     let mesh =
         hub.mesh.get().ok_or_else(|| RpcError::new(-32000, "mesh relay is not configured"))?;
     let mut p = params.clone();
     super::peer_forward::strip_new_meta(&mut p);
-    // The app's start is held to the folder-trust gate there, as a direct peer holds it.
-    if conn.origin == Origin::LocalApp {
-        super::remote_guard::mark_forwarded(conn.origin, conn.auth, params, &mut p);
-    }
     let meta = p.pointer("/_meta/acpmux");
     // A create key that fits the hub's key keeps a resent `new` from starting a second chat.
     let name = meta.and_then(|m| m.get("name")).and_then(Value::as_str).map(str::to_owned);

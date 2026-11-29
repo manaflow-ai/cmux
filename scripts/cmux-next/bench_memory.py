@@ -351,13 +351,6 @@ def acpmux_daemon_home(socket_path: str | None, rows=None, read_env=None) -> str
     return None
 
 
-def daemon_socket_paths(lsof_output: str) -> list:
-    """The acpmux daemon's own socket paths in `lsof -U -Fn` output (pure): `<home>/acpmux.sock` or
-    `/tmp/acpmux-<uid>/<hash>.sock`, never the `.mcp.sock` beside it."""
-    return [line[1:] for line in lsof_output.splitlines()
-            if line.startswith("n/") and line.endswith(".sock") and not line.endswith(".mcp.sock") and "acpmux" in line]
-
-
 def acpmux_cli_env(socket_path: str, base: dict | None = None, home: str | None = None) -> dict:
     """The environment for the bundled acpmux CLI on the daemon at `socket_path`: ACPMUX_SOCKET with the ACPMUX_HOME it
     belongs to (`home`, else the daemon's own, acpmux_daemon_home), so the CLI never pairs it with HOME's."""
@@ -1389,9 +1382,8 @@ class FakeChats:
                     listed = subprocess.run(["lsof", "-a", "-p", str(pid), "-U", "-Fn"],
                                             capture_output=True, text=True, timeout=30).stdout
                     # `<home>/acpmux.sock`, or `/tmp/acpmux-<uid>/<hash>.sock` when that path is too long.
-                    # Never `acpmux.mcp.sock` (the MCP endpoint beside it): the CLI gets "no acpmux daemon answers"
-                    # there, and acpmux_daemon_home finds no daemon whose ACPMUX_SOCKET it is (step 3943dfe72a9f).
-                    paths = daemon_socket_paths(listed)
+                    paths = [line[1:] for line in listed.splitlines()
+                             if line.startswith("n/") and line.endswith(".sock") and "acpmux" in line]
                     if paths:
                         return paths[0]
             time.sleep(1)  # test script: waiting for the app's acpmux to listen
@@ -2168,32 +2160,6 @@ def _put_back_shipped_defaults() -> None:
             print(f"bench-memory: {error}", file=sys.stderr, flush=True)
 
 
-# How the last launch() started the app: "open", "direct", or "direct-after-open" (`open` started nothing).
-launch_how: str | None = None
-OPEN_START_S = 20
-
-
-def wait_started(binary: str, seconds: float) -> bool:
-    """Whether a process of `binary` appears within `seconds` (polls the process table)."""
-    deadline = time.monotonic() + seconds
-    while True:
-        if any(is_binary(cmd, binary) for _, _, cmd in process_table()):
-            return True
-        if time.monotonic() >= deadline:
-            return False
-        time.sleep(0.5)  # test script: waiting for the launched process to appear
-
-
-def _launch_direct(binary: str, env: dict, log_path: str):
-    """The app binary as a child of this script (see launch's `direct`); returns the Popen."""
-    global _direct_launch
-    _direct_launch = True
-    _webkit_before.update(p for p, _, cmd in process_table() if "com.apple.WebKit." in cmd)
-    env.setdefault("CMUX_NEXT_TEST_WINDOW_FRAME", "40,40,1400,900")
-    with open(log_path, "a") as log:
-        return subprocess.Popen([binary], env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
-
-
 def launch(bundle: str, config: dict, extra_env: dict | None = None, direct: bool | None = None,
            scratch: str | None = None):
     """Starts the app with a scratch HOME, TMPDIR and config; returns (pid, socket, scratch).
@@ -2207,9 +2173,7 @@ def launch(bundle: str, config: dict, extra_env: dict | None = None, direct: boo
 
     `direct` (default: CMUX_BENCH_LAUNCH=direct) runs the app binary as a child instead, as
     palette-open-stages.py does: a fleet step has no LaunchServices session (`open` starts
-    nothing on the minis, and the AWS workers refuse it), so a measure script must launch so. An `open` that
-    starts no app process within OPEN_START_S falls back to it (CMUX_BENCH_LAUNCH=open keeps `open`); the
-    report's `launch` says which ran."""
+    nothing on the minis, and the AWS workers refuse it), so a measure script must launch so."""
     if direct is None:
         direct = os.environ.get("CMUX_BENCH_LAUNCH") == "direct"
     binary_dir = os.path.join(bundle, "Contents/MacOS")
@@ -2251,25 +2215,17 @@ def launch(bundle: str, config: dict, extra_env: dict | None = None, direct: boo
         json.dump(merged({"updates": {"automatic": "off"}}, config), handle)
     log_path = os.path.join(scratch, "app.log")
     launched_at = time.time()
-    global launch_how
     if direct:
-        child = _launch_direct(binary, env, log_path)
-        launch_how = "direct"
+        global _direct_launch
+        _direct_launch = True
+        _webkit_before.update(p for p, _, cmd in process_table() if "com.apple.WebKit." in cmd)
+        env.setdefault("CMUX_NEXT_TEST_WINDOW_FRAME", "40,40,1400,900")
+        with open(log_path, "a") as log:
+            child = subprocess.Popen([binary], env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
     else:
         child = None
         argv = ["open", "-n", "-g"] + [arg for name, value in env.items() for arg in ("--env", f"{name}={value}")]
         subprocess.run(argv + ["-a", bundle], check=True, timeout=60)
-        launch_how = "open"
-        # `open` returns 0 and starts nothing when this process is outside the account's GUI launchd session (a fleet
-        # step: the minis, and cmux34 on 2026-11-29 with cmux on its console, step 819e703d). Unless the run asked
-        # for `open` itself, fall back to a direct child, which run_sample attributes the same way (webkit_owned),
-        # and say so: the row records it as launch "direct-after-open".
-        if os.environ.get("CMUX_BENCH_LAUNCH") != "open" and not wait_started(binary, OPEN_START_S):
-            print(f"bench-memory: `open` started no app process within {OPEN_START_S} s; launching it directly",
-                  file=sys.stderr, flush=True)
-            direct = True
-            child = _launch_direct(binary, env, log_path)
-            launch_how = "direct-after-open"
     try:
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
@@ -2872,7 +2828,6 @@ def main():
     if args.env:
         report["env"] = args.env
     report["app_gates"] = app_gates(app_pid, dict(pair.split("=", 1) for pair in args.env))
-    report["launch"] = launch_how
     if args.relaunch_restored:
         report["relaunch"] = relaunch
     if gpu_no_app is not None:

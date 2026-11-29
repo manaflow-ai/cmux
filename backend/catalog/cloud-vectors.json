@@ -61,7 +61,6 @@
                   "error": null,
                   "hourly_rate_usd": 0.1322,
                   "running_since": 1790000301000,
-                  "running_seconds_period": 600,
                   "revision": "7"
                 },
                 {
@@ -89,7 +88,6 @@
                   "error": null,
                   "hourly_rate_usd": 0.1322,
                   "running_since": null,
-                  "running_seconds_period": 1200,
                   "revision": "4"
                 }
               ],
@@ -148,7 +146,6 @@
                   "error": null,
                   "hourly_rate_usd": 0.1322,
                   "running_since": 1790000303000,
-                  "running_seconds_period": null,
                   "revision": "5"
                 }
               ],
@@ -204,7 +201,6 @@
                   "error": null,
                   "hourly_rate_usd": 0.1322,
                   "running_since": 1790000301000,
-                  "running_seconds_period": 600,
                   "revision": "7"
                 },
                 {
@@ -232,7 +228,6 @@
                   "error": null,
                   "hourly_rate_usd": 0.1322,
                   "running_since": null,
-                  "running_seconds_period": 1200,
                   "revision": "4"
                 },
                 {
@@ -260,7 +255,6 @@
                   "error": null,
                   "hourly_rate_usd": 0.1322,
                   "running_since": 1790000303000,
-                  "running_seconds_period": null,
                   "revision": "5"
                 }
               ],
@@ -341,7 +335,6 @@
               "error": null,
               "hourly_rate_usd": 0.1322,
               "running_since": 1790000301000,
-              "running_seconds_period": 600,
               "revision": "7"
             },
             "stream": "cloud:team_t0000000000000000001",
@@ -450,7 +443,6 @@
                 "error": null,
                 "hourly_rate_usd": 0.1322,
                 "running_since": null,
-                "running_seconds_period": 2400,
                 "revision": "42"
               }
             },
@@ -496,7 +488,6 @@
                 "error": null,
                 "hourly_rate_usd": 0.1322,
                 "running_since": null,
-                "running_seconds_period": 2400,
                 "revision": "42"
               }
             },
@@ -621,7 +612,6 @@
                 "error": null,
                 "hourly_rate_usd": 0.1322,
                 "running_since": null,
-                "running_seconds_period": 3000,
                 "revision": "43"
               }
             },
@@ -934,7 +924,6 @@
                 "error": null,
                 "hourly_rate_usd": 0.1322,
                 "running_since": 1790000301000,
-                "running_seconds_period": 600,
                 "revision": "47"
               }
             },
@@ -994,7 +983,6 @@
                 "error": null,
                 "hourly_rate_usd": 0.1322,
                 "running_since": null,
-                "running_seconds_period": 1200,
                 "revision": "48"
               }
             },
@@ -1094,7 +1082,6 @@
                 "error": null,
                 "hourly_rate_usd": 0.1322,
                 "running_since": null,
-                "running_seconds_period": 600,
                 "revision": "49"
               }
             },
@@ -1235,7 +1222,6 @@
                 "error": null,
                 "hourly_rate_usd": 0.2645,
                 "running_since": 1790000301000,
-                "running_seconds_period": 600,
                 "revision": "50"
               }
             },
@@ -1383,7 +1369,6 @@
                 "error": null,
                 "hourly_rate_usd": 0.1322,
                 "running_since": 1790000301000,
-                "running_seconds_period": 600,
                 "revision": "51"
               }
             },
@@ -2261,7 +2246,6 @@
                 "error": null,
                 "hourly_rate_usd": 0.1322,
                 "running_since": null,
-                "running_seconds_period": 3600,
                 "revision": "44"
               }
             },
@@ -2307,7 +2291,6 @@
                 "error": null,
                 "hourly_rate_usd": 0.1322,
                 "running_since": null,
-                "running_seconds_period": 3600,
                 "revision": "44"
               }
             },
@@ -2944,7 +2927,6 @@
                 "error": null,
                 "hourly_rate_usd": 0.1322,
                 "running_since": 1790000307000,
-                "running_seconds_period": 4200,
                 "revision": "54"
               }
             },
@@ -3146,7 +3128,6 @@
                 "error": null,
                 "hourly_rate_usd": 0.1322,
                 "running_since": 1790000301000,
-                "running_seconds_period": 600,
                 "revision": "7"
               }
             },
@@ -3427,7 +3408,6 @@
           "error": null,
           "hourly_rate_usd": 0.1322,
           "running_since": null,
-          "running_seconds_period": 600,
           "revision": "55"
         }
       }
@@ -3463,7 +3443,6 @@
           "error": null,
           "hourly_rate_usd": 0.1322,
           "running_since": 1790000301000,
-          "running_seconds_period": 600,
           "revision": "6"
         }
       },
@@ -3500,7 +3479,6 @@
           "error": null,
           "hourly_rate_usd": 0.1322,
           "running_since": 1790000304000,
-          "running_seconds_period": 2400,
           "revision": "46"
         }
       },
@@ -3537,7 +3515,6 @@
           "error": null,
           "hourly_rate_usd": 0.1322,
           "running_since": null,
-          "running_seconds_period": 4800,
           "revision": "45"
         }
       }
@@ -3654,7 +3631,6 @@
           "error": null,
           "hourly_rate_usd": 0.1322,
           "running_since": null,
-          "running_seconds_period": 600,
           "revision": "57",
           "pause_reason": "no_report"
         }

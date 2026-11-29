@@ -57,10 +57,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          sparse-checkout: |
-            /.github/actions/fleet-client/
-            /scripts/ci/fleet_client_fetch.py
-          sparse-checkout-cone-mode: false
+          sparse-checkout: .github/actions/fleet-client
 
       - uses: ./.github/actions/fleet-client
         with:
@@ -139,4 +136,4 @@ jobs:
           name: chat-move-nightly-readback
           path: ${{ runner.temp }}/chat-move-nightly-readback
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 14

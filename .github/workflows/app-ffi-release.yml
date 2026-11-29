@@ -56,8 +56,6 @@ on:
       - "cmux-tui/crates/acpmux-client/**"
       - "cmux-tui/crates/acpmux-list-types/**"
       - "cmux-tui/crates/cmux-app-ffi/**"
-      - "cmux-tui/crates/cmux-app-feed/**"
-      - "cmux-tui/crates/cmux-feed-push-core/**"
       - "cmux-tui/crates/cmux-action-catalog/**"
       - "cmux-tui/crates/cmux-agent-pane-policy/**"
       - "cmux-tui/crates/cmux-background-ready/**"
@@ -71,7 +69,6 @@ on:
       - "cmux-tui/crates/cmux-cloud-start-core/**"
       - "cmux-tui/crates/cmux-tab-discard/**"
       - "cmux-tui/crates/cmux-browser-rules/**"
-      - "cmux-tui/crates/cmux-app-closed-tabs/**"
       - "cmux-tui/crates/cmux-app-workspace-creation/**"
       - "cmux-tui/crates/cmux-cloud-tasks/**"
       - "cmux-tui/crates/cmux-config/**"
@@ -426,8 +423,8 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          git fetch --no-recurse-submodules --quiet --tags origin 'refs/tags/cmux-app-ffi-*:refs/tags/cmux-app-ffi-*' || true
-          git fetch --no-recurse-submodules --quiet origin "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}" || true
+          git fetch --quiet --tags origin 'refs/tags/cmux-app-ffi-*:refs/tags/cmux-app-ffi-*' || true
+          git fetch --quiet origin "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}" || true
           changed=false
           differs() { # $1 = label, $2 = base commit or empty
             if [[ -z "$2" ]] || ! git cat-file -e "$2^{commit}" 2>/dev/null; then
@@ -540,7 +537,7 @@ jobs:
         with:
           name: CCmuxAppFFI.xcframework
           # A universal run's artifact is what a stable release downloads; it publishes no release to keep it.
-          retention-days: 3
+          retention-days: ${{ inputs.universal && 30 || 7 }}
           path: ${{ runner.temp }}/dist/*
           if-no-files-found: error
 

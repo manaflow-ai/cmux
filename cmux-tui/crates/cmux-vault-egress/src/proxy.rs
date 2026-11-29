@@ -1,5 +1,5 @@
 //! The listener: `CONNECT` only. Intercepted hosts get the header rewrite;
-//! every other host a blind tunnel (never the held hub, [`Hold`]).
+//! every other host a blind tunnel.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -164,19 +164,9 @@ async fn connect(
     let Some((host, port)) = target(&req) else {
         return Ok(status(StatusCode::BAD_REQUEST, "invalid CONNECT target\n"));
     };
-    // A held host (the joined hub) is always intercepted, even when the policy does not serve
-    // its credential just now (a daemon restart before the flag is back, a credential that does
-    // not read): its model requests then wait for the fill and are answered 503 with
-    // `Retry-After` when it never comes (`vault.egress_unfilled`). A blind tunnel there carried
-    // the placeholder on every request for the connection's life, each answered 503 "sent the
-    // call without its machine credential" (fs-agent-lane-10, 2026-11-29: 23 503s in 4
-    // sessions, retried every 5-6 min for 40 min, after one daemon restart).
-    let held = dns_name(&host) && config.holds(&host, port);
-    let served = dns_name(&host) && (config.policy)().intercepts(&host, port);
-    if held && !served {
-        tracing::warn!(host = %host, port, code = "vault.egress_hub_not_served", "vault egress: hub CONNECT intercepted before its credential is served");
-    }
-    let intercept = served || held;
+    let intercept = dns_name(&host) && (config.policy)().intercepts(&host, port);
+    // A held host unreachable now is still accepted: its requests wait for it ([`Hold`]).
+    let held = intercept && config.holds(&host, port);
     let upstream = match open(&config.resolver, &host, port, intercept).await {
         Ok(stream) => Some(stream),
         Err(Refused::Denied) => {
@@ -489,7 +479,7 @@ async fn forward(
         config.hold.as_ref().filter(|h| h.wants(req.method(), req.uri().path(), &host, port));
     let mut used = match fill(req.headers_mut(), &(config.policy)(), &host, port) {
         Ok(used) => used,
-        Err(answer) => return Ok(*answer),
+        Err(answer) => return Ok(answer),
     };
     // A held model request toward the hub whose machine credential this daemon could not read
     // just now (a heartbeat rewriting it, a fingerprint read that failed once) would go out with
@@ -511,7 +501,7 @@ async fn forward(
                         }
                     }
                 }
-                Err(answer) => return Ok(*answer),
+                Err(answer) => return Ok(answer),
             }
         }
         if unfilled(req.headers()) {
@@ -560,14 +550,12 @@ async fn forward(
 
 /// `headers`' placeholders filled from `policy` for `host:port`, in place; the names it used.
 /// Err: the answer when a value is not a valid header value.
-// The Err is the response sent back as is; boxing it only moves the allocation (clippy 1.95).
-#[allow(clippy::result_large_err)]
 fn fill(
     headers: &mut http::HeaderMap,
     policy: &Policy,
     host: &str,
     port: u16,
-) -> Result<Vec<String>, Box<Response<Body>>> {
+) -> Result<Vec<String>, Response<Body>> {
     let mut used: Vec<String> = Vec::new();
     let mut rewritten = Vec::new();
     for (name, value) in headers.iter() {
@@ -577,10 +565,10 @@ fn fill(
         let Ok(text) = value.to_str() else { continue };
         if let Some((new, names)) = policy.substitute_header(text, host, port) {
             let Ok(mut new) = HeaderValue::from_str(&new) else {
-                return Err(Box::new(status(
+                return Err(status(
                     StatusCode::BAD_GATEWAY,
                     "a vault value is not a valid header value\n",
-                )));
+                ));
             };
             new.set_sensitive(true);
             rewritten.push((name.clone(), value.clone(), new));

@@ -21,7 +21,6 @@ extension CEFTab {
         guard !isAgentDriven else { return }
         isAgentDriven = true
         applyPasswordFill()
-        applyHistoryActor()
         CEFAgentURLGuard.applyShimGuard(self)
         CEFAgentURLGuard.leave(self, committedURL ?? state.url)
     }

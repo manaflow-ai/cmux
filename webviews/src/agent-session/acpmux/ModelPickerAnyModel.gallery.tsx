@@ -18,7 +18,7 @@ const catalog: ModelPickerProps["catalog"] = [
   },
   {
     id: "gemini",
-    name: "Antigravity",
+    name: "Gemini CLI",
     pickable: true,
     notInstalled: true,
     models: [

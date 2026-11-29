@@ -40,24 +40,10 @@ POOL_FILES = ("scripts/ci/ci_pool_tokens.py", "scripts/ci/gh_http.py", "scripts/
 REVIEWED = {
     ("backend.yml", "deploy-dashboard-staging", "Dashboard inputs changed since its last deploy"):
         "push only (exits at once on any other event), and a refused read deploys",
-    ("backend-migrations.yml", "plan", "Changed files and head migrations"):
-        "pull_request_target runs main's copy (left to main, above); its merge_group trigger has started no run (0, 2026-11-29)",
-    ("backend-migrations.yml", "apply-staging", "Consume the apply label"):
-        "a label delete that ends `|| true`, never a red",
-    ("cmux-browser-host-release.yml", "publish", "Release"):
-        "tag pushes only (the job's if: github.ref_type == 'tag')",
-    ("cmux-next-degenerate-lab.yml", "plan", "Look for tonight's run in this workflow's runs"):
-        "push only (the step's if); a failed runs list plans the lab and exits 0",
     ("classic-api-guard.yml", "classic-api", "Check the changed paths against classic's auto-deploys"):
         "reads the merge ref with git first; the files API is a fallback, and into feat-cmux-next it only warns",
     ("cloud-journey-pr.yml", "journey", "Does this pull request time a folder chat's repo seed?"):
         "the read is a condition (2>/dev/null in an if): a refusal is 'no', never a red",
-    ("cmux-next-ios-verify-auto.yml", "verify-fleet", "Check the pull request"):
-        "workflow_dispatch on feat-cmux-next only (the job's if); its read already walks the CI pool tokens (TOKENS)",
-    ("cmux-next-media.yml", "route", "Decide whether this pull request gets a tour"):
-        "the changed paths come from git first; a refused files-API fallback warns and only the label tours",
-    ("cmux-next-media.yml", "publish", "Find the pull request"):
-        "workflow_dispatch only (the job's if: inputs.publish_run)",
     ("cmux-next-pr-autofix.yml", "push", "Apply and commit"):
         "workflow_call only (the job's if refuses pull_request)",
     ("cmux-next-split-table.yml", "report", "The table, worst row first"):
@@ -101,61 +87,6 @@ def pr_steps():
                 yield wf.name, jid, job, i, step
 
 
-def _split_top(cond: str, op: str) -> list[str]:
-    """COND split on OP outside parentheses and quotes."""
-    parts, depth, quoted, start, i = [], 0, False, 0, 0
-    while i < len(cond):
-        char = cond[i]
-        if char == "'":
-            quoted = not quoted
-        elif not quoted and char == "(":
-            depth += 1
-        elif not quoted and char == ")":
-            depth -= 1
-        elif not quoted and depth == 0 and cond.startswith(op, i):
-            parts.append(cond[start:i].strip())
-            start = i = i + len(op)
-            continue
-        i += 1
-    return parts + [cond[start:].strip()]
-
-
-def _dispatch_only(cond: str) -> bool:
-    """COND is a conjunction one of whose terms is `github.event_name == 'workflow_dispatch'` (at any paren depth)."""
-    if len(_split_top(cond, "||")) > 1:
-        return False
-    for term in _split_top(cond, "&&"):
-        if term == "github.event_name == 'workflow_dispatch'":
-            return True
-        if term.startswith("(") and term.endswith(")") and len(_split_top(term[1:-1], "&&")) > 1 \
-                and _dispatch_only(term[1:-1]):
-            return True
-    return False
-
-
-def pr_jobs(doc: dict) -> set[str]:
-    """The job ids a PR event can start: not dispatch-only by their if, nor needing one without an always-style if."""
-    jobs = doc.get("jobs") or {}
-    out: set[str] = set()
-    for jid, job in jobs.items():
-        cond = " ".join(str((job or {}).get("if") or "").split())
-        cond = cond[3:-2].strip() if cond.startswith("${{") and cond.endswith("}}") else cond
-        if not _dispatch_only(cond):
-            out.add(jid)
-    changed = True
-    while changed:
-        changed = False
-        for jid in list(out):
-            job = jobs[jid] or {}
-            needs = job.get("needs") or []
-            needs = [needs] if isinstance(needs, str) else needs
-            cond = str(job.get("if") or "")
-            if any(n not in out for n in needs) and not re.search(r"\b(always|cancelled|failure)\(\)", cond):
-                out.discard(jid)
-                changed = True
-    return out
-
-
 def env_of(job: dict, step: dict) -> dict:
     return {**(job.get("env") or {}), **(step.get("env") or {})}
 
@@ -183,10 +114,9 @@ class PrReadsPool(unittest.TestCase):
 
     def test_a_pooled_read_follows_a_base_branch_mint(self) -> None:
         pooled = 0
-        runnable = {f.name: pr_jobs(yaml.safe_load(f.read_text())) for f in WORKFLOWS.glob("*.yml")}
         for f, jid, job, i, step in pr_steps():
             env = env_of(job, step)
-            if "env.CI_POOL_GH_TOKEN" not in " ".join(str(v) for v in env.values()) or jid not in runnable[f]:
+            if "env.CI_POOL_GH_TOKEN" not in " ".join(str(v) for v in env.values()):
                 continue
             pooled += 1
             where = f"{f}:{jid}:{step_name(step, i)}"
@@ -223,21 +153,8 @@ class PrReadsPool(unittest.TestCase):
         self.assertTrue("base.ref" in ref or "base.sha" in ref, f"{where}: helpers must come from the base, not {ref!r}")
         self.assertIs(co.get("persist-credentials"), False, f"{where}: the checkout must not keep its token")
         sparse = str(co.get("sparse-checkout", ""))
-        # Cone mode (the checkout's default) takes whole folders: a `scripts` cone carries scripts/ci/<helper>.
-        cones = sparse.split() if co.get("sparse-checkout-cone-mode", True) is not False else []
         for helper in POOL_FILES:
-            carried = helper in sparse or any(helper.startswith(cone.strip("/") + "/") for cone in cones)
-            self.assertTrue(carried, f"{where}: the base checkout does not carry {helper}")
-
-    def test_a_dispatch_only_job_is_no_pull_request_job(self) -> None:
-        doc = {"jobs": {
-            "plan": {"if": "${{ github.event_name == 'pull_request' }}"},
-            "target": {"if": "${{ (github.event_name == 'workflow_dispatch' && inputs.x == '') && !(a || b) }}"},
-            "web": {"needs": "target", "if": "${{ needs.target.outputs.ok == 'true' }}"},
-            "report": {"needs": ["target"], "if": "${{ !cancelled() }}"},
-            "either": {"if": "${{ github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' }}"},
-        }}
-        self.assertEqual(pr_jobs(doc), {"plan", "report", "either"})
+            self.assertIn(helper, sparse, f"{where}: the base checkout does not carry {helper}")
 
     def test_the_autofix_context_hands_the_pool_helpers_to_repair(self) -> None:
         text = (WORKFLOWS / "cmux-next-pr-autofix.yml").read_text()

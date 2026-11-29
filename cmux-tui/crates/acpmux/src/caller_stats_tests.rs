@@ -147,57 +147,6 @@ fn caller_stats_hasher_bench() {
     }
 }
 
-#[test]
-fn handler_time_is_summed_per_method_with_its_longest_and_sorts_by_busy() {
-    let stats = CallerStats::new();
-    let c = caller("x", 1);
-    for _ in 0..10 {
-        stats.observe_request_at(&c, "cheap", 10, 50);
-        stats.observe_handler_at(
-            &c,
-            "cheap",
-            Duration::from_millis(1),
-            Duration::from_millis(2),
-            50,
-        );
-    }
-    stats.observe_request_at(&c, "slow", 10, 50);
-    stats.observe_handler_at(&c, "slow", Duration::from_millis(40), Duration::from_millis(90), 50);
-    stats.observe_handler_at(&c, "slow", Duration::from_millis(5), Duration::from_millis(7), 50);
-    let by_requests = stats.report_at(59, 60, 10);
-    assert_eq!(by_requests["methods"][0]["method"], "cheap");
-    assert_eq!(by_requests["methods"][0]["busyMs"], 10.0);
-    let by_busy = stats.report_sorted_at(59, 60, 10, true);
-    let slow = &by_busy["methods"][0];
-    assert_eq!(slow["method"], "slow");
-    assert_eq!(slow["busyMs"], 45.0);
-    assert_eq!(slow["wallMs"], 97.0);
-    assert_eq!(slow["maxMs"], 90.0);
-}
-
-#[tokio::test]
-async fn polled_counts_time_inside_polls_not_waits() {
-    let busy = std::sync::atomic::AtomicU64::new(0);
-    polled(
-        async {
-            std::thread::sleep(Duration::from_millis(20));
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        },
-        &busy,
-    )
-    .await;
-    let us = busy.load(std::sync::atomic::Ordering::Relaxed);
-    assert!((20_000..45_000).contains(&us), "{us}");
-}
-
-#[tokio::test]
-async fn report_carries_runtime_metrics() {
-    let v = CallerStats::new().report(&json!({}));
-    assert!(v["runtime"]["workers"].as_u64().unwrap() >= 1);
-    assert!(v["runtime"]["aliveTasks"].is_u64());
-    assert!(v["runtime"]["globalQueueDepth"].is_u64());
-}
-
 /// Every peer link names itself `acpmux-peer`; its declared machine keeps each peer on its own
 /// row, so the busiest one is named (fs-agent-lane-28, 11-29: one row for every peer).
 #[test]

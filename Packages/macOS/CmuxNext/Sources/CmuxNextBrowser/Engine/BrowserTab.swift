@@ -141,10 +141,6 @@ public protocol BrowserTab: AnyObject, Observable, Sendable {
     /// The shown page's own background, as the engine read it from the document (`pageBackdropARGB`): the ground its
     /// pane shows when it closes (``BrowserChromeView`` as `PaneGroundReporting`). The default is nil: the chrome's.
     var pageGround: CGColor? { get }
-
-    /// The tab is a plain pane, not a page: its chrome never shows the address bar row (a Cloud machine's
-    /// desktop, https://github.com/manaflow-ai/cmux/issues/66910). The default is false.
-    var hidesToolbar: Bool { get }
 }
 
 extension BrowserTab {
@@ -175,7 +171,6 @@ extension BrowserTab {
     public var isExtensionWindow: Bool { false }
     public var siteZoomLevels: SiteZoomLevels? { nil }
     public var pageGround: CGColor? { nil }
-    public var hidesToolbar: Bool { false }
     public func setPasswordFillAllowedByProfile(_ allowed: Bool) {}
 
     public func zoomIn() { setZoom(BrowserZoom.zoomIn(from: state.zoom)) }

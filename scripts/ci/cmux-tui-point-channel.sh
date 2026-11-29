@@ -54,30 +54,10 @@ else
   fetch "$base/tree/$key/completion.json" "$tmp/completion.json"
 fi
 
-# The commit's committer time (strict ISO 8601), or empty when git cannot read
-# the commit (fetched without trees when the checkout lacks it). Lane hosts read it as "committed_at" to take the newer of this
-# file and the controller's marker: feat-cmux-next lands by squash merge, so a
-# later committer time is a later commit on the branch. An empty answer leaves the
-# field out and hosts keep the marker-first pick.
-committed_at() {
-  local git_dir="${POINT_GIT_DIR:-${GITHUB_WORKSPACE:-.}}" at
-  at="$(git -C "$git_dir" show -s --format=%cI "$GITHUB_SHA" 2>/dev/null)" || at=""
-  # --depth=1 only in a shallow checkout: in a full clone it would write .git/shallow.
-  local depth=()
-  [[ "$(git -C "$git_dir" rev-parse --is-shallow-repository 2>/dev/null)" == true ]] && depth=(--depth=1)
-  if [[ -z "$at" ]] && "$script_dir/timeout.sh" 60 git -C "$git_dir" fetch --no-recurse-submodules -q --no-tags ${depth[@]+"${depth[@]}"} --filter=tree:0 origin "$GITHUB_SHA" >/dev/null 2>&1; then
-    at="$(git -C "$git_dir" show -s --format=%cI "$GITHUB_SHA" 2>/dev/null)" || at=""
-  fi
-  echo "$at"
-}
-COMMITTED_AT="$(committed_at)"
-export COMMITTED_AT
-
 # Exit 10 from the reader: a windows-* tree with no acpmux (its companion build is optional).
 status=0
 python3 - "$key" "$tmp/completion.json" "$channel" > "$tmp/channel.json" <<'PY' || status=$?
 import json, os, re, sys
-from datetime import datetime
 key, path, channel = sys.argv[1], sys.argv[2], sys.argv[3]
 completion = json.load(open(path))
 if completion.get("key") != key or not isinstance(completion.get("binaries"), dict):
@@ -92,14 +72,7 @@ if not any(name.startswith("cmux-tui-acpmux-") for name in binaries) and channel
     sys.exit(10)
 if not any(name.startswith("cmux-tui-acpmux-") for name in binaries):
     raise SystemExit(f"error: tree {key} lists no acpmux binaries")
-doc = {"key": key, "commit": os.environ["GITHUB_SHA"], "binaries": binaries}
-at = os.environ.get("COMMITTED_AT", "").strip()
-try:
-    if datetime.fromisoformat(at.replace("Z", "+00:00")).tzinfo is not None:
-        doc["committed_at"] = at
-except ValueError:
-    pass
-print(json.dumps(doc, indent=2, sort_keys=True))
+print(json.dumps({"key": key, "commit": os.environ["GITHUB_SHA"], "binaries": binaries}, indent=2, sort_keys=True))
 PY
 if [[ "$status" == 10 ]]; then
   echo "Tree $key's Windows build has no acpmux (an optional companion); the $channel channel stays where it is."
@@ -145,7 +118,7 @@ compare_status() { # <commit>
   echo "GitHub's compare of $1...$GITHUB_SHA did not answer; asking git." >&2
   depth=()
   [[ "$(git -C "$git_dir" rev-parse --is-shallow-repository)" == true ]] && depth=(--depth=5000)
-  if timeout 120 git -C "$git_dir" fetch --no-recurse-submodules -q --no-tags --filter=tree:0 ${depth[@]+"${depth[@]}"} origin "$GITHUB_SHA" >/dev/null 2>&1 &&
+  if timeout 120 git -C "$git_dir" fetch -q --no-tags --filter=tree:0 ${depth[@]+"${depth[@]}"} origin "$GITHUB_SHA" >/dev/null 2>&1 &&
     git -C "$git_dir" merge-base --is-ancestor "$1" "$GITHUB_SHA" 2>/dev/null; then
     echo ahead
   fi

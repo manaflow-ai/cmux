@@ -264,7 +264,7 @@ jobs:
           fetch_retry() {
             local bound="$1" try; shift
             for try in 1 2 3; do
-              timeout "$bound" git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --no-recurse-submodules "$@" && return 0
+              timeout "$bound" git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch "$@" && return 0
               echo "hot verify plan: fetch attempt $try failed" >&2; [[ $try == 3 ]] || sleep $((try * 5))
             done
             return 1
@@ -306,11 +306,11 @@ jobs:
               && curl -fsS --retry 2 --max-time 30 "https://files-next.cmux.com/nightly-next/appcast-arm64.xml?reader=cmux-hot-verify-plan" -o "$RUNNER_TEMP/feed.xml"; then
             nightly="$(python3 "$tool" nightly-commit "$RUNNER_TEMP/feed.xml" || true)"
             if [[ "$nightly" =~ ^[0-9a-f]{40}$ ]] && ! git cat-file -e "$nightly^{commit}" 2>/dev/null; then
-              timeout 600 git fetch --no-recurse-submodules -q --no-tags --filter=blob:none --shallow-since="$(date -u -d '45 days ago' +%Y-%m-%d)" \
+              timeout 600 git fetch -q --no-tags --filter=blob:none --shallow-since="$(date -u -d '45 days ago' +%Y-%m-%d)" \
                 origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" 2>/dev/null || true
             fi
             if [[ "$nightly" =~ ^[0-9a-f]{40}$ ]] && { git cat-file -e "$nightly^{commit}" 2>/dev/null \
-                || timeout 120 git fetch --no-recurse-submodules -q --no-tags --filter=blob:none origin "$nightly" 2>/dev/null; } \
+                || timeout 120 git fetch -q --no-tags --filter=blob:none origin "$nightly" 2>/dev/null; } \
                 && git cat-file -e "$nightly^{commit}" 2>/dev/null; then
               base=(--base "$nightly")
               echo "hot verify plan: against the NEXT nightly's commit ${nightly:0:12}" >> "$GITHUB_STEP_SUMMARY"
@@ -358,7 +358,7 @@ jobs:
           CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
           CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           CI_POOL_PERMISSIONS: '{"actions":"write"}'
-        run: python3 "$GITHUB_WORKSPACE/scripts/ci/ci_pool_tokens.py"
+        run: python3 scripts/ci/ci_pool_tokens.py
       # Run 45060092627 (2026-11-22 19:22Z): the dispatch went out on github.token alone, whose hour (one of the
       # repository's GITHUB_TOKEN buckets, every workflow's job token) read 5000 used, 0 left, reset 19:52:36Z; the
       # 20-minute retry ended before the reset and the PR got no look. The cmux-bot App's installation has its own
@@ -377,7 +377,7 @@ jobs:
       # The base branch's wrapper (checked out with its scripts above).
       - name: Wait through GitHub API rate limits in the dispatch's gh calls
         if: ${{ steps.plan.outputs.eligible == 'true' }}
-        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 15
+        run: bash scripts/ci/gh_budget_wait.sh --install
       # Start the look on feat-cmux-next. Data only: the run there reads the pull request again and takes nothing
       # else from here. A dispatch that never starts ends this job red (below).
       - name: Dispatch the look
@@ -509,7 +509,7 @@ jobs:
           CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
           CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
           CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
-        run: python3 "$GITHUB_WORKSPACE/scripts/ci/ci_pool_tokens.py"
+        run: python3 scripts/ci/ci_pool_tokens.py
       # The cmux-bot App's installation has an hour of its own (the plan job's dispatch uses it the same way): a
       # read refused on github.token moves to it at once instead of sleeping (gh_budget_wait.sh GH_TOKEN_SPARE).
       # Read-only, and only the pull request read below takes it.
@@ -524,7 +524,7 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-pull-requests: read
       - name: Wait through GitHub API rate limits in this job's gh calls
-        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 8
+        run: bash scripts/ci/gh_budget_wait.sh --install
       - name: Read the pull request
         id: check
         env:
@@ -588,7 +588,7 @@ jobs:
           CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
           CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           CI_POOL_PERMISSIONS: '{"actions":"write"}'
-        run: python3 "$GITHUB_WORKSPACE/scripts/ci/ci_pool_tokens.py"
+        run: python3 scripts/ci/ci_pool_tokens.py
       - name: Mint the dispatch's spare token
         id: cmux-bot-token
         if: ${{ vars.CMUX_BOT_APP_ID != '' }}
@@ -600,7 +600,7 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
       - name: Wait through GitHub API rate limits in the dispatch's gh calls
-        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 5
+        run: bash scripts/ci/gh_budget_wait.sh --install
       - name: Start the web layer
         env:
           GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
@@ -801,10 +801,6 @@ jobs:
     if: ${{ (github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && inputs.look_result != '') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 50  # 20, plus hot-verify-ci.py's QUOTA_WAIT_SECONDS (1800) for a post out of quota
-    # gh_budget_wait.sh waits 3600 s by default; a job this short is killed mid-sleep and reads as a cancelled red
-    # (cmux#39287's comment job, 2026-11-29). tests/test_ci_gh_wait_within_job_timeout.py checks every such job.
-    env:
-      GH_BUDGET_WAIT_MAX_SECONDS: '120'
     environment: pr-media
     # contents: write reaches the pr-media branch (the code branches are protected by their rulesets);
     # pull-requests: write edits or posts the one comment; actions: write starts one more look and finds a
@@ -917,7 +913,7 @@ jobs:
           CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
           CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           CI_POOL_PERMISSIONS: '{"contents":"read","actions":"write"}'
-        run: python3 "$GITHUB_WORKSPACE/scripts/ci/ci_pool_tokens.py"
+        run: python3 scripts/ci/ci_pool_tokens.py
       # The cmux-bot App's installation has an hour of its own (the plan job's dispatch uses it the same way): a
       # read refused on github.token moves to it at once instead of sleeping (gh_budget_wait.sh GH_TOKEN_SPARE).
       # The pull request read, the gallery read and the one-more-look dispatch take it (after the pools). On
@@ -936,7 +932,7 @@ jobs:
           permission-pull-requests: read
           permission-actions: write
       - name: Wait through GitHub API rate limits in this job's gh calls
-        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 50
+        run: bash scripts/ci/gh_budget_wait.sh --install
       - name: Read the pull request
         id: check
         env:

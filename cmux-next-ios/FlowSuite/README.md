@@ -17,11 +17,10 @@ python3 -I cmux-next-ios/FlowSuite/select_flows.py --base origin/feat-cmux-next 
 python3 -I cmux-next-ios/FlowSuite/test_select_flows.py      # includes --check
 ```
 
-Each `--sim-args` line is the arguments for one simulator run. `scripts/ci/ios-sim-run` takes `cmux-ci run`'s
-flags, runs the step on a warm ios-live slot (no fleet queue) and falls back to the fleet when no slot is free:
+Each `--sim-args` line is the arguments for one fleet simulator run:
 
 ```bash
-scripts/ci/ios-sim-run --ref SHA --key NAME-SHA \
+cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA --key NAME-SHA \
   --arg test --arg only=A,B --arg ui=C,D --artifact artifacts/ios-sim/evidence.zip
 ```
 

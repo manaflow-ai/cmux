@@ -205,10 +205,6 @@ fn run<H: Http>(rx: &Receiver<Msg<H>>, stop: &Arc<Stop>, now: fn() -> u64, log: 
                         }
                         Ask::AgentHomePull(ask) => {
                             use super::agent_home_pull as pull;
-                            // The wait behind other asks and the bearer mint, both before the
-                            // pull's own clock starts: the start's answer names them.
-                            let waited = pull::Waited::since(queued);
-                            let minting = Instant::now();
                             match pull::prepare(client.as_deref_mut(), ask, now()) {
                                 Err(reply) => reply,
                                 Ok(job) => match stream.try_clone() {
@@ -216,7 +212,7 @@ fn run<H: Http>(rx: &Receiver<Msg<H>>, stop: &Arc<Stop>, now: fn() -> u64, log: 
                                         let write = |s: &mut UnixStream, v: &Value| {
                                             write_reply(s, v, REPLY_WRITE_TIMEOUT)
                                         };
-                                        pull::spawn(job, waited.minted(minting), asker, Arc::clone(stop), log, write);
+                                        pull::spawn(job, asker, Arc::clone(stop), log, write);
                                         continue;
                                     }
                                     Err(_) => github::transient_refusal(

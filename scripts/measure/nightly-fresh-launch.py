@@ -77,8 +77,7 @@ PREWARM_ARMS = ("prewarm-bins-moved", "prewarm-helpers-moved", "prewarm-pages-mo
 ADHOC_ARMS = ("adhoc-copy",)
 # --arms=update: the update path's launch only, none of the base arms (the nightly dogfood measured its fresh install):
 #   prewarm-update-moved  what a staged update does before the person's next launch, as prewarm-chromium-moved
-#                   (StagedUpdatePrewarm: main, the bundled binaries, the helpers, Chromium for real, then main once
-#                   more after Chromium's code-sign clone link is gone), then renamed into
+#                   (StagedUpdatePrewarm: main, the bundled binaries, the helpers, Chromium for real), then renamed into
 #                   place and launched in a new home. cmuxterm-hq next-dogfood reads it as app_update_launch_ms
 #                   (nightly_dogfood.update_launch_reading).
 UPDATE_ARMS = ("prewarm-update-moved",)
@@ -571,15 +570,6 @@ def first_exec_log(since: float, until: float) -> dict:
     return {"count": len(lines), "by_process": counts, "lines": lines[:400]}
 
 
-def link_count(path: Path) -> int:
-    """PATH's hard-link count; 0 when it cannot be read (no file there: the exec after it records its own error, as
-    every other pre-warm step does, instead of the round dying on the stat)."""
-    try:
-        return path.stat().st_nlink
-    except OSError:
-        return 0
-
-
 def extra_arm(smoke, mount_app: Path, bundle_id: str, executable: str, seconds: float, arm: str,
               log_premain: bool = False) -> dict:
     """One EXTRA_ARMS, PREWARM_ARMS, ADHOC_ARMS or PREMAIN_ARMS launch, on its own new copy and a new home."""
@@ -612,24 +602,6 @@ def extra_arm(smoke, mount_app: Path, bundle_id: str, executable: str, seconds: 
                     except (OSError, subprocess.SubprocessError) as error:
                         before["chromium_exit"] = f"error: {error}"
                     before["chromium_s"] = round(time.monotonic() - started, 3)
-                if arm == "prewarm-update-moved":
-                    # The updater's last run: Chromium's code-sign clone hard-links the executable and its cleanup
-                    # helper unlinks it about 1 s after quit; the next exec of that file waits ~1.4 s before dyld.
-                    # The updater waits for the link to go (at most 10 s) and execs the app once more with
-                    # --cmux-prewarm-launch, so that wait is paid here. prewarm-chromium-moved stays without it.
-                    main = app / "Contents" / "MacOS" / executable
-                    started = time.monotonic()
-                    while link_count(main) > 1 and time.monotonic() - started < 10:
-                        time.sleep(0.05)
-                    before["clone_link_gone"] = link_count(main) <= 1
-                    before["clone_link_wait_s"] = round(time.monotonic() - started, 3)
-                    started = time.monotonic()
-                    try:
-                        before["last_exit"] = subprocess.run([str(main), "--cmux-prewarm-launch"],
-                                                             capture_output=True, timeout=30).returncode
-                    except (OSError, subprocess.SubprocessError) as error:
-                        before["last_exit"] = f"error: {error}"
-                    before["last_s"] = round(time.monotonic() - started, 3)
             elif arm == "read-all":
                 before = read_all(app)
             elif arm == "verify-each":

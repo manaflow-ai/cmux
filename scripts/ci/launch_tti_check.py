@@ -769,41 +769,13 @@ def staged_prewarm_plan(app: Path) -> list[tuple[Path, list[str]]]:
             runs.append((binary, ["--version"]))
     if main.is_file() and os.access(main, os.X_OK):
         runs.append((main, ["--cmux-prewarm-chromium"]))
-        # Chromium's code-sign clone hard-links the executable and its cleanup helper unlinks it about 1 s after
-        # quit; the next exec of that file waits ~1.4 s before dyld. The updater execs it once more after the link
-        # is gone, so that wait lands in the pre-warm, not the person's launch.
-        runs.append((main, ["--cmux-prewarm-launch"]))
     return runs
-
-
-def await_unlinked(executable: Path, links: int, timeout: float = 10.0) -> dict:
-    """Mirror of the updater's staged_prewarm.await_unlinked: wait until EXECUTABLE's link count is back to LINKS."""
-    started = time.monotonic()
-    count = links
-    while True:
-        try:
-            count = executable.stat().st_nlink
-        except OSError:
-            break
-        if count <= links or time.monotonic() - started >= timeout:
-            break
-        time.sleep(0.05)
-    return {"links": count, "unlinked": count <= links, "waited_ms": round((time.monotonic() - started) * 1000, 1)}
 
 
 def staged_update_prewarm(app: Path, env: dict) -> dict:
     """Mirror the updater's best-effort process and Frameworks-page pre-warm on a fresh copy."""
     result: dict = {"runs": []}
-    links: int | None = None
     for executable, arguments in staged_prewarm_plan(app):
-        if arguments == ["--cmux-prewarm-chromium"]:
-            try:
-                links = executable.stat().st_nlink
-            except OSError:
-                links = 1
-        elif links is not None:
-            result["clone_link"] = await_unlinked(executable, links)
-            links = None
         started = time.monotonic()
         status: int | str
         try:

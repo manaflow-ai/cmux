@@ -52,7 +52,7 @@ jobs:
       - name: Fetch recent history
         continue-on-error: true
         timeout-minutes: 5
-        run: git fetch --no-recurse-submodules -q --no-tags --filter=blob:none --shallow-since="14 days ago" origin "+refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next"
+        run: git fetch -q --no-tags --filter=blob:none --shallow-since="14 days ago" origin "+refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next"
 
       - name: Test the planner
         run: python3 -I tests/test_ci_nightly_interaction_latency.py
@@ -131,7 +131,7 @@ jobs:
         with:
           name: nightly-interaction-latency
           path: ${{ runner.temp }}/state
-          retention-days: 3
+          retention-days: 90
           if-no-files-found: ignore
 
   # The benches on this Linux runner whenever the fleet job published no state: the fleet returned no results, the
@@ -156,7 +156,7 @@ jobs:
       - name: Fetch recent history
         continue-on-error: true
         timeout-minutes: 5
-        run: git fetch --no-recurse-submodules -q --no-tags --filter=blob:none --shallow-since="14 days ago" origin "+refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next"
+        run: git fetch -q --no-tags --filter=blob:none --shallow-since="14 days ago" origin "+refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next"
 
       - name: Test the planner
         run: python3 -I tests/test_ci_nightly_interaction_latency.py
@@ -222,5 +222,5 @@ jobs:
         with:
           name: nightly-interaction-latency
           path: ${{ runner.temp }}/state
-          retention-days: 3
+          retention-days: 90
           if-no-files-found: ignore

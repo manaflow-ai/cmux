@@ -63,15 +63,6 @@ jobs:
       # client (sha256-checked against its manifest), as nightly-pr-build.yml does.
       CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
     steps:
-      # The shared fleet client fetch (scripts/ci/fleet_client_fetch.py), one file: Python's urllib, no curl on the image,
-      # and a loud error naming why a fetch failed instead of a silent fallback.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-          sparse-checkout: |
-            scripts/ci/fleet_client_fetch.py
-          sparse-checkout-cone-mode: false
       - name: Ask the fleet for this head's cmux Dev device app
         id: fleet
         env:
@@ -93,7 +84,20 @@ jobs:
           if [[ "${DETACH:-1}" != 0 && "$usage" != *--detach* && -n "${CONTROLLER:-}" ]]; then
             fresh="$RUNNER_TEMP/fleet-client"
             mkdir -p "$fresh"
-            if python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$fresh" "$CONTROLLER"; then
+            if curl -fsS -m 30 "$CONTROLLER/v1/client/manifest" -o "$fresh/manifest.json" &&
+              python3 -I - "$fresh" "$CONTROLLER" <<'PY'
+          import hashlib, json, sys, urllib.request
+          from pathlib import Path
+          root, controller = Path(sys.argv[1]), sys.argv[2]
+          for name, digest in json.loads((root / "manifest.json").read_text())["files"].items():
+              if "/" in name or name.startswith("."):
+                  raise SystemExit(f"bad client file name {name!r}")
+              data = urllib.request.urlopen(f"{controller}/v1/client/files/{name}", timeout=30).read()
+              if hashlib.sha256(data).hexdigest() != digest:
+                  raise SystemExit(f"{name}: sha256 mismatch")
+              (root / name).write_bytes(data)
+          PY
+            then
               printf '#!/bin/sh\nexec python3 -I %q "$@"\n' "$fresh/ci-client.py" > "$fresh/cmux-ci"
               chmod +x "$fresh/cmux-ci"
               fresh_usage="$("$fresh/cmux-ci" run --help 2>/dev/null || true)"

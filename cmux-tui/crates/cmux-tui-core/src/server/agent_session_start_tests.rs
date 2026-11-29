@@ -93,14 +93,13 @@ fn timings_name_each_phase_reached() {
         total: Some(1815),
         agent_home: Some(240),
         session_new_warm: Some(false),
-        session_new_unshaped: Some("not_person".to_owned()),
         step: Some("bind"),
     };
     assert_eq!(
         all.wire(),
         json!({"keyed_gate": 1, "acpmux_connect": 2, "acpmux_started": true, "checks": 3,
                "session_new": 1800, "settle": 4, "bind": 5, "total": 1815, "agent_home": 240,
-               "session_new_warm": false, "session_new_unshaped": "not_person"})
+               "session_new_warm": false})
     );
     let gated = StartTimings { keyed_gate: Some(7), total: Some(7), ..Default::default() };
     assert_eq!(gated.wire(), json!({"keyed_gate": 7, "total": 7, "acpmux_started": false}));
@@ -442,21 +441,6 @@ fn only_uncleared_revoked_files_refuse_the_start() {
     assert!(noted.is_none());
 }
 
-/// The pull's note keeps the machine agent's queue wait and bearer mint beside its `ms`, so
-/// the start's `agent_home` names where a slow pull spent its time; nothing else is copied.
-#[test]
-fn the_pull_note_keeps_its_queue_wait_and_mint() {
-    use super::super::agent_session_home_pull::HomePull;
-    let reply = json!({"ok": true, "exit": 0, "ms": 859, "queued_ms": 1100, "mint_ms": 40,
-                       "message": "not copied"});
-    let pull = HomePull::begin(Arc::new(move || reply.clone())).unwrap();
-    let pulled = pull.finish(std::time::Duration::from_secs(5));
-    assert_eq!(
-        pulled.note,
-        json!({"ok": true, "exit": 0, "ms": 859, "queued_ms": 1100, "mint_ms": 40})
-    );
-}
-
 /// A pull that does not answer holds the start no longer than its wait.
 #[test]
 fn a_slow_agent_home_pull_does_not_hold_the_start() {
@@ -514,25 +498,6 @@ fn session_new_warm_reads_the_pool_answer() {
     assert_eq!(of(json!("cold")), Some(false));
     assert_eq!(of(json!("unshaped")), None);
     assert_eq!(super::session_new_warm(&json!({"sessionId": "s"})), None);
-}
-
-/// `session_new_unshaped` names the pool rules an `unshaped` start failed, `unknown` when acpmux
-/// does not say or says something malformed, and nothing for a warm or cold start.
-#[test]
-fn session_new_unshaped_names_the_failed_pool_rule() {
-    let of = |acpmux: Value| {
-        super::session_new_unshaped(&json!({"sessionId": "s", "_meta": {"acpmux": acpmux}}))
-    };
-    let unshaped = |why: Value| of(json!({"startPool": "unshaped", "startPoolWhy": why}));
-    assert_eq!(unshaped(json!("not_person")).as_deref(), Some("not_person"));
-    let both = unshaped(json!("not_person,session_env"));
-    assert_eq!(both.as_deref(), Some("not_person,session_env"));
-    assert_eq!(unshaped(json!("Not Person!")).as_deref(), Some("unknown"));
-    assert_eq!(unshaped(json!(7)).as_deref(), Some("unknown"));
-    assert_eq!(of(json!({"startPool": "unshaped"})).as_deref(), Some("unknown"));
-    assert_eq!(of(json!({"startPool": "warm"})), None);
-    assert_eq!(of(json!({"startPool": "cold"})), None);
-    assert_eq!(super::session_new_unshaped(&json!({"sessionId": "s"})), None);
 }
 
 /// cloud-chat-replies-production, 2026-11-28 02:49Z: a chat started on a Cloud VM ran

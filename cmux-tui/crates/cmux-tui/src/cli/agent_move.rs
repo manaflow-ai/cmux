@@ -206,8 +206,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     };
     let mut command = Command::new(executable);
     command.arg0("cmux");
-    let socket = super::agents::chat::app_acpmux(&global);
-    let command = joined::acp_command(command, &refs, socket.as_deref());
+    let command = joined::acp_command(command, &refs);
     match joined::run_acp(command, &refs, None, MOVE_DEADLINE) {
         Ok(mut value) => {
             if timings && let Some(object) = value.as_object_mut() {

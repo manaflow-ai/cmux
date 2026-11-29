@@ -271,9 +271,6 @@ const shellEnd = (id: string, at: number, state: "completed" | "stopped" | "fail
 
 for (const family of ["claude", "codex", "gemini", "muse"])
   test(`${family}: a background command that finished or stopped is the composer hat's, never a transcript row`, () => {
-    // The hat's `line` header says those ends (backgroundRuns.ts hatSaysEnd); since #65805 the default
-    // header is `crown`, which says none, so there the ends fold under Worked for as before.
-    globalThis.cmuxExperiments = { "subagent-tray-fold-head": "line" };
     const rows = [
       prompt,
       work("w1", 1_000, 2),
@@ -286,7 +283,7 @@ for (const family of ["claude", "codex", "gemini", "muse"])
     const closed = drawn(family, new Set(), rows);
     const worked = closed.find((row) => row.kind === WORKED)!;
     expect(ids(closed.filter((row) => row.kind !== "turnSummary"))).toEqual([worked.id, "a"]);
-    // The composer hat's line says those ends, and the transcript draws none of them,
+    // By default the composer hat's line says those ends, and the transcript draws none of them,
     // opened or not (Leo, 2026-11-25: "what if we simply put it into the composer hat and iddnt put
     // it into the transcript?"; backgroundRuns.ts hatSaysEnd, #56287).
     // Opened, the fold shows the work around them, and the reply stays after it.

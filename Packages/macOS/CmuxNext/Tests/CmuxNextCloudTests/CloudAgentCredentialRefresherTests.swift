@@ -366,41 +366,6 @@ struct CloudAgentCredentialRefresherTests {
         #expect(reads == 1, "a native harness's pick is not retried here: its start says so")
     }
 
-    /// Production probe, 2026-11-28 06Z to 21Z: `cmux cloud start-session` and a chat's first send record Cloud first
-    /// use's pick for the chat (``CloudAgentCredentials/use(choice:chat:machine:harness:claudeAuth:)``), and their
-    /// prewarm reads it directly, so #64262's fallback never reached them: an unreadable Claude token saved with an
-    /// instance still failed "The connection is temporarily unavailable". Both now retry, then take the machine's route.
-    @Test func aStartsRecordedInstancePickRetriesThenStartsOnTheMachinesRoute() async throws {
-        let instance = "c0ffee00-0000-4000-8000-000000000002"
-        var failures = 0, reads = 0
-        let credentials = CloudAgentCredentials { _ in
-            reads += 1
-            if reads <= failures { return Data(#"{"error":"nope"}"#.utf8) }
-            return Data(#"{"family":"claude","kind":"claude-token","env":{"ANTHROPIC_AUTH_TOKEN":"sk-ant-oat-fixture"},"credential_instance":"\#(instance)"}"#.utf8)
-        }
-        let pick = CloudSetup.Choice.connection(id: "claude-token", family: "claude", credentialInstance: instance)
-        credentials.use(choice: pick, chat: "tab", machine: "m", harness: "claude")
-        failures = 2
-        let launch = try #require(try await credentials.launchCredential(chat: "tab", machine: "m", harness: "claude"))
-        #expect(launch.connectionID == "claude-token" && reads == 3, "the start's read: two unavailable reads, then the credential")
-
-        reads = 0
-        failures = .max
-        #expect(try await credentials.launchCredential(chat: "tab", machine: "m", harness: "claude") == nil, "the start: the machine's own route")
-        #expect(reads == CloudAgentCredentials.unavailableRetries + 1)
-        reads = 0
-        #expect(try await credentials.launchCredentialOrMachineRoute(for: pick, harness: "claude", model: nil) == nil, "the prewarm: the same")
-        #expect(reads == CloudAgentCredentials.unavailableRetries + 1)
-
-        reads = 0
-        let gemini = CloudSetup.Choice.connection(id: "gemini-key", family: "gemini", credentialInstance: instance)
-        credentials.use(choice: gemini, chat: "g", machine: "m", harness: "gemini")
-        await #expect(throws: CloudAgentCredentials.Failure.unavailable(connection: "gemini-key")) {
-            try await credentials.launchCredential(chat: "g", machine: "m", harness: "gemini")
-        }
-        #expect(reads == 1, "Gemini has no other route: its start says so")
-    }
-
     @Test func anotherMacCannotDeliverOrWithdrawTheSameNamedConnection() async throws {
         let instance = UUID().uuidString
         let data = try keyReply(kind: "api-key", instance: instance, key: "fixture-key")
@@ -855,41 +820,5 @@ struct CloudAgentCredentialRefresherTests {
 
         let newLaunch = try #require(try await credentials.launchCredential(chat: "new", machine: "vm", harness: family))
         #expect(newLaunch.instance == current && newLaunch.env[variable] == key)
-    }
-
-    /// A machine paused and resumed: its acpmux restarted and forgot every chat credential (memory
-    /// only, cmux#40159). When this Mac's link to it comes back, every live chat there gets its own
-    /// credential again, every provider and kind (a Claude token, an API key, a ChatGPT token), one
-    /// read per connection; a chat on another machine is left alone, and one its machine no longer
-    /// has is dropped.
-    @Test func everyLiveChatGetsItsCredentialAgainWhenTheLinkToItsMachineReturns() async throws {
-        var asked: [String] = []
-        let replies = [
-            "claude-token": #"{"family":"claude","kind":"claude-token","env":{"CLAUDE_CODE_OAUTH_TOKEN":"sk-ant-oat01-abc"},"expires_at":null}"#,
-            "openai-key": #"{"family":"codex","kind":"api-key","env":{"OPENAI_API_KEY":"sk-proj-abc"},"expires_at":null}"#,
-        ]
-        let credentials = CloudAgentCredentials { id in
-            asked.append(id)
-            return Data((replies[id] ?? #"{"error":"nope"}"#).utf8)
-        }
-        let (claudeA, claudeB, codex, elsewhere) = (Machine(), Machine(), Machine(), Machine())
-        for (chat, connection, machine, session) in [("tab-1", "claude-token", "m1", claudeA), ("tab-2", "claude-token", "m1", claudeB),
-                                                     ("tab-3", "openai-key", "m1", codex), ("tab-4", "claude-token", "m2", elsewhere)] {
-            let launch = try await credentials.credential(forConnection: connection)
-            credentials.started(chat: chat, machine: machine, on: launch, push: session.push)
-        }
-        asked = []
-        await credentials.linkReturned(machine: "m1")
-        #expect(claudeA.pushes == [["CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-abc"]])
-        #expect(claudeB.pushes == [["CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-abc"]])
-        #expect(codex.pushes == [["OPENAI_API_KEY": "sk-proj-abc"]])
-        #expect(elsewhere.pushes.isEmpty, "another machine's link did not come back")
-        #expect(asked.sorted() == ["claude-token", "openai-key"], "one read per connection")
-        // A chat its machine no longer has is dropped; the others get it again on the next return.
-        codex.answer = .gone
-        await credentials.linkReturned(machine: "m1")
-        #expect(credentials.liveCount(machine: "m1") == 2 && claudeA.pushes.count == 2)
-        await credentials.linkReturned(machine: "m1")
-        #expect(codex.pushes.count == 2, "a chat that is gone gets no more pushes")
     }
 }

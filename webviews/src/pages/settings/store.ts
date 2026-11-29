@@ -197,15 +197,8 @@ export type SettingsState = {
   themeColors: ReadonlyMap<string, GhosttyTheme> | null;
 };
 
-/** The page's own state: nothing here is a setting value. `settling`: the link dropped less than
- * ``DISCONNECT_GRACE_MS`` ago, so the page still draws its rows as live (a daemon reconnect is one
- * blip, not every row greying out and back; Leo, 2026-11-29: "every now andthen the settings page
- * refreshes"). Writes still check `connected`. */
-export type UiState = { connected: boolean; errors: ReadonlyMap<string, RowError>; settling?: boolean };
-
-/** How long a dropped link may stay down before the page shows it (rows read-only, the notice). A
- * reconnect inside it changes nothing on screen; the re-read after it updates only changed rows. */
-export const DISCONNECT_GRACE_MS = 5000;
+/** The page's own state: nothing here is a setting value. */
+export type UiState = { connected: boolean; errors: ReadonlyMap<string, RowError> };
 
 /** What the query cache holds, as the page composes it. */
 export type CacheView = {
@@ -251,7 +244,7 @@ export function composeState(ui: UiState, cache: CacheView): SettingsState {
   return {
     loaded: cache.scopeSettled,
     readable: (scope?.rows.size ?? 0) > 0,
-    connected: ui.connected || ui.settling === true,
+    connected: ui.connected,
     revision: scope?.revision ?? 0,
     rows,
     diagnostics: scope?.diagnostics ?? new Map(),
@@ -283,9 +276,6 @@ export class SettingsStore {
   /** Settings > Extensions cards waiting for `cmux.settings.extensions.changed`. */
   private readonly extensionListeners = new Set<() => void>();
   private disposed = false;
-  /** Ends a disconnect's grace (``DISCONNECT_GRACE_MS``). */
-  private graceTimer: ReturnType<typeof setTimeout> | undefined;
-  private readonly disconnectGraceMs: number;
   private openingThemeFile = false;
   private themeColorsRequested = false;
   /** The last composed state and what it was composed from (getSnapshot answers it while equal). */
@@ -309,9 +299,8 @@ export class SettingsStore {
 
   constructor(
     private readonly client: SettingsClient,
-    options: { transport?: SettingsTransport; queryClient?: QueryClient; disconnectGraceMs?: number } = {},
+    options: { transport?: SettingsTransport; queryClient?: QueryClient } = {},
   ) {
-    this.disconnectGraceMs = options.disconnectGraceMs ?? DISCONNECT_GRACE_MS;
     this.transport = options.transport ?? pageTransport(client);
     this.queryClient = options.queryClient ?? createSettingsQueryClient();
     // Each key's read, so a cache observer (useSettingsState) and a refetch know how to read it.
@@ -405,9 +394,8 @@ export class SettingsStore {
       },
       connection: (connected) => {
         if (this.disposed) return;
-        if (!connected) return this.linkDown();
-        this.linkUp(true);
-        void this.refresh();
+        this.updateUi(connected ? { connected: true, errors: new Map() } : { connected: false });
+        if (connected) void this.refresh();
       },
     });
     if (this.disposed) stopTransport();
@@ -426,10 +414,10 @@ export class SettingsStore {
       queryFn: async (): Promise<ScopeData> => {
         try {
           const read = scopeData(await this.transport.get("user"));
-          if (!this.ui.connected) this.linkUp(false);
+          if (!this.ui.connected) this.updateUi({ connected: true });
           return read;
         } catch (error) {
-          if (error instanceof TransportError && error.code === "unavailable") this.linkDown();
+          if (error instanceof TransportError && error.code === "unavailable") this.updateUi({ connected: false });
           throw error;
         }
       },
@@ -1406,7 +1394,6 @@ export class SettingsStore {
 
   dispose(): void {
     this.disposed = true;
-    clearTimeout(this.graceTimer);
     for (const unsubscribe of this.unsubscribers.splice(0)) unsubscribe();
     this.listeners.clear();
     this.commandListeners.clear();
@@ -1942,7 +1929,7 @@ export class SettingsStore {
     } catch (error) {
       const wire = error instanceof TransportError ? error.wire : wireError(error);
       const code = errorCode(wire);
-      if (code === "unavailable") this.linkDown();
+      if (code === "unavailable") this.updateUi({ connected: false });
       else if (code !== "revision_conflict" && write.kind !== "resetAll") this.setError(write.key, rowError(wire));
       return { ok: false, error: wire };
     } finally {
@@ -1996,29 +1983,6 @@ export class SettingsStore {
     if (error) errors.set(key, error);
     else errors.delete(key);
     this.updateUi({ errors });
-  }
-
-  /** The link dropped: writes stop at once, but the rows keep drawing as live for
-   * ``DISCONNECT_GRACE_MS``; only a link still down then greys them out. */
-  private linkDown(): void {
-    if (!this.ui.connected) return;
-    clearTimeout(this.graceTimer);
-    this.graceTimer = setTimeout(() => {
-      this.graceTimer = undefined;
-      if (!this.disposed && !this.ui.connected && this.ui.settling) this.updateUi({ settling: false });
-    }, this.disconnectGraceMs);
-    this.updateUi({ connected: false, settling: true });
-  }
-
-  /** The link is back (`reconnected`: the transport said so, so refusals from before it no longer
-   * apply). Nothing is emitted when nothing the page draws changes, so a blip inside the grace
-   * re-renders no row. */
-  private linkUp(reconnected: boolean): void {
-    clearTimeout(this.graceTimer);
-    this.graceTimer = undefined;
-    const clearErrors = reconnected && this.ui.errors.size > 0;
-    if (this.ui.connected && !this.ui.settling && !clearErrors) return;
-    this.updateUi({ connected: true, settling: false, ...(clearErrors ? { errors: new Map() } : {}) });
   }
 
   private updateUi(patch: Partial<UiState>): void {

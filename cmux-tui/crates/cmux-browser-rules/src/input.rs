@@ -128,17 +128,17 @@ pub fn virtual_key(code: &str) -> Option<u16> {
     if let Some(digit) = code.strip_prefix("Digit") {
         return single_digit(digit).and_then(|index| DIGITS.get(index).copied());
     }
-    if let Some(digit) = code.strip_prefix("Numpad")
-        && let Some(key) = single_digit(digit).and_then(|index| PAD.get(index))
-    {
-        return Some(*key);
+    if let Some(digit) = code.strip_prefix("Numpad") {
+        if let Some(key) = single_digit(digit).and_then(|index| PAD.get(index)) {
+            return Some(*key);
+        }
     }
-    if let Some(number) = code.strip_prefix('F')
-        && let Ok(index) = number.parse::<usize>()
-        && (1..=12).contains(&index)
-        && number == index.to_string()
-    {
-        return index.checked_sub(1).and_then(|at| FUNCTION.get(at)).copied();
+    if let Some(number) = code.strip_prefix('F') {
+        if let Ok(index) = number.parse::<usize>() {
+            if (1..=12).contains(&index) && number == index.to_string() {
+                return index.checked_sub(1).and_then(|at| FUNCTION.get(at)).copied();
+            }
+        }
     }
     if code == ARROW_UP.0 {
         return Some(ARROW_UP.1);

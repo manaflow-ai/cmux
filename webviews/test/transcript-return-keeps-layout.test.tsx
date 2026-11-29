@@ -282,11 +282,8 @@ test("a switch to another chat commits once, then its reset once, deferred", asy
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    // After the frame come two deferred commits: the reset, in one (as blocking state it took two
-    // whole-transcript renders), and the thread rail's ticks, which draw in the frame after the chat's
-    // first paint (#59677: ThreadMinimap.tsx `ticksDrawn`, threadMinimap/ticksFrame.ts), a commit of
-    // the rail alone.
-    expect(commits).toBe(3);
+    // The reset lands in one deferred commit; as blocking state it took two whole-transcript renders.
+    expect(commits).toBe(2);
     // The new chat shows its own rows once the transition lands.
     expect(host.textContent).toContain("f message");
   } finally {

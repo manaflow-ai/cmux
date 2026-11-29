@@ -727,7 +727,7 @@ jobs:
             # turning old debt in untouched crates into this PR's red. Retry first.
             fetched=""
             for attempt in 1 2 3; do
-              if timeout 240 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --no-recurse-submodules --no-tags --depth=1 origin "$BASE_SHA"; then fetched=1; break; fi
+              if timeout 240 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --no-tags --depth=1 origin "$BASE_SHA"; then fetched=1; break; fi
               sleep $((attempt * 5))
             done
             [[ -n "$fetched" ]] || echo "::warning::could not fetch $BASE_SHA; planning every workspace after 3 tries"
@@ -769,15 +769,12 @@ jobs:
       # (cmux#41586: 0 stale, 5 timed out on a cold 2-vCPU runner, red on a change with no Rust in it).
       # --deadline: the whole check ends inside this job's timeout-minutes, with room for the setup and the plan
       # after it, so a slow resolve is reported as unchecked instead of the job being cut (cmux#41742 review F2).
-      # The post-merge tier still runs it on a head that changes a manifest or lock: #67155 bumped cmux-rd-host to
-      # 0.2.11 under that tier with no lock check, the base autofix (no success since 11-27) never rewrote it, and
-      # the next post-merge batch went red on every --locked build in cmux-tui until #67967. Seconds, no build.
       - name: Set up pinned Rust (lock check)
-        if: ${{ (steps.tier.outputs.tier != 'none' || startsWith(steps.tier.outputs.reason, 'post-merge tier')) && steps.diff.outputs.locks != 'false' }}
+        if: ${{ steps.tier.outputs.tier != 'none' && steps.diff.outputs.locks != 'false' }}
         uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Every Cargo.lock matches its manifests
-        if: ${{ (steps.tier.outputs.tier != 'none' || startsWith(steps.tier.outputs.reason, 'post-merge tier')) && steps.diff.outputs.locks != 'false' }}
+        if: ${{ steps.tier.outputs.tier != 'none' && steps.diff.outputs.locks != 'false' }}
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
         run: |
@@ -799,8 +796,6 @@ jobs:
           BASE_SHA: ${{ steps.base.outputs.sha }}
           TIER: ${{ steps.tier.outputs.tier }}
           TIER_REASON: ${{ steps.tier.outputs.reason }}
-          # A post-merge probe of one red workspace (only workspace=ROOT, post_merge_batch.py root_probe) plans it alone.
-          ONLY: ${{ inputs.only || '' }}
           # Into feat-cmux-next it runs only for a file a workspace reads (reads above): plan those alone.
           OWN_ONLY: ${{ github.event_name == 'pull_request' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && ((startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) && '--reads-only' || '--own-only') || '' }}
         run: |
@@ -817,10 +812,6 @@ jobs:
           fi
           # shellcheck disable=SC2086 # empty or one flag
           jobs=$(python3 .github/scripts/rust-workspaces.py plan --base "$BASE_SHA" $OWN_ONLY)
-          if [[ "$ONLY" == workspace=* ]]; then
-            # A root the plan lacks keeps the whole plan: an empty matrix would read as the probe's green.
-            jobs=$(python3 -c 'import json, sys; jobs = json.loads(sys.argv[1]); one = [j for j in jobs if j["root"] == sys.argv[2]]; print(json.dumps(one or jobs))' "$jobs" "${ONLY#workspace=}")
-          fi
           echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
           python3 -c 'import json, sys; jobs = json.loads(sys.argv[1]); print("\n".join(j["root"] for j in jobs) or "no Cargo workspace reached")' "$jobs"
 
@@ -837,7 +828,7 @@ jobs:
     # when CI_LAND_FULL_PER_PR is off: next_autoland requires `rust workspaces / <root>` on a head that changes a
     # run workspace's Rust, so skipping it there held every Rust pull request. plan is affected-only, so a landing
     # head that changes no Cargo workspace still pays nothing past plan.
-    if: ${{ ((github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) || (github.event_name == 'pull_request' && github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'ready-to-land'))) && (((inputs.only == '' || inputs.only == 'workspace' || startsWith(inputs.only, 'workspace=')) && (!cancelled() && needs.plan.result == 'success' && needs.plan.outputs.jobs != '[]') && ((github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))) || needs.reads.outputs.hit == 'true' || (github.event_name == 'pull_request' && github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'ready-to-land'))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ ((github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) || (github.event_name == 'pull_request' && github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'ready-to-land'))) && (((inputs.only == '' || inputs.only == 'workspace') && (!cancelled() && needs.plan.result == 'success' && needs.plan.outputs.jobs != '[]') && ((github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))) || needs.reads.outputs.hit == 'true' || (github.event_name == 'pull_request' && github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'ready-to-land'))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 45
     strategy:
@@ -936,20 +927,9 @@ jobs:
           key: ${{ matrix.root }}-${{ hashFiles('cmux-tui/rust-toolchain.toml', format('{0}/Cargo.lock', matrix.root), format('{0}/rust-toolchain.toml', matrix.root), '.cargo/config.toml') }}
           save-if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' }}
 
-      # cargo test runs a workspace's test binaries one at a time; nextest runs them side by side
-      # (rust-workspaces.py test_commands). A failed install warns and the tests run through cargo test.
-      - name: Install the pinned cargo-nextest
-        run: |
-          if dir="$(bash scripts/ci/install-nextest.sh)"; then
-            echo "$dir" >> "$GITHUB_PATH"
-          else
-            echo "::warning::the pinned cargo-nextest did not install; the tests run through cargo test"
-          fi
-
       - name: cargo clippy --all-targets and cargo test
         env:
           ROOT: ${{ matrix.root }}
-          RUST_WORKSPACES_PARALLEL_TESTS: ${{ vars.CI_RUST_WORKSPACES_PARALLEL_TESTS }}
         run: PATH="$HOME/.cargo/bin:$PATH" python3 .github/scripts/rust-workspaces.py run "$ROOT"
 
   # One stable check name for the whole matrix (a skipped matrix is green). A plan or matrix that judged nothing

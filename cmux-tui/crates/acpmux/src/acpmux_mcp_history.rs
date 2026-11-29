@@ -17,17 +17,17 @@ pub(super) const STEER: &str = "After a compaction, call chat_history with a ran
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "This chat's earlier history from its pack, e.g. after a compaction (10 to 50 ms; seconds first on a large chat). No range or seq: the OUTLINE, a line a turn (range id <session>@<first>-<last>, start ms, records, the first 160 bytes asked), newest first, at most 200 turns. range: that turn's DIGEST, at most 32 KiB: asks, replies, each tool call's input and its result's first 600 bytes (a cut one names its seq). seq: ONE RECORD as JSON, 64 KiB a call (nextOffset as offset for more). Read-only; the newest records may not be packed (packedThroughSeq; fresh=true packs them, slow).",
+        "description": "Read this chat's own earlier history from its pack, after a compaction or whenever you need what was said or run before. Three ways, one call each (about 10 to 50 ms; the first call on a chat that was never packed packs it, which takes seconds on a large chat). (1) No range and no seq: the OUTLINE, one line a turn: range id (<session>@<first line>-<last line>), start time (ms), record count, the first 160 bytes of what was asked; at most 200 turns (default 50, newest first; before=LINE pages to older ones; compacted=true lists only the turns your newest compaction summarized). (2) range=<session>@<first>-<last>: that range's DIGEST as text: what was asked, what you replied, each tool call's input (400 bytes) and the first 600 bytes of its result, each cut result naming the seq that brings it whole; the answer is at most 32 KiB. (3) seq=N: ONE RECORD whole as JSON, at most 64 KiB per call (nextOffset in the answer; pass it as offset for the rest). Read-only; answers are of the packed log, whose newest records may not be in it yet (packedThroughSeq says how far; fresh=true packs the newest first, slow on a large chat).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "range": {"type": "string", "description": "An outline or summary range id: <session>@<first>-<last>."},
-                "seq": {"type": "integer", "minimum": 1, "description": "A record's seq, as a digest names it."},
-                "offset": {"type": "integer", "minimum": 0, "description": "With seq: a previous answer's nextOffset."},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Outline: how many turns (default 50)."},
-                "before": {"type": "integer", "minimum": 0, "description": "Outline: turns before this line."},
-                "compacted": {"type": "boolean", "description": "Outline: only the turns the newest compaction summarized."},
-                "fresh": {"type": "boolean", "description": "Pack the newest records first (slow if large)."}
+                "range": {"type": "string", "description": "A turn's range id from the outline or your compaction summary, <session>@<first line>-<last line>. Returns its digest (at most 32 KiB)."},
+                "seq": {"type": "integer", "minimum": 1, "description": "A record's seq (named in a digest as 'seq N'). Returns that record whole (at most 64 KiB per call)."},
+                "offset": {"type": "integer", "minimum": 0, "description": "With seq: the byte to start at, from a previous answer's nextOffset."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Outline only: how many turns (default 50, at most 200)."},
+                "before": {"type": "integer", "minimum": 0, "description": "Outline only: list the turns that start before this line (a previous answer's older-turns note gives it)."},
+                "compacted": {"type": "boolean", "description": "Outline only: only the turns the newest compaction summarized."},
+                "fresh": {"type": "boolean", "description": "Pack the newest records first (slow on a large chat). Default false."}
             }
         }
     })

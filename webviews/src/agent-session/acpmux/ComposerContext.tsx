@@ -36,7 +36,6 @@ import {
 } from "./cloudMachines";
 import {
   environmentReady,
-  environmentPickable,
   environmentSections,
   knownMachines,
   orderEnvironments,
@@ -46,16 +45,16 @@ import {
   type EnvironmentKind,
   type OffloadKind,
   type OffloadReasons,
+  environmentPickable,
   type PeerGroup,
 } from "./environments";
 import type { PeerLinkDetail } from "./linkState";
 import type { UnavailableGroup } from "./environmentPickerModel";
-import { BranchGlyph } from "./BranchGlyph";
 import { FolderPopover } from "./FolderPopover";
 import { isGitHubLocation } from "./folderRows";
 import { cloudRepositoryPick, cloudSourceFolders, type CloudFolder } from "./sourcePickerModel";
-import { GitHubMark, GitHubGlyph } from "./GitHubIcons";
-import { githubFolderRepo, useGitHubPicker, type GitHubPicker, isGitURLFolder } from "./githubRepos";
+import { GitHubGlyph, GitHubMark } from "./GitHubIcons";
+import { githubFolderRepo, useGitHubPicker, type GitHubPicker } from "./githubRepos";
 import { ExtraFolderList } from "./ExtraFolderList";
 import {
   addExtraFolder,
@@ -94,7 +93,7 @@ import {
   folderMenu,
   type FolderChipState,
 } from "./folderlessCloud";
-import { chatComputerId, ownMachineName, type ChatPlace, routeOnOwnCloud } from "./chatMachine";
+import { chatComputerId, ownMachineName, routeOnOwnCloud, type ChatPlace } from "./chatMachine";
 import { useMachineCard } from "./useMachineCard";
 import { AutoIcon } from "./AutoWhere";
 import { AUTO_LOOK } from "./autoWhereModel";
@@ -942,11 +941,10 @@ export function ComposerContext({
       onGitHubHere(repo, candidates);
       return;
     }
-    // Anywhere else (another machine) a GitHub repository or a Git URL runs on Cloud: its pick moves the new chat there.
-    const cloned = Boolean(repo) || isGitURLFolder(cwd);
-    if (cloned && runMode && runMode.mode !== "cloud" && !started && !readOnly) runMode.onMode("cloud");
+    // Anywhere else (another machine) a GitHub repository runs on Cloud: its pick moves the new chat there.
+    if (repo && runMode && runMode.mode !== "cloud" && !started && !readOnly) runMode.onMode("cloud");
     // One of this Mac's folders, listed with Cloud picked while the chip held a machine: the chat is this Mac's.
-    if (cloudListsThisMac && selectedComputer !== "local" && !cloned) setSelectedComputer("local");
+    if (cloudListsThisMac && selectedComputer !== "local" && !repo) setSelectedComputer("local");
     onProject?.(cwd);
     if (!repo && !routeElsewhere && (selectedComputer === "local" || cloudListsThisMac)) onFolderPicked?.(cwd);
     const environment = savedRows && savedFolders.find((candidate) => normalizeCwd(candidate.folder) === cwd);
@@ -1250,19 +1248,13 @@ export function ComposerContext({
               newProject={newProject}
               cloningRepository={cloningRepository}
               {...(pendingRepository ? { pendingRepository } : {})}
-              macPaths={cloudSide && cloudListsThisMac}
               onNewWorktree={
                 !cloudSide && currentFolder && onNewWorktree ? () => onNewWorktree(currentFolder) : undefined
               }
               {...(extra ? { extra } : {})}
               sources={
                 cloudSide
-                  ? {
-                      github,
-                      cloudFolders,
-                      onCloudFolder: pickCloudFolder,
-                      onEmpty: chooseNoFolder,
-                    }
+                  ? { github, cloudFolders, onCloudFolder: pickCloudFolder, onEmpty: chooseNoFolder }
                   : {
                       github: sandboxPicked ? undefined : github,
                       onClone: sandboxPicked ? undefined : onCloneRepository,
@@ -1517,9 +1509,27 @@ function BranchPicker({ branch }: { branch: string }) {
   );
 }
 
-/// The composer's branch glyph: the shared ChatGPT/Claude one (BranchGlyph.tsx).
+/// The git-branch glyph Claude and ChatGPT draw for a branch (Leo 2026-11-22: "use the same branch
+/// icon as chatgpt and claude"): a trunk with one branch curving off to a node at its top right.
 function BranchIcon() {
-  return <BranchGlyph className="acpmux-icon acpmux-location-icon ui-ghost-icon" size={14} />;
+  return (
+    <svg
+      className="acpmux-icon acpmux-location-icon ui-ghost-icon"
+      width={14}
+      height={14}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.25}
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M4.5 2.5v8" />
+      <circle cx="11.5" cy="4.5" r="1.75" />
+      <circle cx="4.5" cy="12.25" r="1.75" />
+      <path d="M11.5 6.25a5.25 5.25 0 0 1-5.25 5.25" />
+    </svg>
+  );
 }
 
 /// The machine a chat runs on: its peer (an SSH or Cloud machine), else its Cloud host, else the page's

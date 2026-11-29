@@ -19,7 +19,7 @@ hardened runtime, a timestamp, cmux-helper.entitlements), and publishes them bes
     cmux-tui/tree/KEY/team-signed/SHA256/FILE    each signed file, by its own sha256 (write-once)
     cmux-tui/tree/KEY/team-signed/completion.json  written last, once: the set, its team and source
 
-FILE is the name the app bundles it under (bin/cmux, bin/cmux-cloud-plugin, ...), so codesign's identifier
+FILE is the name the app bundles it under (bin/cmux, bin/cmux-cloud, ...), so codesign's identifier
 is the nightly's. The signed files sit under their own digests, so two runs that sign one key at once
 never mix their files: the completion.json that lands first names one whole set. The unsigned bytes
 are the ones hot-apply would take for KEY: the darwin cmux from the tree (checked against its
@@ -47,7 +47,7 @@ TARGET = "aarch64-apple-darwin"  # the NEXT app is arm64 only
 MAIN = "cmux"
 # hot-apply.py COMPANIONS, word for word (tests/test_cmux_tui_team_sign.py holds them equal): the
 # published artifact, and the file in the app's bin/.
-COMPANIONS = (("app-host", "cmux-app-host"), ("cloud-server", "cmux-cloud-plugin"), ("browser-host", "cmux-browser-host"),
+COMPANIONS = (("app-host", "cmux-app-host"), ("cloud-server", "cmux-cloud"), ("browser-host", "cmux-browser-host"),
               ("host", "cmux-tui-host"), ("holder", "cmux-holder"),
               ("agent-screen-detection", "cmux-agent-screen-detection"))
 SCHEMA = 1

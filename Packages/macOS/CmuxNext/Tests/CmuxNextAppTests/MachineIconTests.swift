@@ -283,9 +283,6 @@ struct MachineIconTests {
         #expect(services.machines.icon(machine: ssh.machineID) == "star.fill", "an SSH machine, by its route")
         #expect(services.machines.icon(machine: server.machineID) == "🦊", "a paired server, by its host")
         #expect(services.machines.icon(machine: "vm-other") == nil, "another machine's record is not this one's")
-        // Settings' machine rows read the records once a rebuild (176 machines: one parse, not one a row) and agree.
-        let row = services.settingsWindow.machines.first { $0.id == "vm-icon1" }
-        #expect(row?.icon == .emoji("🚀"), "the Settings row draws the stopped Cloud machine's record icon")
 
         let target = ActionInvocation(target: ActionTargetRef(kind: .machine, id: "vm-icon1"))
         #expect(try MachineIconHandlers.machineID(target, services) == "vm-icon1", "Set/Remove aim at the recorded machine")

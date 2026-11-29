@@ -21,8 +21,4 @@ pub(crate) fn mark(meta: &SessionMeta, summary: &mut Value) {
     if let Some(pool) = meta.start_pool {
         summary.set("startPool", Value::String(pool.to_owned()));
     }
-    // Which pool rule an `unshaped` start failed (`SessionMeta::start_pool_why`).
-    if let Some(why) = &meta.start_pool_why {
-        summary.set("startPoolWhy", Value::String(why.clone()));
-    }
 }

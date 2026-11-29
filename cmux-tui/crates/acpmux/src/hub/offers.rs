@@ -76,7 +76,7 @@ fn offer_record(session: &Session, params: &Value) -> Result<Value, RpcError> {
         )));
     }
     let cwd = match text("cwd") {
-        "" => session.read_meta(|m| m.cwd.clone()),
+        "" => session.meta().cwd,
         given => {
             let path = Path::new(given);
             if !path.is_absolute() || !path.is_dir() {
@@ -129,7 +129,7 @@ fn one_line(value: &str, max: usize) -> bool {
 impl Hub {
     /// Records the agent's offer; the chat shows it as a chip.
     pub fn offer_session(&self, session: &Session, params: &Value) -> Result<Value, RpcError> {
-        if session.read_meta(|m| m.remote_origin) {
+        if session.meta().remote_origin {
             return Err(RpcError::invalid_params("a chat a remote device started offers no chats"));
         }
         let record = offer_record(session, params)?;

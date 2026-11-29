@@ -187,12 +187,6 @@ describe("Leading Pair composer crown", () => {
       const cmdBadge = host.querySelector('[data-badge-kind="commands"] .acpmux-crown__sub-badge');
       expect(agentBadge?.textContent).toBe("9+");
       expect(cmdBadge?.textContent).toBe("2");
-      // The header keeps the semantic sentence on the opaque crown (Leo, 2026-11-27: "i want this / new
-      // semantic text, but just bring back the opaque hat"), not one lead item's name.
-      const title = host.querySelector(".acpmux-crown__bar .acpmux-crown__name");
-      expect(title?.hasAttribute("data-line")).toBe(true);
-      expect(title?.textContent).toMatch(/12 subagents working/);
-      expect(title?.textContent).toMatch(/2 background commands running/);
       // Command badge is a plain span inside the header button, not a separate clickable button.
       const cmdBadgeWrap = host.querySelector<HTMLElement>('[data-badge-kind="commands"]')!;
       expect(cmdBadgeWrap.tagName).toBe("SPAN");

@@ -597,8 +597,118 @@ async fn ready_from_controller(peer: &FakePeer, files: &Files) -> Plan {
     }
 }
 
-#[path = "host_self_update_marker_tests.rs"]
-mod marker;
+#[tokio::test]
+async fn a_marker_that_is_on_decides_acpmuxs_build_over_the_r2_channel() {
+    let peer = FakePeer::new("self-marker-on");
+    let r2s = fake_acpmux(STALE, Some(STALE));
+    let new = fake_acpmux(NEW, Some(NEW));
+    let files = with_marker(serving(&r2s), "on", &new);
+    let plan = ready_from_controller(&peer, &files).await;
+    assert_eq!(plan.picked.source, Source::Controller);
+    assert_eq!(plan.picked.source.name(), "controller");
+    assert_eq!(plan.picked.marker_skipped, None);
+    assert_eq!(
+        (plan.commit.as_str(), plan.sha256.as_str()),
+        (MARKER_COMMIT, sha_of(&new).as_str())
+    );
+    let asked = files.asked();
+    assert_eq!(asked[0], channel_url(CHANNEL).unwrap(), "the R2 channel is still read first");
+    assert!(asked.contains(&artifact_url(&sha_of(&new))), "{asked:?}");
+    assert!(asked.contains(&presigned(&sha_of(&new))), "{asked:?}");
+    assert!(!asked.contains(&binary_url()), "the R2 binary is not downloaded: {asked:?}");
+    let up = apply(&peer, &plan, TARGET, true);
+    assert_eq!((up.outcome, up.build.as_deref()), (Outcome::Updated, Some(NEW)), "{up:?}");
+    assert_eq!(peer.read(".local/bin/acpmux"), new);
+    drop(plan);
+
+    // The next run finds the marker's build installed: nothing is downloaded.
+    let files = with_marker(serving(&r2s), "on", &new);
+    let plan = ready_from_controller(&peer, &files).await;
+    assert!(matches!(&plan.step, Step::Current(Some(build)) if build == NEW));
+    assert!(!files.asked().iter().any(|u| u.contains("/v1/artifacts/")));
+}
+
+#[tokio::test]
+async fn an_r2_that_cannot_be_read_does_not_stop_the_controllers_marker() {
+    let peer = FakePeer::new("self-marker-r2-down");
+    let new = fake_acpmux(NEW, Some(NEW));
+    // No R2 channel file: R2 answers 404, the controller serves the marker.
+    let files = with_marker(Files::default(), "on", &new);
+    let plan = ready_from_controller(&peer, &files).await;
+    assert_eq!(plan.picked.source, Source::Controller);
+    assert_eq!(plan.sha256, sha_of(&new));
+    let up = apply(&peer, &plan, TARGET, true);
+    assert_eq!((up.outcome, up.build.as_deref()), (Outcome::Updated, Some(NEW)), "{up:?}");
+    drop(plan);
+
+    // With the marker off too, the update fails and names both reasons.
+    let files = with_marker(Files::default(), "off", &new);
+    let err = match from_controller(&peer, &files).await {
+        Err(e) => format!("{e:#}"),
+        Ok(_) => panic!("an update with neither source went ahead"),
+    };
+    assert!(err.contains("channel") && err.contains("controller's marker"), "{err}");
+}
+
+#[tokio::test]
+async fn a_marker_that_is_not_on_or_cannot_be_used_leaves_the_r2_channel_deciding() {
+    let new = fake_acpmux(NEW, Some(NEW));
+    let theirs = fake_acpmux(STALE, Some(STALE));
+    let reported = with_marker(serving(&new), "report", &theirs);
+    let mut absent = serving(&new);
+    absent.bodies.remove(&marker_url());
+    let mut unreadable = serving(&new);
+    unreadable.bodies.insert(marker_url(), b"<html>bad gateway</html>".to_vec());
+    let mut no_target = serving(&new);
+    let sha = sha_of(&theirs);
+    let other = marker_json("on", "riscv64gc-unknown-linux-musl", &sha);
+    no_target.bodies.insert(marker_url(), other);
+    let mut no_artifact = with_marker(serving(&new), "on", &theirs);
+    no_artifact.bodies.remove(&artifact_url(&sha));
+    let no_build = format!("no acpmux build for {TARGET}");
+    let cases = [
+        ("report", reported, "\"report\""),
+        ("absent", absent, "404"),
+        ("unreadable", unreadable, "not a marker"),
+        ("no-target", no_target, no_build.as_str()),
+        ("no-artifact", no_artifact, "asking the controller for the binary"),
+    ];
+    for (name, files, why) in cases {
+        let peer = FakePeer::new(&format!("self-marker-{name}"));
+        let plan = ready_from_controller(&peer, &files).await;
+        assert_eq!(plan.picked.source, Source::R2, "{name}");
+        let skipped = plan.picked.marker_skipped.clone().unwrap_or_default();
+        assert!(skipped.contains(why), "{name}: {skipped}");
+        assert_eq!((plan.commit.as_str(), plan.sha256.as_str()), (COMMIT, sha_of(&new).as_str()));
+        let up = apply(&peer, &plan, TARGET, true);
+        assert_eq!((up.outcome, up.build.as_deref()), (Outcome::Updated, Some(NEW)), "{name}");
+        assert!(!files.asked().contains(&presigned(&sha)), "{name}: the marker's is not fetched");
+    }
+
+    // No controller configured: R2, saying so.
+    let peer = FakePeer::new("self-marker-none");
+    let plan = ready(&peer, &serving(&new)).await;
+    assert_eq!(plan.picked.source, Source::R2);
+    let skipped = plan.picked.marker_skipped.clone().unwrap_or_default();
+    assert!(skipped.contains("no build controller"), "{skipped}");
+}
+
+#[tokio::test]
+async fn a_marker_download_that_does_not_match_is_never_installed() {
+    let peer = FakePeer::new("self-marker-bad-sha");
+    let new = fake_acpmux(NEW, Some(NEW));
+    let mut files = with_marker(serving(&fake_acpmux(STALE, Some(STALE))), "on", &new);
+    files.bodies.insert(presigned(&sha_of(&new)), b"#!/bin/sh\necho tampered\n".to_vec());
+    let why = match from_controller(&peer, &files).await {
+        Err(e) => format!("{e:#}"),
+        Ok(_) => panic!("the self-update went ahead"),
+    };
+    assert!(why.contains("sha256") && why.contains("not installed"), "{why}");
+    assert!(why.contains("controller's marker"), "{why}");
+    assert!(!peer.exists(&format!(".acpmux/update/{}", sha_of(&new))), "nothing is kept");
+    assert!(!files.asked().contains(&binary_url()), "a mismatch does not fall back to R2");
+    peer.assert_untouched(&fake_acpmux(OLD, Some(OLD)), OLD);
+}
 
 /// The controller's build of a commit has another sha256 than R2's build of
 /// it (another profile). Once the marker installed it, a run the controller

@@ -67,17 +67,6 @@ class HostArtifactsTest(unittest.TestCase):
         self.assertLess(publish.index("done < <(jq -r '.files[]"), publish.index('"$PREFIX/latest.json" PUT'))
         self.assertLess(publish.index("probe PUT"), publish.index("done < <(jq -r '.files[]"))
 
-    def test_rootfs_unpack_sets_no_acls_and_skips_fakeroot_as_root(self) -> None:
-        # fakeroot cannot set POSIX ACLs (every file failed "Operation not supported"), and its per-file round trip
-        # ran a 1.7 GB image at ~6 MB/min on a loaded host; as root the unpack runs directly (66 s for the same image).
-        text = SCRIPT.read_text()
-        self.assertNotIn("--acls", text.replace("# No --acls", ""))
-        self.assertIn('if [ "$(id -u)" = 0 ] && [ "${ROOTFS_FAKEROOT:-0}" != 1 ]; then as=(); fi', text)
-        self.assertIn('"${as[@]}" bash -euo pipefail -c', text)
-        # A snapshot of a running machine carries its session host's lifecycle fence; a clone that inherits it
-        # refuses to start ("previous remote daemon authorization state requires explicit migration").
-        self.assertIn('rm -rf "$r"/root/.local/state/cmux/remote/sessions "$r"/home/*/.local/state/cmux/remote/sessions', text)
-
     @unittest.skipUnless(all(shutil.which(t) for t in ("fakeroot", "mkfs.ext4", "zstd", "debugfs")),
                          "needs fakeroot, e2fsprogs and zstd")
     def test_rootfs_carries_the_guest_agent_and_the_fstab_label(self) -> None:
@@ -94,13 +83,6 @@ class HostArtifactsTest(unittest.TestCase):
                 add("sbin/init", b"#!/bin/sh\n", 0o755)
                 add("etc", kind=tarfile.DIRTYPE, mode=0o755)
                 add("etc/fstab", b"LABEL=cloudimg-rootfs\t/\text4\tdiscard,errors=remount-ro\t0 1\n")
-                # The exporting machine's remote session state: a fresh machine must not inherit its fence.
-                state = "home/cmux/.local/state/cmux/remote"
-                for d in ("home", "home/cmux", "home/cmux/.local", "home/cmux/.local/state",
-                          "home/cmux/.local/state/cmux", state, f"{state}/sessions", f"{state}/sessions/Y2xvdWQ"):
-                    add(d, kind=tarfile.DIRTYPE, mode=0o755)
-                add(f"{state}/sessions/Y2xvdWQ/lifecycle-fence.json", b"{}")
-                add(f"{state}/keep.json", b"{}")
             tarball = t / "rootfs.tar"
             tarball.write_bytes(raw.getvalue())
             subprocess.run(["zstd", "-q", str(tarball)], check=True)
@@ -123,9 +105,6 @@ class HostArtifactsTest(unittest.TestCase):
             self.assertIn("cmux-vmd-guest.service", debugfs("ls -l /etc/systemd/system/multi-user.target.wants"))
             self.assertIn("../cmux-vmd-guest.service",
                           debugfs("stat /etc/systemd/system/multi-user.target.wants/cmux-vmd-guest.service"))
-            remote = debugfs("ls -l /home/cmux/.local/state/cmux/remote")
-            self.assertIn("keep.json", remote)
-            self.assertNotIn("sessions", remote)
             stat = debugfs("stat /usr/local/bin/cmux-vmd-guest")
             self.assertRegex(stat, r"User:\s+0\s+Group:\s+0")
             label = subprocess.run(["dumpe2fs", "-h", str(t / "rootfs.ext4")], capture_output=True, text=True).stdout

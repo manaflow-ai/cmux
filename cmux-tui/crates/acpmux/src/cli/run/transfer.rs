@@ -40,7 +40,7 @@ pub(super) async fn run(
     let watch = json!({"socket": socket});
     let running = (interrupt, after_turn);
     // A folder `--cwd` names is whatever it is there, never the chat's own.
-    let there = cwd.map(|cwd| There { cwd, same_folder: false, offer: Default::default() });
+    let there = cwd.map(|cwd| There { cwd, same_folder: false });
     let reach = (
         Some(Reach::Socket { path: std::path::absolute(crate::config::socket_path())? }),
         Some(Reach::Socket { path: socket.clone() }),
@@ -273,9 +273,6 @@ pub(super) async fn abort_move(src: &mut MoveEnd<'_>, id: &str, begun: &Begun) {
 pub(super) struct There {
     pub cwd: String,
     pub same_folder: bool,
-    /// Values the person offers the target as the chat's secrets (`session move --send-env`,
-    /// `session_move_secret_offer.rs`); its `Debug` names them only.
-    pub offer: crate::chat_secrets::Offered,
 }
 
 /// Moves the chat `id` from `src` to `dst`, both clients of the daemons' local sockets, and
@@ -777,15 +774,8 @@ async fn copy(
     paged?;
     let mut finish =
         json!({"receiveId": receive_id, "from": {"sessionId": begin["sessionId"]}, "epoch": epoch});
-    if let Some(There { cwd, same_folder, offer }) = cwd {
+    if let Some(There { cwd, same_folder }) = cwd {
         finish.set("cwd", json!(cwd));
-        // Only in the finish: never the manifest, a log or the answer (`hub/transfer_in.rs`).
-        if let Some(values) = offer.to_finish() {
-            finish.set(crate::chat_secrets::MOVE_FIELD, values);
-            // The names, for the target to check again against its own start env: it sets only
-            // those it lacks (`Hub::offers_lacking`), as for a move over the hub.
-            finish.set("envAsk", json!({"names": offer.names().collect::<Vec<_>>()}));
-        }
         // The target rebinds the chat's namespace manifest only to its own folder
         // (`hub/transfer_in.rs`); absent, as from an older client, it records one anew.
         if same_folder {

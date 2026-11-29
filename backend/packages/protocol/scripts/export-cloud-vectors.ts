@@ -57,8 +57,6 @@ const machine = (
   // Freestyle's vCPU and memory list price for the size (backend/apps/api/src/domains/cloud-cost.ts).
   hourly_rate_usd: Math.round((size[0]! * 0.04032 + (size[1]! / 1024) * 0.0129) * 10_000) / 10_000,
   running_since: status === "running" ? 1790000300000 + n * 1000 : null,
-  // Seconds run this usage period (the platform's meter); machine 3's is unknown (null), never 0.
-  running_seconds_period: n === 3 ? null : n * 600,
   revision: String(rev)
 })
 

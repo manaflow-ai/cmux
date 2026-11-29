@@ -196,8 +196,7 @@
               "updates.daemon",
               "updates.liveWebReload",
               "updates.showWhatsNew",
-              "updates.showFeatureTips",
-              "updates.checkExtensions"
+              "updates.showFeatureTips"
             ],
             "title" : {
               "key" : "settings.group.updates",
@@ -1368,7 +1367,6 @@
               "agentPane.display.thinking.shimmer",
               "agentPane.display.thinking.shimmerPeriod",
               "agentPane.display.thinking.shimmerBand",
-              "agentPane.display.thinking.shimmerSteps",
               "agentPane.display.thinking.jumpButton",
               "agentPane.display.thinking.glyphSize",
               "agentPane.needsYou.enabled",
@@ -1489,9 +1487,7 @@
             "rows" : [
               "agentPane.display.harnessPlacement",
               "agentPane.display.modelChipIcon",
-              "agentPane.display.modelPickerStyle",
-              "agentPane.display.modelMenu.searchField",
-              "agentPane.display.modelMenu.accountRow"
+              "agentPane.display.modelPickerStyle"
             ],
             "title" : {
               "key" : "settings.pageGroup.modelPicker",
@@ -2667,7 +2663,8 @@
           {
             "key" : "settings.group.developerTools",
             "rows" : [
-              "developerTools.appPages"
+              "developerTools.appPages",
+              "developerTools.overloadNotice"
             ],
             "title" : {
               "key" : "settings.group.developerTools",
@@ -13601,138 +13598,6 @@
       "title" : {
         "key" : "settings.updates.showFeatureTips",
         "text" : "Show Feature Tips"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        true,
-        false
-      ],
-      "agent_refusal" : "network",
-      "agent_settable" : false,
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : false,
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.updates",
-        "text" : "Updates"
-      },
-      "help" : {
-        "key" : "settings.updates.checkExtensions.help",
-        "text" : "Checks your installed extensions for new versions every few hours and sends a notification when one is available."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "updates.checkExtensions",
-      "keywords" : [
-        "extensions",
-        "apps",
-        "update",
-        "check",
-        "notify"
-      ],
-      "kind" : "toggle",
-      "page_hidden" : false,
-      "path" : [
-        "updates",
-        "checkExtensions"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "true",
-        1,
-        null
-      ],
-      "section" : "general",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get"
-          ],
-          "reason" : "agent_settable_false",
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "toggle",
-          "offered" : true,
-          "operations" : [
-            "palette.toggleSetting"
-          ],
-          "reason" : null,
-          "row" : "setting:updates.checkExtensions"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.updates.checkExtensions",
-        "text" : "Check for Extension Updates"
       },
       "validation" : "portable"
     },
@@ -75573,7 +75438,7 @@
         "split"
       ],
       "agent_refusal" : null,
-      "agent_settable" : true,
+      "agent_settable" : false,
       "choices" : [
         {
           "title" : {
@@ -75664,7 +75529,7 @@
         },
         "mcp" : {
           "aliases" : [
-            "settings.unset"
+
           ],
           "app_aliases" : [
 
@@ -75676,11 +75541,9 @@
           "offered" : true,
           "operations" : [
             "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
+            "settings.get"
           ],
-          "reason" : null,
+          "reason" : "agent_settable_false",
           "row" : null
         },
         "palette" : {
@@ -76491,153 +76354,6 @@
       "title" : {
         "key" : "settings.agentPane.display.thinking.shimmerBand",
         "text" : "Shimmer Width"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        0,
-        120,
-        60
-      ],
-      "agent_refusal" : null,
-      "agent_settable" : true,
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : 0,
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.agentChat",
-        "text" : "Agent Chat"
-      },
-      "help" : {
-        "key" : "settings.agentPane.display.thinking.shimmerSteps.help",
-        "text" : "Moves the continuous shimmer in this many even steps a pass. 0 glides it smoothly."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "agentPane.display.thinking.shimmerSteps",
-      "keywords" : [
-        "agent",
-        "chat",
-        "acp",
-        "display",
-        "thinking",
-        "shimmer",
-        "steps",
-        "animation"
-      ],
-      "kind" : "number",
-      "page_hidden" : false,
-      "path" : [
-        "agentPane",
-        "display",
-        "thinking",
-        "shimmerSteps"
-      ],
-      "placeholder" : null,
-      "range" : {
-        "max" : 120,
-        "min" : 0,
-        "placeholder" : 0,
-        "step" : 1,
-        "unit" : "count"
-      },
-      "refuses" : [
-        -120,
-        240,
-        "1"
-      ],
-      "section" : "appearance",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "options",
-          "offered" : true,
-          "operations" : [
-
-          ],
-          "reason" : null,
-          "row" : "setting:agentPane.display.thinking.shimmerSteps"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.agentPane.display.thinking.shimmerSteps",
-        "text" : "Shimmer Steps"
       },
       "validation" : "portable"
     },
@@ -77833,304 +77549,6 @@
       "title" : {
         "key" : "settings.agentPane.display.modelPickerStyle",
         "text" : "Model Picker Style"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        "always",
-        "typed",
-        "long"
-      ],
-      "agent_refusal" : null,
-      "agent_settable" : false,
-      "choices" : [
-        {
-          "title" : {
-            "key" : "settings.choice.always",
-            "text" : "Always"
-          },
-          "value" : "always"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.typed",
-            "text" : "When Typing"
-          },
-          "value" : "typed"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.long",
-            "text" : "Long Lists"
-          },
-          "value" : "long"
-        }
-      ],
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : "always",
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.agentChat",
-        "text" : "Agent Chat"
-      },
-      "help" : {
-        "key" : "settings.agentPane.display.modelMenu.searchField.help",
-        "text" : "When the compact model menu shows its search field. Typing a model's name filters the list whichever you pick."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "agentPane.display.modelMenu.searchField",
-      "keywords" : [
-        "agent",
-        "chat",
-        "model",
-        "picker",
-        "menu",
-        "search",
-        "filter",
-        "codex"
-      ],
-      "kind" : "choice",
-      "page_hidden" : false,
-      "path" : [
-        "agentPane",
-        "display",
-        "modelMenu",
-        "searchField"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "__not_a_choice__",
-        1,
-        true
-      ],
-      "section" : "appearance",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get"
-          ],
-          "reason" : "agent_settable_false",
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "options",
-          "offered" : true,
-          "operations" : [
-
-          ],
-          "reason" : null,
-          "row" : "setting:agentPane.display.modelMenu.searchField"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.agentPane.display.modelMenu.searchField",
-        "text" : "Model Menu Search Field"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        true,
-        false
-      ],
-      "agent_refusal" : null,
-      "agent_settable" : false,
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : true,
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.agentChat",
-        "text" : "Agent Chat"
-      },
-      "help" : {
-        "key" : "settings.agentPane.display.modelMenu.accountRow.help",
-        "text" : "The compact model menu offers the chat's account. Off, switch accounts from the sidebar's account menu or Settings."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "agentPane.display.modelMenu.accountRow",
-      "keywords" : [
-        "agent",
-        "chat",
-        "model",
-        "picker",
-        "menu",
-        "account",
-        "route",
-        "codex"
-      ],
-      "kind" : "toggle",
-      "page_hidden" : false,
-      "path" : [
-        "agentPane",
-        "display",
-        "modelMenu",
-        "accountRow"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "true",
-        1,
-        null
-      ],
-      "section" : "appearance",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get"
-          ],
-          "reason" : "agent_settable_false",
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "toggle",
-          "offered" : true,
-          "operations" : [
-            "palette.toggleSetting"
-          ],
-          "reason" : null,
-          "row" : "setting:agentPane.display.modelMenu.accountRow"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.agentPane.display.modelMenu.accountRow",
-        "text" : "Account Row in Model Menu"
       },
       "validation" : "portable"
     },
@@ -149908,6 +149326,144 @@
       "title" : {
         "key" : "settings.developerTools.appPages",
         "text" : "Developer Tools for cmux Pages"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : false,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.developerTools",
+        "text" : "Developer Tools"
+      },
+      "help" : {
+        "key" : "settings.developerTools.overloadNotice.help",
+        "text" : "Shows a banner above the composer when this Mac's load or swap is too high."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "developerTools.overloadNotice",
+      "keywords" : [
+        "overload",
+        "overloaded",
+        "load",
+        "swap",
+        "banner",
+        "warning",
+        "host pressure",
+        "slow",
+        "developer"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "developerTools",
+        "overloadNotice"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "advanced",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:developerTools.overloadNotice"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.developerTools.overloadNotice",
+        "text" : "Overload Warning in Chats"
       },
       "validation" : "portable"
     },

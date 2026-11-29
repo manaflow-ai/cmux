@@ -69,13 +69,6 @@ fn visit() -> impl Strategy<Value = (String, Option<String>, bool)> {
         .prop_map(|(page, title, agent)| (format!("https://example.com/{page}"), title, agent))
 }
 
-fn stale_rows(store: &VisitStore) -> i64 {
-    store
-        .connection
-        .query_row("SELECT count(*) FROM url_stats WHERE stale", [], |row| row.get(0))
-        .unwrap()
-}
-
 proptest! {
     #[test]
     fn summaries_match_the_group_by_on_random_logs(
@@ -96,33 +89,12 @@ proptest! {
 
 #[derive(Clone, Debug)]
 enum Op {
-    Record {
-        page: u8,
-        title: Option<u8>,
-        agent: bool,
-    },
-    Title {
-        page: u8,
-        title: u8,
-    },
-    Remove {
-        pick: usize,
-    },
-    Restore {
-        pick: usize,
-    },
-    RemoveHost {
-        host: u8,
-    },
-    Prune {
-        keep: usize,
-        retention_s: u16,
-    },
-    /// An older daemon's delete or retitle: the triggers fire, nothing sums the stale rows again.
-    Foreign {
-        pick: usize,
-        retitle: bool,
-    },
+    Record { page: u8, title: Option<u8>, agent: bool },
+    Title { page: u8, title: u8 },
+    Remove { pick: usize },
+    Restore { pick: usize },
+    RemoveHost { host: u8 },
+    Prune { keep: usize, retention_s: u16 },
     Summaries,
 }
 
@@ -135,7 +107,6 @@ fn op() -> impl Strategy<Value = Op> {
         2 => any::<usize>().prop_map(|pick| Op::Restore { pick }),
         1 => (0..3_u8).prop_map(|host| Op::RemoveHost { host }),
         1 => (0..40_usize, any::<u16>()).prop_map(|(keep, retention_s)| Op::Prune { keep, retention_s }),
-        2 => (any::<usize>(), any::<bool>()).prop_map(|(pick, retitle)| Op::Foreign { pick, retitle }),
         2 => Just(Op::Summaries),
     ]
 }
@@ -153,7 +124,6 @@ fn apply_checked(store: &VisitStore, ops: &[Op], offset_ms: i64) -> Result<(), T
     let mut backups = Vec::new();
     for (n, op) in ops.iter().enumerate() {
         let backup = format!("b{n}");
-        let stale_before = stale_rows(store);
         match op {
             Op::Record { page, title, agent } => {
                 store
@@ -192,27 +162,8 @@ fn apply_checked(store: &VisitStore, ops: &[Op], offset_ms: i64) -> Result<(), T
                     .prune_to(BASE_MS + 10_007_000, i64::from(*retention_s) * 1_000, *keep)
                     .unwrap();
             }
-            Op::Foreign { pick, retitle } => {
-                let ids: Vec<i64> =
-                    store.visits("", None, usize::MAX).unwrap().iter().map(|v| v.id).collect();
-                if !ids.is_empty() {
-                    let id = ids[pick % ids.len()];
-                    let sql = if *retitle {
-                        "UPDATE visits SET title = 'F' || id WHERE id = ?1"
-                    } else {
-                        "DELETE FROM visits WHERE id = ?1"
-                    };
-                    store.connection.execute(sql, params![id]).unwrap();
-                }
-            }
             Op::Summaries => {}
         }
-        // This crate's own writes add no stale row: each sums what it left stale before commit.
-        // Rows an older daemon's write left stale (`Foreign`) stay until a write that sums.
-        if !matches!(op, Op::Foreign { .. } | Op::Summaries) {
-            prop_assert!(stale_rows(store) <= stale_before, "stale rows after {:?}", op);
-        }
-        let changes = store.connection.total_changes();
         for limit in [0, 1, 3, usize::MAX] {
             prop_assert_eq!(
                 store.summaries(limit).unwrap(),
@@ -221,8 +172,6 @@ fn apply_checked(store: &VisitStore, ops: &[Op], offset_ms: i64) -> Result<(), T
                 op
             );
         }
-        // A read: summing stale rows changes nothing in the file.
-        prop_assert_eq!(store.connection.total_changes(), changes, "summaries wrote");
     }
     Ok(())
 }
@@ -251,67 +200,6 @@ proptest! {
         }
         apply_checked(&store, &ops, 3)?;
     }
-}
-
-/// `summaries` is a read: inside a caller's open transaction it answers (it used to open its own
-/// to sum stale rows, which SQLite refuses inside another), stale rows included, and writes nothing.
-#[test]
-fn summaries_answer_inside_an_open_transaction() {
-    let store = VisitStore::open_in_memory().unwrap();
-    for (n, page) in [1, 2, 1, 3, 2, 1].iter().enumerate() {
-        store
-            .record(&NewVisit {
-                url: url(*page),
-                title: Some(format!("T{n}")),
-                tab: None,
-                actor: None,
-                at_ms: BASE_MS + n as i64 * 1_000,
-            })
-            .unwrap();
-    }
-    let transaction = store.connection.unchecked_transaction().unwrap();
-    // An older daemon's delete of page 1's newest visit leaves its row stale.
-    transaction
-        .execute("DELETE FROM visits WHERE visit_time_ms = ?1", params![BASE_MS + 5_000])
-        .unwrap();
-    let changes = store.connection.total_changes();
-    assert_eq!(store.summaries(usize::MAX).unwrap(), summaries_oracle(&store, usize::MAX));
-    assert_eq!(store.connection.total_changes(), changes);
-    transaction.commit().unwrap();
-}
-
-/// Rows an older daemon's write left stale are summed at the next open, so a profile that is only
-/// read afterwards takes the last-visit index, not the in-place sum, on every `summaries`.
-#[test]
-fn open_settles_rows_an_older_daemon_left_stale() {
-    let directory =
-        std::env::temp_dir().join(format!("cmux-history-open-settles-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
-    let path = directory.join("visits.sqlite");
-    let store = VisitStore::open(&path).unwrap();
-    for (n, page) in [1, 2, 1, 3, 2, 1].iter().enumerate() {
-        store
-            .record(&NewVisit {
-                url: url(*page),
-                title: Some(format!("T{n}")),
-                tab: None,
-                actor: None,
-                at_ms: BASE_MS + n as i64 * 1_000,
-            })
-            .unwrap();
-    }
-    // An older daemon's delete of page 1's newest visit leaves its row stale.
-    store
-        .connection
-        .execute("DELETE FROM visits WHERE visit_time_ms = ?1", params![BASE_MS + 5_000])
-        .unwrap();
-    assert_eq!(stale_rows(&store), 1);
-    drop(store);
-    let store = VisitStore::open(&path).unwrap();
-    assert_eq!(stale_rows(&store), 0);
-    assert_eq!(store.summaries(usize::MAX).unwrap(), summaries_oracle(&store, usize::MAX));
-    drop(store);
-    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 /// Before -> after in one harness: the omnibox seed (`history.visit.summaries`, limit 5000) of a

@@ -33,16 +33,6 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
-        "restore",
-        &[
-            (
-                "Bring an archived or deleted chat back, its log fetched if offloaded",
-                "acpmux restore api-review",
-            ),
-            ("The same, with the outcome as JSON", "acpmux --json restore api-review"),
-        ],
-    ),
-    (
         "machine-auth",
         &[
             (
@@ -61,58 +51,6 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
             ),
             ("Wait until a pull request merges or closes", "acpmux pr-wait 1234 --until merged"),
         ],
-    ),
-    (
-        "gh-read",
-        &[
-            (
-                "Read a pull request through this machine's one GitHub poller",
-                "acpmux gh-read repos/octo/app/pulls/1234",
-            ),
-            (
-                "Read a run's jobs, taking a kept answer up to 5 minutes old",
-                "acpmux gh-read 'repos/octo/app/actions/runs/1/jobs?per_page=100' --fresh 300",
-            ),
-        ],
-    ),
-    (
-        "care",
-        &[
-            ("Show the disk, its budget and what each family would free", "acpmux care status"),
-            ("Run a cleanup pass now", "acpmux care clean"),
-        ],
-    ),
-    (
-        "care status",
-        &[
-            ("Show the disk, its budget and forecast", "acpmux care status"),
-            ("The same as JSON", "acpmux --json care status"),
-        ],
-    ),
-    (
-        "care clean",
-        &[
-            ("Report what a pass would remove, acting on nothing", "acpmux care clean --dry-run"),
-            (
-                "Clean only old worktrees and the npm cache",
-                "acpmux care clean --family worktrees --family npm-cache",
-            ),
-        ],
-    ),
-    ("care why", &[("Why a path was kept or removed", "acpmux care why ~/src/old-checkout")]),
-    (
-        "care tick",
-        &[
-            ("Sample the disk and run a pass if one is due", "acpmux care tick"),
-            ("Run the pass even with auto cleanup off", "acpmux care tick --force"),
-        ],
-    ),
-    (
-        "care install-timer",
-        &[(
-            "Install the timer that runs care tick every five minutes",
-            "acpmux care install-timer",
-        )],
     ),
     (
         "who-else",
@@ -461,19 +399,6 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
             (
                 "The 10 sessions that spent most this week",
                 "acpmux scorecard --since 7d --by session --limit 10",
-            ),
-        ],
-    ),
-    (
-        "scorecard replay",
-        &[
-            (
-                "Check every session's log against the cache-prefix invariants",
-                "acpmux scorecard replay",
-            ),
-            (
-                "Check two sessions from a copied state directory",
-                "acpmux scorecard replay coord api-review --home ./fixtures/state",
             ),
         ],
     ),

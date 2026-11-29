@@ -137,6 +137,8 @@ const SESSION_SCOPED_EXCLUDED: &[&str] = &[
     "_acpmux/host_health",
     // A peer admits this daemon's WireGuard key itself (`peer_wg_learn.rs`).
     crate::peer::wg_learn::ADMIT,
+    // This machine's own load and swap, for its app's warning (`host_overload.rs`).
+    "_acpmux/host_overload",
     "_acpmux/place",
     method::MUX_PLACE_CHAT,
     "_acpmux/move_targets",
@@ -749,11 +751,7 @@ async fn forward_inner(
             super::fork_through::name_to_meta(&mut p);
         }
         if let Some(obj) = p.as_object_mut() {
-            // An info read keeps the flag: the owner answers it with the chat's row, not the
-            // whole detail (`requests/info.rs`); an owner on an older build reads past it.
-            if m != method::MUX_INFO {
-                obj.remove(ROW_WILL_DO);
-            }
+            obj.remove(ROW_WILL_DO);
             obj.remove("session");
             obj.remove("name");
             obj.insert("sessionId".into(), Value::String(id.clone()));

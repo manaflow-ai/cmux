@@ -167,57 +167,6 @@ fn visits_search_scale() {
              p95 {r95:8.3} ms)",
             "remove host"
         );
-        // Repeat URLs (ten visits each, its own profile): a bulk clear of the newest tenth takes
-        // each of those URLs' last visit, so it leaves stale `url_stats` rows to sum again, and the
-        // first profile open after it reads them. Then a retitle (once per page load), which marks
-        // its URL stale too.
-        {
-            let repeat = stores.store("repeat").unwrap();
-            for i in 0..n {
-                repeat
-                    .record(&NewVisit {
-                        url: format!("https://site{}.example/r/{}", i % 997, i % (n / 10)),
-                        title: Some(format!("Repeat {i}")),
-                        tab: None,
-                        actor: None,
-                        at_ms: now_ms - 86_400_000 + i as i64,
-                    })
-                    .unwrap();
-            }
-        }
-        let since = now_ms - 86_400_000 + (n - n / 10) as i64;
-        let (mut clears, mut reads, mut restores) = (Vec::new(), Vec::new(), Vec::new());
-        for _ in 0..10 {
-            let t = Instant::now();
-            let removal = stores.clear_between(Some(since), i64::MAX, Some("repeat")).unwrap();
-            clears.push(t.elapsed());
-            let t = Instant::now();
-            std::hint::black_box(stores.summaries("repeat", 5_000).unwrap());
-            reads.push(t.elapsed());
-            let t = Instant::now();
-            stores.restore(removal.restore_id.as_deref().unwrap()).unwrap();
-            restores.push(t.elapsed());
-        }
-        let ((c50, c95), (s50, s95), (r50, r95)) =
-            (percentiles(clears), percentiles(reads), percentiles(restores));
-        println!(
-            "visits {n:>7}: {:<16} p50 {c50:8.3} ms p95 {c95:8.3} ms (newest tenth, {} URLs; \
-             summaries right after: p50 {s50:8.3} ms p95 {s95:8.3} ms; restore p50 {r50:8.3} ms \
-             p95 {r95:8.3} ms)",
-            "bulk clear",
-            n / 10
-        );
-        let mut flip = 0u32;
-        let (p50, p95) = time(|| {
-            flip += 1;
-            let url = "https://site7.example/r/7";
-            stores.update_title("repeat", url, &format!("Retitled {}", flip % 2)).unwrap();
-            std::hint::black_box(stores.summaries("repeat", 50).unwrap());
-        });
-        println!(
-            "visits {n:>7}: {:<16} p50 {p50:8.3} ms p95 {p95:8.3} ms (then summaries, limit 50)",
-            "retitle + read"
-        );
         // The log's size with the index, without it, and the first open of a log from before it
         // (schema 5), which builds it.
         drop(stores);

@@ -21,11 +21,6 @@
 //! the candidates are deduplicated. Off with `ACPMUX_PUNCH_REFLEXIVE=0`; servers named by
 //! `ACPMUX_PUNCH_STUN_TCP` and `ACPMUX_PUNCH_STUN_UDP` (comma-separated `host:port`) replace the
 //! defaults.
-//!
-//! RFD 0223 regional broker: our own hop relay PoPs answer STUN on their control port, and the
-//! platform's answer names them (`stun`). With `ACPMUX_PUNCH_POP_STUN=1` (off by default: it
-//! changes which servers learn the address the punch offers) they are asked first over UDP, the
-//! public servers after; the default list is unchanged without it.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Weak;
@@ -65,52 +60,6 @@ pub fn enabled() -> bool {
     super::enabled_by(std::env::var("ACPMUX_PUNCH_REFLEXIVE").ok().as_deref())
 }
 
-/// Whether the PoP STUN servers the platform names are asked first: only with
-/// `ACPMUX_PUNCH_POP_STUN=1` (new defaults stay flagged).
-pub fn pop_stun_enabled() -> bool {
-    pop_stun_enabled_by(std::env::var("ACPMUX_PUNCH_POP_STUN").ok().as_deref())
-}
-
-/// [`pop_stun_enabled`] for `value`: on for `1`, `true`, `on`, `yes`.
-pub fn pop_stun_enabled_by(value: Option<&str>) -> bool {
-    matches!(value.map(str::trim), Some("1" | "true" | "on" | "yes"))
-}
-
-/// The most PoP servers taken from one answer.
-pub const POP_STUN_MAX: usize = 4;
-
-/// The `host:port` entries of `named` worth asking: a host of letters, digits, dots and dashes
-/// (or an IPv4 literal) and a nonzero port, at most [`POP_STUN_MAX`], duplicates dropped.
-pub fn valid_pop_stun(named: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for raw in named {
-        let entry = raw.trim().trim_start_matches("stun:").to_ascii_lowercase();
-        let Some((host, port)) = entry.rsplit_once(':') else { continue };
-        let host_ok = !host.is_empty()
-            && host.len() <= 253
-            && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
-            && !host.starts_with(['.', '-']);
-        let port_ok = port.parse::<u16>().is_ok_and(|p| p != 0);
-        if host_ok && port_ok && !out.contains(&entry) {
-            out.push(entry);
-        }
-        if out.len() == POP_STUN_MAX {
-            break;
-        }
-    }
-    out
-}
-
-/// The UDP servers asked, in order: the PoPs' first when `on`, then `udp` without repeats.
-pub fn pop_first(on: bool, pops: &[String], udp: &[String]) -> Vec<String> {
-    if !on || pops.is_empty() {
-        return udp.to_vec();
-    }
-    let mut out = pops.to_vec();
-    out.extend(udp.iter().filter(|s| !pops.contains(s)).cloned());
-    out
-}
-
 fn servers(var: &str, defaults: &[&str]) -> Vec<String> {
     match std::env::var(var) {
         Ok(named) if !named.trim().is_empty() => {
@@ -124,14 +73,8 @@ fn servers(var: &str, defaults: &[&str]) -> Vec<String> {
 pub async fn keep_learned(carrier: Weak<HubCarrier>, port: u16) {
     let tcp = servers("ACPMUX_PUNCH_STUN_TCP", &TCP_SERVERS);
     let udp = servers("ACPMUX_PUNCH_STUN_UDP", &UDP_SERVERS);
-    let pops_on = pop_stun_enabled();
     let mut last: Option<SocketAddr> = None;
     loop {
-        let pops = match carrier.upgrade() {
-            Some(carrier) => carrier.punch_pop_stun(),
-            None => return,
-        };
-        let udp = pop_first(pops_on, &pops, &udp);
         let found = learn(port, &tcp, &udp).await;
         let Some(carrier) = carrier.upgrade() else { return };
         let wait = match found {

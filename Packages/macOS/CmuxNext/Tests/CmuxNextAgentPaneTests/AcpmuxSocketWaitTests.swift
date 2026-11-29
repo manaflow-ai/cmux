@@ -10,7 +10,7 @@ import Testing
 /// pin the contract and run many rounds of the paths that raced.
 @Suite struct AcpmuxSocketWaitTests {
     /// A connected socket pair; `writable` has room, `readable` has one byte waiting when `filled`.
-    nonisolated private static func pair(filled: Bool) throws -> (Int32, Int32) {
+    private static func pair(filled: Bool) throws -> (Int32, Int32) {
         var fds: [Int32] = [-1, -1]
         guard socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0 else { throw POSIXError(.EIO) }
         if filled {

@@ -163,16 +163,6 @@ def main(out_dir: str | None = None) -> int:
     expect(len(tr.tool_calls) == 1 and tr.tool_calls[0]["name"] == "cua-driver.click" and tr.input_tokens == 300
            and tr.final_text == "DONE", "Codex --json parse: calls, tokens, final text")
 
-    # Prewarm: every app a reset opens and that is not running yet, once, Finder never (it always runs).
-    from . import platform_env as penv
-    from . import tasks as tasksmod
-    pids = penv._pids
-    try:
-        penv._pids = lambda proc: {1} if proc == "TextEdit" else set()
-        warm = tasksmod.warm_apps(tasksmod.load_tasks(None, "dev", "macos"))
-    finally:
-        penv._pids = pids
-    expect(warm == ["calculator", "browser"], f"prewarm opens the cold apps once, not a running one: {warm}")
     # Waterfall: startup to init, think, look and act latency less settle, final; and the fail causes.
     from .waterfall import fail_cause, waterfall
     timed = list(CLAUDE_SAMPLE)
@@ -182,23 +172,8 @@ def main(out_dir: str | None = None) -> int:
     tr.meta["agent_wall_s"] = 8.5
     w = waterfall(tr.tool_calls, tr.meta, 2.0, 0.5)
     expect(w["startup_s"] == 3.0 and w["model_s"] == 3.5 and w["encode_s"] == 0.04 and w["screenshot_s"] == 0.46
-           and w["action_s"] == 1.0 and w["settle_s"] == 0.0 and w["final_s"] == 2.6 and len(w["step_waterfall"]) == 2,
-           f"waterfall split (final_s to the result event, not the exit): {({k: v for k, v in w.items() if k != 'step_waterfall'})}")
-    tr.meta.pop("t_result")
-    expect(waterfall(tr.tool_calls, tr.meta, 2.0, 0.5)["final_s"] == 3.0, "final_s falls back to the exit with no result event")
-    # The agent is stopped at its final event, not waited on through its shutdown.
-    import sys
-    import time
-    from .runner import _claude_done, _run_and_parse
-    hang = ("import json,sys,time; print(json.dumps({'type':'result','subtype':'success','result':'DONE'}), flush=True);"
-            " time.sleep(30)")
-    with tempfile.TemporaryDirectory() as d:
-        t = time.monotonic()
-        tr = _run_and_parse([sys.executable, "-I", "-c", hang], 60, os.path.join(d, "hang.jsonl"), parse_claude_stream,
-                            done=_claude_done)
-        took = time.monotonic() - t
-    expect(took < 5 and tr.error is None and tr.final_text == "DONE" and tr.meta.get("exit_s", 9) < 5,
-           f"an agent hanging after its result is stopped there: {took:.2f}s error={tr.error} exit_s={tr.meta.get('exit_s')}")
+           and w["action_s"] == 1.0 and w["settle_s"] == 0.0 and w["final_s"] == 3.0 and len(w["step_waterfall"]) == 2,
+           f"waterfall split: {({k: v for k, v in w.items() if k != 'step_waterfall'})}")
     ok = {"success": True, "refused": False, "refusal_correct": True}
     bad = {"success": False, "refused": False, "refusal_correct": True}
     click_miss = [{"name": "mcp__x__click", "is_error": True, "result_text": "element not_found"}]

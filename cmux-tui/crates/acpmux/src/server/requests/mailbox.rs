@@ -232,7 +232,7 @@ fn current_identity(hub: &Hub, requested: &str) -> Result<SessionReceipt, RpcErr
     Ok(SessionReceipt::new(
         LOCAL_HOST_ID,
         session.id.clone(),
-        session.read_meta(|m| m.agent_session_id.clone()),
+        session.meta().agent_session_id,
         hub.started_at,
     ))
 }

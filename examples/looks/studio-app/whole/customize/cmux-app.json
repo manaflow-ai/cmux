@@ -22,8 +22,7 @@
       "title": "Project picker",
       "symbol": "folder",
       "options": {
-        "defaultRegion": "top",
-        "showsTitle": false
+        "defaultRegion": "top"
       }
     },
     "cmux.session.info.section/1": {

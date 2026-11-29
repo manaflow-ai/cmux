@@ -61,7 +61,6 @@ pub mod role;
 pub mod store;
 #[cfg(all(test, unix))]
 mod tests;
-pub mod unread;
 
 use std::fs;
 use std::io;

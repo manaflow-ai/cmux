@@ -1,13 +1,12 @@
 // l10n-allow-file: gallery fixtures (sample prompts and replies), not shipped UI.
-// A person's own messages with nothing drawn between them (steers sent right after the prompt) stand the
-// turn gap (32) apart, so each bubble's action row sits under it in the gap (Leo, 2026-11-29: "these steered
-// messages probably should just have enough space between to have the icons"). The before stuck them together,
-// the footer gap (8) apart, with the upper rows beside their bubbles (Leo, 2026-11-27: "potentially we can just
-// stick the steered together. not sure tho."). `<html data-own-message-gap>` picks the look
+// A person's own messages with nothing drawn between them (steers sent right after the prompt) stick
+// together as one group, the footer gap (8) apart (Leo, 2026-11-27: "these cases are maybe taste calls, but
+// potentially we can just stick the steered together. not sure tho."). The upper bubbles' action rows sit
+// beside their bubbles on hover, not in the gap. `<html data-own-message-gap>` picks the look
 // (transcriptGrid.ts `ownMessagesJoin`); test/steer-group-gap.test.ts holds it.
 //
-// - `spaced`: shipped. Each message has room for its icons under it.
-// - `before`: grouped, the footer gap apart, icons beside the bubbles.
+// - `grouped`: shipped. The prompt and its two steers read as one group.
+// - `before`: each message stood the turn gap (32) apart, as three turns.
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, summary, tool, user } from "../../../gallery/fixtures/acpmux";
 
@@ -22,19 +21,19 @@ const rows = () => [
 
 export default agentPaneEntry({
   id: "agent-pane.steer-group",
-  title: "A person's adjacent messages keep room for their icons",
+  title: "A person's adjacent messages stick together",
   area: "Agent pane",
   height: 520,
   covers: ["agent-session/acpmux/transcriptGrid.ts#transcriptGap", "agent-session/acpmux/transcript/rowFrames.tsx"],
   variants: {
-    spaced: {
-      note: "Shipped: the prompt and the steers sent right after it stand the turn gap (32) apart, each one's icons in the gap under it.",
+    grouped: {
+      note: "Shipped: the prompt and the steers sent right after it stand the footer gap (8) apart, one group.",
       snapshot: chat(rows(), { title: "Session list" }),
     },
     before: {
-      note: "Before: one group, the footer gap (8) apart, the upper icons beside their bubbles.",
+      note: "Before: each stood the turn gap (32) apart, three turns in a row.",
       snapshot: chat(rows(), { title: "Session list" }),
-      documentAttributes: { "own-message-gap": "group" },
+      documentAttributes: { "own-message-gap": "turn" },
     },
   },
 });

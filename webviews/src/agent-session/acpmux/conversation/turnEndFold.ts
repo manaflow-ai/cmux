@@ -384,11 +384,9 @@ const heightOf = (node: HTMLElement) => node.offsetHeight;
 
 /// What the fold's passes cost, counted for tests and benches (turn-end-fold-restyle.browser.test.ts):
 /// passes run, rows and copies each pass read, the events that asked for a pass (a row placed again,
-/// the view's scroll), the passes that ran in a frame that had already run one, and the rows asked
-/// whether they arrive (`arrivalChecks`: a few per row read, never one per row, sample and other row).
+/// the view's scroll) and the passes that ran in a frame that had already run one.
 export const turnEndFoldPerf = {
   passes: 0,
-  arrivalChecks: 0,
   rowsRead: 0,
   mostRowsRead: 0,
   mutationEvents: 0,
@@ -1531,9 +1529,7 @@ export function playTurnEnd(
     // A row drawn across the person's message arrives too, wherever it lands: carried, it ran through
     // the steer's text as the two swapped places; it holds at no ink until nothing moving crosses it.
     const arrives = (node: HTMLElement, index: number) =>
-      ++turnEndFoldPerf.arrivalChecks > 0 &&
-      !was.has(node.dataset.rowId!) &&
-      (tops[index]! > lowest || crossed.has(node.dataset.rowId!));
+      !was.has(node.dataset.rowId!) && (tops[index]! > lowest || crossed.has(node.dataset.rowId!));
     // The ended turn's own footer (direct.ts `summary-TURN`) comes in with the swap where its live line was,
     // and takes only that line's place, not its work's: a turn that ended on its calls, no answer under
     // them, lost their copy on the fold's first frame, and the view stood blank 108 ms while the rows above
@@ -1754,26 +1750,21 @@ export function playTurnEnd(
     // Heights from the pass's reads (`heights`), never the rows' offsetHeight: this runs after the
     // pass's first animation started, where each read forced a style pass (R2; cmux#48689 read
     // 46,640 of them in one turn's end, turn-end-fold-restyle.browser.test.ts).
-    // The kept rows that move, and the curve's 201 samples, are read once per pass, not per arriving row
-    // and sample: each `arrives` reads two datasets, and at 6000 rows the turn's end spent ~32 ms of
-    // its one long task here (composer-typing.bench busy-run slice; Leo, c-1105ee4cc6: "especially the
-    // f***ing typing-related speed ones"). Steps scan from the last, so the first overlap is the answer.
-    const crossers = progressAt ? nodes.flatMap((other, k) => (drift[k] === 0 || arrives(other, k) ? [] : [k])) : [];
-    const samples =
-      progressAt && crossers.length ? Array.from({ length: 201 }, (_, step) => 1 - progressAt(step / 200)) : [];
     const clearFraction = (index: number) => {
       if (!progressAt) return 1;
       const top = tops[index]!;
       const bottom = top + heights[index]!;
-      for (let step = samples.length - 1; step >= 0; step--) {
-        const left = samples[step]!;
-        for (const k of crossers) {
-          if (k === index) continue;
-          const drawn = tops[k]! + drift[k]! * left;
-          if (Math.min(bottom, drawn + heights[k]!) - Math.max(top, drawn) > 0.5) return Math.min(1, (step + 1) / 200);
-        }
+      let last = -1;
+      for (let step = 0; step <= 200; step++) {
+        const progress = progressAt(step / 200);
+        const overlaps = nodes.some((other, k) => {
+          if (k === index || drift[k] === 0 || arrives(other, k)) return false;
+          const drawn = tops[k]! + drift[k]! * (1 - progress);
+          return Math.min(bottom, drawn + heights[k]!) - Math.max(top, drawn) > 0.5;
+        });
+        if (overlaps) last = step;
       }
-      return 0;
+      return Math.min(1, (last + 1) / 200);
     };
     /// How far into the move this pass runs, and the latest hold it gives a row that arrives.
     const elapsed = Math.max(0, -toMove());

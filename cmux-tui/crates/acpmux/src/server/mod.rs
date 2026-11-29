@@ -109,13 +109,12 @@ mod fork_through;
 mod forum;
 mod github_lane;
 mod github_prs;
-mod github_write;
-mod github_write_leaks;
 mod goal;
 mod harness_admin;
 mod harness_enable;
 mod held_rows;
 mod history;
+pub(crate) mod host_notice;
 pub(crate) mod host_power;
 mod http_refusal;
 mod in_flight;
@@ -166,7 +165,6 @@ pub mod mesh_relay;
 pub(super) mod mesh_send;
 #[cfg(test)]
 mod message_notice_tests;
-pub(crate) mod methods;
 #[cfg(test)]
 #[path = "mirror_relay_tests.rs"]
 mod mirror_relay_tests;
@@ -289,6 +287,7 @@ mod chunk_fanout_bench;
 pub mod upload_frames;
 mod vault;
 mod view;
+mod vm_host;
 pub(crate) mod wait;
 #[cfg(test)]
 #[cfg(unix)]
@@ -1394,19 +1393,33 @@ pub async fn serve_unix_with_v2(
     listener: UnixListener,
     v2: Option<Arc<acpmux_core::life::V2>>,
 ) -> Result<()> {
-    // The daemon's beat (`daemon/hung_holder.rs`), written as this loop accepts: no timer on an
-    // idle daemon; a loop not polled, or failing every accept (EMFILE), writes none.
-    let mut beat = crate::daemon::hung_holder::AcceptBeat::start();
+    // The daemon's beat (`daemon/hung_holder.rs`): this loop runs and accepts. A beat window with
+    // failed accepts and none that worked (EMFILE, a broken listener) writes none, so a waiter
+    // replaces a daemon stuck that way; an idle one beats on.
+    let mut beat = tokio::time::interval(crate::daemon::hung_holder::BEAT_EVERY);
+    beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let (mut failed, mut accepted) = (0u32, 0u32);
     loop {
-        let (stream, _) = match listener.accept().await {
+        let next = tokio::select! {
+            next = listener.accept() => next,
+            _ = beat.tick() => {
+                if failed == 0 || accepted > 0 {
+                    crate::daemon::hung_holder::beat(crate::daemon::hung_holder::Phase::Serving);
+                }
+                (failed, accepted) = (0, 0);
+                continue;
+            }
+        };
+        let (stream, _) = match next {
             Ok(s) => s,
             Err(e) => {
+                failed = failed.saturating_add(1);
                 tracing::warn!("accept failed: {e}");
                 tokio::time::sleep(accept_retry_delay(&e)).await;
                 continue;
             }
         };
-        beat.accepted();
+        accepted = accepted.saturating_add(1);
         serve_accepted(hub.clone(), stream, v2.clone());
     }
 }

@@ -82,7 +82,7 @@ env:
 
 concurrency:
   # A labeled run keeps its own group, so a later push (which skips the plan) does not cancel the land-handoff compile.
-  group: fleet-test-compile-${{ github.event.pull_request.number }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && github.event.label.name != 'ready-to-land' || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || github.event.action == 'labeled' && format('-label-{0}', github.run_id) || '' }}
+  group: fleet-test-compile-${{ github.event.pull_request.number }}${{ github.event.action == 'labeled' && format('-label-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -94,14 +94,12 @@ jobs:
     # Since 2026-11-29 it runs once, at the land handoff (the ready-to-land label), not on each later push of a
     # labeled head (CI_HEAVY_AT_LAND, scripts/ci/head_tier.py): over 03:00-04:20Z 14 of 64 runs were re-runs on
     # a newer push of an already-labeled pull request. CI_HEAVY_AT_LAND=0 restores the per-push runs.
-    if: ${{ github.repository_owner == 'manaflow-ai' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (github.event.action != 'labeled' || github.event.label.name == 'ready-to-land') && (github.event.action == 'labeled' || (vars.CI_HEAVY_AT_LAND || '1') == '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && github.event.label.name != 'ready-to-land' || github.event.action == 'unlabeled')) }}
+    if: ${{ github.repository_owner == 'manaflow-ai' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (github.event.action != 'labeled' || github.event.label.name == 'ready-to-land') && (github.event.action == 'labeled' || (vars.CI_HEAVY_AT_LAND || '1') == '0') }}
     # Blacksmith, behind the fork branch, so a GitHub billing block cannot stop it (tests/test_ci_self_hosted_guard.sh).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     permissions:
       contents: read
     timeout-minutes: 5
-    env:
-      GH_HTTP_DEADLINE_S: "240"  # gh_http gives up loudly before timeout-minutes
     outputs:
       needed: ${{ steps.plan.outputs.needed }}
       base: ${{ steps.plan.outputs.base }}
@@ -192,10 +190,7 @@ jobs:
           persist-credentials: false
       # The controller submits the head's test-target compile (`swift build --build-tests` of each planned package
       # on the Linux pool) when this read names it, and answers its verdict. pass is green, fail is red, and
-      # anything else is no verdict: a warning (no Mac fallback). handed_off: the controller posts the verdict
-      # itself as the commit status cmux-next/test-compile (cmuxterm-hq test_compile_status_poster.go), so the
-      # job ends green in seconds instead of holding this runner up to 3600 s (about 10.9k runner-min a day,
-      # 2026-11-29). Leo, 2026-11-29: "whatever we need to cut, we cut. whatever we can reuse, we reuse."
+      # anything else is no verdict: a warning (no Mac fallback).
       - name: Read the Linux pool's test-target compile
         id: read
         env:
@@ -227,12 +222,8 @@ jobs:
           if ! [[ -f "$reader" ]] || ! grep -q '"test-compile"' "$reader"; then
             no_verdict "the trusted compile result reader predates the test-compile read"
           fi
-          # A scalar, unquoted (empty: no word): an empty "${a[@]}" is unbound under bash 3.2 set -u.
-          handoff=""
-          if grep -q -- '--handoff' "$reader"; then handoff=--handoff; fi
-          # Why: docs/ci/fleet-test-compile-no-record.md (this read submits; no record after 120 s is no verdict).
           word="$(python3 "$reader" --sha "$REF" --repo "$GITHUB_REPOSITORY" --pr "$PR" --phase test-compile \
-            --packages "$packages" --wait 3600 --no-record 120 $handoff 2>"$RUNNER_TEMP/fleet-result.err")" || word=none
+            --packages "$packages" --wait 3600 --no-record 300 2>"$RUNNER_TEMP/fleet-result.err")" || word=none
           why=""
           if [[ -f "$RUNNER_TEMP/fleet-result.err" ]]; then
             cat "$RUNNER_TEMP/fleet-result.err" >&2
@@ -242,9 +233,6 @@ jobs:
             pass)
               echo "verdict=pass" >> "$GITHUB_OUTPUT"
               echo "Every planned test target compiled at $REF ($packages)." ;;
-            handed_off)
-              echo "verdict=handed_off" >> "$GITHUB_OUTPUT"
-              echo "::notice title=fleet test-compile::The controller posts this head's verdict as the cmux-next/test-compile status ($packages)." ;;
             fail)
               echo "verdict=fail" >> "$GITHUB_OUTPUT"
               echo "::error title=fleet test-compile::A test target this change reaches does not compile: ${why:-no reason given}"

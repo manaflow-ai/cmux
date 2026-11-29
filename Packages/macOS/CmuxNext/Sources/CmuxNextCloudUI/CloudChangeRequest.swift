@@ -55,7 +55,7 @@ public struct CloudChangeRequest {
         let notice = notice(title)
         record(notice)
         guard toast, let window else { return }
-        CmuxToastCenter.shared.showNotice(notice, id: "cloud-change-" + action, in: window, cause: .person)
+        CmuxToastCenter.shared.showNotice(notice, id: "cloud-change-" + action, in: window)
     }
     /// The id of the button that says yes.
     public static let accept = "allow"

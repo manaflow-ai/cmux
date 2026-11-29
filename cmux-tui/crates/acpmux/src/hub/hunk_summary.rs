@@ -78,9 +78,7 @@ impl Hub {
         let named = params.get("harness").and_then(Value::as_str).filter(|h| !h.trim().is_empty());
         let chat = match (named, params.get("sessionId").and_then(Value::as_str)) {
             // A chat that is gone is no chat: the default answers.
-            (None, Some(id)) if !id.is_empty() => {
-                self.resolve(id).ok().map(|s| s.read_meta(|m| m.harness.clone()))
-            }
+            (None, Some(id)) if !id.is_empty() => self.resolve(id).ok().map(|s| s.meta().harness),
             _ => None,
         };
         let first = named.map(str::to_owned).or(chat);

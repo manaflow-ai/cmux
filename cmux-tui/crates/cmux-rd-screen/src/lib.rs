@@ -22,5 +22,4 @@ pub mod focus;
 pub mod geometry;
 pub mod json;
 pub mod quality;
-pub mod stream;
 pub mod ticket;

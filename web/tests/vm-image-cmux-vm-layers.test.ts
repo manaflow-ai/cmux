@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { acpmuxLoginEnvRefreshCommand, bakeInputsSha256, baseStepPlan, bakeOptionsFromArgv, layerFlags } from "../scripts/cmux-vm-image/bake";
+import { acpmuxLoginEnvRefreshCommand, bakeInputsSha256, bakeOptionsFromArgv, layerFlags } from "../scripts/cmux-vm-image/bake";
 import { DEFAULT_LOCK_PATH } from "../scripts/cmux-vm-image/lock";
 import {
   agentProgramsText,
@@ -350,18 +350,5 @@ describe("baked npm cache", () => {
       }
     });
     expect(scripts.has("web/scripts/cmux-vm-image/dep-cache.ts")).toBe(true);
-  });
-});
-
-describe("the system layer's recipe", () => {
-  const flags = { agentTools: true, teamVm: false, devTree: false };
-  test("a layered system layer stops before the steps later layers run (agent tools, daemon, finalize)", () => {
-    const plan = baseStepPlan({ ...flags, layered: true });
-    expect(plan.at(-1)).toBe("configureRoles");
-    for (const later of ["installAgentTools", "checkAgentToolsCmux", "installMachineHealth", "installChiefHost", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"]) expect(plan).not.toContain(later);
-  });
-  test("a full bake still runs the whole recipe in order", () => {
-    const plan = baseStepPlan({ ...flags, layered: false });
-    expect(plan.slice(-10)).toEqual(["installAgentTools", "checkAgentToolsCmux", "installGraduated", "prefillDepCaches", "installMachineHealth", "installChiefHost", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"]);
   });
 });

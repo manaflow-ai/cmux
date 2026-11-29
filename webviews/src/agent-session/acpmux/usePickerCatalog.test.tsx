@@ -7,10 +7,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { type PickerCatalog } from "./modelCatalogData";
+import { usePickerCatalog } from "./modelCatalogHost";
 import { settleReact } from "../../../test/support/domTeardown";
-import { importWithDom } from "../../../test/support/importWithDom";
-
-const { usePickerCatalog } = await importWithDom(() => import("./modelCatalogHost"));
 
 const noProfiles: Parameters<typeof usePickerCatalog>[0] = [];
 let dom: JSDOM | undefined;

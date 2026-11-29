@@ -80,16 +80,6 @@ fn spec_dir(home: &Path) -> PathBuf {
 /// `acpmux mcp-shim` run. `None` when the spec cannot be kept (the chat then gets the person's
 /// own entry, untouched).
 pub fn register(home: &Path, spec: &Spec) -> Option<(PathBuf, Vec<String>)> {
-    let key = keep(home, spec)?;
-    let own = crate::self_command::SelfCommand::current().ok()?;
-    let socket = socket_path().to_string_lossy().into_owned();
-    // The path, not `program()`: the harness starts it, where `/proc/self/exe` is the harness.
-    Some((own.exe.clone(), own.args_lossy(&[SHIM_ARG, &socket, &key])))
-}
-
-/// Keep `spec` for the pool (0600 in `run/mcp-pool/<key>.json`, so the next daemon still knows
-/// it) and give its key; `None` when it cannot be kept.
-pub fn keep(home: &Path, spec: &Spec) -> Option<String> {
     let key = spec.key();
     let known = specs().lock().unwrap_or_else(PoisonError::into_inner).contains_key(&key);
     if !known {
@@ -106,7 +96,10 @@ pub fn keep(home: &Path, spec: &Spec) -> Option<String> {
         }
         specs().lock().unwrap_or_else(PoisonError::into_inner).insert(key.clone(), spec.clone());
     }
-    Some(key)
+    let own = crate::self_command::SelfCommand::current().ok()?;
+    let socket = socket_path().to_string_lossy().into_owned();
+    // The path, not `program()`: the harness starts it, where `/proc/self/exe` is the harness.
+    Some((own.exe.clone(), own.args_lossy(&[SHIM_ARG, &socket, &key])))
 }
 
 fn specs() -> &'static Mutex<HashMap<String, Spec>> {
@@ -127,7 +120,7 @@ fn lookup(home: &Path, key: &str) -> Option<Spec> {
     (spec.key() == key).then_some(spec)
 }
 
-pub(crate) struct Pool {
+struct Pool {
     home: PathBuf,
     scope: cmux_scope::Scope,
     servers: tokio::sync::Mutex<HashMap<String, Arc<Shared>>>,
@@ -139,12 +132,7 @@ static POOL: OnceLock<Arc<Pool>> = OnceLock::new();
 /// Listen on [`socket_path`]. Servers start on their first chat. Called once, before any
 /// session starts; a socket that cannot be bound leaves every server unshared.
 pub async fn start(home: &Path) {
-    start_at(home, &socket_path()).await;
-}
-
-/// [`start`] on `path`: the bench's pool (`bench.rs`) listens in its own folder.
-async fn start_at(home: &Path, path: &Path) {
-    let path = path.to_path_buf();
+    let path = socket_path();
     match bind(&path) {
         Ok(listener) => {
             let pool = new_pool(home);
@@ -207,25 +195,6 @@ type Out = mpsc::UnboundedSender<String>;
 struct Pending {
     client: u64,
     id: Value,
-    /// A list request's [`list_key`]: its answer is kept for the next chat.
-    list: Option<String>,
-}
-
-/// The list methods whose answers the pool keeps per server start, so the next chat's ask is
-/// answered without the server (RFD 0233).
-const LISTS: [&str; 4] =
-    ["tools/list", "prompts/list", "resources/list", "resources/templates/list"];
-
-/// A list request's key in [`State::lists`]: its method and params (a cursor names a page).
-fn list_key(method: &str, params: Option<&Value>) -> Option<String> {
-    LISTS.contains(&method).then(|| {
-        let mut params = params.cloned().unwrap_or(Value::Null);
-        // A progress token or other `_meta` names the ask, not the list.
-        if let Some(o) = params.as_object_mut() {
-            o.remove("_meta");
-        }
-        format!("{method} {params}")
-    })
 }
 
 /// The `progress` key of request `g`'s token, as a server's `notifications/progress` names it
@@ -254,16 +223,6 @@ struct State {
     sent_initialized: bool,
     /// When the running server started, for the time its first answer took.
     started: Option<std::time::Instant>,
-    /// List answers of the running server, by [`list_key`]; a `list_changed` drops them.
-    lists: HashMap<String, Value>,
-    /// A list in flight to the server, by [`list_key`] -> the chats asking it since: one ask goes
-    /// to the server, so a burst of chats never queues more answers than it holds (lane-gh closes
-    /// on its 33rd unwritten one).
-    list_waiters: HashMap<String, Vec<(u64, Value)>>,
-    /// When the last chat or call left; the idle stop counts from here.
-    last_left: Option<std::time::Instant>,
-    /// An idle stop waits: the next one leaving arms none.
-    idle_armed: bool,
 }
 
 struct Shared {
@@ -333,8 +292,6 @@ fn ensure_server(sh: &Arc<Shared>, st: &mut State, scope: &cmux_scope::Scope) ->
     st.init_answer = None;
     st.init_id = None;
     st.sent_initialized = false;
-    st.lists.clear();
-    st.list_waiters.clear();
     st.started = Some(std::time::Instant::now());
     let generation = st.generation;
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
@@ -391,8 +348,7 @@ fn server_gone(sh: &Arc<Shared>, generation: u64) -> Option<cmux_process::Child>
         for (_, p) in std::mem::take(&mut st.pending) {
             st.send_client(p.client, &error(p.id, "MCP server exited"));
         }
-        let waiters = std::mem::take(&mut st.list_waiters).into_values().flatten();
-        for (client, id) in std::mem::take(&mut st.init_waiters).into_iter().chain(waiters) {
+        for (client, id) in std::mem::take(&mut st.init_waiters) {
             st.send_client(client, &error(id, "MCP server exited"));
         }
         st.server_requests.clear();
@@ -434,15 +390,6 @@ fn from_server(sh: &Arc<Shared>, mut m: Value) {
                 // Its progress token goes with it: a token was kept per request until its chat
                 // left, so a long-lived chat's every tool call stayed in `progress`.
                 st.progress.remove(&progress_key(g));
-                if let Some(list) = p.list {
-                    if let Some(result) = m.get("result") {
-                        st.lists.insert(list.clone(), result.clone());
-                    }
-                    for (client, id) in st.list_waiters.remove(&list).unwrap_or_default() {
-                        m["id"] = id;
-                        st.send_client(client, &m);
-                    }
-                }
                 m["id"] = p.id;
                 st.send_client(p.client, &m);
             }
@@ -472,9 +419,6 @@ fn from_server(sh: &Arc<Shared>, mut m: Value) {
             }
             if method == "notifications/cancelled" {
                 return;
-            }
-            if method.ends_with("/list_changed") {
-                st.lists.clear();
             }
             // A subscription's notifications (MCP 2026-07-28 `subscriptions/listen`) name the
             // listen request's id: they go to the chat that opened it, under its own id. Broadcast
@@ -534,24 +478,7 @@ fn on_client(st: &mut State, client: u64, mut m: Value) {
                 st.send_server(&m);
             }
         }
-        (Some("ping"), Some(id)) => {
-            // The pool's own answer: a server that died is seen by its reader, not by a ping.
-            st.send_client(client, &json!({"jsonrpc": "2.0", "id": id, "result": {}}));
-        }
-        (Some(method), Some(id)) => {
-            let list = list_key(method, m.get("params"));
-            if let Some(result) = list.as_ref().and_then(|k| st.lists.get(k)) {
-                let answer = json!({"jsonrpc": "2.0", "id": id, "result": result});
-                st.send_client(client, &answer);
-                return;
-            }
-            if let Some(waiters) = list.as_ref().and_then(|k| st.list_waiters.get_mut(k)) {
-                waiters.push((client, id));
-                return;
-            }
-            if let Some(k) = &list {
-                st.list_waiters.insert(k.clone(), Vec::new());
-            }
+        (Some(_), Some(id)) => {
             st.next += 1;
             let g = st.next;
             if let Some(token) = m.pointer("/params/_meta/progressToken").cloned() {
@@ -559,7 +486,7 @@ fn on_client(st: &mut State, client: u64, mut m: Value) {
                 st.progress.insert(progress_key(g), (client, token));
                 m["params"]["_meta"]["progressToken"] = Value::String(given);
             }
-            st.pending.insert(g, Pending { client, id, list });
+            st.pending.insert(g, Pending { client, id });
             m["id"] = json!(g);
             st.send_server(&m);
         }
@@ -582,7 +509,18 @@ async fn client(pool: Arc<Pool>, stream: UnixStream) -> Result<()> {
     // The shim's first line names the launch.
     let key = lines.next_line().await?.ok_or_else(|| anyhow!("no key"))?;
     let key = key.trim().to_owned();
-    let sh = shared(&pool, &key).await?;
+    let sh = {
+        let mut servers = pool.servers.lock().await;
+        match servers.get(&key) {
+            Some(sh) => sh.clone(),
+            None => {
+                let spec = lookup(&pool.home, &key).ok_or_else(|| anyhow!("unknown key {key}"))?;
+                let sh = Arc::new(Shared { key: key.clone(), spec, st: Default::default() });
+                servers.insert(key.clone(), sh.clone());
+                sh
+            }
+        }
+    };
     let id = pool.next_client.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     {
@@ -615,49 +553,12 @@ async fn client(pool: Arc<Pool>, stream: UnixStream) -> Result<()> {
         on_client(&mut st, id, m);
     }
     writer.abort();
-    leave(&pool, &sh, id);
-    Ok(())
-}
-
-/// The pool's server of `key`, made on its first ask.
-async fn shared(pool: &Arc<Pool>, key: &str) -> Result<Arc<Shared>> {
-    let mut servers = pool.servers.lock().await;
-    if let Some(sh) = servers.get(key) {
-        return Ok(sh.clone());
-    }
-    let spec = lookup(&pool.home, key).ok_or_else(|| anyhow!("unknown key {key}"))?;
-    let sh = Arc::new(Shared { key: key.to_owned(), spec, st: Default::default() });
-    servers.insert(key.to_owned(), sh.clone());
-    Ok(sh)
-}
-
-/// Client `id` is gone: what it held goes, and a server it left with no client stops after
-/// [`IDLE_STOP`] with none.
-fn leave(pool: &Arc<Pool>, sh: &Arc<Shared>, id: u64) {
-    let arm = {
+    let idle = {
         let mut st = sh.lock();
         st.clients.remove(&id);
         st.order.retain(|c| *c != id);
+        st.pending.retain(|_, p| p.client != id);
         st.init_waiters.retain(|(c, _)| *c != id);
-        st.list_waiters.values_mut().for_each(|w| w.retain(|(c, _)| *c != id));
-        let State { pending, list_waiters, .. } = &mut *st;
-        pending.retain(|_, p| {
-            // A list it asked for the others waiting on it is the next one's ask.
-            if p.client != id {
-                return true;
-            }
-            let Some(k) = &p.list else { return false };
-            match list_waiters.get_mut(k).filter(|w| !w.is_empty()) {
-                Some(w) => {
-                    (p.client, p.id) = w.remove(0);
-                    true
-                }
-                None => {
-                    list_waiters.remove(k);
-                    false
-                }
-            }
-        });
         st.progress.retain(|_, (c, _)| *c != id);
         // A request of the server's this chat held goes to no one: the server hears so.
         let lost: Vec<String> = st
@@ -671,53 +572,26 @@ fn leave(pool: &Arc<Pool>, sh: &Arc<Shared>, id: u64) {
                 st.send_server(&error(own, "the chat went away"));
             }
         }
-        st.last_left = Some(std::time::Instant::now());
-        let arm = st.clients.is_empty() && st.to_server.is_some() && !st.idle_armed;
-        st.idle_armed |= arm;
-        arm
+        (st.clients.is_empty() && st.to_server.is_some()).then_some(st.generation)
     };
-    if !arm {
-        return;
-    }
-    let sh = sh.clone();
-    // One waiter per server, however many calls come and go: each call of the hub's HTTP
-    // clients attaches and leaves, and a waiter per leave was a sleeping task per call.
-    pool.scope.spawn_until_cancelled("mcp pool idle stop", async move {
-        loop {
-            // `Err(child)`: stop (the guard is gone before the reap awaits); `Ok(wait)`: sleep.
-            let next = {
+    if let Some(generation) = idle {
+        let sh = sh.clone();
+        pool.scope.spawn_until_cancelled("mcp pool idle stop", async move {
+            tokio::time::sleep(IDLE_STOP).await;
+            let child = {
                 let mut st = sh.lock();
-                let since = st.last_left.map_or(IDLE_STOP, |t| t.elapsed());
-                if !st.clients.is_empty() || st.to_server.is_none() {
-                    st.idle_armed = false;
+                if !st.clients.is_empty() || st.generation != generation {
                     return;
                 }
-                if since >= IDLE_STOP {
-                    tracing::info!(key = %sh.key, "mcp pool: shared server idle, stopping");
-                    st.idle_armed = false;
-                    st.generation += 1;
-                    st.to_server = None; // closes its stdin
-                    Err(st.child.take())
-                } else {
-                    Ok(IDLE_STOP - since)
-                }
+                tracing::info!(key = %sh.key, "mcp pool: shared server idle, stopping");
+                st.generation += 1;
+                st.to_server = None; // closes its stdin
+                st.child.take()
             };
-            match next {
-                Ok(wait) => tokio::time::sleep(wait).await,
-                Err(child) => return reap(child).await,
-            }
-        }
-    });
-}
-
-/// `mcp-shim` (no runtime: stdout is MCP's) or `mcp-pool-bench` (`bench.rs`), when `args` names one.
-pub fn subcommand(args: &[std::ffi::OsString]) -> Option<Result<()>> {
-    let rest = args.get(1..).unwrap_or_default();
-    match args.first()?.to_str()? {
-        SHIM_ARG => Some(shim_main(rest)),
-        bench::ARG => Some(bench::main(rest)),
-        _ => None,
+            reap(child).await;
+        });
     }
+    Ok(())
 }
 
 /// `acpmux mcp-shim <socket> <key>`: the harness's stdio, relayed to the daemon's pool. Plain
@@ -905,9 +779,6 @@ fn shim<I: std::io::BufRead + Send, O: std::io::Write + Send>(
         }
     })
 }
-
-pub mod bench;
-pub mod hub;
 
 #[cfg(test)]
 #[path = "mcp_pool_tests.rs"]

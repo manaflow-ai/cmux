@@ -220,9 +220,7 @@ class FetchRunsRetryTest(unittest.TestCase):
             mop.fetch_runs("o/r", "app", opener=opener, sleep=slept.append, now=lambda: 1000,
                            reset_wait_max=mop.RESET_WAIT_MAX_S, fallback_token="wf")
         self.assertEqual(sent[:2], ["Bearer app", "Bearer wf"])
-        # The reset 3000 s away is inside RESET_WAIT_MAX_S since #65706 (the whole quota window): one wait for
-        # it (+5 s), then the read still refused fails.
-        self.assertEqual(slept, [5, 20, 60, 3005])
+        self.assertEqual(slept, [5, 20, 60])
 
     def test_resolve_hands_the_fallback_token_on(self):
         seen = []

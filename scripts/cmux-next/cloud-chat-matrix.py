@@ -41,7 +41,6 @@ from __future__ import annotations
 import argparse
 import base64
 import concurrent.futures
-import datetime
 import hashlib
 import json
 import os
@@ -603,25 +602,6 @@ def start_login(agent: str, login: str) -> list[str]:
     return []
 
 
-def titled_rows(machines: list, title: str) -> list[dict]:
-    """The rows of MACHINES titled TITLE that have an id, the agent machine first (the one made first).
-    A chat's work machine (cmux-platform CloudDO.startWorkMachine) is made after its agent machine with
-    the same create params, so it has the same title; only the agent machine's delete takes the other
-    with it (CloudDO.afterOp). Rows with no creation time keep their order, after the dated ones."""
-    def made(row: dict) -> float:
-        value = row.get("createdAt", row.get("created_at"))
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return value * 1000 if value < 1e11 else value
-        if isinstance(value, str):
-            try:
-                return datetime.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp() * 1000
-            except ValueError:
-                pass
-        return float("inf")
-    rows = [row for row in machines or [] if isinstance(row, dict) and row.get("title") == title and row.get("machine_id")]
-    return sorted(rows, key=made)
-
-
 def list_unread(message: str) -> bool:
     """The app's refusal when its machine list was not fresh enough to check the name (CloudStartSessionStrings
     listUnread); the message itself says to run the same command again."""
@@ -648,15 +628,8 @@ class Matrix:
         self.cli = args.cli or str(Path(args.app) / "Contents/Resources/bin/cmux")
         self.env = dict(os.environ)
         # The token goes to `cloud secret set` on stdin only; no CLI call inherits it.
-        # The first login of the pool whose account still has quota (claude_login_cache.pick), once per run.
-        self.claude_token, self.claude_rotation = claude_login_cache.pick(self.env) if args.cache_claude_login else ("", [])
-        # Every slot spent: the first login still, as before the pool, so its cells fail with the limit words.
-        self.claude_token = self.claude_token or (claude_login_cache.token_from(self.env) if args.cache_claude_login else "")
-        if args.cache_claude_login:
-            print("claude login: " + ("; ".join(self.claude_rotation) or "no candidate"), flush=True)
+        self.claude_token = claude_login_cache.token_from(self.env) if args.cache_claude_login else ""
         self.env.pop(claude_login_cache.TOKEN_ENV, None)
-        self.env.pop(claude_login_cache.POOL_ENV, None)
-        self.env.pop(claude_login_cache.JOURNEY_TOKEN_ENV, None)
         self.cached_logins: list[str] = []
         # The Claude connections this run added (claude_login_cache.connect), removed with the logins.
         self.added_connections: list[dict] = []
@@ -875,12 +848,11 @@ class Matrix:
                 return True
         return False
 
-    def machines_titled(self, title: str) -> list[str]:
-        """Every listed machine titled TITLE, the agent machine first (titled_rows): a chat's work machine has
-        its agent machine's title, so the first alone could leave the agent machine running."""
+    def machine_titled(self, title: str) -> str | None:
         code, out, _ = self.cmux("cloud", "list-machines", "--json", timeout=60)
         rows = (self.parsed(out).get("machines") or []) if code == 0 else []
-        return [row["machine_id"] for row in titled_rows(rows, title)]
+        return next((row.get("machine_id") for row in rows
+                     if isinstance(row, dict) and row.get("title") == title and row.get("machine_id")), None)
 
     def sweep(self) -> list[str]:
         """Kill every machine still named after this run; answer the ones that would not go."""
@@ -989,12 +961,11 @@ class Matrix:
             # that misses it would leave the machine running.
             named = re.search(r"\b(vm_[0-9a-f]{8,64})\b", f"{failure.get('message', '')} {err} {out}")
             machine = named.group(1) if named else None
-        titled = self.machines_titled(title) if not machine and code != 0 else []
-        machine = machine or next(iter(titled), None)
+        if not machine and code != 0:
+            machine = self.machine_titled(title)
         if machine:
             with self.lock:
                 self.machines.add(machine)
-                self.machines.update(titled)
         cell["start_exit"] = code
         if code != 0:
             cell["start_error"] = clean(f"{failure.get('code', '')}: {failure.get('message', '')}".strip(": ")

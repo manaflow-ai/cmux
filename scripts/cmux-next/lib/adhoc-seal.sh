@@ -47,41 +47,18 @@ sys.stdout.buffer.write(plistlib.dumps(kept))'
 # in the copy failed "needs the cmux Mac app connected" (Cloud MVP readback runs 46219856555 and 46221666526,
 # cmux#66148). Code inside a nested bundle (.app, .framework, .appex, .xpc, .bundle) is left to its bundle's seal.
 cmux_adhoc_seal_tools() {
-  local app="$1" tool ent inner out status=0
+  local app="$1" tool ent inner status=0
   while IFS= read -r -d '' tool; do
     inner="${tool#"$app/Contents/"}"
     case "$inner" in
       MacOS/*|Frameworks/*|*.app/*|*.framework/*|*.appex/*|*.xpc/*|*.bundle/*) continue ;;
     esac
-    # The Team ID is read into a variable, not piped to `grep -q`: under a caller's pipefail (side-instance.sh,
-    # swap-binary.sh) grep's early exit SIGPIPEs codesign, the pipeline fails, and the daemon was skipped silently
-    # (Cloud MVP readback run 46238966361: "app team not set, bundled daemon team 7WLXT3NR37" after #66584).
-    [[ "$(cmux_adhoc_team "$tool")" != "not set" ]] || continue
+    codesign -dv "$tool" 2>&1 | grep -q '^TeamIdentifier=[A-Z0-9]' || continue
     ent="$(mktemp "${TMPDIR:-/tmp}/cmux-adhoc-ent.XXXXXX")"
     cmux_adhoc_unrestricted_entitlements "$tool" >"$ent"
-    chmod u+w "$tool" 2>/dev/null || true
-    out="$(codesign --force --sign - --timestamp=none --entitlements "$ent" "$tool" 2>&1)" || true
+    codesign --force --sign - --timestamp=none --entitlements "$ent" "$tool" 2>&1 | grep -v 'replacing existing signature' >&2 || true
     rm -f "$ent"
-    # A team-signed tool still verifies, so verifying is not enough: its Team ID must be gone.
-    if [[ "$(cmux_adhoc_team "$tool")" != "not set" ]]; then
-      echo "adhoc-seal: $tool keeps its team signature after the ad hoc seal: ${out:-codesign printed nothing}" >&2
-      status=1
-    elif ! codesign --verify "$tool" >/dev/null 2>&1; then
-      echo "adhoc-seal: $tool does not verify after its ad hoc seal" >&2; status=1
-    fi
+    codesign --verify "$tool" >/dev/null 2>&1 || { echo "adhoc-seal: $tool does not verify after its ad hoc seal" >&2; status=1; }
   done < <(find "$app/Contents" -type f -perm -u+x -print0)
   return "$status"
-}
-
-# CODE's Team ID as `codesign -dv` names it, or "not set" for an ad hoc file and for one codesign cannot read (an
-# unsigned script: left as it is). Read whole into a variable: no pipe for a caller's pipefail to fail.
-cmux_adhoc_team() {
-  local info line
-  info="$(codesign -dv "$1" 2>&1)" || { echo "not set"; return 0; }
-  while IFS= read -r line; do
-    if [[ "$line" == TeamIdentifier=* && "$line" != "TeamIdentifier=not set" ]]; then
-      echo "${line#TeamIdentifier=}"; return 0
-    fi
-  done <<<"$info"
-  echo "not set"
 }

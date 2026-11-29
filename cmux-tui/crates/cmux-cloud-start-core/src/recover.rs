@@ -135,9 +135,7 @@ pub fn classify(code: &str, message: &str, chat_may_exist: bool) -> Option<Class
         "cloud.signed_out" => Class::SignedOut,
         "cloud.account_changed" => Class::AccountChanged,
         "cloud.app_not_connected" => Class::AppNotConnected,
-        NO_CONNECTION_CODE => Class::NoConnection,
-        // Anywhere in the words: a Claude Code or Codex login on this Mac puts its reason first.
-        "unavailable" if message.contains(NO_CONNECTION_WORDS) => Class::NoConnection,
+        "unavailable" if message.starts_with("No Cloud connection serves") => Class::NoConnection,
         "agent.limit_reached" => Class::AgentLimit,
         "cloud.start_failed" => Class::StartFailed,
         "cloud.name_taken" => Class::NameTaken,
@@ -152,114 +150,6 @@ pub fn classify(code: &str, message: &str, chat_may_exist: bool) -> Option<Class
         _ => return None,
     };
     Some(class)
-}
-
-/// The stable code of a start refused because no Cloud connection serves its harness ([`Class::NoConnection`]).
-pub const NO_CONNECTION_CODE: &str = "cloud.no_connection";
-/// The app's words for that refusal (`CloudStartSessionStrings.setupRequired`).
-const NO_CONNECTION_WORDS: &str = "No Cloud connection serves ";
-
-/// A start refused because no Cloud connection serves its harness, read from the app's own words
-/// (`CloudStartSessionStrings.setupRequired`): which harness, the Settings > Cloud link that connects a login, the
-/// team gateway the app read and why it served none. Leo, 2026-11-29: "a user with no model login should get a
-/// clear error and a sign-in path, not a 1 s silent failure."
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct NoConnection {
-    /// The app's agent: `claude`, `codex`, ...
-    pub agent: String,
-    /// The harness's name a person reads: Claude Code, Codex.
-    pub harness: String,
-    /// The link that opens the Settings > Cloud row that connects one (`cmux://settings/cloud/claude`, the running
-    /// build's scheme), when the app named it.
-    pub connect_url: Option<String>,
-    /// The team whose inference gateway the app read, and why it served none (`not_serving`, `gateway_off`, ...).
-    pub gateway_team: Option<String>,
-    pub gateway_code: Option<String>,
-    /// The app said a Claude Code or Codex login on this Mac does not count for Cloud.
-    pub local_login: bool,
-    /// The command to run again once a connection serves it, as the app (or the CLI's rewrite) named it.
-    pub again: Option<String>,
-}
-
-/// The harness name a person reads for the app's `agent`.
-pub fn harness_name(agent: &str) -> String {
-    match agent {
-        "claude" => "Claude Code".to_owned(),
-        "codex" => "Codex".to_owned(),
-        other => other.to_owned(),
-    }
-}
-
-/// Reads [`NoConnection`] from the app's refusal `message`; `None` when the words are not that refusal.
-pub fn no_connection(message: &str) -> Option<NoConnection> {
-    let (before, rest) = message.split_once(NO_CONNECTION_WORDS)?;
-    let agent: String =
-        rest.chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect();
-    if agent.is_empty() {
-        return None;
-    }
-    let between = |open: &str, close: &str| -> Option<String> {
-        let (said, _) = message.split_once(open)?.1.split_once(close)?;
-        Some(said.trim().to_owned()).filter(|s| !s.is_empty())
-    };
-    let gateway = between("Inference gateway of team ", ".").and_then(|said| {
-        let (team, code) = said.rsplit_once(": ")?;
-        Some((team.trim().to_owned(), code.trim().to_owned()))
-    });
-    Some(NoConnection {
-        harness: harness_name(&agent),
-        connect_url: between("`cmux link open --url ", "`"),
-        gateway_team: gateway.as_ref().map(|g| g.0.clone()).filter(|team| team != "-"),
-        gateway_code: gateway.map(|g| g.1),
-        local_login: before.contains("login on this Mac"),
-        again: between("then run `", "` again"),
-        agent,
-    })
-}
-
-impl NoConnection {
-    /// The command that opens the connect-a-login setup, when the app named its link.
-    pub fn connect_command(&self) -> Option<String> {
-        self.connect_url.as_ref().map(|url| format!("cmux link open --url {url}"))
-    }
-
-    /// The plain words: what refused, why, and how to connect a login. Names the harness, never only a code.
-    pub fn message(&self) -> String {
-        let login = match self.agent.as_str() {
-            "codex" => "a ChatGPT login or an API key",
-            "claude" => "a Claude setup token or an API key",
-            _ => "a model login or an API key",
-        };
-        let mut text = format!(
-            "Cloud can't start {}: no Cloud connection serves it yet, so no machine was started.",
-            self.harness
-        );
-        if self.local_login {
-            text.push_str(&format!(
-                " Your {} login on this Mac works only on this Mac.",
-                self.harness
-            ));
-        }
-        if let Some(code) = &self.gateway_code {
-            let team = self
-                .gateway_team
-                .as_deref()
-                .map(|t| format!("Team {t}'s"))
-                .unwrap_or("The team's".into());
-            text.push_str(&format!(" {team} inference gateway serves none ({code})."));
-        }
-        match self.connect_command() {
-            Some(command) => text.push_str(&format!(
-                " Connect {login}: `{command}` opens Settings > Cloud > {} in the cmux app.",
-                self.harness
-            )),
-            None => text.push_str(&format!(" Connect {login} in the cmux app's Settings > Cloud.")),
-        }
-        if let Some(again) = &self.again {
-            text.push_str(&format!(" Then run `{again}` again."));
-        }
-        text
-    }
 }
 
 /// The first pause before a rerun; each next one doubles, up to [`RERUN_MAX_PAUSE`], always within the deadline.

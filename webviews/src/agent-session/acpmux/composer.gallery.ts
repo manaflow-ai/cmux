@@ -26,7 +26,6 @@ import { SCREEN_RECORDING_POSTER_JPEG } from "../../gallery/fixtures/videoPoster
 import { LOGIN_TESTS_MP4 } from "../../gallery/fixtures/toolImages";
 import { parseProbes, pickFrameTimes } from "./composer/videoFramePick";
 import { COMPOSER_MD, MODEL_PICKER, PLUS_PICKER } from "./composerSelectors";
-import { MODEL_PICKER_STYLE_KEY } from "./chatDisplay";
 
 /// A screen recording on the Desktop, as the host's `video.info` reads it (AgentPaneVideoInfo.swift).
 const VIDEO_PATH = "/Users/dev/Desktop/Screen Recording 2026-10-25 at 10.42.13.mov";
@@ -196,10 +195,6 @@ async function openQueuedRowMenu(ctx: PlayContext, id: string) {
   );
   await ctx.waitFor(() => ctx.document.querySelector('[role="menu"] [role="menuitem"]'));
 }
-
-/// Settings > Model Picker Style set to Menu (#58140): the scenes that read the compact model menu.
-/// The default, List, opens the one shared columns picker every composer opens (#55848).
-const MENU_PICKER = { [MODEL_PICKER_STYLE_KEY]: "menu" };
 
 async function openModelMenu(ctx: PlayContext) {
   await ctx.click(MODEL_BUTTON);
@@ -763,11 +758,9 @@ const PARAGRAPH = Array.from(
 
 /// Pastes PARAGRAPH on the prompt and waits for its card (`card`).
 /// Pastes a 601-line build log into the inline prompt: its card of first lines over "Pasted text ·
-/// 601 lines" (composer/TextAttachmentCard.tsx), with Keep as .txt on it. Inline is the right-click's
-/// pick: Attachments at Top is the default (Leo 2026-11-25, #55723: one place for an attachment).
+/// 601 lines" (composer/TextAttachmentCard.tsx), with Keep as .txt on it.
 async function pasteBuildLog(ctx: PlayContext) {
   const view = ctx.document.defaultView!;
-  view.cmuxAcpmuxComposer?.({ attachmentView: "inline" });
   const data = new view.DataTransfer();
   const log = Array.from({ length: 600 }, (_, index) => `[build] step ${index + 1}: compiling module ${index + 1}`);
   data.setData("text/plain", ["Ran a command, read a file", ...log].join("\n"));
@@ -1215,10 +1208,10 @@ export default agentPaneEntry({
       },
     },
     // Leo (2026-11-01): "bro this is a TERRIBLE text preview we need to do better for these text
-    // type attachments' previews". In the inline view the paste is a small page of its first lines in
-    // the prompt's line (composer/TextAttachmentCard.tsx), never its name underlined.
+    // type attachments' previews". In the default inline view the paste is a small page of its first
+    // lines in the prompt's line (composer/TextAttachmentCard.tsx), never its name underlined.
     "text-pasted-inline": {
-      note: "A 601-line paste in the inline view (Attachments Inline): a card of its first lines, faded, over Pasted text · 601 lines, after the typed words.",
+      note: "A 601-line paste in the default inline view: a card of its first lines, faded, over Pasted text · 601 lines, after the typed words.",
       ready: { draft: "Why does the build fail? " },
       snapshot: chat(finished),
       play: async (ctx) => {
@@ -3252,7 +3245,6 @@ export default agentPaneEntry({
     },
     "reasoning-claude": {
       note: "Play: the model button reads Medium with no Fast word; its menu ends on a checked Fast mode row, and its effort levels (inline in the current row, or the Effort submenu) are the ones Opus 5.5 offers (Low, Medium, High, Max), with no Fast.",
-      display: MENU_PICKER,
       snapshot: withSummary(chat(finished, { title: "Claude reasoning" }), {
         configOptions: [
           {
@@ -3305,7 +3297,6 @@ export default agentPaneEntry({
     },
     "reasoning-claude-default": {
       note: "Play: a chat on Claude Code's own level (default) on Opus 5.5 [1m]: the model button names the level it resolves to, Medium; the Effort submenu checks Medium and lists no Ultrathink.",
-      display: MENU_PICKER,
       snapshot: withSummary(chat(finished, { title: "Claude default reasoning" }), {
         model: "claude-opus-5-5[1m]",
         configOptions: [
@@ -3331,7 +3322,6 @@ export default agentPaneEntry({
     },
     "reasoning-codex": {
       note: "Play: Codex keeps Fast mode in the model button's menu as one toggle row; the composer has no separate lightning control.",
-      display: MENU_PICKER,
       snapshot: withSummary(chat(finished, { harness: "codex", model: "gpt-6-astra", title: "Codex reasoning" }), {
         configOptions: [
           {
@@ -3421,7 +3411,6 @@ export default agentPaneEntry({
     },
     "reasoning-menu": {
       note: "Play: open the model button's effort levels (inline in the current row, or its Effort submenu); they list only the model's levels and check the current one.",
-      display: MENU_PICKER,
       snapshot: chat(finished, {
         summary: {
           sessionId: "gallery-reasoning",
@@ -3610,7 +3599,6 @@ export default agentPaneEntry({
     },
     "popup-surface": {
       note: "Every composer popup uses the shared glass surface: anchored above its chip, keyboard focus only, and the highlight remains visible while moving through rows.",
-      display: MENU_PICKER,
       snapshot: chat(finished, {
         summary: {
           sessionId: "gallery-popup-surface",

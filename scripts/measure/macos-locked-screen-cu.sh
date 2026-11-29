@@ -58,7 +58,7 @@ for line in open(sys.argv[1]):
     print(" | ".join(str(b) for b in bits))
 EOF
     cat "$out/summary.txt"
-    grep -E '\| engine-verdict(-landed|-click-landed)? \|' "$out/summary.txt" | sed 's/^/LSC engine /'
+    grep -E '\| engine-verdict \|' "$out/summary.txt" | sed 's/^/LSC engine /'
   fi
   tar -czf "$root/artifacts/macos-locked-screen-cu.tgz" -C "$root/artifacts" macos-locked-screen-cu
 }

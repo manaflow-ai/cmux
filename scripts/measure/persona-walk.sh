@@ -141,7 +141,7 @@ ui() { # ui TOOL ARGS_JSON_WITHOUT_BRACES: one input; fails when cua refuses it
   local o; o=$(cua "$1" "{\"pid\":$pid,\"window_id\":${wid:-0},\"delivery_mode\":\"foreground\",$2}" 2>&1); echo "$o" >>"$log"
   if echo "$o" | grep -q 'permissions_pending'; then
     blind=1; note "BLIND input not delivered ($1): cua-driver permissions_pending"; return 1; fi
-  if echo "$o" | grep -qE '"(effect|status)" *: *"refused"'; then
+  if echo "$o" | grep -q '"effect" *: *"refused"'; then
     note "STUCK input refused ($1): $(echo "$o" | grep -o '"code" *: *"[^"]*"' | head -1)"; return 1; fi; }
 keys() { # keys K...: one shortcut, e.g. keys cmd t
   local j; j=$(printf '"%s",' "$@"); ui hotkey "\"keys\":[${j%,}]"; }

@@ -267,10 +267,6 @@ class WorkflowTests(unittest.TestCase):
             steps = jobs[job]["steps"]
             ids = {step.get("id") for step in steps if "download-run-artifact.py" in str(step.get("run", ""))}
             for step in steps:
-                # A continue-on-error download (#67107's scripts/ci pack: the host's git mirror, then the checkout,
-                # back it) cannot fail the job when its call is refused; every other download needs the retry.
-                if step.get("continue-on-error") is True:
-                    continue
                 if "download-artifact@" in str(step.get("uses", "")) and not any(
                         f"steps.{i}.outcome" in str(step.get("if", "")) for i in ids if i):
                     bare.append(f"{job}: {step.get('name')}")

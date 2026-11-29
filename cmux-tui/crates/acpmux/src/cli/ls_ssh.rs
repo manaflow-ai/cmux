@@ -34,12 +34,7 @@ static READS: OnceLock<crate::single_flight::SingleFlight<PathBuf, Listing>> = O
 const SCRIPT: &str = "for a in \"$HOME/.local/bin/acpmux\" acpmux; do if command -v \"$a\" >/dev/null 2>&1; then exec \"$a\" --json ls --machine local; fi; done; echo 'acpmux: not found on this machine' >&2; exit 127";
 
 /// The peers of a `_acpmux/status` answer's `peers` that ls reads over ssh: `ssh://` ones whose
-/// link is down, so neither connected nor degraded. (name, ssh destination) each.
-///
-/// An `idle` peer is not down: it was reachable when last linked and is not dialed on purpose
-/// until something uses it (`peer_demand.rs`: "Listing never dials"), and its rows are the peer
-/// cache's last-known ones. Reading it over ssh cost one login per saved peer on every `ls`,
-/// the whole saved list on a Mac whose peers had all closed idle.
+/// link is neither connected nor degraded. (name, ssh destination) each.
 pub(crate) fn down_ssh_peers(peers: &[Value]) -> Vec<(String, String)> {
     peers
         .iter()
@@ -55,7 +50,7 @@ pub(crate) fn down_ssh_peers(peers: &[Value]) -> Vec<(String, String)> {
             let state = p.get("state").and_then(Value::as_str).unwrap_or_else(|| {
                 if p.get("connected") == Some(&json!(true)) { "connected" } else { "offline" }
             });
-            if matches!(state, "connected" | "degraded" | "idle") {
+            if matches!(state, "connected" | "degraded") {
                 return None;
             }
             let destination = crate::peer::ssh_target(url).ok()?.destination;

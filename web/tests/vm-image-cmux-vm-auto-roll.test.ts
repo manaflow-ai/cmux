@@ -11,7 +11,6 @@ import {
   MAX_ROLLS_BEHIND,
   ROLLBACK_DEPLOYS,
   approve,
-  bakedCmuxTui,
   binarySkew,
   bootDrift,
   channelCommit,
@@ -1284,29 +1283,5 @@ describe("auto-roll no-op outcome", () => {
     for (const reason of ["cmux-tui 25866b365996 is already pinned", "images/cmux-vm/auto-roll.json says off", "cmux-tui stays a41b4e66 (the Cloud machine channel serves it)", "no commit in a..b changes the image inputs"]) {
       expect(outcomeOf({ roll: false, reason })).toBe("not-rolled");
     }
-  });
-});
-
-describe("auto-roll approve: the lock moved during the bake", () => {
-  const lockOf = (commit: string) => JSON.stringify({ programs: [{ name: "cmux-tui", version: commit }] });
-  const baked = "b".repeat(40);
-  const tipLock = lockOf("c".repeat(40));
-  const bakedLock = lockOf(baked);
-  const sha = (text: string) => createHash("sha256").update(text).digest("hex");
-
-  test("the same lock names the lock's cmux-tui", () => {
-    expect(bakedCmuxTui({ ...candidate, lock_sha256: sha(bakedLock) }, bakedLock)).toEqual({ cmuxTui: baked, moved: "" });
-  });
-
-  test("a moved lock promotes the candidate under the cmux-tui it was baked with", () => {
-    const got = bakedCmuxTui({ ...candidate, lock_sha256: sha(bakedLock), cmux_tui: { commit: baked } }, tipLock);
-    expect(got.cmuxTui).toBe(baked);
-    expect(got.moved).toMatch(/promoting the baked image/);
-  });
-
-  test("a moved lock with no recorded cmux-tui still refuses", () => {
-    const got = bakedCmuxTui({ ...candidate, lock_sha256: sha(bakedLock) }, tipLock);
-    expect(got.cmuxTui).toBe("");
-    expect(got.moved).toMatch(/records no cmux-tui commit/);
   });
 });

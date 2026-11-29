@@ -138,7 +138,7 @@ impl Hub {
         let sender = crate::prompt_provenance::sender_record(Some(provenance), None, None);
         let fresh = {
             let mut inbox = session.inbox();
-            if session.read_meta(|m| m.status) == SessionStatus::Closed {
+            if session.meta().status == SessionStatus::Closed {
                 return false;
             }
             let known = inbox.items.iter().any(|i| i.prompt_id == prompt_id)
@@ -161,10 +161,9 @@ impl Hub {
                     report: false,
                     waited: false,
                     gather: false,
-                    watch_due: false,
                     at: now_ms(),
-                    // Every exit-0 task end waits seconds (`bg_notify.rs` `end_hold`), a
-                    // coordinator's and an orphan's too; longer only in a loop.
+                    // A plain chat's own exit-0 end waits a short while (`bg_notify.rs`
+                    // `OWN_END_HOLD_MS`); a coordinator's its class's deadline.
                     within: crate::prompt_provenance::within(Some(provenance)),
                     text: text.to_owned(),
                     details: None,

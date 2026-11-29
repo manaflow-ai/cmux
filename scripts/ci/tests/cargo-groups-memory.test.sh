@@ -66,7 +66,7 @@ grep -q 'CARGO_BUILD_JOBS=4 for group 1, 2 each for the others' <<<"$out" || { e
 meminfo 31 29
 out=$(FAKE_NPROC=8 bash "$script" "$tmp/target" x86_64-unknown-linux-gnu "" "echo a" "" "echo b" "" "echo c" "" "echo d" "" "echo e" "" "echo f" "" "echo g" "" "echo h" "" "echo i" "" "echo j" 2>&1)
 grep -q 'MemAvailable 29 GiB holds fewer than two giants at 16 GiB: 13 GiB for everything else' <<<"$out" || { echo "$out"; echo "FAIL: no giant reserve"; exit 1; }
-grep -q 'giants (acpmux cmux_tui_core cmux_tui acpmux_standalone) compile one at a time' <<<"$out" || { echo "$out"; echo "FAIL: giants not one at a time uncapped"; exit 1; }
+grep -q 'giants (acpmux cmux_tui_core) compile one at a time' <<<"$out" || { echo "$out"; echo "FAIL: giants not one at a time uncapped"; exit 1; }
 ! grep -q 'CARGO_BUILD_JOBS=8 for group 1' <<<"$out" || { echo "$out"; echo "FAIL: still sized by cores"; exit 1; }
 grep -q 'CARGO_BUILD_JOBS=5 for group 1, 1 each for the others' <<<"$out" || { echo "$out"; echo "FAIL: giant reserve: group 1 not given the tokens"; exit 1; }
 # 5c. GIANT_RESERVE_TO_GROUP_1: the Cloud machine channel's thin x86_64 leg (cmux-oneshot VM, 8 cores, MemTotal 31,
@@ -90,7 +90,7 @@ grep -q 'memory.max 24 GiB holds 8 of 96 cores' <<<"$out" || { echo "$out"; echo
 # MemAvailable 29, 10 groups; run 46194335494): not capped by cores, but the giants compile one at a time.
 echo $((25 * 1073741824)) > "$tmp/cg/ci.slice/r2.service/memory.max"; meminfo 31 29
 out=$(FAKE_NPROC=8 bash "$script" "$tmp/target" x86_64-unknown-linux-gnu "" "echo a" "" "echo b" "" "echo c" "" "echo d" "" "echo e" "" "echo f" "" "echo g" "" "echo h" "" "echo i" "" "echo j" 2>&1)
-grep -q 'memory.max 25 GiB: giants (acpmux cmux_tui_core cmux_tui acpmux_standalone) compile one at a time' <<<"$out" || { echo "$out"; echo "FAIL: giants together under memory.max 25 GiB"; exit 1; }
+grep -q 'memory.max 25 GiB: giants (acpmux cmux_tui_core) compile one at a time' <<<"$out" || { echo "$out"; echo "FAIL: giants together under memory.max 25 GiB"; exit 1; }
 grep -q 'CARGO_BUILD_JOBS=8 for group 1, 2 each for the others' <<<"$out" || { echo "$out"; echo "FAIL: cores capped under memory.max 25 GiB"; exit 1; }
 out=$(CARGO_GROUPS_HEAVY="1 5" FAKE_NPROC=8 bash "$script" "$tmp/target" x86_64-unknown-linux-gnu "" "echo a" "" "echo b" 2>&1)
 ! grep -q 'giants (' <<<"$out" || { echo "$out"; echo "FAIL: giant lock on a heavy leg under memory.max 25 GiB"; exit 1; }
@@ -171,7 +171,7 @@ r() { echo "\"\$RUSTC_WRAPPER\" fake-rustc --edition 2021 --crate-name $1"; }
 echo $((14 * 1073741824)) > "$tmp/cg/ci.slice/r2.service/memory.max"; meminfo 512 500
 out=$(FAKE_NPROC=8 RUSTC_WRAPPER=inner-wrapper bash "$script" "$tmp/target" x86_64-unknown-linux-gnu \
   "" "$(r acpmux) & $(r serde) & $(r cmux_tui_core) & wait" 2>&1) || { echo "$out"; echo "FAIL: giant groups failed"; exit 1; }
-grep -q 'giants (acpmux cmux_tui_core cmux_tui acpmux_standalone) compile one at a time' <<<"$out" || { echo "$out"; echo "FAIL: no giants line"; exit 1; }
+grep -q 'giants (acpmux cmux_tui_core) compile one at a time' <<<"$out" || { echo "$out"; echo "FAIL: no giants line"; exit 1; }
 peak=$(awk '/^start (acpmux|cmux_tui_core)$/{n++; if(n>m)m=n} /^end (acpmux|cmux_tui_core)$/{n--} END{print m}' "$conc")
 ((peak == 1)) || { cat "$conc"; echo "FAIL: $peak giants at once under a 14 GiB cap, want 1"; exit 1; }
 peak=$(awk '/^start/{n++; if(n>m)m=n} /^end/{n--} END{print m}' "$conc")
@@ -181,13 +181,6 @@ peak=$(awk '/^start/{n++; if(n>m)m=n} /^end/{n--} END{print m}' "$conc")
 grep -qE '^cargo groups: acpmux rustc peak RSS [0-9]+ MiB, [0-9]+ s \(exit 0\)$' <<<"$out" &&
   grep -qE '^cargo groups: cmux_tui_core rustc peak RSS [0-9]+ MiB' <<<"$out" && ! grep -q 'serde rustc peak' <<<"$out" ||
   { echo "$out"; echo "FAIL: no peak RSS line per giant"; exit 1; }
-# 11b. GIANT_BINS_TOO: the cmux-tui and acpmux-standalone bins (ThinLTO over a giant's one module) take the lock as
-# well: the acpmux-standalone bin beside cmux_tui_core lost the 31 GiB cmux-oneshot runner (run 46217841801).
-: > "$conc"
-out=$(FAKE_NPROC=8 bash "$script" "$tmp/target" x86_64-unknown-linux-gnu \
-  "" "$(r cmux_tui_core) & $(r acpmux_standalone) & $(r cmux_tui) & $(r serde) & wait" 2>&1) || { echo "$out"; echo "FAIL: giant bin groups failed"; exit 1; }
-peak=$(awk '/^start (cmux_tui_core|acpmux_standalone|cmux_tui)$/{n++; if(n>m)m=n} /^end (cmux_tui_core|acpmux_standalone|cmux_tui)$/{n--} END{print m}' "$conc")
-((peak == 1)) || { cat "$conc"; echo "FAIL: $peak giants or giant bins at once under a 14 GiB cap, want 1"; exit 1; }
 # A giant the kernel SIGKILLs still dies by SIGKILL through the wrapper (cargo's "signal: 9" is what OOM_RERUN_ALONE
 # matches), and a failing one keeps its exit code.
 printf '#!/bin/sh\nkill -9 $$\n' > "$tmp/bin/killed-rustc"; printf '#!/bin/sh\nexit 3\n' > "$tmp/bin/failed-rustc"
@@ -205,13 +198,5 @@ grep -q '^w=$' <<<"$out" && ! grep -q giants <<<"$out" || { echo "$out"; echo "F
 echo $((14 * 1073741824)) > "$tmp/cg/ci.slice/r2.service/memory.max"
 out=$(FAKE_NPROC=8 CARGO_GROUPS_HEAVY="1" bash "$script" "$tmp/target" x86_64-unknown-linux-gnu "" "echo \"w=\${RUSTC_WRAPPER:-}\"" 2>&1)
 grep -q '^w=$' <<<"$out" || { echo "$out"; echo "FAIL: giant lock on a fat-LTO leg"; exit 1; }
-# 11c. GIANT_LOCK_ON_REQUEST: the shipped fat-LTO musl legs build acpmux-standalone in group 1 and ask for the lock
-# over their two bins only (CARGO_GROUPS_LOCK_GIANTS, CARGO_GROUPS_GIANTS), memory to spare or not.
-for mm in 14 64; do
-  echo $((mm * 1073741824)) > "$tmp/cg/ci.slice/r2.service/memory.max"
-  out=$(FAKE_NPROC=8 CARGO_GROUPS_HEAVY="1" CARGO_GROUPS_LOCK_GIANTS=1 CARGO_GROUPS_GIANTS="cmux_tui acpmux_standalone" \
-    bash "$script" "$tmp/target" x86_64-unknown-linux-gnu "" "echo \"w=\${RUSTC_WRAPPER:-} g=\${CARGO_GROUPS_GIANTS:-}\"" 2>&1)
-  grep -q '^w=.*cargo-giant-lock.sh g=cmux_tui acpmux_standalone$' <<<"$out" || { echo "$out"; echo "FAIL: no giant lock on request (memory.max ${mm} GiB)"; exit 1; }
-done
 
 echo PASS

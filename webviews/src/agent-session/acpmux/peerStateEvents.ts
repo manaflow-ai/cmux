@@ -48,7 +48,6 @@ const same = (a: Link | undefined, b: Link) =>
   a.detail?.carrier === b.detail?.carrier &&
   a.detail?.cause === b.detail?.cause &&
   a.detail?.downReason === b.detail?.downReason &&
-  a.detail?.reason === b.detail?.reason &&
   a.detail?.nextRetryAt === b.detail?.nextRetryAt &&
   sameStatus(a.detail?.status, b.detail?.status);
 

@@ -152,7 +152,7 @@ pub(super) async fn get(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcErro
                 continue;
             }
         };
-        let id = session.read_meta(|m| m.id.clone());
+        let id = session.meta().id;
         let mode = hub.place_mode_of(&session);
         chats.push(match stand_of(&id) {
             Some(Stand::AfterTurn) => chat(&id, State::AfterTurn, &mode, &[], None),
@@ -174,7 +174,7 @@ pub(super) async fn undo(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcErr
         Ok(s) => s,
         Err(e) => return Ok(reply(vec![refused(id, &PlaceMode::Auto, e.message)], true)),
     };
-    let sid = session.read_meta(|m| m.id.clone());
+    let sid = session.meta().id;
     let Some((back, was)) = last_move_from(hub, &sid) else {
         let here = hub.place_mode_of(&session);
         return Ok(reply(vec![refused(&sid, &here, "this chat has no move to undo")], true));
@@ -363,7 +363,7 @@ async fn finish(hub: &Arc<Hub>, p: &Pending, outcome: Result<(), String>) {
                 pause(id, machine).await;
             }
             if let Ok(session) = hub.resolve(id)
-                && session.read_meta(|m| m.status) != SessionStatus::Closed
+                && session.meta().status != SessionStatus::Closed
                 && p.stage == Stage::Moving
                 && let Err(e) = hub.set_place_mode(&session, p.before.clone())
             {
@@ -399,7 +399,7 @@ pub(crate) fn resume(hub: &Arc<Hub>) {
 async fn resume_one(hub: &Arc<Hub>, mut p: Pending) {
     let id = p.session_id.clone();
     let closed = match hub.resolve(&id) {
-        Ok(session) => session.read_meta(|m| m.status) == SessionStatus::Closed,
+        Ok(session) => session.meta().status == SessionStatus::Closed,
         Err(_) => true,
     };
     tracing::info!(session = %id, stage = ?p.stage, closed, "place_set: a move the last daemon left");
@@ -460,8 +460,7 @@ async fn between_turns(
 ) -> Result<(), String> {
     let started = tokio::time::Instant::now();
     let mut waited = waited;
-    while matches!(session.read_meta(|m| m.status), SessionStatus::Running | SessionStatus::Waiting)
-    {
+    while matches!(session.meta().status, SessionStatus::Running | SessionStatus::Waiting) {
         if started.elapsed() > TURN_WAIT {
             return Err(format!("its turn did not end within {}s", TURN_WAIT.as_secs()));
         }
@@ -568,7 +567,7 @@ async fn session_move(id: &str, to: &str, cwd: Option<String>) -> Result<(), Str
 fn fail_line(hub: &Arc<Hub>, id: &str, to: &str, reason: &str, move_id: &str) {
     let Ok(session) = hub.resolve(id) else { return };
     // The chat left: the line would land in the closed copy here.
-    if session.read_meta(|m| m.status) == SessionStatus::Closed {
+    if session.meta().status == SessionStatus::Closed {
         return;
     }
     hub.append(

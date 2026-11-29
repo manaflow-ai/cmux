@@ -27,9 +27,7 @@ CAPABILITIES_RS = CRATES / "cmux-tui-core" / "src" / "server" / "capabilities.rs
 
 CONST = re.compile(r'\bconst\s+([A-Z][A-Z0-9_]*)\s*:\s*&(?:\'static\s+)?str\s*=\s*"([^"]+)"')
 ALIAS = re.compile(r"\buse\s+([\w:]+)::([A-Z][A-Z0-9_]*)\s+as\s+([A-Z][A-Z0-9_]*)\s*;")
-# rustfmt wraps a long push across lines and adds a trailing comma (capabilities.rs, #64654):
-# the comma is not part of the path, or the name never matches its const (base linux, 11-29).
-PUSH = re.compile(r"capabilities\s*\.push\(\s*([^(),]+?)\s*,?\s*\)", re.S)
+PUSH = re.compile(r"capabilities\s*\.push\(\s*([^()]+?)\s*\)", re.S)
 
 
 def runtime_only() -> set[str]:

@@ -24,7 +24,6 @@ use super::resolve::{
     GuardStep, Resolved, guard_rollback_waits, resolve_with, timeout_rollback_waits,
 };
 use super::store::{self, STORE_DIR};
-use super::unread::{UNREAD_MAX_HOLD, UnreadHold};
 use super::{
     DOWNLOAD_DIR, Decision, Pending, Plan, clear_pending, decide, load_pending, load_state,
     off_reason, record_installed, record_rollback, save_pending, save_state,
@@ -55,7 +54,7 @@ const INTERVAL: Duration = Duration::from_secs(15);
 /// again this soon, so it goes within about 20 s of the machine going idle,
 /// not up to a minute after. The busy look is local (acpmux and the session
 /// host's admin channel) and runs only while an update waits.
-pub(crate) const BUSY_RETRY: Duration = Duration::from_secs(15);
+pub(super) const BUSY_RETRY: Duration = Duration::from_secs(15);
 /// At most this much is added to each wait, a fresh draw each time
 /// ([`next_look`]), so machines that started together (spares restored from
 /// one snapshot, a fleet that restarted into one update) do not look in step.
@@ -1141,7 +1140,7 @@ fn check_inner(
     // carrier sessions' last look is inside the gate ([`flip_in_gate`]).
     let last = match off_reason(paths) {
         Some(why) => Some(Outcome::Off(why)),
-        None => match unread_bounded(acpmux_busy_before_flip()) {
+        None => match acpmux_busy_before_flip() {
             Ok(busy) if busy.is_empty() => None,
             Ok(busy) => Some(Outcome::Busy(busy)),
             Err(e) => Some(Outcome::Busy(vec![e])),
@@ -2291,5 +2290,26 @@ pub fn verb(args: &[String]) -> u8 {
 }
 
 #[cfg(test)]
-#[path = "role_lock_tests.rs"]
-mod lock_tests;
+mod lock_tests {
+    use super::*;
+    use crate::updater::gate::tests::{end, forked_keeper};
+
+    /// The updater's lock is free once a commit or rollback lets go, also while a child the
+    /// service forked meanwhile still has the descriptor: else the next check fails with
+    /// "another update check runs".
+    #[test]
+    fn a_dropped_updater_lock_is_free_while_a_forked_child_keeps_its_descriptor() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        let lock = Lock::take(&paths, false).expect("a free updater lock");
+        assert!(Lock::take(&paths, false).is_none(), "the lock is held");
+        let child = forked_keeper();
+        drop(lock);
+        let again = Lock::take(&paths, false);
+        end(child);
+        assert!(
+            again.is_some(),
+            "a dropped updater lock stayed held through a forked child's copy"
+        );
+    }
+}

@@ -17,8 +17,8 @@ final class FeedNewPillUITests: XCTestCase {
         app.launch()
 
         let all = feedChipsAfterSetup(app)
-        // The Finished filter: plain events only; the rig's live responses arrive on top, above the
-        // reader, as the pill counts them.
+        // The Finished filter: no open asks pinned above the events (FeedStore.pinningNeedsYou), so
+        // the rig's live responses arrive on top, above the reader, as the pill counts them.
         app.buttons["Finished"].firstMatch.tap()
         let topFrame = all.frame
 

@@ -248,38 +248,3 @@ fn the_route_wait_runs_once_per_machine_not_per_turn() {
     assert_eq!(missing_from(Some(first), true, later), None);
     assert_eq!(missing_from(None, false, later), Some(later));
 }
-
-#[test]
-fn an_own_mode_claude_gets_no_pair_from_any_fill() {
-    let plane = validate(parse(BAKED)).unwrap();
-    let own = for_fill(plane.clone(), true);
-    assert!(!own.contains_key("ANTHROPIC_BASE_URL"));
-    assert!(!own.contains_key("ANTHROPIC_API_KEY"));
-    assert_eq!(own["OPENAI_BASE_URL"], "https://coderouter.cmux.internal/v1");
-    assert_eq!(own.len(), 3);
-    // The command fill adds only what is missing: an own-mode child gets no Claude pair.
-    let added = missing(&own, |_| false);
-    assert!(added.iter().all(|(k, _)| !CLAUDE_PAIR.contains(&k.as_str())));
-    assert_eq!(for_fill(plane.clone(), false), plane);
-}
-
-#[test]
-fn claude_chooses_own_from_the_pin_then_the_recorded_choice() {
-    assert!(chooses_own(None, Some("own\n")));
-    assert!(chooses_own(Some("own"), Some("team\n")));
-    assert!(chooses_own(Some(" own "), None));
-    assert!(!chooses_own(Some("team"), Some("own\n")));
-    assert!(!chooses_own(None, Some("team\n")));
-    assert!(!chooses_own(None, None));
-    assert!(!chooses_own(None, Some("")));
-    assert!(!chooses_own(Some(""), Some("ownish\n")));
-}
-
-#[test]
-fn same_host_ignores_the_path_not_the_host() {
-    assert!(same_host("https://coderouter.cmux.internal/", "https://coderouter.cmux.internal"));
-    assert!(same_host("https://coderouter.cmux.internal/v1", "https://CODEROUTER.cmux.internal"));
-    assert!(!same_host("https://other.example", "https://coderouter.cmux.internal"));
-    assert!(!same_host("http://coderouter.cmux.internal", "https://coderouter.cmux.internal"));
-    assert!(!same_host("https://", "https://"));
-}

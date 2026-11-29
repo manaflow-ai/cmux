@@ -645,7 +645,7 @@ mod tests {
         assert!(refused.contains("backend capability refused: create.size"), "{refused}");
         // Another advanced field next to the size is still checked.
         selection.capabilities = serde_json::json!({"machine_create": {"bootstrap": false}});
-        let mut both = sized;
+        let mut both = sized.clone();
         both["bootstrap"] = serde_json::json!("x");
         let refused = check_create_capabilities(&selection, &both).unwrap_err();
         assert!(refused.contains("machine_create.bootstrap"), "{refused}");

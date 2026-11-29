@@ -62,35 +62,19 @@ enum BrowserSystemCaptureStatus: Equatable, Sendable {
     func prepareDevices(for kind: BrowserPermissionKind, pending prompts: @escaping @MainActor () -> [BrowserPrompt],
                         notify: @escaping Notify, proceed: @escaping @MainActor () -> Void) {
         let captures = BrowserSystemCapture.needed(by: kind).filter { $0 != .screenRecording }
-        if captures.allSatisfy({ access.status($0) == .granted }) {
-            proceed()
-        } else {
-            // task-owner: one wait on macOS's own camera/microphone alert; the page's request waits on it, nothing to cancel
-            Task { [access] in
-                await Self.ask(captures, access: access, pending: prompts, notify: notify)
-                proceed()
+        guard captures.contains(where: { access.status($0) != .granted }) else { return proceed() }
+        let access = access
+        // task-owner: one wait on macOS's own camera/microphone alert; the page's request waits on it, nothing to cancel
+        Task {
+            for capture in captures {
+                switch access.status(capture) {
+                case .granted: continue
+                case .notDetermined: if await access.requestDevice(capture) { continue }
+                case .denied: break
+                }
+                Self(access: access).tell(capture, pending: prompts(), notify: notify)
             }
-        }
-    }
-
-    /// Asks macOS for each of `captures` it never asked, and tells the person about each one
-    /// still off. Its own async function, with no `switch`/`continue` in the task's loop: with
-    /// that loop inline in `prepareDevices`, the release build's Swift 6.3.3 compiler aborted
-    /// (SendNonSendable region analysis, `map::at` in `recomputeExitFromEntry`).
-    private static func ask(_ captures: [BrowserSystemCapture], access: any BrowserSystemCaptureAccess,
-                            pending prompts: @MainActor () -> [BrowserPrompt], notify: Notify) async {
-        for capture in captures {
-            let on = await isOn(capture, access: access)
-            if !on { Self(access: access).tell(capture, pending: prompts(), notify: notify) }
-        }
-    }
-
-    /// Whether macOS lets cmux use `capture`, asking it first when it never has.
-    private static func isOn(_ capture: BrowserSystemCapture, access: any BrowserSystemCaptureAccess) async -> Bool {
-        switch access.status(capture) {
-        case .granted: true
-        case .notDetermined: await access.requestDevice(capture)
-        case .denied: false
+            proceed()
         }
     }
 

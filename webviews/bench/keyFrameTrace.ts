@@ -55,9 +55,6 @@ export function reportFrames(
   label: string,
   events: Ev[],
   map: (url: string, line: number, column: number) => string,
-  /// ms the window runs past the last key's paint (the bench's --tail-ms): a stream's turn-end commit lands
-  /// after the keys, and its long task is read with the rest.
-  tailMs = 0,
 ): Record<string, number> & { longTasks: { start: number; end: number }[] } {
   const out = (line: string) => console.log(`KEY-FRAMES ${label} ${line}`);
   const mains = new Set(
@@ -208,7 +205,7 @@ export function reportFrames(
   out(`WORST ${JSON.stringify(worst)}`);
   // Long-task breakdown over the whole window: every main-thread task by duration, and what the big ones were.
   const first = keydowns[0]?.start ?? 0;
-  const last = (keyPaints[keyPaints.length - 1] ?? Number.POSITIVE_INFINITY) + tailMs * 1000;
+  const last = keyPaints[keyPaints.length - 1] ?? Number.POSITIVE_INFINITY;
   const windowTasks = tasks.filter((t) => t.start >= first && t.end <= last);
   const buckets = [1, 4, 8, 16, 50, Number.POSITIVE_INFINITY];
   const hist: Record<string, { n: number; ms: number }> = {};

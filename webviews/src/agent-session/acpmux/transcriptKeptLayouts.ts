@@ -9,10 +9,6 @@ export const keptLayouts = new KeptLayouts<DrawnHeights, AcpmuxRow>();
 /// A chat likely shown next, folded and shaped ahead while the page is idle (App.tsx `shapeAheadFrom`):
 /// a transcript measures its rows in an idle slot, so its first show seeds its estimates from them as a
 /// switch back does (conversation/keptLayouts.ts `offerAhead`).
-/// `live`: the running turn's rows (turns.ts `warmLiveTurn`), measured after `rows`, each not among them
-/// already as the same object: a row of both seeds by its live height, which the switch draws.
-export function layoutAhead(sessionId: string, rows: readonly AcpmuxRow[], live: readonly AcpmuxRow[] = []): void {
-  if (live.length === 0) return keptLayouts.offerAhead(sessionId, rows);
-  const drawn = new Set(rows);
-  keptLayouts.offerAhead(sessionId, [...rows, ...live.filter((row) => !drawn.has(row))]);
+export function layoutAhead(sessionId: string, rows: readonly AcpmuxRow[]): void {
+  keptLayouts.offerAhead(sessionId, rows);
 }
