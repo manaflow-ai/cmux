@@ -110,6 +110,7 @@ import {
   AGENT_TOOLS_PROFILE,
   agentToolsDaemonEnv,
   agentToolsFiles,
+  agentToolsCmuxCheckCommand,
   agentToolsLinkCommand,
   browserChromiumPath,
   imageToolsSmokeCommand,
@@ -1094,7 +1095,7 @@ async function installAgentTools(ctx: Ctx): Promise<void> {
   const files = agentToolsFiles(lock);
   for (const phase of browserRoleBakePhases(lock)) await L.step(vm, phase.name, phase.command);
   for (const file of files) await writeGuestFile(vm, file.path, file.text, file.mode);
-  ctx.result.agentTools = (await L.step(vm, "agent-tools-link", `sh -n ${AGENT_TOOLS_PROFILE} && ${agentToolsLinkCommand(browserChromiumPath(lock))}`)).trim().split("\n").at(-2);
+  await L.step(vm, "agent-tools-link", `sh -n ${AGENT_TOOLS_PROFILE} && ${agentToolsLinkCommand(browserChromiumPath(lock))}`);
   await L.step(vm, "image-tools-smoke", imageToolsSmokeCommand());
   await L.step(vm, "agent-tools-desktop", rdSetupCommand());
 }
@@ -1457,7 +1458,7 @@ export async function collectInventory(vm: Vm, L: StepLog, options: Pick<BakeOpt
 export function baseStepPlan(options: Pick<BakeOptions, "agentTools" | "teamVm" | "devTree" | "layered">): string[] {
   const head = ["checkBase", "installApt", "installStore", "wireCmuxTui", "configureSystem", "installMetadataGuard", "configureSshd", ...(options.teamVm ? ["teamVmDirs"] : []), "configureRoles"];
   if (options.layered) return head;
-  return [...head, ...(options.agentTools ? ["installAgentTools"] : []), "installGraduated", "prefillDepCaches", ...(options.devTree ? ["installDevTree"] : []), "installMachineHealth", "installChiefHost", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"];
+  return [...head, ...(options.agentTools ? ["installAgentTools", "checkAgentToolsCmux"] : []), "installGraduated", "prefillDepCaches", ...(options.devTree ? ["installDevTree"] : []), "installMachineHealth", "installChiefHost", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"];
 }
 
 /** The system layer of a layered bake, or every step of a full bake, from the provider base (before the snapshot). */
@@ -1481,6 +1482,7 @@ async function baseSteps(ctx: Ctx): Promise<void> {
     teamVmDirs: async () => { ctx.result.teamFilesRoot = (await L.step(ctx.vm, "team-files-root", teamVmDirsCommand())).trim(); },
     configureRoles: () => configureRoles(ctx),
     installAgentTools: () => installAgentTools(ctx),
+    checkAgentToolsCmux: () => checkAgentToolsCmux(ctx),
     installGraduated: () => installGraduated(ctx),
     prefillDepCaches: () => prefillDepCaches(ctx),
     installDevTree: () => installDevTree(ctx),
@@ -1500,6 +1502,11 @@ async function baseSteps(ctx: Ctx): Promise<void> {
  * The agents layer reruns what reads agent pins (roles manifest, agent-tools links); the app layer reruns
  * what reads cmux-tui, and the finalize, as a full bake runs them.
  */
+/** The tool dir's cmux (agents layer's link to the app layer's cmux-tui) runs; records its version. */
+async function checkAgentToolsCmux(ctx: Ctx): Promise<void> {
+  ctx.result.agentTools = (await ctx.L.step(ctx.vm, "agent-tools-cmux", agentToolsCmuxCheckCommand())).trim().split("\n").at(-2);
+}
+
 async function overlaySteps(ctx: Ctx, layer: "agents" | "app"): Promise<void> {
   const { vm, L, lock } = ctx;
   const programs = bakedPrograms(lock).filter((p) => isAppProgram(p.name) === (layer === "app"));
@@ -1517,6 +1524,7 @@ async function overlaySteps(ctx: Ctx, layer: "agents" | "app"): Promise<void> {
     return;
   }
   await wireCmuxTui(ctx);
+  if (ctx.options.agentTools) await checkAgentToolsCmux(ctx);
   await installChiefHost(ctx);
   await installHostConfig(ctx);
   await startDaemon(ctx);
