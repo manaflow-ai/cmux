@@ -111,12 +111,39 @@ fn visits_search_scale() {
             "visits {n:>7} (fill {fill_s:.1} s): {:<15} p50 {p50:8.3} ms p95 {p95:8.3} ms",
             "profile list"
         );
+        // The before: the newest-first `LIKE` scan the page search ran before the trigram
+        // index, on the same log (main profile only, so it leaves out the three one-visit
+        // profiles the after reads too).
+        let scan =
+            rusqlite::Connection::open(scratch.0.join("visits").join("main.sqlite")).unwrap();
         for (name, q) in &cases {
             let (p50, p95) = time(|| {
                 std::hint::black_box(stores.entries(q, now_ms, now_ms - 3_600_000).unwrap());
             });
-            println!("visits {n:>7}: {name:<15} p50 {p50:8.3} ms p95 {p95:8.3} ms");
+            let words: Vec<String> = q.text.split_whitespace().map(str::to_owned).collect();
+            let mut sql = String::from(
+                "SELECT id, url, title, visit_time_ms, tab, actor, session_id, uid FROM visits \
+                 WHERE visit_time_ms >= 0",
+            );
+            for _ in &words {
+                sql.push_str(" AND search LIKE ? ESCAPE '\\'");
+            }
+            sql.push_str(" AND actor = 'person' ORDER BY visit_time_ms DESC, id DESC LIMIT 500");
+            let patterns: Vec<String> = words.iter().map(|word| format!("%{word}%")).collect();
+            let (scan_p50, scan_p95) = time(|| {
+                let mut statement = scan.prepare_cached(&sql).unwrap();
+                let rows = statement
+                    .query_map(rusqlite::params_from_iter(&patterns), |row| row.get::<_, i64>(0))
+                    .unwrap()
+                    .count();
+                std::hint::black_box(rows);
+            });
+            println!(
+                "visits {n:>7}: {name:<15} p50 {p50:8.3} ms p95 {p95:8.3} ms \
+                 (before, LIKE scan: p50 {scan_p50:8.3} ms p95 {scan_p95:8.3} ms)"
+            );
         }
+        drop(scan);
         // The log's size with the index, without it, and the first open of a log from before it
         // (schema 5), which builds it.
         drop(stores);
@@ -130,15 +157,16 @@ fn visits_search_scale() {
                 / 1e6
         };
         let connection = rusqlite::Connection::open(&path).unwrap();
-        connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;").unwrap();
+        connection.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
         let indexed_mb = size();
         let had_index = connection
             .execute_batch(
                 "DROP TRIGGER visits_fts_insert; DROP TRIGGER visits_fts_delete;
                  DROP TRIGGER visits_fts_update; DROP TABLE visits_fts;
-                 PRAGMA user_version = 5; VACUUM;",
+                 PRAGMA user_version = 5;",
             )
             .is_ok();
+        connection.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
         let plain_mb = size();
         drop(connection);
         let open = Instant::now();
