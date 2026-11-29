@@ -82,6 +82,11 @@
       "fallback": "ubuntu-24.04 when unset; the selector keeps fork pull requests on the untrusted hosted runner",
       "after_minutes": 5
     },
+    "CI_OVERFLOW_LINUX": {
+      "fallback": "an overflow switch, not a host: unset (the default), the job takes cmux-linux, the shared Linux runner label (vars.CI_OVERFLOW_LINUX || 'cmux-linux'); an operator sets it to another Linux label only during an outage of those runners and deletes it after, which puts new runs back on cmux-linux",
+      "after_minutes": 5,
+      "note": "Read by cmux-next-ios-verify-requeue.yml requeue (#65950) and cmux-tui-artifacts.yml cmux-next-daemon-tests; the Linux twin of CI_OVERFLOW_MAC."
+    },
     "CI_OVERFLOW_MAC": {
       "fallback": "an overflow switch, not a host: unset (the default), every own-branch Mac job that needs only a plain Mac with Xcode 26.6 takes cmux-mac, the label on the 60 shared Mac runners (vars.CI_OVERFLOW_MAC || 'cmux-mac'); an operator or the watchdog sets it to a bare Blacksmith macOS label only during an outage of those runners and deletes it after, which puts new runs back on cmux-mac",
       "after_minutes": 5,
