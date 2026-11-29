@@ -306,6 +306,11 @@ path = "tests/test_ci_fleet_compilation_cache.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_fleet_client_fetch.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_fleet_client_fetch.py"
+
+[[test]]
 path = "tests/test_ci_fleet_fast_tier_result.py"
 lane = "linux-guard"
 
@@ -357,6 +362,10 @@ lane = "linux-guard"
 path = "tests/test_ci_gh_attestation_has_gh.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23, lifted 2026-11-18). A workflow guard no workflow runs (tests/test_ci_workflow_guards_are_wired.py UNWIRED gives what it checks); run python3 tests/test_ci_gh_attestation_has_gh.py yourself after changing the workflow or script it reads."
+
+[[test]]
+path = "tests/test_ci_gh_wait_within_job_timeout.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_gh_http.py"
@@ -443,10 +452,6 @@ path = "tests/test_ci_hot_verify_gallery_read_capped.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_pr_reads_pool.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_hot_verify_mirror_seed.py"
 lane = "linux-guard"
 
@@ -485,6 +490,14 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_loading_placeholders.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_verify_auto_at_land.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_verify_auto_request.py"
 lane = "linux-guard"
 
 [[test]]
@@ -831,6 +844,10 @@ path = "tests/test_ci_post_merge_checks.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_pr_dispatch_pool.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_pr_diff_first_parent.py"
 lane = "linux-guard"
 
@@ -852,6 +869,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_pr_ran_line.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pr_reads_pool.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1135,6 +1156,15 @@ path = "tests/test_ci_rust_workspaces_land_head.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_rust_workspaces_test_stall.py"
+lane = "linux-guard"
+
+[[test]]
+
+path = "tests/test_ci_layout_reducer_warm_target.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_rust_workspaces_reads_past_post_merge.py"
 lane = "linux-guard"
 
@@ -1345,6 +1375,10 @@ path = "tests/test_ci_tree_result.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tui_build_first_attempt_cap.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_tui_rerun_leg_rereads_pool.py"
 lane = "linux-guard"
 
@@ -1378,6 +1412,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_vm_image_qcow2.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_r2_ephemeral_token.py"
 lane = "linux-guard"
 
 [[test]]

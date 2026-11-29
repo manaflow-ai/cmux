@@ -398,6 +398,7 @@ mod session_usage;
 mod settings_watch;
 pub(crate) mod settled_view;
 mod shared;
+mod turns_file;
 pub use shared::Shared;
 #[cfg(test)]
 mod shared_row_tests;
@@ -2119,7 +2120,7 @@ impl Hub {
             fleet_hold: StdMutex::new(session_hold::FleetHoldCache::default()),
             fleet_thaw: Notify::new(),
             surge_triage_journals: StdMutex::new(HashMap::new()),
-            surge_subscribers: StdMutex::new(None),
+            surge_subscribers: Default::default(),
             surge_digest_pace: StdMutex::new(HashMap::new()),
             prompt_triager: StdMutex::new(None),
             start_mode_state,
