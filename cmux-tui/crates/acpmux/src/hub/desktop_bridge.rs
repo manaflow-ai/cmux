@@ -210,7 +210,7 @@ impl Hub {
             created_by: Some(crate::store::CreatedBy {
                 kind: crate::store::CreatorKind::Script,
                 workspace: None,
-                session: None,
+                ..Default::default()
             }),
             ..Default::default()
         };

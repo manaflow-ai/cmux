@@ -321,7 +321,8 @@ async fn ensure(hub: &Arc<Hub>, scope: &TriggerScope) -> Result<Value, RpcError>
                 created_by: Some(crate::store::CreatedBy {
                     kind: crate::store::CreatorKind::Script,
                     workspace: Some(scope.workspace.clone()),
-                    session: None,
+                    launcher: Some("trigger".into()),
+                    ..Default::default()
                 }),
                 ..Default::default()
             },

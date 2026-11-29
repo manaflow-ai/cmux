@@ -222,3 +222,34 @@ async fn a_walks_end_answers_every_waiting_send_at_once() {
     let fresh = walks.get(42, || panic!("a fresh walk is walked again")).now_or_never();
     assert_eq!(fresh, Some(Some(json!({"name": "fanin"}))));
 }
+
+#[test]
+fn a_creates_launcher_names_its_program_and_says_ssh_when_sshd_is_above() {
+    // ssh host 'python3 tools/lane-fanout' -> acpmux new: the script, by ssh.
+    let table = [
+        proc(9, 8, &["acpmux", "new"]),
+        proc(8, 7, &["python3", "/home/cmux/tools/lane-fanout", "--go"]),
+        proc(7, 6, &["bash", "-c", "python3 ..."]),
+        proc(6, 1, &["sshd-session: cmux@notty"]),
+    ];
+    assert_eq!(
+        launch(of(&table), 9),
+        Launch { via: Some("ssh"), launcher: Some("lane-fanout".into()) }
+    );
+    // Typed over ssh: by ssh, no program.
+    let table = [proc(9, 8, &["acpmux"]), proc(8, 7, &["-zsh"]), proc(7, 1, &["sshd"])];
+    assert_eq!(launch(of(&table), 9), Launch { via: Some("ssh"), launcher: None });
+    // A cron job's inline shell: the boundary names it.
+    let table = [proc(9, 8, &["acpmux"]), proc(8, 7, &["sh", "-c", "x"]), proc(7, 1, &["cron"])];
+    assert_eq!(launch(of(&table), 9), Launch { via: None, launcher: Some("cron".into()) });
+    // An agent harness's shell with no caller token: the harness, not ssh above it.
+    let table = [
+        proc(9, 8, &["acpmux"]),
+        proc(8, 7, &["bash", "-c", "x"]),
+        proc(7, 6, &["claude"]),
+        proc(6, 1, &["sshd"]),
+    ];
+    assert_eq!(launch(of(&table), 9), Launch { via: None, launcher: Some("claude".into()) });
+    // Nothing readable: nothing named.
+    assert_eq!(launch(of(&[]), 9), Launch::default());
+}
