@@ -2693,7 +2693,7 @@ def with_read_tokens(what, read):
             if error.code == 401:
                 # A token GitHub no longer accepts (2026-11-29: the job token's hour was spent, the first pool token
                 # answered 401 and the walk stopped there with the second pool token untried, so the report never
-                # checked the issue body and the cloud-claim part stored no rows). It is no answer about the read:
+                # checked the issue body, run 46213130334). It is no answer about the read:
                 # the next token goes on, and the token is not tried again in this process.
                 SPENT_TOKENS.add(token)
                 if not last:
