@@ -68,8 +68,11 @@ struct AgentPaneImageMenuActionsTests {
         #expect(file.pathExtension == "png")
         #expect(try Data(contentsOf: file) == Self.png)
         #expect(item.data(forType: .png) == Self.png)
-        // Apps that read only TIFF get the picture too.
-        #expect(item.data(forType: .tiff).flatMap(NSImage.init(data:)) != nil)
+        // Apps that read only TIFF get the picture too: offered now, made when a reader asks, so the
+        // Copy holds the main thread for no decode (ask-80aba21356).
+        #expect(item.types.contains(.tiff))
+        #expect(AgentPaneLazyTIFF(source: Self.png).tiff().flatMap(NSImage.init(data:)) != nil)
+        #expect(AgentPaneLazyTIFF(source: Data("not a picture".utf8)).tiff() == nil)
 
         // No click, no copy.
         let unclicked = await Self.ask(model, "image.copy", ["src": Self.pngSource, "name": "chart.png"], click: false)

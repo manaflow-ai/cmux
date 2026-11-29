@@ -44,7 +44,9 @@ extension AgentPaneImageCopies {
         item.setString(file.lastPathComponent, forType: .string)
         if let type = UTType(filenameExtension: file.pathExtension), type.conforms(to: .image), let data {
             item.setData(data, forType: NSPasteboard.PasteboardType(type.identifier))
-            if type != .tiff, let tiff = NSImage(data: data)?.tiffRepresentation { item.setData(tiff, forType: .tiff) }
+            // The TIFF is made when a reader asks (``AgentPaneLazyTIFF``): decoding and re-encoding a
+            // large picture here held the main thread at every Copy Image (ask-80aba21356).
+            if type != .tiff { item.setDataProvider(AgentPaneLazyTIFF(source: data), forTypes: [.tiff]) }
         }
         return item
     }
@@ -94,5 +96,26 @@ extension AgentPaneImageCopies {
             .appendingPathComponent(".\(destination.lastPathComponent).\(UUID().uuidString).part")
         try FileManager.default.copyItem(at: file, to: staged)
         return staged
+    }
+}
+
+/// An image's TIFF, made from its own bytes only when a pasteboard reader asks for `.tiff` (apps
+/// that read only TIFF: older Cocoa apps, Preview's New from Clipboard); Finder, Messages, Mail and
+/// Slack take the file URL or the image's own type and never pay for the decode.
+nonisolated final class AgentPaneLazyTIFF: NSObject, NSPasteboardItemDataProvider, Sendable {
+    let source: Data
+
+    init(source: Data) {
+        self.source = source
+    }
+
+    /// The TIFF of ``source``; nil when it is not a picture NSImage reads.
+    func tiff() -> Data? {
+        NSImage(data: source)?.tiffRepresentation
+    }
+
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+        guard type == .tiff, let tiff = tiff() else { return }
+        item.setData(tiff, forType: .tiff)
     }
 }
