@@ -8,9 +8,6 @@
 //! copy; a session keeps its last [`KEEP`] and removes the older ones it made, so a paste a
 //! while later still finds its files and a long session does not fill the disk.
 
-// Off macOS and Linux no backend stages files; the tests do.
-#![cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
-
 use crate::clipboard::MediaRead;
 use cmux_rd_proto::clipboard::{ClipboardFile, ClipboardItem, MAX_CLIPBOARD_FILES};
 use std::collections::VecDeque;
