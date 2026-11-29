@@ -25,40 +25,30 @@ extension CloudHandlers {
                 show(try await firstWorkspace(on: session, context), context)
             }
         }
-        registry.bindEffect("cloudOpenDesktop", unavailable: reason) { invocation in
-            do {
-                let session = try machine(invocation, context)
-                return registry.trackedWorkEffect(cancellationFailure: ActionWorkFailure(refusal: .unavailable, reason: CloudStrings.notConnected)) {
-                    runTracked("open Cloud desktop", context) {
-                        // A paused machine resumes through the same user-owned attach
-                        // path as Open Machine. Opening the carrier desktop then dials
-                        // its socket-activated service.
-                        try await attached(session, invocation, waitsForLink: true)
-                        try Task.checkCancellation()
-                        try openDesktop(session, context, viewer: invocation["viewer"]?.stringValue)
-                    }
-                    return nil
+        bindConfirmingEffect("cloudOpenDesktop", registry, context, reason: reason) { invocation, session in
+            registry.trackedWorkEffect(cancellationFailure: ActionWorkFailure(refusal: .unavailable, reason: CloudStrings.notConnected)) {
+                runTracked("open Cloud desktop", context) {
+                    // A paused machine resumes through the same user-owned attach
+                    // path as Open Machine. Opening the carrier desktop then dials
+                    // its socket-activated service.
+                    try await attached(session, invocation, waitsForLink: true)
+                    try Task.checkCancellation()
+                    try openDesktop(session, context, viewer: invocation["viewer"]?.stringValue)
                 }
-            } catch {
-                return .refused(RefusalStrings.describe(error))
+                return nil
             }
         }
-        registry.bindEffect("cloudSetupDesktop", unavailable: reason) { invocation in
-            do {
-                let session = try machine(invocation, context)
-                return registry.trackedWorkEffect(cancellationFailure: ActionWorkFailure(refusal: .unavailable, reason: CloudStrings.notConnected)) {
-                    runTracked("set up Cloud desktop", context) {
-                        try await attached(session, invocation, waitsForLink: true)
-                        try Task.checkCancellation()
-                        try await cloud.machineAPI.setupDesktop(session.machineID)
-                        await cloud.refresh()
-                        let repaired = try machine(invocation, context)
-                        try openDesktop(repaired, context, viewer: invocation["viewer"]?.stringValue)
-                    }
-                    return nil
+        bindConfirmingEffect("cloudSetupDesktop", registry, context, reason: reason) { invocation, session in
+            registry.trackedWorkEffect(cancellationFailure: ActionWorkFailure(refusal: .unavailable, reason: CloudStrings.notConnected)) {
+                runTracked("set up Cloud desktop", context) {
+                    try await attached(session, invocation, waitsForLink: true)
+                    try Task.checkCancellation()
+                    try await cloud.machineAPI.setupDesktop(session.machineID)
+                    await cloud.refresh()
+                    let repaired = try machine(invocation, context)
+                    try openDesktop(repaired, context, viewer: invocation["viewer"]?.stringValue)
                 }
-            } catch {
-                return .refused(RefusalStrings.describe(error))
+                return nil
             }
         }
         bind("cloudSSH", registry, context, reason: reason) { invocation in
