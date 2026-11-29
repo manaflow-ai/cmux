@@ -377,7 +377,7 @@ if (!Number.isFinite(ATTACH_DELAY_MS) || ATTACH_DELAY_MS < 0) throw new Error("A
 /// PRESS=key|click|wheel: on a relaunch, one input 100 ms after first content while the copy shows (Shift, a
 /// click in the transcript, a wheel up there): a press ends the copy (chatSnapshot/live.ts `reportChatSnapshot`).
 const PRESS = process.env.PRESS ?? "";
-if (PRESS && !["key", "click", "wheel"].includes(PRESS)) throw new Error("PRESS must be key, click or wheel");
+if (PRESS && !["key", "click", "wheel", "type"].includes(PRESS)) throw new Error("PRESS must be key, click or wheel");
 const PRESS_AFTER_MS = 100;
 /// HOLE_PIXELS=1 (Chromium): a screencast of each relaunch, and the pixels that differ between the last frame before the
 /// live composer showed through the copy (chatSnapshot/liveComposer.ts, `composer_live_ms`) and the first after it.
@@ -2274,7 +2274,19 @@ try {
           const frames = (window as unknown as BenchWindow).__firstLoad.frames;
           return { atMs: performance.now(), copyShown: frames.at(-1)?.copyShown ?? false };
         });
-        if (PRESS === "key") await page.keyboard.press("Shift");
+        if (PRESS === "type") {
+          const sel = '[data-cmux-snapshot-skeleton], .acpmux-composer-prompt [contenteditable="true"]';
+          const box = await page.evaluate((q) => { const e = document.querySelector(q); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + 20, y: r.top + r.height / 2, skel: e.hasAttribute("data-cmux-snapshot-skeleton") }; }, sel);
+          const t0 = await page.evaluate(() => performance.now());
+          if (box) await page.mouse.click(box.x, box.y);
+          const word = "TYPED1234567890abcdefghijklmnop";
+          for (const ch of word) { await page.keyboard.type(ch); await page.waitForTimeout(15); }
+          const t1 = await page.evaluate(() => performance.now());
+          await page.waitForFunction(() => (window as unknown as BenchWindow).__firstLoad.done, undefined, { timeout: windowMs + 60_000, polling: 250 });
+          await page.waitForTimeout(800);
+          const got = await page.evaluate(() => { const e = document.querySelector('.acpmux-composer-prompt [contenteditable="true"]'); const sk = document.querySelector("[data-cmux-snapshot-skeleton]"); return { live: (e as HTMLElement | null)?.innerText ?? null, skel: (sk as HTMLElement | null)?.innerText ?? null, swap: (window as any).__cmuxChatSnapshotShown?.swappedAt ?? null }; });
+          console.log(`TYPE_CHECK clickedSkeleton=${box?.skel ?? "none"} typedFrom=${Math.round(t0)} typedTo=${Math.round(t1)} swap=${got.swap === null ? null : Math.round(got.swap)} ok=${(got.live ?? "").replace(/\s/g, "") === word} live=${JSON.stringify(got.live)} skel=${JSON.stringify(got.skel)}`);
+        } else if (PRESS === "key") await page.keyboard.press("Shift");
         else if (PRESS === "click") await page.mouse.click(RELAUNCH_VIEWPORT.width / 2, 300);
         else {
           await page.mouse.move(RELAUNCH_VIEWPORT.width / 2, 300);
@@ -2287,7 +2299,6 @@ try {
         polling: 250,
       });
       if (castCdp) await castCdp.send("Page.stopScreencast").catch(() => undefined);
-      if (process.env.RENDER_TRACE === "1") console.log("PANE_TRACE " + JSON.stringify(await page.evaluate(() => (window as unknown as { __paneTrace?: unknown[] }).__paneTrace ?? [])));
       if (TRACE) console.log(`${mode} relaunch bottom band:\n  ${(await page.evaluate(bottomBand)).join("\n  ")}`);
       if (WIRE_TRACE) {
         // The page's own launch marks (perf.ts `launchTimeline`), on the same clock as the wire lines.

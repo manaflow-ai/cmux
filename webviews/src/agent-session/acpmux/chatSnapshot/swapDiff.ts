@@ -85,10 +85,8 @@ export function liveMatchesCopy(copy: ParentNode, live: ParentNode): boolean {
   const b = boxesIn(live);
   for (const [name, x] of Object.entries(a)) {
     const y = b[name];
-    if (!y || Math.max(Math.abs(x.x - y.x), Math.abs(x.y - y.y), Math.abs(x.w - y.w), Math.abs(x.h - y.h)) > 1) {
-      ((window as unknown as { __paneTrace?: unknown[] }).__paneTrace ??= []).push({ k: "DIFF", t: Math.round(performance.now()), name, x, y });
+    if (!y || Math.max(Math.abs(x.x - y.x), Math.abs(x.y - y.y), Math.abs(x.w - y.w), Math.abs(x.h - y.h)) > 1)
       return false;
-    }
   }
   return true;
 }
