@@ -230,6 +230,27 @@ class ReaderTests(unittest.TestCase):
                 reader.source("a" * 12)
 
 
+    def test_http_failure_names_status_path_message_and_rate_limit(self):
+        import email.message
+        import urllib.error
+        headers = email.message.Message()
+        headers["x-ratelimit-remaining"] = "0"
+        headers["x-ratelimit-reset"] = "1764421200"
+        body = io.BytesIO(b'{"message": "API rate limit exceeded for installation ID 1."}')
+        url = publication.GITHUB + "commits/" + "a" * 12
+        error = urllib.error.HTTPError(url, 403, "Forbidden", headers, body)
+        reader = publication.Reader("asc-secret", "gh-secret")
+        with patch.object(publication.urllib.request.OpenerDirector, "open", side_effect=error), \
+             patch.object(reader, "git_source", side_effect=ValueError("not a source commit")):
+            with self.assertRaises(RuntimeError) as raised:
+                reader.source("a" * 12)
+        text = str(raised.exception)
+        self.assertIn("HTTP 403 on api.github.com/repos/manaflow-ai/cmux/commits/aaaaaaaaaaaa", text)
+        self.assertIn("API rate limit exceeded", text)
+        self.assertIn("x-ratelimit-remaining=0", text)
+        self.assertNotIn("secret", text)
+
+
 class SpentQuotaTests(unittest.TestCase):
     """run 46256825271: commits/<prefix> answered 403 on the repo's shared github.token REST quota."""
 
@@ -237,12 +258,6 @@ class SpentQuotaTests(unittest.TestCase):
         headers = {"x-ratelimit-resource": "core", "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1795960000"}
         return urllib.error.HTTPError(GITHUB_URL, code, "Forbidden", headers,
                                       io.BytesIO(b'{"message": "API rate limit exceeded for installation"}'))
-
-    def test_refusal_names_its_reason_and_quota(self):
-        reader = publication.Reader("asc", "github")
-        with patch.object(publication.urllib.request.OpenerDirector, "open", side_effect=self.refusal()):
-            with self.assertRaisesRegex(ValueError, r"HTTP 403 .*rate limit exceeded.*x-ratelimit-remaining=0"):
-                reader.read(GITHUB_URL)
 
     def test_spent_quota_resolves_the_source_over_git(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -254,16 +269,17 @@ class SpentQuotaTests(unittest.TestCase):
             reader = publication.Reader("asc", "github")
             with patch.object(publication, "GIT_REMOTE", f"file://{remote}"), \
                  patch.dict(os.environ, {"RUNNER_TEMP": tmp}), \
-                 patch.object(publication.urllib.request.OpenerDirector, "open", side_effect=self.refusal()):
+                 patch.object(publication.urllib.request.OpenerDirector, "open",
+                              side_effect=lambda *a, **k: (_ for _ in ()).throw(self.refusal())):
                 self.assertEqual(reader.source(sha[:12]), sha)
-                with self.assertRaisesRegex(ValueError, r"HTTP 403 .*git fallback could not resolve"):
+                with self.assertRaisesRegex(RuntimeError, r"HTTP 403 .*rate limit exceeded.*git fallback could not resolve"):
                     reader.source("0" * 12)
 
     def test_other_refusals_do_not_fall_back(self):
         reader = publication.Reader("asc", "github")
         with patch.object(publication.urllib.request.OpenerDirector, "open", side_effect=self.refusal(404)), \
              patch.object(reader, "git_source") as git_source:
-            with self.assertRaisesRegex(ValueError, "HTTP 404"):
+            with self.assertRaisesRegex(RuntimeError, "HTTP 404"):
                 reader.source("a" * 12)
         git_source.assert_not_called()
 

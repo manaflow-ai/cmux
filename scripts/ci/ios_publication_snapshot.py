@@ -23,8 +23,9 @@ GITHUB = f"https://api.github.com/repos/{REPO}/"
 GIT_REMOTE = f"https://github.com/{REPO}.git"
 SOURCE_BRANCH = "feat-cmux-next"
 # The REST quota behind the job's github.token is shared by every job in the repository; when it
-# is spent, commits/<prefix> answers 403 for the rest of the hour. Git's smart HTTP is not metered
-# by it, so a refused lookup resolves the prefix from a treeless, bounded fetch of the source branch.
+# is spent, commits/<prefix> answers 403 for the rest of the hour (runs 46250776172, 46251544594,
+# 46256825271). Git's smart HTTP is not metered by it, so a refused lookup resolves the prefix from
+# a treeless, time-bounded fetch of the source branch.
 GIT_SHALLOW_SINCE = "120 days"  # TestFlight builds expire after 90 days
 GIT_TIMEOUT_S = 180
 REFUSED = {403, 429}
@@ -56,6 +57,29 @@ def date(value):
     return result.astimezone(timezone.utc)
 
 
+def http_failure(url, error):
+    """One line naming the failed read: status, path, GitHub/ASC message and rate-limit headers.
+
+    The 2026-11-29 base red printed only `HTTP Error 403: Forbidden`, which cannot tell a
+    rate limit from a permission refusal. Bodies here never echo the bearer token.
+    """
+    parsed = urllib.parse.urlsplit(url)
+    try:
+        body = error.read(4096).decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001 - diagnostics must not mask the original failure
+        body = ""
+    try:
+        message = json.loads(body).get("message") or body
+    except (ValueError, AttributeError):
+        message = body
+    message = " ".join(str(message).split())[:300]
+    limits = [f"{name}={error.headers.get(name)}" for name in
+              ("x-ratelimit-remaining", "x-ratelimit-reset", "x-ratelimit-resource", "retry-after")
+              if error.headers is not None and error.headers.get(name) is not None]
+    return (f"publication read failed: HTTP {error.code} on {parsed.netloc}{parsed.path}: "
+            f"{message or error.reason}" + (f" ({', '.join(limits)})" if limits else ""))
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -82,8 +106,8 @@ class Reader:
         try:
             with urllib.request.build_opener(NoRedirect).open(request, timeout=60) as response:
                 data = response.read(1_000_001)
-        except urllib.error.HTTPError as err:
-            raise HTTPRefused(err.code, url.split("?", 1)[0], http_reason(err)) from None
+        except urllib.error.HTTPError as error:
+            raise HTTPRefused(error.code, http_failure(url, error)) from None
         if len(data) > 1_000_000:
             raise ValueError("publication response exceeds 1 MB bound")
         return json.loads(data)
@@ -104,13 +128,13 @@ class Reader:
             raise ValueError("source prefix must be hexadecimal")
         try:
             result = self.read(GITHUB + "commits/" + prefix).get("sha", "")
-        except HTTPRefused as err:
-            if err.code not in REFUSED:
+        except HTTPRefused as refused:
+            if refused.code not in REFUSED:
                 raise
             try:
                 result = self.git_source(prefix)
-            except (OSError, subprocess.SubprocessError, ValueError) as git_err:
-                raise ValueError(f"{err}; the git fallback could not resolve it either: {git_err}") from None
+            except (OSError, subprocess.SubprocessError, ValueError) as git_error:
+                raise RuntimeError(f"{refused}; the git fallback could not resolve it either: {git_error}") from None
         if not SHA.fullmatch(result) or not result.startswith(prefix):
             raise ValueError("ASC note source does not resolve to its full repository commit")
         return result
@@ -141,24 +165,11 @@ class Reader:
         return done.stdout
 
 
-class HTTPRefused(ValueError):
-    def __init__(self, code, url, reason):
-        super().__init__(f"HTTP {code} from {url}: {reason}")
+class HTTPRefused(RuntimeError):
+    """A refused read, worded by http_failure; carries the status so a spent quota can fall back."""
+    def __init__(self, code, text):
+        super().__init__(text)
         self.code = code
-
-
-def http_reason(err):
-    """GitHub's and ASC's own words for a refusal, with the rate-limit headers that name a spent quota."""
-    headers = err.headers or {}
-    quota = ", ".join(f"{name}={headers.get(name)}" for name in
-                      ("x-ratelimit-resource", "x-ratelimit-remaining", "x-ratelimit-reset", "retry-after")
-                      if headers.get(name) is not None)
-    try:
-        body = err.read(2000).decode("utf-8", "replace")
-        message = json.loads(body).get("message") if body.startswith("{") else body
-    except (OSError, ValueError, AttributeError):
-        message = ""
-    return "; ".join(part for part in (str(message or err.reason)[:300], quota) if part)
 
 
 def snapshot(document, resolve_source, *, head_sha, request_id, producer, now=None):

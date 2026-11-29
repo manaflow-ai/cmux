@@ -47,6 +47,9 @@ OWN_REPOSITORY = {
     "web/services/runs/legacy/sourceVerification.ts": "builds a command that fetches into a fresh `git init` workspace",
     "scripts/ci/swiftpm_prefetch_binary_artifacts.py": "reads a dependency's manifests at one pinned revision "
     "with a one-commit fetch into a fresh `git init` temp directory",
+    "scripts/ci/ios_publication_snapshot.py": "resolves a TestFlight note's source prefix with a treeless "
+    "`--shallow-since` fetch into a bare repository it just ran `git init --bare` on under $RUNNER_TEMP "
+    "(Reader.git_source), never the caller's checkout",
 }
 
 
