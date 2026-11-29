@@ -113,6 +113,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_names  # noqa: E402  (next to this script; restore-journey-slot.sh copies both)
 import rj_rows  # noqa: E402  (next to this script, copied the same way)
 import rj_update  # noqa: E402  (next to this script, copied the same way)
+import rj_seed  # noqa: E402  (next to this script, copied the same way)
 import launch_shift  # noqa: E402  (next to this script, copied the same way)
 try:
     from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
@@ -944,7 +945,7 @@ def seed_term():
     write(ws["terminal_id"], f"cd {shlex.quote(opts.out)}; for i in $(seq 1 {SCROLLBACK_LINES}); do echo rj-line-$i-{RUN}; done; echo rj-scrollback-done\n")
     right = split(ws["pane_id"], "right")
     if right.get("terminal_id"):
-        write(right["terminal_id"], f"sh -c 'echo $$ > {shlex.quote(PIDFILE)}; i=0; while :; do i=$((i+1)); echo rj-tick-$i; sleep 1; done'\n")
+        write(right["terminal_id"], rj_seed.counter_command(PIDFILE))
         down = split(right["pane_id"], "down")
         if down.get("terminal_id"):
             write(down["terminal_id"], "top -s 1\n")
@@ -958,6 +959,13 @@ def seed_term():
         for _ in range(FONT_STEPS * bool(right.get("tab_id"))):
             # The font size actions take the terminal's tab, not its pane.
             action("terminal.increaseFontSize", target=f"tab:{right['tab_id']}")
+        if right.get("tab_id"):
+            # The zoom is read later from the drawn view (`debug.surfaces` font_scale): confirm it took here, so a
+            # zoom that did not take names itself in the seed log instead of only failing the check.
+            scale = wait(lambda: (lambda v: v if (v or 0) > 1.05 else None)(
+                ((view_panes()[1].get(right["pane_id"]) or {}).get("font_scale"))), 10, 0.5)
+            say(f"  term: counter pane font_scale after {FONT_STEPS} steps: "
+                f"{scale if scale else (view_panes()[1].get(right['pane_id']) or {}).get('font_scale')}")
 
 
 def seed_split():
@@ -1371,8 +1379,13 @@ def chat_items(label, items, raw):
                 if pane and pane not in shown_tabs:
                     shown_tabs[pane] = pane_active_tab(pane)
                 cli("tab", tab["id"], "focus", quiet=True)
+                prompts = items.get(f"{c}.prompts") or []
                 state = wait(lambda: (lambda r: r if isinstance(r, dict) and "error" not in r and r.get("connection") != "connecting"
                                       and r.get("sessionId") == chat["session"] else None)(page(pane, "chat_state")), 45, 1) or page(pane, "chat_state")
+                # The page reports its session when it attaches, before its rows load: wait for the seeded turns too.
+                if isinstance(state, dict) and "error" not in state and not rj_seed.transcript_loaded(state, prompts):
+                    state = wait(lambda: (lambda r: r if isinstance(r, dict) and rj_seed.transcript_loaded(r, prompts) else None)(
+                        page(pane, "chat_state")), 20, 0.5) or page(pane, "chat_state")
                 raw[f"{c}.chat_state"] = state
                 if not isinstance(state, dict) or "error" in state:
                     items[f"{c}.page"] = f"chat_state: {json.dumps(state)[:120]}"
@@ -1389,8 +1402,7 @@ def chat_items(label, items, raw):
                 ok = not pick.get("model") or current == pick["model"]
                 items[f"{c}.page.picked"] = True if ok else f"chips {json.dumps(chips)[:100]}, model {current!r}; picked {json.dumps(pick)}"
                 # The seeded turns, by first line (the long chat of --record-launch is its own chat, so these stay in the page's rows).
-                lines = [str(r.get("text")).split("\n")[0] for r in state.get("transcript") or []]
-                items[f"{c}.page.transcript"] = [t for t in lines if "rj chat turn" in t or t.startswith("echo: rj chat turn")]
+                items[f"{c}.page.transcript"] = rj_seed.seeded_transcript(state)
                 # Live: a new turn is answered by the agent and shows on the page. Sent through acpmux, so
                 # the composer's draft stays as seeded.
                 text = f"rj live {chat['label']} {label} {RUN}"
@@ -1493,6 +1505,11 @@ def seed_w3():
     Window, which opens a window on the space with a new workspace there (rj-w3). (Its sidebar stays:
     `toggleSidebar` acts on the key window, and a no-activate slot has none; MultiWindowRestoreTests
     covers a hidden sidebar.)"""
+    # Spaces are off by default (cmux#48355), and Open Space in New Window is refused while they are: turn them on
+    # first, as a person who uses spaces has them (2026-11-28 relaunch-shift runs: "Spaces is off", no third window).
+    spaces = rpc("settings.set", {"path": "sidebar.showSpaces", "value": True})
+    if not rj_seed.spaces_on_reply_ok(spaces):
+        say(f"  w3: Show Spaces not set: {json.dumps(spaces)[:160]}")
     answer = cli("room", "create", "--name", f"rj-room-{RUN}")
     room = answer.get("value", answer) if isinstance(answer, dict) else {}
     room_id = room.get("id") or room.get("room_id") or (room.get("room") or {}).get("id")

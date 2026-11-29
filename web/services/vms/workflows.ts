@@ -206,6 +206,7 @@ export {
   networkSlugForUser,
   networkSlugForTeam,
   readVmTunnel,
+  reapIdleVmNetworks,
   reapStaleVmTunnels,
   renameVmAccessGrant,
   resolveOwnerNetwork,
@@ -1302,7 +1303,7 @@ function createWaitScope(
     ? new VmCreateFailedError({
       idempotencyKey: idempotencyKey ?? "",
       code: VM_CREATE_WAIT_EXPIRED_FAILURE_CODE,
-      message: `no ${previous.state === "waiting_for_address" ? "private network address" : "start capacity"} freed within ${Math.round(VM_CREATE_WAIT_MAX_MS / 60_000)} minutes of waiting`,
+      message: `no ${previous.state === "waiting_for_address" ? "private network address" : previous.state === "waiting_for_fleet" ? "fleet machine slot" : "start capacity"} freed within ${Math.round(VM_CREATE_WAIT_MAX_MS / 60_000)} minutes of waiting`,
     })
     : null;
   const waitOrFail = <E>(rowId: string, error: E): Effect.Effect<never, E | VmCreateWaitingError> => {
@@ -3039,14 +3040,7 @@ export function restoreVm(input: {
         snapshotId: input.snapshotId,
       });
     }
-    const resourceReservation = input.billingPlanId === "go" ? snapshotReservation ?? undefined : isPaidVmPlan(input.billingPlanId)
-      ? restoreResourceReservation(snapshotReservation ?? {
-        ...legacyPoolReservationForPlan(input.billingPlanId),
-        // A snapshot event written before resource metadata existed has no
-        // trustworthy shape. Claim the provider maximum and maximum disk size.
-        diskMb: VM_DISK_MB_MAX,
-      })
-      : undefined;
+    const resourceReservation = restoreReservationForPlan(input.billingPlanId, snapshotReservation);
     const existingRetry = input.idempotencyKey?.trim() && repo.findCreateByIdempotencyKey
       ? yield* repo.findCreateByIdempotencyKey({ billingTeamId: input.billingTeamId, idempotencyKey: input.idempotencyKey.trim() })
       : null;
@@ -3082,6 +3076,21 @@ export function restoreVm(input: {
       timing: input.timing,
       deferAfterResponse: input.deferAfterResponse,
     });
+  });
+}
+
+/** The reservation a restore claims: Go takes the snapshot's recorded shape, a paid plan that shape or the maximum, others none. */
+function restoreReservationForPlan(
+  billingPlanId: string,
+  snapshotReservation: VmResourceReservation | null,
+): VmResourceReservation | undefined {
+  if (billingPlanId === "go") return snapshotReservation ?? undefined;
+  if (!isPaidVmPlan(billingPlanId)) return undefined;
+  return restoreResourceReservation(snapshotReservation ?? {
+    ...legacyPoolReservationForPlan(billingPlanId),
+    // A snapshot event written before resource metadata existed has no
+    // trustworthy shape. Claim the provider maximum and maximum disk size.
+    diskMb: VM_DISK_MB_MAX,
   });
 }
 
