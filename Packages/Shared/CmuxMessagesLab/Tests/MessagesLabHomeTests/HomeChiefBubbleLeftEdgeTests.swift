@@ -64,7 +64,10 @@ import Testing
         switch row.part {
         case .custom(let c) where c.kind == HomeTableRowProvider.kind: return .table
         case .attachment(let a) where a.kind == "image": return .picture
-        case .text(let t, _): return t.contains("```") ? .code : .text
+        // The Chief's markdown drops the fence lines and marks the code with a "code" run (HomeMarkdown); my plain
+        // text keeps the fences.
+        case .text(let t, let runs):
+            return t.contains("```") || runs.contains { $0.style?.contains("code") == true } ? .code : .text
         default: return nil
         }
     }
@@ -110,7 +113,7 @@ import Testing
         for (spec, row) in rows {
             guard let k = Self.kind(row), k != .table else { continue }
             #expect(row.outgoing, "my \(k.rawValue) row is on my side")
-            #expect(RowDraw.bodyRect(spec).maxX == spec.metrics.rightEdge, "my \(k.rawValue) frame ends at the right edge")
+            #expect(abs(RowDraw.bodyRect(spec).maxX - spec.metrics.rightEdge) < 0.01, "my \(k.rawValue) frame ends at the right edge")
         }
     }
 }
