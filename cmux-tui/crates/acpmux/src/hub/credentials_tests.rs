@@ -415,7 +415,10 @@ async fn claude_recovery_keeps_the_token_if_the_launcher_cannot_use_the_machine_
         .await
         .unwrap();
     let error = hub.use_claude_machine_login(&session).await.unwrap_err();
-    assert_eq!(error.data.unwrap()["reason"], "route.unavailable");
+    let data = error.data.unwrap();
+    assert_eq!(data["reason"], "route.unavailable");
+    // Every route refusal names the check that fired (production probe 2026-11-29 10:00Z).
+    assert!(data["gate"].as_str().is_some_and(|gate| gate.starts_with("claude.")), "{data}");
     let status = hub.credential_status(&session.id).await.unwrap();
     assert_eq!(status["held"], true);
     assert!(status["claudeTokenRecovery"].is_null());
@@ -734,6 +737,34 @@ async fn a_named_cloud_connection_refuses_respawn_until_the_owner_redelivers() {
 
     hub.update_credential(&session.id, credential, false).await.unwrap();
     hub.child_for(&session).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resending_a_bound_chats_credential_keeps_its_agent() {
+    // A Cloud chat's credential is bound to its connection; the Mac resends it. Its warm agent
+    // already runs on that token, so the resend restarts nothing and is acknowledged at once.
+    let hub = hub();
+    let bound = AgentCredential::parse(&json!({
+        "env": {CLAUDE_OAUTH: FIRST}, "connection": "personal-models"
+    }))
+    .unwrap();
+    let session = hub
+        .new_session(NewRequest {
+            cwd: Some(std::env::temp_dir()),
+            credential: Some(bound.clone()),
+            ..NewRequest::default()
+        })
+        .await
+        .unwrap();
+    let before = hub.child_for(&session).await.unwrap().generation;
+    for _ in 0..3 {
+        let reply = hub.update_credential(&session.id, bound.clone(), false).await.unwrap();
+        assert_eq!(reply["restart"], "none");
+    }
+    assert_eq!(hub.child_for(&session).await.unwrap().generation, before, "the same agent");
+    assert!(!session.respawn_when_quiet.load(std::sync::atomic::Ordering::SeqCst));
+    assert_ne!(hub.session_summary(&session)["credentialOnlyHere"], true, "the agent carries it");
+    hub.shutdown_all().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

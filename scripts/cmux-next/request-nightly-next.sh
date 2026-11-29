@@ -817,7 +817,11 @@ if ! resolved="$(env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY CMUX_TUI_TREE_DISPA
   # confirmed 404 built nothing (a coalesced or superseded push: base-coalesce
   # lets one feat-cmux-next push per window build), so it counts as no run.
   # Without that, the tick walked past every coalesced tip to the window's
-  # older built commit: on 2026-11-23 it cut commits 40-87 min old. The
+  # older built commit: on 2026-11-23 it cut commits 40-87 min old. A push run
+  # that was cancelled (base-coalesce's held window, or the queued-run supersede)
+  # built nothing either and counts as no run: on 2026-11-29 the tip's only run
+  # was a push cancelled in its first minute, so it counted, no backfill ran,
+  # and the feed sat on one commit from 03:23 to past 05:00Z. The
   # dispatched build is then the tip's active run, so the next tick requests
   # the tip with NIGHTLY_NEXT_TREE_AT_INSTALL.
   # A green workflow_dispatch run (this backfill's own build) still counts:
@@ -830,10 +834,13 @@ if ! resolved="$(env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY CMUX_TUI_TREE_DISPA
     bash "$script_dir/pin-cmux-tui.sh" verify-key "$tip_key" >/dev/null 2>&1 || tip_verify=$?
     if (( tip_verify == 1 )) \
         && tip_runs="$(gh run list --repo "$repo" --workflow cmux-tui-artifacts.yml --commit "$sha" --limit 5 --json status,conclusion,event \
-             --jq '[.[] | select(.status != "completed" or .conclusion != "success" or .event == "workflow_dispatch")] | length' 2>/dev/null)" \
+             --jq '[.[] | select(.status != "completed" or .event == "workflow_dispatch" or (.conclusion != "success" and .conclusion != "cancelled"))] | length' 2>/dev/null)" \
         && [[ "$tip_runs" =~ ^[0-9]+$ ]] \
         && { (( tip_runs == 0 )) || (( tip_runs - $(starved_runs "$sha") <= 0 )); }; then
       backfill "the feat-cmux-next tip ${sha:0:12} has no cmux-tui-artifacts run"
+    elif (( tip_verify == 1 )); then
+      # Say why, so a stuck feed reads in the tick log rather than as silence.
+      echo "backfill: not dispatching for the tip ${sha:0:12}: it has ${tip_runs:-an unreadable list of} cmux-tui-artifacts run(s) that count (failed, running, or a dispatch)"
     fi
   fi
   exit 0

@@ -73,6 +73,7 @@ dependencies = [
  "cmux-relay",
  "cmux-remote",
  "cmux-remote-protocol",
+ "cmux-rollout",
  "cmux-scope",
  "cmux-sdk",
  "cmux-server",
@@ -104,6 +105,7 @@ dependencies = [
  "cmux-usage-share",
  "cmux-vault-egress",
  "cmux-wallpaper",
+ "cmux-web-route",
  "cmux-wg",
  "cmux-worktree-care",
  "dhat",
@@ -1427,6 +1429,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-app-closed-tabs"
+version = "0.1.0"
+dependencies = [
+ "cmux-window-rules",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-app-feed"
 version = "0.1.0"
 dependencies = [
@@ -2128,9 +2139,14 @@ dependencies = [
 name = "cmux-design-core"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "cmux-config",
  "cmux-motion",
+ "cmux-theme-tokens",
+ "plist",
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -2399,6 +2415,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -2429,6 +2446,7 @@ dependencies = [
  "cmux-json",
  "cmux-link",
  "cmux-process",
+ "cmux-rollout",
  "cmux-server",
  "cmux-server-core",
  "cmux-signed-envelope",
@@ -2467,6 +2485,7 @@ dependencies = [
 name = "cmux-hub-host"
 version = "0.1.0"
 dependencies = [
+ "cmux-device-kind",
  "cmux-file-lock",
  "cmux-process",
  "cmux-rd-proto",
@@ -2682,10 +2701,13 @@ dependencies = [
 name = "cmux-mobile-ffi"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "cmux-cloud-config",
  "cmux-conversation",
  "cmux-feed-push-core",
  "cmux-mobile-core",
  "cmux-rd-screen",
+ "serde",
  "serde_json",
  "uniffi",
 ]
@@ -2948,7 +2970,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-rd-host"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "cc",
  "cmux-encode",
@@ -3142,12 +3164,18 @@ dependencies = [
 name = "cmux-remote-web"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "bytes",
+ "cmux-remote",
  "cmux-remote-protocol",
+ "futures-util",
  "getrandom 0.2.17",
  "getrandom 0.3.4",
  "serde",
  "serde_json",
  "snow",
+ "tokio",
+ "tokio-tungstenite",
  "wasm-bindgen",
 ]
 
@@ -3156,6 +3184,15 @@ name = "cmux-repro"
 version = "0.1.0"
 dependencies = [
  "cmux-process",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "cmux-rollout"
+version = "0.1.0"
+dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3174,7 +3211,7 @@ dependencies = [
 name = "cmux-screen-stream"
 version = "0.1.0"
 dependencies = [
- "base64",
+ "cmux-rd-screen",
  "serde",
  "serde_json",
 ]
@@ -3585,6 +3622,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-transcript-view"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-transport"
 version = "0.1.0"
 dependencies = [
@@ -3661,6 +3706,7 @@ dependencies = [
  "cmux-layout-reducer",
  "cmux-lifeline",
  "cmux-link",
+ "cmux-live-sync",
  "cmux-migrate",
  "cmux-no-checkout",
  "cmux-palette-ranker",
@@ -3677,6 +3723,7 @@ dependencies = [
  "cmux-remote",
  "cmux-remote-protocol",
  "cmux-repro",
+ "cmux-rollout",
  "cmux-scope",
  "cmux-sdk",
  "cmux-server",
@@ -3719,6 +3766,7 @@ dependencies = [
  "glob",
  "ignore",
  "libc",
+ "mimalloc",
  "notify",
  "parking_lot",
  "plist",
@@ -3783,6 +3831,7 @@ dependencies = [
  "rand_core 0.6.4",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "url",
  "zeroize",
 ]
@@ -3831,6 +3880,7 @@ dependencies = [
  "cmux-kitty-media",
  "cmux-layout-reducer",
  "cmux-link",
+ "cmux-live-sync",
  "cmux-local-auth",
  "cmux-local-url",
  "cmux-output-paint",
@@ -3864,6 +3914,8 @@ dependencies = [
  "cmux-unix-socket",
  "cmux-url-input",
  "cmux-usage-patterns",
+ "crossbeam-channel",
+ "fancy-regex 0.16.2",
  "flate2",
  "fs4",
  "futures-util",
@@ -3995,6 +4047,7 @@ dependencies = [
  "cmux-layout-reducer",
  "cmux-lifeline",
  "cmux-link",
+ "cmux-live-sync",
  "cmux-migrate",
  "cmux-no-checkout",
  "cmux-palette-ranker",
@@ -4011,6 +4064,7 @@ dependencies = [
  "cmux-remote",
  "cmux-remote-protocol",
  "cmux-repro",
+ "cmux-rollout",
  "cmux-scope",
  "cmux-sdk",
  "cmux-server",
@@ -4316,6 +4370,7 @@ dependencies = [
  "axum",
  "base64",
  "chrono",
+ "cmux-egress",
  "cmux-process",
  "cmux-scope",
  "cmux-tui-machine-protocol",
@@ -4360,6 +4415,14 @@ dependencies = [
  "cmux-signed-envelope",
  "ring",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cmux-web-route"
+version = "0.1.0"
+dependencies = [
+ "regex",
  "serde_json",
 ]
 
@@ -4431,6 +4494,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "unicode-normalization",
  "unicode-segmentation",
  "uuid",
 ]
