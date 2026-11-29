@@ -10,8 +10,8 @@
 pub mod cmd;
 pub mod credproxy;
 pub mod fc;
-pub mod health;
 pub mod fleet;
+pub mod health;
 pub mod host;
 pub mod net;
 pub mod ownhost;
