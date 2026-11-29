@@ -780,7 +780,7 @@ async fn journey(global: &GlobalArgs, args: &Args) -> Result<i32, String> {
         return Ok(finish(&j, json_out));
     };
     let machine_id = machine.id.clone();
-    j.pass("create machine", t0, &format!("{machine_id} status {}", machine.status.as_str()));
+    j.pass("create machine", t0, &sweep::created_detail(&machine));
 
     // A failed step is recorded; the machine is deleted either way.
     let _ = chat_steps(
