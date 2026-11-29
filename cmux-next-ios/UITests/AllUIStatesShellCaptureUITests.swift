@@ -172,7 +172,14 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "transport-tailnet-menu", args: ["-cmux-mobile-settings-page", "transport"]) { app in
                 C.steps([
                     { C.scrollTo(app, C.any(app, "settings.transport.tailnetCarrier"), "Tailscale Carrier row") },
-                    { C.tap(C.any(app, "settings.transport.tailnetCarrier"), "Tailscale Carrier picker") },
+                    { () -> String? in
+                        // A menu picker opens from its trailing value ("Off ⌃"); the row's centre is its label.
+                        let row = C.any(app, "settings.transport.tailnetCarrier")
+                        guard C.onScreen(row) else { return "Tailscale Carrier picker is not on screen" }
+                        row.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+                        return nil
+                    },
+                    { C.label(app, contains: "Direct Only").waitForExistence(timeout: 5) ? nil : "Tailscale Carrier menu did not open" },
                 ])
             },
             Scene(group: g, id: "transport-tailnet-on", args: ["-cmux-mobile-settings-page", "transport", "-cmuxMobile.settings.tailnetCarrier", "on"]) { app in
