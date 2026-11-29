@@ -182,7 +182,7 @@ final class LandscapeUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        let bar = app.buttons["agentChat.composer.collapsed"]
+        let bar = app.descendants(matching: .any)["agentChat.composer.collapsed"]
         XCTAssertTrue(bar.waitForExistence(timeout: 30), "the agent chat's composer bar\n\(app.debugDescription)")
         bar.tap()
         let field = app.textViews["chat.composer.field"]

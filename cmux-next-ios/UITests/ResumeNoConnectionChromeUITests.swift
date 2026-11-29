@@ -30,7 +30,7 @@ final class ResumeNoConnectionChromeUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        let bar = app.buttons["agentChat.composer.collapsed"]
+        let bar = app.descendants(matching: .any)["agentChat.composer.collapsed"]
         XCTAssertTrue(bar.waitForExistence(timeout: 30), "the chat opens with its rows\n\(app.debugDescription)")
         attach(app, "before-background")
 
