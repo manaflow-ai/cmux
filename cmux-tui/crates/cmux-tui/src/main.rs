@@ -2007,7 +2007,8 @@ struct CloudTemplateEnv {
     bound_file: Option<PathBuf>,
     workspace_name: Option<String>,
     /// A Cloud machine's session host (cmux-host sets it for the Cloud edge
-    /// entry): bootstrap workspace-1 and ~/work at start.
+    /// entry): bootstrap workspace-1 and ~/work at start. Read only on unix.
+    #[cfg_attr(not(unix), allow(dead_code))]
     cloud_bootstrap: bool,
 }
 

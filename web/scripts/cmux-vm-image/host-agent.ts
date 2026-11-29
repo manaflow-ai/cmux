@@ -44,6 +44,20 @@ export async function signMessage(privateKey: CryptoKey, message: string): Promi
  * with an owner-bound grant), and that mode hands the owner's full authority to any private peer
  * that reaches the port (cmux-host remote_entry.rs, remote-exposure.ts).
  */
+/**
+ * cmux-host sets this for a Cloud edge entry and cmux-tui bootstraps workspace-1 on it (cmux-host
+ * daemon_spec.rs CLOUD_SESSION_BOOTSTRAP_ENV). A pinned build without it would run the enrolled
+ * entry with no Cloud bootstrap, so the bake refuses it ({@link hostBuildCheckCommand}).
+ */
+export const CLOUD_SESSION_BOOTSTRAP_ENV = "CMUX_TUI_CLOUD_SESSION_BOOTSTRAP";
+
+/** Exits nonzero, naming the binary, when the pinned cmux (host) or cmux-tui predates {@link CLOUD_SESSION_BOOTSTRAP_ENV}. */
+export function hostBuildCheckCommand(): string {
+  return ["cmux", "cmux-tui"].map((name) =>
+    `{ grep -qF ${CLOUD_SESSION_BOOTSTRAP_ENV} "$(readlink -f ${CURRENT_BIN}/${name})" || { echo "${CURRENT_BIN}/${name} predates ${CLOUD_SESSION_BOOTSTRAP_ENV}: pin a cmux-tui build that has it (the enrolled entry needs it for the Cloud session bootstrap)" >&2; exit 1; }; }`,
+  ).join(" && ");
+}
+
 export function hostConfig(): string {
   return `${JSON.stringify({ remoteWs: { bind: "[::]:1337", carrier: "freestyle-edge-grant" } }, null, 2)}\n`;
 }

@@ -49,7 +49,8 @@ export const REMOTE_EXPOSURE_PROBE = [
   `for p in $(pgrep -f 'cmux-tui server start' 2>/dev/null); do ` +
     `tr '\\0' '\\n' 2>/dev/null < /proc/$p/cmdline | grep -qx -- --remote-ws || continue; ` +
     `f=0; tr '\\0' '\\n' 2>/dev/null < /proc/$p/cmdline | grep -qx -- --remote-ws-trusted-carrier && f=1; ` +
-    `e=0; tr '\\0' '\\n' 2>/dev/null < /proc/$p/environ | grep -qiE '^CMUX_TUI_REMOTE_WS_TRUSTED_CARRIER=(1|true|yes)$' && e=1; ` +
+    // cmux-tui's own rule (main.rs remote_ws_trusted_carrier_from_env): the trimmed value is 1, true or yes.
+    `e=0; tr '\\0' '\\n' 2>/dev/null < /proc/$p/environ | grep -qE '^CMUX_TUI_REMOTE_WS_TRUSTED_CARRIER=[[:space:]]*(1|true|yes)[[:space:]]*$' && e=1; ` +
     `echo "$p trusted-flag=$f trusted-env=$e"; done`,
   SECTION("end"),
 ].join("; ");
@@ -99,6 +100,7 @@ export function remoteExposureProblems(output: string): string[] {
 
   const listen = parts.get("listen") ?? [];
   let entryListening = false;
+  const allowedPorts = new Map<string, Set<number>>();
   for (const line of listen) {
     const address = localAddress(line);
     const parsed = address ? splitHostPort(address) : undefined;
@@ -112,7 +114,14 @@ export function remoteExposureProblems(output: string): string[] {
       entryListening = true;
       continue;
     }
-    if (process !== undefined && Object.hasOwn(AUTHENTICATED_LISTENERS, process)) continue;
+    if (process !== undefined && Object.hasOwn(AUTHENTICATED_LISTENERS, process)) {
+      // One port each: the hub carrier listener. A second off-loopback port from the same process
+      // is another listener (acpmux's WebSocket server with --insecure-network-listen, say).
+      const ports = allowedPorts.get(process) ?? new Set<number>();
+      ports.add(parsed.port);
+      allowedPorts.set(process, ports);
+      if (ports.size === 1) continue;
+    }
     problems.push(`port ${parsed.port} listens off loopback on ${address}${process ? ` (${process})` : ""}`);
   }
 

@@ -238,6 +238,8 @@ impl RecoveryHarness {
             command.env("CMUX_TUI_ADOPT_TEMPLATE_TERMINAL", "1");
             command.env("CMUX_TUI_TEMPLATE_BOUND_FILE", self.dir.join("bound"));
             command.env("CMUX_TUI_TEMPLATE_WORKSPACE_NAME", "Cloud");
+            // cmux-host sets it beside the template keys on a Cloud machine; it must not leak either.
+            command.env("CMUX_TUI_CLOUD_SESSION_BOOTSTRAP", "1");
         }
         command
     }
@@ -5167,6 +5169,7 @@ fn template_terminal_host_is_adopted_by_a_fresh_identity_daemon() {
         "CMUX_TUI_ADOPT_TEMPLATE_TERMINAL",
         "CMUX_TUI_TEMPLATE_BOUND_FILE",
         "CMUX_TUI_TEMPLATE_WORKSPACE_NAME",
+        "CMUX_TUI_CLOUD_SESSION_BOOTSTRAP",
     ] {
         assert!(
             !child_env.lines().any(|line| line.starts_with(&format!("{key}="))),

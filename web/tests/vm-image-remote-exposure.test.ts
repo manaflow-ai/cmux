@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { hostConfig } from "../scripts/cmux-vm-image/host-agent";
+import { CLOUD_SESSION_BOOTSTRAP_ENV, hostBuildCheckCommand, hostConfig } from "../scripts/cmux-vm-image/host-agent";
 import { REMOTE_EXPOSURE_PROBE, remoteExposureProblems } from "../scripts/cmux-vm-image/remote-exposure";
 
 // `REMOTE_EXPOSURE_PROBE` as root on a live cmux Cloud machine baked before this check
@@ -69,6 +69,22 @@ describe("cmux Cloud machine remote exposure", () => {
     expect(remoteExposureProblems(squatter)).toContain("port 1337 listens off loopback on *:1337 (nc)");
   });
 
+  test("acpmux passes on one off-loopback port only: a second is another, unchecked listener", () => {
+    const second = ENROLLED_MACHINE.replace("--- host.json", 'LISTEN 0 128 0.0.0.0:8765 0.0.0.0:* users:(("acpmux",pid=36535,fd=50))\n--- host.json');
+    expect(remoteExposureProblems(second)).toEqual(["port 8765 listens off loopback on 0.0.0.0:8765 (acpmux)"]);
+    // The same port on both address families is still one listener.
+    const dual = ENROLLED_MACHINE.replace("--- host.json", 'LISTEN 0 256 0.0.0.0:34171 0.0.0.0:* users:(("acpmux",pid=36535,fd=37))\n--- host.json');
+    expect(remoteExposureProblems(dual)).toEqual([]);
+  });
+
+  test("the bake refuses a pinned build that cannot bootstrap the Cloud session without the trusted flag", () => {
+    const check = hostBuildCheckCommand();
+    for (const bin of ["/opt/cmux/current/bin/cmux)", "/opt/cmux/current/bin/cmux-tui)"]) {
+      expect(check).toContain(`grep -qF ${CLOUD_SESSION_BOOTSTRAP_ENV} "$(readlink -f ${bin}"`);
+    }
+    expect(check).toContain("exit 1");
+  });
+
   test("the trusted carrier from a systemd drop-in fails too", () => {
     expect(remoteExposureProblems(ENROLLED_MACHINE.replace("trusted-env=0", "trusted-env=1"))).toEqual([
       "session host 36596 has CMUX_TUI_REMOTE_WS_TRUSTED_CARRIER set",
@@ -90,5 +106,7 @@ describe("cmux Cloud machine remote exposure", () => {
     expect(REMOTE_EXPOSURE_PROBE).toContain("cat /etc/cmux/host.json");
     expect(REMOTE_EXPOSURE_PROBE).toContain("/proc/$p/environ");
     expect(REMOTE_EXPOSURE_PROBE).toContain("--remote-ws-trusted-carrier");
+    // The environment match is cmux-tui's: trimmed, case-sensitive.
+    expect(REMOTE_EXPOSURE_PROBE).toContain("grep -qE '^CMUX_TUI_REMOTE_WS_TRUSTED_CARRIER=[[:space:]]*(1|true|yes)[[:space:]]*$'");
   });
 });
