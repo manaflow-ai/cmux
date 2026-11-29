@@ -224,6 +224,27 @@ impl Hub {
         // On a Cloud machine, the card's third way in: cmux's gateway, when the image says the
         // machine's team has an account for Claude there (`agent_login::Machine::gateway_access`).
         // Asked only for a sign-in failure it explains.
+        // A joined machine's route refused its credential (`turn_retry.rs` module docs): typed as
+        // the route's, continued once the route answers, never a sign-in to fix.
+        let route_refused = match &mut result {
+            Err(e) if super::super::turn_retry::route_refusal(&session.id, &e.message) => {
+                tracing::warn!(session = %session.id, "route_refused: the hub refused this machine's credential; the turn continues once the route answers");
+                e.message = crate::turn_errors::route_refused_text();
+                crate::recovery::object_data(e);
+                if let Some(Value::Object(data)) = &mut e.data {
+                    data.insert("errorKind".into(), json!(crate::recovery::kind::ROUTE_REFUSED));
+                    data.insert(
+                        "recovery".into(),
+                        json!(
+                            "acpmux continues the turn when the team's model route answers \
+                               again. `acpmux machine status` checks this machine's join."
+                        ),
+                    );
+                }
+                true
+            }
+            _ => false,
+        };
         let gateway = match &result {
             Err(e) if cloud_host && crate::claude_auth::would_explain(&session.id, &e.message) => {
                 let machine = crate::agent_login::Machine {
@@ -254,6 +275,7 @@ impl Hub {
             _ => false,
         };
         if let Err(e) = &mut result
+            && !route_refused
             && let Some(text) =
                 crate::claude_auth::explain(&session.id, &e.message, cloud_host, gateway)
         {
