@@ -132,6 +132,9 @@ struct ForkApi {
   int (*browser_set_draw_on_input)(int, int) = nullptr;
   // API version 35: frames that mode drew for a key, so a bench can prove it is live, not inert.
   int (*draw_on_input_key_frames)(int) = nullptr;
+  // Fork API 37 (manaflow-ai/cef#50; bound by name, so the number the fork lands at does not matter here):
+  // a tab's visits are an agent's (history::SOURCE_ACTOR) and add no visited links.
+  int (*tab_set_history_actor)(int, int) = nullptr;
 };
 
 struct Host {

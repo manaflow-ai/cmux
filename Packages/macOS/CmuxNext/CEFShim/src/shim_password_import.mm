@@ -197,4 +197,9 @@ int cmux_shim_set_password_fill(int browser_id, int enabled) {
   return fork_api().tab_set_password_fill ? fork_api().tab_set_password_fill(browser_id, enabled ? 1 : 0) : 0;
 }
 
+int cmux_shim_tab_set_history_actor(int browser_id, int is_agent) {
+  // cmux_tab_set_history_actor (cef_cmux.h, fork API 37, manaflow-ai/cef#50).
+  return fork_api().tab_set_history_actor ? fork_api().tab_set_history_actor(browser_id, is_agent ? 1 : 0) : 0;
+}
+
 }  // extern "C"

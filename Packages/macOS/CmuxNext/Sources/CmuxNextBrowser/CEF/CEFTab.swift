@@ -477,6 +477,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         sentColorScheme = nil
         reapplyColorScheme()
         applyPasswordFill()
+        applyHistoryActor()
         leaveAutomaticDownloadsToCmux(browser)
         if pageFilesChosen != nil { runtime.applyFileDialogRoute(self) }
         applyDeviceEmulation()

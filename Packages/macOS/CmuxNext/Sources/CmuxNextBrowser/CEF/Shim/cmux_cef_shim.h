@@ -813,6 +813,12 @@ CMUX_SHIM_EXPORT int cmux_shim_replace_passwords(const char* profile_cache_path,
 // after an automated click (plans/cmux-next/browser.md, "Secure sign-in").
 // Returns 0 when the fork lacks cmux_tab_set_password_fill (API 15).
 CMUX_SHIM_EXPORT int cmux_shim_set_password_fill(int browser_id, int enabled);
+// Marks one tab's visits as an agent's (is_agent 1; fork API 37,
+// cmux_tab_set_history_actor): Chromium records them as history::SOURCE_ACTOR,
+// leaves them out of Most Visited, and adds none of them to the visited-link
+// tables `:visited` reads (RFD 0125 D5). Its popups inherit the mark. Returns
+// 0 when the fork lacks the call or the tab is gone.
+CMUX_SHIM_EXPORT int cmux_shim_tab_set_history_actor(int browser_id, int is_agent);
 // Refuses (refuse 1) or allows (0) every WebAuthn create and get of one tab
 // (fork API 23, cmux_tab_set_webauthn_mode): an agent-driven tab never shows
 // a Touch ID sheet, an account chooser or a phone QR code; the page gets

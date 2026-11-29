@@ -67,6 +67,9 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     /// Fork API 35: `cmux_shim_draw_on_input_key_frames` (frames that mode drew for a key on this page,
     /// -1 without the call); nil in an older shim. Proves the mode is live, not inert (`CEFDrawOnInput`).
     let drawOnInputKeyFrames: (@convention(c) (Int32) -> Int32)?
+    /// Fork API 37: `cmux_shim_tab_set_history_actor(browser, is_agent)` (1 when the fork took it): an agent tab's
+    /// visits add no visited links (RFD 0125 D5); nil in an older shim (`CEFHistoryActor`).
+    let tabSetHistoryActor: (@convention(c) (Int32, Int32) -> Int32)?
     let initialize: @convention(c) (
         UnsafePointer<CChar>?, UnsafePointer<CChar>?, UnsafePointer<CChar>?, UnsafePointer<CChar>?,
         UnsafePointer<CChar>?, Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?,
@@ -386,6 +389,7 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         browserSetDetachedHosting = r.optional("cmux_shim_browser_set_detached_hosting")
         browserSetDrawOnInput = r.optional("cmux_shim_browser_set_draw_on_input")
         drawOnInputKeyFrames = r.optional("cmux_shim_draw_on_input_key_frames")
+        tabSetHistoryActor = r.optional("cmux_shim_tab_set_history_actor")
         initialize = try r("cmux_shim_initialize")
         doWork = try r("cmux_shim_do_work")
         createWindow = try r("cmux_shim_create_window")
