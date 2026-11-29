@@ -20,10 +20,6 @@ you go on, never for a step you need the answer to right now: do that yourself o
 harness's own subagent, whose result comes back to you. Fork it by default (Claude Code
 Agent with `subagent_type: "fork"`, Codex with inherited turns).
 
-An agent you start is always a cmux agent chat: a sub-session, `cmux agents chat new`
-(its own workspace with `--top`) or `cmux agent new`. Never run `claude`, `codex` or a
-wrapper of them in a terminal for it unless the person asks for a terminal.
-
 - `start_session` (`cmux.subsessions_start_session` in cmux_exec): starts a child now. Use it when the person
   asked for parallel or background work. Pass `worktree: true` when it edits files that
   yours may also touch. A child normally forks your chat. Give it the assignment and

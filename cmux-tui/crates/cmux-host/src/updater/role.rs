@@ -24,6 +24,7 @@ use super::resolve::{
     GuardStep, Resolved, guard_rollback_waits, resolve_with, timeout_rollback_waits,
 };
 use super::store::{self, STORE_DIR};
+use super::unread::{UNREAD_MAX_HOLD, UnreadHold};
 use super::{
     DOWNLOAD_DIR, Decision, Pending, Plan, clear_pending, decide, load_pending, load_state,
     off_reason, record_installed, record_rollback, save_pending, save_state,
@@ -54,7 +55,7 @@ const INTERVAL: Duration = Duration::from_secs(15);
 /// again this soon, so it goes within about 20 s of the machine going idle,
 /// not up to a minute after. The busy look is local (acpmux and the session
 /// host's admin channel) and runs only while an update waits.
-pub(super) const BUSY_RETRY: Duration = Duration::from_secs(15);
+pub(crate) const BUSY_RETRY: Duration = Duration::from_secs(15);
 /// At most this much is added to each wait, a fresh draw each time
 /// ([`next_look`]), so machines that started together (spares restored from
 /// one snapshot, a fleet that restarted into one update) do not look in step.
@@ -247,6 +248,19 @@ fn hold_connects_at(paths: &Paths, now: u64, kind: HoldKind) -> bool {
     }
 }
 
+/// [`super::gate::hold_pause_wake`] at `now` (wall ms); a hold the gate can't record is kept
+/// in this process, as [`hold_connects_at`] keeps one.
+fn hold_pause_wake_at(paths: &Paths, now: u64) -> bool {
+    match super::gate::hold_pause_wake(paths, now) {
+        Ok(go) => go,
+        Err(e) => {
+            log(&format!("the pause-wake hold was not recorded ({e}); this process holds it"));
+            unrecorded_hold(now, HoldKind::Resume);
+            false
+        }
+    }
+}
+
 /// Keeps a hold of `kind` from `now` the gate failed to record.
 fn unrecorded_hold(now: u64, kind: HoldKind) {
     let event = Event::HoldNotRecorded { kind, now_ms: now };
@@ -371,8 +385,10 @@ fn hold_if_paused_past(
         return false;
     }
     // A stop is the machine's own wake (as a resume is): a person's link takes its own connect hold.
-    hold_connects_at(paths, now.1, HoldKind::Resume);
-    log("the machine was stopped (a pause or restore): no flip during the connect hold");
+    // Its hold is the pause-wake one: a paused machine that woke (a packet) is still paused for
+    // its person, and a flip in that wake restarts its agent (gate::PAUSE_WAKE_HOLD).
+    hold_pause_wake_at(paths, now.1);
+    log("the machine was stopped (a pause or restore): no flip during the pause-wake hold");
     true
 }
 
@@ -1140,7 +1156,7 @@ fn check_inner(
     // carrier sessions' last look is inside the gate ([`flip_in_gate`]).
     let last = match off_reason(paths) {
         Some(why) => Some(Outcome::Off(why)),
-        None => match acpmux_busy_before_flip() {
+        None => match unread_bounded(acpmux_busy_before_flip()) {
             Ok(busy) if busy.is_empty() => None,
             Ok(busy) => Some(Outcome::Busy(busy)),
             Err(e) => Some(Outcome::Busy(vec![e])),
@@ -1180,6 +1196,7 @@ fn check_inner(
             short_hex(&plan.commit)
         ));
         inside.flip_restart_queued(wall_ms(), crate::linux::realtime_minus_boottime_ns());
+        note_turns_at_restart(paths, &pending);
         restart_after_flip(paths, &store_binary(&plan.old_cmux_tui));
         Ok::<(), std::io::Error>(())
     });
@@ -1346,6 +1363,7 @@ fn flip_and_restart(paths: &Paths, plan: Plan, what: &str) -> Outcome {
         short_hex(&plan.cmux_tui.sha256),
         short_hex(&plan.commit)
     ));
+    note_turns_at_restart(paths, &pending);
     restart_after_flip(paths, &store_binary(&plan.old_cmux_tui));
     drop(commit);
     Outcome::Updating(plan.commit)
@@ -1875,7 +1893,11 @@ fn commit(paths: &Paths, pending: &Pending) {
     state.applied_committed_at = pending.committed_at;
     let took = now().saturating_sub(pending.started_at);
     state.last = Some(format!("updated to {} (serving {took} s after the flip)", pending.commit));
-    state.look = Some(settled_look(state.look.take(), pending, super::look::Settle::Updated));
+    let turns_lost = count_turns_lost(pending);
+    state.look = Some(
+        settled_look(state.look.take(), pending, super::look::Settle::Updated)
+            .with_turns_lost(&pending.commit, turns_lost),
+    );
     state.last_at = now();
     clear_pending(paths);
     disarm_guard();
@@ -1886,6 +1908,42 @@ fn commit(paths: &Paths, pending: &Pending) {
         "updated to {} (profile {}, serving {took} s after the flip); removed profiles {profiles:?}",
         pending.commit, pending.to
     ));
+}
+
+/// Writes into the pending file the acpmux sessions mid-turn right before the flip's restarts
+/// (usually none: the flip waited for idle, so only a turn that started in the milliseconds since,
+/// or a flip that honors no idle wait, `adopt` and `install`, leaves one). One `acpmux --json ls`;
+/// when it does not answer, the count stays unknown (no `turns_lost`), the flip goes on.
+fn note_turns_at_restart(paths: &Paths, pending: &Pending) {
+    let at_restart = match acpmux(&["--json", "ls"]) {
+        Some((true, ls)) => super::busy_sessions_in(&ls),
+        _ => None,
+    };
+    let Some(at_restart) = at_restart else {
+        return log("the sessions before the restart are unread; turns lost stay uncounted");
+    };
+    if !at_restart.is_empty() {
+        log(&format!("{} session(s) mid-turn at the restart", at_restart.len()));
+    }
+    let noted = Pending { turns_at_restart: Some(at_restart), ..pending.clone() };
+    if let Err(e) = save_pending(paths, &noted) {
+        log(&format!("noting the sessions before the restart: {e}"));
+    }
+}
+
+/// The turns `pending`'s restarts cut ([`super::turns_lost_in`]), read once the new build serves.
+/// None when the sessions before the restart were not read, or the new acpmux's list is unread.
+fn count_turns_lost(pending: &Pending) -> Option<u32> {
+    let at_restart = pending.turns_at_restart.as_ref()?;
+    if at_restart.is_empty() {
+        return Some(0);
+    }
+    let lost = match acpmux(&["--json", "ls"]) {
+        Some((true, ls)) => super::turns_lost_in(&ls, at_restart),
+        _ => None,
+    };
+    log(&format!("turns lost to the update: {lost:?} of {}", at_restart.len()));
+    lost
 }
 
 /// The look once `pending`'s flip ended as `how`, for the Cloud report: the
@@ -2248,26 +2306,5 @@ pub fn verb(args: &[String]) -> u8 {
 }
 
 #[cfg(test)]
-mod lock_tests {
-    use super::*;
-    use crate::updater::gate::tests::{end, forked_keeper};
-
-    /// The updater's lock is free once a commit or rollback lets go, also while a child the
-    /// service forked meanwhile still has the descriptor: else the next check fails with
-    /// "another update check runs".
-    #[test]
-    fn a_dropped_updater_lock_is_free_while_a_forked_child_keeps_its_descriptor() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = Paths::new(dir.path());
-        let lock = Lock::take(&paths, false).expect("a free updater lock");
-        assert!(Lock::take(&paths, false).is_none(), "the lock is held");
-        let child = forked_keeper();
-        drop(lock);
-        let again = Lock::take(&paths, false);
-        end(child);
-        assert!(
-            again.is_some(),
-            "a dropped updater lock stayed held through a forked child's copy"
-        );
-    }
-}
+#[path = "role_lock_tests.rs"]
+mod lock_tests;

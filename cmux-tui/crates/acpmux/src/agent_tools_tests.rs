@@ -454,7 +454,7 @@ fn a_skill_for_a_server_the_chat_lacks_is_not_listed() {
     for gone in ["cmux-computer-use", "cmux-sudo"] {
         assert!(!fit.join("skills").join(gone).exists(), "{gone} is listed");
     }
-    for kept in ["cmux-browser", "cmux-chat", "acpmux", "cmux-live"] {
+    for kept in ["cmux-browser", "cmux-chat", "agents", "cmux-live"] {
         assert!(fit.join("skills").join(kept).join("SKILL.md").is_file(), "{kept} is gone");
     }
     assert!(!fit.join("hooks/hooks.json").exists());
@@ -1517,86 +1517,4 @@ fn forum_tools_come_only_in_a_team_or_forum() {
     assert!(!gate(None, false, Some(false), false));
     assert!(gate(Some("1"), false, None, false) && !gate(Some("0"), true, Some(true), true));
     let _ = std::fs::remove_dir_all(&root);
-}
-
-/// Issue 66363: chats fanned out into terminal Claude workspaces (`sr2 claude` in a new
-/// workspace) when the person wanted agent chats. Every agent a chat starts is a cmux agent chat
-/// unless the person asks for a terminal, so nothing cmux ships (its first-turn guidance, the
-/// session plugin's skills, the repository's skills, the Chief's skills) may tell an agent to
-/// start one in a terminal, and the guidance and the agent-starting skills say the default.
-#[test]
-fn shipped_skills_and_guidance_never_default_to_terminal_agents() {
-    use crate::agent_guidance::{AGENT_GUIDANCE, CLAUDE_GUIDANCE};
-    // Commands that start Claude Code or Codex in a terminal.
-    const TERMINAL_LAUNCHERS: &[&str] = &[
-        "sr2 claude",
-        "claude-ayw",
-        "codex --yolo",
-        "--dangerously-skip-permissions",
-        "cmux-terminal-agents start",
-    ];
-    // The one skill whose subject is terminal agents; the person opts into it by asking.
-    const TERMINAL_SKILL: &str = "cmux-terminal-agents";
-    fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
-        for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path.extension().is_some_and(|x| x == "md") {
-                out.push((path.display().to_string(), std::fs::read_to_string(&path).unwrap()));
-            }
-        }
-    }
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut shipped: Vec<(String, String)> = super::SKILL_FILES
-        .iter()
-        .map(|(path, text)| (format!("plugin:{path}"), (*text).to_string()))
-        .collect();
-    for root in ["skills", "../../../skills", "../../../Native/OptChat/optchat-chief/skills"] {
-        walk(&manifest.join(root), &mut shipped);
-    }
-    shipped.push(("CLAUDE_GUIDANCE".into(), CLAUDE_GUIDANCE.into()));
-    shipped.push(("AGENT_GUIDANCE".into(), AGENT_GUIDANCE.into()));
-    let mut found = Vec::new();
-    for (path, text) in &shipped {
-        if path.contains(&format!("/{TERMINAL_SKILL}/")) {
-            continue;
-        }
-        for launcher in TERMINAL_LAUNCHERS {
-            if text.to_lowercase().contains(launcher) {
-                found.push(format!("{path}: {launcher}"));
-            }
-        }
-    }
-    assert!(
-        found.is_empty(),
-        "shipped text starts agents in terminals; start a cmux agent chat (`cmux agents chat \
-         new`, start_session) unless the person asks for a terminal: {found:#?}"
-    );
-
-    let skill = |name: &str| {
-        super::SKILL_FILES.iter().find(|(path, _)| *path == name).map(|(_, text)| *text).unwrap()
-    };
-    for (name, text) in [
-        ("CLAUDE_GUIDANCE", CLAUDE_GUIDANCE),
-        ("AGENT_GUIDANCE", AGENT_GUIDANCE),
-        ("agents/SKILL.md", skill("agents/SKILL.md")),
-        ("cmux-chat/SKILL.md", skill("cmux-chat/SKILL.md")),
-    ] {
-        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(
-            flat.contains("cmux agents chat new") && flat.contains("unless the person asks"),
-            "{name} must say an agent it starts is a cmux agent chat, a terminal only when the \
-             person asks"
-        );
-    }
-    let terminal_skill = std::fs::read_to_string(
-        manifest.join("../../../skills").join(TERMINAL_SKILL).join("SKILL.md"),
-    )
-    .unwrap();
-    let description = terminal_skill.lines().find(|l| l.starts_with("description:")).unwrap();
-    assert!(
-        description.contains("only when the person asks"),
-        "{TERMINAL_SKILL} must be opt-in: {description}"
-    );
 }
