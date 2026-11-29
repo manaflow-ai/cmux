@@ -968,7 +968,8 @@ export function installFileDropLifecycle(
   // to lag this composer light bar thing with attachments or whatever got super fucked it's just
   // staying now"). So a drag that goes quiet for two checks in a row ends: two, so a check that
   // runs right after a long task, ahead of the dragovers queued behind it, never ends a live drag.
-  let watch: ReturnType<typeof setInterval> | undefined;
+  // The view's own timer id (a number): Node's ReturnType<typeof setInterval> is a Timeout.
+  let watch: number | undefined;
   let quiet = 0;
   const stopWatch = () => {
     if (watch !== undefined) view.clearInterval(watch);

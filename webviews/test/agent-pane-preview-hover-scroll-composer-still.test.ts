@@ -180,7 +180,7 @@ await requireBrowserLane("agent-pane-preview-hover-scroll-composer-still.test.ts
             if (prompt.contains(record.target)) continue;
             probe.composerMutations += 1;
             const node = record.target as Element;
-            const kind = `${record.type} ${node.nodeName?.toLowerCase()}.${String(node.className?.baseVal ?? node.className ?? "").split(" ")[0]} ${record.attributeName ?? ""}`;
+            const kind = `${record.type} ${node.nodeName?.toLowerCase()}.${String(node.getAttribute?.("class") ?? "").split(" ")[0]} ${record.attributeName ?? ""}`;
             probe.mutationKinds[kind] = (probe.mutationKinds[kind] ?? 0) + 1;
           }
         });
