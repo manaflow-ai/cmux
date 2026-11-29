@@ -610,8 +610,8 @@ describe("cmux-rd (the cmux.rd/1 Linux host, role desktop; release cmux-rd-v<V> 
   test("0.2.10 is pinned from release cmux-rd-v0.2.10 (#63946, run 46234105091) by URL, sha256, size and checksums.txt, baked in role desktop", () => {
     const pinned = readInputsLock().programs.find((p) => p.name === "cmux-rd")!;
     expect(pinned).toMatchObject({ ...cmuxRdReleaseShape("0.2.10"), sha256: "d806b41d4d3940743592b8debe728afe8d7e4f0bcf46be19066ab114c3c1a11c", size: 13309333 });
-    // The release is out, so the pending-release marker is gone.
-    expect(pinned.pendingRelease).toBeUndefined();
+    // cmux-rd 0.2.11 (the WM-race fix) releases from its own merge commit; the PR that pins it clears this marker.
+    expect(pinned.pendingRelease).toBe("0.2.11");
     expect(pinned.firstUse).toBeUndefined();
     expect(bakedPrograms(readInputsLock()).map((p) => p.name)).toContain("cmux-rd");
   });

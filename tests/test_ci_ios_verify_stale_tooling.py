@@ -51,6 +51,15 @@ class StaleTooling(unittest.TestCase):
     def test_exit_code_is_distinct(self):
         self.assertNotIn(ios_verify.STALE_TOOLING_EXIT, (0, 1, ios_verify.UNSIGNED_EXIT))
 
+    def test_auto_workflow_keeps_a_stale_head_off_the_base_reds(self):
+        # A stale PR head is the PR's state: red here put the workflow on NOW as a base red (run 46237383819).
+        wf = (Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next-ios-verify-auto.yml").read_text()
+        branch = f'if [[ "$rc" == {ios_verify.STALE_TOOLING_EXIT} ]]; then'
+        self.assertIn(branch, wf)
+        tail = wf.split(branch, 1)[1]
+        self.assertLess(tail.index("exit 0"), tail.index("fi\n"))
+        self.assertLess(wf.index(branch), wf.index('[[ "$rc" -le 1 ]] ||'))
+
 
 if __name__ == "__main__":
     unittest.main()
