@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Exec } from "./cloud-journey";
-import { retryTransient } from "./tailnet-move-vms";
+import { retryTransient, retryTransientCall } from "./tailnet-move-vms";
 
 const ok = { code: 0, stdout: "hi", stderr: "" };
 
@@ -45,4 +45,11 @@ describe("retryTransient", () => {
     await expect(retryTransient(exec, 30, 10)("true", 1000)).rejects.toThrow("vm_unavailable");
     expect(calls).toBeGreaterThan(1);
   });
+});
+
+test("retryTransientCall retries a thrown 502 vm_unavailable from a non-exec call (fs/write)", async () => {
+  let n = 0;
+  const v = await retryTransientCall("fs/write", async () => { if (++n < 2) throw new Error("b: fs/write key: HTTP 502 vm_unavailable"); return "ok"; }, 1_000, 1);
+  expect(v).toBe("ok");
+  expect(n).toBe(2);
 });
