@@ -335,3 +335,56 @@ fn a_named_last_resort_host_takes_only_captures_and_builds() {
     assert_eq!(last_resort_refusal(Some(&reg), "lane", Work::Agent), None);
     assert_eq!(last_resort_refusal(None, "spare", Work::Agent), None);
 }
+
+fn leo_mac() -> Value {
+    json!({"machines": {"mac": {"interactive": true}, "box": {"lanes": {"max_lanes": 6}}}})
+}
+
+/// An agent's helper with no host leaves a machine a person works at; anything that binds it
+/// here (a host, a checkout, a fork or named parent, the person starting it, the off switch),
+/// or a machine no registry marks interactive, keeps today's start here.
+#[test]
+fn an_agents_helper_leaves_a_persons_machine_unless_bound_here() {
+    let reg = leo_mac();
+    let agent = SubsessionAsk { agent: true, ..Default::default() };
+    assert!(subsession_off_here(Some(&reg), "mac", agent, false));
+    for kept in [
+        SubsessionAsk { host: true, ..agent },
+        SubsessionAsk { here_files: true, ..agent },
+        SubsessionAsk { fork: true, ..agent },
+        SubsessionAsk { agent: false, ..agent },
+    ] {
+        assert!(!subsession_off_here(Some(&reg), "mac", kept, false), "{kept:?}");
+    }
+    assert!(!subsession_off_here(Some(&reg), "mac", agent, true), "off switch");
+    assert!(!subsession_off_here(Some(&reg), "box", agent, false), "a fleet host");
+    assert!(!subsession_off_here(None, "mac", agent, false), "no registry: no change");
+}
+
+/// The fleet host is `pick`'s peer; a pick of this machine, or none, keeps the start here.
+#[test]
+fn the_fleet_host_is_picks_peer_only() {
+    assert_eq!(fleet_pick(&json!({"pick": "box", "local": false})), Some("box".into()));
+    assert_eq!(fleet_pick(&json!({"pick": "mac", "local": true})), None);
+    assert_eq!(fleet_pick(&json!({"pick": null, "why": "no host"})), None);
+}
+
+/// The lane's number: of a coordinator's typical helper starts on an interactive machine, how
+/// many stay on it. Before this change every one did (`subsession_host` placed all here).
+#[test]
+fn helper_starts_on_an_interactive_machine_before_and_after() {
+    let reg = leo_mac();
+    let starts = [
+        SubsessionAsk { agent: true, ..Default::default() },
+        SubsessionAsk { agent: true, ..Default::default() },
+        SubsessionAsk { agent: true, ..Default::default() },
+        SubsessionAsk { agent: true, ..Default::default() },
+    ];
+    let stays =
+        starts.iter().filter(|a| !subsession_off_here(Some(&reg), "mac", **a, false)).count();
+    eprintln!(
+        "helper starts left on the interactive machine: before {n}/{n}, after {stays}/{n}",
+        n = starts.len()
+    );
+    assert_eq!(stays, 0);
+}

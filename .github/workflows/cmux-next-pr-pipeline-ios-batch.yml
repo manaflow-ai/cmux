@@ -22,7 +22,7 @@ on:
         type: string
         default: ""
       only:
-        description: "The one job id to run (a bisect probe): ios (the picker and both legs: ios-kit reads the macOS leg's verdict). Empty: every job."
+        description: "The one job id to run (a bisect probe): ios (the picker and both legs: ios-kit reads the macOS leg's verdict), or ios-macos (that leg alone). Empty: every job."
         type: string
         default: ""
       base:
@@ -261,7 +261,8 @@ jobs:
   # this job's name (a caller's `<suite> / ios macos` too).
   ios-macos:
     name: ios macos
-    if: ${{ (inputs.only == '' || inputs.only == 'ios') && github.repository == 'manaflow-ai/cmux' }}
+    # Why: a probe of a red `ios macos` (only ios-macos) runs this job alone, not the simulator leg too.
+    if: ${{ (inputs.only == '' || inputs.only == 'ios' || inputs.only == 'ios-macos') && github.repository == 'manaflow-ai/cmux' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_BLACKSMITH_MACOS == 'on' && fromJSON(vars.RUNNER_POOLS).macos_26 || vars.CI_OVERFLOW_MAC || 'cmux-mac' }}
     # pr-pipeline.yml's bound for the same job.
     timeout-minutes: 70

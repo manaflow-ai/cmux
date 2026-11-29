@@ -54,13 +54,13 @@ pub(super) fn own_view_detach_target(
         None => mux.terminal_participant_member(participant)?,
     };
     (view.is_none()
-        && mux.control_clients.supports_capability(client, SIZING_VIEW_DETACH_CAPABILITY))
+        && mux.control_clients().supports_capability(client, SIZING_VIEW_DETACH_CAPABILITY))
     .then_some((client, placement))
 }
 
 /// `state` as `client` may read it (`open-device-kinds-v1`).
 pub(super) fn size_state_for_client(mux: &Mux, client: u64, state: &TerminalSizingState) -> Value {
-    let open = mux.control_clients.supports_capability(client, OPEN_DEVICE_KINDS_CAPABILITY);
+    let open = mux.control_clients().supports_capability(client, OPEN_DEVICE_KINDS_CAPABILITY);
     json!(state.for_client(open))
 }
 
@@ -91,7 +91,7 @@ pub(super) fn detach_actor(
     by: Option<TerminalDetachActor>,
 ) -> TerminalDetachActor {
     by.unwrap_or_else(|| {
-        let identity = mux.control_clients.sizing_identity(requester).unwrap_or_default();
+        let identity = mux.control_clients().sizing_identity(requester).unwrap_or_default();
         TerminalDetachActor {
             user_id: identity.user_id,
             display_name: identity.display_name,
@@ -138,11 +138,11 @@ fn disconnect_client_with_notice(
 ) -> bool {
     let (record, released_handoff) = {
         let _lifecycle = mux.lock_client_sizing_lifecycle();
-        let Some((record, released_handoff)) = mux.control_clients.remove(client) else {
+        let Some((record, released_handoff)) = mux.control_clients().remove(client) else {
             return false;
         };
         // Its size leases now bound the departed-view holds it sets (size_lease.rs).
-        mux.control_clients.size_leases.client_left(client);
+        mux.control_clients().size_leases.client_left(client);
         mux.remove_size_client_from_attached_surfaces(client, record.attached.keys().copied());
         (record, released_handoff)
     };
@@ -238,17 +238,17 @@ pub(super) fn complete_daemon_shutdown_after_ack(
         mux.cancel_daemon_handoff(requesting_client);
         return false;
     }
-    let restart = mux.control_clients.daemon_handoff_restart();
+    let restart = mux.control_clients().daemon_handoff_restart();
     let notice_for = |client: u64| {
         let negotiated =
-            mux.control_clients.supports_capability(client, DAEMON_SHUTDOWN_RESTART_CAPABILITY);
+            mux.control_clients().supports_capability(client, DAEMON_SHUTDOWN_RESTART_CAPABILITY);
         daemon_shutdown_notice(restart, negotiated)
     };
     let requester_notice_sent = writer
         .send_control(&notice_for(requesting_client))
         .and_then(|()| writer.flush_control(SHUTDOWN_ACK_FLUSH_TIMEOUT))
         .is_ok();
-    for peer in mux.control_clients.client_ids() {
+    for peer in mux.control_clients().client_ids() {
         if peer != requesting_client {
             let notice = notice_for(peer);
             disconnect_client_with_notice(
@@ -280,7 +280,7 @@ pub(super) fn detach_own_view(
     let notice = DetachNotice { reason: detach_reason::DISCONNECTED_BY, by: Some(by) };
     let mut event = detached_event_json(placement, &notice, None);
     event.insert("scope", json!("view"));
-    mux.control_clients.send_surface_event(owner, placement, None, &event);
+    mux.control_clients().send_surface_event(owner, placement, None, &event);
 }
 
 /// Disconnects one shared-sizing participant on behalf of `requester` (the
@@ -311,7 +311,7 @@ pub fn detach_size_participant(
         mux.detach_terminal_sub_view(placement, client, &view);
         mux.release_terminal_grid_holds(&[placement]);
         let notice = DetachNotice { reason: detach_reason::DISCONNECTED_BY, by: Some(by) };
-        mux.control_clients.send_surface_event(
+        mux.control_clients().send_surface_event(
             client,
             placement,
             None,
