@@ -539,15 +539,15 @@ async function run(): Promise<Reading> {
       seconds: SECONDS,
       records: sent,
       painter: PAINTER,
-//   hidden_page             --hidden-page ARM, a hidden chat page under the same replay (Leo: "Why should non visible
-//                           thing even affect the renderer thread anyways?"): off (the default: the shown pane), rebuild
-//                           (the page reads hidden from its first script, so hiddenRebuild.ts may reload a grown page) or
-//                           hold (hidden too, but its last-rebuild stamp is in the future, so it never rebuilds). A hidden
-//                           arm adds navigations, rebuild_lines (its `cmux.hiddenRebuild` console lines) and
-//                           renderer_process_cpu_pct (every renderer process's CPU over the window, CDP SystemInfo, which
-//                           a reload's new document or process still counts); its busy and CPU sum across reloads. Its
-//                           frame_* are not a visible-frame reading: a forced-hidden headless page still draws.
-//   bun bench/replay-under-load.bench.ts [--log FILE] [--rate 40] [--seconds 60] [--warm 5] [--out FILE] [--profile]
+      //   hidden_page             --hidden-page ARM, a hidden chat page under the same replay (Leo: "Why should non visible
+      //                           thing even affect the renderer thread anyways?"): off (the default: the shown pane), rebuild
+      //                           (the page reads hidden from its first script, so hiddenRebuild.ts may reload a grown page) or
+      //                           hold (hidden too, but its last-rebuild stamp is in the future, so it never rebuilds). A hidden
+      //                           arm adds navigations, rebuild_lines (its `cmux.hiddenRebuild` console lines) and
+      //                           renderer_process_cpu_pct (every renderer process's CPU over the window, CDP SystemInfo, which
+      //                           a reload's new document or process still counts); its busy and CPU sum across reloads. Its
+      //                           frame_* are not a visible-frame reading: a forced-hidden headless page still draws.
+      //   bun bench/replay-under-load.bench.ts [--log FILE] [--rate 40] [--seconds 60] [--warm 5] [--out FILE] [--profile]
       frames,
       frame_p50_ms: quantile(counts, 0.5),
       frame_p95_ms: enough ? quantile(counts, 0.95) : null,
