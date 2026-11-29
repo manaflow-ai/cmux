@@ -433,7 +433,7 @@ impl Hub {
         };
         let as_harness = as_harness_of(params);
         self.receive_admission(&manifest, guard.as_ref(), as_harness, true).await?;
-        let mut answer = json!({"takes": true, "sessionId": manifest["sessionId"]});
+        let mut answer = json!({"takes": true, "sessionId": manifest.get("sessionId")});
         // The recorded env a start here would lack, said before the source freezes anything
         // (`transfer_env_ask.rs`): a statement, never a refusal.
         let lacking = self.env_lacking_here(&manifest, as_harness).await;
