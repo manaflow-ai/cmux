@@ -2291,6 +2291,7 @@ try {
         polling: 250,
       });
       if (castCdp) await castCdp.send("Page.stopScreencast").catch(() => undefined);
+      if (process.env.RENDER_TRACE === "1") console.log("PANE_TRACE " + JSON.stringify(await page.evaluate(() => (window as unknown as { __paneTrace?: unknown[] }).__paneTrace ?? [])));
       if (TRACE) console.log(`${mode} relaunch bottom band:\n  ${(await page.evaluate(bottomBand)).join("\n  ")}`);
       if (WIRE_TRACE) {
         // The page's own launch marks (perf.ts `launchTimeline`), on the same clock as the wire lines.

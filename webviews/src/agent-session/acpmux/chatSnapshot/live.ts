@@ -303,10 +303,12 @@ export function swapChatSnapshot(doc: Document = document): void {
     const waited = performance.now() - start;
     const matched = !host.shadowRoot || !root || liveMatchesCopy(host.shadowRoot, root);
     if (!matched && waited < SWAP_MATCH_MS) {
+      ((window as unknown as { __paneTrace?: unknown[] }).__paneTrace ??= []).push({ k: "NOMATCH", t: Math.round(performance.now()) });
       view.requestAnimationFrame(step);
       return;
     }
     const held = { ms: waited, matched };
+    ((window as unknown as { __paneTrace?: unknown[] }).__paneTrace ??= []).push({ k: "STEP", t: Math.round(performance.now()), m: matched, band: liveStepsBack(doc) });
     if (!liveStepsBack(doc)) {
       removeChatSnapshot(doc, held);
       return;
@@ -316,6 +318,7 @@ export function swapChatSnapshot(doc: Document = document): void {
     let frame: number | undefined;
     const check = () => {
       frame = undefined;
+      ((window as unknown as { __paneTrace?: unknown[] }).__paneTrace ??= []).push({ k: "BAND", t: Math.round(performance.now()), b: liveStepsBack(doc) });
       if (!liveStepsBack(doc)) removeChatSnapshot(doc, { ms: performance.now() - start, matched });
     };
     // Rows land as markup and move as style (VirtualTranscript places them absolutely): one read

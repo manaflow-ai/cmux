@@ -14,6 +14,29 @@ import type { StringKey } from "./i18n";
 import { trustRefusal } from "./trustRefusal";
 import { knownRefusalText } from "./transportErrors";
 
+import { useState as __reactUseState, useCallback as __reactUseCallback, useSyncExternalStore as __reactUseSyncExternalStore, useRef as __reactUseRef } from "react";
+import type * as React from "react";
+
+// TRACE-HACK
+const __tw = window as unknown as { __paneTrace?: unknown[] };
+function useStateL<T>(site: string, init?: T | (() => T)): [T, React.Dispatch<React.SetStateAction<T>>] {
+  const [v, set] = __reactUseState(init as T);
+  const vRef = __reactUseRef(v);
+  vRef.current = v;
+  const traced = __reactUseCallback((next: React.SetStateAction<T>) => {
+    (__tw.__paneTrace ??= []).push({ k: "set", site, t: Math.round(performance.now()), d: typeof next === "function" ? "fn" : Object.is(next, vRef.current) ? "same" : "diff" });
+    if (typeof next === "function") { const f = next as (p: T) => T; set(((prev: T) => { const r = f(prev); if (!Object.is(r, prev)) (__tw.__paneTrace ??= []).push({ k: "fnchg", site, t: Math.round(performance.now()) }); return r; }) as React.SetStateAction<T>); }
+    else set(next);
+  }, [set]);
+  return [v, traced];
+}
+function useSyncExternalStoreL<T>(site: string, sub: (cb: () => void) => () => void, get: () => T, server?: () => T): T {
+  const v = __reactUseSyncExternalStore(sub, get, server);
+  const last = __reactUseRef<T>(v);
+  if (last.current !== v) { (__tw.__paneTrace ??= []).push({ k: "store", site, t: Math.round(performance.now()) }); last.current = v; }
+  return v;
+}
+
 /// The chat's trust question: "ask" while the folder reads as unknown for the chat's agent, then
 /// the user's answer with its Undo, or "failed" when saving it didn't. `repo`: the repository
 /// holding the folder (the question offers to trust it whole); `via`: the folder the answer was
@@ -337,7 +360,7 @@ export function useFolderTrustAsk(
   const visitWasUnbound = visitValue === undefined;
   // The first render starts with what the chat-change branch below would draw for it: setting that
   // in the first render ran the pane's whole first render again (a render-phase update).
-  const [first] = useState(() => {
+  const [first] = useStateL("T340", () => {
     const folder = chat.cwd;
     const trust = folder && canAnswer && local ? knownTrust().get(folder) : undefined;
     const seeded = trust ?? (folder && local ? agentHomeTrust(folder) : undefined);
@@ -353,19 +376,19 @@ export function useFolderTrustAsk(
       },
     };
   });
-  const [ask, setAsk] = useState<FolderTrustAsk | undefined>(first.ask);
-  const [trusted, setTrusted] = useState(first.trusted);
-  const [scope, setScope] = useState<TrustScope | undefined>(first.scope);
-  const [justTrusted, setJustTrusted] = useState(false);
-  const [revision, setRevision] = useState(0);
+  const [ask, setAsk] = useStateL<FolderTrustAsk | undefined>("T356", first.ask);
+  const [trusted, setTrusted] = useStateL("T357", first.trusted);
+  const [scope, setScope] = useStateL<TrustScope | undefined>("T358", first.scope);
+  const [justTrusted, setJustTrusted] = useStateL("T359", false);
+  const [revision, setRevision] = useStateL("T360", 0);
   const bumpRevision = useCallback(() => setRevision((value) => value + 1), []);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const [reading, setReading] = useState(first.reading);
+  const [reading, setReading] = useStateL("T363", first.reading);
   /// Bumped by `recheck` (acpmux refused a prompt the pane did not hold): read the folder again.
-  const [reads, setReads] = useState(0);
+  const [reads, setReads] = useStateL("T365", 0);
   /// The folder acpmux named in a trust refusal for this chat, and the prompt to send after Trust.
 
-  const [refusal, setRefusal] = useState<{ sessionId?: string; cwd?: string; authorityEpoch: number }>();
+  const [refusal, setRefusal] = useStateL<{ sessionId?: string; cwd?: string; authorityEpoch: number }>("T368", );
   /// Each chat's refused prompt, sent again after Trust there: another chat's refusal keeps its own.
   /// Each is kept until Trust has saved and no folder choice or auth refusal holds the chat.
   /// Keyed by chat and visit (`retryKey`): fresh chats share no session id, so each keeps its own.
@@ -440,6 +463,7 @@ export function useFolderTrustAsk(
   const chatKey = chatKeyOf(authorityEpoch, sessionId, cwd, family, canAnswer, local, visitValue);
   const folderKey = folderKeyOf(authorityEpoch, cwd, canAnswer, local);
   const owner = useRef({ key: chatKey, epoch: 0 });
+  { const w = window as unknown as { __paneTrace?: unknown[]; __lastKey?: string }; if (w.__lastKey !== chatKey + "|" + folderKey) { w.__lastKey = chatKey + "|" + folderKey; (w.__paneTrace ??= []).push({ k: "KEY", t: Math.round(performance.now()), chat: chatKey, folder: folderKey, auth: String(authorityValue) }); } }
   if (owner.current.key !== chatKey) owner.current = { key: chatKey, epoch: owner.current.epoch + 1 };
   const ownerEpoch = owner.current.epoch;
   const sameVisit = useCallback(
@@ -448,7 +472,7 @@ export function useFolderTrustAsk(
       (visitWasUnbound || (typeof visit === "function" ? visit() : visit) === visitValue),
     [ownerEpoch, visit, visitValue, visitWasUnbound],
   );
-  const [shownChat, setShownChat] = useState<{ chat: string; folder: string }>(first.shown);
+  const [shownChat, setShownChat] = useStateL<{ chat: string; folder: string }>("T451", first.shown);
   if (shownChat?.chat !== chatKey) {
     const sameFolder = shownChat?.folder === folderKey;
     setShownChat({ chat: chatKey, folder: folderKey });
