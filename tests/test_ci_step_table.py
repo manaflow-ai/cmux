@@ -1817,6 +1817,23 @@ class SetupTest(unittest.TestCase):
         leg = next(leg for leg in job["strategy"]["matrix"]["include"] if leg["job"] == "linux")
         self.assertLessEqual(budgets[1] + 5, leg["minutes"])
 
+    def test_the_post_merge_linux_batch_gives_its_alone_steps_a_budget(self) -> None:
+        # Batch linux rows ran every alone step serially on a red job: 176 and 207+ min, the second cancelled with
+        # no verdict (jobs 141198680755, 141246839536).
+        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-pr-pipeline-linux-batch.yml").read_text())
+        job = wf["jobs"]["linux"]
+        run = next(s for s in job["steps"] if str(s.get("name", "")).startswith("Run the routed"))
+        self.assertEqual(job["env"]["CI_RUN_ALONE_ON_RED"], "1")
+        self.assertEqual(run["env"]["CI_ALONE_TURN"], "${{ github.run_number }}")
+        self.assertIn("CI_ALONE_DEADLINE=$(( $(date +%s) + CI_ALONE_BUDGET_MINUTES * 60 ))", run["run"])
+        m = re.search(r"\|\| '(\d+)' \}\}$", run["env"]["CI_ALONE_BUDGET_MINUTES"])
+        self.assertIsNotNone(m, run["env"]["CI_ALONE_BUDGET_MINUTES"])
+        # Inside post_merge_batch.py's bound for a running batch with no judge, with the parallel steps' time to spare.
+        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import post_merge_batch
+        self.assertLessEqual(int(m.group(1)) + 60, post_merge_batch.RUNNING_STALL_MINUTES)
+        self.assertLess(ci_steps.ALONE_MIN_LEFT, int(m.group(1)) * 60)
+
     def test_a_failed_alone_step_skips_the_alone_steps_after_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             body = ('[step.first]\njob = "linux"\nalone = true\nrun = "exit 2"\n'
