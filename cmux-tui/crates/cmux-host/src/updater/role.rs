@@ -88,7 +88,11 @@ pub(super) const IDLE_INTERVAL: Duration = Duration::from_secs(30 * 60);
 pub(super) fn read_channel_look(outcome: &Outcome) -> bool {
     matches!(
         outcome,
-        Outcome::Current(_) | Outcome::Older | Outcome::RolledBackBefore | Outcome::Failed(_)
+        Outcome::Current(_)
+            | Outcome::Older
+            | Outcome::RolledBackBefore
+            | Outcome::Staged(_)
+            | Outcome::Failed(_)
     )
 }
 
@@ -940,6 +944,8 @@ pub enum Outcome {
     Current(String),
     Older,
     RolledBackBefore,
+    /// The channel's staged rollout does not cover this machine yet.
+    Staged(String),
     Busy(Vec<String>),
     /// The flip happened; this process is about to be restarted.
     Updating(String),
@@ -953,6 +959,7 @@ impl Outcome {
             Outcome::Current(commit) => format!("current ({commit})"),
             Outcome::Older => "the channel's build is older than the one applied here".to_owned(),
             Outcome::RolledBackBefore => "the channel's build was rolled back here".to_owned(),
+            Outcome::Staged(why) => why.clone(),
             Outcome::Busy(names) => format!("waiting for idle: {}", names.join(", ")),
             Outcome::Updating(commit) => format!("updating to {commit}"),
             Outcome::Failed(why) => format!("failed: {why}"),
@@ -967,6 +974,7 @@ impl Outcome {
             Outcome::Current(_) => "current",
             Outcome::Older => "older",
             Outcome::RolledBackBefore => "rolled-back-before",
+            Outcome::Staged(_) => "staged",
             Outcome::Busy(_) => "busy",
             Outcome::Updating(_) => "updating",
             Outcome::Failed(_) => "failed",
@@ -1099,6 +1107,7 @@ fn check_inner(
         Ok(Decision::Current) => return Outcome::Current(payload.commit),
         Ok(Decision::Older) => return Outcome::Older,
         Ok(Decision::RolledBack) => return Outcome::RolledBackBefore,
+        Ok(Decision::Staged(why)) => return Outcome::Staged(why),
         Err(e) => return Outcome::Failed(e),
     };
     match busy_sessions(paths) {
@@ -1226,6 +1235,7 @@ pub fn adopt(paths: &Paths) -> Outcome {
         Ok(Decision::Current) => return Outcome::Current(payload.commit),
         Ok(Decision::Older) => return Outcome::Older,
         Ok(Decision::RolledBack) => return Outcome::RolledBackBefore,
+        Ok(Decision::Staged(why)) => return Outcome::Staged(why),
         Err(e) => return Outcome::Failed(e),
     };
     if let Err(e) = stage(paths, &plan) {
@@ -1271,6 +1281,7 @@ pub fn install_pinned(paths: &Paths, file: &Path, commit: &str, committed_at: u6
         Ok(Decision::Current) => return Outcome::Current(pinned.commit),
         Ok(Decision::Older) => return Outcome::Older,
         Ok(Decision::RolledBack) => return Outcome::RolledBackBefore,
+        Ok(Decision::Staged(why)) => return Outcome::Staged(why),
         Err(e) => return Outcome::Failed(e),
     };
     if !store::has_entry(paths, &pinned.sha256, CMUX_TUI)
@@ -1293,6 +1304,10 @@ pub fn install_pinned(paths: &Paths, file: &Path, commit: &str, committed_at: u6
 /// records the update as pending, arms the guard, relinks the work link, flips
 /// `/opt/cmux/current` and restarts the services. `what` names the verb in the log.
 fn flip_and_restart(paths: &Paths, plan: Plan, what: &str) -> Outcome {
+    // Honors no hold, but a chat whose launch credential only acpmux's memory keeps still gets its
+    // agent woken first, so the restart does not sign it out (cmux#57418: the app's update on every
+    // reconnect, a resumed VM's, restarted acpmux under a sleeping Claude chat: "Not logged in").
+    wake_credentials_before_restart(what);
     let pending = plan.pending(now());
     if let Err(e) = save_pending(paths, &pending) {
         return Outcome::Failed(format!("recording the update: {e}"));
@@ -1712,17 +1727,41 @@ fn acpmux_busy_before_flip() -> Result<Vec<String>, String> {
     let began = Instant::now();
     CREDENTIAL_WAKES.lock().unwrap_or_else(|e| e.into_inner()).before_flip(
         acpmux_look,
-        |id| {
-            if stopped() || began.elapsed() >= WAKES_WITHIN {
-                return credential_wake::Woke::NotReached;
-            }
-            match acpmux(&["--json", "session", "wake", id]) {
-                Some((ok, reply)) => credential_wake::woke(ok, &reply),
-                None => credential_wake::Woke::Failed,
-            }
-        },
+        |id| wake_session(id, began),
         log,
     )
+}
+
+/// One round of [`acpmux_busy_before_flip`]'s wakes for a flip that waits for nothing
+/// ([`flip_and_restart`]): every chat whose launch credential only acpmux's memory holds gets its agent
+/// started on it, within [`WAKES_WITHIN`], so the new acpmux adopts that agent and reads the credential
+/// back. A wake that fails or is not reached is logged, and the flip goes anyway.
+fn wake_credentials_before_restart(what: &str) {
+    let ls = match acpmux_look() {
+        Ok((_, Some(ls))) => ls,
+        Ok((_, None)) => return,
+        Err(e) => return log(&format!("{what}: no credential wakes ({e})")),
+    };
+    let began = Instant::now();
+    let looked = CREDENTIAL_WAKES.lock().unwrap_or_else(|e| e.into_inner()).look(
+        &ls,
+        |id| wake_session(id, began),
+        log,
+    );
+    if !looked.holding.is_empty() {
+        log(&format!("{what} goes on; not woken: {}", looked.holding.join(", ")));
+    }
+}
+
+/// `acpmux session wake ID`, unless the updater was told to stop or the look's time ran out.
+fn wake_session(id: &str, began: Instant) -> credential_wake::Woke {
+    if stopped() || began.elapsed() >= WAKES_WITHIN {
+        return credential_wake::Woke::NotReached;
+    }
+    match acpmux(&["--json", "session", "wake", id]) {
+        Some((ok, reply)) => credential_wake::woke(ok, &reply),
+        None => credential_wake::Woke::Failed,
+    }
 }
 
 /// `systemctl --user is-active UNIT` in the work user's manager: its word.

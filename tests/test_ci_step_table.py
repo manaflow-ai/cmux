@@ -450,6 +450,12 @@ class NightlyGateTest(unittest.TestCase):
         self.assertEqual(hooks.run, "python3 tests/test_web_lint_prepush.py")
         self.assertNotIn("test_web_lint_prepush.py", types.run)
         self.assertIn("bun run typecheck", types.run)
+        # A pull request is charged only the type errors its merge adds (the merge parent's are the base's); a push
+        # keeps the plain check so the base tier's own verdict stays red (cmux#39287, run 46210538087).
+        self.assertIn('"${GITHUB_EVENT_NAME:-}" == pull_request', types.run)
+        self.assertIn("fast_gate_webviews_checks.py --no-install --repo .. --base", types.run)
+        self.assertIn("--only typecheck", types.run)
+        self.assertIn("scripts/ci/fast_gate_webviews_checks.py", types.inputs)
         # The real-push fixture suite exhausted 360 s alongside the routed checks (run 46167738798).
         # Keep it out of their shared pool, as the other integration suites already are.
         self.assertTrue(hooks.alone)
