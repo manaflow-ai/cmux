@@ -333,6 +333,33 @@ describe("the vm_create and vm_start lines", () => {
     }
   });
 
+  it("names a start's wait for a provider slot apart from the provider's start call", async () => {
+    await h.dispose();
+    const createAdmission = {
+      admit: async () => { await new Promise((resolve) => setTimeout(resolve, 40)); return { admitted: true as const, waitedMs: 40, inFlight: 1, queued: 0 }; },
+      release: async () => {},
+    };
+    await harness({ createAdmission });
+    const key = await h.addKey(TEAM, ["vm:write"]);
+    const vm = h.addVm(TEAM, "stopped");
+    const lines = await linesOf("vm_start", async () => {
+      expect((await h.request(`/v1/vms/${vm.vmId}/start`, bearer(key), { method: "POST" })).status).toBe(200);
+    });
+    expect(lines).toHaveLength(1);
+    expect(Number(lines[0]!["admitMs"])).toBeGreaterThanOrEqual(35);
+    expect(Number(lines[0]!["admitMs"])).toBeLessThanOrEqual(Number(lines[0]!["startMs"]));
+  });
+
+  it("names no slot wait where the environment has no provider queue", async () => {
+    const key = await h.addKey(TEAM, ["vm:write"]);
+    const vm = h.addVm(TEAM, "stopped");
+    const lines = await linesOf("vm_start", async () => {
+      expect((await h.request(`/v1/vms/${vm.vmId}/start`, bearer(key), { method: "POST" })).status).toBe(200);
+    });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toHaveProperty("admitMs");
+  });
+
   it("logs a start the provider refused, and nothing for a VM the caller does not own", async () => {
     const key = await h.addKey(TEAM, ["vm:write"]);
     const vm = h.addVm(TEAM, "stopped");
