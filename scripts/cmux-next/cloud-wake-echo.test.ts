@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { acceptance, causeOf, timingInvalid, pauseHeld, streakStop, IDLE_STREAK, earlyResume, pauseWithReconciliation, phasesOf, restoreParts, restoreSplit, runWakeEcho, settle, startWithRetry, summarize, wakeEchoMarkdown, type WakeCycle } from "./cloud-wake-echo.ts";
+import { acceptance, causeOf, timingInvalid, pauseHeld, streakStop, IDLE_STREAK, earlyResume, pauseWithReconciliation, phasesOf, restoreParts, restoreSplit, runWakeEcho, settle, startWithRetry, summarize, wakeEchoMarkdown, runnerNow, type WakeCycle } from "./cloud-wake-echo.ts";
 
 const cycle = (i: number, ok: boolean, marks: WakeCycle["marks_ms"]): WakeCycle => ({
   i, ok, error: ok ? "" : "boom", at: "", paused_ms: 1, answered_ms: 1, first_exec_ms: 1, offset_ms: 0, offset_rtt_ms: 1, offset_pre_ms: 0,
@@ -314,4 +314,11 @@ test("acceptance is p95 over every asked cycle: failed, invalid or unrun cycles 
   expect(md2).not.toContain("Updater swap");
   const md3 = wakeEchoMarkdown([ok(0, 900)], { asked: 1, daemon_before: "c6cd14b", daemon_after: "d788eb8" });
   expect(md3).toContain("**Updater swap during the run**: daemon c6cd14b -> d788eb8");
+});
+
+test("runnerNow only moves forward and sits on the epoch", () => {
+  const a = runnerNow();
+  const b = runnerNow();
+  expect(b).toBeGreaterThanOrEqual(a);
+  expect(Math.abs(a - Date.now())).toBeLessThan(60_000);
 });
