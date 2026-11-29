@@ -189,6 +189,32 @@ class GuardTests(unittest.TestCase):
         for leak in (TEAM, VM, logs.base.tag(TEAM), logs.base.tag(VM), "hunter2", "token=abc"):
             self.assertNotIn(leak, text)
 
+    def test_window_ranks_durable_object_cpu_by_rpc_method(self):
+        # Staging CloudDO answered "Durable Object is overloaded" in drill windows (2026-11-28): the window sums
+        # cpuTimeMs and wallTimeMs per shape and ranks the shapes in the header, so one read names the hot path.
+        def rpc(method, cpu, wall):
+            e = event("not json", status=200)
+            del e["$workers"]["event"]["request"], e["$workers"]["event"]["response"]
+            e["$workers"].update({"entrypoint": "CloudDO", "cpuTimeMs": cpu, "wallTimeMs": wall,
+                                  "event": {"rpcMethod": method}})
+            return e
+        evs = [rpc("machineGet", 3, 40), rpc("machineGet", 5, 60), rpc("advance", 120, 900),
+               rpc("team_abcdef12", 999, 1), rpc("has space", 999, 1)]
+        path = event_file({"service": PROD, "id": "window", "needles": "CloudDO"})
+        try:
+            code, _, _, upload = run_main(["--from", "2026-11-11T13:20:00Z", "--from-event", path],
+                                          response={"result": {"events": {"events": evs}}})
+        finally:
+            os.unlink(path)
+        self.assertEqual(code, 0)
+        _, header, rows = upload.call_args.args
+        ranked = [(r.get("rpc"), r["n"], r["cpu_ms"]) for r in header["cpu_by_shape"]]
+        self.assertEqual(ranked, [(None, 2, 1998), ("advance", 1, 120), ("machineGet", 2, 8)])
+        self.assertEqual({r.get("entry") for r in header["cpu_by_shape"]}, {"CloudDO"})
+        get = next(r for r in rows if r.get("rpc") == "machineGet")
+        self.assertEqual((get["n"], get["cpu_ms"], get["wall_ms"], get["cpu_max_ms"]), (2, 8, 100, 5))
+        self.assertNotIn("team_abcdef12", json.dumps([header, rows]))
+
     def test_cmux_vm_store_failure_keeps_its_sqlstate(self):
         # 2026-11-28 21:02Z: production "cmux-vm store query failed" rows read with no code; TOKEN dropped 53300.
         def store_line(code):
@@ -348,6 +374,33 @@ class GuardTests(unittest.TestCase):
         for leak in (TEAM, VM, snap, "snp_hunter2", "hunter2", "1795721451000"):
             self.assertNotIn(leak, text)
         self.assertEqual(logs.window_needle(["cloud.snapshot.census"]), "cloud.snapshot.census")
+
+    def test_team_read_keeps_a_machines_cleanup_events_with_tagged_ids_only(self):
+        # cmux-platform CloudCore.ts: test reap, retention and purge write `{"event": ...}` lines; staging run
+        # 46197588168 kept 0 rows while its header counted 433 cloud.machine.test_reaped among the dropped.
+        stream = "cloud:" + TEAM
+        reaped = event({"level": "warn", "event": "cloud.machine.test_reaped", "stream": stream, "team": TEAM,
+                        "machine": VM, "name": "hunter2 box", "created_at": 1795721451000,
+                        "expires_at": 1795721452000, "origin": "Hunter2 CI"})
+        due = event({"level": "warn", "event": "cloud.machine.test_reap_due", "stream": stream, "team": TEAM,
+                     "machine": VM, "name": "hunter2", "created_at": 1795721451000, "hours": 6, "mode": "warn"})
+        purged = event({"event": "cloud.machine.purged", "reason": "cloud.quota.vm_limit", "stream": stream, "team": TEAM,
+                        "machine": VM, "deleted_at": 1795721451000, "status": "paused", "refused": None})
+        evict = event({"level": "warn", "event": "cloud.machine.evict_due", "stream": stream, "team": TEAM,
+                       "machine": VM, "reason": "Hunter2 words", "evict_at": 1795721451000, "mode": "sometimes"})
+        head, rows = logs.publish([reaped, due, purged, evict], ["cloud.machine"], TEAM)
+        tags = {"team": logs.base.tag(TEAM), "machine": logs.base.tag(VM), "stream": logs.base.tag(stream)}
+        self.assertEqual([r["log"] for r in rows], [
+            {"event": "cloud.machine.test_reaped", **tags, "has_expiry": True},
+            {"event": "cloud.machine.test_reap_due", **tags, "hours": 6, "mode": "warn"},
+            {"event": "cloud.machine.purged", **tags, "reason": "cloud.quota.vm_limit", "status": "paused"},
+            {"event": "cloud.machine.evict_due", **tags},
+        ])
+        self.assertNotIn("unlisted_msgs", head)
+        text = json.dumps(rows) + json.dumps(head)
+        for leak in (TEAM, VM, stream, "hunter2", "Hunter2", "1795721451000", "1795721452000"):
+            self.assertNotIn(leak, text)
+        self.assertEqual(logs.window_needle(["cloud.machine.test_reaped"]), "cloud.machine.test_reaped")
 
     def test_cmux_vm_window_keeps_the_create_queues_fields(self):
         # cmux#61073 limits/create-admission.ts: a refused create's line and a create sent without the queue.
