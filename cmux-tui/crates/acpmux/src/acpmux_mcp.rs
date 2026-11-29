@@ -182,9 +182,9 @@ fn base_tools() -> Value {
                 "type": "object",
                 "properties": {
                     "thread": {"type": "string", "description": "threadId from a notice or the thread list."},
-                    "unread": {"type": "boolean", "description": "List only threads with unread messages."},
-                    "from": {"type": "string", "description": "List only threads from this sender: a name, HOST/NAME or session id."},
-                    "limit": {"type": "integer", "minimum": 1, "description": "List at most this many threads, newest first as listed; the answer says how many more match."}
+                    "unread": {"type": "boolean", "description": "Only threads with unread messages."},
+                    "from": {"type": "string", "description": "Only threads from this sender (name, HOST/NAME or id)."},
+                    "limit": {"type": "integer", "minimum": 1, "description": "At most this many threads, newest first; the answer counts the rest."}
                 }
             }
         },

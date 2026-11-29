@@ -149,8 +149,7 @@ pub fn apply(checkout: &Path, delta: &TreeDelta) -> Result<usize, String> {
     use std::os::unix::fs::PermissionsExt as _;
     let at = |p: &B64| checkout.join(std::ffi::OsStr::from_bytes(&p.0));
     let chmod = |path: &Path, mode: u32| {
-        crate::home_fs::set_mode(path, mode)
-            .map_err(|e| format!("chmod {}: {e}", path.display()))
+        crate::home_fs::set_mode(path, mode).map_err(|e| format!("chmod {}: {e}", path.display()))
     };
     let mut changed = 0;
     let mut dirs: Vec<&PathMode> = delta.dirs.iter().collect();

@@ -27,8 +27,8 @@ pub(super) fn tools() -> Vec<Value> {
                     "sessions": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "The sessions to watch: names, ids or host/name."},
                     "to": {"type": "string", "description": "The session to wake (default: this chat)."},
                     "until": {"type": "array", "items": {"type": "string", "enum": ["ready", "permission", "done", "closed"]}, "description": "States that wake it (default ready and permission)."},
-                    "match": {"type": "string", "description": "Only a turn whose transcript contains this text wakes it, such as BLOCKER. A turn that had ended before the watch was added never matches."},
-                    "matchIn": {"type": "string", "enum": ["turn", "reply", "replyStart"], "description": "Where match is looked for: turn (default, any reply text of the turn), reply (only the turn's final reply, after its last tool call: interim text never spends it), replyStart (the final reply begins with it)."},
+                    "match": {"type": "string", "description": "Only a turn whose transcript has this text (e.g. BLOCKER) wakes it; never one that ended before the watch."},
+                    "matchIn": {"type": "string", "enum": ["turn", "reply", "replyStart"], "description": "turn (default): any reply text; reply: only the final reply, after its last tool call; replyStart: the final reply begins with it."},
                     "at": {"type": "string", "description": "Wake at this time: RFC 3339 or +30m. With every, the first fire."},
                     "every": {"type": "string", "description": "Wake every period, such as 30m or 1d."},
                     "end": {"type": "string", "description": "With every: stop after this time."},
@@ -38,7 +38,7 @@ pub(super) fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "watch_ls",
-            "description": "List the watches on this machine and the wakes they still owe: a wake is listed with its outbox state (queued, delivering, failed) until the recipient accepts it.",
+            "description": "List this machine's watches and the wakes they owe, each with its outbox state (queued, delivering, failed) until accepted.",
             "inputSchema": {"type": "object", "properties": {}}
         }),
         json!({
