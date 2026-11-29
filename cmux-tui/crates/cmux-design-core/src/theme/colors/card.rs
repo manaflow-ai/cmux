@@ -45,7 +45,7 @@ impl CardMaterial {
     /// `opacity(fill:inks:minimumOpacity:)` (CardMaterial.swift:66-76): the first whole percent
     /// from the minimum at which every ink reads over black and over white; else 1.
     pub fn opacity(fill: Rgb, inks: &[Rgb], minimum_opacity: f64) -> f64 {
-        let start = (minimum_opacity.max(0.0).min(1.0) * 100.0).round() as i64;
+        let start = (minimum_opacity.clamp(0.0, 1.0) * 100.0).round() as i64;
         for percent in start..100 {
             let alpha = percent as f64 / 100.0;
             let tint = fill.with_alpha(alpha);

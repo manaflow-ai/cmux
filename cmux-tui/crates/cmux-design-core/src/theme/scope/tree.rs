@@ -61,7 +61,7 @@ impl PinState {
 /// A tint a scope keeps (`pinBackdropTint`, `setWindowBackdropTint`, ThemeScope.swift:131,141):
 /// a non-finite tint follows the work's, else it clamps to 0...`maximumWorkspaceTint`.
 pub fn clamp_tint(tint: Option<f64>) -> Option<f64> {
-    tint.and_then(|t| t.is_finite().then(|| t.max(0.0).min(MAXIMUM_WORKSPACE_TINT)))
+    tint.and_then(|t| t.is_finite().then(|| t.clamp(0.0, MAXIMUM_WORKSPACE_TINT)))
 }
 
 /// One scope's own state.
@@ -139,6 +139,9 @@ pub struct ScopeResolved {
     pub theme_accent_source: AccentSource,
 }
 
+/// One link a scope chain follows: to the parent or to the shown scope.
+type Step = fn(&ScopeNode) -> Option<usize>;
+
 /// A scope tree.
 pub struct ScopeTree<'a> {
     nodes: &'a [ScopeNode],
@@ -154,8 +157,7 @@ impl<'a> ScopeTree<'a> {
             {
                 return Err(bad("index out of range", i));
             }
-            let steps: [(&str, fn(&ScopeNode) -> Option<usize>); 2] =
-                [("parent", |n| n.parent), ("shown", |n| n.shown)];
+            let steps: [(&str, Step); 2] = [("parent", |n| n.parent), ("shown", |n| n.shown)];
             for (step, next) in steps {
                 let mut at = next(node);
                 let mut hops = 0;
