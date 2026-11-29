@@ -26,6 +26,12 @@
 //! chat starts from its saved one: a restart reads on from where the last daemon stopped, so its
 //! counts are known on its first pass. A saved tracker of a chat no pass reads goes with the
 //! hourly sweep ([`sweep_saved`]).
+//!
+//! Before the first whole pass finishes, a daemon's first read also seeds the stats of each chat
+//! whose saved tracker read every file to its present end ([`Tracker::settled`]): no file was
+//! written since, so those counts are the truth without reading a transcript, and a host too
+//! loaded for its first pass to finish in [`READ_WAIT`] still answers them. A chat whose
+//! transcript grew since its save waits for the pass, as before.
 
 use super::{Hub, Session};
 use crate::protocol::session::UsageStats;
@@ -174,6 +180,9 @@ pub(crate) struct UsageCache {
     warm: Arc<AtomicBool>,
     /// A pass started behind a read is queued or running: another read starts none.
     behind: AtomicBool,
+    /// The cold read's seed from the saved trackers started ([`Hub::seed_usage_from_saved`]):
+    /// it runs once a daemon.
+    seeded: AtomicBool,
     /// The catalog's prices and windows, built once per catalog in use: every turn's end reads
     /// its chat's usage, and rebuilding them from the whole catalog each time was 8.5% of a
     /// host's CPU in a 2,000-chat prompt burst (coord-sim fan-in ramp, 2026-11-25).
@@ -206,6 +215,7 @@ impl Default for UsageCache {
             dirty: AtomicBool::new(false),
             warm: Arc::new(AtomicBool::new(false)),
             behind: AtomicBool::new(false),
+            seeded: AtomicBool::new(false),
             models: StdMutex::new(None),
             launch_envs: StdMutex::new(HashMap::new()),
             #[cfg(test)]
@@ -360,10 +370,89 @@ impl Hub {
             let pass = self
                 .scope
                 .spawn_named("usage-first-pass", async move { hub.refresh_usage_stats().await });
-            let _ = tokio::time::timeout(READ_WAIT, pass).await;
+            // The chats nothing was written to since their save answer at once, whatever the
+            // pass takes; one the seed finds after the wait tells its own row.
+            let deadline = tokio::time::Instant::now() + READ_WAIT;
+            if !self.usage_stats.seeded.swap(true, Ordering::SeqCst) {
+                let hub = self.clone();
+                let seed = self
+                    .scope
+                    .spawn_named("usage-seed", async move { hub.seed_usage_from_saved().await });
+                let _ = tokio::time::timeout_at(deadline, seed).await;
+            }
+            let _ = tokio::time::timeout_at(deadline, pass).await;
             return;
         }
         self.revalidate_usage();
+    }
+
+    /// Seeds, before any whole pass finished, the stats of each chat a pass may read from its
+    /// saved tracker where every file it read is still the length it read it to
+    /// ([`Tracker::settled`]): one small file read and a few `stat`s a chat, no transcript read
+    /// and no launch env built. A chat that already has stats keeps them, and each seeded chat's
+    /// row is told. Its source carries no argv, so its launcher and autocompact read unknown
+    /// until the pass reads them.
+    pub(crate) async fn seed_usage_from_saved(&self) {
+        let Some(dir) = self.usage_stats.saved.clone() else { return };
+        let now = crate::store::now_ms();
+        let mut seeds = Vec::new();
+        for session in self.usage_candidates(now) {
+            let m = session.meta();
+            if m.status == SessionStatus::Closed && m.updated_at.saturating_add(DAY_MS) < now {
+                continue;
+            }
+            let Some(family) = transcript_family(m.family.as_deref().unwrap_or_default()) else {
+                continue;
+            };
+            let Some(sid) = m.agent_session_id.clone().filter(|s| !s.is_empty()) else { continue };
+            let source = Source {
+                family: family.to_owned(),
+                agent_session_id: sid,
+                cwd: m.cwd.clone(),
+                created_at: m.created_at,
+                argv: None,
+                env: Default::default(),
+                unprompted: false,
+            };
+            seeds.push((m.id.clone(), source));
+        }
+        if seeds.is_empty() {
+            return;
+        }
+        let models = self.usage_models();
+        let (trackers, stats) = (self.usage_stats.trackers.clone(), self.usage_stats.stats.clone());
+        let task = tokio::task::spawn_blocking(move || {
+            let read_at = stats.lock().unwrap_or_else(|e| e.into_inner()).cache.stamp();
+            let mut found = Vec::new();
+            for (id, source) in &seeds {
+                let Some(path) = saved_path(&dir, id) else { continue };
+                let Some(mut tracker) = Tracker::load(&path) else { continue };
+                let Some(settled) = tracker.settled(source, now, &models) else { continue };
+                let mut tags = vec![UsageTag::Chat(id.clone())];
+                tags.extend(transcript_key(source).map(UsageTag::Transcript));
+                found.push((id.clone(), settled, tags));
+                // The pass goes on from this one rather than loading it again; a pass that
+                // holds the trackers loads its own.
+                if let Ok(mut held) = trackers.try_lock() {
+                    held.entry(id.clone()).or_insert(tracker);
+                }
+            }
+            let mut stats = stats.lock().unwrap_or_else(|e| e.into_inner());
+            let mut seeded = Vec::new();
+            for (id, settled, tags) in found {
+                if stats.get(&id).is_none() {
+                    stats.insert_at(id.clone(), settled, tags, read_at);
+                    seeded.push(id);
+                }
+            }
+            seeded
+        });
+        let Ok(seeded) = task.await else { return };
+        for id in &seeded {
+            if let Some(session) = self.session_by_id(id) {
+                self.events.row_changed(&session);
+            }
+        }
     }
 
     /// Starts a pass behind the read, unless one is queued or running: it runs only when due
