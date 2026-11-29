@@ -519,11 +519,15 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         #endif
         let sections: [ListSectionIDs]
         let plan: ListApplyPlan
+        // A reorder a scroll holds back: the list still shows `shownSections`, and the model has
+        // moved on from the order it held. A patched model's own moves are then not the edit from
+        // what is shown: its whole order is the target, diffed against `shownSections`.
+        let held = deferredSections != nil
         if let changedItems, !shownSections.isEmpty {
             // The shown sections, with only the moved items in new places: the changed items alone
             // are compared and redrawn (O(changed)).
-            sections = movedItems.isEmpty ? shownSections : next.sections
-            plan = ListApplyPlan(orderChanged: !movedItems.isEmpty, membershipChanged: false,
+            sections = movedItems.isEmpty && !held ? shownSections : next.sections
+            plan = ListApplyPlan(orderChanged: held ? sections != shownSections : !movedItems.isEmpty, membershipChanged: false,
                                  reconfigure: changedItems.filter { id in
                                      guard let before = items[id], let after = next.items[id] else { return false }
                                      return before != after
@@ -546,22 +550,18 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             deferredSections = sections
             deferredReorderCount += 1
             noteReorderCounts()
-            scheduleRestCheck()
+            watchForRest()
             reconfigureShown(plan.reconfigure)
             return
         }
-        if !plan.orderChanged, deferredSections != nil {
-            // Rows changed in place: the order the scroll holds stays deferred.
-            reconfigureShown(plan.reconfigure)
-            return
-        }
+        // At rest, or the model's order is the one shown again: nothing stays held.
         deferredSections = nil
         guard !plan.isEmpty || dataSource.snapshot().numberOfSections == 0 && !sections.isEmpty else { return }
         if plan.orderChanged, !plan.membershipChanged, !shownSections.isEmpty, isAtRestAtTop() {
             // At the top, at rest: a row moving to the top slides there.
             animated = !UIAccessibility.isReduceMotionEnabled
         }
-        applyOrder(sections, plan: plan, moved: changedItems != nil && shownMatchesSnapshot ? movedItems : nil, animated: animated)
+        applyOrder(sections, plan: plan, moved: changedItems != nil && !held ? movedItems : nil, animated: animated)
         // Changed rows: the cells on screen take their new value in place (only a
         // cell whose height changes asks the layout again); every other cell is
         // filled when it is dequeued or comes on screen. A `reconfigureItems`
@@ -635,12 +635,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         #endif
     }
 
-    /// The shown snapshot is in `shownSections`' order (no reorder is held back): a patched
-    /// model's moves apply to it as they are.
-    private var shownMatchesSnapshot: Bool { deferredSections == nil }
-
     /// The order a scroll held back (`applyPending`), applied when the scroll rests.
-    private var deferredSections: [ListSectionIDs]?
+    private var deferredSections: [ListSectionIDs]? {
+        didSet { if deferredSections == nil { stopWatchingForRest() } }
+    }
     /// Reorders held back while scrolling, and the applies that caught up at rest (tests).
     private(set) var deferredReorderCount = 0
     private(set) var restedApplyCount = 0
@@ -674,28 +672,34 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         return true
     }
 
-    /// A scroll the rig drives sets no dragging flags and ends no deceleration: look again once
-    /// the moving window has passed (DEBUG only; a finger's scroll ends in the delegate).
-    private func scheduleRestCheck() {
-        #if DEBUG
-        guard ListApplyProbe.shared.codeDrivenScroll, !restCheckScheduled else { return }
-        restCheckScheduled = true
+    /// A held order's backstop, in every build: a tap that stops a coast can end it with neither
+    /// `scrollViewDidEndDecelerating` nor `didEndDragging`, and a scroll the rig drives from code
+    /// ends neither. Checked every 0.1 s while an order waits (the Feed's `restTimer`); it applies
+    /// once the list no longer moves (the end callbacks, when they come, apply it first).
+    private var restTimer: Timer?
+    private func watchForRest() {
+        guard restTimer == nil else { return }
         // A run-loop timer in the common modes, not the main dispatch queue: code that spins the
         // run loop from inside a main-queue block (a test host, a modal) never drains that queue.
-        let timer = Timer(timeInterval: Self.movingWindow + 0.02, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.restCheckScheduled = false
-                if self.isScrolling(now: CACurrentMediaTime()) { self.scheduleRestCheck() } else { self.applyDeferredOrder() }
-            }
+        // The controller's deinit invalidates it.
+        let timer = Timer(timeInterval: Self.restCheckInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyDeferredOrder() }
         }
         RunLoop.main.add(timer, forMode: .common)
-        #endif
+        restTimer = timer
     }
 
-    #if DEBUG
-    private var restCheckScheduled = false
-    #endif
+    private func stopWatchingForRest() {
+        restTimer?.invalidate()
+        restTimer = nil
+    }
+
+    /// How often a held order looks for rest.
+    static let restCheckInterval: TimeInterval = 0.1
+
+    isolated deinit {
+        restTimer?.invalidate()
+    }
 
     #if DEBUG
     private func noteApply(started: CFTimeInterval, configuredBefore: Int) {
