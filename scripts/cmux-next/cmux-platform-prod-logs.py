@@ -1295,6 +1295,10 @@ def snapshot_event(j):
 MACHINE_EVENTS = frozenset({"cloud.machine.test_reaped", "cloud.machine.test_reap_due", "cloud.machine.purged",
                             "cloud.machine.evict_due", "cloud.machine.evicted"})
 MACHINE_EVENT_FIELDS = {"team": ID, "machine": ID, "reason": TOKEN, "status": TOKEN, "refused": TOKEN, "hours": INT}
+# Whose machine the line is about, no id (cmux-platform CloudCore.ownerKind): `ours` (a test machine, a spare, or one a
+# company-grant account made: our fleet, lanes and tests) or `user` (a customer's). The interim coordinator,
+# 2026-11-29: split each 7-day delete count into our machines and customers', with no ids; another word reads `other`.
+OWNER_KINDS = frozenset({"ours", "user"})
 
 
 def machine_event(j):
@@ -1309,6 +1313,8 @@ def machine_event(j):
         out["stream"] = base.tag(stream)
     if j.get("mode") in REAP_MODES:
         out["mode"] = j["mode"]
+    if "owner_kind" in j:
+        out["owner_kind"] = j["owner_kind"] if j["owner_kind"] in OWNER_KINDS else "other"
     if "expires_at" in j:
         out["has_expiry"] = j["expires_at"] is not None
     return out
