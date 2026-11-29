@@ -132,8 +132,8 @@ impl NoticeOutbox {
                         Err(mpsc::error::TrySendError::Full(())) => {}
                     }
                 }
-                let Some(next) = item.take() else { return Ok(()) };
-                let merged = merge_into(&mut state.backlog, &next.0, next.1, &next.2);
+                let Some(mut next) = item.take() else { return Ok(()) };
+                let merged = merge_into(&mut state.backlog, &next.0, next.1, &mut next.2);
                 if merged || state.backlog.len() < self.inner.cap {
                     state.backlog.push_back(self.accepted(next));
                     crate::gauges::peer_notices().link_held(state.backlog.len() as u64, merged);
@@ -154,22 +154,36 @@ impl NoticeOutbox {
 
 /// Take out of `backlog` the notice `notice` supersedes, if one waits after the last notice
 /// that keeps its place.
+///
+/// The changes the one taken out carried with it (`PeerNotice::SessionChanged::earlier`) go on
+/// with `notice`, ahead of its own: each is still announced.
 fn merge_into(
     backlog: &mut VecDeque<Item>,
     peer: &str,
     generation: u64,
-    notice: &PeerNotice,
+    notice: &mut PeerNotice,
 ) -> bool {
     let Some(key) = merge_key(notice) else { return false };
-    for at in (0..backlog.len()).rev() {
+    let Some(at) = (0..backlog.len()).rev().find_map(|at| {
         let (p, g, waiting) = &backlog[at];
-        let Some(theirs) = merge_key(waiting) else { break };
-        if theirs == key && p == peer && *g == generation {
-            backlog.remove(at);
-            return true;
-        }
+        let Some(theirs) = merge_key(waiting) else { return Some(None) };
+        (theirs == key && p == peer && *g == generation).then_some(Some(at))
+    }) else {
+        return false;
+    };
+    let Some(at) = at else { return false };
+    let removed = backlog.remove(at);
+    if let (
+        Some((_, _, PeerNotice::SessionChanged { earlier: carried, .. })),
+        PeerNotice::SessionChanged { earlier, .. },
+    ) = (removed, notice)
+        && !carried.is_empty()
+    {
+        let mut carried = carried;
+        carried.append(earlier);
+        *earlier = carried;
     }
-    false
+    true
 }
 
 /// Hand the backlog to the hub in order. A notice leaves the backlog only once the hub has room

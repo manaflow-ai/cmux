@@ -28,7 +28,7 @@ fn list(ids: &[&str]) -> PeerNotice {
 
 fn changed(id: &str, kind: &str) -> PeerNotice {
     let session = if kind == "purged" { json!({"sessionId": id}) } else { row(id) };
-    PeerNotice::SessionChanged { session, kind: kind.to_owned(), seq: 2 }
+    PeerNotice::SessionChanged { session, kind: kind.to_owned(), seq: 2, earlier: Vec::new() }
 }
 
 /// The bare ids of peer `peer`'s rows, sorted.

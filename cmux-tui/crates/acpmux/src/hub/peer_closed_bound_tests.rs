@@ -154,6 +154,7 @@ fn wedge_a_peer_lookup_never_waits_behind_a_notice_waiting_on_the_rows_writer() 
                 session: json!({"sessionId": "s2"}),
                 kind: "purged".into(),
                 seq: 1,
+                earlier: Vec::new(),
             };
             hub.apply_peer_notice("vm", generation, purge);
         })
@@ -235,6 +236,7 @@ async fn a_chat_that_closes_drops_the_oldest_closed_row_past_the_bound() {
             session: json!({"sessionId": "live", "status": "closed", "updatedAt": 1_000}),
             kind: "status".into(),
             seq: 1,
+            earlier: Vec::new(),
         },
     );
     let ids = listed_ids(&hub);
@@ -264,6 +266,7 @@ fn a_kept_closed_row_that_leaves_makes_the_next_link_read_the_whole_list() {
         session,
         kind: kind.to_owned(),
         seq: 2,
+        earlier: Vec::new(),
     };
     // One closed row more than the bound: `c0` is left out.
     let (hub, peer) = hub_with_peer("vm");

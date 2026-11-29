@@ -185,7 +185,8 @@ fn send(conn: &Conn, row: &Held, summary: &Value, earlier: &[(String, u64)]) {
     if session_patch::send_row(conn, &row.session_id, true, summary, notice) {
         return;
     }
-    let mut params = row_notice(&row.session_id, summary, &row.kind, &row.kind, row.seq, row.list_seq);
+    let mut params =
+        row_notice(&row.session_id, summary, &row.kind, &row.kind, row.seq, row.list_seq);
     with_earlier(&mut params, earlier);
     conn.send_row(&Message::notification(method::MUX_SESSION_CHANGED, params), outbound::Row::None);
 }
@@ -220,3 +221,7 @@ pub(super) fn row_notice(
     params.insert("listSeq".into(), list_seq.into());
     Value::Object(params)
 }
+
+#[cfg(test)]
+#[path = "held_rows_tests.rs"]
+mod tests;
