@@ -55,6 +55,23 @@ public struct CloudAllotmentPage {
         self.set = set
     }
 
+    /// One closure for both ops, as the App wires it: `ops(op, args as JSON, person)` is the Cloud app
+    /// op's answer as JSON (`null` when the app's Cloud went away). The read sends no args and is no
+    /// person's act; the set carries the page's params and is the person's own.
+    public init(available: @escaping @MainActor () -> Bool,
+                ops: @escaping @MainActor (_ op: String, _ args: Data, _ person: Bool) async throws -> Data) {
+        self.init(available: available, get: { try await ops("cloud.allotment.get", Data("{}".utf8), false) },
+                  set: { try await ops("cloud.allotment.set", $0, true) })
+    }
+
+    /// The page's two ops by name: `cmux.settings.cloud.allotment.get`, and `.set`, which first runs
+    /// `person` (it throws unless the person's own click or key backs the call).
+    @MainActor public func call(_ op: String, _ params: JSONValue, person: @MainActor () throws -> Void) async throws -> JSONValue {
+        guard op.hasSuffix(".set") else { return try await read() }
+        try person()
+        return try await write(params)
+    }
+
     /// `cmux.settings.cloud.allotment.get`.
     public func read() async throws -> JSONValue {
         guard available() else { throw Self.unavailable }
@@ -68,7 +85,10 @@ public struct CloudAllotmentPage {
     public func write(_ params: JSONValue) async throws -> JSONValue {
         guard available(), let set else { throw Self.unavailable }
         do {
-            return try JSONValue.parse(await set(JSONEncoder().encode(params)))
+            // A null answer (the app's Cloud went away mid-write) changed nothing.
+            let answer = try JSONValue.parse(await set(JSONEncoder().encode(params)))
+            guard answer != .null else { throw Self.unavailable }
+            return answer
         } catch let failure as CloudAppOpFailure {
             throw PageError(code: Self.refusedCode, message: failure.description, retryable: failure.retryable,
                             details: .object(["code": .string(failure.code)]))

@@ -58,6 +58,27 @@ import Testing
         }
     }
 
+    @Test func oneClosureServesBothOpsAndASetAsksThePersonFirst() async throws {
+        var asked: [String] = []
+        var checked = 0
+        let page = CloudAllotmentPage(available: { true }, ops: { op, args, person in
+            asked.append("\(op) \(String(decoding: args, as: UTF8.self)) \(person)")
+            return Data(#"{"ok":true}"#.utf8)
+        })
+        _ = try await page.call("cmux.settings.cloud.allotment.get", .object([:])) { checked += 1 }
+        #expect(checked == 0)
+        _ = try await page.call("cmux.settings.cloud.allotment.set", .object(["person_hold_seconds": .number(900)])) { checked += 1 }
+        #expect(checked == 1)
+        #expect(asked == ["cloud.allotment.get {} false", #"cloud.allotment.set {"person_hold_seconds":900} true"#])
+        await #expect(throws: Off.self) { _ = try await page.call("cmux.settings.cloud.allotment.set", .object([:])) { throw Off() } }
+        #expect(asked.count == 2)
+    }
+
+    @Test func aNullSetAnswerIsTheUnavailableRefusal() async {
+        let page = CloudAllotmentPage(available: { true }, ops: { _, _, _ in Data("null".utf8) })
+        await #expect(throws: PageError(code: "cmux.page.unavailable", message: "team compute is unavailable")) { _ = try await page.write(.object([:])) }
+    }
+
     private func expectRefusal(_ page: CloudAllotmentPage) async {
         await #expect(throws: PageError(code: "cmux.page.unavailable", message: "team compute is unavailable")) { _ = try await page.read() }
     }

@@ -228,10 +228,7 @@ final class SettingsPageProvider: PageProvider {
         case "cmux.settings.models.state", "cmux.settings.models.run": return try await Self.host(models, "models").call(op, params: params, context: context)
         case "cmux.settings.environments.state": return try await Self.host(environments, "environments").pageState()
         case "cmux.settings.environments.run": return try await Self.host(environments, "environments").runPage(params)
-        case "cmux.settings.cloud.allotment.get": return try await Self.host(allotment, "allotment").read()
-        case "cmux.settings.cloud.allotment.set": // The server refuses agents and asks a person first: the person's own click here.
-            try requirePerson(context)
-            return try await Self.host(allotment, "allotment").write(params)
+        case "cmux.settings.cloud.allotment.get", "cmux.settings.cloud.allotment.set": return try await Self.host(allotment, "allotment").call(op, params) { try requirePerson(context) } // A set is the person's own click here.
         case "cmux.settings.devices.state": return try Self.host(devicesState, "devices")()
         case "cmux.settings.shares.list": return try await Self.host(sharesList, "shares")()
         case "cmux.settings.shares.revoke":
