@@ -51,7 +51,7 @@ public nonisolated enum MacScreenTopBarReveal: String, Sendable, CaseIterable, H
 }
 
 /// Rust's `TopBar`: how a fading bar comes back and how its buttons sit.
-struct MacScreenTopBarRules: Equatable {
+nonisolated struct MacScreenTopBarRules: Equatable, Sendable {
     var autoHide: Bool
     var handle: Bool
     var pin: Bool
