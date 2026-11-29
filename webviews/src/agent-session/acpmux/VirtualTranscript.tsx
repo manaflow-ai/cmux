@@ -80,7 +80,7 @@ import { writeScrollBy, writeScrollTop } from "./conversation/scrollController";
 import { AnchoredTranscript, anchoredListEnabled } from "./conversation/AnchoredTranscript";
 import { createFollowGlide, followRoom } from "./conversation/followGlide";
 import { createTailGlide, type PlacedRows, type TailGlide } from "./conversation/tailGlide";
-import { finishCarry, notePinPass, pinLiveLine, refreshPinned, pinnedLiveRow } from "./conversation/pinnedLiveLine";
+import { finishCarry, flatStreamFrames, notePinPass, pinLiveLine, refreshPinned, pinnedLiveRow } from "./conversation/pinnedLiveLine";
 import {
   createFollowChase,
   type FollowChase,
@@ -613,6 +613,14 @@ const WARM_VIEWPORTS = 1;
 /// by OLDER_AHEAD_VIEWPORTS. Above the view, so a followed view's end anchors them: their heights
 /// land in the offset in the frame they are measured and no visible row moves.
 const HISTORY_VIEWPORTS = 4;
+
+/// Viewports of history kept above a followed view while its turn runs, with `flatStreamFrames` on
+/// (pinnedLiveLine.ts, off by default): every chase frame's layout, paint, layerize and ResizeObserver
+/// pass walked the HISTORY_VIEWPORTS rows mounted above (about 66 rows, with 3 shown, in a long chat;
+/// 657 vs 174 us a layout at the same dirty rows), so a long chat streamed at about 1.3x an empty
+/// one's CPU. One viewport keeps a scroll up drawn; the rest mount between frames once the reader
+/// leaves the latest row (the warm rows), and the turn ending brings them back.
+const STREAM_HISTORY_VIEWPORTS = 1;
 
 /// How far the reader scrolls, in viewports, before the warm rows move with them.
 const WARM_STEP_VIEWPORTS = 0.5;
@@ -4568,10 +4576,12 @@ function TranscriptView({
   const warmTop = deferredWarmTop ?? liveWarmAt;
   // Above the view the warm rows reach HISTORY_VIEWPORTS: history to scroll up into, built between
   // frames as the rest of them are.
+  const historyViewports =
+    renderFollowing && working && !sessionSwitched && flatStreamFrames() ? STREAM_HISTORY_VIEWPORTS : HISTORY_VIEWPORTS;
   const warm = visibleLayoutRange(
     layout,
-    warmTop - height * HISTORY_VIEWPORTS - warmStep / 2,
-    height * (1 + HISTORY_VIEWPORTS + WARM_VIEWPORTS) + warmStep,
+    warmTop - height * historyViewports - warmStep / 2,
+    height * (1 + historyViewports + WARM_VIEWPORTS) + warmStep,
   );
   // A followed view (a chat as it opens, at its latest row) mounts that history in the commit that
   // draws it, not a deferred render later: the deferred anchor of a chat's first commit is the top of
@@ -4580,7 +4590,7 @@ function TranscriptView({
   // estimate and measured move the offset, never a visible row. Scrolled up, the warm rows hold it.
   const history =
     renderFollowing && !deferHistory && !showingView
-      ? visibleLayoutRange(layout, shownTop - height * HISTORY_VIEWPORTS, height * HISTORY_VIEWPORTS, 0)
+      ? visibleLayoutRange(layout, shownTop - height * historyViewports, height * historyViewports, 0)
       : undefined;
   const scrolledRanges = mergeRowRanges([
     ...(deferHistory || showingView || warm.last < range.first || warm.first > range.last ? ahead : [...ahead, warm]),
