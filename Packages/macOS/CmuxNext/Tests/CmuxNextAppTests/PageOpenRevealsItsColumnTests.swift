@@ -2,7 +2,6 @@ import AppKit
 import CmuxNextActions
 import CmuxNextBridge
 @testable import CmuxNextApp
-import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextLayout
 import Foundation
