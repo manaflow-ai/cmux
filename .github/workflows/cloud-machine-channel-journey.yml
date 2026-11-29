@@ -136,7 +136,8 @@ jobs:
           python3 -I -c 'import json, sys; s = json.load(open(sys.argv[1])).get("steps") or []; sys.exit(0 if s and all(x.get("status") != "fail" for x in s) else 1)' "$f" \
             && echo "keep=true" >> "$GITHUB_OUTPUT" || true
       - name: Keep this baseline for the hour's later pushes
-        if: steps.green.outputs.keep == 'true'
+        # Only a feat-cmux-next push's baseline is read again (by that hour's later pushes); a lane ref's copy is not.
+        if: steps.green.outputs.keep == 'true' && github.ref == 'refs/heads/feat-cmux-next'
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:

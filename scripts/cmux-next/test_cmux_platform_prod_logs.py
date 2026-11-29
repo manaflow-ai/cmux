@@ -1151,6 +1151,15 @@ class IdleKeptTests(unittest.TestCase):
         self.assertIsNone(logs.window_needle(["cloud.idle.kept", "workload"]))
         self.assertIsNone(logs.window_needle(["hunter2 secret"]))
 
+    def test_a_piece_of_an_own_error_phrase_is_a_window_needle(self):
+        # Staging 2026-11-29: the phrase matched only after the 20,000-event cap read a sampled 0 (hq#41390-41393).
+        self.assertEqual(logs.window_needle(["tenant read did not answer"]), "tenant read did not answer")
+        self.assertEqual(logs.window_needle(["the personal VM tenant is still being confirmed"]),
+                         "the personal VM tenant is still being confirmed")
+        self.assertIsNone(logs.window_needle(["did not"]))
+        self.assertIsNone(logs.window_needle(["tenant read did not answer", "retry"]))
+        self.assertIsNone(logs.window_needle(["tenant read hunter2 secret"]))
+
 
 class QueryTests(unittest.TestCase):
     def test_the_query_filters_on_the_chosen_service_in_the_shared_account(self):
@@ -1418,6 +1427,45 @@ class CountTests(unittest.TestCase):
         got = {r["needle"]: {k: v for k, v in r.items() if k not in ("day", "needle", "n")} for r in rows}
         self.assertEqual(got["cloud.machine.evicted"], {"event": "cloud.machine.evicted", "reason": "idle"})
         self.assertEqual(got["machine.reap_stranded"], {"msg": "machine.reap_stranded", "mode": "warn", "why": "dirty"})
+
+    def test_count_splits_delete_lines_by_owner_kind_with_no_ids(self):
+        # interim coordinator 2026-11-29: split each 7-day count line into our machines and customers', with no ids.
+        def evicted(kind, machine):
+            return event({"level": "warn", "event": "cloud.machine.evicted", "stream": "team-object-1", "team": TEAM,
+                          "machine": machine, "reason": "failed_create", "evict_at": 1, "archive": None,
+                          **({"owner_kind": kind} if kind is not None else {})}, status=200)
+        lines = [evicted("user", VM), evicted("user", "vm_other"), evicted("ours", VM), evicted("Acme Corp", VM),
+                 evicted(None, VM)]
+        _, rows = logs.count_totals({"cloud.machine.evicted": (lines, 1, 0)}, 1)
+        got = {r.get("owner_kind"): r["n"] for r in rows}
+        self.assertEqual(got, {"user": 2, "ours": 1, "other": 1, None: 1})
+        text = json.dumps(rows)
+        for secret in (TEAM, VM, "vm_other", "Acme"):
+            self.assertNotIn(secret, text)
+
+    def test_count_splits_carrier_and_reaper_deletes_by_owner_kind_with_no_ids(self):
+        # Leo, 2026-11-29: "damn we cant be having machines vanish esp from users..."; reapOne's machine.reaped and the
+        # carrier's delete lines carry owner_kind too (cmux-platform lane/reap-carrier-owner-kind).
+        def line(msg, kind, machine, site=None):
+            return event({"msg": msg, "team": TEAM, "machine": machine, "expiresAt": 1,
+                          **({"site": site} if site else {}), **({"owner_kind": kind} if kind is not None else {})},
+                         status=200)
+        reaped = [line("machine.reaped", "user", VM), line("machine.reaped", "ours", "vm_other"),
+                  line("machine.reaped", "Acme Corp", VM), line("machine.reaped", None, VM)]
+        deletes = [line("cloud.carrier.delete", "ours", VM, "destroy"),
+                   line("cloud.carrier.delete", "ours", "vm_other", "destroy"),
+                   line("cloud.carrier.delete", "user", VM, "size_mismatch"),
+                   line("cloud.carrier.delete", None, VM, "destroy")]
+        _, rows = logs.count_totals({"machine.reaped": (reaped, 1, 0), "cloud.carrier.delete": (deletes, 1, 0)}, 1)
+        got = {(r["needle"], r.get("site"), r.get("owner_kind")): r["n"] for r in rows}
+        self.assertEqual(got, {("machine.reaped", None, "user"): 1, ("machine.reaped", None, "ours"): 1,
+                               ("machine.reaped", None, "other"): 1, ("machine.reaped", None, None): 1,
+                               ("cloud.carrier.delete", "destroy", "ours"): 2,
+                               ("cloud.carrier.delete", "size_mismatch", "user"): 1,
+                               ("cloud.carrier.delete", "destroy", None): 1})
+        text = json.dumps(rows)
+        for secret in (TEAM, VM, "vm_other", "Acme"):
+            self.assertNotIn(secret, text)
 
     def test_count_refuses_free_text_needles_and_more_than_seven_days(self):
         for inputs, want in (({"needles": "hunter2 words"}, "msg literals"),

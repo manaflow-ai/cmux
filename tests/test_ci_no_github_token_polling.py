@@ -186,6 +186,8 @@ ALLOWED: dict[str, str] = {
         'bounded retry: checks the expected workflow list with a finite retry budget',
     'nightly.yml: Ask the push group for the newest head':
         'bounded retry: asks the push group for its newest head with a finite retry budget',
+    'cmux-rd-release.yml: Tag the crate version when it has none':
+        'bounded retry: one tag create per landed version bump, with the cmux-bot App token when minted; 5 REST tries 60/120/240/480 s apart, each followed by a GraphQL createRef, all inside TAG_DEADLINE_MIN (25 min), then fails naming the budget reset (#65202)',
     "customize-prompts-cold-model.yml: Install feat-cmux-next's published cmux-tui client":
         'retry only: ensure-gh-attestation.sh gh_waiting_out_rate_limit returns on success or any refusal but a rate limit, and sleeps to the limit reset (GET /rate_limit is free) (#56977)',
     'mobile-old-phones.yml: Read the last 3 phone builds':

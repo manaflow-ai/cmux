@@ -139,7 +139,20 @@ impl Hub {
         let sender_session = sender_session(provenance);
         // Read before the inbox's lock, as `inbox_review` reads them.
         let meta_now = session.meta();
-        let waited = notice_waited(class, given, provenance);
+        let stamped_session =
+            provenance.and_then(|p| crate::prompt_provenance::sender_of(Some(p)).0);
+        let sender_meta = stamped_session
+            .as_deref()
+            .and_then(|id| self.resolve(id).ok().map(|session| session.meta()));
+        let sender_identity = crate::prompt_provenance::sender_record_with_auth(
+            provenance,
+            sender_session.as_deref(),
+            sender_meta.as_ref(),
+            human_authenticated,
+        );
+        // A program's FYI that waited still rides along (`program_fyi_waits_quiet`).
+        let waited = notice_waited(class, given, provenance)
+            && !super::ride_along::program_fyi_waits_quiet(class, &sender_identity);
         let surge_on = self.surge_inbox_on();
         let wakes_before_rule = (surge_on && fire_notice(provenance.and_then(|p| p.get("notice"))))
             || wakes_as(&meta_now, class, is_report(provenance), waited, sender_session.as_deref());
@@ -152,17 +165,6 @@ impl Hub {
         // sender that waits for it is refused at once (`not_woken`).
         let mut held = false;
         let mut refused = false;
-        let stamped_session =
-            provenance.and_then(|p| crate::prompt_provenance::sender_of(Some(p)).0);
-        let sender_meta = stamped_session
-            .as_deref()
-            .and_then(|id| self.resolve(id).ok().map(|session| session.meta()));
-        let sender_identity = crate::prompt_provenance::sender_record_with_auth(
-            provenance,
-            sender_session.as_deref(),
-            sender_meta.as_ref(),
-            human_authenticated,
-        );
         let thread_sender = thread_sender(provenance, sender);
         let tool_notice = notice_of(provenance, &text);
         let notice_title = tool_notice
@@ -276,6 +278,7 @@ impl Hub {
                             report: is_report(provenance),
                             waited,
                             gather: super::super::cold_wake::requested(provenance),
+                            watch_due: super::super::cold_wake::due_wake(provenance),
                             at: now,
                             within: crate::prompt_provenance::within(provenance),
                             text: text.clone(),
@@ -433,6 +436,7 @@ impl Hub {
                     report: true,
                     waited: false,
                     gather: false,
+                    watch_due: false,
                     at,
                     within: None,
                     text: text.to_owned(),
@@ -679,6 +683,7 @@ impl Hub {
                             // batch (`cold_wake.rs`), and goes in with what else came meanwhile.
                             let blocker = new.iter().any(|i| {
                                 i.fire
+                                    || i.watch_due
                                     || matches!(i.class, PromptClass::Block | PromptClass::Question)
                             });
                             let gather = new.iter().any(|i| {
