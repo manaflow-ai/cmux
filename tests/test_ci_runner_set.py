@@ -45,6 +45,8 @@ POOL_READ = re.compile(r"fromJSON\(\s*vars\.RUNNER_POOLS\s*\)\.([A-Za-z0-9_]+)")
 PINNED: dict[str, tuple[str, set[str]]] = {
     'cdn-bills-read.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'read'}),
+    'ci-repo-variables-apply.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'apply'}),
     'cloud-probe-team-grant.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'grant'}),
     'cmux-next-pair-e2e-reconnect-nightly.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
