@@ -106,6 +106,38 @@ struct CmuxTopProcessSnapshotCaptureCoordinatorTests {
         #expect(reader.state.withLock { $0.counts.enumerations } == 1)
         #expect(reader.state.withLock { $0.counts.paths } == 999)
     }
+    @Test func scopedEnrichmentReadsEachProcessIdentityOnce() async throws {
+        let reader = SyntheticProcessSnapshotReader(count: 1000)
+        let sampler = CmuxTopProcessSampler(reader: reader)
+        let base = try await Task.detached { try sampler.capture() }.value
+        let rich = try await Task.detached { try sampler.enrich(base, fields: [.details, .scope]) }.value
+        #expect(rich.snapshot.processesByPID.count == 1000)
+        #expect(rich.snapshot.cmuxScopedProcesses().count == 1000)
+        #expect(reader.state.withLock { $0.counts.identity } == 1000)
+    }
+
+    @Test func detailsEnrichmentReadsEachProcessIdentityOnce() async throws {
+        let reader = SyntheticProcessSnapshotReader(count: 1000)
+        let sampler = CmuxTopProcessSampler(reader: reader)
+        let base = try await Task.detached { try sampler.capture() }.value
+        let rich = try await Task.detached { try sampler.enrich(base, fields: [.details]) }.value
+        #expect(rich.snapshot.processesByPID.count == 1000)
+        #expect(reader.state.withLock { $0.counts.identity } == 1000)
+    }
+
+    @Test(arguments: [CmuxTopProcessFields.details, [.details, .scope]])
+    func enrichmentWithoutResourcesRejectsReusedPID(fields: CmuxTopProcessFields) async throws {
+        let reader = SyntheticProcessSnapshotReader(count: 1000)
+        let sampler = CmuxTopProcessSampler(reader: reader)
+        let base = try await Task.detached { try sampler.capture() }.value
+        reader.state.withLock { $0.replacedPID = 123 }
+        let rich = try await Task.detached { try sampler.enrich(base, fields: fields) }.value
+        #expect(rich.snapshot.process(pid: 123) == nil)
+        #expect(rich.snapshot.processesByPID.count == 999)
+        #expect(!rich.snapshot.enumerationIsComplete)
+        #expect(rich.snapshot.enumerationMissingProcessCount == 1)
+    }
+
     @MainActor @Test func mainActorConsumerSuspendsWhileCensusAndEnrichmentRunOffMain() async {
         let reader = SyntheticProcessSnapshotReader(count: 100)
         let sampler = CmuxTopProcessSampler(reader: reader)
