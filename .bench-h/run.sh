@@ -60,7 +60,7 @@ arm() { # LABEL VARIANT [FLAGS]
     --warm-slots 2 "$@" > "$W/daemon-$label.log" 2>&1 &
   local pid=$!
   for _ in $(seq 1 100); do curl -fsS -o /dev/null -H "authorization: Bearer $(cat "$W/token")" "http://127.0.0.1:$PORT/v1/host" && break; sleep 0.2; done
-  python3 "$here/vmd_transfer.py" --url "http://127.0.0.1:$PORT" --token-file "$W/token" --n "$N" --size-mb 5 \
+  python3 "$here/vmd_transfer.py" --url "http://127.0.0.1:$PORT" --token-file "$W/token" --n "$N" --size-mb 5 --vcpus 2 --mem-mib 2048 \
     --label "$label" --out "$W/$label.json" || echo "== arm $label exit $?"
   sudo pkill -TERM -f -- "--root $root" || true
   wait "$pid" || true

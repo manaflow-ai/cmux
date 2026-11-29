@@ -103,7 +103,8 @@ def iteration(vmd: Vmd, args, samples: dict, survived: list, errors: list, made:
     if args.image:
         body["image"] = args.image
     t = time.perf_counter()
-    mid = vmd.call("POST", "/v1/machines", body)["id"]
+    reply = vmd.call("POST", "/v1/machines", body)
+    mid = (reply.get("machine") or reply)["id"]
     made.append(mid)
     samples["create"].append(ms(t))
     # The race: the first guest call, straight after create returns, writes into /tmp.
