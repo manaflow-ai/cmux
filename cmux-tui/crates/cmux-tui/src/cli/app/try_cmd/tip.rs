@@ -12,7 +12,7 @@
 //!
 //! - `cmux app try tip` takes the freshest idle slot, checks its socket answers, marks it leased and prints
 //!   its socket (`cmux --app-socket SOCKET ...` drives it). Every lease appends its phase times.
-//! - `cmux app try tip --drop [SLOT]` gives it back: the slot is marked dirty and the keeper resets it.
+//! - `cmux app try tip --drop [COPY]` gives it back: the slot is marked dirty and the keeper resets it.
 //! - `cmux app try tip --keep [--size N] [--once]` is the keeper: it makes and launches missing slots, follows
 //!   the signed nightly-live pointer, and swaps each new publication into every idle slot live (the copy's own
 //!   `app try channel`: binaries swapped, daemon handed over, the app process kept). A leased slot takes the
@@ -96,7 +96,7 @@ pub(super) fn parse(words: &[String]) -> Result<Action, String> {
         Some("keep") if slot.is_none() => Ok(Action::Keep { size, once }),
         Some("status") if slot.is_none() && !keep_only => Ok(Action::Status),
         None if slot.is_none() && !keep_only => Ok(Action::Lease { holder }),
-        _ => Err("usage: cmux app try tip [--as NAME] | --drop [SLOT] | --status | --keep [--size N] [--once]"
+        _ => Err("usage: cmux app try tip [--as NAME] | --drop [COPY] | --status | --keep [--size N] [--once]"
             .to_owned()),
     }
 }
@@ -200,7 +200,7 @@ impl Pool {
                 .slots
                 .iter()
                 .position(|slot| slot.name == name)
-                .ok_or_else(|| format!("no slot {name} in the pool"));
+                .ok_or_else(|| format!("no copy {name} in the pool"));
         }
         let leased: Vec<usize> = (0..self.slots.len())
             .filter(|&index| self.slots[index].state == State::Leased)
@@ -208,8 +208,8 @@ impl Pool {
             .collect();
         match leased.as_slice() {
             [one] => Ok(*one),
-            [] => Err("no slot is leased".to_owned()),
-            _ => Err("more than one slot is leased: name it (`--drop tip-N`)".to_owned()),
+            [] => Err("no copy is leased".to_owned()),
+            _ => Err("more than one copy is leased: name it (`--drop tip-N`)".to_owned()),
         }
     }
 
@@ -474,7 +474,7 @@ pub(super) fn lease(
         let stale =
             pool.newest.as_ref().is_some_and(|(at, _, _)| slot.publication.is_none_or(|p| p < *at));
         let record = json!({
-            "at": now(), "slot": slot.name, "holder": holder, "commit": slot.commit,
+            "at": now(), "copy": slot.name, "holder": holder, "commit": slot.commit,
             "publication": slot.publication, "stale": stale,
             "phases_ms": {
                 "lock": lock_ms,
@@ -485,7 +485,7 @@ pub(super) fn lease(
         });
         store.append("leases.jsonl", &record);
         return Ok(
-            json!({ "slot": slot.name, "socket": socket, "commit": slot.commit, "stale": stale, "lease": record }),
+            json!({ "copy": slot.name, "socket": socket, "commit": slot.commit, "stale": stale, "lease": record }),
         );
     }
 }
@@ -501,8 +501,8 @@ pub(super) fn drop_slot(store: &Store, named: Option<&str>) -> Result<Value, Str
     slot.leased_at = None;
     let name = slot.name.clone();
     store.write(&pool)?;
-    store.append("drops.jsonl", &json!({ "at": now(), "slot": name }));
-    Ok(json!({ "slot": name, "dropped": true }))
+    store.append("drops.jsonl", &json!({ "at": now(), "copy": name }));
+    Ok(json!({ "copy": name, "dropped": true }))
 }
 
 /// One keeper pass: size the pool, take back abandoned leases, reset dirty slots, launch missing ones, and swap
@@ -571,7 +571,7 @@ pub(super) fn keep_once(store: &Store, host: &dyn Host, size: usize) -> Result<V
                     slot.publication = newest.as_ref().map(|(at, _, _)| *at);
                 }
                 json!({
-                    "at": now(), "slot": name, "kind": if matches!(was, State::Idle) { "swap" } else { "launch" },
+                    "at": now(), "copy": name, "kind": if matches!(was, State::Idle) { "swap" } else { "launch" },
                     "from": format!("{was:?}").to_lowercase(), "relaunched": relaunched, "commit": commit,
                     "publication": newest.as_ref().map(|(at, _, _)| at),
                     "published_at": newest.as_ref().map(|(_, _, published)| published),
@@ -582,7 +582,7 @@ pub(super) fn keep_once(store: &Store, host: &dyn Host, size: usize) -> Result<V
                 if matches!(was, State::Missing | State::Dirty) {
                     slot.state = State::Missing;
                 }
-                json!({ "at": now(), "slot": name, "from": format!("{was:?}").to_lowercase(), "ms": ms(started), "ok": false, "error": error })
+                json!({ "at": now(), "copy": name, "from": format!("{was:?}").to_lowercase(), "ms": ms(started), "ok": false, "error": error })
             }
         };
         store.write(&pool)?;
@@ -715,15 +715,15 @@ pub(super) fn run(global: &GlobalArgs, action: &Action) -> i32 {
             match action {
                 Action::Lease { .. } => println!(
                     "{} at {} ({} ms)\n  cmux --app-socket {} ...\n  give it back: cmux app try tip --drop {}",
-                    value["slot"].as_str().unwrap_or("?"),
+                    value["copy"].as_str().unwrap_or("?"),
                     value["commit"].as_str().unwrap_or("?"),
                     value.pointer("/lease/phases_ms/total").unwrap_or(&Value::Null),
                     value["socket"].as_str().unwrap_or("?"),
-                    value["slot"].as_str().unwrap_or("?"),
+                    value["copy"].as_str().unwrap_or("?"),
                 ),
                 Action::Drop { .. } => println!(
                     "{} given back; the keeper resets it",
-                    value["slot"].as_str().unwrap_or("?")
+                    value["copy"].as_str().unwrap_or("?")
                 ),
                 Action::Status => println!("{}", human_status(&value)),
                 Action::Keep { .. } => println!("{value}"),
