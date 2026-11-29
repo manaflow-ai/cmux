@@ -253,9 +253,11 @@ export function handleCmuxCommand(
     return true;
   }
   if (command.action === "side") {
-    // A working chat forks as it is now and keeps its turn (forkToTarget); `/side <prompt>` sends
-    // the prompt to the side chat once it is open beside this one (#38042).
-    const target = forkToTarget(snapshot);
+    // `/side` and `/fork` (cmux#65863). A working chat forks as it is now and keeps its turn
+    // (forkToTarget); `/side <prompt>` sends the prompt to the side chat once it is open beside
+    // this one (#38042). An idle chat opened from its settled view forks through the turn end that
+    // view holds until its rows have one (`forkSeq`, cmuxterm-hq#9655).
+    const target = forkToTarget(snapshot) ?? (forkSeq === undefined ? undefined : { throughSeq: forkSeq });
     if (!target) return t("notice.forkNothingYet");
     const prompt = args?.trim();
     // The prompt's staged files go with it, in-page (callNative's own handler), as a send's do (#40066).
@@ -274,10 +276,6 @@ export function handleCmuxCommand(
         reason ? translate("notice.forkFailedReason", { reason }) : translate("notice.forkFailed"),
       );
     });
-  }
-  if (command.action === "fork") {
-    ignoreFailure(callNative("chat.fork", { throughSeq: forkSeq }));
-    return true;
   }
   if (command.action === "continue") {
     if (!args?.trim()) {
