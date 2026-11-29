@@ -43,17 +43,18 @@ import { WithFacts } from "./chips/FactsHoverCard";
 
 type QuietLook = "inline" | "stacked" | "hint" | "thinking";
 
-/// When the stage on the line began: the host's start time, else the moment this view first showed
-/// the stage, so the clock always counts (a host that sends no start time for a step still gets
-/// seconds on its line, never a bare label). A new stage starts its own count.
+/// When the line's clock counts from: the start's time (quietStage's `since`), else the moment this view
+/// first showed the start, so the clock always counts (a host that sends no start time still gets seconds on
+/// its line, never a bare label). The count goes on across stages: it never drops back to 0s when the next
+/// stage shows (cmux#66059).
 function useStageSince(stage: Pick<QuietStage, "id" | "since"> | undefined, now: number): number | undefined {
-  const seen = useRef<{ id: QuietStage["id"]; at: number } | undefined>(undefined);
+  const seen = useRef<number | undefined>(undefined);
   if (!stage) {
     seen.current = undefined;
     return undefined;
   }
-  if (seen.current?.id !== stage.id) seen.current = { id: stage.id, at: now };
-  return stage.since ?? seen.current.at;
+  seen.current ??= now;
+  return stage.since ?? seen.current;
 }
 
 /// The quiet view's one line while a start is on its way: the stage's words in the live line's look
@@ -579,6 +580,7 @@ function WayOnActions({
   start: CloudStartProgress;
   handlers: {
     retry?: () => void;
+    reload?: () => void;
     "pick-folder"?: () => void;
     "no-folder"?: () => void;
     "new-cloud-chat"?: () => void;
@@ -598,6 +600,9 @@ function WayOnActions({
       case "retry":
         // retry-prompt-ok: the start prompt goes again and starts a billed Cloud machine.
         return t("retry.action");
+      case "reload":
+        // The Cloud chat opened but never drew here: the tab attaches it again; no second start.
+        return t("retry.action");
       case "pick-folder":
         return t("cloudStart.pickFolder");
       case "no-folder":
@@ -616,7 +621,7 @@ function WayOnActions({
         <button
           key={id}
           type="button"
-          className={`acpmux-cloud-ask__button${id === "retry" ? " acpmux-cloud-start__retry" : ""}`}
+          className={`acpmux-cloud-ask__button${id === "retry" || id === "reload" ? " acpmux-cloud-start__retry" : ""}`}
           data-action={id}
           {...(index === 0 ? { "data-role": "default" } : {})}
           onClick={() => run()}
@@ -1084,6 +1089,7 @@ export function CloudStartView({
           runHereLabel={planLabels.runHere}
           handlers={{
             ...(onRetry ? { retry: onRetry } : {}),
+            reload: () => window.location.reload(),
             ...(onPickFolder ? { "pick-folder": onPickFolder } : {}),
             ...(onStartWithoutFolder ? { "no-folder": onStartWithoutFolder } : {}),
             ...(onOpenNewCloudChat ? { "new-cloud-chat": onOpenNewCloudChat } : {}),
