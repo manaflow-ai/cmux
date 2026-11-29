@@ -299,6 +299,9 @@ def stream(cmd: list[str], tag: str, env: dict | None = None) -> tuple[int, str]
 # account: "fleet registry reservation lease-...: nothing is moved to or tested on it ... omit target_worker so the job
 # places on the rest of the fleet". A worker hint was then a FAIL unrelated to the PR (cmux/ios-fast red on a lease).
 LEASE_REFUSAL = re.compile(r"reservation lease|omit target_worker", re.I)
+# A controller older than `slim` refuses the step before it runs: `invalid ci-step: ... got "slim"` (2026-11-29,
+# cmux#63286's proof: every shard refused, the verify failed with nothing run).
+SLIM_REFUSAL = re.compile(r'invalid ci-step:.*got "slim"')
 
 
 def short(host: str | None) -> str:
@@ -398,6 +401,13 @@ def run_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "1",
         # would dedupe the retry back onto the refusal.
         tries = attempt if not refused else f"{attempt}-fallback{len(refused)}"
         run = dispatch_step({**step, "worker": where}, head, pr, strict, tries, queue_s)
+        if run["result"] == "fail" and "slim" in step["args"] and SLIM_REFUSAL.search(run["tail"]):
+            # The head's script takes `slim` but the live controller's ci-step check does not yet (it validates the
+            # words before any Mac runs): the same step without it packs a bigger artifact and is the same work.
+            print(f"ios verify: {step['name']}: the controller does not take `slim` yet; sending it without",
+                  file=sys.stderr, flush=True)
+            step = {**step, "args": unslim(step["args"])}
+            run = dispatch_step({**step, "worker": where}, head, pr, strict, f"{tries}-noslim", queue_s)
         if strict or where is None or run["result"] in ("pass", "queued", "detached") or not LEASE_REFUSAL.search(run["tail"]):
             run["refused_workers"] = refused
             return run
@@ -412,6 +422,22 @@ def queue_timeout(environ=os.environ) -> int | None:
     bound, the client waits as it always did."""
     raw = (environ.get("IOS_VERIFY_QUEUE_TIMEOUT_S") or "").strip()
     return int(raw) if raw.isdigit() and int(raw) > 0 else None
+
+
+def step_queue_bound(steps: list[dict], reused: dict, flag: int | None, environ=os.environ) -> int:
+    """Seconds an unsigned step may wait in the fleet queue before it parks (0: no bound).
+
+    No signed-in step: --queue-timeout, else IOS_VERIFY_QUEUE_TIMEOUT_S. A signed-in pair-e2e step needs this client
+    to follow it to the end (cmux-ci --sign-in) and is never parked (dispatch_step), so its run keeps the others
+    waiting longer than the short flag, but still to IOS_VERIFY_QUEUE_TIMEOUT_S, never unbounded: run 46229212428
+    (11-29 05:27Z) held a gateway Mac 150 min to its timeout-minutes, cancelled with nothing posted, while one unsigned
+    shard sat 130 min in the fleet queue and the signed step had already been refused at 05:28. Parked, the head's
+    next run reuses each step that ran by its key.
+    """
+    fallback = queue_timeout(environ) or 0
+    if any(sign_in(s) for s in steps if s["name"] not in reused):
+        return fallback
+    return fallback if flag is None else max(flag, 0)
 
 
 def detach_on(environ=os.environ) -> bool:
@@ -526,13 +552,32 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
     code, text = stream(cmd, step["name"], {**os.environ, "CMUX_CI_PR": str(pr)})
     m = BROKER_ID.search(text) or STEP_ID.search(text)
     sid = (receipt or {}).get("id") or (m.group(1) if m else None)
-    return {"name": step["name"], "mode": step["mode"], "worker": step["worker"], "args": step["args"],
-            "step": sid,
-            # A controller without check runs makes a --detach client wait for the step instead: its exit is then
-            # the step's verdict, as without --detach.
-            "result": "detached" if receipt else "pass" if code == 0 else
-                      "queued" if wait and code == QUEUED_EXIT else "fail",
-            "exit": code, "seconds": round(time.monotonic() - t0), "tail": text.strip()[-400:]}
+    run = {"name": step["name"], "mode": step["mode"], "worker": step["worker"], "args": step["args"],
+           "step": sid,
+           # A controller without check runs makes a --detach client wait for the step instead: its exit is then
+           # the step's verdict, as without --detach.
+           "result": "detached" if receipt else
+                     "queued" if wait and code == QUEUED_EXIT else run_result(code, bool(sid)),
+           "exit": code, "seconds": round(time.monotonic() - t0), "tail": text.strip()[-400:]}
+    if run["result"] == "error":
+        run["reason"] = not_run_reason(text)
+    return run
+
+
+def run_result(code: int, placed: bool) -> str:
+    """pass on exit 0. A non-zero exit with no step id is `error`: the controller never took the step (placement,
+    dispatch, budget or auth refused), so nothing ran on a simulator. Only a placed step's non-zero exit is `fail`.
+    Before, both were `fail`: cmux#65607's two proofs posted "AppReviewGateUITests failed" after 24 s and 58 s
+    with no step, and its lane read a test red that never ran (as did #62242, #59863, #38805, #62661)."""
+    if code == 0:
+        return "pass"
+    return "fail" if placed else "error"
+
+
+def not_run_reason(text: str) -> str:
+    """The last meaningful line of a step the controller never took, for the record (hosts are scrubbed later)."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    return (lines[-1] if lines else "cmux-ci run exited with no output")[:200]
 
 
 def detach_receipt(text: str) -> dict | None:
@@ -1299,10 +1344,7 @@ def main(argv: list[str] | None = None) -> int:
                   file=sys.stderr, flush=True)
             return UNSIGNED_EXIT
         leased = set() if a.pin_strict or not workers or reused else leased_hosts()
-        # A signed-in pair-e2e step needs this client to follow it to the end (cmux-ci --sign-in), so a run that has
-        # one waits as before; parking the others would only queue it again after they ran.
-        queue_s = 0 if any(sign_in(s) for s in steps if s["name"] not in reused) else (
-            queue_timeout() or 0 if a.queue_timeout is None else max(a.queue_timeout, 0))
+        queue_s = step_queue_bound(steps, reused, a.queue_timeout)
         with cf.ThreadPoolExecutor(max_workers=len(steps) + len(selection["scripts"]) or 1) as pool:
             futs = [pool.submit(lambda r: r, reused[s["name"]]) if s["name"] in reused else
                     pool.submit(run_step, s, head, int(view["number"]), a.pin_strict, a.attempt, workers, leased,
