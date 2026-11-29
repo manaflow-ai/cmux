@@ -1532,15 +1532,33 @@ impl WorkspaceRegistry {
         let stored_now = tx
             .query_row(
                 "SELECT projection_revision, octet_length(payload),
-                        schema_version = ?4 AND payload = ?5
+                        schema_version = ?4 AND payload = ?5, schema_version
                  FROM frontend_projections
                  WHERE frontend = ?1 AND scope = ?2 AND subject_key = ?3",
                 params![frontend, scope, subject_key, i64::from(schema_version), &payload],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, bool>(2)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, bool>(2)?,
+                        row.get::<_, i64>(3)?,
+                    ))
+                },
             )
             .optional()?;
+        // A document a newer build wrote (a higher schema) is never written over by this
+        // build: after a rollback this build reads it as empty, and its save would erase what
+        // the newer build kept (RFD persisted-format-migrations, `downgrade = "refuses"`).
+        if let Some((_, _, _, stored_schema)) = stored_now
+            && stored_schema > i64::from(schema_version)
+        {
+            anyhow::bail!(
+                "frontend projection {frontend}/{scope}/{subject_key} has schema {stored_schema}, \
+                 newer than this build's {schema_version}: a newer build wrote it, so it is kept as it is"
+            );
+        }
         let current = stored_now
-            .map(|(revision, _, _)| u64::try_from(revision))
+            .map(|(revision, _, _, _)| u64::try_from(revision))
             .transpose()
             .context("projection revision is negative")?
             .unwrap_or(0);
@@ -1557,11 +1575,11 @@ impl WorkspaceRegistry {
         // owner. The ledger still records the mutation, so a retry of it
         // after another mutation's change replays this answer instead of
         // writing the old body again.
-        let unchanged = stored_now.is_some_and(|(_, _, same)| same);
+        let unchanged = stored_now.is_some_and(|(_, _, same, _)| same);
         let projection_revision = if unchanged {
             current
         } else {
-            let previous_bytes = stored_now.and_then(|(_, bytes, _)| usize::try_from(bytes).ok());
+            let previous_bytes = stored_now.and_then(|(_, bytes, _, _)| usize::try_from(bytes).ok());
             note_projection_size(frontend, scope, subject_key, previous_bytes, payload.len());
             let projection_revision = current
                 .checked_add(1)
