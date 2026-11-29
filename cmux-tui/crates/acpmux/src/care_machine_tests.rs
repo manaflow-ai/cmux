@@ -71,3 +71,19 @@ fn writing_a_timer_stays_in_the_held_home_after_replacement() {
         |_, _| {},
     );
 }
+
+#[test]
+fn a_tick_that_overruns_its_deadline_is_ended() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    arm_deadline(std::time::Duration::from_millis(10), move || {
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the deadline never fired");
+}
+
+#[test]
+fn the_systemd_tick_has_a_run_limit_past_the_deadline() {
+    let unit = systemd_service(Path::new("/bin/acpmux"));
+    assert!(unit.contains(&format!("TimeoutStartSec={}s", TICK_DEADLINE_SECS + 60)), "{unit}");
+    assert!(TICK_DEADLINE_SECS > TICK_SECS);
+}
