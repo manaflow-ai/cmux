@@ -221,6 +221,7 @@ test("a same-target recheck keeps known refusal, while A-B-A discards the old se
   // A new selection reads its sign-in after the frame that draws it (#49246), so each render lets
   // that frame pass: jsdom paints none, so the read goes out at afterNextPaint's cap. act renders
   // when its callback returns, so the wait is a second act.
+  // fixed-wait: jsdom paints no frame, so afterNextPaint's cap is the timer under test; this waits it out.
   const frame = () => act(() => new Promise((resolve) => setTimeout(resolve, AFTER_PAINT_CAP_MS + 20)));
   const render = async (sessionId: string) => {
     await act(async () => root.render(createElement(Probe, { sessionId })));
@@ -269,6 +270,7 @@ test("old-daemon and wrong-host target replies settle unknown without blocking",
     return null;
   }
   try {
+    // fixed-wait: jsdom paints no frame, so afterNextPaint's cap is the timer under test; this waits it out.
     const frame = () => act(() => new Promise((resolve) => setTimeout(resolve, AFTER_PAINT_CAP_MS + 20)));
     await act(async () => (root.render(createElement(Probe, { epoch: 0 })), Promise.resolve()));
     await frame();

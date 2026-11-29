@@ -6,6 +6,7 @@
 import { hostRecoveryLine, type HostRestoring } from "./hostRetry";
 import { CONNECTION_QUIET_MS } from "../../ui/lasting";
 import type { StringKey } from "./i18n";
+import type { OfflineWhy } from "./chatUnavailable";
 import type { FactKind, StatusAction, StatusKind, StatusLevel } from "./protocol/generated/types";
 
 export type { FactKind, StatusAction, StatusKind, StatusLevel };
@@ -94,6 +95,28 @@ const WORDS: Record<string, StringKey> = {
   "status.restoringSessions.restoring": "status.restoringSessions.restoring",
   "status.sendsHeld.held": "status.sendsHeld.held",
 };
+
+/// The dot's words for a machine link down for a named reason (its `{subject}` the machine): the dot's
+/// machine-link item says them, and the chat-unavailable state (ChatUnavailableState.tsx) draws the same
+/// words through here, so `status.*` keys stay named only in the dot's files (RFD 0128).
+export function machineLinkDownWordsKey(why: Exclude<OfflineWhy, "localNetwork">): StringKey {
+  switch (why) {
+    case "authFailed":
+      return "status.machineLink.authFailed";
+    case "updateRequired":
+      return "status.machineLink.updateRequired";
+    case "credentialUnavailable":
+      return "status.machineLink.offline.credentialUnavailable";
+    case "machineStopped":
+      return "status.machineLink.offline.machineStopped";
+    case "loginNeeded":
+      return "status.machineLink.offline.loginNeeded";
+    case "restartBudgetExceeded":
+      return "status.machineLink.offline.restartBudgetExceeded";
+    case "diskFull":
+      return "status.machineLink.offline.diskFull";
+  }
+}
 
 /// A link coming back on its own: silent, from the dot as from the machine row (Leo, 2026-11-24:
 /// "let's just keep optimistically connecting and reinforcing the connection"). acpmux sends none of

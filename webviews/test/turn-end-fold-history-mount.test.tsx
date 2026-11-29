@@ -101,7 +101,19 @@ test("a turn's fold builds no row above the view that the commit before it had n
     });
   const mounted = () =>
     new Set([...host.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]")].map((node) => node.dataset.rowId!));
-  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+  // Settled is a condition, not a fixed time: jsdom (pretendToBeVisual) runs requestAnimationFrame on its
+  // frame clock, so frames pass until the mounted rows stop changing (two alike in a row; 120 frames at most).
+  const frame = () => new Promise<void>((resolve) => dom.window.requestAnimationFrame(() => resolve()));
+  const settle = () =>
+    act(async () => {
+      let last = "";
+      for (let alike = 0, at = 0; alike < 2 && at < 120; at++) {
+        await frame();
+        const now = [...mounted()].sort().join(",");
+        alike = now === last ? alike + 1 : 0;
+        last = now;
+      }
+    });
   try {
     await render([...history, prompt, ...steps], true);
     await settle();
