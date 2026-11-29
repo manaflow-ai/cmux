@@ -396,9 +396,11 @@ public final class MacScreenSession {
         // `video.sharp_text`: the person asked a Linux host for screen usage (`offersSharpText`).
         // `video.ltr`: the decode pipeline acknowledges each decoded frame (`noteDecoded(frame:)`),
         // so a host started with `--ltr 1` recovers a loss without a keyframe; others ignore it.
+        // `keys.mac`: a Linux or Windows host takes Command as Control (Cmd+C copies there).
         let hello = RemoteRdHello(user: "viewer", install: "mac-screen", maxDatagram: 1126, token: nil,
                                   caps: [RemoteRdHello.cursorCap, RemoteRdHello.videoScaledCap,
-                                         RemoteRdHello.clockCap, RemoteRdHello.ledgerCap, RemoteRdHello.ltrCap]
+                                         RemoteRdHello.clockCap, RemoteRdHello.ledgerCap, RemoteRdHello.ltrCap,
+                                         RemoteRdHello.keysMacCap]
                                       + (offersSharpText ? [RemoteRdHello.sharpTextCap] : []))
         guard let transport = RemoteRdStreamTransport(carrier: carrier, hello: hello, startKey: UUID().uuidString,
                                                       control: true, clipboard: offersClipboard, reports: sessionReports) else {

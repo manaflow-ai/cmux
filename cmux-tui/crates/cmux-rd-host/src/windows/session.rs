@@ -86,6 +86,9 @@ pub(crate) struct WindowsSession {
     engine: MediaEngine,
     held_keys: BTreeSet<u16>,
     held_buttons: BTreeSet<u8>,
+    wheel: crate::scroll_steps::WheelSteps,
+    /// A Mac viewer's Command as Control (cap `keys.mac`).
+    pub(crate) mac_keys: Option<crate::mac_keys::MacKeys>,
     last_frame_fingerprint: Option<u64>,
     width: u32,
     height: u32,
@@ -127,6 +130,8 @@ impl WindowsSession {
             ),
             held_keys: BTreeSet::new(),
             held_buttons: BTreeSet::new(),
+            wheel: Default::default(),
+            mac_keys: None,
             last_frame_fingerprint: None,
             width,
             height,
@@ -259,8 +264,21 @@ impl WindowsSession {
         }
         // The engine injects nothing it was not allowed to; this keeps a view session's
         // desktop untouched whatever the engine decides.
-        for event in out.inject.into_iter().filter(|_| self.may_inject) {
-            apply_input(&event, self.width, self.height)?;
+        let events: Vec<InputEvent> = out
+            .inject
+            .into_iter()
+            .filter(|_| self.may_inject)
+            .flat_map(|event| match (&event, self.mac_keys.as_mut()) {
+                (InputEvent::Key { usage, down }, Some(keys)) => keys
+                    .map(*usage, *down)
+                    .into_iter()
+                    .map(|(usage, down)| InputEvent::Key { usage, down })
+                    .collect(),
+                _ => vec![event],
+            })
+            .collect();
+        for event in events {
+            apply_input(&event, self.width, self.height, &mut self.wheel)?;
             match event {
                 InputEvent::Key { usage, down } => {
                     if let Some(scancode) = hid_to_scancode(usage) {

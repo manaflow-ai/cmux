@@ -727,6 +727,10 @@ fn serve_session(
     if crate::stream::offers_sharp_text(&opts.str_or("codec", crate::host::DEFAULT_CODEC)) {
         host_caps.push(cmux_rd_core::service::caps::SHARP_TEXT);
     }
+    // A Mac viewer's Command as Control on a PC host (`mac_keys`); a Mac host takes it as is.
+    if !cfg!(target_os = "macos") {
+        host_caps.push(cmux_rd_core::service::caps::KEYS_MAC);
+    }
     // The session clock (C8; the engine answers every ping) and the stage ledger (D8).
     host_caps.extend([cmux_rd_core::service::caps::CLOCK, cmux_rd_core::service::caps::LEDGER]);
     // Clipboard text when the app's setup asks for it and this host has a clipboard it can

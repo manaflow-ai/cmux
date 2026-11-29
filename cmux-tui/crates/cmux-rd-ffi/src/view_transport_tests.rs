@@ -139,7 +139,7 @@ fn a_tokenless_hello_has_no_token_key() {
     assert!(value.get("token").is_none());
     assert!(value.get("udp_port").is_none());
     assert_eq!(value["user"], json!("cmux"));
-    assert_eq!(value["caps"], json!(["cursor", "fec.blocks"]));
+    assert_eq!(value["caps"], json!(["cursor", "fec.blocks", "keys.mac"]));
     assert_eq!(value["service"], json!("desktop"));
     assert_eq!(value["max_datagram"], json!(1152));
     assert!(Hello::cloud_desktop(None).install.starts_with("cmux-next-"));
@@ -163,9 +163,12 @@ fn a_hello_with_a_token_sends_it_and_never_prints_it() {
 #[test]
 fn the_stream_hello_lists_the_clipboard_cap_only_when_asked_and_once() {
     let hello = Hello::cloud_desktop(Some("x"));
-    assert_eq!(hello.clone().for_stream(false).caps, ["cursor", "fec.blocks"]);
+    assert_eq!(hello.clone().for_stream(false).caps, ["cursor", "fec.blocks", "keys.mac"]);
     let once = hello.for_stream(true);
-    assert_eq!(once.caps, ["cursor", "fec.blocks", "clipboard.text", "clipboard.media"]);
+    assert_eq!(
+        once.caps,
+        ["cursor", "fec.blocks", "keys.mac", "clipboard.text", "clipboard.media"]
+    );
     assert_eq!(once.clone().for_stream(true).caps, once.caps);
     let mut udp = Hello::new("u", "i", None, "desktop", &[]);
     udp.udp_port = Some(5000);
@@ -518,7 +521,7 @@ fn transport_ops_round_trip_through_the_abi() {
     let out = call(json!({"op": "transport.ready", "state": out["state"]}));
     assert_eq!(
         out["send"][0]["caps"],
-        json!(["cursor", "fec.blocks", "clipboard.text", "clipboard.media"])
+        json!(["cursor", "fec.blocks", "keys.mac", "clipboard.text", "clipboard.media"])
     );
     let w =
         welcome(Some("desktop"), Some(&["clock", "clipboard.text", "clipboard.media"])).to_string();

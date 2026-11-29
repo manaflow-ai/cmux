@@ -103,14 +103,22 @@ pub trait Desktop {
 }
 
 /// Whether this OS's desktop can report the cursor as metadata (`Desktop::cursor`), so a
-/// host offers the `cursor` cap: macOS reads the system cursor; Linux does not yet (X11
-/// and the portal keep their own cursor handling).
+/// host offers the `cursor` cap: macOS reads the system cursor, Linux X11 capture reads it
+/// through XFixes; the portal keeps its own cursor handling.
 pub fn reports_cursor() -> bool {
     #[cfg(target_os = "macos")]
     {
         synthetic_size().is_none() && crate::mac::cursor::available()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        // X11 capture reads the cursor through XFixes (`x11_cursor`); the portal keeps its own.
+        matches!(
+            crate::capture_backend::CaptureBackend::from_env(None),
+            Ok(crate::capture_backend::CaptureBackend::X11)
+        )
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         false
     }
@@ -181,7 +189,7 @@ mod tests {
 /// long-term references (cap `video.ltr`), so a VideoToolbox encoder turns them on.
 pub fn open(cfg: &SessionCfg, cursor_metadata: bool, ltr: bool) -> Res<Halves> {
     #[cfg(not(target_os = "macos"))]
-    let _ = (cursor_metadata, ltr);
+    let _ = ltr;
     // The portal shares what the person picks in its dialog; it cannot be told one window.
     #[cfg(target_os = "linux")]
     if let (crate::capture_backend::CaptureBackend::Portal, Some(id)) = (cfg.capture, cfg.window) {
@@ -192,7 +200,7 @@ pub fn open(cfg: &SessionCfg, cursor_metadata: bool, ltr: bool) -> Res<Halves> {
     }
     #[cfg(target_os = "linux")]
     return match cfg.capture {
-        crate::capture_backend::CaptureBackend::X11 => crate::x11::open(cfg),
+        crate::capture_backend::CaptureBackend::X11 => crate::x11::open(cfg, cursor_metadata),
         // Wayland: xdg-desktop-portal ScreenCast and PipeWire (view-only). Its handshake
         // states (the person at the screen still has to allow sharing) go to the status sink.
         #[cfg(feature = "portal")]
