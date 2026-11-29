@@ -2,8 +2,8 @@
 """fixit-handoff: a base or nightly type check that fixit-compile could not fix is reverted, not left for a fix agent.
 
     fixit_handoff.py signal [--dir DIR]                     `nofix=true|false` for $GITHUB_OUTPUT (the red's record)
-    fixit_handoff.py find --red SHA --check web|webviews    the culprit, and whether its revert on the tip is green
-    fixit_handoff.py land --culprit SHA --tip SHA --clear true|false ...   push the revert, or open its pull request
+    fixit_handoff.py find --red SHA --check web|webviews|cargo   a machine fix on the tip, else the culprit and its revert
+    fixit_handoff.py land --culprit SHA --tip SHA --clear true|false [--patch FILE] ...   push it, or open its pull request
 
 Leo, 2026-11-22: "should've been caught and fixed faster. hell, maybe even should've been automatic. how are our fixit
 type things for lint errors and random bullshit?" and, at 06:01Z: "if the fix is clear i think you guys should be able
@@ -26,6 +26,15 @@ no machine fix. `signal` reads it in the job that ran the check; a separate job 
         that cover the branch, and the revert goes to its own pull request instead. Not clear, or a teammate's: the
         revert's own pull request (revert/pr-N, the post-merge batch's name, so the two never open two), held with
         TEAMMATE_HOLD for a teammate, for next-autoland to land pinned. A revert that conflicts opens nothing.
+
+cargo (the cmux-tui-lib check, `cargo check --locked -p cmux-tui-lib --lib --tests`). Leo, 2026-11-29: "a lot of these
+should be deterministic/should honestly block changes from going in, like this is lint level shit you would've seen
+block scompiles and thereforeshouldnt merge". #67401 made `error[E0365]: ChatName is private` on feat-cmux-next at
+11:48Z and no fixer existed for a Rust red; a person fixed it in #67967 3 h 2 min later. For cargo, find first tries
+the machine fixes on the tip (PATCHERS: fixit_compile's MachineApplicable plan, then clippy --fix): the first patch
+that makes the check green is kept (`patched`), and land commits it on the tip instead of a revert. The bisect still
+names the culprit for the message. Setup (the ghostty-next submodule, the crates) runs apart from the check, and a
+nonzero exit with no compiler error (RED_MARK: a build script, a missing zig) is a ProbeError, never a red.
 
 FIXIT_HANDOFF=0 (repository variable vars.FIXIT_HANDOFF) turns the whole hand-off off; `pr` keeps it but never pushes
 to the branch directly.
@@ -529,7 +538,19 @@ def land(args: argparse.Namespace, api=pmb.gh_api, push=direct_push, start=pmb.s
 def cmd_land(args: argparse.Namespace) -> int:
     out = land(args)
     action = out["action"]
-    if action == "pushed":
+    if out.get("kind") == "patch" or (args.patch and action in {"exists", "conflict"}):
+        what = f"the {args.patcher or 'machine'} fix"
+        if action == "pushed":
+            say(f"pushed {what} to {args.branch} directly: `{out['pushed'][:12]}` ({args.reason})", args.summary)
+        elif action == "pr":
+            if out["refusal"]:
+                say(f"the direct push to {args.branch} was refused:\n\n```\n{out['refusal']}\n```", args.summary)
+            say(f"fix pull request: {out['url']}", args.summary)
+        elif action == "exists":
+            say(f"a fix pull request is already open: {out['url']}", args.summary)
+        else:
+            say(f"nothing pushed or opened: {out.get('note', action)}", args.summary)
+    elif action == "pushed":
         say(f"pushed the revert of `{args.culprit[:12]}` to {args.branch} directly: `{out['pushed'][:12]}` "
             f"({args.reason})", args.summary)
     elif action in {"pr", "held"}:

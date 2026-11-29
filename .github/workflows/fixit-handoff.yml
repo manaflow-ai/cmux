@@ -9,6 +9,9 @@ run-name: fixit-handoff ${{ inputs.sha }} ${{ inputs.check }}
 # checks its revert on the tip; `land` (the routing App's token) pushes that revert to the branch when it is clear
 # and not a teammate's, else opens the revert's own pull request for next-autoland. vars.FIXIT_HANDOFF: 0 turns it
 # off, `pr` never pushes the branch directly.
+# check=cargo (the cmux-tui-lib cargo check; Leo, 2026-11-29: "this is lint level shit you would've seen block
+# scompiles and thereforeshouldnt merge"): find first tries the compiler's machine fixes on the tip and keeps one that
+# makes the check green (`patched`); land commits that patch instead of a revert.
 on:
   workflow_dispatch:
     inputs:
@@ -17,9 +20,9 @@ on:
         type: string
         default: ""
       check:
-        description: "Which type check (webviews or web)."
+        description: "Which check (webviews, web, or cargo: cmux-tui-lib)."
         type: choice
-        options: [webviews, web]
+        options: [webviews, web, cargo]
         default: webviews
       origin:
         description: "The run that found the red."
@@ -38,7 +41,12 @@ jobs:
     if: ${{ (vars.FIXIT_HANDOFF || '1') != '0' && github.ref_name == 'feat-cmux-next' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     # About 15 type checks at most (a bisect over up to 64 commits, the tip, the revert), each an install and a check.
-    timeout-minutes: 45
+    # cargo: a cold cmux-tui-lib check first (about 10 min), then each probe is incremental in the kept target dir.
+    timeout-minutes: ${{ inputs.check == 'cargo' && 90 || 45 }}
+    env:
+      GHOSTTY_ZIG_SOURCE: ghostty-next
+      CMUX_GHOSTTY_SRC: ""
+      CMUX_GHOSTTY_VT_ZIG_CPU: baseline
     permissions:
       contents: read
     outputs:
@@ -48,6 +56,8 @@ jobs:
       clear: ${{ steps.find.outputs.clear }}
       verified: ${{ steps.find.outputs.verified }}
       reason: ${{ steps.find.outputs.reason }}
+      patched: ${{ steps.find.outputs.patched }}
+      patcher: ${{ steps.find.outputs.patcher }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -70,6 +80,25 @@ jobs:
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version-file: .node-version
+      # cargo only, as cmux-tui-spec.yml's clippy job: the toolchain and libghostty-vt's inputs. The submodule and the
+      # crates are fetched again per probe by the check's setup (fixit_handoff.CHECKS), apart from the check.
+      - name: Install Linux build dependencies (cargo)
+        if: ${{ inputs.check == 'cargo' }}
+        run: bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
+      - name: Install zig (cargo)
+        if: ${{ inputs.check == 'cargo' }}
+        run: bash scripts/ci/init-submodule.sh ghostty-next && ./scripts/install-zig-ci.sh
+      - name: Set up pinned Rust (cargo)
+        if: ${{ inputs.check == 'cargo' }}
+        uses: ./.github/actions/setup-cmux-tui-rust
+      - name: Cap cargo jobs at this runner's memory (cargo)
+        if: ${{ inputs.check == 'cargo' }}
+        shell: bash
+        run: |
+          s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
+          [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || exit 0
+          jobs="$(bash "$s" 2>/dev/null || true)"
+          [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
       - name: Find the culprit and check its revert
         id: find
         env:
@@ -77,10 +106,17 @@ jobs:
           CHECK: ${{ inputs.check }}
           FIXIT_HANDOFF: ${{ vars.FIXIT_HANDOFF }}
         run: python3 -I scripts/ci/oops/fixit_handoff.py find --red "$RED" --check "$CHECK"
+      - name: Keep the machine fix
+        if: ${{ !cancelled() && steps.find.outputs.patched == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fixit-handoff-patch
+          path: ${{ runner.temp }}/fixit-handoff-patch/fix.patch
+          retention-days: 7
 
   land:
     needs: find
-    if: ${{ (vars.FIXIT_HANDOFF || '1') != '0' && github.ref_name == 'feat-cmux-next' && needs.find.outputs.culprit != '' }}
+    if: ${{ (vars.FIXIT_HANDOFF || '1') != '0' && github.ref_name == 'feat-cmux-next' && (needs.find.outputs.culprit != '' || needs.find.outputs.patched == 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 15
     environment: ci-routing-agent
@@ -122,7 +158,13 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           permission-workflows: write
-      - name: Push the revert, or open its pull request
+      - name: Fetch the machine fix
+        if: ${{ needs.find.outputs.patched == 'true' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: fixit-handoff-patch
+          path: ${{ runner.temp }}/fixit-handoff-patch
+      - name: Push the fix or the revert, or open its pull request
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_READ_TOKEN: ${{ steps.read-token.outputs.token }}
@@ -136,7 +178,10 @@ jobs:
           VERIFIED: ${{ needs.find.outputs.verified }}
           REASON: ${{ needs.find.outputs.reason }}
           ORIGIN: ${{ inputs.origin }}
+          PATCH: ${{ needs.find.outputs.patched == 'true' && format('{0}/fixit-handoff-patch/fix.patch', runner.temp) || '' }}
+          PATCHER: ${{ needs.find.outputs.patcher }}
         run: |
           python3 -I scripts/ci/oops/fixit_handoff.py land --check "$CHECK" --culprit "$CULPRIT" --tip "$TIP" \
             --good "$GOOD" --clear "$CLEAR" --verified "$VERIFIED" --reason "$REASON" --origin "$ORIGIN" \
+            --patch "$PATCH" --patcher "$PATCHER" \
             --push-url "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
