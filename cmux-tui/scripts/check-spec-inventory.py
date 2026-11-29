@@ -731,6 +731,12 @@ def event_names() -> set[str]:
         module_constants = rust_string_constants(module_tokens)
         names.update(json_macro_event_names(module_tokens, module_constants))
 
+    # The VM activity stream's worker sends `activity-changed` itself, below server since #67161.
+    activity = TUI / "crates/cmux-tui-core/src/activity_stream.rs"
+    if activity.exists():
+        source = strip_rust_comments(strip_rust_test_modules(activity.read_text()))
+        names.update(json_macro_event_names(rust_tokens(source), {}))
+
     # The local conversation owner builds its subscribe-stream events itself.
     conversations = TUI / "crates/cmux-tui-core/src/conversation_store.rs"
     if conversations.exists():
@@ -1212,9 +1218,12 @@ def secondary_protocols() -> dict[str, object]:
         camel_to_snake(name)
         for name in rust_enum_variants(provider_source, "ProviderRequest")
     }
+    # `Unknown` is how a reader takes an event a newer provider sends (#67458), not an event on
+    # the wire.
     provider_events = {
         camel_to_snake(name)
         for name in rust_enum_variants(provider_source, "ProviderEvent")
+        if name != "Unknown"
     }
 
     agent_source = strip_rust_comments(
