@@ -24,6 +24,11 @@ export type SessionInfoCloudControl = {
   /// Absent while high priority has no wire: the Keep Running row is not drawn.
   setLit?(on: boolean): void;
   setPin(pin: HybridPin): void;
+  /// AutoCloud's choices for the machine row (`place.modes`): with them, Session Info's top row, the
+  /// chat's machine, is where the chat's place is picked (Leo, 2026-11-29: "the toggle for moving
+  /// chats from local to autocloud/forced cloud should be near the top in session info"), and the
+  /// Runs On row below is not drawn. Absent while AutoCloud is off: the rows are as they were.
+  modes?: readonly HybridPin[];
 };
 
 const PINS = ["local", "auto", "cloud"] as const;
@@ -34,6 +39,103 @@ const PIN_HINT_KEYS = {
   auto: "hybrid.pin.auto.hint",
   cloud: "hybrid.pin.cloud.hint",
 } as const;
+
+/// How the machine row offers its place (SessionInfoCloud.gallery.tsx compares them). `menu` (shipped):
+/// the row's end word is the choice and opens a menu with a hint under each; `segmented`: Local,
+/// AutoCloud and Cloud side by side at the row's end; `stacked`: the row as before, the three side
+/// by side on a full-width line under it.
+export type MachinePlaceLook = "menu" | "segmented" | "stacked";
+
+/// The machine row's three choices, in order: this Mac only, AutoCloud (this Mac up to the share the
+/// AutoCloud slider allows, the rest on a Cloud VM), and Cloud (forced onto the VM).
+export const MACHINE_PLACE_KEYS = {
+  local: "place.local",
+  auto: "sessionInfo.place.autoCloud",
+  cloud: "place.cloud",
+} as const;
+const MACHINE_PLACE_HINT_KEYS = {
+  local: "hybrid.pin.local.hint",
+  auto: "sessionInfo.place.autoCloud.hint",
+  cloud: "hybrid.pin.cloud.hint",
+} as const;
+const MACHINE_PLACE_ORDER: readonly HybridPin[] = ["local", "auto", "cloud"];
+
+/// The offered choices in the row's order (Local, AutoCloud, Cloud), whatever order the app sent.
+export function machinePlaceModes(modes: readonly HybridPin[]): HybridPin[] {
+  return MACHINE_PLACE_ORDER.filter((mode) => modes.includes(mode));
+}
+
+/// The choice drawn at the machine row's end, or under it (`stacked`). A pick runs `setPin`, which
+/// is `chatPlace.set`: the app moves the chat the way `cmux move` does. Drawing only.
+export function MachinePlace({
+  control,
+  look = "menu",
+}: {
+  control: SessionInfoCloudControl;
+  look?: MachinePlaceLook;
+}) {
+  const t = useT();
+  const modes = machinePlaceModes(control.modes ?? []);
+  const pin = control.view.pin;
+  const label = t("place.label");
+  if (look === "menu")
+    return (
+      <Menu>
+        <MenuButton
+          className="acpmux-session-info-link acpmux-session-info-row__end acpmux-machine-place"
+          data-menu="MachinePlace"
+          data-testid="session-info-machine-place"
+          label={label}
+        >
+          {t(MACHINE_PLACE_KEYS[pin])}
+          <Icon name="chevron.down" size={rowIconSize(10)} />
+        </MenuButton>
+        <MenuPopup align="end" label={label} className="acpmux-menu acpmux-picker-menu acpmux-hybrid-pin-menu">
+          <MenuRadioGroup value={pin} onValueChange={(next) => control.setPin(next as HybridPin)}>
+            {modes.map((mode) => (
+              <MenuRadioItem key={mode} value={mode} closeOnClick data-value={`place-${mode}`}>
+                <span className="ui-menu-text">
+                  <span className="ui-menu-label">{t(MACHINE_PLACE_KEYS[mode])}</span>
+                  <span className="ui-menu-subtitle" data-popup-detail="">
+                    {t(MACHINE_PLACE_HINT_KEYS[mode])}
+                  </span>
+                </span>
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+        </MenuPopup>
+      </Menu>
+    );
+  return (
+    <div
+      className="acpmux-machine-place-seg"
+      data-look={look}
+      data-testid="session-info-machine-place"
+      role="radiogroup"
+      aria-label={label}
+    >
+      {modes.map((mode) => (
+        <WithFacts key={mode} facts={[{ value: t(MACHINE_PLACE_HINT_KEYS[mode]) }]}>
+          {(facts) => (
+            <button
+              {...facts}
+              type="button"
+              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a segmented control's button radios, as PlaceControl's
+              role="radio"
+              aria-checked={pin === mode}
+              data-on={pin === mode ? "true" : undefined}
+              data-value={`place-${mode}`}
+              className="acpmux-machine-place-segbtn"
+              onClick={() => pin !== mode && control.setPin(mode)}
+            >
+              {t(MACHINE_PLACE_KEYS[mode])}
+            </button>
+          )}
+        </WithFacts>
+      ))}
+    </div>
+  );
+}
 
 export function SessionInfoCloudRows({
   control,
@@ -81,7 +183,7 @@ export function SessionInfoCloudRows({
           )}
         </li>
       )}
-      {(look === "where" || !setLit) && (
+      {(look === "where" || !setLit) && !control.modes?.length && (
         // The row itself opens the menu, as the Environment list's other action rows (the folder,
         // Share Screen) are whole-row buttons; the choice is its muted end value, as the machine
         // row's kind (cmux#56150: a ghost pill here drew WebKit's bezel, the pane has no ui.css).
