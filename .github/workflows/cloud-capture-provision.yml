@@ -121,7 +121,7 @@ jobs:
         if: inputs.grant_email == '' && !inputs.team_only && !inputs.id_only && inputs.probe_teams == 0 && inputs.plan_only == ''
         run: |
           set -euo pipefail
-          if ! ldconfig -p | grep -q 'libsodium\.so\.23'; then
+          if ! ldconfig -p | grep 'libsodium\.so\.23' >/dev/null; then
             sudo apt-get update -qq
             sudo apt-get install -y -qq --no-install-recommends libsodium23
           fi
