@@ -1,6 +1,7 @@
 import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextCloud
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextRemote
 import CmuxNextWorkspaceRepair
@@ -33,14 +34,14 @@ final class MachineRegistry {
 
     let local: DaemonService
     /// Cloud machines in sidebar order (newest last).
-    private(set) var cloud: [CloudMachineSession] = []
+    private(set) var cloud = KeyedList<CloudMachineSession>() // by machine id: a lookup is O(1), not a walk (176 machines)
     /// The account's Cloud machine cap from the last `/api/vm` list (nil
     /// before one, or when the list carried none). Never inferred from `cloud`.
     var cloudLimits: CloudMachineLimits?
     /// SSH machines in the order they were added.
-    private(set) var ssh: [SSHMachineSession] = []
+    private(set) var ssh = KeyedList<SSHMachineSession>()
     /// Paired servers whose Chief brain session the app shows (`ServerReachService`).
-    private(set) var servers: [ServerMachineSession] = []
+    private(set) var servers = KeyedList<ServerMachineSession>()
 
     /// Whether an administrator turned off a feature (`DisabledFeatures`):
     /// a Cloud machine is not reachable with `cloud` off, an SSH machine
@@ -66,15 +67,15 @@ final class MachineRegistry {
     var remoteDaemons: [DaemonService] { cloud.map(\.daemon) + ssh.map(\.daemon) + servers.map(\.daemon) }
 
     func session(_ machineID: String) -> CloudMachineSession? {
-        cloud.first { $0.machineID == machineID }
+        cloud[key: machineID]
     }
 
     func sshSession(_ machineID: String) -> SSHMachineSession? {
-        ssh.first { $0.machineID == machineID }
+        ssh[key: machineID]
     }
 
     func server(_ machineID: String) -> ServerMachineSession? {
-        servers.first { $0.machineID == machineID }
+        servers[key: machineID]
     }
 
     /// The machine's daemon even while its feature is turned off (its
@@ -201,12 +202,11 @@ final class MachineRegistry {
 
     func add(_ session: CloudMachineSession) {
         guard self.session(session.machineID) == nil else { return }
-        cloud.append(session)
+        cloud.append(session, key: session.machineID)
     }
 
     func remove(_ machineID: String) -> CloudMachineSession? {
-        guard let index = cloud.firstIndex(where: { $0.machineID == machineID }) else { return nil }
-        let removed = cloud.remove(at: index)
+        guard let removed = cloud.remove(key: machineID) else { return nil }
         onDaemonRemoved?(removed.daemon)
         return removed
     }
@@ -215,12 +215,11 @@ final class MachineRegistry {
 
     func add(_ session: SSHMachineSession) {
         guard sshSession(session.machineID) == nil else { return }
-        ssh.append(session)
+        ssh.append(session, key: session.machineID)
     }
 
     func removeSSH(_ machineID: String) -> SSHMachineSession? {
-        guard let index = ssh.firstIndex(where: { $0.machineID == machineID }) else { return nil }
-        let removed = ssh.remove(at: index)
+        guard let removed = ssh.remove(key: machineID) else { return nil }
         onDaemonRemoved?(removed.daemon)
         return removed
     }
@@ -229,12 +228,11 @@ final class MachineRegistry {
 
     func add(_ session: ServerMachineSession) {
         guard server(session.machineID) == nil else { return }
-        servers.append(session)
+        servers.append(session, key: session.machineID)
     }
 
     func removeServer(_ machineID: String) -> ServerMachineSession? {
-        guard let index = servers.firstIndex(where: { $0.machineID == machineID }) else { return nil }
-        let removed = servers.remove(at: index)
+        guard let removed = servers.remove(key: machineID) else { return nil }
         onDaemonRemoved?(removed.daemon)
         return removed
     }
