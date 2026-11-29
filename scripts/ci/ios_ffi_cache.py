@@ -9,8 +9,9 @@ step on the same worker had already built.
 
     ios_ffi_cache.py key     ROOT INPUTS       print the key of ROOT's FFI inputs and write them to
                                                INPUTS (exit 3: no key, build as before)
-    ios_ffi_cache.py restore ROOT KEY          install the cached build for KEY from this worker's cache, else
-                                               the fleet's component store (exit 0 hit, 1 miss)
+    ios_ffi_cache.py restore ROOT KEY [INPUTS] install the cached build for KEY from this worker's cache, else
+                                               the fleet's component store, else the R2 seed (exit 0 hit, 1 miss); with INPUTS,
+                                               claim the key on a miss or wait for the step that claimed it
     ios_ffi_cache.py probe   INPUTS TIP        write the same paths' trees on feat-cmux-next's tip to
                                                TIP (run beside the build on a miss)
     ios_ffi_cache.py store   ROOT INPUTS TIP   publish ROOT's fresh build under its key
@@ -81,7 +82,8 @@ the warm dir. The step builds on every code but 0 from restore, and warns
 CMUX_CI_CACHE_DIR is the cache root (the fleet worker sets it on every step); unset, there is
 no cache and the step builds as before. Test seams: CMUX_IOS_FFI_TOOLCHAIN (the toolchain text),
 CMUX_IOS_FFI_PATH_PACKAGES (newline-separated package dirs instead of cargo metadata),
-CMUX_IOS_FFI_TRUSTED_URL (the repository probe clones instead of GitHub's).
+CMUX_IOS_FFI_TRUSTED_URL (the repository probe clones instead of GitHub's), CMUX_IOS_FFI_SEED_URL (the R2
+seed's base URL; empty: no seed tier).
 """
 import hashlib
 import contextlib
@@ -107,6 +109,11 @@ FLEET_FILES = (XCF_TAR, SWIFT_FILE)
 FLEET_MAX_MANIFEST = 16 << 10  # the controller's limit
 FLEET_MAX_FILE = 2 << 30
 FLEET_DOWNLOAD_SECONDS = 150  # a miss builds in ~230-600 s; a slower download is not worth waiting for
+CLAIM_WAIT_SECONDS = 1200  # how long a step waits for another step's claimed build (a miss: 140-1552 s, median 385)
+CLAIM_READ_SECONDS = 30  # one waiting read of a claim (the controller answers at once when the entry is written)
+CLAIM_SUFFIX = ".claim"  # <key>.claim beside the exports: the key this step claimed (store releases it if it
+# stores nothing). Not $CI_JOB_DIR itself: a lent worker's job dir is read-only to the step (2026-11-28 probe:
+# "[Errno 13] Permission denied: .../steps/0f623e84.../.ios-ffi-claim"); the worker skips files there.
 WORKSPACE = "cmux-next-ios/rust"
 XCFRAMEWORK = "cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework"
 SWIFT = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift"
@@ -368,7 +375,7 @@ def cache_lock(cache, exclusive, wait=True):
             fcntl.flock(f, fcntl.LOCK_UN)
 
 
-def restore(root, key):
+def restore(root, key, inputs_file=None):
     cache = cache_root()
     if cache is None or not valid_key(key):
         print("ios-ffi cache: off (no CMUX_CI_CACHE_DIR)" if cache is None else "ios-ffi cache: bad key")
@@ -376,7 +383,9 @@ def restore(root, key):
     entry = cache / key
     fleet = ""
     if not entry.is_dir():
-        fleet = fleet_fetch(cache, key)
+        fleet = fleet_fetch(cache, key) or seed_fetch(root, cache, key)
+        if not fleet and inputs_file:
+            fleet = coalesce(cache, key, json.loads(pathlib.Path(inputs_file).read_text()).get("manifest"))
         if not fleet:
             print("ios-ffi cache: miss %s" % key[:12])
             return 1
@@ -453,12 +462,19 @@ def controller_base():
     return (os.environ.get("CMUX_CI_CONTROLLER") or DEFAULT_CONTROLLER).rstrip("/")
 
 
-def _open(url, timeout):
-    """GET. Inside a step the host's tailnet identity authorizes the read; no token is sent or needed."""
+def _deadline_http():
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import deadline_http
+    return deadline_http
+
+
+def _open(url, timeout, total=None):
+    """GET, as a stream: each wait ends after TIMEOUT s of silence and the whole call by TOTAL (default TIMEOUT)
+    (deadline_http.stream). Inside a step the host's tailnet identity authorizes the read; no token is sent."""
     import urllib.request
     # The artifact edge refuses urllib's default User-Agent.
-    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "cmux-ios-ffi-cache"}),
-                                  timeout=timeout)
+    return _deadline_http().stream(urllib.request.Request(url, headers={"User-Agent": "cmux-ios-ffi-cache"}),
+                                   total or timeout, stall=timeout, raise_errors=True)
 
 
 def fleet_entry(key):
@@ -507,7 +523,7 @@ def download(name, digest, size, target):
         raise OSError("no download URL for " + name)
     h, total = hashlib.sha256(), 0
     deadline = time.monotonic() + FLEET_DOWNLOAD_SECONDS
-    with _open(url, 60) as res, open(target, "wb") as out:
+    with _open(url, 60, FLEET_DOWNLOAD_SECONDS) as res, open(target, "wb") as out:
         while True:
             if time.monotonic() > deadline:
                 raise TimeoutError("%s took longer than %d s; building is faster" % (name, FLEET_DOWNLOAD_SECONDS))
@@ -523,21 +539,27 @@ def download(name, digest, size, target):
         raise ValueError("%s does not match its sha256 and size" % name)
 
 
-def unpack(tar_path, dest):
-    """The xcframework archive into DEST: regular files and directories only, every name inside the xcframework."""
+def unpack(tar_path, dest, rooted=False):
+    """The xcframework archive into DEST: regular files and directories only, every name inside the xcframework.
+    ROOTED: the archive holds the xcframework's contents (./Info.plist, as r2-cache.sh saves a directory), not the
+    xcframework directory itself."""
     import tarfile
     top = pathlib.PurePosixPath(XCFRAMEWORK).name
     with tarfile.open(tar_path, "r:") as tar:
         members = tar.getmembers()
+        names = []
         for m in members:
             parts = pathlib.PurePosixPath(m.name).parts
+            if rooted and not m.name.startswith("/"):
+                parts = (top,) + parts
             if (not parts or parts[0] != top or ".." in parts or m.name.startswith("/")
                     or not (m.isreg() or m.isdir()) or m.issparse()):
                 raise ValueError("archive member %r is not a file or directory of the xcframework" % m.name)
+            names.append("/".join(parts))
         if sum(m.size for m in members) > FLEET_MAX_FILE:
             raise ValueError("archive unpacks larger than %d bytes" % FLEET_MAX_FILE)
-        for m in members:
-            target = dest / m.name
+        for m, name in zip(members, names):
+            target = dest / name
             if m.isdir():
                 target.mkdir(parents=True, exist_ok=True)
                 continue
@@ -588,6 +610,246 @@ def fleet_fetch(cache, key):
     return "fleet store%s, %d MiB in %.1f s" % (built, total >> 20, time.monotonic() - started)
 
 
+# The R2 seed tier (2026-11-29). Leo: "can we do faster iphone builds?" A try step (cnx-ios-try, his phone) missed
+# both tiers above and built the FFI for 394 s at 1e45d133, though ios-link-ffi-cache-seed.yml had put that exact
+# xcframework in R2 at 00:52:56Z, 17 minutes before the step started: every feat-cmux-next push seeds it there, and the
+# fleet key changes ~88 times a day (the toolchain and the ~53 path packages), so a step on a fresh worker or a new
+# key misses the fleet store but finds the seed. The download is ~69 MB (7 s over the public edge, 2026-11-29).
+#   - The object is the seed workflow's: cmux-next-ios-link-ffi-xcf-fleet-v1-<scripts/ci/ios_link_ffi_key.py>.tar.zst,
+#     the git object ids of every input the build reads, the checked-in bindings among them (the workflow's drift
+#     check compared the generated ones with them). The key is computed here from this checkout's HEAD, and those
+#     paths must be clean, so the seed serves exactly the inputs it was built from.
+#   - Only the seed workflow's r2 job writes there, on a feat-cmux-next push, in the next-cache-writer environment
+#     (R2 write keys); the read is the public URL, no credentials. The bindings come from this checkout (they are in
+#     the key), the xcframework from the seed, unpacked with the same checks as a fleet entry.
+#   - It becomes a local entry under this step's key (the next step on this worker hits locally) and is not exported
+#     to the fleet store: the store takes only builds a step made.
+#   - Off with CMUX_CI_COMPONENT_REMOTE=0 or CMUX_IOS_FFI_SEED_URL="" (the test seam: the objects' base URL).
+SEED_URL = "https://ci-cache-next.cmux.com/v1/any/objects/"
+SEED_PREFIX = "cmux-next-ios-link-ffi-xcf-fleet-v1-"
+SEED_KEY_SECONDS = 60
+
+
+def seed_key(root):
+    """ios_link_ffi_key.py's key of ROOT's HEAD and its input paths, or (None, why)."""
+    script = pathlib.Path(__file__).resolve().with_name("ios_link_ffi_key.py")
+    # It needs tomllib (3.11+); a worker's python3 may be macOS's 3.9 (a fleet Mac, 2026-11-29) beside Homebrew's.
+    python = sys.executable
+    if sys.version_info < (3, 11):
+        python = next((p for p in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3") if os.access(p, os.X_OK)),
+                      python)
+    try:
+        p = subprocess.run([python, "-I", str(script), "--list"], cwd=root, capture_output=True, text=True,
+                           timeout=SEED_KEY_SECONDS)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, str(e)
+    lines = p.stdout.split("\n")
+    lines = [line for line in lines if line]
+    if p.returncode != 0 or not lines:
+        return None, (p.stderr.strip().splitlines() or ["exit %d" % p.returncode])[-1][:200]
+    key, paths = lines[-1], [line.split(" ", 1)[1] for line in lines[:-1] if " " in line]
+    if len(key) != 32 or not set(key) <= KEY_CHARS or not paths:
+        return None, "unexpected key %r" % key[:40]
+    dirty = git(root, "status", "--porcelain", "--untracked-files=all", "--", *paths).stdout.strip()
+    if dirty:
+        return None, "its inputs differ from HEAD: " + dirty.splitlines()[0]
+    return key, ""
+
+
+def zstd_to_tar(src, target):
+    """Decompress SRC into TARGET: the zstd command (fleet Macs have Homebrew's), else Python 3.14's compression.zstd."""
+    exe = shutil.which("zstd") or next((p for p in ("/opt/homebrew/bin/zstd", "/usr/local/bin/zstd")
+                                        if os.access(p, os.X_OK)), None)
+    if exe:
+        subprocess.run([exe, "-q", "-d", "-f", str(src), "-o", str(target)], check=True, capture_output=True,
+                       timeout=FLEET_DOWNLOAD_SECONDS)
+        return
+    try:
+        from compression import zstd
+    except ImportError:
+        raise OSError("no zstd command or module")
+    with zstd.open(src, "rb") as res, open(target, "wb") as out:
+        shutil.copyfileobj(res, out)
+
+
+def seed_fetch(root, cache, key):
+    """Install the R2 seed of ROOT's FFI inputs as the local entry for KEY; a description on success, else ""."""
+    base = os.environ.get("CMUX_IOS_FFI_SEED_URL", SEED_URL)
+    if remote_off() or not base:
+        return ""
+    started = time.monotonic()
+    narrow, why = seed_key(root)
+    if narrow is None:
+        print("ios-ffi cache: no R2 seed key (%s)" % why)
+        return ""
+    import urllib.error
+    url = base.rstrip("/") + "/" + SEED_PREFIX + narrow + ".tar.zst"
+    cache.mkdir(parents=True, exist_ok=True)
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix=".tmp.", dir=cache))
+    try:
+        total = 0
+        deadline = time.monotonic() + FLEET_DOWNLOAD_SECONDS
+        with _open(url, 30, FLEET_DOWNLOAD_SECONDS) as res, open(tmp / "seed.tar.zst", "wb") as out:
+            while True:
+                if time.monotonic() > deadline:
+                    raise TimeoutError("took longer than %d s; building is faster" % FLEET_DOWNLOAD_SECONDS)
+                chunk = res.read(1 << 20)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > FLEET_MAX_FILE:
+                    raise ValueError("larger than %d bytes" % FLEET_MAX_FILE)
+                out.write(chunk)
+        zstd_to_tar(tmp / "seed.tar.zst", tmp / XCF_TAR)
+        (tmp / "seed.tar.zst").unlink()
+        payload = tmp / "payload"
+        unpack(tmp / XCF_TAR, payload / pathlib.PurePosixPath(XCFRAMEWORK).parent, rooted=True)
+        (tmp / XCF_TAR).unlink()
+        if not (payload / XCFRAMEWORK / "Info.plist").is_file():
+            raise ValueError("the seed has no Info.plist")
+        install(root / SWIFT, payload / SWIFT)  # the checked-in bindings: in the seed's key, clean (seed_key)
+        manifest = {"schema": SCHEMA, "key": key, "inputs": {}, "landed": False, "trusted": None,
+                    "seed": {"key": narrow, "url": url}, "files": listing(payload), "created_at": int(time.time())}
+        (tmp / "manifest.json").write_text(json.dumps(manifest, indent=1, sort_keys=True) + "\n")
+        try:
+            os.rename(tmp, cache / key)
+        except OSError:
+            shutil.rmtree(tmp, ignore_errors=True)  # another step installed the key first; restore verifies it
+    except urllib.error.HTTPError as e:
+        shutil.rmtree(tmp, ignore_errors=True)
+        print("ios-ffi cache: no R2 seed %s (%d)" % (narrow[:12], e.code))
+        return ""
+    except Exception as e:  # never fatal: a miss builds
+        shutil.rmtree(tmp, ignore_errors=True)
+        print("ios-ffi cache: R2 seed %s not used (%s: %s)" % (narrow[:12], type(e).__name__, e))
+        return ""
+    return "R2 seed %s, %d MiB in %.1f s" % (narrow[:12], total >> 20, time.monotonic() - started)
+
+
+# Build claims (2026-11-28, cmux#13742). With the fleet tier live, 5 of the 6 repeat builds in 8.6 h were steps that
+# missed one key at the same time on different workers and each built it. On a miss a step now claims the key at the
+# controller (hq components_claim.go; the claim takes the proofs of the write it announces: the step's worker node,
+# a running simulator step, input trees of its commit). The first claim builds; a step that finds the key claimed
+# waits for its entry, at most CLAIM_WAIT_SECONDS (CMUX_IOS_FFI_CLAIM_WAIT), and builds it too past that or when
+# the holder ends without one. Only a step whose worker publishes a marked build while the step runs claims
+# (CMUX_CI_COMPONENT_EARLY=1 with CMUX_CI_JOB_ID, hq components_ready.go): another worker's entry would come only
+# after the step's tests. Any other step still waits. Every failure to read or claim builds, as before.
+
+def _claim(method, key, body=None, wait=0):
+    """One claim call; the controller's answer ({"state": free|mine|claimed|present, ...}) or None."""
+    import urllib.error
+    import urllib.request
+    url = "%s/v1/components/%s/%s/%s/claim" % (controller_base(), FLEET_NAMESPACE, COMPONENT, key)
+    if wait:
+        url += "?wait=%d" % wait
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method,
+                                 headers={"User-Agent": "cmux-ios-ffi-cache", "Content-Type": "application/json"})
+    try:
+        # A claim reads the step's commit at the controller (a cold fetch takes up to ~45 s); a waiting read
+        # answers by its wait. Any other answer than 200 or 409 (an older controller's 400/405, a 503) builds.
+        _, raw, _ = _deadline_http().request(req, wait + 15 if method == "GET" else 50, max_bytes=64 << 10,
+                                             raise_errors=True)
+        answer = json.loads(raw)
+    except urllib.error.HTTPError as e:
+        if e.code != 409:
+            print("ios-ffi cache: claim %s answered %d (%s)" % (key[:12], e.code, e.read(300).decode("utf-8", "replace").strip()))
+            return None
+        try:
+            answer = json.loads(e.read(64 << 10))
+        except ValueError:
+            return None
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        print("ios-ffi cache: claim %s unavailable (%s)" % (key[:12], e))
+        return None
+    return answer if isinstance(answer, dict) and isinstance(answer.get("state"), str) else None
+
+
+def claim_job():
+    """The step's job id when its worker lets it claim, else ""."""
+    job = os.environ.get("CMUX_CI_JOB_ID", "")
+    ok = os.environ.get("CMUX_CI_COMPONENT_EARLY") == "1" and os.environ.get("CI_JOB_DIR") and 0 < len(job) <= 64
+    return job if ok else ""
+
+
+def claim_file(key):
+    return pathlib.Path(os.environ["CI_JOB_DIR"]) / EXPORT_DIR / COMPONENT / (key + CLAIM_SUFFIX)
+
+
+def claimed(key):
+    """Whether this step holds the claim of KEY."""
+    try:
+        return claim_file(key).is_file()
+    except KeyError:
+        return False
+
+
+def release_claim(key, manifest):
+    """Drop this step's claim of KEY (its build was not exported), so a waiting step builds it now."""
+    if not claimed(key) or not isinstance(manifest, str):
+        return
+    try:
+        claim_file(key).unlink()
+    except OSError:
+        pass
+    answer = _claim("DELETE", key, {"manifest": manifest, "job": claim_job()})
+    if answer is not None:
+        print("ios-ffi cache: released the claim of %s" % key[:12])
+
+
+def coalesce(cache, key, manifest):
+    """On a miss: claim KEY (return "": build it), or wait for the step that claimed it and install its entry
+    (a description of the entry), or give up waiting ("": build it too)."""
+    if remote_off() or not isinstance(manifest, str) or hashlib.sha256(manifest.encode()).hexdigest() != key:
+        return ""
+    job = claim_job()
+    body = {"manifest": manifest, "job": job}
+
+    def take():
+        return _claim("POST", key, body) if job else _claim("GET", key)
+
+    try:
+        budget = float(os.environ.get("CMUX_IOS_FFI_CLAIM_WAIT", CLAIM_WAIT_SECONDS))
+    except ValueError:
+        budget = CLAIM_WAIT_SECONDS
+    started = time.monotonic()
+    answer, holder = take(), None
+    reads = int(budget / CLAIM_READ_SECONDS) * 4 + 8  # a controller that answers a waiting read at once is no wait
+    while answer is not None:
+        state = answer["state"]
+        if state == "mine":
+            try:
+                claim_file(key).parent.mkdir(parents=True, exist_ok=True)
+                claim_file(key).write_bytes(b"")
+            except OSError as e:
+                print("ios-ffi cache: claim of %s not recorded (%s)" % (key[:12], e))
+            print("ios-ffi cache: claimed %s; steps that miss it now wait for this build" % key[:12])
+            return ""
+        if state == "present":
+            waited = time.monotonic() - started
+            fleet = fleet_fetch(cache, key)
+            if fleet and holder:
+                return "%s, after waiting %.0f s for its build" % (fleet, waited)
+            return fleet
+        if state != "claimed":
+            return ""  # free and this step may not claim: build
+        left = budget - (time.monotonic() - started)
+        who = "step %s on %s" % (str(answer.get("job", "?"))[:32], str(answer.get("worker", "?"))[:64])
+        if holder is None:
+            holder = who
+            print("ios-ffi cache: %s is being built by %s; waiting for it (at most %d s)" % (key[:12], who, budget),
+                  flush=True)
+        reads -= 1
+        if left <= 0 or reads < 0:
+            print("ios-ffi cache: waited %.0f s for %s of %s; building it too" % (time.monotonic() - started, who, key[:12]))
+            return ""
+        answer = _claim("GET", key, wait=max(1, min(CLAIM_READ_SECONDS, int(left + 0.999))))
+        if answer is not None and answer["state"] == "free":
+            print("ios-ffi cache: %s ended without an entry for %s" % (who, key[:12]))
+            answer = take()
+    return ""
+
+
 def write_tar(src, target):
     """SRC (a directory) as an uncompressed archive whose bytes depend only on the files: sorted, no owner, mtime 0."""
     import tarfile
@@ -615,13 +877,13 @@ def export(entry, key, manifest):
     """Leave ENTRY (a build this step published locally) for the worker to publish to the fleet store. Never fatal."""
     job = os.environ.get("CI_JOB_DIR", "")
     if not job or remote_off() or not isinstance(manifest, str):
-        return
+        return False
     if hashlib.sha256(manifest.encode()).hexdigest() != key or len(manifest.encode()) > FLEET_MAX_MANIFEST:
         print("ios-ffi cache: %s not exported for the fleet store (manifest is not its key or too large)" % key[:12])
-        return
+        return False
     out = pathlib.Path(job) / EXPORT_DIR / COMPONENT / key
     if out.exists():
-        return
+        return True
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
         staging = pathlib.Path(tempfile.mkdtemp(prefix=".incoming.", dir=out.parent))
@@ -632,10 +894,14 @@ def export(entry, key, manifest):
             os.rename(staging, out)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
+        # Last, beside the finished output: a worker that publishes while the step runs takes only a marked one
+        # (hq components_ready.go), so steps waiting on this step's claim get the entry minutes before the step ends.
+        (out.parent / (key + ".ready")).write_bytes(b"")
     except (OSError, ValueError) as e:
         print("ios-ffi cache: %s not exported for the fleet store (%s)" % (key[:12], e))
-        return
+        return False
     print("ios-ffi cache: %s left for the fleet store" % key[:12])
+    return True
 
 
 def last_use(entry):
@@ -684,8 +950,24 @@ def store(root, inputs_file, tip_file):
         return 0
     recorded = json.loads(pathlib.Path(inputs_file).read_text())
     key, want = recorded["key"], recorded["trees"]
-    if not valid_key(key) or (cache / key).is_dir():
+    if not valid_key(key):
         return 0
+    exported = False
+    try:
+        if (cache / key).is_dir():
+            # Another step on this worker stored the key first: the steps waiting on this step's claim still get it.
+            if claimed(key) and verify(cache / key, key)[0]:
+                exported = export(cache / key, key, recorded.get("manifest"))
+            return 0
+        exported = store_build(root, cache, key, want, recorded, tip_file)
+        return 0
+    finally:
+        if not exported:
+            release_claim(key, recorded.get("manifest"))
+
+
+def store_build(root, cache, key, want, recorded, tip_file):
+    """Publish ROOT's build of KEY in the local cache and export it; whether it was exported for the fleet store."""
     try:
         tip = json.loads(pathlib.Path(tip_file).read_text())
     except (OSError, ValueError):
@@ -695,7 +977,7 @@ def store(root, inputs_file, tip_file):
     dirty = git(root, "status", "--porcelain", "--untracked-files=all", "--", *paths).stdout.strip()
     if dirty or trees(root, "HEAD", paths) != want:
         print("ios-ffi cache: not stored, the FFI inputs changed during the build")
-        return 0
+        return False
     # Landed or a branch's: either is stored under its own key (see the module doc).
     landed = tip.get("trees") == want
     if not tip:
@@ -709,7 +991,7 @@ def store(root, inputs_file, tip_file):
     for out in OUTPUTS:
         if not (root / out).exists():
             print("ios-ffi cache: not stored, no " + out)
-            return 0
+            return False
     cache.mkdir(parents=True, exist_ok=True)
     tmp = pathlib.Path(tempfile.mkdtemp(prefix=".tmp.", dir=cache))
     try:
@@ -724,17 +1006,18 @@ def store(root, inputs_file, tip_file):
         except OSError as e:
             shutil.rmtree(tmp, ignore_errors=True)
             if verify(cache / key, key)[0]:
-                return 0  # another step published the key first; either build serves
+                # Another step published the key first; either build serves (and goes to the store if claimed).
+                return export(cache / key, key, recorded.get("manifest")) if claimed(key) else False
             raise RuntimeError("could not publish %s: %s" % (key[:12], e))
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
     print("ios-ffi cache: stored %s (%s)" % (key[:12], how))
-    export(cache / key, key, recorded.get("manifest"))
+    exported = export(cache / key, key, recorded.get("manifest"))
     removed = prune(cache)
     if removed:
         print("ios-ffi cache: pruned %d old entries (%s)" % (len(removed), ", ".join(k[:12] for k in removed)))
-    return 0
+    return exported
 
 
 def tree_bytes(base):
@@ -875,7 +1158,7 @@ def build(root, rc_file, argv):
     return run_build(argv, rc_file)
 
 
-USAGE = """usage: ios_ffi_cache.py key ROOT INPUTS | restore ROOT KEY | probe INPUTS TIP | store ROOT INPUTS TIP
+USAGE = """usage: ios_ffi_cache.py key ROOT INPUTS | restore ROOT KEY [INPUTS] | probe INPUTS TIP | store ROOT INPUTS TIP
        | build ROOT RC CMD..."""
 
 
@@ -883,6 +1166,12 @@ def main(argv):
     arity = {"key": 3, "restore": 3, "probe": 3, "store": 4}
     if argv and argv[0] == "build" and len(argv) >= 4:
         return build(pathlib.Path(argv[1]).resolve(), argv[2], argv[3:])
+    if argv and argv[0] == "restore" and len(argv) == 4:
+        try:
+            return restore(pathlib.Path(argv[1]).resolve(), argv[2], argv[3])
+        except Exception as e:  # never fatal for the step: exit 5 warns and builds
+            print("ios-ffi cache: restore failed: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+            return 5
     if not argv or arity.get(argv[0]) != len(argv):
         print(USAGE, file=sys.stderr)
         return 2

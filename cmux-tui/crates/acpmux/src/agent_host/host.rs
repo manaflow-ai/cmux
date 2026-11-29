@@ -35,11 +35,6 @@ async fn run() -> Result<()> {
     let mut stdout = tokio::io::stdout();
     let spec: SpawnSpec =
         read_frame(&mut stdin).await?.ok_or_else(|| anyhow!("no spawn spec on stdin"))?;
-    // The host owns its daemon's local router while it lives: a kept agent
-    // keeps its router through a daemon restart. The path comes from the
-    // daemon, whose home may be a tagged build's override.
-    let _router_owner =
-        spec.router_owner_fifo.as_deref().and_then(crate::daemon_parts::open_router_owner);
     match start(&spec).await {
         Ok(started) => {
             write_frame(&mut stdout, &BootstrapReply::Ready { record: started.record.clone() })
@@ -830,7 +825,7 @@ impl Started {
             tr
         });
         let codex = (spec.translator.is_none() && spec.codex_bridge)
-            .then(crate::codex_app_server::translator);
+            .then(|| crate::codex_app_server::translator_with(spec.codex_prompt_suggestions));
         let resumed_at = holder.as_ref().and_then(|h| h.adopt.as_ref());
         let (start_h, start_out_id) = resumed_at.map_or((0, 0), |a| (a.last_h, a.max_out_id));
         let mut state = State {

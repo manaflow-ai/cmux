@@ -6,7 +6,20 @@ import path from "node:path";
 import { aptUpdateCommand } from "../scripts/cmux-vm-image/apt-update";
 import * as bake from "../scripts/cmux-vm-image/bake";
 import { cmuxTuiSourceFromLock, GUEST_DIR } from "../scripts/cmux-vm-image/bake";
-import { aptDebFetchCommand, aptLocalInstallCommand, aptPins, CURRENT_BIN, PINNED_MIRROR, pinnedFetchCommand, profileCommand, programInstallCommand, readInputsLock, sq, storeEntry, UBUNTU_ARCHIVE } from "../scripts/cmux-vm-image/lock";
+import {
+  aptDebFetchCommand,
+  aptLocalInstallCommand,
+  aptPins,
+  CURRENT_BIN,
+  profileCommand,
+  programInstallCommand,
+  readInputsLock,
+  storeEntry,
+  UBUNTU_ARCHIVE,
+  PINNED_MIRROR,
+  pinnedFetchCommand,
+  sq,
+} from "../scripts/cmux-vm-image/lock";
 import { imageLeftoversCommand, programChecksCommand, programProblems, rolesOffFontsOnCommand, secretScanCommand, storeCommandPathSnippet } from "../scripts/cmux-vm-image/smoke";
 import { daemonHoldCommand, daemonUptimeProblems, forcedRebindCommand, legacyErrorFilter } from "../scripts/cmux-vm-image/daemon-uptime";
 import { GH_SHIM } from "../scripts/cmux-vm-image/github-auth";
@@ -30,13 +43,13 @@ describe("cmux VM image guest commands", () => {
       expect(command).toContain(`mv ${storeEntry(program.sha256)}.partial ${storeEntry(program.sha256)}`);
       await bashSyntax(command);
     }
-    expect(programInstallCommand(lock.programs.find((p) => p.name === "coderouter")!)).toContain("grep -qx");
+    expect(programInstallCommand(lock.programs.find((p) => p.name === "agent-desktop")!)).toContain("grep -qx");
   });
 
   test("the profile links every command into generation 1 and flips current with one rename", async () => {
     const command = profileCommand(lock);
     expect(command).toContain("mv -T /opt/cmux/.current-new /opt/cmux/current");
-    expect(command).toContain(`ln -s ${storeEntry(lock.programs.find((p) => p.name === "coderouter")!.sha256)}/coderouter /opt/cmux/profiles/1/bin/cr`);
+    expect(command).toContain(`ln -s ${storeEntry(lock.programs.find((p) => p.name === "cmux-tui")!.sha256)}/cmux-tui /opt/cmux/profiles/1/bin/acpmux`);
     await bashSyntax(command);
   });
 
@@ -577,6 +590,25 @@ describe("cmux VM image /tmp writer after clean (image roll 42888042827: /tmp/op
     expect(wait).toContain("acpmux's harness check did not finish");
   });
 
+  test("acpmux-login-env warms the login shell, retries the restart, and names the daemon's log on failure (roll 46173290720)", async () => {
+    const cmd = bake.acpmuxLoginEnvRefreshCommand();
+    const restart = cmd.indexOf("systemctl --user restart acpmux.service");
+    // The first login shell's one-time work runs before acpmux's own 3 s read, as acpmux runs it.
+    expect(cmd.indexOf('"$login_shell" -l -i -c true')).toBeGreaterThanOrEqual(0);
+    expect(cmd.indexOf('"$login_shell" -l -i -c true')).toBeLessThan(restart);
+    // Each try removes the cache, restarts, and waits by wall time; a later try is a fresh read.
+    expect(cmd).toContain(`while [ "$try" -lt ${bake.ACPMUX_LOGIN_READ_TRIES} ]`);
+    expect(bake.ACPMUX_LOGIN_READ_TRIES).toBeGreaterThan(1);
+    expect(cmd).toContain("t0=$(date +%s)");
+    expect(cmd).toContain('journalctl _SYSTEMD_USER_UNIT=acpmux.service');
+    // The exec outlasts the warm shell and every try's restart and wait.
+    expect(bake.acpmuxLoginEnvRefreshStepMs()).toBeGreaterThan((60 + bake.ACPMUX_LOGIN_READ_TRIES * (90 + 30)) * 1000);
+    expect(source()).toContain('L.step(vm, "acpmux-login-env", acpmuxLoginEnvRefreshCommand(), acpmuxLoginEnvRefreshStepMs())');
+    const result = await runChild("bash", ["-n"], { input: cmd, timeout: 20_000 });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+  });
+
   test("acpmux-probes-quiet is bounded by wall time and its exec outlasts the bound (roll 46067232978)", () => {
     const cmd = bake.acpmuxProbesQuietCommand();
     expect(cmd).toContain("t0=$(date +%s)");
@@ -672,5 +704,6 @@ describe("cmux VM image /tmp writer after clean (image roll 42888042827: /tmp/op
       namer.kill("SIGKILL");
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+    // The bound is writers()'s own child bound: the scan reads every process on the host.
+  }, 30_000);
 });

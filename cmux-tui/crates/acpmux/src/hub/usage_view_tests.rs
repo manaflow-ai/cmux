@@ -79,6 +79,37 @@ async fn a_pass_reads_the_chats_a_walk_of_every_session_reads() {
     assert_eq!(gone(&read), ["closed-old", "no-sid", "open-gemini"]);
 }
 
+/// A pass reuses each chat's launch env: it builds it once, and again when its chat changes.
+#[tokio::test]
+async fn a_pass_builds_each_chats_launch_env_once() {
+    // Every pass built every live chat's whole spawn profile (the hub host's DNS lookup on a
+    // joined machine): 50 chats every 5 s spun a lane host's daemon at 50-190% CPU.
+    let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
+    let now = crate::store::now_ms();
+    let mut sessions = Vec::new();
+    for n in 0..3 {
+        let live = meta(&format!("live-{n}"), "claude", Some("s"), "idle", now - n);
+        hub.store.save(&live).unwrap();
+        sessions.push(hub.insert_test_session(live));
+    }
+    for _ in 0..5 {
+        hub.usage_pass_due_for_test();
+        hub.refresh_usage_stats().await;
+    }
+    assert_eq!(hub.usage_passes_for_test(), (5, 3));
+    assert_eq!(hub.usage_launch_envs_for_test(), (3, 3), "once each over five passes");
+
+    // A chat moved to another folder builds its env again; one aged out is no longer kept.
+    hub.edit_test_meta(&sessions[0], |m| m.cwd = "/elsewhere".into());
+    hub.edit_test_meta(&sessions[1], |m| {
+        m.status = SessionStatus::Closed;
+        m.updated_at = now - 2 * DAY_MS;
+    });
+    hub.usage_pass_due_for_test();
+    hub.refresh_usage_stats().await;
+    assert_eq!(hub.usage_launch_envs_for_test(), (4, 2));
+}
+
 /// A whole pass runs over its candidates and reads each of them it should, once.
 #[tokio::test]
 async fn a_whole_pass_counts_the_chats_it_read() {
@@ -507,4 +538,86 @@ async fn a_codex_review_box_chat_is_read_from_its_own_codex_home() {
     assert_eq!(stats.tokens24h, Some(1100));
     let by_model = stats.tokens_by_model1h.expect("the reviewer's hour is measured");
     assert_eq!(by_model.get("gpt-6-astra"), Some(&1100));
+}
+
+/// The saved trackers sit beside the session store, one per chat by its plain id; a sweep
+/// removes those of chats no pass reads and leaves every other file.
+#[test]
+fn saved_trackers_sit_beside_the_store_and_go_with_their_chats() {
+    let home = tempfile::tempdir().unwrap();
+    // 0700 whatever the umask: the store refuses a group-writable ancestor.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let store = crate::store::LocalStore::new(home.path().join("sessions"), 1 << 20).unwrap();
+    let dir = crate::store::Store::usage_tracker_dir(&store).unwrap();
+    assert_eq!(dir, home.path().join("usage-trackers"));
+    assert!(
+        crate::store::Store::usage_tracker_dir(&crate::store::MemoryStore::default()).is_none()
+    );
+    assert_eq!(saved_path(&dir, "chat-1"), Some(dir.join("chat-1.json")));
+    assert_eq!(saved_path(&dir, "../chat-1"), None);
+    assert_eq!(saved_path(&dir, ""), None);
+
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["kept.json", "gone.json", "notes.txt", "kept.json.tmp"] {
+        std::fs::write(dir.join(name), b"{}").unwrap();
+    }
+    let listed: HashSet<&str> = ["kept"].into_iter().collect();
+    assert_eq!(sweep_saved(&dir, &listed), 1);
+    let mut left: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["kept.json", "kept.json.tmp", "notes.txt"]);
+    assert_eq!(sweep_saved(&home.path().join("none"), &listed), 0);
+}
+
+/// A chat's usage is read from the home its spawn runs it with ([`Hub::launch_env`]), not one
+/// rebuilt apart: a Claude Code home the family defaults set (as cmux Settings and the machine
+/// sign-in set one at spawn, `hub/spawn.rs`) is where its transcript is. Before, the usage pass
+/// built its env from the profile, preset and chat env alone, looked in `~/.claude`, found
+/// nothing and the chat read as unmeasured (NOW `no_counters`, 2026-11-28: 11 chats on 6 hosts).
+#[tokio::test]
+async fn a_chat_is_read_from_the_home_its_spawn_runs_it_with() {
+    const SID: &str = "01a21fae-7247-7000-8000-000000000001";
+    let home = tempfile::tempdir().unwrap();
+    let transcript = home.path().join("projects/-work-repo").join(format!("{SID}.jsonl"));
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    let stamp = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let record = json!({"type": "assistant", "isSidechain": false, "timestamp": stamp,
+        "message": {"id": "m1", "model": "claude-opus-5-5", "role": "assistant",
+            "content": [{"type": "text", "text": "hi"}],
+            "usage": {"input_tokens": 10, "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0, "output_tokens": 5}}});
+    std::fs::write(&transcript, format!("{record}\n")).unwrap();
+
+    let mut cfg = Config::default();
+    cfg.harnesses.insert(
+        "claude".into(),
+        serde_json::from_value(json!({"kind": "claude-stdio", "argv": ["claude"]})).unwrap(),
+    );
+    let dir = home.path().display().to_string();
+    cfg.defaults
+        .entry("claude".into())
+        .or_default()
+        .env
+        .insert("CLAUDE_CONFIG_DIR".into(), dir.clone());
+    let hub = Hub::new(cfg, Box::new(crate::store::MemoryStore::default()));
+    let now = crate::store::now_ms();
+    let mut chat = meta("ran", "claude", Some(SID), "idle", now - 1_000);
+    chat.cwd = "/work/repo".into();
+    chat.turn_count = 1;
+    hub.store.save(&chat).unwrap();
+    let session = hub.insert_test_session(chat);
+
+    let read = hub.usage_sources(&hub.sessions(), now).await;
+    assert_eq!(ids(&read), ["ran"]);
+    assert_eq!(read[0].1.env.get("CLAUDE_CONFIG_DIR"), Some(&dir), "the spawn's home");
+    hub.refresh_usage_stats().await;
+    let stats = hub.usage_stats_of(&session, &session.meta()).expect("measured");
+    assert_eq!(stats.tokens24h, Some(15));
 }

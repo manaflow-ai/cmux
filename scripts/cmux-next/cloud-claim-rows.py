@@ -102,18 +102,51 @@ def claim_rows(claims, samples=24):
     return rows
 
 
+# The run's github.token shares the repository's GITHUB_TOKEN hour with every workflow: on 2026-11-28 and 29 it was
+# spent at each tick ("API rate limit exceeded for installation") and this part stored no rows for over 24 h, which
+# alone kept the perf cron's measurement unfinished (cmux#24569). A read GitHub refuses for the limit, or whose token
+# it refuses (401), goes on with the next of GH_TOKEN then PERF_CRON_POOL_TOKENS (perf-cron.py read_tokens); a
+# refused token is not tried again in this process.
+SPENT_TOKENS = set()
+TOKEN_REFUSALS = ("rate limit", "http 401", "bad credentials")
+
+
+def read_tokens(env=None):
+    env = os.environ if env is None else env
+    tokens = [env.get("GH_TOKEN", ""), *env.get("PERF_CRON_POOL_TOKENS", "").split()]
+    return [t for t in dict.fromkeys(t for t in tokens if t) if t not in SPENT_TOKENS]
+
+
+def gh_api(path):
+    """`gh api PATH` stdout (bytes), with each read token in turn while GitHub refuses the token. No token at all:
+    one call with gh's own login, as before."""
+    tokens = read_tokens() or [None]
+    shown = path.split("?")[0]
+    for i, token in enumerate(tokens):
+        env = dict(os.environ)
+        env.pop("PERF_CRON_POOL_TOKENS", None)
+        if token:
+            env["GH_TOKEN"] = token
+        out = subprocess.run(["gh", "api", path], capture_output=True, timeout=120, env=env)
+        if out.returncode == 0:
+            return out.stdout
+        err = out.stderr.decode(errors="replace").strip()
+        refused = token and any(m in err.lower() for m in TOKEN_REFUSALS)
+        if refused:
+            SPENT_TOKENS.add(token)
+        if not refused or i == len(tokens) - 1:
+            tried = f" (token {i + 1} of {len(tokens)})" if len(tokens) > 1 else ""
+            raise RuntimeError(f"gh api {shown}: exit {out.returncode}{tried}: {err[:300]}")
+        print(f"cloud-claim: gh api {shown} refused token {i + 1} of {len(tokens)}; trying the next", file=sys.stderr)
+    raise AssertionError("unreachable")
+
+
 def gh_json(path):
-    out = subprocess.run(["gh", "api", path], capture_output=True, text=True, timeout=120)
-    if out.returncode != 0:
-        raise RuntimeError(f"gh api {path.split('?')[0]}: exit {out.returncode}: {out.stderr.strip()[:300]}")
-    return json.loads(out.stdout)
+    return json.loads(gh_api(path).decode())
 
 
 def gh_bytes(path):
-    out = subprocess.run(["gh", "api", path], capture_output=True, timeout=120)
-    if out.returncode != 0:
-        raise RuntimeError(f"gh api {path}: exit {out.returncode}: {out.stderr.decode(errors='replace').strip()[:300]}")
-    return out.stdout
+    return gh_api(path)
 
 
 def fetch_claims(repo, since, limit, deadline_s=DEADLINE_S, clock=time.monotonic):

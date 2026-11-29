@@ -10,17 +10,17 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { noChat, user } from "../src/gallery/fixtures/acpmux";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
-import {
-  cmuxCommandRefusal,
-  type CmuxCommand,
-  type CmuxCommandResult,
-  mergedCommands,
-} from "../src/agent-session/acpmux/cmuxCommands";
-import { translate } from "../src/agent-session/acpmux/i18n";
+import type { CmuxCommand, CmuxCommandResult } from "../src/agent-session/acpmux/cmuxCommands";
 import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { noChat, user } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
+const { cmuxCommandRefusal, mergedCommands } = await importWithDom(
+  () => import("../src/agent-session/acpmux/cmuxCommands"),
+);
+const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -283,7 +283,6 @@ test("Return in the outcome field leaves multiline and IME input to the textarea
 const refuseCommand = (command: CmuxCommand, args?: string) => {
   const reason = cmuxCommandRefusal(command, args, {
     summary: true,
-    forkable: false,
     sideAvailable: false,
     canContinue: false,
     sideSessions: false,
@@ -300,7 +299,8 @@ test("a refused cmux-owned command keeps its draft and shows the inline reason",
   await dispatch(field, key({ key: "Enter", keyCode: 13 }));
   expect(sent).toEqual([]);
   expect(field.textContent).toContain("/fork");
-  expect(host.querySelector(".acpmux-attachment-note")?.textContent).toContain("Fork is unavailable");
+  // /fork is /side by another name (cmux#65863): it refuses with /side's reason.
+  expect(host.querySelector(".acpmux-attachment-note")?.textContent).toContain("Use /side in a chat on this Mac");
 });
 
 test("a cmux-owned command with an invalid target keeps its draft and explains the refusal", async () => {

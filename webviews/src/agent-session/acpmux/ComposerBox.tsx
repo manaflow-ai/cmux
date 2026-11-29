@@ -33,7 +33,8 @@ import { Slot } from "../../slots/Slot";
 import { composerCaretSlot } from "../../slots/composerCaret";
 import { watchFocusVisible } from "./focusVisibleMark";
 import { composerControlsAnchor } from "./composerControlsAnchor.experiment";
-import { ComposerCopyStatusLine, useComposerCopyStatus } from "./composer/ComposerCopyStatus";
+import { ComposerCopyStatusLine } from "./composer/ComposerCopyStatus";
+import { useComposerCopyStatus } from "./composer/useComposerCopyStatus";
 
 /// What keeps its own press inside the composer card (`focusFromCard`): the text, controls, the menus
 /// and dialogs the card opens, and attachments.
@@ -531,7 +532,9 @@ export function ComposerBox({
             onBeforeInput={stableHandlers.onBeforeInput}
             onKeyDown={stableHandlers.onKeyDown}
           />
-          {inline.chips}
+          {/* The strip view hides the text's nodes (markdownField.css): a chip drawn in one would be a
+              second, unseen copy of each attachment, its image and badge, as New Tab never draws. */}
+          {!strip && inline.chips}
           {fieldOverlay}
           {/* The theme slot `composer.caret` (slots/composerCaret): its default draws nothing, the
               field's own caret as before. */}
