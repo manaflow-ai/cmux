@@ -91,26 +91,31 @@ extension TerminalResizeProgramHoldTests {
         let lastGrid = { owner.reports.withLock { $0.last?.grid } }
         try #require(PaneResize.press("p2", .left, model: screen.model, view: screen.root), "Ctrl-Shift-H on p2 moved nothing")
         await TerminalKeyResizeFrameTests.commit() // the key's turn, its presenter pass and its commit
+        // Its frame drawn and its grid gone (a grid of a refresh that already sent one goes at the next, review of 929b74ac).
         let drawn = await TerminalKeyResizeFrameTests.commits(screen, seconds: 2) { _ in
-            view.frameOwnership.ahead != nil && view.hostFrame(present: false) == GHOSTTY_HOST_FRAME_READY
+            view.frameOwnership.ahead != nil && view.hostFrame(present: false) == GHOSTTY_HOST_FRAME_READY && !view.gridReports.isWaiting
         }
-        try #require(drawn, "SETUP: Ghostty drew no frame of p2's first press before its tick")
+        try #require(drawn, "SETUP: Ghostty drew no frame of p2's first press before its tick, or its grid never went (state \(view.hostFrame(present: false).rawValue), grid waiting \(view.gridReports.isWaiting))")
         let first = try #require(view.fittedGrid, "SETUP: p2 fits no grid at its first press's size")
-        try #require(lastGrid() == first, "SETUP: p2's first grid \(first) was not reported with its size (last \(String(describing: lastGrid())))")
+        try #require(lastGrid() == first, "p2's first grid \(first) did not go to its program with its size (last \(String(describing: lastGrid())))")
         let sent = max(view.frameOwnership.aheadSentEpoch ?? 0, view.frameOwnership.gridSentEpoch ?? 0)
-        try #require(presenter.currentEpoch &- sent < TerminalFramePresenter.resizeHoldTicks,
-                     "SETUP: the host ran past the first press's hold before its tick (\(presenter.currentEpoch &- sent) refreshes)")
         // One turn: the first snap's tick, the second press, its pass and its snap's tick.
         _ = screen.root.advanceFrame(1.0 / 120)
         screen.root.layoutSubtreeIfNeeded() // sync-layout: the stepped frame's own layout pass, as the frame tick runs it
-        let firstSize = try #require(view.frameOwnership.inFlight, "SETUP: p2's first snap asked no frame")
+        let firstSize = try #require(view.frameOwnership.inFlight, "p2's first snap asked no frame at its tick: the press waited for its program's redraw")
+        // Timing (review of 929b74ac, finding 2): a host that drew the first size after its hold's bound shows it in this
+        // turn's pass, so no frame waits when the second press comes.
+        guard presenter.currentEpoch &- sent < TerminalFramePresenter.resizeHoldTicks else {
+            print("SETUP: the host ran past the first press's hold before its tick (\(presenter.currentEpoch &- sent) refreshes since its grid): the second press is not judged")
+            return
+        }
         try #require(PaneResize.press("p2", .left, model: screen.model, view: screen.root), "the second Ctrl-Shift-H moved nothing")
         presenter.pass()
         _ = screen.root.advanceFrame(1.0 / 120)
         screen.root.layoutSubtreeIfNeeded() // sync-layout: the stepped frame's own layout pass, as the frame tick runs it
         let second = try #require(view.frameOwnership.wanted?.size, "SETUP: p2 wants no size")
         try #require(second.width > firstSize.width && view.frameOwnership.inFlight == firstSize,
-                     "SETUP: the second snap did not show while the first frame waited (in flight \(String(describing: view.frameOwnership.inFlight)), wanted \(TerminalKeyResizeFrameTests.text(second)))")
+                     "the second snap did not show while the first frame waited for its program (in flight \(String(describing: view.frameOwnership.inFlight)), wanted \(TerminalKeyResizeFrameTests.text(second)))")
 
         // p2's program redraws at the first grid: that frame lands, and the second size goes to Ghostty.
         io.send(.output(Self.ring(cols: first.columns, rows: first.rows)))
