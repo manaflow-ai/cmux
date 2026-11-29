@@ -22,7 +22,7 @@ import {
 } from "../src/agent-session/acpmux/session-info/commandLabelSettings";
 import { setChatDisplay } from "../src/agent-session/acpmux/chatDisplay";
 import { isCommandLabel } from "../src/pages/settings/validate";
-import { backgroundCommands } from "../src/agent-session/acpmux/session-info/processes";
+import { backgroundCommands, processesOf } from "../src/agent-session/acpmux/session-info/processes";
 
 setPaneLanguage("en");
 const t = (key: Parameters<typeof translate>[0], values?: Parameters<typeof translate>[1]) =>
@@ -203,6 +203,30 @@ describe("built-in rules: command shapes anyone runs", () => {
       true,
     );
     expect(command!.description).toBe("Wait for CI");
+  });
+
+  // https://github.com/manaflow-ai/cmux/issues/66754: a pr-wait a newer one replaced exits 5. The registry's
+  // exitCode reaches the webview, and that wait reads stopped, not failed, wherever commands list.
+  test("a pr-wait a newer wait replaced (exit 5) is stopped, not failed", () => {
+    const wait = 'cd ~/x && acpmux pr-wait 66622 --repo manaflow-ai/cmux --sha "$(git rev-parse HEAD)"';
+    const processes = processesOf(
+      {
+        processes: [
+          { id: "s/1", sessionId: "s", command: wait, startedAt: 1, endedAt: 2, state: "failed", exitCode: 5 },
+          { id: "s/2", sessionId: "s", command: wait, startedAt: 1, endedAt: 2, state: "failed", exitCode: 1 },
+          { id: "s/3", sessionId: "s", command: "make test", startedAt: 1, endedAt: 2, state: "failed", exitCode: 5 },
+          { id: "s/4", sessionId: "s", command: wait, startedAt: 1, state: "running", exitCode: "5" },
+        ],
+      },
+      "s",
+    );
+    expect(processes.map((process) => process.exitCode)).toEqual([5, 1, 5, undefined]);
+    expect(backgroundCommands(processes, [], true).map((command) => command.state)).toEqual([
+      "stopped",
+      "failed",
+      "failed",
+      "running",
+    ]);
   });
 
   test("the program is cut out of staging, wrappers, redirections and pipes", () => {

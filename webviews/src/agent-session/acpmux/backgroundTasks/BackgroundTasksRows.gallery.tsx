@@ -94,7 +94,7 @@ const COMMANDS: BackgroundCommand[] = [
 const WAIT = 'acpmux pr-wait 66622 --repo manaflow-ai/cmux --sha "$(git rev-parse HEAD)" --timeout 3600';
 const WAITS: BackgroundCommand[] = [
   { ...running("w2", `cd ~/manaflow/cmux-66503 && ${WAIT}`, "", 0.5), description: undefined },
-  { ...finished("w1", WAIT, "", 33, 1950), state: "failed", description: undefined },
+  { ...finished("w1", WAIT, "", 33, 1950), state: "stopped", description: undefined },
   finished("c", "git fetch origin feat-cmux-next", "Fetch the base", 6, 4),
 ];
 
@@ -174,7 +174,7 @@ export default componentEntry<Props>({
       },
     },
     waits: {
-      note: "A pr-wait with no description reads as its rule (Waiting on cmux#66622 checks), never its `$(git rev-parse HEAD)` line; the wait a newer one replaced is under Finished.",
+      note: "A pr-wait with no description reads as its rule (Waiting on cmux#66622 checks), never its `$(git rev-parse HEAD)` line; the wait a newer one replaced (exit 5) is under Finished as stopped, not failed.",
       props: { shape: "waits" },
       play: openFinished,
     },
