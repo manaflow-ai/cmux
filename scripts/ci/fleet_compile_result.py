@@ -158,6 +158,7 @@ def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetc
         q["handoff"] = "status"  # the controller may post the verdict itself (test_compile_status_poster.go)
     base = f"{results}/{sha}?{urllib.parse.urlencode(q)}"
     down_since = None
+    gone_since = None  # the first of the 404s in a row since a record was seen
     down_unanswered = None  # every failed read since down_since was the controller not answering
     busy_since = None
     seen_record = False
@@ -178,6 +179,8 @@ def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetc
         after = got[2] if len(got) > 2 else None
         wait_next = gap
         running = False
+        if code != 404:
+            gone_since = None
         if code == 200:
             down_since = down_unanswered = busy_since = None
             seen_record = True
@@ -196,6 +199,13 @@ def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetc
             last = "no record yet"
             if not seen_record and now() - start >= no_record:
                 return "none", f"the tip check has no record of this head after {no_record} s"
+            # A record seen once and then gone (404 again) waited the whole --wait: fleet/test-compile jobs
+            # 141338087789 and 141324829839 read "none (no verdict in 3600 s (no record yet))" 60 min in, and the linux
+            # job 141377429466's base read did the same for 1439 s (2026-11-29, incident hosted#1534). Gone for the
+            # no-record bound is no verdict, as a record never seen is.
+            gone_since = gone_since if gone_since is not None else asked
+            if seen_record and now() - gone_since >= no_record:
+                return "none", f"the tip check's record of this head went away for {now() - gone_since:.0f} s"
         elif code in BUSY:
             # Busy is an answer: the service is up and asks us to come back (hq#24624: job 138782761400 read a 429
             # as "down" and failed closed). Back off as it says, else 30, 60, 120 s.

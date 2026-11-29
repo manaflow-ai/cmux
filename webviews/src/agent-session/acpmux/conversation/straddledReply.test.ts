@@ -13,9 +13,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../../test/support/domTeardown";
-import { AcpmuxDirectClient, type EventRecord } from "../direct";
+import type { EventRecord } from "../direct";
 import type { AcpmuxRow } from "../model";
-import { turnView, WORKED } from "./turns";
+import { importWithDom } from "../../../../test/support/importWithDom";
+
+const { AcpmuxDirectClient } = await importWithDom(() => import("../direct"));
+const { turnView, WORKED } = await importWithDom(() => import("./turns"));
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
