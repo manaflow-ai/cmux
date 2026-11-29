@@ -328,8 +328,12 @@ final class TerminalProjectionUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        // The Mac's grid is taller than the phone's area on every phone, so its
+        // first rows pin as the header even with the keyboard down (#53958 sized
+        // it 40 rows for a 37-row area; a 41-row simulator fit all 40 and had no
+        // header to pin, fleet step 80982a4c81182900de8abd69).
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-CmuxMobileTerminalDemo",
-                                "-CmuxMobileHostGridDemo", "50x40,tui,header"]
+                                "-CmuxMobileHostGridDemo", "50x80,tui,header"]
         app.launch()
         defer { app.terminate() }
 
