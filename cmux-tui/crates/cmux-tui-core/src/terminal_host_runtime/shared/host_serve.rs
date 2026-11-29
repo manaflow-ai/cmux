@@ -206,7 +206,7 @@ pub(crate) fn serve_client_with_snapshot_timeout(
                 | FLAG_SHELL_ACTIVITY)
             != 0
         || (hello_frame.flags & FLAG_TERMINAL_METADATA != 0
-            && hello_frame.version != PROTOCOL_VERSION)
+            && hello_frame.version < TERMINAL_METADATA_PROTOCOL_VERSION)
         || (hello_frame.flags & FLAG_PROGRAM_STATUS != 0
             && hello_frame.flags & FLAG_TERMINAL_METADATA == 0)
         || (hello_frame.flags & FLAG_SHELL_ACTIVITY != 0
@@ -237,7 +237,8 @@ pub(crate) fn serve_client_with_snapshot_timeout(
         && hello_frame.flags & FLAG_SMART_RENDERER != 0
         && matches!(hello.role, ClientRole::Renderer | ClientRole::Admin);
     let terminal_metadata =
-        selected_version == PROTOCOL_VERSION && hello_frame.flags & FLAG_TERMINAL_METADATA != 0;
+        selected_version >= TERMINAL_METADATA_PROTOCOL_VERSION
+            && hello_frame.flags & FLAG_TERMINAL_METADATA != 0;
     let program_status_negotiated =
         terminal_metadata && hello_frame.flags & FLAG_PROGRAM_STATUS != 0;
     let shell_activity_negotiated =
