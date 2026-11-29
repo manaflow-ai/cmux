@@ -2928,6 +2928,13 @@ exit "$status"
 # feat-cmux-next that way (a duplicate import, a missing module) after the nightly's webview checks went red on them.
 # Naming the nightly's check keeps the whole route and starts it on the landing head (pr_router.py
 # nightly_gate_steps), about 2 min. Leo, 2026-11-25: "if checks fail, fix the checks or ignore and just merge".
+# A pull request is charged only the type errors its merge adds: fast_gate_webviews_checks.py --only typecheck
+# --base HEAD^1 re-runs a red check on the merge parent and fails only on errors the base lacks (per error, so a new
+# error on an already-red base still fails: #23763), as ci-web's `Type check webviews` does. A push (the base tier,
+# cmux-next-base-linux.yml) keeps the plain check, so the base's own verdict stays red. Before this, a base type error
+# failed every webviews pull request's 'pr pipeline / linux' (cmux#39287, run 46210538087: the same 6 errors at its
+# head and at its base 688cfab15796), and land-judge could not call it the base's while 'base linux', one run at a
+# time and up to 330 min, had no finished run at or after the merge-base.
 [step.webviews-typecheck]
 job = "linux"
 tier = "push"
@@ -2941,11 +2948,16 @@ inputs = [
   "scripts/web_lint_prepush.py",
   "tests/test_web_lint_prepush.py",
   ".github/workflows/cmux-next-web-lint.yml",
+  "scripts/ci/fast_gate_webviews_checks.py",
 ]
 run = '''
 cd webviews
 BUN_CONFIG_HTTP_IDLE_TIMEOUT=30 BUN_CONFIG_HTTP_RETRY_COUNT=5 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile || exit 1
-bun run typecheck
+if [[ "${GITHUB_EVENT_NAME:-}" == pull_request ]] && git cat-file -e 'HEAD^1^{commit}' 2>/dev/null; then
+  python3 -I ../scripts/ci/fast_gate_webviews_checks.py --no-install --repo .. --base "$(git rev-parse 'HEAD^1')" --only typecheck
+else
+  bun run typecheck
+fi
 '''
 
 # Run 46141015841: the hook tests took 303 s before typechecking even started, consuming the shared
