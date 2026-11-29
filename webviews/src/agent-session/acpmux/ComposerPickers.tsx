@@ -95,6 +95,7 @@ import {
   useStartMode,
 } from "./startMode";
 import { chipProbe } from "./chipProbe";
+import { useNewChatMode } from "./newChatMode";
 import type { PickerCatalog } from "./modelCatalogData";
 import { catalogProfiles } from "./pickerProfiles";
 import { switchTargets } from "./cmuxCommands";
@@ -1118,6 +1119,7 @@ export function ComposerPickers({
     folder ?? summary?.cwd,
     asksStart || startsCloud,
   );
+  const rememberedStartId = useNewChatMode(snapshot.cloudPicker === true ? "cloud" : "local", chipHarness);
   // This Mac's start mode names only a chat this Mac starts; for a Cloud start it is the level.
   const startAnswer = startsCloud ? undefined : levelAnswer;
   // A chat this Mac's acpmux runs: not a peer's, a remote host's or the cloud's. A peer's chat comes
@@ -1215,11 +1217,23 @@ export function ComposerPickers({
   const ownStart: KeptStartMode | undefined = ownStartRow
     ? { modeId: ownStartRow.id, ...(ownStartRow.name ? { name: ownStartRow.name } : {}) }
     : undefined;
+  // The mode this bucket's last new chat was picked into (newChatMode.ts, cmux#57157): a new chat on
+  // this Mac starts in This Mac's last pick, an Auto one in Cloud's, and the chip names it from the
+  // first frame (App.tsx and the first send apply it to the session).
+  const rememberedRow = rememberedStartId
+    ? (harnessFamilyMenu(chipFamily, chipHarness)?.rows.find((row) => row.id === rememberedStartId) ??
+      (profileModes?.modes?.availableModes ?? reportedRows).find((row) => row.id === rememberedStartId))
+    : undefined;
+  const rememberedStart: KeptStartMode | undefined =
+    rememberedRow && asksStart && !startsCloud && onThisMac
+      ? { modeId: rememberedRow.id, ...(rememberedRow.name ? { name: rememberedRow.name } : {}) }
+      : undefined;
   const startMode: KeptStartMode | undefined =
     (cloudStart ? { modeId: cloudStart.id, name: cloudStart.name } : undefined) ??
     (modeless
       ? undefined
-      : (startAnswer ??
+      : (rememberedStart ??
+        startAnswer ??
         (highest ? { modeId: highest.id, name: highest.name } : undefined) ??
         ownStart ??
         (modesAwaited ? MODE_PLACEHOLDER : undefined)));
