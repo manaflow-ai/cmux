@@ -390,6 +390,59 @@ private struct ProjectionTruth {
         }
     }
 
+    /// RFD 0227 fix 5c: an add, close or move puts its one workspace where the row order has it
+    /// and fixes the slots of the workspaces it shifted. Before, each one reordered the whole
+    /// tree and rebuilt every slot (twice for an add or close). The same ops on the old path give
+    /// the before number in this harness; both trees equal a fresh snapshot's.
+    @Test func aTopologyChangePlacesOnlyTheRowsItShifts() async throws {
+        let ops = 300
+        for workspaces in [200, 1_000] {
+            var placed: [Bool: Int] = [:]
+            var micros: [Bool: Int] = [:]
+            for incremental in [false, true] {
+                var truth = ProjectionTruth(workspaces: workspaces)
+                let projection = WorkspaceProjection()
+                await projection.setPlacesIncrementally(incremental)
+                var tree = try await projection.reset(snapshot: truth.snapshot(), macID: "m")
+                let placedBefore = await projection.placedRows
+                let clock = ContinuousClock()
+                let start = clock.now
+                for op in 0..<ops {
+                    let count = truth.rows.count
+                    let index = (op &* 7_919) % count
+                    let event: DaemonEvent
+                    switch op % 3 {
+                    case 0: event = try truth.add(at: index)
+                    case 1: event = try truth.close(index)
+                    default: event = try truth.move(index, to: (index + count / 2) % count)
+                    }
+                    if let update = try await projection.apply(event, agents: AgentStates(), activity: [:]) { tree = update.tree }
+                }
+                let wall = clock.now - start
+                placed[incremental] = await projection.placedRows - placedBefore
+                micros[incremental] = Int(Double(wall.components.attoseconds) / 1e12 + Double(wall.components.seconds) * 1e6)
+                let fresh = try await WorkspaceProjection().reset(snapshot: truth.snapshot(), macID: "m",
+                                                                  previous: tree.workspaces + tree.homeWorkspaces)
+                #expect(tree.workspaces == fresh.workspaces, "\(workspaces) workspaces, incremental \(incremental)")
+                #expect(tree.surfaces == fresh.surfaces, "\(workspaces) workspaces, incremental \(incremental)")
+                // Every row's slot still finds it: a title on it changes that row.
+                for index in truth.rows.indices.filter({ $0 % 37 == 0 }) {
+                    let update = try await projection.apply(truth.retitle(index, to: "after \(index)"), agents: AgentStates(), activity: [:])
+                    let id = "w\(truth.rows[index].id)"
+                    #expect(update?.changedWorkspaceIDs == [id], "\(workspaces) workspaces: row \(index)")
+                    #expect(update?.tree.workspaces.first { $0.id == id }?.tabs.first?.title == "after \(index)")
+                }
+            }
+            let before = placed[false] ?? 0, after = placed[true] ?? 0
+            let line = "MATRIX cell=projection_placement_cost workspaces=\(workspaces) ops=\(ops) "
+                + "placed_per_op_before=\(before / ops) placed_per_op_after=\(after / ops) "
+                + "wall_us_per_op_before=\((micros[false] ?? 0) / ops) wall_us_per_op_after=\((micros[true] ?? 0) / ops)"
+            print(line)
+            Attachment.record(line + "\n", named: "MATRIX-projection_placement_cost-\(workspaces).txt")
+            #expect(after * 4 < before, "\(line)")
+        }
+    }
+
     /// Two rows listing one surface: the indexes are not unique, so a close rebuilds them and the
     /// surface's title goes to the row that still lists it.
     @Test func aCloseWithASharedSurfaceRebuildsTheIndexes() async throws {
