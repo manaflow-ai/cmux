@@ -19481,9 +19481,6 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-next-scale-fixture.yml",
             # iPhone DEV built ahead (#51721): an advisory fleet build per PR head; never a required check.
             "cmux-next-ios-try-ahead.yml",
-            # The Cloud VM image canary (#65993): bakes and boots the PR's image payload on a throwaway image; a red
-            # reads that payload.
-            "cloud-vm-image-canary.yml",
             # cmux ios verify per iOS PR head (ask-292c9fdd30): dispatches the protected-branch run that posts the
             # ios-flows proof record; cmux/ios-fast (pr-router.yml) is the gate, this job never is.
             "cmux-next-ios-verify-auto.yml",
