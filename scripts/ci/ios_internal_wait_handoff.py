@@ -23,7 +23,12 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 from typing import Callable
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # run with -I: the script's folder is not on the path
+import deadline_http  # noqa: E402
+import gh_http  # noqa: E402
 
 ARCHIVE_JOB = "Archive (unsigned, no secrets)"
 ARCHIVE_HANDOFF_STEP = "Hand the archive to the signer"
@@ -31,10 +36,11 @@ ARCHIVE_BUILD_STEP = "Archive"
 NOTES_JOB = "What to Test (no secrets)"
 NOTES_HANDOFF_STEP = "Hand the note to the signer"
 
-# Slow while the archive builds (3-6 min, about 15-25 calls a run), fast once its Archive step ended
-# (the hand-off is 10-45 s away), so the signer starts within ~3 s of the artifact.
-SLOW_POLL_S = 15.0
-FAST_POLL_S = 3.0
+# Slow while the archive builds (3-6 min: 10-20 reads), fast once its Archive step ended (the
+# checks and the hand-off are 25-50 s away: 5-10 reads), so the signer starts within ~5 s of the
+# artifact. About 20 reads a run of the repository's shared GITHUB_TOKEN budget.
+SLOW_POLL_S = 20.0
+FAST_POLL_S = 5.0
 NOTES_GRACE_S = 90.0
 
 Fetch = Callable[[], list[dict]]
@@ -47,8 +53,11 @@ def fetch_jobs(api: str, repo: str, run_id: str, token: str) -> list[dict]:
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     })
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        return json.load(resp).get("jobs", [])
+    # gh_http asks again on a passing refusal (rate limit, 5xx) inside a minute; wait() retries past that.
+    status, body, _headers = gh_http.request(req, 20, max_bytes=8 << 20, budget_s=60)
+    if status != 200:
+        raise ValueError(f"jobs list answered HTTP {status}")
+    return json.loads(body).get("jobs", [])
 
 
 def _job(jobs: list[dict], name: str) -> dict | None:
@@ -103,7 +112,7 @@ def wait(fetch: Fetch, *, deadline_s: float, clock: Callable[[], float] = time.m
         try:
             jobs = fetch()
             errors = 0
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as err:
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError, deadline_http.BrokenAnswer) as err:
             errors += 1
             log(f"jobs list failed ({errors}): {err}")
             jobs = None
@@ -135,12 +144,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--deadline-minutes", type=float, default=85.0)
     args = p.parse_args(argv)
     env = os.environ
-    missing = [k for k in ("GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GH_TOKEN") if not env.get(k)]
+    missing = [k for k in ("GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_TOKEN") if not env.get(k)]
     if missing:
         print(f"::error::missing {', '.join(missing)}", file=sys.stderr)
         return 1
     api = env.get("GITHUB_API_URL", "https://api.github.com")
-    fetch = lambda: fetch_jobs(api, env["GITHUB_REPOSITORY"], env["GITHUB_RUN_ID"], env["GH_TOKEN"])  # noqa: E731
+    token = os.environ["GITHUB_TOKEN"]
+    fetch = lambda: fetch_jobs(api, env["GITHUB_REPOSITORY"], env["GITHUB_RUN_ID"], token)  # noqa: E731
     return wait(fetch, deadline_s=args.deadline_minutes * 60, log=lambda m: print(m, flush=True))
 
 
