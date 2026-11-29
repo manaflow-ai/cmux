@@ -21,7 +21,7 @@ import { rowPresence, type RowPresenceHints } from "./conversation/rowPresence";
 import { LayeredMap } from "./conversation/layeredMap";
 import { setEffectKeyframes } from "./conversation/keyframeKinds";
 import { dockClearSpans, dockClearStops } from "./conversation/dockClear";
-import { KeptLayouts } from "./conversation/keptLayouts";
+import { keptLayouts } from "./transcriptKeptLayouts";
 import { isAgentMotionOff } from "../shared/motion";
 import { LoadFadeWindow } from "../shared/loadFade";
 import { entranceAllowed, pageAway } from "../shared/pageReveal";
@@ -91,6 +91,8 @@ import {
   sendRiseMs,
 } from "./conversation/followChase";
 import { shareFrameBudget, type FrameBudget, rowsMoved } from "./conversation/frameBudget";
+import { chatRenderPipeline } from "./chatRenderPipeline.experiment";
+import { settledBefore } from "./conversation/settledRowSkip";
 import { followMotion } from "./conversation/followMotion.experiment";
 import { composerDockMotion } from "./composer/dockMotion.experiment";
 import { acpmuxPerf, type MountedSpan } from "./perf";
@@ -197,11 +199,11 @@ import { type TranscriptNeedsYou } from "./needsYou/JumpPill";
 import { copyTextResult } from "./conversation/clipboard";
 import { transcriptRangeText } from "./conversation/transcriptCopy";
 import { chatColumnOf, useChatSizing } from "./chatWidth";
-import { useChatDisplay, sendPopEnabled, useSendScrollsToTop } from "./chatDisplay";
+import { useChatDisplay, useChatRenderPipeline, sendPopEnabled, useSendScrollsToTop } from "./chatDisplay";
 import { useComposerSettings } from "./composerSettings";
 import { type Folds } from "./conversation/viewFolds";
 import { noteSendFromLatest } from "./conversation/sendMorph";
-import { sinceDone } from "./conversation/SinceDivider";
+import { sinceDone } from "./conversation/unreadState";
 import {
   readUnread,
   subscribeUnread,
@@ -297,11 +299,10 @@ import { type LastEstimate, estimateFrom, nearView } from "./transcript/liveEsti
 import { SNAPSHOT_HOST_TAG, TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE } from "./chatSnapshot/shared";
 import { useStreamAppendDeclaration } from "./devMotionAudit";
 export { RowContent } from "./transcript/RowFrame";
-export { broughtSentPrompt } from "./transcript/arrivals";
-export { heldReaderPlace } from "./transcript/scrollAnchors";
 export type { ScrollAnchor } from "./transcript/scrollAnchors";
 export { JumpToLatest, JumpUp } from "./transcript/JumpButtons";
 import { JumpToLatest } from "./transcript/JumpButtons";
+import { cssEscape } from "../../cssEscape";
 
 /// How soon after the last width step's work finished a new width counts as the same live resize,
 /// and how long a width holds before the whole chat is measured at it, come from
@@ -777,9 +778,6 @@ function coldOpenRoughAbove(
   return (HISTORY_VIEWPORTS + 2) * view.height;
 }
 
-/// The layouts of the chats this page's transcripts showed (conversation/keptLayouts.ts).
-const keptLayouts = new KeptLayouts<DrawnHeights, AcpmuxRow>();
-
 function TranscriptView({
   rows: paneRows,
   streams = false,
@@ -1232,6 +1230,10 @@ function TranscriptView({
   /// The follow motion's arm (followMotion.experiment.ts), read once per transcript. Every arm but
   /// `eased` (followGlide, the view before) chases each move of the rows in view (followChase.ts).
   const [followArm] = useState(() => experimentArm(followMotion));
+  /// The chat render pipeline's arm (chatRenderPipeline.experiment.ts), read once per transcript, or
+  /// its setting (`experiments.chat_render_pipeline`): `off` (the default) changes no row.
+  const [pipelineArm] = useState(() => experimentArm(chatRenderPipeline));
+  const skipSettledRows = useChatRenderPipeline() || pipelineArm === "on";
   /// Jump up's arm (jumpUp.experiment.ts), read once per transcript: `off` (the default) draws no
   /// Jump up and keeps no place for it on a scroll.
   const [jumpUpOn] = useState(() => experimentArm(jumpUpButton) === "on");
@@ -1516,7 +1518,7 @@ function TranscriptView({
     for (let index = shown.length - 1; index >= Math.max(0, shown.length - 6); index -= 1) {
       const row = shown[index]!;
       if (row.kind !== "assistant") continue;
-      const name = typeof CSS === "undefined" ? row.id.replace(/["\\]/g, "\\$&") : CSS.escape(row.id);
+      const name = cssEscape(row.id);
       const node = thread.current?.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${name}"]`);
       return node ? { id: row.id, height: node.offsetHeight } : undefined;
     }
@@ -1582,7 +1584,7 @@ function TranscriptView({
       return Number.isFinite(y) ? y : 0;
     };
     const rowTop = (id: string, drawn: number) => {
-      const name = typeof CSS === "undefined" ? id.replace(/["\\]/g, "\\$&") : CSS.escape(id);
+      const name = cssEscape(id);
       const row = thread.current?.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${name}"]`);
       return row ? row.getBoundingClientRect().top - drawn : undefined;
     };
@@ -3959,6 +3961,52 @@ function TranscriptView({
       registry: rowHeights.current.registry,
     });
   }, [sessionId, drawn, estimated, chatLook, attachmentView]);
+  // The chats offered ahead (`layoutAhead`) are measured here, one an idle slot, with what this
+  // transcript measures with now: the first show of one then measures none of its rows that came out
+  // the same (settled-page bench, chat_switch: its estimate measured every row's text in the switch).
+  const aheadWith = useRef({ sessionId, chatLook, attachmentView, registry, width: scaledRowWidth });
+  aheadWith.current = { sessionId, chatLook, attachmentView, registry, width: scaledRowWidth };
+  useEffect(() => {
+    let idle: number | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const measure = () => {
+      idle = timer = undefined;
+      const now = aheadWith.current;
+      if (now.width <= 0) return;
+      const next = keptLayouts.takeAhead(now.sessionId);
+      if (!next) return;
+      const heights: RowHeights = new WeakMap();
+      layoutConversation(
+        next.rows,
+        now.width,
+        new Map(),
+        (row, measureWidth) => now.registry[rowKind(row)]?.measure?.(row, measureWidth),
+        heights,
+        undefined,
+        next.sessionId,
+      );
+      keptLayouts.recordAhead(next.sessionId, {
+        rows: next.rows,
+        heights,
+        look: now.chatLook,
+        view: now.attachmentView,
+        registry: now.registry,
+      });
+      schedule();
+    };
+    const schedule = () => {
+      if (idle !== undefined || timer !== undefined) return;
+      if (typeof requestIdleCallback === "function") idle = requestIdleCallback(measure, { timeout: 2000 });
+      else timer = setTimeout(measure, 0);
+    };
+    const stop = keptLayouts.onAhead(schedule);
+    schedule();
+    return () => {
+      stop();
+      if (idle !== undefined && typeof cancelIdleCallback === "function") cancelIdleCallback(idle);
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, []);
   // A row that draws moves only the rows below it: place them again, measuring none.
   const measured = useMemo(() => {
     const layoutStart = acpmuxPerf.enabled ? performance.now() : 0;
@@ -6861,7 +6909,7 @@ function TranscriptView({
     // scroll write over at step 10.
     const motionList: MotionList = {
       offsetOf: (rowId) => {
-        const row = node.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(rowId)}"]`);
+        const row = node.querySelector<HTMLElement>(`[data-row-id="${cssEscape(rowId)}"]`);
         return row ? row.getBoundingClientRect().top - node.getBoundingClientRect().top : undefined;
       },
       scrollBy: () => {},
@@ -7395,7 +7443,7 @@ function TranscriptView({
     markedTurn.current = null;
     const host = thread.current;
     if (id === undefined || !host) return;
-    const name = typeof CSS === "undefined" ? id.replace(/["\\]/g, "\\$&") : CSS.escape(id);
+    const name = cssEscape(id);
     const row = host.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${name}"]`);
     row?.setAttribute("data-turn-revealed", "");
     markedTurn.current = row;
@@ -7865,7 +7913,10 @@ function TranscriptView({
   // leave nothing behind. A row's own mount effect runs before the sweep, so it reads the length as
   // of the last commit; when this commit changed it, the sweep that follows writes every row anyway.
   const setSizeRef = useRef(setSize);
+  const rowsSettledBefore = useMemo(() => settledBefore(rows, skipSettledRows), [rows, skipSettledRows]);
   const rowFrames = drawRowFrames(rowFrameCache, rowFrameSources, {
+    skipSettledRows,
+    settledBefore: rowsSettledBefore,
     rows,
     mountedRanges,
     geometry: layout.geometry,
