@@ -777,17 +777,18 @@ async fn read_thread(daemon: &Arc<Client>, session: &str, thread: &str, args: &V
         Err(e) => refusal(e),
     };
     let first = read(thread).await;
-    let empty = matches!(&first, Ok(v) if v["messages"].as_array().is_none_or(Vec::is_empty));
+    let empty = matches!(&first, Ok(v) if v.get("messages").and_then(Value::as_array).is_none_or(Vec::is_empty));
     if !empty {
         return answer(first);
     }
     let listing = daemon.request(method::MUX_INBOX_THREADS, json!({"sessionId": session})).await;
     let Ok(listing) = listing else { return answer(first) };
-    let ids: Vec<&str> = listing["threads"]
-        .as_array()
+    let ids: Vec<&str> = listing
+        .get("threads")
+        .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|t| t["threadId"].as_str())
+        .filter_map(|t| t.get("threadId").and_then(Value::as_str))
         .collect();
     if ids.contains(&thread) {
         return answer(first);
