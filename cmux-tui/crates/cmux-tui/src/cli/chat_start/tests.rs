@@ -1263,25 +1263,6 @@ fn cmux_acp_starts_without_the_cmux_credentials() {
     assert_eq!(seen["argv"], "acp host ls", "{seen}");
 }
 
-/// `cmux chat move|pause|resume` reach the acpmux the app's chats live in when the app names
-/// another one than this shell derives (journey run 46241551416: the move dialed its own home's
-/// daemon, which never had the chat, started a second one there and failed with EACCES), and
-/// leave the shell's own acpmux alone when the app names none.
-#[test]
-fn a_chat_verb_reaches_the_apps_acpmux() {
-    let run = |app: Option<&std::path::Path>| {
-        let mut shell = cmux_process::Command::new("/bin/sh");
-        shell
-            .args(["-c", r#"printf '{"socket":"%s"}' "${ACPMUX_SOCKET-unset}""#])
-            .env_remove("ACPMUX_SOCKET");
-        let command = joined::at_app_acpmux(joined::acp_command(shell, &["session", "place"]), app);
-        joined::run_acp(command, &["session", "place"], None, Duration::from_secs(60)).unwrap()
-    };
-    let app = std::path::Path::new("/tmp/acpmux-501/app.sock");
-    assert_eq!(run(Some(app))["socket"], "/tmp/acpmux-501/app.sock");
-    assert_eq!(run(None)["socket"], "unset");
-}
-
 /// The SHIP review's follow-up: a `cmux acp` that never answers is ended at the limit and the
 /// answer is `acpmux.timeout`, not a wait with no end.
 #[test]

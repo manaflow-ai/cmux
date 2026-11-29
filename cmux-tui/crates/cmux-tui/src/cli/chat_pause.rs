@@ -162,7 +162,8 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let app = super::agents::chat::app_acpmux(&global);
     let mut command = Command::new(&executable);
     command.arg0("cmux");
-    let command = joined::at_app_acpmux(joined::acp_command(command, &read), app.as_deref());
+    let command =
+        super::chat_acp::at_app_acpmux(joined::acp_command(command, &read), app.as_deref());
     let answer = match joined::run_acp(command, &read, None, READ_DEADLINE) {
         Ok(answer) => answer,
         Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),
@@ -184,7 +185,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let vm = ["vm", verb.as_str(), machine.as_str(), "--json"];
     let mut command = Command::new(&executable);
     command.arg0("cmux").args(vm);
-    let command = joined::at_app_acpmux(command, app.as_deref());
+    let command = super::chat_acp::at_app_acpmux(command, app.as_deref());
     match joined::run_acp(command, &vm, None, VM_DEADLINE) {
         Ok(done) => Some(wire::print_local_success(
             &json!({"status": verb.done(), "session_id": session, "machine": machine, "vm": done}),

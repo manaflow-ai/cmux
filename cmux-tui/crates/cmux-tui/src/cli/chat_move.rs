@@ -134,7 +134,8 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     command.arg0("cmux");
     // The app's acpmux, where the chats it started live, when this shell derives another one.
     let app = super::agents::chat::app_acpmux(&global);
-    let command = joined::at_app_acpmux(joined::acp_command(command, &refs), app.as_deref());
+    let command =
+        super::chat_acp::at_app_acpmux(joined::acp_command(command, &refs), app.as_deref());
     match joined::run_acp(command, &refs, None, MOVE_DEADLINE) {
         Ok(value) => Some(wire::print_local_success(&value, global.output)),
         Err(error) => Some(wire::print_local_error(&error, global.output, 1)),

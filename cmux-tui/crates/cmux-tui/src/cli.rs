@@ -73,6 +73,8 @@ mod share_requests;
 #[cfg(unix)]
 mod change_background;
 #[cfg(unix)]
+mod chat_acp;
+#[cfg(unix)]
 mod chat_cd;
 #[cfg(unix)]
 mod chat_move;
