@@ -94,5 +94,41 @@ class NoChatVerdict(unittest.TestCase):
         self.assertIn("no app answered", receipt["app_health"])
 
 
+# `chat new --json` as the copy answered in run 46231548372: the chat's id is result.chat.
+CHAT_NEW = {"action": "chat.new", "origin": "agents", "schema_version": 1, "result": {
+    "chat": "01a225f2-f95f-7605-9cf9-45762bbfaf8d", "harness": "claude", "name": "chat-move-readback-1",
+    "opened": True, "prompt": {"prompt_id": "p1", "state": "accepted"}}}
+
+
+class StartChat(unittest.TestCase):
+    def start(self, answers):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        calls = []
+
+        def fake_call(cli, env, words, timeout=660):
+            calls.append(words)
+            answer = answers[min(len(calls), len(answers)) - 1]
+            return 0, answer, json.dumps(answer)
+
+        with mock.patch.object(cmv, "call", fake_call), mock.patch.object(cmv.time, "sleep"):
+            try:
+                return cmv.start_chat("cmux", {}, "/f", Path(tmp.name)), calls
+            except cmv.NoChat as none:
+                return none, calls
+
+    def test_the_chat_new_answer_names_the_chat(self):
+        sid, calls = self.start([CHAT_NEW])
+        self.assertEqual(sid, "01a225f2-f95f-7605-9cf9-45762bbfaf8d")
+        self.assertEqual(len(calls), 1)
+
+    def test_a_started_chat_with_no_id_is_not_started_again(self):
+        bare = {"action": "chat.new", "result": {"opened": True}}
+        none, calls = self.start([bare])
+        self.assertIsInstance(none, cmv.NoChat)
+        self.assertIn("no chat id", str(none))
+        self.assertEqual(len(calls), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
