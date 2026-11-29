@@ -21,6 +21,9 @@ pub(super) mod agent_session_children;
 mod agent_session_folders;
 #[path = "agent_session_home_pull.rs"]
 pub(super) mod agent_session_home_pull;
+#[path = "agent_session_host_call.rs"]
+pub(super) mod host_call;
+pub use host_call::AGENT_SESSION_HOST_CALL_CAPABILITY;
 #[cfg(all(test, unix))]
 #[path = "agent_session_kin_parity_tests.rs"]
 mod agent_session_kin_parity_tests;
@@ -205,6 +208,8 @@ pub(crate) struct AgentSessions {
     /// `agent-session-side-v1`: the side chats this daemon opened or saw tagged. The owner's
     /// alone: no teammate attaches to one, and the team list leaves them out.
     pub(crate) sides: side_known::SideSessions,
+    /// `agent-session-host-call-v1`: calls an agent here made to the app that shows its chat.
+    host_calls: host_call::HostCalls,
 }
 
 #[derive(Default)]
@@ -919,6 +924,18 @@ pub(super) fn try_handle(
         _ => return None,
     };
     let id = object.remove("id");
+    // An agent's call to the app that shows its chat, and that app's answer (cmux#66086): never
+    // a teammate's, guest's or member's link.
+    if cmd == "agent-session-host-call" || cmd == "agent-session-host-reply" {
+        if author.is_some() {
+            return Some(refuse(writer, id, Refusal::NotTrusted));
+        }
+        return Some(if cmd == "agent-session-host-call" {
+            host_call::call(mux, client, id, object, writer)
+        } else {
+            host_call::reply(mux, client, id, object, writer)
+        });
+    }
     if cmd == "agent-session-start" {
         return Some(start(mux, client, id, object, writer));
     }

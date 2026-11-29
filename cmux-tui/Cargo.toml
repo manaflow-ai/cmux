@@ -35,7 +35,6 @@ members = [
     "crates/acpmux-build-id",
     "crates/acpmux-standalone",
     "crates/acpmux-book",
-    "crates/cmux-coderouter",
     "crates/cmux-history",
     "crates/cmux-forum-hosted",
     "crates/cmux-session-cloud",
@@ -47,6 +46,7 @@ members = [
     "crates/cmux-cloud-environment",
     "crates/cmux-conversation",
     "crates/cmux-sync",
+    "crates/cmux-live-sync",
     "crates/cmux-team-messaging",
     "crates/cmux-message-preview",
     "crates/cmux-share-approval",
@@ -124,6 +124,7 @@ members = [
     "crates/cmux-web-pieces",
     "crates/cmux-scope",
     "crates/cmux-file-lock",
+    "crates/cmux-tcp-listeners",
     "crates/cmux-tag-cache",
     "crates/cmux-install-check",
     "crates/cmux-files-host",
@@ -260,12 +261,12 @@ default-members = [
     "crates/acpmux-build-id",
     "crates/acpmux-standalone",
     "crates/acpmux-book",
-    "crates/cmux-coderouter",
     "crates/cmux-apps",
     "crates/cmux-cloud-cli",
     "crates/cmux-autocloud",
     "crates/cmux-conversation",
     "crates/cmux-sync",
+    "crates/cmux-live-sync",
     "crates/cmux-message-preview",
     "crates/cmux-share-approval",
     "bindings/rust",
@@ -327,6 +328,7 @@ default-members = [
     "crates/cmux-web-pieces",
     "crates/cmux-scope",
     "crates/cmux-file-lock",
+    "crates/cmux-tcp-listeners",
     "crates/cmux-tag-cache",
     "crates/cmux-install-check",
     "crates/cmux-deadline",
@@ -479,7 +481,6 @@ cmux-egress = { path = "crates/cmux-egress" }
 cmux-proxy = { path = "crates/cmux-proxy" }
 chrono = "0.4"
 chrono-tz = "0.10"
-cmux-coderouter = { path = "crates/cmux-coderouter" }
 cmux-session-cloud = { path = "crates/cmux-session-cloud" }
 cmux-automations = { path = "crates/cmux-automations" }
 cmux-tailnet = { path = "crates/cmux-tailnet" }
@@ -493,6 +494,7 @@ cmux-git-cache = { path = "crates/cmux-git-cache" }
 cmux-transport-rewrite = { path = "crates/cmux-transport-rewrite" }
 cmux-supervise-core = { path = "crates/cmux-supervise-core" }
 cmux-file-lock = { path = "crates/cmux-file-lock" }
+cmux-tcp-listeners = { path = "crates/cmux-tcp-listeners" }
 cmux-tag-cache = { path = "crates/cmux-tag-cache" }
 cmux-install-check = { path = "crates/cmux-install-check" }
 cmux-signed-envelope = { path = "crates/cmux-signed-envelope" }
@@ -570,6 +572,7 @@ cmux-remote-protocol = { path = "crates/cmux-remote-protocol" }
 cmux-braid-session = { path = "crates/cmux-braid-session" }
 cmux-conversation = { path = "crates/cmux-conversation" }
 cmux-sync = { path = "crates/cmux-sync" }
+cmux-live-sync = { path = "crates/cmux-live-sync" }
 cmux-team-messaging = { path = "crates/cmux-team-messaging" }
 cmux-message-preview = { path = "crates/cmux-message-preview" }
 cmux-share-approval = { path = "crates/cmux-share-approval" }
