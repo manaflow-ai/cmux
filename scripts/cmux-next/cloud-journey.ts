@@ -4510,6 +4510,24 @@ export const STUB_BYPASS_PROGRAM =
   `n=$((n + 1)); [ "$n" -ge 6 ] && break; done; true`;
 
 /**
+ * The plain cause of a stub chat whose turn failed, read from STUB_BYPASS_PROGRAM's facts: whether Claude's process
+ * holds the launch credential the start gave it, and whether settings.json still points at the stub. Runs 46208082009
+ * and 46208875030 failed "acp wait exit 1: Claude is not signed in here" with no word on which of these broke, so the
+ * red could not be told apart from an expired test-account login.
+ */
+export function stubRouteVerdict(facts: string, launchCredential: boolean): string {
+  const procs = facts.split(/\n|; /).filter((l) => /^pid \d+: /.test(l.trim()));
+  const settingsHost = /settings\.json base URL host: ([^\s;]*)/.exec(facts)?.[1] ?? "";
+  const causes: string[] = [];
+  if (!procs.length) causes.push("no Claude process was running to read");
+  else if (launchCredential && !procs.some((l) => /CLAUDE_CODE_OAUTH_TOKEN/.test(l.split(" :: ")[1] ?? ""))) {
+    causes.push("Claude's process holds no CLAUDE_CODE_OAUTH_TOKEN: the start's launch credential did not reach the agent (a warm or reused agent, or the daemon dropped it), not an expired test-account login");
+  }
+  if (!settingsHost.startsWith("127.0.0.1")) causes.push(`settings.json's base URL is ${settingsHost || "unset"}, not the stub: Claude took the machine's model route`);
+  return causes.length ? `cause: ${causes.join("; ")}` : "cause: unknown (Claude held the launch credential and the stub's base URL)";
+}
+
+/**
  * Whether the journey's Claude login goes with the agent's start as its launch credential (cmux#40159), never onto the
  * machine: the way the app sends a person's Cloud model connection, on the stub and on the real model alike. Staging
  * and production machines have no model route of their own (acpmux cloud_model_plane.rs where_resolves), so a copied
@@ -7466,7 +7484,13 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         if (wait === "0" && last) return last;
         if (wait === "2") throw new Error(`the agent waits on a permission: ${last.slice(-200)}`);
         if (wait && wait !== "3" && wait !== "0") {
-          throw new Error(`acp wait exit ${wait}: ${await failedTurnWhy(exec, session, last)}`);
+          const why = await failedTurnWhy(exec, session, last);
+          if (modelStub || gatewayStub) {
+            // A stub turn that errored never reaches the reply step's stubBypassFacts: name which route Claude took here.
+            const facts = await exec(STUB_BYPASS_PROGRAM).then((r) => r.stdout.trim().replace(/\n/g, "; ").slice(0, 900), () => "");
+            throw new Error(`acp wait exit ${wait}: ${why}; ${stubRouteVerdict(facts, launchCredential)}; ${facts || "route facts unread"}`);
+          }
+          throw new Error(`acp wait exit ${wait}: ${why}`);
         }
       }
       const stubRequests = modelStub || gatewayStub ? await stubTurns().then((t) => t.length, () => null) : undefined;
