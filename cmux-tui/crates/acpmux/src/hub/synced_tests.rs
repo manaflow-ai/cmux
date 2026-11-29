@@ -388,3 +388,42 @@ fn presence_sync_summary_large_history() {
         );
     }
 }
+
+fn written(s: &Synced) -> u64 {
+    s.saved_bytes.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Bytes written and time per edit on a replica carrying about 6 MB of edit history (a busy
+/// daemon's draft keystrokes). Constant in the history size; run by
+/// `scripts/measure/synced-state-cost.sh`.
+#[test]
+#[ignore = "measurement: run by scripts/measure/synced-state-cost.sh"]
+fn measure_bytes_and_ms_per_edit_at_six_megabytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE);
+    let a = Synced::open(Some(path.clone()));
+    let mut text = String::new();
+    let mut i = 0;
+    while std::fs::metadata(&path).map_or(0, |m| m.len()) < 6_000_000 {
+        text.push('x');
+        if text.len() > 400 {
+            text.clear();
+        }
+        a.record(draft_key(&format!("chat{}", i % 40)), json!(format!("{text}{i}")));
+        i += 1;
+    }
+    let size = std::fs::metadata(&path).map_or(0, |m| m.len());
+    let before = written(&a);
+    let edits = 60;
+    let start = std::time::Instant::now();
+    for n in 0..edits {
+        a.record(draft_key("chat1"), json!(format!("one more keystroke {n}")));
+    }
+    let took = start.elapsed();
+    println!(
+        "MEASURE state_bytes={size} edits={edits} bytes_per_minute_at_1_edit_per_s={} bytes_per_edit={} ms_per_edit={:.2}",
+        (written(&a) - before) / edits * 60,
+        (written(&a) - before) / edits,
+        took.as_secs_f64() * 1000.0 / edits as f64
+    );
+}
