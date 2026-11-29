@@ -65,6 +65,12 @@ public nonisolated struct AgentRemoteStartRefusal: LocalizedError, AgentPaneHost
                     gate: code == routeUnavailableCode ? reasonCode(error.details?["gate"]?.stringValue) : nil)
     }
 
+    /// `said` with the check that refused the route as its code, `said (route.unavailable: managed_settings)`, when
+    /// the refusal named one: the start's new machine is deleted next, so nothing else says which check fired.
+    public func namingGate(_ said: String) -> String {
+        gate.map { "\(said) (route.unavailable: \($0))" } ?? said
+    }
+
     /// `text` when it is a short reason code (letters, digits, `._-`, at most 64), as the machine sends one; never prose.
     static func reasonCode(_ text: String?) -> String? {
         guard let text, (1...64).contains(text.count) else { return nil }
