@@ -714,7 +714,18 @@ impl Hub {
         if limit == 0 || !newest {
             let mut found = 0usize;
             let needle = filter.line_needle();
+            // A line whose kind the filter surely skips passes unparsed, as the newest page's
+            // does (`surely_skips`): a peer's forward page (a watch, a read ahead past its copy,
+            // `kinds` named) parsed every line past its cursor, a Codex chat's raw app-server
+            // lines (megabytes each) included, and cost about 80 times the app's cached newest
+            // page. A line at or past `before` is left to the visitor, which stops there.
             let may_match = |line: &[u8]| {
+                if let Some((seq, dir, kind)) = crate::store::line_head(line)
+                    && seq < before
+                    && filter.surely_skips(dir, kind)
+                {
+                    return false;
+                }
                 needle.as_deref().is_none_or(|needle| memchr::memmem::find(line, needle).is_some())
             };
             self.store.scan_matching(id, after, &may_match, &mut |rec| {

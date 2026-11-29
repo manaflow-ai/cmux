@@ -827,7 +827,7 @@ pub(crate) fn newest_window_by_scan<S: Store + ?Sized>(
 }
 
 mod log_line;
-pub use log_line::RecordHead;
+pub use log_line::{RecordHead, line_head};
 
 /// Where a log line is: its segment's number and the byte offset its line starts at
 /// (`Store::scan_heads_from`).
