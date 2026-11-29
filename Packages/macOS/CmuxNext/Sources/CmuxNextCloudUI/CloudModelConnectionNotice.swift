@@ -5,7 +5,7 @@ extension CloudAgentCredentials.Failure {
     /// Localizes a model-connection refusal using the hosting app's catalog.
     package func modelConnectionNotice(harness: String?, bundle: Bundle) -> String {
         guard case .refused(let reason) = self else {
-            return generic(bundle: bundle)
+            return String(localized: "cloud.modelConnection.unavailable", defaultValue: "The connection is temporarily unavailable.", bundle: bundle)
         }
         switch reason {
         case "connections.disabled", "connections.not_cloud":
@@ -21,23 +21,14 @@ extension CloudAgentCredentials.Failure {
             if requiresSignIn || reason == "connections.expired" {
                 return String(localized: "cloud.modelConnection.expired", defaultValue: "This connection has expired. Reconnect it in Settings > Models.", bundle: bundle)
             }
-            return generic(bundle: bundle)
+            return generic(reason: reason, bundle: bundle)
         }
     }
 
-    /// The generic text covers every reason the cases above do not name, so the reason's code goes beside it: a
-    /// person (or a probe) can tell `connections.secret_unresolved` from `acpmux.person_line_closed` (2026-11-29:
-    /// production starts failed for hours with only this sentence).
-    private func generic(bundle: Bundle) -> String {
-        String(localized: "cloud.modelConnection.unavailable", defaultValue: "The connection is temporarily unavailable.", bundle: bundle) + " (\(reasonCode))"
-    }
-
-    /// A short code naming this failure, for a start's refusal to carry beside its words: the refusal's
-    /// reason, or `credential.unavailable` for a connection this Mac could not give.
-    package var reasonCode: String {
-        switch self {
-        case .refused(let reason): reason
-        case .unavailable: "credential.unavailable"
-        }
+    /// The generic text covers every refusal reason the cases above do not name, so the reason goes beside it: a
+    /// person (or a probe) can tell `connections.secret_unresolved` from another refusal (2026-11-29: production
+    /// starts failed for hours with only this sentence). An `.unavailable` gets its code from ``namingSource(_:)``.
+    private func generic(reason: String, bundle: Bundle) -> String {
+        String(localized: "cloud.modelConnection.unavailable", defaultValue: "The connection is temporarily unavailable.", bundle: bundle) + " (\(reason))"
     }
 }

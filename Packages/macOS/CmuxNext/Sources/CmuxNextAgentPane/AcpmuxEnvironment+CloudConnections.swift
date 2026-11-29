@@ -14,10 +14,7 @@ extension AcpmuxEnvironment {
     }
 
     /// Reads a connection's launch credential as the person. Only a typed refusal
-    /// reason crosses to the UI when acpmux denies the read. Each way the read can fail on this Mac's side
-    /// has its own reason (``CloudAgentCredentials/Failure/personLineClosed`` and the two after it), so a
-    /// start that fails here names which one: production probes on 2026-11-29 failed 20 in a row with only
-    /// "The connection is temporarily unavailable" and no way to tell these apart.
+    /// reason crosses to the UI when acpmux denies the read.
     ///
     /// The line enrolls this app's own daemon when that instance does not take the proof (it restarted
     /// while the app ran, or no pane enrolled it yet), as Home and sign-in do
@@ -30,17 +27,17 @@ extension AcpmuxEnvironment {
 
     @MainActor func connectionCredential(id: String, model: String?, enrollRetryDelays: [Duration]) async throws -> Data {
         guard case .success(let line) = await AcpmuxPersonLine.connectEnrolling(self, enrollRetryDelays: enrollRetryDelays) else {
-            throw CloudAgentCredentials.Failure.refused(reason: CloudAgentCredentials.Failure.personLineClosed)
+            throw CloudAgentCredentials.Failure.unavailable(connection: id, source: CloudAgentCredentials.Failure.Source.lineClosed)
         }
         defer { line.close() }
         var params = ["id": id]
         params["model"] = model
-        guard line.isPerson else { throw CloudAgentCredentials.Failure.refused(reason: CloudAgentCredentials.Failure.notPerson) }
+        guard line.isPerson else { throw CloudAgentCredentials.Failure.unavailable(connection: id, source: CloudAgentCredentials.Failure.Source.notPerson) }
         guard let reply = await line.call("_acpmux/connections/credential", params) else {
             if let reason = line.lastErrorReason {
                 throw CloudAgentCredentials.Failure.refused(reason: reason)
             }
-            throw CloudAgentCredentials.Failure.refused(reason: CloudAgentCredentials.Failure.noReply)
+            throw CloudAgentCredentials.Failure.unavailable(connection: id, source: CloudAgentCredentials.Failure.Source.noReply)
         }
         return try JSONSerialization.data(withJSONObject: reply)
     }
@@ -77,13 +74,4 @@ extension AcpmuxHost {
         if read == nil { logger.error("cloud connections unread: the read failed or missed its deadline after \(began.duration(to: .now), privacy: .public)") }
         return read
     }
-}
-
-extension CloudAgentCredentials.Failure {
-    /// This Mac's acpmux person line did not open (acpmux not running, or no socket).
-    public static let personLineClosed = "acpmux.person_line_closed"
-    /// The line opened but acpmux did not prove it is the person's.
-    public static let notPerson = "acpmux.not_person"
-    /// acpmux answered the credential read with neither a credential nor a reason.
-    public static let noReply = "acpmux.no_reply"
 }
