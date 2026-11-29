@@ -126,31 +126,13 @@ public struct HTTPBillingAPI: BillingAPI {
         return try await makeRequest(path: "\(prefix)/billing/apple/transactions", body: body)
     }
 
-    public func paymentPastDue() async throws -> Bool {
-        // cmux-platform has no `/api/billing/plan` and grants no web (Stripe) plans.
-        guard backend == .classic else { return false }
-        let request = try await makeRequest(path: "/api/billing/plan", method: "GET", body: nil)
-        return Self.paymentPastDue(planReply: try await sendData(request))
-    }
-
-    /// `paymentPastDue` of a `GET /api/billing/plan` reply: true only for a
-    /// JSON `true`. A missing field (an older server), another type or a body
-    /// that is not JSON reads as false, as on the Mac.
-    /// - Parameter data: The reply body.
-    /// - Returns: Whether the latest renewal payment failed.
-    static func paymentPastDue(planReply data: Data) -> Bool {
-        struct Reply: Decodable { let paymentPastDue: Bool? }
-        return (try? JSONDecoder().decode(Reply.self, from: data))?.paymentPastDue == true
-    }
-
-    /// Builds a request; exposed to tests to pin the header contract.
+    /// Builds a `POST` request; exposed to tests to pin the header contract.
     /// - Parameters:
     ///   - path: The route path, starting with `/`.
-    ///   - method: The HTTP method, `POST` unless given.
-    ///   - body: The JSON body; nil sends none.
+    ///   - body: The JSON body.
     /// - Returns: The authenticated request.
     /// - Throws: ``BillingAPIError/notSignedIn`` or ``BillingAPIError/invalidURL``.
-    func makeRequest(path: String, method: String = "POST", body: Data?) async throws -> URLRequest {
+    func makeRequest(path: String, body: Data) async throws -> URLRequest {
         guard let url = URL(string: baseURL + path), url.scheme != nil, url.host != nil else {
             throw BillingAPIError.invalidURL
         }
@@ -162,7 +144,7 @@ public struct HTTPBillingAPI: BillingAPI {
         }
         guard let pair else { throw BillingAPIError.notSignedIn }
         var request = URLRequest(url: url)
-        request.httpMethod = method
+        request.httpMethod = "POST"
         request.timeoutInterval = timeout
         request.setValue("Bearer \(pair.accessToken)", forHTTPHeaderField: "Authorization")
         if backend == .classic {
@@ -176,26 +158,12 @@ public struct HTTPBillingAPI: BillingAPI {
             }
         }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let body {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = body
-        }
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
         return request
     }
 
     private func send<Response: Decodable>(_ request: URLRequest, decoding: Response.Type) async throws -> Response {
-        let data = try await sendData(request)
-        do {
-            let decoder = JSONDecoder()
-            if backend == .platform { decoder.keyDecodingStrategy = .convertFromSnakeCase }
-            return try decoder.decode(Response.self, from: data)
-        } catch {
-            throw BillingAPIError.invalidResponse
-        }
-    }
-
-    /// Sends `request` and returns a 2xx reply's body.
-    private func sendData(_ request: URLRequest) async throws -> Data {
         let data: Data
         let response: URLResponse
         do {
@@ -213,7 +181,13 @@ public struct HTTPBillingAPI: BillingAPI {
             }
             throw BillingAPIError.rejected(statusCode: http.statusCode)
         }
-        return data
+        do {
+            let decoder = JSONDecoder()
+            if backend == .platform { decoder.keyDecodingStrategy = .convertFromSnakeCase }
+            return try decoder.decode(Response.self, from: data)
+        } catch {
+            throw BillingAPIError.invalidResponse
+        }
     }
 
     private struct TransactionBody: Encodable {
