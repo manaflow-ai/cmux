@@ -31,8 +31,23 @@ public nonisolated enum MacScreenTopBarReveal: String, Sendable, CaseIterable, H
     @MainActor var rules: MacScreenTopBarRules { Self.rdRules[self] ?? MacScreenTopBarRules(rd: [:]) }
 
     @MainActor private static let rdRules: [MacScreenTopBarReveal: MacScreenTopBarRules] = Dictionary(
-        uniqueKeysWithValues: allCases.map { ($0, MacScreenTopBarRules(rd: RdUI.call("viewerLook.topBar", ["reveal": $0.rawValue]) as? [String: Any] ?? [:])) }
+        uniqueKeysWithValues: allCases.map { reveal in
+            let answer = RdUI.call("viewerLook.topBar", ["reveal": reveal.rawValue]) as? [String: Any]
+            return (reveal, answer.map(MacScreenTopBarRules.init(rd:)) ?? reveal.pinnedFFIRules)
+        }
     )
+
+    /// What Rust's `top_bar` answers, for an app FFI pin from before `viewerLook.topBar` (cmux#67606 lands the Swift
+    /// beside the Rust; the pin moves after a base push). Deleted with the re-pin that carries the op.
+    var pinnedFFIRules: MacScreenTopBarRules {
+        switch self {
+        case .fade: MacScreenTopBarRules(autoHide: true, handle: false, pin: false, releaseReveals: false, leaveApart: false)
+        case .shown: MacScreenTopBarRules(autoHide: false, handle: false, pin: false, releaseReveals: false, leaveApart: false)
+        case .handle: MacScreenTopBarRules(autoHide: true, handle: true, pin: false, releaseReveals: false, leaveApart: false)
+        case .pin: MacScreenTopBarRules(autoHide: true, handle: false, pin: true, releaseReveals: true, leaveApart: false)
+        case .best: MacScreenTopBarRules(autoHide: true, handle: true, pin: true, releaseReveals: true, leaveApart: true)
+        }
+    }
 }
 
 /// Rust's `TopBar`: how a fading bar comes back and how its buttons sit.
@@ -42,6 +57,11 @@ struct MacScreenTopBarRules: Equatable {
     var pin: Bool
     var releaseReveals: Bool
     var leaveApart: Bool
+
+    init(autoHide: Bool, handle: Bool, pin: Bool, releaseReveals: Bool, leaveApart: Bool) {
+        self.autoHide = autoHide; self.handle = handle; self.pin = pin
+        self.releaseReveals = releaseReveals; self.leaveApart = leaveApart
+    }
 
     init(rd: [String: Any]) {
         autoHide = rd["autoHide"] as? Bool ?? true

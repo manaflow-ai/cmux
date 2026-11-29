@@ -234,7 +234,10 @@ final class MacScreenViewerOverlay: MacScreenThemedView {
         wasCapturing = capturing
         let outage = model.outageOverPicture
         let pinned = RdUI.call("viewerLook.toolbarPinned", model.rdState(["outage": outage, "pointerAtTop": pointerAtTop])) as? Bool
-        if pinned ?? true {
+        // The reveal's own pins: a bar that never hides, or one the person kept shown (Rust's rule reads them too once
+        // the app FFI pin carries `viewerLook.topBar`; an older pin ignores the keys).
+        let revealPins = !rules.autoHide || (rules.pin && model.keepsToolbarShown)
+        if (pinned ?? true) || revealPins {
             hideTimer.cancel()
             showToolbar(true)
         } else if toolbarShown, !hideTimer.isScheduled, window?.isKeyWindow == true {
