@@ -1030,6 +1030,10 @@ jobs:
     timeout-minutes: 40
     permissions:
       contents: read
+      # scripts/ci/ios_link_ffi.sh on a hosted Mac asks the build fleet for the FFI with the job's OIDC token
+      # (scripts/ci/fleet_ios_build.py); without it every changed-FFI head built it here, 312-362 s (jobs
+      # 46196460406, 46202123221: "no build fleet client and no OIDC token").
+      id-token: write
     outputs:
       verdict: ${{ steps.verdict.outputs.verdict }}
     env:
