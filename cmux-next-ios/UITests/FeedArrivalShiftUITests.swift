@@ -28,8 +28,10 @@ import XCTest
 ///   waited applies with its restore in one pass, never a frame with the rows shown before it.
 /// - `HeaderDuringDrag`: the header changes height (a refresh error comes and goes every 0.5 s) while
 ///   the finger drags and while the list flings, mid-list.
-/// - `OnScreenResize` (a guard: it passes on base too, SH-11 rule b): Show more on a row below the
-///   first visible one. That row and the rows below it may move; the first row, above it, may not.
+/// - `OnScreenResize` (a guard, SH-11 rule b): Show more on a row below the first visible one, then
+///   Show less when it is on screen. That row and the rows below it may move; the first row, above it,
+///   may not. The case checks the row opened (green 16938677 tapped one, and the table's 140 pt
+///   estimates moved the first row 110 pt; its second tap then found no button bound by index).
 ///
 /// Not tested: an open ask resolving while it is the reader's anchor row (the next visible row must
 /// stay within 0.5 pt); the rig has no way to answer an ask on screen yet.
@@ -109,8 +111,13 @@ final class FeedArrivalShiftUITests: XCTestCase {
         // OnScreenResize needs a Show more below the first row on screen: rows are placed by their
         // estimates first (feat-cmux-next), so four swipes land in different places (green 3e646d74
         // found none); it scrolls on a little until one shows.
+        var resized: String?
         if which == .onScreenResize {
-            for _ in 0..<8 where Self.showMoreBelowFirstRow(app, list) == nil { app.swipeUp(velocity: .slow) }
+            resized = Self.rowWithShowMoreBelowFirstRow(app, list)
+            for _ in 0..<8 where resized == nil {
+                app.swipeUp(velocity: .slow)
+                resized = Self.rowWithShowMoreBelowFirstRow(app, list)
+            }
         }
         // Placed: the load and the measure start, and the case's motion runs under them.
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(Self.startSignal as CFString), nil, nil, true)
@@ -166,14 +173,25 @@ final class FeedArrivalShiftUITests: XCTestCase {
                 Thread.sleep(forTimeInterval: 1.2)
             }
         case .onScreenResize:
-            // A Show more below the first visible row, both on screen.
-            guard let more = Self.showMoreBelowFirstRow(app, list) else {
+            // A row below the first visible one, its Show more on screen: bound by the row's identifier
+            // and the button's, which stay when its title turns to Show less (bound by its title, the
+            // second tap found no button: green 16938677).
+            guard let resized else {
                 return XCTFail("\(which.rawValue): no Show more below the first row on screen")
             }
-            more.tap()
+            let row = list.cells[resized]
+            let toggle = row.buttons["feed.row.showMore"]
+            let folded = row.frame.height
+            toggle.tap()
             Thread.sleep(forTimeInterval: 3)
-            more.tap()
-            Thread.sleep(forTimeInterval: 3)
+            XCTAssertGreaterThan(row.frame.height, folded + 20, "\(which.rawValue): Show more did not open \(resized) (\(folded) pt)")
+            XCTAssertEqual(toggle.label, "Show less", "\(which.rawValue): \(resized) shows no Show less once open")
+            // Show less only when it is on screen: a tap on one below the screen scrolls the list to it.
+            if toggle.isHittable {
+                toggle.tap()
+                Thread.sleep(forTimeInterval: 3)
+                XCTAssertLessThan(abs(row.frame.height - folded), 1, "\(which.rawValue): Show less did not fold \(resized) back")
+            }
         case .restOffTop, .restJustBelowTop, .headerOffTop:
             Thread.sleep(forTimeInterval: 10)
         }
@@ -211,14 +229,28 @@ final class FeedArrivalShiftUITests: XCTestCase {
                       "FEED-15 \(which.rawValue) [\(load)]: the row being read moved \(maxShift) pt in a frame the scroll does not explain, \(Int(shifted)) shifted frames: \(reading)")
     }
 
-    /// The first Show more on screen below the first row on screen, if any.
+    /// The identifier of a row below the first row on screen whose Show more is on screen, if any,
+    /// read from one snapshot of the list: a query per button took about a minute over 300 rows
+    /// (green 16938677). On screen is between the navigation bar and the tab bar.
     @MainActor
-    static func showMoreBelowFirstRow(_ app: XCUIApplication, _ list: XCUIElement) -> XCUIElement? {
-        let first = list.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'feed.row.'")).allElementsBoundByIndex
-            .filter { $0.isHittable }.min { $0.frame.minY < $1.frame.minY }
-        guard let first else { return nil }
-        return app.buttons.matching(NSPredicate(format: "label == 'Show more'")).allElementsBoundByIndex
-            .filter { $0.isHittable && $0.frame.minY > first.frame.maxY }.min { $0.frame.minY < $1.frame.minY }
+    static func rowWithShowMoreBelowFirstRow(_ app: XCUIApplication, _ list: XCUIElement) -> String? {
+        guard let tree = try? list.snapshot() else { return nil }
+        let bar = app.navigationBars.firstMatch
+        let tabs = app.tabBars.firstMatch
+        let top = bar.exists ? bar.frame.maxY : tree.frame.minY
+        let bottom = tabs.exists ? tabs.frame.minY : tree.frame.maxY - 120
+        let rows = tree.children.filter { $0.elementType == .cell && $0.identifier.hasPrefix("feed.row.") }
+        guard let first = rows.filter({ $0.frame.minY >= top - 0.5 && $0.frame.minY < bottom })
+            .min(by: { $0.frame.minY < $1.frame.minY }) else { return nil }
+        func showMore(in node: XCUIElementSnapshot) -> XCUIElementSnapshot? {
+            if node.elementType == .button, node.identifier == "feed.row.showMore", node.label == "Show more" { return node }
+            for child in node.children { if let found = showMore(in: child) { return found } }
+            return nil
+        }
+        return rows.filter { $0.frame.minY >= first.frame.maxY - 0.5 }
+            .sorted { $0.frame.minY < $1.frame.minY }
+            .first { row in showMore(in: row).map { $0.frame.minY > top && $0.frame.maxY < bottom } ?? false }?
+            .identifier
     }
 
     /// `name=value` from the probe's reading.
