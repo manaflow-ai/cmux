@@ -29,6 +29,7 @@ on:
   pull_request:
     branches: [feat-cmux-next]
     paths:
+      - "schemas/deeplinks/web-routes.json"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d/**"
       - "schemas/settings/source/general.json"
       - "schemas/type-scale/scene-type.json"
@@ -152,6 +153,7 @@ on:
       - "schemas/sidebar-item-info/vectors.json"
       - "schemas/sidebar-drag-geometry/vectors.json"
       - "schemas/sidebar-region-layout/vectors.json"
+      - "schemas/sidebar-row-rules/vectors.json"
       - "schemas/settings/source/notifications.json"
       - ".github/workflows/nightly.yml"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudFolder.swift"
@@ -191,6 +193,7 @@ on:
       - "schemas/settings/source/row-facts.json"
       - "schemas/settings/source/samples.json"
       - "schemas/window-registry/vectors.json"
+      - "schemas/window-registry-store/vectors.json"
   workflow_dispatch:
 
 concurrency:
@@ -348,6 +351,7 @@ jobs:
           # cargo's output is kept so a stale Cargo.lock is named as such, not as a broken
           # Windows build (cargo-locks.py explain).
           log="$RUNNER_TEMP/windows-check.log"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           # The tests too, not only the libraries and bins: a unix-only test (std::os::unix,
           # libc::mkfifo) with no cfg landed through this check because it never compiled test
           # code, and then broke the Windows jobs that do (2026-11-16: cmux-tui.yml's test

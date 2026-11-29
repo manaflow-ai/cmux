@@ -32,6 +32,13 @@ const rateLimited: StatusItem = {
   since: NOW - 120_000,
   until: NOW + 25 * 60_000,
 };
+const capacity: StatusItem = {
+  kind: "stuck",
+  level: "problem",
+  words: "status.stuck.capacity",
+  subject: "claude",
+  since: NOW - 600_000,
+};
 const offline: StatusItem = {
   kind: "machineLink",
   level: "attention",
@@ -131,8 +138,12 @@ const variants: Record<string, { note: string; props: Props }> = {
     props: { items: [sendsHeld] },
   },
   attention: {
-    note: "Picked: an attention item (a rate limit) tints the dot amber.",
-    props: { items: [rateLimited] },
+    note: "Picked: an attention item (a paused queue) tints the dot amber.",
+    props: { items: [queuePaused] },
+  },
+  "provider-quiet": {
+    note: 'Picked: a provider\'s rate limit or "over capacity" alone shows no dot and no words in the footer (Leo, 2026-11-29: "dont have that dot", "don\'t show this"); the card still lists them when something else shows the dot.',
+    props: { items: [rateLimited, capacity] },
   },
   problem: {
     note: "Picked: a problem (the agent did not start) tints the dot red and is announced once.",

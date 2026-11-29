@@ -76,7 +76,7 @@ impl Mux {
         // A Release or NIGHTLY build's worker (the Screen Sharing helper's
         // `__computer-use-worker`, `computer_use_host.rs`): without this its cursor
         // stayed on screen after the turn, since only cmux Remote heard turn ends.
-        let computer_use = &self.control_clients.computer_use;
+        let computer_use = &self.computer_use;
         if computer_use.configured() {
             let computer_use = computer_use.clone();
             let session = session.clone();
@@ -88,7 +88,7 @@ impl Mux {
                 }
             });
         }
-        let host = &self.control_clients.remote_host;
+        let host = &self.remote_host;
         if !host.acting(&session, prefix) {
             return;
         }
@@ -108,7 +108,7 @@ impl Mux {
     /// Opens the daemon's `preview/watch` connection to the worker unless
     /// one is open. Returns at once.
     pub(crate) fn ensure_computer_use_preview(self: &Arc<Self>) {
-        let inner = Arc::clone(&self.control_clients.remote_host.inner);
+        let inner = Arc::clone(&self.remote_host.inner);
         if inner.preview_watching.swap(true, Ordering::SeqCst) {
             return;
         }
