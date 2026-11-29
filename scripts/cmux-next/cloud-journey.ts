@@ -1935,6 +1935,15 @@ export async function waitForReadySpare<T extends { spare: string | null }>(prep
 }
 
 /**
+ * The claim path's ready listener for waitForReadySpare, or none. The reserved home chat needs a spare its warm named
+ * (warm-home runs on it before the claim), so it keeps warming to the bound: with the listener, prod stub runs
+ * 46215818022 and 46217553049 stopped at 5 s on "the claim path's spare ready", named none, and skipped warm-home.
+ */
+export function spareWaitListener(homeChat: string, ready: (ms: number) => Promise<string | null>): ((ms: number) => Promise<string | null>) | undefined {
+  return homeChat === "reserved" ? undefined : ready;
+}
+
+/**
  * A ready spare the claim path reports on the team's Cloud wire: a `cloud.spare.ready` frame (SpareReady.ts, sent when an
  * unclaimed spare's connection turns ready) or a subscribe snapshot's `spares_needing_login`. Its machine, else null.
  */
@@ -3730,7 +3739,14 @@ export type FailureFacts = {
  * timings.entered_at/answered_at (cmux-platform#2665) and the probe knows its own send and answer times; they span two
  * clocks, so a few ms of skew either way is expected (rfd0135: run 46216273857 waited 35814 ms on a 1632 ms claim).
  */
-export type CreateServerMs = { path: string | null; total_ms: number | null; steps: Record<string, number>; before_entry_ms?: number | null; after_answer_ms?: number | null };
+export type CreateServerMs = { path: string | null; total_ms: number | null; steps: Record<string, number>; before_entry_ms?: number | null; after_answer_ms?: number | null; pre_entry?: PreEntrySplit | null };
+
+/**
+ * The before-entry wait in its pieces (cmux-platform#2700): route = the client's send to the Worker handler's start
+ * (network, route, auth); worker = the handler's own reads before it calls the object; call = that call to the object's
+ * entry (input gate, a cold start); cold_start_ms = the object's construction after the Worker's call, else 0.
+ */
+export type PreEntrySplit = { route_ms: number | null; worker_ms: number | null; call_ms: number | null; cold_start_ms: number | null };
 
 /** The create answer's server split, step names as tokens only (probe.json is public); null when none answered. */
 export function createServerMs(answer: unknown, sentAt?: number | null, answeredAt?: number | null): CreateServerMs | null {
@@ -3745,6 +3761,18 @@ export function createServerMs(answer: unknown, sentAt?: number | null, answered
   const answered = epoch(raw.answered_at);
   split.before_entry_ms = entered !== null && typeof sentAt === "number" ? Math.round(entered - sentAt) : null;
   split.after_answer_ms = answered !== null && typeof answeredAt === "number" ? Math.round(answeredAt - answered) : null;
+  const received = epoch(raw.received_at);
+  const workerSent = epoch(raw.sent_at);
+  const started = epoch(raw.object_started_at);
+  if (received !== null || workerSent !== null || started !== null) {
+    const gap = (a: number | null, b: number | null) => (a !== null && b !== null ? Math.round(b - a) : null);
+    split.pre_entry = {
+      route_ms: gap(typeof sentAt === "number" ? sentAt : null, received),
+      worker_ms: gap(received, workerSent),
+      call_ms: gap(workerSent, entered),
+      cold_start_ms: started !== null && workerSent !== null ? Math.max(0, Math.round(started - workerSent)) : null,
+    };
+  }
   return split;
 }
 
@@ -3760,7 +3788,9 @@ export function createServerLine(split: CreateServerMs | null): string {
       return `${k} ${d}`;
     });
   const around = split.before_entry_ms != null || split.after_answer_ms != null ? `; before entry ${split.before_entry_ms ?? "?"} ms, after answer ${split.after_answer_ms ?? "?"} ms` : "";
-  return `server ${split.path ?? "?"} ${split.total_ms === null ? "?" : Math.round(split.total_ms)} ms${parts.length ? `: ${parts.join(", ")}` : ""}${around}`;
+  const pe = split.pre_entry;
+  const pre = pe ? ` (route ${pe.route_ms ?? "?"}, worker ${pe.worker_ms ?? "?"}, call ${pe.call_ms ?? "?"}, cold start ${pe.cold_start_ms ?? "?"} ms)` : "";
+  return `server ${split.path ?? "?"} ${split.total_ms === null ? "?" : Math.round(split.total_ms)} ms${parts.length ? `: ${parts.join(", ")}` : ""}${around}${pre}`;
 }
 
 /** A reason or state as a bare token, or null: no id, address, path or free text gets through. */
@@ -6624,7 +6654,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             request: { platform, account, scope, currentScope: scope }, wireTeam,
             programs: loginPrograms(readFileSync(INSTALLER_SWIFT, "utf8"), "claude", Boolean(team)), login,
             ownerScope: team ? "owner or team" : "owner", index: 0, journey: J, readyBudgetMs: 120_000,
-          }), preclaimSpareWait * 1000, { ready: (ms) => waitForAnySpareReady({ ...api, team: wireTeam }, ms) });
+          }), preclaimSpareWait * 1000, { ready: spareWaitListener(homeChat, (ms) => waitForAnySpareReady({ ...api, team: wireTeam }, ms)) });
           prepared = got;
           const waited = wait ? `; waited ${wait.waited_ms} ms over ${wait.attempts} warm(s)${wait.cold_after_wait ? ", bound ran out" : wait.ready_by === "claim_path" ? ", the claim path's spare ready" : ""}` : "";
           J.record({ step: name, status: prepared.spare ? "pass" : "skip", ms: Date.now() - t0, detail: (prepared.spare ? `a spare warmed; the login copied on its spare.ready and reported installed${prepared.generation ? "" : " (no copy generation: no receipt to read)"}` : "warm-spare named no spare: the login goes with the agent's start") + waited + preclaimPhasesText(prepared.phases) });
@@ -6740,7 +6770,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         });
     // The client-session mint needs only the machine's id: start it now so it runs beside the wait for running, not
     // inside the agent's start (run 46146598393: start 4275 ms, 875 of it on the guest, the rest the exec route).
-    const direct = cmux ? null : directExec(api, created.id, J);
+    // Made with --cmux too: the timed path (the agent's start and the first-text observer) takes it, below. Before,
+    // --cmux left it null, so every prod exec spawned the CLI, which mints a fresh client session per call
+    // (cloud_client_session.rs): run 46183157104's start took 4549 ms with 281 of it on the guest.
+    const direct = directExec(api, created.id, J);
     // Not awaited: a first exec that comes before it ends shares this same mint (directExec's minting promise).
     void direct?.premint().then((ms) => {
       if (ms !== null) J.firstText.route("premint_client_session", ms);
@@ -6750,7 +6783,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       J.firstText.mark("running");
       return { value: m, detail: `host ${m.host}, daemon ${m.image?.daemon_version ?? "?"}` };
     });
-    const exec = namesUnavailableFirstExec(cmux ? cliExec(cmux, api, created.id) : direct!);
+    const exec = namesUnavailableFirstExec(cmux ? cliExec(cmux, api, created.id) : direct);
+    // The agent's start and the first-text observer: one session minted beside the wait for running and kept, not a
+    // CLI process and a mint per call. No person's first send pays the exec route, so the window that times it
+    // carries as little of it as the journey can. Every other exec still drives the real CLI.
+    const firstTextExec = cmux ? namesUnavailableFirstExec(direct) : exec;
     machineExec = exec;
     if (wakeEchoN > 0) {
       const row = async (timeoutMs = 30_000) => (await api.read("cloud.machine.get", { machine: created.id }, timeoutMs).catch(() => null)) as Record<string, any> | null;
@@ -6927,7 +6964,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       for (let run = 1; run <= seedRuns; run++) {
         await J.step(seedRuns > 1 ? `${REPO_SEED_STEP} ${run}/${seedRuns}` : REPO_SEED_STEP, async () => {
           // Clone and borrow as two execs, each with the exec route's whole 300 s (cloud-journey-repo-seed.ts).
-          const s = repoSeedScripts(`/tmp/cmux-seed-probe-${process.pid}-${run}`);
+          // In the guest account's own home, not a guessable name in the guest's shared /tmp (tests/test_ci_noclobber_sweep.py).
+          const s = repoSeedScripts(`/home/cmux/.cache/cmux-seed-probe-${process.pid}-${run}`);
           const c = await exec(s.clone, 300_000);
           let r = c;
           let out = c.stdout;
@@ -7613,7 +7651,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         J.skip("reply", "reserved home start did not produce a session");
         await recordReservedMarker();
       } else {
-        firstTextObserver = observeFirstText(exec, session, chatBudget, J.firstText, (s) => J.record(s));
+        firstTextObserver = observeFirstText(firstTextExec, session, chatBudget, J.firstText, (s) => J.record(s));
         try {
           // The stub's turn reads a file in the chat's own folder (journeyReadTurnScript): the chat runs under policy
           // `ask`, where a shell call waits for the person.
@@ -7704,13 +7742,13 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       // is still recorded, with its guest ms; a record that is not owner yet falls back to ownerKindStep's wait.
       const kindNeeded = Boolean(provider && !team && !gatewayAny);
       const startExec = (command: string) => kindNeeded
-        ? startAfterOwnerKind(exec, command, 120_000, ownerKindStep, (ms) => J.record({ step: "machine kind owner", status: "pass", ms: ms ?? 0, detail: `/etc/cmux/vm-kind reads owner (read in the start's exec${ms === null ? "" : `, ${ms} ms on the guest`})` }))
-        : exec(guestTimed(command), 120_000);
+        ? startAfterOwnerKind(firstTextExec, command, 120_000, ownerKindStep, (ms) => J.record({ step: "machine kind owner", status: "pass", ms: ms ?? 0, detail: `/etc/cmux/vm-kind reads owner (read in the start's exec${ms === null ? "" : `, ${ms} ms on the guest`})` }))
+        : firstTextExec(guestTimed(command), 120_000);
       J.firstText.mark("session_start");
       // The observer follows the session by its name from before the start, as the app subscribes before it sends:
       // started after the start's exec returned, its own trip to the machine fell after the text it waited for (run
       // 46118391947: the guest saw text 6,139 ms into the turn, the runner 8,575 ms after sent).
-      firstTextObserver = observeFirstText(exec, session, chatBudget, J.firstText, (s) => J.record(s));
+      firstTextObserver = observeFirstText(firstTextExec, session, chatBudget, J.firstText, (s) => J.record(s));
       let promptedWithStart = false;
       // A start that failed leaves no session to follow: the run ends without waiting out the observer's budget (the
       // observer catches its own errors, and the observer gives up on a session that never appears).
