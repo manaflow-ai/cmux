@@ -6,7 +6,7 @@
 // the order they were sent, each once acpmux took the one before. A refused one comes back to the
 // composer with every prompt behind it, so nothing is lost and nothing goes out of order.
 import type { ComposerAttachment } from "./attachments";
-import { attachedImages, sentPromptShape } from "./direct";
+import { attachedImages, sentRowContent } from "./direct";
 import type { SendGesture } from "./heldPrompt";
 import { carryInline, inlinePlainText } from "./inlinePrompt";
 import type { AcpmuxRow, AcpmuxSnapshot, QueuedPrompt } from "./model";
@@ -180,20 +180,14 @@ export class StartingSends {
 /// The row a starting prompt draws as: the one the chat's client draws for it once it went
 /// (direct.ts `sendNow`, `local-<promptId>`), so it stays the same row, and pending, so the
 /// Thinking line draws under it in its start look (conversation/turns.ts `waiting`).
-/// Its text, pastes and inline parts are the ones that row draws (direct.ts `sentPromptShape`).
+/// Its text, pastes, inline parts and images are the ones that row draws (direct/queue.ts `sentRowContent`).
 function startingRow(send: StartingSend): AcpmuxRow {
-  const { inline, text, pasted } = sentPromptShape(send.text, send.attachments, { dropped: () => false });
   return {
     id: `local-${send.id}`,
     version: 0,
     at: send.at,
     kind: "user",
-    text,
-    ...(pasted.length ? { pasted } : {}),
-    ...(inline ? { inlineParts: inline.parts } : {}),
-    ...(send.attachments.length
-      ? { images: attachedImages(send.attachments), retryAttachments: send.attachments }
-      : {}),
+    ...sentRowContent(send.text, send.attachments),
     pending: true,
     queued: send.id,
   };
@@ -223,6 +217,32 @@ export function withStartingPrompt(raw: AcpmuxSnapshot, starting: readonly Start
   }
   if (raw.rows.some((row) => row.kind === "user")) return raw;
   return { ...raw, rows: [...raw.rows, startingRow(first)] };
+}
+
+/**
+ * Prompts sent while the chat's Cloud machine wakes (cloudWake.ts, held by trustHeld.ts `waking`) are
+ * the transcript's rows from the send, pending, as a sent prompt is: never a box stacked on the
+ * composer while the machine resumes (cmux#57136). Each is drawn under the id the chat's client gives
+ * it once it goes (`local-<promptId>`: the held send keeps its prompt id), so it stays the same row,
+ * and once the client draws that row it is the client's.
+ */
+export function withWakingPrompts(raw: AcpmuxSnapshot, waking: readonly StartingSend[]): AcpmuxSnapshot {
+  if (!waking.length) return raw;
+  const drawn = new Set(raw.rows.map((row) => row.id));
+  const added = waking
+    .filter((send) => !drawn.has(`local-${send.id}`))
+    .map((send) => ({
+      ...startingRow(send),
+      // Its own small status, at once: the machine wakes for it (PromptDelivery.tsx `pendingLabel`).
+      delivery: {
+        state: "sending" as const,
+        promptId: send.id,
+        sessionId: send.sentIn.chat ?? "",
+        sentAt: send.at,
+        waitingForMachine: true,
+      },
+    }));
+  return added.length ? { ...raw, rows: [...raw.rows, ...added] } : raw;
 }
 
 /**
