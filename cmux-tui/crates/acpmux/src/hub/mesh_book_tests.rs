@@ -752,3 +752,17 @@ async fn a_row_back_after_a_hub_outage_keeps_its_updated_at() {
     hub.apply_mesh_book(changed, "person-1", Some("d-a"));
     assert!(updated(&hub).expect("listed") > first, "back changed: stamped anew");
 }
+
+/// A watch needs the hub's word on an ssh peer before it calls it offline
+/// (`peer_link::offline_verdict`): the book keeps every one of this person's machines'
+/// heartbeats, ssh peers included, though their session rows stay out of the list.
+#[test]
+fn an_ssh_peers_hub_heartbeat_is_kept_for_the_offline_verdict() {
+    let beats = beats(&book(), "person-1", Some("d-a"));
+    assert_eq!(beats.keys().collect::<Vec<_>>(), ["machine-b", "ssh-box"]);
+    let hub = hub();
+    assert_eq!(hub.mesh_book_beat("ssh-box"), None, "nothing read yet");
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    assert_eq!(hub.mesh_book_beat("ssh-box"), Some(5));
+    assert_eq!(hub.mesh_book_beat("teammate-box"), None, "a teammate's machine is not mine");
+}
