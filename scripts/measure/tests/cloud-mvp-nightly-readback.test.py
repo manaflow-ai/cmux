@@ -209,6 +209,30 @@ class AppTrustTest(unittest.TestCase):
             rb.lkr.rpc = old
         self.assertNotIn("app_trust", gate)
 
+    def gate_with_plan(self, plan):
+        old = rb.lkr.rpc
+        reply = {"loaded": True, "machines": [{}]}
+        if plan is not None:
+            reply["plan"] = plan
+        rb.lkr.rpc = lambda sock, method, timeout=0: {"signed_in": True, "team_id": "t1"} if method == "auth.status" else reply
+        try:
+            return rb.cloud_gate("sock")
+        finally:
+            rb.lkr.rpc = old
+
+    def test_a_team_with_no_plan_is_the_rigs(self):
+        # Run 46240302232: signed in, list loaded, no Runs On; the page's gate wants plan_state active (autoCloud.ts).
+        gate = self.gate_with_plan({"state": "none", "id": "none", "read_error": None})
+        self.assertTrue(gate.get("rig"))
+        self.assertIn("plan_state none", gate["cause"])
+
+    def test_an_active_plan_or_an_unread_one_is_not_the_rigs(self):
+        for plan in ({"state": "active", "id": "pro", "read_error": None},
+                     {"state": None, "id": None, "read_error": "offline"}, None):
+            gate = self.gate_with_plan(plan)
+            self.assertFalse(gate.get("rig"), plan)
+        self.assertIn("assumed, not read", self.gate_with_plan(None)["cause"])
+
 
 if __name__ == "__main__":
     unittest.main()

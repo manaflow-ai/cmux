@@ -90,6 +90,9 @@ final class CloudService {
     /// The last list or connection failure, for diagnostics and refusals.
     private(set) var lastError: String?
     private(set) var planReadError: String? // the last failed plan read's reason, nil once one answers: the Chief's Computer tab shows it, not an upsell (#59902)
+    /// The last `cloud.plan.get` answer's `plan_state` (`active`, `none`, `unknown`; nil before one or from a server that
+    /// sends none) and `plan_id`, as the page's AutoCloud gate reads them: the `cloud.machines` control method reports them.
+    private(set) var planAnswer: (state: String?, id: String?)?
     private(set) var hasLoadedMachines = false
     /// Whom the loaded list is for (``listAccount`` when it landed).
     @ObservationIgnored private var loadedAccount: [String?]?
@@ -547,6 +550,7 @@ final class CloudService {
     /// Lands one `cloud.plan.get` answer: the limits the gates read, then ``planObserved``, so a plan
     /// that turned paid after an upgrade shows its welcome card. An answer without a plan reports none.
     func planRead(_ answer: JSONValue) {
+        planAnswer = (answer["plan_state"]?.stringValue, answer["plan_id"]?.stringValue)
         let limits = CloudMachineLimits(nextPlan: answer)
         machines.cloudLimits = limits
         logger.info("plan: \(limits?.planId ?? "unreadable", privacy: .public) pays=\(limits?.paysForCloud == true, privacy: .public)")
@@ -699,7 +703,7 @@ final class CloudService {
         recordReadApplied = [:]
         recordReadsOutstanding = [:]
         deferredRecordRemovals = [:]
-        machines.cloudLimits = nil; planReadError = nil
+        machines.cloudLimits = nil; planReadError = nil; planAnswer = nil
         hasLoadedMachines = false
         listLoadedAt = nil
     }

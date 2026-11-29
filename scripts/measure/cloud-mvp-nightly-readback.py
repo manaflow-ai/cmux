@@ -381,6 +381,9 @@ def cloud_gate(sock: str) -> dict:
                                                "cloud_environment", "cloud_unavailable", "error")},
             "machines": {"loaded": machines.get("loaded"), "count": len(machines.get("machines") or []),
                          "last_error": machines.get("last_error"), "error": machines.get("error")}}
+    # The app's last cloud.plan.get answer (`plan`: state, id, read_error), from a NIGHTLY that reports it; None before.
+    plan = machines.get("plan") if isinstance(machines.get("plan"), dict) else None
+    gate["plan"] = plan
     if auth.get("error"):
         cause = f"auth.status did not answer ({auth['error']})"
     elif not auth.get("signed_in"):
@@ -392,9 +395,20 @@ def cloud_gate(sock: str) -> dict:
     elif not machines.get("loaded") or machines.get("last_error"):
         cause = ("the Cloud machine list never loaded, so the page never read the plan"
                  + (f" (last error: {machines['last_error']})" if machines.get("last_error") else ""))
+    elif plan is None:
+        cause = (f"signed in as {auth.get('email')} (team {auth.get('team_id')}) with the machine list loaded; this "
+                 "build does not report its cloud.plan.get answer, so a plan that is not active is assumed, not read")
+    elif plan.get("state") == "none":
+        cause = (f"cloud.plan.get answered plan_state none (plan {plan.get('id')}) for team {auth.get('team_id')}: the "
+                 "readback account's team holds no Cloud plan (a shared team's plan is its own record's, not the "
+                 "account's), so AutoCloud stays off as designed")
+        gate["rig"] = True
+    elif plan.get("state") == "active":
+        cause = (f"cloud.plan.get answered plan_state active (plan {plan.get('id')}) for team {auth.get('team_id')}, "
+                 "yet the control is missing")
     else:
-        cause = (f"signed in as {auth.get('email')} (team {auth.get('team_id')}) with the machine list loaded, so "
-                 "cloud.plan.get answered a plan that is not active for this team")
+        cause = (f"cloud.plan.get answered plan_state {plan.get('state')} (plan {plan.get('id')}, read error "
+                 f"{plan.get('read_error')}) for team {auth.get('team_id')}: not active, so AutoCloud stays off")
     if "Mac app connected" in str(machines.get("last_error") or ""):
         gate["app_trust"] = app_trust(COPY.get("app"), COPY.get("pid"))
         cause += f"; app trust: {trust_text(gate['app_trust'])}"
@@ -485,6 +499,8 @@ def step_chat(sock: str, pid: int, folder: str, out: Path, name: str, runs_on: s
         locked = keychain_locked(gate)
         if locked:
             raise RigFailure(f"{name}: no Runs On control: {locked}; {gate['cause']}")
+        if gate.get("rig"):
+            raise RigFailure(f"{name}: no Runs On control: {gate['cause']}")
         raise ProductFailure(f"{name}: no Runs On control on the New Tab page with its composer read (cloudToggle and "
                              f"autoCloud on); {gate['cause']}; {read_note()}")
     step["pick"] = pick_runs_on(pid, seen, runs_on)
