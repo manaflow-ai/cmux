@@ -334,3 +334,31 @@ test("a paused queue is the dot's to say, naming the error, and the queue note d
   await render(<ComposerStatusFoot snapshot={snapshot} link={null} heldForHost={false} />);
   expect(button().getAttribute("aria-label")).toBe("Queue paused");
 });
+
+// Leo, 2026-11-29: "dont have that dot", "don't show this".
+const capacity: StatusItem = {
+  kind: "stuck",
+  level: "problem",
+  words: "status.stuck.capacity",
+  subject: "claude",
+  since: 1,
+};
+const rateLimit: StatusItem = { kind: "rateLimited", level: "attention", words: "status.rateLimited.until", until: 2 };
+
+test("a provider's rate limit or capacity alone shows no dot and draws no words in the footer", async () => {
+  await dot({ items: [capacity, rateLimit] });
+  expect(button().hasAttribute("data-shown")).toBe(false);
+  expect(button().tabIndex).toBe(-1);
+  // The live region keeps the pane's own hidden class: the pane does not load ui.css's .ui-sr-only.
+  const live = host.querySelector("[aria-live]")!;
+  expect(live.className).toBe("acpmux-composer-status-announce");
+  expect(host.querySelector(".ui-sr-only")).toBeNull();
+});
+
+test("shown for something else, the dot keeps that one's tone and the card still lists the provider's items", async () => {
+  await dot({ items: [capacity, rateLimit, offline] });
+  expect(button().hasAttribute("data-shown")).toBe(true);
+  expect(button().dataset.tone).toBe("attention");
+  await click(button());
+  expect(card()!.querySelectorAll(".acpmux-status-row").length).toBe(3);
+});

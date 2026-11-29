@@ -74,41 +74,34 @@ function mount() {
 
 const places = (detail: unknown) => new dom!.window.CustomEvent(NEW_TAB_PLACES_EVENT, { detail });
 
-test("a refused early context does not identify an unknown page as a chat", async () => {
-  let known = false;
-  const read = () => Promise.reject(new Error("context unavailable"));
-  const take = () => {
-    throw new Error("a refused read has no context");
-  };
-  const settle = () => {
-    known = true;
-  };
+test.each([
+  ["refused", () => Promise.reject(new Error("context unavailable"))],
+  ["answered with no New Tab", () => Promise.resolve({})],
+] as const)("an early context read that is %s gives the page no context (the chat view is opt-in)", async (_, read) => {
+  let context: NewTabHost | undefined;
   function Probe() {
-    useEarlyNewTabContext(read, take, settle);
+    useEarlyNewTabContext(read, (host) => {
+      context = host;
+    });
     return null;
   }
   await act(async () => root!.render(<Probe />));
-  // App keeps the surface hidden until ready identifies it or reports the host error.
-  expect(known).toBe(false);
+  expect(context).toBeUndefined();
 });
 
-test.each([false, true])("an answered context identifies the page (New Tab: %s)", async (isNewTab) => {
-  let known = false;
+test("an answered New Tab context is taken", async () => {
   let context: NewTabHost | undefined;
-  const read = () => Promise.resolve(isNewTab ? { newTab: true } : {});
-  const take = (host: NewTabHost) => {
-    context = host;
-  };
-  const settle = () => {
-    known = true;
-  };
   function Probe() {
-    useEarlyNewTabContext(read, take, settle);
+    useEarlyNewTabContext(
+      () => Promise.resolve({ newTab: true }),
+      (host) => {
+        context = host;
+      },
+    );
     return null;
   }
   await act(async () => root!.render(<Probe />));
-  expect(known).toBe(true);
-  expect(context !== undefined).toBe(isNewTab);
+  expect(context).toBeDefined();
 });
 
 test("a cold page whose actions event came before its listener lists them from the handshake", () => {
