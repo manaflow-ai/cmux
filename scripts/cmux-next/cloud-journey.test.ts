@@ -3932,9 +3932,9 @@ while True:
                 done = True
                 break
             if news == 1 and mode not in ('late', 'prompt-cut'):
-                data = {'errorKind': 'daemon.restarting', 'retryable': True} if mode == 'retryable' else {'errorKind': 'refused', 'retryable': False}
-                send({'jsonrpc': '2.0', 'id': m['id'], 'error': {'code': -32000, 'message': 'acpmux is restarting', 'data': data}})
-                done = mode != 'retryable'
+                data = {'errorKind': 'daemon.restarting', 'retryable': True} if mode == 'retryable' else {'details': {}, 'errorKind': 'daemon.restarting', 'reason': 'daemon.restarting'} if mode == 'kind-only' else {'errorKind': 'refused', 'retryable': False}
+                send({'jsonrpc': '2.0', 'id': m['id'], 'error': {'code': -32603 if mode == 'kind-only' else -32000, 'message': 'acpmux is restarting', 'data': data}})
+                done = mode not in ('retryable', 'kind-only')
                 break
             send({'jsonrpc': '2.0', 'id': m['id'], 'result': {'sessionId': 's-2'}})
             done = mode != 'prompt-cut'
@@ -3947,7 +3947,7 @@ while True:
         break
 open(out, 'w').write(json.dumps(seen))
 `;
-  const runRestarting = (mode: "retryable" | "refused" | "late" | "prompt-cut" | "made-then-cut" | "taken" | "taken-resent") => {
+  const runRestarting = (mode: "retryable" | "kind-only" | "refused" | "late" | "prompt-cut" | "made-then-cut" | "taken" | "taken-resent") => {
     const home = mkdtempSync("/tmp/jr-");
     try {
       mkdirSync(join(home, ".cmux/acpmux"), { recursive: true });
@@ -3963,6 +3963,15 @@ open(out, 'w').write(json.dumps(seen))
   };
   test("a start cut by acpmux's restart (retryable) is sent again and starts", { timeout: 30_000 }, () => {
     const { r, seen } = runRestarting("retryable");
+    expect(r.stdout).toContain("@@retry ");
+    expect(r.stdout).toContain("@@session s-2");
+    expect(r.status).toBe(0);
+    expect(seen.filter((m) => m === "session/new")).toHaveLength(2);
+  });
+  // Run 46207849288 (staging journey, 2026-11-29): daemon.restarting, code -32603, no retryable key: sent once, and the
+  // deploy rolled staging back. The errorKind alone says the daemon is restarting.
+  test("a start answered daemon.restarting with no retryable key is sent again and starts", { timeout: 30_000 }, () => {
+    const { r, seen } = runRestarting("kind-only");
     expect(r.stdout).toContain("@@retry ");
     expect(r.stdout).toContain("@@session s-2");
     expect(r.status).toBe(0);
@@ -4426,5 +4435,22 @@ describe("first turn split", () => {
     const split = journey.parseFirstTurnSplit(run(JSON.stringify(log[0]) + "\n"));
     expect(journey.describeFirstTurnSplit(split!)).toBe("no split: no turn_started");
     expect(journey.parseFirstTurnSplit("nothing")).toBeNull();
+  });
+});
+
+describe("stubRouteVerdict", () => {
+  test("a Claude without the launch credential names the dropped credential, not an expired login", () => {
+    const facts = "model-plane.env present; vm-kind owner, claude choice own; settings.json base URL host: 127.0.0.1:35959; pid 812: claude --acp :: ANTHROPIC_API_KEY ANTHROPIC_BASE_URL base host coderouter.cmux.internal";
+    const v = journey.stubRouteVerdict(facts, true);
+    expect(v).toContain("holds no CLAUDE_CODE_OAUTH_TOKEN");
+    expect(v).not.toContain("settings.json's base URL");
+  });
+  test("a settings.json that lost the stub names the machine's model route", () => {
+    const facts = "settings.json base URL host: ; pid 9: claude :: CLAUDE_CODE_OAUTH_TOKEN base host ";
+    expect(journey.stubRouteVerdict(facts, true)).toBe("cause: settings.json's base URL is unset, not the stub: Claude took the machine's model route");
+  });
+  test("no Claude process, and a clean route", () => {
+    expect(journey.stubRouteVerdict("settings.json base URL host: 127.0.0.1:1", true)).toBe("cause: no Claude process was running to read");
+    expect(journey.stubRouteVerdict("settings.json base URL host: 127.0.0.1:1; pid 9: claude :: CLAUDE_CODE_OAUTH_TOKEN base host ", true)).toStartWith("cause: unknown");
   });
 });

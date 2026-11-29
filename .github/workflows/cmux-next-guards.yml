@@ -1979,8 +1979,8 @@ jobs:
       - name: Red on the base right now?
         id: decide
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_TOKEN_FALLBACK: ${{ steps.base-red-token.outputs.token }}
+          GH_TOKEN: ${{ steps.base-red-token.outputs.token || github.token }}
+          GH_TOKEN_FALLBACK: ${{ steps.base-red-token.outputs.token && github.token || '' }}
         run: |
           trap 'rm -rf .base-red-verdict' EXIT
           python3 -I .base-red-src/scripts/ci/base_red_skip.py decide --workflow cmux-next-guards.yml --job "tooling-tests" \
@@ -2113,7 +2113,7 @@ jobs:
           scope=(--pr-scope)
           [ "${CI_TOOLING_TESTS_PR_SCOPE:-1}" = 0 ] && scope=()
           if ! python3 scripts/ci/tooling_steps.py route --workflow .github/workflows/cmux-next-guards.yml \
-              --job tooling-tests --changed-files "$RUNNER_TEMP/changed.txt" "${added[@]}" --event pull_request "${scope[@]}" \
+              --job tooling-tests --changed-files "$RUNNER_TEMP/changed.txt" ${added[@]+"${added[@]}"} --event pull_request ${scope[@]+"${scope[@]}"} \
               --github-output "$RUNNER_TEMP/tooling.out" --summary "$GITHUB_STEP_SUMMARY"; then
             echo "::warning title=tooling-tests selection::tooling_steps.py failed; tooling-tests runs every step."
             printf 'tooling_all=true\ntooling_steps=\n' > "$RUNNER_TEMP/tooling.out"
