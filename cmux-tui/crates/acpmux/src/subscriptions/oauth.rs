@@ -159,7 +159,8 @@ impl OAuth {
             return Ok(client);
         }
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let client = Client::builder()
+        // Through the egress gate: every sign-in host is in cmux-egress/hosts.txt (tests.rs checks it).
+        let client = crate::happy_dial::http_client()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(20))
             .build()
