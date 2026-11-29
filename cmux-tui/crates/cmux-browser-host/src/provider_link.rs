@@ -21,6 +21,7 @@ mod lease_wire;
 mod tab_table;
 pub use handshake::{ProviderInfo, accept};
 pub use input_wire::{AUTOMATION_INPUT, tee_inputs};
+pub use lease_wire::LEASE_STOPPED;
 use lease_wire::{Leases, apply_lease, user_lease_op};
 pub use tab_table::BROWSER_PAGE;
 use tab_table::TabTable;
@@ -204,7 +205,9 @@ impl ProviderDriver {
                                 origin: "user".into(),
                                 ..crate::lease::LeaseCaller::default()
                             };
-                            let _ = apply_lease(&thread_leases, &thread_writer, &op, &caller);
+                            let stopped = apply_lease(&thread_leases, &thread_writer, &op, &caller)
+                                .unwrap_or_default();
+                            publish_stopped(&thread_subscribers, stopped);
                         }
                     }
                     Ok(Some(Frame::Cdp { target_id, message })) => {
@@ -353,7 +356,7 @@ impl ProviderDriver {
         op: &crate::lease::LeaseOp,
         caller: &crate::lease::LeaseCaller,
     ) -> Result<(), crate::lease::LeaseError> {
-        apply_lease(&self.leases, &self.writer, op, caller)
+        apply_lease(&self.leases, &self.writer, op, caller).map(drop)
     }
 
     /// Adds an event receiver (one per session); returns its id.
@@ -435,6 +438,28 @@ impl Driver for ProviderDriver {
 
     fn capabilities(&self) -> Vec<&'static str> {
         vec!["history"]
+    }
+}
+
+/// Tells every session a person's stop ended (RFD 0125 D7.5): one
+/// [`LEASE_STOPPED`] `{session}` event each, to every subscriber; each
+/// session's sink acts only on its own name.
+fn publish_stopped(subscribers: &Subscribers, stopped: Vec<String>) {
+    if stopped.is_empty() {
+        return;
+    }
+    let sinks: Vec<EventSink> = subscribers
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .map(|(_, sink)| sink.clone())
+        .collect();
+    for session in stopped {
+        let event =
+            DriverEvent { name: LEASE_STOPPED.into(), payload: json!({"session": session}) };
+        for sink in &sinks {
+            sink(event.clone());
+        }
     }
 }
 

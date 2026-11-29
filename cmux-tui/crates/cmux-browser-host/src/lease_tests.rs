@@ -175,3 +175,57 @@ fn a_gone_target_drops_its_lease_with_a_null_frame_and_no_origin_check() {
         Ok(vec![])
     );
 }
+
+#[test]
+fn stop_all_ends_every_lease_and_stops_every_holder_in_one_op() {
+    let mut table = LeaseTable::default();
+    table.apply(&act("t1"), &agent("s1", "agent:a", None), 1).unwrap();
+    table.apply(&act("t2"), &agent("s1", "agent:a", None), 1).unwrap();
+    table.apply(&act("t3"), &agent("s2", "agent:sub", Some("agent:chief")), 1).unwrap();
+    assert_eq!(table.stopped_sessions(&LeaseOp::StopAll), vec!["s1".to_owned(), "s2".to_owned()]);
+    let frames = table.apply(&LeaseOp::StopAll, &user(), 2).unwrap();
+    assert_eq!(
+        frames.iter().map(|f| (f.target.as_str(), f.lease.is_none())).collect::<Vec<_>>(),
+        vec![("t1", true), ("t2", true), ("t3", true)]
+    );
+    for caller in [agent("s9", "agent:a", None), agent("s9", "agent:x", Some("agent:chief"))] {
+        assert_eq!(
+            table.apply(&act("t4"), &caller, 3),
+            Err(LeaseError::StoppedByUser),
+            "{caller:?}"
+        );
+    }
+    assert!(
+        table.apply(&act("t4"), &agent("s3", "agent:b", None), 3).is_ok(),
+        "a new agent still works"
+    );
+}
+
+#[test]
+fn only_the_person_stops_all() {
+    let mut table = LeaseTable::default();
+    table.apply(&act("t1"), &agent("s1", "agent:a", None), 1).unwrap();
+    assert_eq!(
+        table.apply(&LeaseOp::StopAll, &agent("s1", "agent:a", None), 2),
+        Err(LeaseError::UserOriginRequired)
+    );
+    assert!(table.get("t1").is_some());
+    assert_eq!(table.apply(&LeaseOp::StopAll, &user(), 3).unwrap(), vec![]);
+    assert_eq!(
+        table.apply(&LeaseOp::StopAll, &user(), 4).unwrap(),
+        vec![],
+        "nothing held: no frames"
+    );
+}
+
+#[test]
+fn a_stop_names_the_session_it_ends_and_other_ops_name_none() {
+    let mut table = LeaseTable::default();
+    table.apply(&act("t1"), &agent("s1", "agent:a", None), 1).unwrap();
+    assert_eq!(
+        table.stopped_sessions(&LeaseOp::Stop { target: "t1".into() }),
+        vec!["s1".to_owned()]
+    );
+    assert!(table.stopped_sessions(&LeaseOp::Stop { target: "nope".into() }).is_empty());
+    assert!(table.stopped_sessions(&LeaseOp::TakeOver { target: "t1".into() }).is_empty());
+}

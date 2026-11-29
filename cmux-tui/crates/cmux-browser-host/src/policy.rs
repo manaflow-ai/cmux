@@ -343,6 +343,15 @@ impl Policy {
         });
     }
 
+    /// A person's Stop (RFD 0125 D7.5): every live lease ends, and the
+    /// session stays limited to its (now empty) leased sites, so nothing a
+    /// grant lent is reached again. False when it held no grant.
+    pub fn revoke_leases(&mut self) -> bool {
+        let Some(leases) = self.leases.as_mut() else { return false };
+        leases.0.clear();
+        true
+    }
+
     /// Something limits where the session goes: a layer or its leases.
     pub fn is_active(&self) -> bool {
         self.base.is_active() || self.agent.is_active() || self.leases.is_some()

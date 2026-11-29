@@ -177,3 +177,23 @@ fn a_loaded_page_is_rechecked_after_its_lease_ends() {
     let script = json!({"targetId": "T", "source": "() => 1", "args": []});
     assert!(forbidden(&gate, "frame.evaluate", script));
 }
+
+#[test]
+fn a_persons_stop_revokes_the_sessions_live_leases() {
+    let (gate, driver) = signed_in_gate();
+    gate.set_leases(Some(Leases(vec![lease("github.com", far())]))).unwrap();
+    assert!(reaches(&gate, "https://github.com/"));
+    gate.revoke_leases();
+    assert!(!reaches(&gate, "https://github.com/"), "the stopped session's lease is gone");
+    let filter = driver.filter.lock().unwrap().clone().expect("still filtered after the stop");
+    assert!(filter(&doc("https://github.com/x")).is_some());
+    assert_eq!(policy(&gate, "get", json!({})).unwrap()["leasedSites"], json!([]));
+}
+
+#[test]
+fn a_stop_leaves_a_session_without_grants_unchanged() {
+    let (gate, driver) = signed_in_gate();
+    gate.revoke_leases();
+    assert!(reaches(&gate, "https://anything.test/"));
+    assert!(driver.filter.lock().unwrap().is_none(), "no grant: nothing to revoke, no filter");
+}
