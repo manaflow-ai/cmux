@@ -617,8 +617,9 @@ type PromptIndexRead = {
 /// `handoffAhead` ask expiry: its send follows at once, so older ones never came.
 const HANDOFF_AHEAD_KEEP_MS = 10_000;
 const PROMPT_INDEX_DEADLINE_MS = 35_000;
-/// Failed read back-off × reads.
+/// Failed read back-off × reads, capped: a card open on a pending tick keeps asking (threadMinimap/indexRetry.ts).
 const PROMPT_INDEX_RETRY_MS = 2_000;
+const PROMPT_INDEX_RETRY_CAP_MS = 8_000;
 /// Auto read cap; a hover reads past it.
 const PROMPT_INDEX_TRIES = 3;
 /// Shared empty list keeps the rail's memo.
@@ -17359,7 +17360,7 @@ export class AcpmuxDirectClient {
             entry.read = undefined;
             entry.heads = PromptHeads.EMPTY;
             entry.failed = true;
-            entry.retryAt = Date.now() + PROMPT_INDEX_RETRY_MS * entry.tries;
+            entry.retryAt = Date.now() + Math.min(PROMPT_INDEX_RETRY_CAP_MS, PROMPT_INDEX_RETRY_MS * entry.tries);
             settle(false);
           });
       };
