@@ -103,7 +103,9 @@ import {
   withCloudStartFolder,
   withCloudStartPick,
 } from "./newtab/draftFolder";
-import { clearCloudModePick, cloudModePickFor as cloudModeFor, useCloudModePick } from "./cloudModePick";
+import { clearCloudModePick, useCloudModePick } from "./cloudModePick";
+import { forgetNewChatMode, newChatModeFor, useNewChatMode } from "./newChatMode";
+import { cachedStartMode } from "./startMode";
 import {
   cloudAgentPick,
   cloudStartPick,
@@ -230,7 +232,7 @@ import { useCloudChatRecovery } from "./useCloudChatRecovery";
 import { cloudChatAsleep, cloudSleepingMachine, cloudWakeAsksAgain } from "./cloudSleep";
 import { useMachineLink } from "./machineLink";
 import { cloudChatRecoveryActive, cloudChatUnavailable, type CloudChatIdentity } from "./cloudChatRecovery";
-import { cloudSendWakes, cloudTypingWakes, type CloudWakeState } from "./cloudWake";
+import { cloudSendWakes, cloudTypingWakes, cloudWakeStillPaused, type CloudWakeState } from "./cloudWake";
 import { type PastTurn } from "./pastChatModel";
 import type { Project } from "./ProjectChooser";
 import { byRecentUse, parseProjectRepos } from "./projectRepos";
@@ -310,6 +312,7 @@ import { FILE_SEARCH_LIMIT, type FileSearchSource } from "./fileSearchModel";
 import { SummaryCard } from "./summary/SummaryCard";
 import { transcriptBackground } from "./summary/sessionSummary";
 import { openSourceFile } from "./session-info/sourcesSectionModel";
+import { openSessionInfoUrl } from "./session-info/sessionInfoLinks";
 import { useSessionInfo } from "./session-info/useSessionInfo";
 import { toggleRemoteControl, useRemoteControl } from "./remoteControl";
 import { HybridChip, NewTabHybridChip } from "./hybrid/HybridMounts";
@@ -590,7 +593,7 @@ import { environmentCardFits, useCardBranch, usePaneWidth } from "./session-info
 import { useChangeCounts } from "./session-info/changeCounts";
 import { usePullRequestAction } from "../../diff-viewer/PullRequestAction";
 import { useChatDetail } from "./conversation/chatDetailChoice";
-import { presentationOfDetail, transcriptViewOfDetail } from "./chatDetail";
+import { presentationOfDetail, showsThoughts, transcriptViewOfDetail } from "./chatDetail";
 import { PresentationContext } from "./conversation/presentationContextModel";
 import { thinkingVerbsFor, ThinkingVerbsContext } from "./conversation/thinkingVerbs";
 import { useStatusVerbConfig } from "./statusVerbs";
@@ -630,7 +633,7 @@ import { CloudAgentStartContext } from "./conversation/CloudAgentStartLine";
 import type { TranscriptView } from "./conversation/transcriptView";
 import { isWorkedFold, NO_FOLD_TOGGLES, viewFolds, type Folds } from "./conversation/viewFolds";
 import { type PaneFolds } from "./conversation/wakeFolds";
-import { lastTurnWorkedKeys } from "./conversation/turnEndHold";
+import { type ClosedTurn, TurnEndWatch } from "./conversation/turnEndClose";
 import { type HarnessHealth, type UpdateOffer, UpdateOfferContext } from "./harnessHealthNoticeModel";
 import { HarnessUpdatesContext, useHarnessUpdateList } from "./harnessUpdateList";
 import { Notice, NoticeSlot } from "./NoticeSlot";
@@ -700,7 +703,7 @@ import { useCheckpoints } from "./checkpoints/controller";
 import { PermissionPanel } from "./permissions/Panel";
 import { groupAskedCalls, groupsHoldStack } from "./permissions/askRows";
 import { usePermissionUpkeep } from "./permissions/upkeep";
-import { withoutQuietThoughts } from "./conversation/thoughts";
+import { shapeThoughts } from "./conversation/thoughts";
 import { checkpointStrings } from "./checkpoints/strings";
 import { QUICK_MESSAGES, useEscapeToDismiss, type PaneSurface } from "./paneSurface";
 import { QuickSurface } from "./QuickSurface";
@@ -786,6 +789,7 @@ import { ReadOnlyPromptCoachRow } from "./rows/PromptCoachRow";
 import { PROMPT_COACH } from "./conversation/promptCoach";
 import { PRESET_APPROVAL } from "./conversation/presetApproval";
 import { type ScrollAnchor, VirtualTranscript } from "./VirtualTranscript";
+import { NativeTranscript } from "./nativeTranscript/NativeTranscript";
 import { layoutAhead } from "./transcriptKeptLayouts";
 import { NO_ROWS, rowKind } from "./virtualTranscriptModel";
 import { turnEndedBetween, cachedSnapshot } from "./snapshotCache";
@@ -1059,6 +1063,25 @@ function newTabStartFailureOf(error: unknown, harness?: string): Omit<NewTabStar
     ...(cause ? { cause } : {}),
     local: true,
   };
+}
+
+/// The turn `watch` last saw end, the shown chat as this render reads it (turnEndClose.ts).
+function closedTurnOf(
+  watch: TurnEndWatch,
+  session: string | undefined,
+  working: boolean,
+  rows: readonly AcpmuxRow[],
+): ClosedTurn | undefined {
+  return watch.see(session, working, rows);
+}
+
+/// The open folds once `closed`'s keys leave them, the first time the pane reads it (turnEndClose.ts).
+function foldsWithoutTurn(
+  watch: TurnEndWatch,
+  closed: ClosedTurn | undefined,
+  folds: ReadonlySet<string>,
+): Set<string> | undefined {
+  return watch.foldsWithout(closed, folds);
 }
 
 function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
@@ -2473,6 +2496,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const doneLines = useRef<DoneLineCache>(new Map());
   const childDoneLines = useRef<DoneLineCache>(new Map());
   const shownSessionId = snapshot.sessionId ?? snapshot.summary?.sessionId;
+  // The native transcript's socket (nativeTranscript/, Experiments `nativeTranscript`, default off).
+  const nativeLink = useCallback(() => directClient.current?.nativeLink(), []);
   // The turn as the composer hat reads it: the composer's Stop hysteresis (composer/turnPresence.ts),
   // so a turn that ends and the next that starts a few hundred ms later (a queued prompt, a steer, a
   // subagent's notice) never drops and redraws its running lines. Leo, 2026-11-24: "composer hat seems to be getting a lot of flickers recently. it
@@ -2485,6 +2510,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Normal, Thinking and Verbose draw the transcript and open more of it.
   const chatDetail = useChatDetail(shownSessionId);
   const chatPresentation = presentationOfDetail(chatDetail);
+  // Normal (the default) draws no thoughts; Thinking and Verbose do (thoughts.ts `withoutThoughts`).
+  const chatThoughts = showsThoughts(chatDetail);
   // Leo's alternate -ing verbs stay behind the explicit Rotate setting. The normal path leaves
   // this context empty so the live line remains the bare translated Thinking label.
   const statusVerbConfig = useStatusVerbConfig();
@@ -2690,10 +2717,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       : individualPermission
         ? snapshot.rows.filter((row) => row.permission?.permissionId !== individualPermission.permissionId)
         : snapshot.rows;
-    // Each step's consecutive thoughts as one, and none that says nothing (conversation/thoughts.ts);
+    // Each step's consecutive thoughts as one, and none that says nothing; at a level that draws no
+    // thoughts (Normal, the default), none but the one still streaming (conversation/thoughts.ts);
     // one "While you were away" card, the newest (conversation/oneRecap.ts).
-    return withoutQuietThoughts(oneRecap(rows), rowsWorking);
-  }, [snapshot.rows, snapshot.permissionGroups, individualPermission, rowsWorking]);
+    return shapeThoughts(oneRecap(rows), rowsWorking, chatThoughts);
+  }, [snapshot.rows, snapshot.permissionGroups, individualPermission, rowsWorking, chatThoughts]);
   // A call the permission panel asks about is drawn by the panel's row while it waits
   // (withoutAskedCalls).
   const panelAsks = useMemo(() => groupAskedCalls(snapshot.permissionGroups), [snapshot.permissionGroups]);
@@ -2884,6 +2912,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     () =>
       turnRowsShownFrom({
         chatPresentation,
+        chatThoughts,
         childRows,
         sourceRows,
         panelAsks,
@@ -2918,6 +2947,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       }),
     [
       chatPresentation,
+      chatThoughts,
       childRows,
       sourceRows,
       started,
@@ -3289,29 +3319,19 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A turn's "Worked for" is always closed when the turn ends, whatever opened it (Lucas, 2026-11-11:
   // "the Worked for should ALWAYS collapse when the turn has ended"): on the shown chat's step from
   // working to idle, its last turn's keys leave the open folds. The reader can open it again after.
-  // Adjusted in render, as a chat switch is above: no extra frame. The lines the reader opened in it
-  // are forgotten in a layout effect, before the frame paints (`closedTurn`).
-  const [closedTurn, setClosedTurn] = useState<{ session?: string; key: string; rows: readonly AcpmuxRow[] }>();
+  // Read in render (turnEndClose.ts: a turn's start and end draw the pane once each); its open folds
+  // close in that render, as a chat switch is above: no extra frame. The lines the reader opened in it
+  // are forgotten in a layout effect, before the frame paints.
+  const [turnEnds] = useState(() => new TurnEndWatch());
+  const closedTurn = closedTurnOf(turnEnds, shownSessionId, snapshot.isWorking, snapshot.rows);
+  const foldsAfterTurn = foldsWithoutTurn(turnEnds, closedTurn, expanded);
+  if (foldsAfterTurn) setExpanded(foldsAfterTurn);
   useLayoutEffect(() => {
     if (!closedTurn) return;
     // Every key names the same turn (its prompt's and each steer's): resolved once, by its last key.
     const edits = new Set<string>();
-    forgetInsideTurn(closedTurn.session, turnInsideIds(closedTurn.rows, closedTurn.key, edits), edits);
+    forgetInsideTurn(closedTurn.session, turnInsideIds(closedTurn.rows, closedTurn.keys.at(-1)!, edits), edits);
   }, [closedTurn]);
-  const [workingSeen, setWorkingSeen] = useState<{ session?: string; working: boolean }>({ working: false });
-  if (workingSeen.session !== shownSessionId || workingSeen.working !== snapshot.isWorking) {
-    const ended = workingSeen.session === shownSessionId && workingSeen.working && !snapshot.isWorking;
-    setWorkingSeen({ session: shownSessionId, working: snapshot.isWorking });
-    const keys = ended ? lastTurnWorkedKeys(snapshot.rows) : [];
-    // What the reader opened while it ran closes with it, once this render is done (the store tells
-    // the rows, which may not update while the pane draws).
-    if (keys.length) setClosedTurn({ session: shownSessionId, key: keys.at(-1)!, rows: snapshot.rows });
-    if (keys.some((key) => expanded.has(key))) {
-      const next = new Set(expanded);
-      for (const key of keys) next.delete(key);
-      setExpanded(next);
-    }
-  }
   const [inspectorOpen, setInspectorOpen] = useState(false);
   // Jump to latest shows over the stage's foot (VirtualTranscript): the bottom toast deck stands above
   // it while it does (toastLayer.css), so a toast never covers the button or takes its clicks. Written
@@ -4919,8 +4939,58 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// Never on a page of another machine (`onOtherMachinePage`): a Cloud pick carried over from the chat before
   /// is no Cloud start there, the send starts the chat in this pane on that machine.
   const cloudPicked = sandbox.mode === "cloud" && !onOtherMachinePage && (!snapshot.sessionId || emptyLocalChat);
-  // The permission mode picked for that Cloud start (cloudModePick.ts).
-  const cloudModePick = useCloudModePick();
+  // The permission mode picked for that Cloud start, else Cloud's last pick (cloudModePick.ts).
+  const cloudModePick = useCloudModePick(snapshot.summary?.harness);
+  // A new chat this Mac starts begins in its bucket's last mode pick (newChatMode.ts, cmux#57157): This
+  // Mac's, or Cloud's for Auto (one bucket for Cloud and Auto). An empty session the page already has (a
+  // new workspace's, tab's or split's chat) is moved to it once per pick; a page with no session yet
+  // holds it for its first send's start (direct.ts holdStartMode), which sets it before the prompt goes.
+  // A Cloud start carries its own (cloudModePick.ts above); another machine's chat keeps its daemon's.
+  const startBucket = cloudPicked ? undefined : autoPicked ? ("cloud" as const) : ("local" as const);
+  const startHarness = snapshot.summary?.harness;
+  const rememberedMode = useNewChatMode(startBucket ?? "local", startHarness);
+  const rememberedModeApplied = useRef<string | undefined>(undefined);
+  const emptySessionModes = emptyLocalChat ? snapshot.summary?.modes : undefined;
+  const emptySessionId = emptyLocalChat ? snapshot.summary?.sessionId : undefined;
+  const emptySessionCwd = emptyLocalChat ? snapshot.summary?.cwd : undefined;
+  const sessionlessStart =
+    !snapshot.sessionId &&
+    freshChat &&
+    !onOtherMachinePage &&
+    snapshot.origin !== "remote" &&
+    snapshot.origin !== "peer";
+  useEffect(() => {
+    if (!startBucket) return;
+    if (emptySessionId && emptySessionModes && rememberedMode) {
+      const key = `${emptySessionId}\u0000${rememberedMode}`;
+      if (rememberedModeApplied.current === key) return;
+      rememberedModeApplied.current = key;
+      if (emptySessionModes.currentModeId === rememberedMode) return;
+      if (!emptySessionModes.availableModes.some((mode) => mode.id === rememberedMode)) return;
+      // Only a chat still in the mode acpmux starts new chats in: one started in a mode it was asked for
+      // (`cmux agents chat new --mode`, a preset, a profile that pins one) keeps it.
+      if (cachedStartMode(startHarness, emptySessionCwd)?.modeId !== emptySessionModes.currentModeId) return;
+      // A mode the agent refuses (managed off, gone from its list) stops being asked for.
+      void callNative("chat.mode", { modeId: rememberedMode, expectedSessionId: emptySessionId }).catch(() =>
+        forgetNewChatMode(startBucket, startHarness, rememberedMode),
+      );
+      return;
+    }
+    const client = directClient.current;
+    if (!sessionlessStart || !client || client.startsOnSend) return;
+    // The page names its agent only once it draws one; the start's own agent otherwise.
+    const mode = rememberedMode ?? newChatModeFor(startBucket, client.startHarness);
+    if (mode) client.holdStartMode(mode);
+  }, [
+    startBucket,
+    startHarness,
+    rememberedMode,
+    emptySessionId,
+    emptySessionCwd,
+    emptySessionModes,
+    sessionlessStart,
+    newTabGeneration,
+  ]);
   // A warm machine is reserved wherever Cloud is offered: before a chat opened here, or in an empty local chat,
   // whose reserve names the chat its Send replaces (the host reserves for a tab with a chat only for that one).
   cloudComposeEligible.current = cloudPicked && cloudOfferable ? { replaces: cloudReserveReplaces } : false;
@@ -6066,7 +6136,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       quick || !sessionInfoLocal || readOnlySubagent || sessionInfoSubagent ? undefined : removeSessionFolder,
     onOpenUrl: quick
       ? undefined
-      : (url) => ignoreFailure(callNative("pane.action", { id: HEADER_ACTIONS.preview, url, mode: "open" })),
+      : (url) =>
+          ignoreFailure(
+            openSessionInfoUrl(url, (page) =>
+              callNative("pane.action", { id: HEADER_ACTIONS.preview, url: page, mode: "open" }),
+            ),
+          ),
     onOpenImage: quick ? undefined : openImage,
     readPromptImage: quick ? undefined : readQueuedImage,
     processes: processRegistry,
@@ -6808,7 +6883,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // `connected`, not `cloudLinkUp`: a prompt's own failure on an open socket also reads "failed",
     // and that chat's machine is live.
     linkUp: connected && Boolean(window.cmuxAcpmuxActions?.["chat.send"]),
-    paused: cloudRecoveryState === "paused",
+    // The recovery reads the machine once a second, so its last read can still say paused after the
+    // machine woke and the app's link came back up: a link the app reads connected wins over that
+    // read, and the held prompt goes now instead of a read later (cmux#66354).
+    paused: cloudWakeStillPaused(cloudRecoveryState, paneMachineLink, connected),
     unavailable: !!snapshot.unavailable,
   };
   const cloudWakeChat = cloudSendWakes(cloudWakeState);
@@ -7990,10 +8068,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       // place Auto then decides (model-picker-local-cloud-state).
       ...(!cloudPicked && autoPicked && { cloudPicker: true as const }),
       // Its permission mode pick, for the harness the chat starts on (cloudModePick.ts).
-      ...(cloudPicked &&
-        cloudModeFor(cloudModePick, snapshot.summary?.harness) !== undefined && {
-          cloudStartMode: cloudModeFor(cloudModePick, snapshot.summary?.harness),
-        }),
+      ...(cloudPicked && cloudModePick !== undefined && { cloudStartMode: cloudModePick }),
     };
     // Prompts still waiting for a new chat to take them follow acpmux's queue, then the prompts the
     // folder's trust holds (trustHeld.ts). The first is the transcript's row (`withStartingPrompt`).
@@ -10531,6 +10606,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                 />
                                                               )}
                                                             </ChatFindScope>
+                                                            {!childRows && (
+                                                              <NativeTranscript
+                                                                link={nativeLink}
+                                                                sessionId={shownSessionId}
+                                                              />
+                                                            )}
                                                             <SelectionReplyChip />
                                                           </FailedSendsContext.Provider>
                                                         </StartedMentionsContext.Provider>
