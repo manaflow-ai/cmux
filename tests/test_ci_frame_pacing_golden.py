@@ -496,6 +496,56 @@ def test_motion_frames_alone_judges_only_its_scenario() -> None:
         assert list(verdicts(out)) == ["motion_frames"], verdicts(out)
 
 
+def _frame_pacing(name: str):
+    """A module of scripts/ci/frame-pacing, imported as the drive imports it."""
+    import importlib
+    folder = str(SCRIPT.parent)
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    return importlib.import_module(name)
+
+
+def test_motion_frames_judges_each_pane_as_cells() -> None:
+    """cmux#58266 went unseen: a blank page keeps its toolbar and is partly covered by the zooming pane,
+    so the whole pane is never one flat color. The strip asks frame_strip for a grid of cells per pane."""
+    motion = _frame_pacing("motion_frames")
+    sent: list[dict] = []
+
+    class Recorder:
+        def call(self, method: str, params: dict, timeout: float = 0) -> dict:
+            sent.append({"method": method, **params})
+            return {"frames": []}
+
+    with tempfile.TemporaryDirectory() as temp:
+        motion._strip(Recorder(), Path(temp) / "zoom", "return", ["command", "shift"])
+    assert sent and sent[0]["action"] == "frame_strip" and sent[0]["grid"] == motion.GRID >= 2, sent
+
+
+def test_motion_frames_pages_differ_from_any_backdrop() -> None:
+    """Each page's background is unlike black, white and the other page, so a cell showing the backdrop differs."""
+    motion = _frame_pacing("motion_frames")
+    def rgb(color: str) -> tuple[int, ...]:
+        return tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
+    backgrounds = [rgb(page["background"]) for page in motion.PAGES.values()]
+    for color in backgrounds:
+        assert 40 < max(color) and min(color) < 215, color
+    assert max(abs(a - b) for a, b in zip(*backgrounds)) > 60, backgrounds
+
+
+def test_a_settle_that_times_out_names_what_still_changed() -> None:
+    golden = _frame_pacing("golden")
+    reads = iter(range(1000))
+
+    class Quick(golden.Driver):
+        def __init__(self) -> None:
+            self.log = []
+
+    driver = Quick()
+    assert not driver.settle("the window", lambda: json.dumps({"tabs": 2, "counters": {"frames": next(reads)}}), seconds=0.3)
+    assert driver.log and driver.log[-1].endswith("never settled; still changing: counters.frames"), driver.log
+    assert golden.changed_paths({"a": [1, {"b": 2}]}, {"a": [1, {"b": 3}], "c": 1}) == ["a[1].b", "c"]
+
+
 if __name__ == "__main__":
     failures = 0
     for name, test in list(globals().items()):
