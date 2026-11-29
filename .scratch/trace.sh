@@ -1,7 +1,7 @@
 cd cmux-tui; export ACPMUX_DURESS=1 ACPMUX_DURESS_CAP_SECS=120 ACPMUX_LS_TRACE=/tmp/ls-trace.txt
 rm -f /tmp/ls-trace.txt
 ACPMUX_DURESS_LEGS=bigchat cargo test -p acpmux --release --test duress_daemon -- --ignored --nocapture duress_bench | grep DURESS-SUMMARY | cut -c1-300
-echo "n=$(wc -l < /tmp/ls-trace.txt)"
+ls -la /tmp/ls-trace.txt; echo "n=$(wc -l < /tmp/ls-trace.txt)"
 python3 -I - <<'P'
 import re
 r=[dict(re.findall(r'(\w+)=(\d+)',l)) for l in open('/tmp/ls-trace.txt')]

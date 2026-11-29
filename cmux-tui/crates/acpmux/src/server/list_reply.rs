@@ -149,7 +149,7 @@ async fn whole_read(
         })?;
         (text, wait, t1.elapsed())
     };
-    if let Ok(path) = std::env::var("ACPMUX_LS_TRACE") {
+    if let Some(path) = Some("/tmp/ls-trace.txt") {
         use std::io::Write;
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
             let _ = writeln!(
