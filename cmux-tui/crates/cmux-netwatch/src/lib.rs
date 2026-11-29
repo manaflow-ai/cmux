@@ -17,6 +17,8 @@
 //! address that comes and goes inside a hold is none, so the cost stays constant however fast
 //! addresses churn. Route messages (`RTM_MISS`, cloned routes) never count, and macOS never
 //! delivers them: the routing socket woke an idle daemon for each (1.4 a second on an idle Mac).
+//! Nor does the macOS kernel deliver network events of a subclass that is never a change (an IPv6
+//! router advertisement, link quality): each socket is filtered to one subclass that can be.
 //!
 //! Each change bumps a generation. A link phase that starts later (the first connect, a
 //! recovery) does not subscribe afresh, which would mark a change made in between as seen: the
@@ -351,15 +353,25 @@ mod imp {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::time::Duration;
 
-    pub struct Socket(pub OwnedFd);
+    /// The kernel sockets the watch waits on: one on Linux, one per event subclass on macOS.
+    pub struct Socket(pub Vec<OwnedFd>);
 
     /// macOS: the kernel's network events (`PF_SYSTEM`, the source configd watches addresses
-    /// with), filtered in the kernel to Apple's network class. Not the routing socket: it hands
+    /// with), filtered in the kernel to the subclasses that can be a change ([`subclasses`]), one
+    /// socket each: a kernel filter takes one subclass, and the whole network class also carries
+    /// IPv6 router advertisements, link quality and the rest, which woke the watch for nothing. Not the routing socket: it hands
     /// every listener each route message of the machine, a failed lookup (`RTM_MISS`, 1.4 a
     /// second on an idle Mac) or any process's route query, so an idle daemon's watch woke for
     /// each (daemon_idle on the fleet, 2026-11-29: this thread ran in all 6 idle windows).
     #[cfg(target_os = "macos")]
     pub fn open() -> Option<Socket> {
+        let fds: Option<Vec<OwnedFd>> = subclasses().into_iter().map(open_subclass).collect();
+        fds.map(Socket)
+    }
+
+    /// One kernel event socket that the kernel filters to `subclass` of the network class.
+    #[cfg(target_os = "macos")]
+    fn open_subclass(subclass: u32) -> Option<OwnedFd> {
         /// `struct kev_request` (`sys/kern_event.h`).
         #[repr(C)]
         struct KevRequest {
@@ -375,31 +387,31 @@ mod imp {
             return None;
         }
         // SAFETY: a valid fd this function just opened and nothing else owns.
-        let socket = Socket(unsafe { OwnedFd::from_raw_fd(fd) });
+        let socket = unsafe { OwnedFd::from_raw_fd(fd) };
         // No ssh this process starts inherits it.
         // SAFETY: fcntl(2) on an owned, open fd.
-        unsafe { libc::fcntl(socket.0.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
+        unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
         let filter = KevRequest {
             vendor_code: KEV_VENDOR_APPLE,
             kev_class: KEV_NETWORK_CLASS,
-            kev_subclass: 0,
+            kev_subclass: subclass,
         };
         // SAFETY: SIOCSKEVFILT reads one kev_request.
-        let set = unsafe { libc::ioctl(socket.0.as_raw_fd(), SIOCSKEVFILT, &filter) };
+        let set = unsafe { libc::ioctl(socket.as_raw_fd(), SIOCSKEVFILT, &filter) };
         (set == 0).then_some(socket)
     }
 
     /// The kernel event subclasses the watch's sockets are filtered to (0: the whole class).
     #[cfg(target_os = "macos")]
     pub fn subclasses() -> Vec<u32> {
-        vec![0]
+        vec![super::KEV_INET_SUBCLASS, super::KEV_DL_SUBCLASS, super::KEV_INET6_SUBCLASS]
     }
 
     impl Socket {
         /// The kernel sockets the watch waits on.
-        #[cfg(target_os = "macos")]
+        #[cfg(all(test, target_os = "macos"))]
         pub fn fds(&self) -> Vec<&OwnedFd> {
-            vec![&self.0]
+            self.0.iter().collect()
         }
     }
 
@@ -418,7 +430,7 @@ mod imp {
             return None;
         }
         // SAFETY: a valid fd this function just opened and nothing else owns.
-        let socket = Socket(unsafe { OwnedFd::from_raw_fd(fd) });
+        let socket = unsafe { OwnedFd::from_raw_fd(fd) };
         // SAFETY: a zeroed sockaddr_nl is valid; the fields set are plain integers.
         let mut addr: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
         addr.nl_family = libc::AF_NETLINK as libc::sa_family_t;
@@ -427,12 +439,12 @@ mod imp {
         // SAFETY: `addr` is a sockaddr_nl of the size given.
         let bound = unsafe {
             libc::bind(
-                socket.0.as_raw_fd(),
+                socket.as_raw_fd(),
                 (&addr as *const libc::sockaddr_nl).cast(),
                 size_of::<libc::sockaddr_nl>() as libc::socklen_t,
             )
         };
-        (bound == 0).then_some(socket)
+        (bound == 0).then(|| Socket(vec![socket]))
     }
 
     /// One message, none within `wait` (None: no timeout), or the owner's end.
@@ -442,14 +454,14 @@ mod imp {
         buf: &mut [u8],
         wait: Option<Duration>,
     ) -> Read {
-        let fd = socket.0.as_raw_fd();
-        let mut polls = [
-            libc::pollfd { fd, events: libc::POLLIN, revents: 0 },
-            libc::pollfd { fd: ended.0.as_raw_fd(), events: libc::POLLIN, revents: 0 },
-        ];
+        // The owner's pipe first, then each kernel socket.
+        let mut polls: Vec<libc::pollfd> = std::iter::once(ended.0.as_raw_fd())
+            .chain(socket.0.iter().map(AsRawFd::as_raw_fd))
+            .map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 })
+            .collect();
         let ms = wait.map_or(-1, |wait| wait.as_millis().clamp(1, i32::MAX as u128) as i32);
-        // SAFETY: two valid pollfds.
-        let ready = unsafe { libc::poll(polls.as_mut_ptr(), 2, ms) };
+        // SAFETY: `polls.len()` valid pollfds.
+        let ready = unsafe { libc::poll(polls.as_mut_ptr(), polls.len() as libc::nfds_t, ms) };
         if ready == 0 {
             return Read::Quiet;
         }
@@ -460,12 +472,17 @@ mod imp {
             };
         }
         // Nothing is ever written to the pipe: any event on it is the write end closing.
-        if polls[1].revents != 0 {
+        if polls[0].revents != 0 {
             return Read::Ended;
         }
-        if polls[0].revents & libc::POLLIN == 0 {
-            return if polls[0].revents == 0 { Read::Quiet } else { Read::Failed };
-        }
+        let Some(ready) = polls[1..].iter().find(|poll| poll.revents & libc::POLLIN != 0) else {
+            return if polls[1..].iter().all(|poll| poll.revents == 0) {
+                Read::Quiet
+            } else {
+                Read::Failed
+            };
+        };
+        let fd = ready.fd;
         // SAFETY: `buf` is valid for `buf.len()` bytes.
         let n = unsafe { libc::recv(fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
         if n > 0 {
@@ -535,22 +552,28 @@ mod imp {
     }
 }
 
-/// The routing message types that are a change of network on this platform.
+/// `KEV_INET_SUBCLASS` (`net/net_kev.h`): IPv4 addresses.
+#[cfg(target_os = "macos")]
+const KEV_INET_SUBCLASS: u32 = 1;
+/// `KEV_DL_SUBCLASS`: interfaces and links.
+#[cfg(target_os = "macos")]
+const KEV_DL_SUBCLASS: u32 = 2;
+/// `KEV_INET6_SUBCLASS`: IPv6 addresses.
+#[cfg(target_os = "macos")]
+const KEV_INET6_SUBCLASS: u32 = 6;
+
 /// A kernel network event (`net/net_kev.h`) that can change the usable addresses: an IPv4 or
 /// IPv6 address added, changed or removed, or an interface's flags, link or presence. Link
 /// quality, AWDL peers, ARP results and the rest are no change of network.
 #[cfg(target_os = "macos")]
 fn is_change_event(subclass: u32, code: u32) -> bool {
-    const INET: u32 = 1;
-    const DL: u32 = 2;
-    const INET6: u32 = 6;
     match subclass {
         // NEW_ADDR, CHANGED_ADDR, ADDR_DELETED, SIFNETMASK.
-        INET => matches!(code, 1..=3 | 6),
+        KEV_INET_SUBCLASS => matches!(code, 1..=3 | 6),
         // NEW_USER_ADDR, CHANGED_ADDR, ADDR_DELETED, NEW_LL_ADDR, NEW_RTADV_ADDR.
-        INET6 => matches!(code, 1..=5),
+        KEV_INET6_SUBCLASS => matches!(code, 1..=5),
         // SIFFLAGS, IF_ATTACHED, IF_DETACHED, LINK_OFF, LINK_ON, LINK_ADDRESS_CHANGED.
-        DL => matches!(code, 1 | 9 | 11 | 12 | 13 | 16),
+        KEV_DL_SUBCLASS => matches!(code, 1 | 9 | 11 | 12 | 13 | 16),
         _ => false,
     }
 }
