@@ -812,6 +812,15 @@ impl LocalStore {
         {
             return Ok(false);
         }
+        // Seconds for a large archive (decode, hash, directory syncs), reached from any read on
+        // any task. On the daemon's runtime the worker hands its other tasks to another thread
+        // first, so every caller is covered here: a 146 MB log held a worker 2 s, and with the
+        // surge read's lock beside it stopped the whole runtime for 6 s (RFD 0124 R2).
+        crate::qos::off_worker(|| self.thaw(id, &archive, &stub))
+    }
+
+    /// [`Self::rehydrate`] of a chat that had an archive or a cloud stub when it looked.
+    fn thaw(&self, id: &str, archive: &Path, stub: &Path) -> Result<bool> {
         #[cfg(test)]
         super::log_sync::note(&NOTE_BEFORE_COLD_LOCK, "rehydrate");
         let cold = self.cold.lock(id);
