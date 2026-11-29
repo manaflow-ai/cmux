@@ -38,14 +38,14 @@ struct PageHostGlassTests {
         let router = PageRouter(descriptor: Self.descriptor, routes: [])
         var drawn: [PageHostGlassSurface] = []
         router.hostGlass = { drawn = $0 }
-        let reply = await router.handle(["t": "call", "id": 1, "op": PageNativeOp.hostGlass, "params": [
+        let reply = await router.handle(["t": "call", "id": 1, "op": .string(PageNativeOp.hostGlass), "params": [
             "surfaces": [["id": "g1", "level": "chip", "left": 4, "top": 4, "right": 64, "bottom": 28]], "zoom": 1,
         ]])
         #expect(reply["t"]?.stringValue == "ok")
         #expect(reply["value"]?["drawn"]?.doubleValue == 1)
         #expect(drawn.map(\.id) == ["g1"])
 
-        let bad = await router.handle(["t": "call", "id": 2, "op": PageNativeOp.hostGlass, "params": ["surfaces": "no"]])
+        let bad = await router.handle(["t": "call", "id": 2, "op": .string(PageNativeOp.hostGlass), "params": ["surfaces": "no"]])
         #expect(bad["t"]?.stringValue == "err")
         #expect(drawn.map(\.id) == ["g1"])
     }
