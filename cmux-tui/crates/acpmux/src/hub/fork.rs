@@ -407,7 +407,9 @@ impl Hub {
         {
             // Read native Claude transcripts from the store used by the parent's launch.
             let account = crate::server::claude_machine_login_env(&*self.config.read().await)
-                .ok_or_else(super::spawn::claude_route_unavailable)?;
+                .ok_or_else(|| {
+                    super::spawn::claude_route_unavailable("claude.fork.no_machine_login")
+                })?;
             fork_env.remove("CLAUDE_CONFIG_DIR");
             let config_dir = account
                 .get("CLAUDE_CONFIG_DIR")
