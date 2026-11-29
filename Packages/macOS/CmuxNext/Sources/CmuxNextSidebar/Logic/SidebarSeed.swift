@@ -23,7 +23,7 @@ public struct SidebarSeed {
     private var settled = false
     /// A failed first connection is terminal for this seed. If a transient
     /// status callback still says `connecting`, it must not re-arm the bars.
-    private var suppressedSections: Set<String> = []
+    private var suppressedSections: Set<SectionID> = []
     public let grace: SidebarPlaceholderGrace
     /// Keeps automatic connection labels quiet while retaining the saved rows (`holdingConnectingLabels`).
     public let connecting: SidebarPlaceholderGrace
@@ -41,104 +41,69 @@ public struct SidebarSeed {
     /// header still says connecting: their placeholders end and do not
     /// reappear during a later connecting callback.
     /// `unloaded` lists machines whose rows have not been loaded yet (no first tree from their daemon).
-    /// Decided by `sidebar_rules` `seed_merge` (cmux-layout-reducer); the grace waits and the rows stay here.
     public mutating func merge(_ live: [SidebarSection], launching: Bool, failed: Set<MachineID> = [],
                                unloaded: Set<MachineID> = []) -> [SidebarSection] {
-        struct State: Codable { var saved: [String]; var settled: Bool; var suppressed: [String] }
-        struct Request: Encodable {
-            let rule = "seed_merge"
-            let state: State
-            let live: [Wire]
-            let launching: Bool
-            let failed: [String]
-            let unloaded: [String]
+        if !launching, !settled {
+            settled = true
+            // Cancel a pending grace callback before it can repopulate rows
+            // from the launch-only projection.
+            grace.keep([])
         }
-        struct Step: Decodable { let reset_grace: Bool; let fill: String }
-        struct Entry: Decodable { let live: Int?; let saved: String? }
-        struct Plan: Decodable { let state: State; let settle_now: Bool; let steps: [Step]; let order: [Entry]; let keep_listed: Bool }
-        let request = Request(state: State(saved: sections.map { Self.key($0.id) }, settled: settled,
-                                           suppressed: suppressedSections.sorted()),
-                              live: live.map(Wire.init), launching: launching, failed: failed.map(\.rawValue),
-                              unloaded: unloaded.map(\.rawValue))
-        guard let plan = RustSidebarClient.call("sidebar_rules", request, as: Plan.self), plan.steps.count == live.count else {
-            return live
-        }
-        // Cancel a pending grace callback before it can repopulate rows from the launch-only projection.
-        if plan.settle_now { grace.keep([]) }
-        let saved = Dictionary(sections.map { (Self.key($0.id), $0) }, uniquingKeysWith: { first, _ in first })
-        var filled: [SidebarSection] = []
-        for (section, step) in zip(live, plan.steps) {
-            if step.reset_grace { grace.reset(section.id) }
-            var shown = section
-            switch step.fill {
-            case "saved":
-                if let saved = saved[Self.key(section.id)] { shown.nodes = saved.nodes }
-            case "placeholders_if_allowed":
+        var result: [SidebarSection] = []
+        for section in live {
+            let machineFailed = section.machine.map { failed.contains($0.id) || $0.status.needsAttention } ?? false
+            // A machine whose rows have not loaded keeps its saved rows past its header's connect and the launch's
+            // end (Leo, 2026-11-09: "it regresses into the skeletons and placeholders"); a failed one does not.
+            let loading = Self.isLoading(section, launching: launching)
+                || (!machineFailed && section.machine.map { unloaded.contains($0.id) } == true)
+            if machineFailed {
+                suppressedSections.insert(section.id)
+                grace.reset(section.id)
+            }
+            if !loading {
+                sections.removeAll { $0.id == section.id }
+                grace.reset(section.id)
+            }
+            guard loading, section.workspaces.isEmpty else {
+                result.append(section)
+                continue
+            }
+            var filled = section
+            if let saved = sections.first(where: { $0.id == section.id }) {
+                filled.nodes = saved.nodes
+            } else if let machine = section.machine, machine.kind != .local, launching, !settled, !machineFailed,
+                      !suppressedSections.contains(section.id) {
                 // Only another machine shows placeholder bars: this Mac's daemon answers within the launch,
                 // so its section stays empty until its rows come, never a loading look (Lawrence 2026-10-16).
-                if let machine = section.machine, grace.allows(section.id) {
-                    shown.nodes = Self.placeholders(machine: machine.id).map(SidebarNode.workspace)
-                }
-            default:
-                break
+                if grace.allows(section.id) { filled.nodes = Self.placeholders(machine: machine.id).map(SidebarNode.workspace) }
             }
-            filled.append(shown)
+            result.append(filled)
         }
-        settled = plan.state.settled
-        suppressedSections = Set(plan.state.suppressed)
-        sections = plan.state.saved.compactMap { saved[$0] }
-        let result: [SidebarSection] = plan.order.compactMap { entry in
-            if let index = entry.live { return filled.indices.contains(index) ? filled[index] : nil }
-            return entry.saved.flatMap { saved[$0] }
+        let listed = Set(live.map(\.id))
+        if launching {
+            for (index, saved) in sections.enumerated() where !listed.contains(saved.id) {
+                result.insert(saved, at: min(index, result.count))
+            }
+        } else {
+            sections.removeAll { !listed.contains($0.id) }
+            grace.keep(listed)
         }
-        if plan.keep_listed { grace.keep(Set(live.map(\.id))) }
         return result
     }
 
     /// Whether a launch shows the sidebar now (`LaunchReveal`'s `.sidebar`): once `shown` has
     /// real rows, or when no saved rows stand in for them (a fresh profile, or a saved sidebar
     /// with no workspaces: what is drawn is what was saved), so a launch never draws glass
-    /// alone where the sidebar goes (`sidebar_rules` `seed_ready`).
+    /// alone where the sidebar goes.
     public func isReadyForReveal(_ shown: [SidebarSection], launching: Bool) -> Bool {
-        struct Request: Encodable { let rule = "seed_ready"; let launching: Bool; let saved_has_rows: Bool; let shown_has_real_rows: Bool }
-        struct Reply: Decodable { let ready: Bool }
-        let request = Request(launching: launching, saved_has_rows: !sections.allSatisfy(\.workspaces.isEmpty),
-                              shown_has_real_rows: shown.contains { $0.workspaces.contains { $0.rowState != .placeholder } })
-        return RustSidebarClient.call("sidebar_rules", request, as: Reply.self)?.ready ?? true
+        !launching || sections.allSatisfy(\.workspaces.isEmpty) || shown.contains { $0.workspaces.contains { $0.rowState != .placeholder } }
     }
 
     /// The local machine (and the pinned area, which holds its rows) loads
-    /// until the launch ends; another machine while it connects (`sidebar_rules` `seed_loading`).
+    /// until the launch ends; another machine while it connects.
     static func isLoading(_ section: SidebarSection, launching: Bool) -> Bool {
-        struct Request: Encodable { let rule = "seed_loading"; let section: Wire; let launching: Bool }
-        struct Reply: Decodable { let loading: Bool }
-        return RustSidebarClient.call("sidebar_rules", Request(section: Wire(section), launching: launching), as: Reply.self)?.loading
-            ?? launching
-    }
-
-    /// A section's id on the `sidebar_rules` wire.
-    static func key(_ id: SectionID) -> String {
-        switch id {
-        case .pinned: "pinned"
-        case let .machine(machine): "machine:\(machine.rawValue)"
-        case let .custom(section): "custom:\(section)"
-        }
-    }
-
-    /// A live section on the `sidebar_rules` wire.
-    private struct Wire: Encodable {
-        struct Machine: Encodable { let id: String; let local: Bool; let status: String; let needs_attention: Bool }
-        let id: String
-        let machine: Machine?
-        let has_workspaces: Bool
-
-        init(_ section: SidebarSection) {
-            id = SidebarSeed.key(section.id)
-            machine = section.machine.map {
-                Machine(id: $0.id.rawValue, local: $0.kind == .local, status: $0.status.rawValue, needs_attention: $0.status.needsAttention)
-            }
-            has_workspaces = !section.workspaces.isEmpty
-        }
+        guard let machine = section.machine else { return launching }
+        return machine.kind == .local ? launching : machine.status == .connecting
     }
 
     /// Placeholder rows of machine `machine`; their ids never collide with

@@ -10,24 +10,14 @@ public final class SidebarRowEdits {
     private let redraw: @MainActor () -> Void
     private let confirmedFold: @MainActor (GroupID, Bool) -> Void
     private var pending = SidebarPendingEdits()
-    /// The pending folds; each change is decided by `sidebar_rules` (cmux-layout-reducer) `fold_*`.
-    private var folds = Folds()
+    private var folds: [GroupID: Fold] = [:]
+    private var foldSerial = 0
     private var foldFollow: Task<Void, Never>?
 
-    /// The `sidebar_rules` fold state: each group's pending fold, and the last serial given.
-    private struct Folds: Codable {
-        struct Fold: Codable { var collapsed: Bool; var serial: Int; var until_shown: Bool }
-        var folds: [String: Fold] = [:]
-        var serial = 0
-    }
-
-    private struct FoldsReply: Decodable { let folds: Folds }
-
-    /// Runs one fold rule over the pending folds, keeping the state it returns.
-    private func foldRule<Reply: Decodable>(_ request: some Encodable, as: Reply.Type, folds next: (Reply) -> Folds) -> Reply? {
-        guard let reply = RustSidebarClient.call("sidebar_rules", request, as: Reply.self) else { return nil }
-        folds = next(reply)
-        return reply
+    private struct Fold {
+        var collapsed: Bool
+        var serial: Int
+        var untilShown = false
     }
 
     /// Creates state for one sidebar, with callbacks that redraw its rows and update its live fold cache.
@@ -43,57 +33,32 @@ public final class SidebarRowEdits {
 
     /// Holds pending folds over the composed rows. A document fold leaves once the live rows show it.
     public func applyFolds(to sections: inout [SidebarSection]) {
-        guard !folds.folds.isEmpty else { return }
-        var places: [String: (Int, Int)] = [:], shown: [String: Bool] = [:]
-        for id in folds.folds.keys {
-            guard let (s, n) = SidebarEdits.locateGroup(GroupID(id), in: sections), case let .group(group) = sections[s].nodes[n] else { continue }
-            places[id] = (s, n)
-            shown[id] = group.isCollapsed
-        }
-        struct Request: Encodable { let rule = "fold_apply"; let folds: Folds; let shown: [String: Bool] }
-        struct Reply: Decodable { let folds: Folds; let writes: [Write] }
-        struct Write: Decodable {
-            let group: String, collapsed: Bool
-            init(from decoder: any Decoder) throws {
-                var pair = try decoder.unkeyedContainer()
-                (group, collapsed) = (try pair.decode(String.self), try pair.decode(Bool.self))
+        for (group, fold) in folds {
+            guard let (s, n) = SidebarEdits.locateGroup(group, in: sections), case var .group(shown) = sections[s].nodes[n] else { continue }
+            guard shown.isCollapsed != fold.collapsed else {
+                if fold.untilShown { folds[group] = nil }
+                continue
             }
+            shown.isCollapsed = fold.collapsed
+            sections[s].nodes[n] = .group(shown)
         }
-        guard let reply = foldRule(Request(folds: folds, shown: shown), as: Reply.self, folds: \.folds) else { return }
-        for write in reply.writes {
-            guard let (s, n) = places[write.group], case var .group(group) = sections[s].nodes[n] else { continue }
-            group.isCollapsed = write.collapsed
-            sections[s].nodes[n] = .group(group)
-        }
-    }
-
-    /// Adds a pending fold (`fold_add`) and returns its serial.
-    private func addFold(_ group: GroupID, collapsed: Bool, untilShown: Bool) -> Int {
-        struct Request: Encodable { let rule = "fold_add"; let folds: Folds; let group: String; let collapsed: Bool; let until_shown: Bool }
-        struct Reply: Decodable { let folds: Folds; let serial: Int }
-        let request = Request(folds: folds, group: group.rawValue, collapsed: collapsed, until_shown: untilShown)
-        return foldRule(request, as: Reply.self, folds: \.folds)?.serial ?? 0
     }
 
     /// Shows a fold now and returns its settlement. A later click's fold is never settled by this one.
     public func fold(_ group: GroupID, collapsed: Bool) -> @MainActor () -> Void {
-        let serial = addFold(group, collapsed: collapsed, untilShown: false)
+        foldSerial += 1
+        let serial = foldSerial
+        folds[group] = Fold(collapsed: collapsed, serial: serial)
         model.setGroupCollapsed(group, collapsed)
         return { [weak self] in
-            guard let self else { return }
-            struct Request: Encodable { let rule = "fold_settle"; let folds: Folds; let group: String; let serial: Int }
-            _ = foldRule(Request(folds: folds, group: group.rawValue, serial: serial), as: FoldsReply.self, folds: \.folds)
+            guard let self, folds[group]?.serial == serial else { return }
+            folds[group] = nil
         }
     }
 
     /// Whether `group` still shows a pending fold to `collapsed`: a later click (or a settle) replaces it,
     /// and then a retried save of this one must not go out.
-    public func holdsFold(_ group: GroupID, collapsed: Bool) -> Bool {
-        struct Request: Encodable { let rule = "fold_holds"; let folds: Folds; let group: String; let collapsed: Bool }
-        struct Reply: Decodable { let holds: Bool }
-        let request = Request(folds: folds, group: group.rawValue, collapsed: collapsed)
-        return RustSidebarClient.call("sidebar_rules", request, as: Reply.self)?.holds ?? false
-    }
+    public func holdsFold(_ group: GroupID, collapsed: Bool) -> Bool { folds[group]?.collapsed == collapsed }
 
     /// Shows a fold now and saves it in the background: `save` returns nil once the daemon replied, and
     /// `saved` then gets the settlement. A failure that only missed its deadline (`mayHaveApplied`) is sent
@@ -130,15 +95,14 @@ public final class SidebarRowEdits {
 
     /// Shows a document fold until its echo reaches the live rows, or a refusal drops it.
     public func foldShown(_ group: GroupID, collapsed: Bool) {
-        _ = addFold(group, collapsed: collapsed, untilShown: true)
+        foldSerial += 1
+        folds[group] = Fold(collapsed: collapsed, serial: foldSerial, untilShown: true)
         model.setGroupCollapsed(group, collapsed)
     }
 
     /// Drops a refused document fold and redraws the owner's rows.
     public func dropFold(_ group: GroupID) {
-        struct Request: Encodable { let rule = "fold_drop"; let folds: Folds; let group: String }
-        struct Reply: Decodable { let folds: Folds; let dropped: Bool }
-        guard foldRule(Request(folds: folds, group: group.rawValue), as: Reply.self, folds: \.folds)?.dropped == true else { return }
+        guard folds.removeValue(forKey: group) != nil else { return }
         redraw()
     }
 
@@ -149,33 +113,21 @@ public final class SidebarRowEdits {
         foldFollow = Task { [weak self, weak store] in
             for await _ in ObservationStream({ store?.foldRevision }) {
                 guard let self, let store else { return }
-                // Earlier echoes cannot replace a newer click's look (`fold_echo`).
-                for write in followed(store.lastFolds.map { ($0.0, $0.1) }) {
-                    let group = GroupID(write.group)
-                    if write.confirmed { confirmedFold(group, write.collapsed) }
-                    if write.set_model { model.setGroupCollapsed(group, write.collapsed) }
+                for (id, collapsed) in store.lastFolds {
+                    let group = GroupID(id)
+                    if let held = folds[group] {
+                        // Earlier echoes cannot replace a newer click's look.
+                        if held.untilShown, held.collapsed == collapsed {
+                            folds[group] = nil
+                            confirmedFold(group, collapsed)
+                        }
+                        continue
+                    }
+                    confirmedFold(group, collapsed)
+                    model.setGroupCollapsed(group, collapsed)
                 }
             }
         }
-    }
-
-    private struct EchoWrite: Decodable { let group: String; let collapsed: Bool; let set_model: Bool; let confirmed: Bool }
-
-    /// What one fold-only document batch writes, by `fold_echo`.
-    private func followed(_ last: [(String, Bool)]) -> [EchoWrite] {
-        guard !last.isEmpty else { return [] }
-        struct Pair: Encodable {
-            let group: String, collapsed: Bool
-            func encode(to encoder: any Encoder) throws {
-                var pair = encoder.unkeyedContainer()
-                try pair.encode(group)
-                try pair.encode(collapsed)
-            }
-        }
-        struct Request: Encodable { let rule = "fold_echo"; let folds: Folds; let last: [Pair] }
-        struct Reply: Decodable { let folds: Folds; let writes: [EchoWrite] }
-        let request = Request(folds: folds, last: last.map { Pair(group: $0.0, collapsed: $0.1) })
-        return foldRule(request, as: Reply.self, folds: \.folds)?.writes ?? []
     }
 
     /// Shows an intent until its commands settle.
