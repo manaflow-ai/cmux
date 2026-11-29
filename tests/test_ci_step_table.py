@@ -3293,6 +3293,29 @@ class FailFastTest(unittest.TestCase):
         code, out, ran = self.run_it(True, alone_on_red=True)
         self.assertTrue(ran, out)
 
+    def test_an_alone_step_runs_when_no_blocking_step_is_red(self) -> None:
+        # 11-29 01:22Z, run 46210747087: an advisory red and an alone step under --fail-fast; the alone step's
+        # run read a `red` that had been rebound from the Event to None, and the job died on AttributeError.
+        steps = {
+            "advisory-red": ci_steps.Step(name="advisory-red", job="linux", run="exit 3", timeout=10, reuse=False,
+                                          blocks=False),
+            "big": ci_steps.Step(name="big", job="linux", run="touch ran-big", timeout=900, reuse=False,
+                                 alone=True),
+        }
+        tbl = ci_steps.Table(jobs={"linux": "x"}, steps=steps, setup={})
+        with tempfile.TemporaryDirectory() as d:
+            out = io.StringIO()
+            old = os.getcwd()
+            os.chdir(d)
+            try:
+                with mock.patch.object(ci_steps, "route", return_value={"linux": ["big", "advisory-red"]}):
+                    code = ci_steps.run_job(tbl, "linux", None, out=out, workers=1, fail_fast=True)
+                ran = os.path.exists("ran-big")
+            finally:
+                os.chdir(old)
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertTrue(ran, out.getvalue())
+
     def test_the_linux_job_turns_it_on_with_an_off_switch(self) -> None:
         text = (ROOT / ".github" / "workflows" / "pr-pipeline.yml").read_text(encoding="utf-8")
         self.assertIn("CI_RUN_FAIL_FAST:", text)
