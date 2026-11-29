@@ -101,7 +101,9 @@ impl Inner {
     /// checkpoint that succeeds here synced `sessions/`, so the new chats' folders are durable
     /// ([`super::new_folders::NewFolders::synced_at_seal`]).
     pub(super) fn last_checkpoint(&self) {
+        let tl = std::time::Instant::now();
         let _one = self.checkpointing.lock_or_recover();
+        tracing::warn!("LOCALT ckpt lock {:?}", tl.elapsed());
         if self.order.lock_or_recover().sealed {
             return;
         }
@@ -151,10 +153,14 @@ impl Inner {
     }
 
     fn checkpoint_once(&self) -> Result<()> {
+        let tq = std::time::Instant::now();
+        tracing::warn!("LOCALT ckpt begin");
         let (lsn, dirty, metas, read) = {
             // No append half done: every record up to `applied` has its line written and its
             // chat in `dirty` (an append notes both only after its record, off this lock).
+            let tq = std::time::Instant::now();
             let quiet = self.quiet();
+            tracing::warn!("LOCALT ckpt quiet {:?}", tq.elapsed());
             let mut order = self.order.lock_or_recover();
             anyhow::ensure!(
                 !order.frozen,
@@ -164,7 +170,9 @@ impl Inner {
                 let checkpointed = order.checkpointed;
                 drop(order);
                 drop(quiet);
+                let tr = std::time::Instant::now();
                 self.retire(checkpointed);
+                tracing::warn!("LOCALT ckpt nowork retire {:?}", tr.elapsed());
                 return Ok(());
             }
             // A failed checkpoint waits for the timer or another `CHECKPOINT_BYTES`.
@@ -179,13 +187,16 @@ impl Inner {
                 order.read_segments.clone(),
             )
         };
+        tracing::warn!("LOCALT ckpt quiet+order {:?} lsn={lsn} dirty={} read={}", tq.elapsed(), dirty.len(), read.len()); let tq = std::time::Instant::now();
         #[cfg(test)]
         super::hold_after_start();
         // Every record up to `lsn` durable first (one group commit, on this background thread):
         // the checkpoint is never past the journal's durable end, and a metadata image written
         // below names only lines the journal holds (E13).
-        if lsn > 0
-            && let Err(error) = self.journal.wait_durable(lsn, SEAL_WAIT)
+        let twd = std::time::Instant::now();
+        let wd = if lsn > 0 { self.journal.wait_durable(lsn, SEAL_WAIT) } else { Ok(()) };
+        tracing::warn!("LOCALT ckpt wait_durable lsn={lsn} dirty={} {:?}", dirty.len(), twd.elapsed());
+        if let Err(error) = wd
         {
             self.order.lock_or_recover().dirty.extend(dirty);
             // A slow disk (the wait timed out and the writer reports no failure) is not a failure:
@@ -199,6 +210,7 @@ impl Inner {
         }
         // Each chat's newest image through `lsn` (the overlay held it when `lsn` was read): the
         // sessions folder's sync below covers a new chat's folder.
+        tracing::warn!("LOCALT ckpt wait_durable {:?}", tq.elapsed());
         let t0 = std::time::Instant::now(); let nmetas = metas.len();
         if let Err(error) = self.project_metas(metas) {
             self.order.lock_or_recover().dirty.extend(dirty);
