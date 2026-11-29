@@ -37,7 +37,8 @@ BROKER_FIELDS = frozenset({
     "headRefOid", "id", "isArchived", "isBinary", "isCrossRepository", "isDraft", "isFork", "isMinimized",
     "isPrivate", "isTruncated", "issueCount", "label", "labels", "lastEditedAt", "limit", "locked", "login",
     "maintainerCanModify", "mergeCommit", "mergeMethod", "mergeStateStatus", "mergeable", "merged",
-    "mergedAt", "mergedBy", "message", "name", "nameWithOwner", "nodes", "number", "object", "oid",
+    "mergedAt", "mergedBy", "message", "messageBody", "messageHeadline", "mode", "name",
+    "nameWithOwner", "nodes", "number", "object", "oid",
     "pageInfo", "parents", "path", "prefix", "pullRequest", "pushedAt", "remaining", "requestedReviewer",
     "resetAt", "reviewRequests", "reviews", "slug", "startCursor", "state", "status", "submittedAt",
     "target", "targetUrl", "text", "timelineItems", "title", "totalCount", "tree", "type", "updatedAt",
@@ -57,7 +58,7 @@ BROKER_ISSUES_FIELDS = frozenset({
 BROKER_SCOPED_FIELD_NAMES = frozenset({
     "associatedPullRequests", "baseRepository", "checkSuites", "compare", "headRepository",
     "headRepositoryOwner", "history", "isRequired", "issueOrPullRequest", "issues", "owner", "pullRequests",
-    "ref", "repository", "statusCheckRollup",
+    "ref", "repository", "statusCheckRollup", "baseRef",
 })
 BROKER_BELOW_ROOT = BROKER_FIELDS | BROKER_CHECK_SUITE_FIELDS | BROKER_ISSUES_FIELDS | BROKER_SCOPED_FIELD_NAMES
 
