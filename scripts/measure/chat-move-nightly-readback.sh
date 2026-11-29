@@ -89,6 +89,22 @@ unset ACPMUX_HOME ACPMUX_SOCKET ACPMUX_SESSION_ID
 python3 scripts/measure/chat-move-nightly-readback.py --app "$app" --folder "$folder" --dmg "$dmg" --out "$out" \
   --control-socket "$("$side" socket "$name")" 2>&1 | tee "$out/run.log"
 status=${PIPESTATUS[0]}
+# The zstd level each link class learned across these moves (cmux#65737): the copy's acpmux keeps it
+# in its own home (~/.acpmux/builds/<side bundle>), and the next move over that class starts there.
+learned=0
+for store in "$HOME"/.acpmux/builds/*.side-"$name"-*/move-levels.json; do
+  [[ -s "$store" ]] || continue
+  learned=1
+  cp "$store" "$out/move-levels.json"
+  python3 -I - "$store" <<'PY' | tee -a "$out/run.log"
+import json, sys
+store = json.load(open(sys.argv[1]))
+for cls, e in sorted((store.get("classes") or {}).items()):
+    print(f"CMV learned zstd {e.get('level')} on {cls} (link {e.get('linkBytesPerSec', 0) / 1e6:.2f} MB/s, "
+          f"cpu {e.get('cpu', 0):.2f}, {e.get('copies', 1)} copies)")
+PY
+done
+[[ $learned == 1 ]] || echo "CMV learned none: no move-levels.json in the copy's acpmux home" | tee -a "$out/run.log"
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz --exclude token-store-path . 2>/dev/null || true
 echo "CMV exit=$status"
 exit "$status"

@@ -69,6 +69,7 @@ import { postNative } from "./native";
 import { rememberPick } from "./lastPick";
 import {
   cloudPickerEntries,
+  cloudServedEntries,
   cloudSignedOut,
   openCloudSettings,
   pickerOnCloud,
@@ -94,6 +95,7 @@ import {
   useStartMode,
 } from "./startMode";
 import { chipProbe } from "./chipProbe";
+import { useNewChatMode } from "./newChatMode";
 import type { PickerCatalog } from "./modelCatalogData";
 import { catalogProfiles } from "./pickerProfiles";
 import { switchTargets } from "./cmuxCommands";
@@ -335,7 +337,13 @@ export function ComposerPickers({
   const cloudSwitch = onCloud && locked && !forks;
   // On Cloud, never this Mac's list: none of the machine's agents listed yet leaves the picker empty.
   const legacyCloud = onCloud && !cloudServed;
-  const pickerEntries = legacyCloud ? cloudPickerEntries(allEntries) : allEntries;
+  // A Cloud picker lists only what the Cloud machine runs; this Mac's launch profiles (claude-sr2) stay
+  // out of it, served or not (cmux#66503).
+  const pickerEntries = legacyCloud
+    ? cloudPickerEntries(allEntries)
+    : onCloud && cloudServed
+      ? cloudServedEntries(allEntries, cloudServed)
+      : allEntries;
   // On Cloud, Claude Code and Codex are pickable once a connection serves their family on Cloud; the rest
   // list as signed out with Cloud's set up button (cloudPickerEntries.ts `useCloudFamilies`).
   const cloudFamilies = useCloudFamilies(legacyCloud && !cloudSetup);
@@ -1111,6 +1119,7 @@ export function ComposerPickers({
     folder ?? summary?.cwd,
     asksStart || startsCloud,
   );
+  const rememberedStartId = useNewChatMode(snapshot.cloudPicker === true ? "cloud" : "local", chipHarness);
   // This Mac's start mode names only a chat this Mac starts; for a Cloud start it is the level.
   const startAnswer = startsCloud ? undefined : levelAnswer;
   // A chat this Mac's acpmux runs: not a peer's, a remote host's or the cloud's. A peer's chat comes
@@ -1208,11 +1217,23 @@ export function ComposerPickers({
   const ownStart: KeptStartMode | undefined = ownStartRow
     ? { modeId: ownStartRow.id, ...(ownStartRow.name ? { name: ownStartRow.name } : {}) }
     : undefined;
+  // The mode this bucket's last new chat was picked into (newChatMode.ts, cmux#57157): a new chat on
+  // this Mac starts in This Mac's last pick, an Auto one in Cloud's, and the chip names it from the
+  // first frame (App.tsx and the first send apply it to the session).
+  const rememberedRow = rememberedStartId
+    ? (harnessFamilyMenu(chipFamily, chipHarness)?.rows.find((row) => row.id === rememberedStartId) ??
+      (profileModes?.modes?.availableModes ?? reportedRows).find((row) => row.id === rememberedStartId))
+    : undefined;
+  const rememberedStart: KeptStartMode | undefined =
+    rememberedRow && asksStart && !startsCloud && onThisMac
+      ? { modeId: rememberedRow.id, ...(rememberedRow.name ? { name: rememberedRow.name } : {}) }
+      : undefined;
   const startMode: KeptStartMode | undefined =
     (cloudStart ? { modeId: cloudStart.id, name: cloudStart.name } : undefined) ??
     (modeless
       ? undefined
-      : (startAnswer ??
+      : (rememberedStart ??
+        startAnswer ??
         (highest ? { modeId: highest.id, name: highest.name } : undefined) ??
         ownStart ??
         (modesAwaited ? MODE_PLACEHOLDER : undefined)));
@@ -1390,7 +1411,7 @@ export function ComposerPickers({
         : undefined;
   // Accounts are this Mac's acpmux routes: a chat on another machine has none here.
   const quickAccount: QuickMenuExtras["account"] =
-    chatAccounts && summary?.sessionId && !summary.host && summary.hostKind !== "cloud"
+    chatAccounts && summary?.sessionId && !summary.host && summary.hostKind !== "cloud" && !onCloud
       ? { sessionId: summary.sessionId, accounts: chatAccounts }
       : undefined;
   // Fast mode is one checkbox row in the menu, after Account. On is any tier past off;

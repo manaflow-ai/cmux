@@ -754,6 +754,28 @@ class WiringTest(unittest.TestCase):
                 self.assertIn(f"inputs.only == '{job_id}'", gate, f"{key}/{job_id}")
             self.assertIn("inputs.sha", (WORKFLOW.parent / suite.workflow).read_text(), key)
 
+    def test_leg_probe_runs_the_red_leg_alone(self) -> None:
+        """A probe of `Web tests (3/4)` runs only=web-tests-3, and ci-web.yml's matrix holds that one shard for it (the
+        detector for a matrix probe running every leg: 943 runner-min of probes on 11-28, mostly web shards unread)."""
+        web = self.suites["web"]
+        self.assertEqual(web.probe_only("Web tests (3/4)"), "web-tests-3")
+        self.assertEqual(web.probe_only("web-typecheck"), "web-typecheck")
+        with mock.patch.dict(os.environ, {pmb.LEG_PROBE_ENV: "0"}):
+            self.assertEqual(web.probe_only("Web tests (3/4)"), "web-tests")
+        for key, suite in self.suites.items():
+            callee = yaml.safe_load((WORKFLOW.parent / suite.workflow).read_text())
+            for job_id in suite.leg_probes:
+                job = callee["jobs"][job_id]
+                self.assertIn(f"startsWith(inputs.only, '{job_id}-')", str(job.get("if", "")), f"{key}/{job_id}")
+                legs = str(job["strategy"]["matrix"]["shard"])
+                for n in range(1, 5):
+                    self.assertIn(f"inputs.only == '{job_id}-{n}'", legs, f"{key}/{job_id}-{n}")
+
+    def test_every_web_probe_job_is_gated_on_only(self) -> None:
+        """webviews-typecheck ran on every web probe whatever job it bisected (run 46207347316)."""
+        callee = yaml.safe_load((WORKFLOW.parent / "ci-web.yml").read_text())
+        self.assertIn("inputs.only == 'webviews-typecheck'", str(callee["jobs"]["webviews-typecheck"]["if"]))
+
     def test_a_hung_checkout_is_bounded_and_tried_once_more(self) -> None:
         """A fetch that hangs must not take the job's whole budget and its verdict with it (plan job
         137288423007 and judge job 137302455752, 2026-11-22: cancelled in "Fetching the repository")."""
