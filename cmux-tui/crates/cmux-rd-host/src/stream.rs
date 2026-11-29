@@ -1246,7 +1246,7 @@ fn idr_reason(req: &EncodeRequest, cause: Option<&'static str>) -> &'static str 
 #[cfg(test)]
 mod tests {
     use super::{
-        idr_reason, stats_due, stats_held, viewer_silent_too_long, wants_ladder,
+        idr_reason, stats_due, stats_held, viewer_silent_too_long, wants_ladder, REATTACH_GRACE_NS,
         STILL_STATS_EVERY_NS,
     };
     use cmux_rd_core::flow::Rect;
@@ -1281,7 +1281,7 @@ mod tests {
         assert!(stats_held(5_000_000));
         assert!(stats_held(300_000_000));
         // At most one line per 100 ms (`send_stats`' floor) before the hold: under the window.
-        assert!(super::STATS_HOLD_AFTER_US / 100_000 < 128);
+        const _: () = assert!(super::STATS_HOLD_AFTER_US / 100_000 < 128);
     }
 
     #[cfg(feature = "link")]
