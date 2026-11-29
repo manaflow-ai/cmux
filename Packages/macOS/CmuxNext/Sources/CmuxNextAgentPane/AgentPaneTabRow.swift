@@ -1,7 +1,7 @@
 public import CoreGraphics
 public import CmuxNextDesign
 import CmuxNextSettings
-import Foundation
+public import Foundation
 
 /// A chat's header tools in its pane's tab row (header/tabRow.ts):
 /// the width the page last reported for them (`pane.tabRowTools {width}`, CSS pixels) and the row
