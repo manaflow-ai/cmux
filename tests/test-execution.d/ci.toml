@@ -504,11 +504,19 @@ path = "tests/test_ci_ios_presence_claims.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_ios_sim_public_user_agent.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_ios_verify_auto_at_land.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_verify_auto_request.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_verify_detach.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1399,6 +1407,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_tui_build_first_attempt_cap.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_lib_changed_tests.py"
 lane = "linux-guard"
 
 [[test]]

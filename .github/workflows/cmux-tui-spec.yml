@@ -23,6 +23,8 @@ on:
       - "plans/cmux-next/rust-panic-free.md"
       - "scripts/ci/cargo_target_strip.py"
       - "scripts/ci/cargo_test_verdict.py"
+      - "scripts/ci/cmux_tui_lib_changed_tests.py"
+      - "tests/test_ci_tui_lib_changed_tests.py"
       - "scripts/ci/git_tree.py"
       - "scripts/ci/test_reds.py"
       - "scripts/ci/acpmux-tests-pr-deferred.txt"
@@ -2273,6 +2275,22 @@ jobs:
           if [[ $run_acpmux == 0 && $run_tui == 0 ]]; then
             echo "No acpmux or cmux-tui input changed; skipping the frame work contracts." >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      # The cmux_tui library (cmux-tui-lib) builds cmux-tui/crates/cmux-tui/src, and its unit tests ran in no check
+      # before the merge: clippy only compiles them and the cargo tier waits for the feat-cmux-next push run, so two
+      # cloud_start_chat tests went red on feat-cmux-next unseen (2026-11-29). This runs the tests of the modules the
+      # change touches, on the test binary the frame work contracts step built. Leo, 2026-11-29: "when these things
+      # happen, we need to fix them at teh cause, always".
+      - name: cmux-tui-lib tests of the changed modules
+        if: ${{ !cancelled() && steps.clippy-red.outputs.own != 'true' }}
+        env:
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          reserve=150
+          [[ "$EVENT_NAME" == pull_request ]] || reserve=480
+          deadline=$(( ${CLIPPY_JOB_STARTED:-$(date +%s)} + ${CLIPPY_JOB_MINUTES:-40} * 60 - reserve ))
+          python3 -I scripts/ci/cmux_tui_lib_changed_tests.py --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" --deadline "$deadline"
 
       # The host's clone/enrollment and root-peer IPC invariants must execute,
       # not only compile. Reuse this job's Rust setup and warm target directory.
