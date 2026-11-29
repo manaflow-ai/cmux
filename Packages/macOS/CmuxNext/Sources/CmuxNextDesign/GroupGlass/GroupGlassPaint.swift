@@ -18,42 +18,47 @@ public nonisolated struct GroupGlassPaint: Equatable, Sendable {
     /// The ink every glyph on the pane takes, held at text contrast over ``shown``.
     public let ink: ThemeRGB
 
-    /// A no-color pane's opacity: see-through like the tinted panes (`sidebar.groupGlass`), under their 0.6 ceiling.
-    public static let neutralOpacity = 0.3
-
-    /// The paint for a group colored `tint`, with `steps` (hover, drop, press) laid over the pane, bottom first.
+    /// The paint for a group colored `tint`, with `steps` (hover, drop, press) laid over the pane, bottom first
+    /// (`tokens.group_glass_paint`).
     ///
     /// - Parameters:
     ///   - glass: How strongly the color tints the role's veil (`sidebar.groupGlass`); the solid bar's choice tints as vivid.
     ///   - ground: The opaque surface under the pane; nil is the sidebar's background.
     @MainActor public init(tint: GroupTint, palette: GroupPalette, glass: SidebarGroupGlass, tokens: ThemeTokens,
                            ground: ThemeRGB? = nil, steps: [ThemeRGB] = [], opaque: Bool) {
+        // The veil and the tint's wallpaper and gradient are the app's state, read here and handed to the rules.
         let role = FloatingGlassStyle.group.look(isDark: tokens.isDark)
         let veil = ThemeRGB(red: role.veil.white, green: role.veil.white, blue: role.veil.white, alpha: role.veil.alpha)
-        let ground = (ground ?? tokens.sidebarBackground).withAlpha(1)
-        let glass = glass == .solid ? SidebarGroupGlass.vivid : glass
-        // No color: the solid bar's calm neutral as a pane (Lawrence 2026-11-05), not the theme's ink at the tint's
-        // strength, which drew a heavy grey bar over the faint block behind the group's rows.
-        let pane = tint.isNone
-            ? GroupBackground.glassFill(showing: GroupBackground(tint: .none, strength: .band, glass: false, palette: palette,
-                                                                 tokens: tokens).shown, over: ground, opacity: Self.neutralOpacity)
-            : over(tint.glassRGB(palette: palette).withAlpha(glass.tint(dark: tokens.isDark)), veil)
-        var fill = steps.reduce(pane) { over($1, $0) }
-        var shown = fill.composited(over: ground).withAlpha(1)
-        if shown.contrast(with: ground) < GroupBackground.minimumVisibleContrast {
-            shown = GroupBackground.visible(shown, over: ground)
-            fill = GroupBackground.glassFill(showing: shown, over: ground, opacity: fill.alpha)
-        }
-        self.fill = opaque ? shown : fill
-        self.shown = shown
-        ink = ThemeTokens.readable(tokens.textPrimary.withAlpha(1), over: shown, minimum: ThemeTokens.minimumTextContrast)
+        let request = Request(
+            tint: WireTint(tint), palette: palette.rawValue, glass: glass.rawValue, theme: WireTheme(tokens),
+            ground: ground.map(WireColor.init), steps: steps.map(WireColor.init), opaque: opaque, veil: WireColor(veil),
+            wallpaper: GroupTint.wallpaper.map(WireWallpaper.init),
+            gradient: DesignSettings.shared.sidebarSections.groupGradient.rawValue)
+        // The fallback (a pin without the op) is the bare pane: the surface under it, the theme's text.
+        let under = WireColor(ground ?? tokens.sidebarBackground)
+        let reply = runGroupOp("group_glass_paint", request, else: Reply(
+            fill: under, shown: under, ink: WireColor(tokens.textPrimary)))
+        fill = reply.fill.rgb
+        shown = reply.shown.rgb
+        ink = reply.ink.rgb
     }
-}
 
-/// `top` painted over `bottom`, both possibly translucent (source-over): the pane stays see-through.
-private func over(_ top: ThemeRGB, _ bottom: ThemeRGB) -> ThemeRGB {
-    let alpha = top.alpha + bottom.alpha * (1 - top.alpha)
-    guard alpha > 0 else { return top }
-    func mix(_ t: Double, _ b: Double) -> Double { (t * top.alpha + b * bottom.alpha * (1 - top.alpha)) / alpha }
-    return ThemeRGB(red: mix(top.red, bottom.red), green: mix(top.green, bottom.green), blue: mix(top.blue, bottom.blue), alpha: alpha)
+    private nonisolated struct Request: Encodable, Hashable, Sendable {
+        let tint: WireTint
+        let palette: String
+        let glass: String
+        let theme: WireTheme
+        let ground: WireColor?
+        let steps: [WireColor]
+        let opaque: Bool
+        let veil: WireColor
+        let wallpaper: WireWallpaper?
+        let gradient: String
+    }
+
+    private nonisolated struct Reply: Decodable, Sendable {
+        let fill: WireColor
+        let shown: WireColor
+        let ink: WireColor
+    }
 }

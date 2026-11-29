@@ -145,14 +145,23 @@ public nonisolated enum GroupTint: Hashable, Sendable {
     /// The group's color for tinted glass (Leo 2026-11-05: "We can afford to put glass here ... still keeping the
     /// colors, it's just, like, but just make it glassier"): its line color with its chroma raised by `vividness`
     /// (each channel pushed away from the color's grey), so a translucent wash of it reads vibrant over a busy
-    /// backdrop instead of muddy. No color: the theme's ink, untinted glass.
+    /// backdrop instead of muddy. No color: the theme's ink, untinted glass (`tokens.group_glass_rgb`).
     @MainActor public func glassRGB(palette: GroupPalette, vividness: Double = 1.3) -> ThemeRGB {
         let tokens = ThemeContext.active ?? ThemeScope.app.tokens
-        if isNone { return tokens.textPrimary.withAlpha(1) }
-        let rgb = lineRGB(palette: palette)
-        let grey = 0.299 * rgb.red + 0.587 * rgb.green + 0.114 * rgb.blue
-        func push(_ c: Double) -> Double { min(1, max(0, grey + (c - grey) * vividness)) }
-        return ThemeRGB(red: push(rgb.red), green: push(rgb.green), blue: push(rgb.blue))
+        let request = GlassRequest(
+            tint: WireTint(self), palette: palette.rawValue, theme: WireTheme(tokens),
+            wallpaper: Self.wallpaper.map(WireWallpaper.init),
+            gradient: DesignSettings.shared.sidebarSections.groupGradient.rawValue, vividness: vividness)
+        return runGroupOp("group_glass_rgb", request, else: WireColor(tokens.textPrimary)).rgb
+    }
+
+    private nonisolated struct GlassRequest: Encodable, Hashable, Sendable {
+        let tint: WireTint
+        let palette: String
+        let theme: WireTheme
+        let wallpaper: WireWallpaper?
+        let gradient: String
+        let vividness: Double
     }
 
     /// The custom color as the person picked it (the color panel starts there).

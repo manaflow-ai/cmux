@@ -21,7 +21,7 @@ public import CmuxNextDesignTokens
 /// ```
 public nonisolated struct GroupBackground: Equatable, Sendable {
     /// How strongly the group's color shows.
-    public enum Strength: Sendable {
+    public enum Strength: String, Sendable {
         /// The header bar in the group's color (`sidebar.groupHeader` band), its ink white or near-black.
         case band
         /// A faint wash of the group's color behind a name in the theme's text color (the quieter header looks).
@@ -48,7 +48,7 @@ public nonisolated struct GroupBackground: Equatable, Sendable {
     /// Whether this is the glass look.
     public var isGlass: Bool { rim != nil }
 
-    /// The background for a group colored `tint` in `tokens`.
+    /// The background for a group colored `tint` in `tokens` (`tokens.group_background`).
     ///
     /// - Parameters:
     ///   - tint: The group's color; ``GroupTint/none`` draws the neutral fill.
@@ -59,60 +59,17 @@ public nonisolated struct GroupBackground: Equatable, Sendable {
     ///   - tokens: The theme the sidebar draws in.
     public init(tint: GroupTint, strength: Strength, glass: Bool, palette: GroupPalette, wallpaper: WallpaperTint? = nil,
                 tokens: ThemeTokens) {
-        // Vibrant (and glass, which draws vibrant) keeps the tokens' own header fills; another palette's color washes in.
-        let fixed = palette.drawn == .vibrant
-        let ground = tokens.sidebarBackground.withAlpha(1)
-        self.ground = ground
-        let text = tokens.textPrimary.withAlpha(1)
-        let color: ThemeRGB? = switch tint {
-        case let .palette(token): fixed ? nil : token.paletteRGB(palette, tokens: tokens, wallpaper: wallpaper)
-        case let .custom(rgb): ThemeTokens.readable(rgb.withAlpha(1), over: ground, minimum: ThemeTokens.minimumMarkContrast)
-        case .none: nil
-        }
-        let base: ThemeRGB
-        var inks = ChipInks.theme
-        switch (strength, tint) {
-        case (.band, .none):
-            base = ground.mixed(toward: text, tokens.isDark ? 0.12 : 0.07)
-        case let (.band, .palette(token)) where fixed:
-            base = token.headerRGB(tokens)
-            inks = .onColor
-        case (.band, .palette):
-            // The palette's color washed into the sidebar, as `GroupTint.headerChip(palette:)` draws it.
-            base = ground.mixed(toward: color ?? text, tokens.isDark ? 0.34 : 0.26)
-        case (.band, .custom):
-            base = color ?? text
-            inks = .onColor
-        case (.wash, .none):
-            base = ground.mixed(toward: text, tokens.isDark ? 0.08 : 0.05)
-        case let (.wash, .palette(token)):
-            base = ground.mixed(toward: color ?? token.swatchRGB(tokens), tokens.isDark ? 0.14 : 0.10)
-        case (.wash, .custom):
-            base = ground.mixed(toward: color ?? text, tokens.isDark ? 0.14 : 0.10)
-        }
-        let target = Self.visible(base, over: ground)
-        var shown = target
-        var ink: ThemeRGB
-        switch strength {
-        case .band:
-            (shown, ink) = tokens.chip(target, inks: inks)
-            // The chip's ink step may move the bar back toward the sidebar: keep it visible, then re-fit the ink.
-            if shown.contrast(with: ground) < Self.minimumVisibleContrast {
-                shown = Self.visible(shown, over: ground)
-                ink = tokens.glyphInk(base: shown)
-            }
-        case .wash:
-            ink = tokens.glyphInk(base: shown)
-        }
-        self.shown = shown.withAlpha(1)
-        self.ink = ink
-        if glass {
-            fill = Self.glassFill(showing: self.shown, over: ground)
-            rim = text.withAlpha(tokens.isDark ? 0.16 : 0.12)
-        } else {
-            fill = self.shown
-            rim = nil
-        }
+        let request = Request(tint: WireTint(tint), strength: strength.rawValue, glass: glass, palette: palette.rawValue,
+                              wallpaper: wallpaper.map(WireWallpaper.init), theme: WireTheme(tokens))
+        // The fallback (a pin without the op) is the plain sidebar: no colour, the theme's text.
+        let sidebar = WireColor(tokens.sidebarBackground)
+        let reply = runGroupOp("group_background", request, else: Reply(
+            fill: sidebar, shown: sidebar, ink: WireColor(tokens.textPrimary), rim: nil, ground: sidebar))
+        fill = reply.fill.rgb
+        shown = reply.shown.rgb
+        ink = reply.ink.rgb
+        rim = reply.rim?.rgb
+        ground = reply.ground.rgb
     }
 
     /// What to paint with `steps` (hover, drop: translucent state fills) laid over the background: opaque for solid;
@@ -128,31 +85,20 @@ public nonisolated struct GroupBackground: Equatable, Sendable {
     }
 
     /// `color`, pushed away from `ground` until it keeps ``minimumVisibleContrast``: further the way it already
-    /// differs (darker stays darker, lighter stays lighter), the other way when that pole cannot get there.
+    /// differs (darker stays darker, lighter stays lighter), the other way when that pole cannot get there
+    /// (`tokens.group_visible`).
     ///
     /// - Parameters:
     ///   - color: The background as seen; its alpha is dropped.
     ///   - ground: The opaque sidebar background it is measured against.
     /// - Returns: An opaque color at least ``minimumVisibleContrast`` from `ground`.
     public static func visible(_ color: ThemeRGB, over ground: ThemeRGB) -> ThemeRGB {
-        let opaque = color.withAlpha(1)
-        guard opaque.contrast(with: ground) < minimumVisibleContrast else { return opaque }
-        let lum = opaque.relativeLuminance, groundLum = ground.relativeLuminance
-        let first: ThemeRGB = lum < groundLum ? .black : lum > groundLum ? .white : (groundLum < 0.18 ? .white : .black)
-        for pole in [first, first == .black ? ThemeRGB.white : .black] {
-            var step = 0.0
-            var candidate = opaque
-            while step < 1, candidate.contrast(with: ground) < minimumVisibleContrast {
-                step += 0.02
-                candidate = opaque.mixed(toward: pole, step)
-            }
-            if candidate.contrast(with: ground) >= minimumVisibleContrast { return candidate }
-        }
-        return opaque.contrast(with: .white) > opaque.contrast(with: .black) ? .white : .black
+        runGroupOp("group_visible", Pair(color: WireColor(color), ground: WireColor(ground), opacity: nil),
+                   else: WireColor(color)).rgb
     }
 
     /// The translucent paint that composites to `shown` over `ground`: `opacity`, or the least opacity above it
-    /// whose color stays in gamut.
+    /// whose color stays in gamut (`tokens.group_glass_fill`).
     ///
     /// - Parameters:
     ///   - shown: The opaque color the paint must show over `ground`.
@@ -160,16 +106,30 @@ public nonisolated struct GroupBackground: Equatable, Sendable {
     ///   - opacity: The opacity to paint at when `shown` can be reached at it; default ``glassOpacity``.
     /// - Returns: A translucent color whose source-over composite on `ground` is `shown`.
     public static func glassFill(showing shown: ThemeRGB, over ground: ThemeRGB, opacity: Double = glassOpacity) -> ThemeRGB {
-        let pairs = [(shown.red, ground.red), (shown.green, ground.green), (shown.blue, ground.blue)]
-        // Each channel g + (s - g) / a must stay in 0...1: a >= (s - g) / (1 - g) going up, (g - s) / g going down.
-        let needed = pairs.map { s, g -> Double in
-            if s > g { return g < 1 ? (s - g) / (1 - g) : 1 }
-            if s < g { return g > 0 ? (g - s) / g : 1 }
-            return 0
-        }.max() ?? 0
-        let alpha = min(1, max(opacity, needed))
-        func channel(_ s: Double, _ g: Double) -> Double { min(1, max(0, g + (s - g) / alpha)) }
-        return ThemeRGB(red: channel(shown.red, ground.red), green: channel(shown.green, ground.green),
-                        blue: channel(shown.blue, ground.blue), alpha: alpha)
+        runGroupOp("group_glass_fill", Pair(color: WireColor(shown), ground: WireColor(ground), opacity: opacity),
+                   else: WireColor(shown)).rgb
+    }
+
+    private nonisolated struct Request: Encodable, Hashable, Sendable {
+        let tint: WireTint
+        let strength: String
+        let glass: Bool
+        let palette: String
+        let wallpaper: WireWallpaper?
+        let theme: WireTheme
+    }
+
+    private nonisolated struct Reply: Decodable, Sendable {
+        let fill: WireColor
+        let shown: WireColor
+        let ink: WireColor
+        let rim: WireColor?
+        let ground: WireColor
+    }
+
+    private nonisolated struct Pair: Encodable, Hashable, Sendable {
+        let color: WireColor
+        let ground: WireColor
+        let opacity: Double?
     }
 }

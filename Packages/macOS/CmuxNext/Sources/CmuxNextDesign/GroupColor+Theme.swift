@@ -11,24 +11,15 @@ extension GroupColor {
     /// The order the group editor offers: none, then the palette.
     public static let editorOrder: [GroupColor] = [.grey, .red, .orange, .yellow, .green, .cyan, .blue, .purple, .pink]
 
-    /// The token's color in `tokens`' ANSI palette; nil for grey. Agent
+    /// The token's color in `tokens`' ANSI palette; nil for grey (`tokens.group_theme_rgb`). Agent
     /// presence marks use it (`AgentPresenceColor`); groups do not.
     nonisolated public func themeRGB(_ tokens: ThemeTokens) -> ThemeRGB? {
-        let p = tokens.ansi
-        guard p.count >= 8 else { return nil }
-        let rgb: ThemeRGB? = switch self {
-        case .grey: nil
-        case .red: p[1]
-        case .green: p[2]
-        case .yellow: p[3]
-        case .blue: p[4]
-        case .purple: p[5]
-        case .cyan: p[6]
-        // Bright magenta when the theme names 16 colors.
-        case .pink: p.count > 13 ? p[13] : p[5].mixed(toward: p[1], 0.35)
-        case .orange: p[1].mixed(toward: p[3], 0.5)
-        }
-        return rgb.map { ThemeTokens.readable($0.withAlpha(1), over: tokens.sidebarBackground, minimum: ThemeTokens.minimumMarkContrast) }
+        runGroupOp("group_theme_rgb", ThemeColorRequest(color: self, theme: WireTheme(tokens)), else: WireColor?.none)?.rgb
+    }
+
+    private nonisolated struct ThemeColorRequest: Encodable, Hashable, Sendable {
+        let color: GroupColor
+        let theme: WireTheme
     }
 
     /// The color itself in `tokens`' light or dark variant: group lines, dots, swatches and marks.
