@@ -5,6 +5,8 @@
 use std::collections::VecDeque;
 
 use cmux_rd_core::reassembly::{CompleteFrame, Reassembler};
+
+use crate::freeze::{FreezeMeter, FreezeStats};
 use cmux_rd_proto::{
     Arrival, DatagramHeader, DatagramKind, DecodeError, Feedback, HEADER_LEN, MAX_ARRIVALS, Nack,
     REF_NONE, STREAM_BULK, STREAM_CONTROL, STREAM_DATAGRAM, StreamDeframer, encode_stream_frame,
@@ -115,6 +117,8 @@ pub struct Receiver {
     frames_skipped: u64,
     /// Frames ever put on the ready queue (the session tracks release order by it).
     frames_queued: u64,
+    /// What a person saw: freezes, recoveries, keyframes (W3C `freezeCount`).
+    freeze: FreezeMeter,
     failed: bool,
 }
 
@@ -171,6 +175,7 @@ impl Receiver {
             frames_lost: 0,
             frames_skipped: 0,
             frames_queued: 0,
+            freeze: FreezeMeter::new(),
             failed: false,
         }
     }
@@ -211,7 +216,7 @@ impl Receiver {
                 return Err(ReceiverError::StreamFailed);
             }
         }
-        self.reassembler.tick(now_us).into_iter().for_each(|f| self.on_released(f));
+        self.reassembler.tick(now_us).into_iter().for_each(|f| self.on_released(f, now_us));
         self.count_losses();
         Ok(())
     }
@@ -219,8 +224,12 @@ impl Receiver {
     /// Advances time with no new bytes: drops frames past their deadline.
     pub fn tick(&mut self, now_us: u64) {
         let released = self.reassembler.tick(now_us);
-        released.into_iter().for_each(|f| self.on_released(f));
+        released.into_iter().for_each(|f| self.on_released(f, now_us));
         self.count_losses();
+        if self.reassembler.link_away(now_us) {
+            self.freeze.note_impaired();
+        }
+        self.freeze.observe(now_us);
     }
 
     /// The oldest frame ready to decode.
@@ -314,6 +323,7 @@ impl Receiver {
         self.popped.clear();
         self.acknowledged_ltr_tokens.clear();
         self.keyframe_asked = true;
+        self.freeze.note_impaired();
     }
 
     /// Whether the next feedback asks the host to recover.
@@ -360,6 +370,13 @@ impl Receiver {
             frames_lost: self.frames_lost,
             frames_skipped: self.frames_skipped,
         }
+    }
+
+    /// What a person saw on this stream: freezes (W3C `freezeCount` and
+    /// `totalFreezesDuration`, counted only while the stream was impaired),
+    /// time to the first frame and after each resume, keyframes shown.
+    pub fn freeze_stats(&self) -> FreezeStats {
+        self.freeze.stats()
     }
 
     /// When the caller must call [`Self::tick`] or [`Self::feedback`] next:
@@ -503,14 +520,16 @@ impl Receiver {
     fn on_datagram(&mut self, datagram: &[u8], now_us: u64) -> Result<(), ReceiverError> {
         let (header, payload) = DatagramHeader::decode(datagram).map_err(ReceiverError::Invalid)?;
         // The first datagram after an outage sends a held recovery request at once.
-        if self.reassembler.link_away(now_us) {
+        let was_away = self.reassembler.link_away(now_us);
+        if was_away {
             self.recovery_sent = false;
         }
+        self.freeze.note_datagram(now_us, was_away);
         match header.kind {
             DatagramKind::Video | DatagramKind::Fec => {
                 self.note_arrival(header.transport_seq, now_us);
                 let released = self.reassembler.push(&header, payload, now_us);
-                released.into_iter().for_each(|f| self.on_released(f));
+                released.into_iter().for_each(|f| self.on_released(f, now_us));
                 self.count_losses();
                 Ok(())
             }
@@ -532,9 +551,11 @@ impl Receiver {
     /// A datagram of any kind (another stream's, a clock pong) arrived on
     /// this stream's link at `now_us`: the link is not on hold.
     pub fn note_link_datagram(&mut self, now_us: u64) {
-        if self.reassembler.link_away(now_us) {
+        let was_away = self.reassembler.link_away(now_us);
+        if was_away {
             self.recovery_sent = false;
         }
+        self.freeze.note_datagram(now_us, was_away);
         self.reassembler.note_datagram(now_us);
     }
 
@@ -572,7 +593,7 @@ impl Receiver {
     /// A chain longer than [`MAX_READY_FRAMES`] means the caller fell behind:
     /// the whole chain is dropped (decoding past a hole shows a corrupted
     /// picture), and so is every frame after it until a keyframe arrives.
-    fn on_released(&mut self, frame: CompleteFrame) {
+    fn on_released(&mut self, frame: CompleteFrame, now_us: u64) {
         self.released_since_feedback = true;
         self.frames_released += 1;
         let tile = frame.flags & flags::TILE != 0;
@@ -586,20 +607,28 @@ impl Receiver {
             self.ready.clear();
         } else if self.chain_broken {
             self.frames_lost += 1;
+            self.freeze.note_impaired();
             return;
         } else if self.ready.len() >= MAX_READY_FRAMES {
             self.frames_lost += self.ready.len() as u64 + 1;
             self.ready.clear();
             self.chain_broken = !tile;
             self.keyframe_requested = true;
+            self.freeze.note_impaired();
             return;
         }
         self.frames_queued += 1;
         self.ready.push_back(frame);
+        let stays_impaired = self.need_recovery();
+        self.freeze.note_shown(now_us, keyframe, stays_impaired);
     }
 
     fn count_losses(&mut self) {
-        self.frames_lost += self.reassembler.take_losses().len() as u64;
+        let lost = self.reassembler.take_losses().len() as u64;
+        self.frames_lost += lost;
+        if lost > 0 || self.need_recovery() {
+            self.freeze.note_impaired();
+        }
         // Recovered: the next request is new and goes out at once.
         if !self.need_recovery() {
             self.recovery_sent = false;

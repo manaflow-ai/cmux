@@ -13,6 +13,7 @@
 
 mod bulk_ffi;
 mod clipboard_ffi;
+mod freeze;
 mod h264;
 mod input;
 mod input_ffi;
@@ -36,6 +37,7 @@ use cmux_rd_proto::{STREAM_BULK, STREAM_CONTROL, STREAM_DATAGRAM, encode_stream_
 
 pub use bulk_ffi::*;
 pub use clipboard_ffi::*;
+pub use freeze::{FreezeMeter, FreezeStats};
 pub use input::InputChannel;
 pub use input_ffi::*;
 pub use line_reader_ffi::*;
@@ -99,6 +101,41 @@ pub struct CmuxRdStats {
     pub need_recovery: bool,
     /// Frames a newer keyframe replaced on the ready queue (ABI 9).
     pub frames_skipped: u64,
+}
+
+/// What a person saw on one stream (`CmuxRdFreezeStats`): W3C-style freezes,
+/// counted only while the stream was impaired, plus first-frame and resume times.
+/// Times are microseconds.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CmuxRdFreezeStats {
+    pub freeze_count: u64,
+    pub frozen_us: u64,
+    pub longest_freeze_us: u64,
+    pub frames_shown: u64,
+    pub keyframes_shown: u64,
+    pub first_frame_us: u64,
+    pub resumes: u64,
+    pub last_resume_to_frame_us: u64,
+    pub max_resume_to_frame_us: u64,
+    pub observed_us: u64,
+}
+
+impl From<FreezeStats> for CmuxRdFreezeStats {
+    fn from(s: FreezeStats) -> Self {
+        Self {
+            freeze_count: s.freeze_count,
+            frozen_us: s.frozen_us,
+            longest_freeze_us: s.longest_freeze_us,
+            frames_shown: s.frames_shown,
+            keyframes_shown: s.keyframes_shown,
+            first_frame_us: s.first_frame_us,
+            resumes: s.resumes,
+            last_resume_to_frame_us: s.last_resume_to_frame_us,
+            max_resume_to_frame_us: s.max_resume_to_frame_us,
+            observed_us: s.observed_us,
+        }
+    }
 }
 
 /// The opaque receiver handle (`CmuxRdReceiver`).
@@ -468,6 +505,27 @@ pub unsafe extern "C" fn cmux_rd_receiver_next_deadline_us(receiver: *const Cmux
     catch_unwind(AssertUnwindSafe(|| handle.inner.next_deadline_us())).unwrap_or(u64::MAX)
 }
 
+/// Fills the freeze counters (`CmuxRdFreezeStats`).
+///
+/// # Safety
+/// `receiver` is valid; `out` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_rd_receiver_freeze_stats(
+    receiver: *const CmuxRdReceiver,
+    out: *mut CmuxRdFreezeStats,
+) -> i32 {
+    if out.is_null() {
+        return CMUX_RD_ERR_NULL;
+    }
+    let run = |h: &mut CmuxRdReceiver| {
+        // SAFETY: checked non-NULL; writable by contract.
+        unsafe { out.write(h.inner.freeze_stats().into()) };
+        CMUX_RD_OK
+    };
+    // SAFETY: as `cmux_rd_receiver_stats`.
+    unsafe { with_receiver(receiver.cast_mut(), run) }
+}
+
 /// Fills the status counters.
 ///
 /// # Safety
@@ -534,6 +592,8 @@ pub unsafe extern "C" fn cmux_rd_encode_stream_frame(
 mod bulk_tests;
 #[cfg(test)]
 mod clipboard_tests;
+#[cfg(test)]
+mod freeze_tests;
 #[cfg(test)]
 mod input_tests;
 #[cfg(test)]

@@ -52,6 +52,8 @@ struct Report {
     max_stall_us: u64,
     lost: u64,
     forced_keyframes: u64,
+    /// The viewer's own freeze meter (W3C freezeCount, impaired gaps only).
+    freeze: cmux_rd_ffi::FreezeStats,
 }
 
 enum Event {
@@ -204,6 +206,7 @@ fn run(s: Scenario) -> Report {
         max_stall_us,
         lost: stats.frames_lost,
         forced_keyframes: e.stats().keyframes.saturating_sub(1),
+        freeze: r.freeze_stats(),
     }
 }
 
@@ -212,7 +215,8 @@ fn print(name: &str, s: Scenario, rep: &Report) {
         "{{\"scenario\":\"{name}\",\"loss_pct\":{},\"rtt_ms\":{},\"fps\":{},\"released\":{},\
          \"shard_to_release_ms\":{{\"p50\":{:.1},\"p95\":{:.1},\"p99\":{:.1},\"max\":{:.1}}},\
          \"first_shard_to_release_ms\":{{\"p95\":{:.1},\"p99\":{:.1}}},\"max_stall_ms\":{:.1},\
-         \"frames_lost\":{},\"forced_keyframes_after_first\":{}}}",
+         \"frames_lost\":{},\"forced_keyframes_after_first\":{},\"freezes\":{},\
+         \"frozen_ms_per_min\":{:.1},\"longest_freeze_ms\":{:.1},\"keyframes_per_min\":{:.2}}}",
         s.loss * 100.0,
         s.rtt_us / 1000,
         s.fps,
@@ -226,6 +230,10 @@ fn print(name: &str, s: Scenario, rep: &Report) {
         rep.max_stall_us as f64 / 1e3,
         rep.lost,
         rep.forced_keyframes,
+        rep.freeze.freeze_count,
+        rep.freeze.frozen_ms_per_minute(),
+        rep.freeze.longest_freeze_us as f64 / 1e3,
+        rep.freeze.keyframes_per_minute(),
     );
 }
 

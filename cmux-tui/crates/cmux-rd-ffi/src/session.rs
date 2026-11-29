@@ -348,6 +348,12 @@ impl Session {
         self.streams.get(&stream).map(Receiver::stats).ok_or(SessionError::Stream(stream))
     }
 
+    /// What a person saw on `stream`: freezes, first frame, resumes, keyframes
+    /// ([`crate::FreezeStats`]).
+    pub fn freeze_stats(&self, stream: u16) -> Result<crate::FreezeStats, SessionError> {
+        self.streams.get(&stream).map(Receiver::freeze_stats).ok_or(SessionError::Stream(stream))
+    }
+
     /// The next due feedback datagram of any stream (lowest stream first),
     /// framed for the carrier. Call again until it returns `None`.
     pub fn feedback(&mut self, now_us: u64) -> Option<Vec<u8>> {

@@ -108,6 +108,23 @@ typedef struct CmuxRdStats {
     uint64_t frames_skipped; /* frames a newer keyframe replaced on the ready queue (ABI 9) */
 } CmuxRdStats;
 
+/* What a person saw on one stream, in microseconds. A freeze is a gap between two
+ * frames handed to the decoder longer than max(3 * avg, avg + 150 ms) (W3C
+ * freezeCount) while the stream was impaired (a loss, a recovery ask, an outage):
+ * a still screen sends nothing and is not a freeze. */
+typedef struct CmuxRdFreezeStats {
+    uint64_t freeze_count;
+    uint64_t frozen_us;
+    uint64_t longest_freeze_us;
+    uint64_t frames_shown;
+    uint64_t keyframes_shown;
+    uint64_t first_frame_us;          /* first datagram to first frame shown; 0: none yet */
+    uint64_t resumes;                 /* outages the link came back from */
+    uint64_t last_resume_to_frame_us; /* last resume's first datagram to its first frame */
+    uint64_t max_resume_to_frame_us;
+    uint64_t observed_us;             /* session time the counts cover */
+} CmuxRdFreezeStats;
+
 /* One viewer input event. Fields the kind does not use are ignored. */
 typedef struct CmuxRdInputEvent {
     uint32_t kind;           /* CMUX_RD_INPUT_* */
@@ -161,6 +178,7 @@ int32_t cmux_rd_receiver_feedback(CmuxRdReceiver *receiver, uint64_t now_us, uin
    NULL or an unusable receiver). Arm one timer for it; nothing needs polling. */
 uint64_t cmux_rd_receiver_next_deadline_us(const CmuxRdReceiver *receiver);
 int32_t cmux_rd_receiver_stats(const CmuxRdReceiver *receiver, CmuxRdStats *out);
+int32_t cmux_rd_receiver_freeze_stats(const CmuxRdReceiver *receiver, CmuxRdFreezeStats *out);
 
 /* Frames a payload for the stream carrier (for example the viewer's control
    messages). kind is CMUX_RD_MESSAGE_*. */
@@ -228,6 +246,7 @@ int32_t cmux_rd_session_request_keyframe(CmuxRdSession *session, uint16_t stream
 int32_t cmux_rd_session_feedback(CmuxRdSession *session, uint64_t now_us, uint8_t *out, size_t cap, size_t *out_len);
 uint64_t cmux_rd_session_next_deadline_us(const CmuxRdSession *session);
 int32_t cmux_rd_session_stats(const CmuxRdSession *session, uint16_t stream, CmuxRdStats *out);
+int32_t cmux_rd_session_freeze_stats(const CmuxRdSession *session, uint16_t stream, CmuxRdFreezeStats *out);
 /* ABI 8. 1 when the host went silent for 1.5 s (as of the last tick or push)
    while it sends heartbeats (cursor positions, clock pongs: at least one a
    second from a live host, even on a still screen): the network dropped and

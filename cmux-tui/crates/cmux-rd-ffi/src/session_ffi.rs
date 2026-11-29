@@ -13,7 +13,8 @@ use crate::record::Recorder;
 use crate::session::{MAX_STREAMS, Session, SessionError};
 use crate::{
     CMUX_RD_CARRIER_DATAGRAM, CMUX_RD_CARRIER_STREAM, CMUX_RD_ERR_NULL, CMUX_RD_ERR_PANIC,
-    CMUX_RD_OK, CmuxRdFrame, CmuxRdMessage, CmuxRdStats, bytes_in, copy_out, error_code,
+    CMUX_RD_OK, CmuxRdFrame, CmuxRdFreezeStats, CmuxRdMessage, CmuxRdStats, bytes_in, copy_out,
+    error_code,
 };
 
 /// The stream is not open, or opening it would pass the stream limit.
@@ -391,6 +392,31 @@ pub unsafe extern "C" fn cmux_rd_session_next_deadline_us(session: *const CmuxRd
         return 0;
     }
     catch_unwind(AssertUnwindSafe(|| handle.inner.next_deadline_us())).unwrap_or(u64::MAX)
+}
+
+/// Fills the freeze counters of `stream` (`CmuxRdFreezeStats`).
+///
+/// # Safety
+/// `session` is valid; `out` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_rd_session_freeze_stats(
+    session: *const CmuxRdSession,
+    stream: u16,
+    out: *mut CmuxRdFreezeStats,
+) -> i32 {
+    if out.is_null() {
+        return CMUX_RD_ERR_NULL;
+    }
+    let run = |h: &mut CmuxRdSession| match h.inner.freeze_stats(stream) {
+        Ok(s) => {
+            // SAFETY: checked non-NULL; writable by contract.
+            unsafe { out.write(s.into()) };
+            CMUX_RD_OK
+        }
+        Err(e) => session_code(&e),
+    };
+    // SAFETY: as `cmux_rd_session_stats`.
+    unsafe { with_session(session.cast_mut(), run) }
 }
 
 /// Fills the counters of `stream`.
