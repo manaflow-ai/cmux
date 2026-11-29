@@ -185,7 +185,7 @@ main() {
       return 0
     fi
     previous="$(cut -f1 <<<"$previous")"
-    if [[ -n "$previous" ]] && git fetch --quiet --no-tags "$remote" "$previous" 2>/dev/null \
+    if [[ -n "$previous" ]] && git fetch --no-recurse-submodules --quiet --no-tags "$remote" "$previous" 2>/dev/null \
       && [[ "$(git diff --name-only "$previous^" "$previous" 2>/dev/null)" == "$(sort <<<"$paths")" ]] \
       && mapfile -t path_list <<<"$paths" && git diff --quiet "$previous" "$commit" -- "${path_list[@]}"; then
       echo "The Swift rewrites already wait on $sources_branch (${previous:0:12}) for their pull request's compile."
@@ -280,6 +280,12 @@ none" >/dev/null; then
     # check compare them with what that crate makes. Held in a pull request they left BRANCH stale (#56006).
     paths="$(git diff --name-only "$on" HEAD -- '*.swift' | grep -Ev '(^|/)Package\.swift$|^cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/' || true)"
     [[ -n "$paths" ]] || return 0
+    # With the compile gate on, the push compiles the Swift on the build fleet before it lands (push.sh), so
+    # the rewrite stays in HEAD and no proposal branch is created. GitHub refuses a new branch from this job
+    # even when it brings no new commit: run 46256141765 pushed the base itself (d31548f0, #66308's path) to
+    # base-autofix-sources and got "Unable to determine if workflow can be created or updated due to timeout"
+    # 3 times, as every run since 11-23 did.
+    [[ -z "$compile_gate" ]] || return 0
     propose_sources "$on" "$paths"
     message="$(git log -1 --format=%B HEAD | grep -vF -f <(printf '%s\n' "$paths") || true)"
     while IFS= read -r path; do
@@ -334,7 +340,7 @@ none" >/dev/null; then
       fi
       exit "$status"  # not a hold: a rejected push, a conflict, an unreadable history
     fi
-    git fetch --quiet --no-tags "$remote" "refs/heads/$branch" || {
+    git fetch --no-recurse-submodules --quiet --no-tags "$remote" "refs/heads/$branch" || {
       echo "::error::cannot read $branch from the remote to make the repair again" >&2
       exit 1
     }
