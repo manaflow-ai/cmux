@@ -11,6 +11,16 @@ name: iOS App Store subscription records
 # record already has it, so a second apply writes nothing. Never written:
 # prices, availability, submissions, deletions, or a subscription the file
 # does not list (the retired trial included).
+#
+# It runs from main: the job holds the App Store Connect key, so it runs in the
+# release environment, which serves only main and rc/**. The `ref` input picks
+# feat-cmux-next's records.json and images:
+#   gh workflow run ios-asc-subscription-records.yml -R manaflow-ai/cmux --ref main -f mode=plan
+# A dispatch from feat-cmux-next was refused by the environment before any step
+# ran, with no log (run 46112492801), and stayed a red on feat-cmux-next. So a
+# dispatch from any other ref is forwarded: `route` dispatches the same mode
+# and ref from main, links that run, and passes; `records` runs only on main
+# and rc/**.
 
 on:
   workflow_dispatch:
@@ -33,9 +43,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  records:
-    name: Subscription records (${{ inputs.mode }})
+  route:
+    name: Run from a ref the release environment serves
     if: github.repository == 'manaflow-ai/cmux'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    outputs:
+      here: ${{ steps.route.outputs.here }}
+    steps:
+      - name: main or rc/** runs here; anything else is dispatched from main
+        id: route
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          MODE: ${{ inputs.mode }}
+          RECORDS_REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          case "$REF" in
+            refs/heads/main|refs/heads/rc/*)
+              echo "dispatched from $REF: runs here"
+              echo "here=true" >> "$GITHUB_OUTPUT"
+              exit 0 ;;
+          esac
+          echo "here=false" >> "$GITHUB_OUTPUT"
+          gh workflow run ios-asc-subscription-records.yml --ref main -f mode="$MODE" -f ref="$RECORDS_REF"
+          msg="dispatched from $REF, which the release environment (App Store Connect key) does not serve: forwarded to main, mode $MODE, records from $RECORDS_REF. Its run: https://github.com/$GH_REPO/actions/workflows/ios-asc-subscription-records.yml?query=branch%3Amain"
+          echo "::notice::$msg"
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+
+  records:
+    needs: route
+    name: Subscription records (${{ inputs.mode }})
+    if: github.repository == 'manaflow-ai/cmux' && needs.route.outputs.here == 'true'
     environment: release
     # It holds the App Store Connect key, so it takes an ephemeral Linux
     # machine, as the readiness workflow's key-holding job does.
@@ -81,4 +124,4 @@ jobs:
           name: subscription-records-${{ inputs.mode }}
           path: out/subscription-records.*
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 3
