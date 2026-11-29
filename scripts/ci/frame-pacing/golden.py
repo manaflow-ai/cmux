@@ -165,6 +165,18 @@ def changed_paths(before, after, limit: int = 8) -> list[str]:
     return found
 
 
+PUBLISH_STAMPS = frozenset({"generation", "published_uptime_ns"})
+
+
+def without_stamps(value):
+    """`value` with the publish stamps removed at every depth: they change on each publish, not with the layout."""
+    if isinstance(value, dict):
+        return {k: without_stamps(v) for k, v in value.items() if k not in PUBLISH_STAMPS}
+    if isinstance(value, list):
+        return [without_stamps(v) for v in value]
+    return value
+
+
 # ---------------------------------------------------------------- drive
 
 
@@ -191,8 +203,11 @@ class Driver:
         return value
 
     def layout(self) -> str:
-        """The topology and the layout counters: both stop changing once the window's layout settled."""
-        return json.dumps([rpc(self.path, "snapshot.get", {}, 20), rpc(self.path, "debug.layout_counters", {}, 20)],
+        """The topology and the layout counters: both stop changing once the window's layout settled.
+        `snapshot.get`'s publish stamps (`generation`, `published_uptime_ns`) tick on every publish, even
+        at rest, so they are dropped: kept, no read ever matched the last and every settle timed out."""
+        return json.dumps([without_stamps(rpc(self.path, "snapshot.get", {}, 20)),
+                           rpc(self.path, "debug.layout_counters", {}, 20)],
                           sort_keys=True, default=str)
 
     def settle(self, what: str, read=None, seconds: float = 10.0) -> bool:

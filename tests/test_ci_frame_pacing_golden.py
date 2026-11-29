@@ -546,6 +546,16 @@ def test_a_settle_that_times_out_names_what_still_changed() -> None:
     assert golden.changed_paths({"a": [1, {"b": 2}]}, {"a": [1, {"b": 3}], "c": 1}) == ["a[1].b", "c"]
 
 
+def test_layout_read_ignores_publish_stamps() -> None:
+    golden = _frame_pacing("golden")
+    """A window at rest republishes with new stamps; the settle read must still match itself (cmux#58266 proof)."""
+    a = {"generation": 1, "published_uptime_ns": 10, "workspaces": [{"id": "w", "generation": 3, "panes": 2}]}
+    b = {"generation": 2, "published_uptime_ns": 99, "workspaces": [{"id": "w", "generation": 4, "panes": 2}]}
+    assert golden.without_stamps(a) == golden.without_stamps(b)
+    c = {"generation": 2, "workspaces": [{"id": "w", "panes": 3}]}
+    assert golden.without_stamps(a) != golden.without_stamps(c)
+
+
 if __name__ == "__main__":
     failures = 0
     for name, test in list(globals().items()):
@@ -557,3 +567,4 @@ if __name__ == "__main__":
                 failures += 1
                 print(f"FAIL {name}: {error}")
     sys.exit(1 if failures else 0)
+
