@@ -63,10 +63,13 @@ fn set_aside_copied_pending(current: Option<&str>) -> Result<bool> {
         // The node key beside it is the original box's too: recorded before anything here
         // could join with it or replace the record that would show the copy (the key in place
         // now: the caller holds the join lock, under which alone it is replaced).
-        crate::cli::mesh_node_key::record_copied_key(&state_dir()).map_err(store_error_from)?;
-        crate::home_fs::rename(state_dir().join(FILE), state_dir().join(COPIED))
+        crate::cli::mesh_node_key::record_copied_key(&state_dir())
+            .context("recovery.rs:66")
             .map_err(store_error_from)?;
-        sync_ancestors(&state_dir()).map_err(store_error_from)?;
+        crate::home_fs::rename(state_dir().join(FILE), state_dir().join(COPIED))
+            .context("recovery.rs:68")
+            .map_err(store_error_from)?;
+        sync_ancestors(&state_dir()).context("recovery.rs:69").map_err(store_error_from)?;
     }
     Ok(copied)
 }
@@ -154,6 +157,7 @@ fn read() -> Result<Option<Pending>> {
     }
     let p: Pending = crate::config::private_state_file(&path)
         .and_then(|f| Ok(serde_json::from_reader(std::io::BufReader::new(f))?))
+        .context("recovery.rs:157")
         .map_err(store_error_from)?;
     let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(p.credential.strip_prefix("cmm_").unwrap_or_default());
@@ -425,20 +429,32 @@ fn complete(p: &Pending, record: &MachineCredential, report: Report) -> Result<(
     let record = &completed_record(p, record)?;
     // The record replaced here may be the only evidence that this home is a copy whose node
     // key is the original's: a copy it shows is recorded (`copied_here`) before it goes.
-    if let Some(old) = load().map_err(store_error_from)? {
+    if let Some(old) = load().context("recovery.rs:428").map_err(store_error_from)? {
         let _ = copied_here(&state_dir(), &old, host_fingerprint::current().as_deref());
     }
-    authority().and_then(|a| a.enroll_as(by_sign_in(p))).map_err(store_error_from)?;
-    let bytes = Zeroizing::new(serde_json::to_vec(record).map_err(store_error_from)?);
-    write_durable(&credential_path(), &bytes, true).map_err(store_error_from)?;
+    authority()
+        .and_then(|a| a.enroll_as(by_sign_in(p)))
+        .context("recovery.rs:431")
+        .map_err(store_error_from)?;
+    let bytes = Zeroizing::new(
+        serde_json::to_vec(record).context("recovery.rs:432").map_err(store_error_from)?,
+    );
+    write_durable(&credential_path(), &bytes, true)
+        .context("recovery.rs:433")
+        .map_err(store_error_from)?;
     relay_for_join_at(&crate::config::Config::path(), &p.hub, by_sign_in(p))
+        .context("recovery.rs:435")
         .map_err(store_error_from)?;
     // Remove the immutable recovery proof only after final + relay are durable.
-    crate::config::private_state_file(&state_dir().join(FILE)).map_err(store_error_from)?;
-    crate::home_fs::remove_file(state_dir().join(FILE)).map_err(store_error_from)?;
+    crate::config::private_state_file(&state_dir().join(FILE))
+        .context("recovery.rs:437")
+        .map_err(store_error_from)?;
+    crate::home_fs::remove_file(state_dir().join(FILE))
+        .context("recovery.rs:438")
+        .map_err(store_error_from)?;
     // A join made here ends what this hub's revoke kept from enrolling on its own.
     to_revoke::clear_revoked(&state_dir(), &p.hub);
-    sync_ancestors(&state_dir()).map_err(store_error_from)?;
+    sync_ancestors(&state_dir()).context("recovery.rs:441").map_err(store_error_from)?;
     match report {
         Report::Quiet => {}
         Report::Json => {
@@ -459,7 +475,9 @@ fn complete(p: &Pending, record: &MachineCredential, report: Report) -> Result<(
 /// credential as replacement proof; unknown/expired credentials cannot prove
 /// replacement either. The server still refuses any active key without proof.
 async fn replacement_proof(mut old: MachineCredential) -> Result<Option<MachineCredential>> {
-    let hub = origin(Some(old.hub_origin.clone())).map_err(store_error_from)?;
+    let hub = origin(Some(old.hub_origin.clone()))
+        .context("recovery.rs:462")
+        .map_err(store_error_from)?;
     let answer = hub_client(&hub, Some(&old.credential))
         .map_err(|_| hub_error())?
         .machine_redeem_self()
@@ -499,11 +517,13 @@ fn new_pending(
     owner: Option<String>,
 ) -> Result<Pending> {
     let mut random = Zeroizing::new([0u8; 32]);
-    getrandom::fill(&mut *random).map_err(store_error_from)?;
+    getrandom::fill(&mut *random).context("recovery.rs:502").map_err(store_error_from)?;
     // A node key recorded as copied from another machine is never proposed: it is replaced
     // first, as the daemon's start does, under the same join lock the caller holds (a pending
     // join set aside, or a leave, may have left it with no record to settle).
-    crate::cli::mesh_node_key::replace_copied_at(&state_dir()).map_err(store_error_from)?;
+    crate::cli::mesh_node_key::replace_copied_at(&state_dir())
+        .context("recovery.rs:506")
+        .map_err(store_error_from)?;
     let p = Pending {
         version: 1,
         credential: format!(
@@ -515,6 +535,7 @@ fn new_pending(
         hostname: crate::pairing::host_label(),
         platform: this_platform().to_owned(),
         wg_public_key: leave::node_key_for_join_at(&state_dir())
+            .context("recovery.rs:518")
             .map_err(store_error_from)?
             .public_key_b64(),
         prior,
@@ -524,8 +545,12 @@ fn new_pending(
         owner,
         named,
     };
-    let bytes = Zeroizing::new(serde_json::to_vec(&p).map_err(store_error_from)?);
-    write_durable(&state_dir().join(FILE), &bytes, overwrite).map_err(store_error_from)?;
+    let bytes = Zeroizing::new(
+        serde_json::to_vec(&p).context("recovery.rs:527").map_err(store_error_from)?,
+    );
+    write_durable(&state_dir().join(FILE), &bytes, overwrite)
+        .context("recovery.rs:528")
+        .map_err(store_error_from)?;
     Ok(p)
 }
 
@@ -549,13 +574,20 @@ pub(super) async fn join(
     let mut pending = if let Some(p) = existing {
         // Retry a failed directory fsync before any request can redeem this
         // proof. Reading a surviving directory entry alone is not durability.
-        crate::config::private_state_file(&state_dir().join(FILE))
+        // Windows flushes only a handle open for writing (FlushFileBuffers: access denied on a
+        // read-only one), so the retry opens it read-write there.
+        #[cfg(windows)]
+        let reopened = crate::config::private_state_rw(&state_dir().join(FILE));
+        #[cfg(not(windows))]
+        let reopened = crate::config::private_state_file(&state_dir().join(FILE));
+        reopened
             .and_then(|f| {
                 f.sync_all()?;
                 Ok(())
             })
+            .context("recovery.rs:557")
             .map_err(store_error_from)?;
-        sync_ancestors(&state_dir()).map_err(store_error_from)?;
+        sync_ancestors(&state_dir()).context("recovery.rs:558").map_err(store_error_from)?;
         if hub.as_ref().is_some_and(|h| origin(Some(h.clone())).ok().as_deref() != Some(&p.hub))
             || name.as_ref().is_some_and(|n| n != &p.name)
         {
@@ -577,6 +609,7 @@ pub(super) async fn join(
         // A home copied from another box: mark it and give this box its own node key before
         // anything proposes one (the caller holds the join lock).
         settle_clone_at(&state_dir(), host_fingerprint::current().as_deref())
+            .context("recovery.rs:580")
             .map_err(store_error_from)?;
         if already_joined(replace, report)? {
             return Ok(());
@@ -592,7 +625,7 @@ pub(super) async fn join(
             return Err(error(2, "machine name is malformed"));
         }
         let prior = if replace {
-            match load().map_err(store_error_from)? {
+            match load().context("recovery.rs:595").map_err(store_error_from)? {
                 // A copy never proves a replacement with the original box's credential: that
                 // would retire the original's enrollment from here.
                 Some(old)
@@ -622,7 +655,10 @@ pub(super) async fn join(
     pending.capabilities.get_or_insert_with(machine_capabilities);
     let token =
         token.ok_or_else(|| error(2, "join incomplete; original join token required on stdin"))?;
-    authority().and_then(|a| a.enroll_as(by_sign_in(&pending))).map_err(store_error_from)?;
+    authority()
+        .and_then(|a| a.enroll_as(by_sign_in(&pending)))
+        .context("recovery.rs:625")
+        .map_err(store_error_from)?;
     let mut body = json!({"token":token,"proposedCredential":pending.credential,
         "name":pending.name,"hostname":pending.hostname,"platform":pending.platform,"wgPublicKey":pending.wg_public_key,
         "capabilities":pending.capabilities});

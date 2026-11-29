@@ -582,7 +582,9 @@ pub(crate) fn credential_present() -> Result<bool> {
 }
 
 pub(crate) fn already_joined(replace: bool, report: Report) -> Result<bool> {
-    let Some(record) = load().map_err(store_error_from)? else { return Ok(false) };
+    let Some(record) = load().context("cloud_join.rs:585").map_err(store_error_from)? else {
+        return Ok(false);
+    };
     // A copy of another box's join is no join of this one: the new join line makes one.
     if replace
         || join_incomplete()?
@@ -593,10 +595,14 @@ pub(crate) fn already_joined(replace: bool, report: Report) -> Result<bool> {
     // No released build created pre-marker credentials. Even branch-only local
     // state must persist the shared requirement before idempotent success.
     let sign_in = record.joined_by.as_deref() == Some(JOINED_BY_SIGN_IN);
-    authority().and_then(|authority| authority.enroll_as(sign_in)).map_err(store_error_from)?;
+    authority()
+        .and_then(|authority| authority.enroll_as(sign_in))
+        .context("cloud_join.rs:596")
+        .map_err(store_error_from)?;
     // Repair a previous config-save failure before reporting idempotent success. A sign-in's
     // join leaves a relay the person set up as it is.
     relay_for_join_at(&crate::config::Config::path(), &record.hub_origin, sign_in)
+        .context("cloud_join.rs:600")
         .map_err(store_error_from)?;
     match report {
         Report::Quiet => {}
