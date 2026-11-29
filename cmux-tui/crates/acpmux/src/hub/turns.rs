@@ -971,6 +971,7 @@ impl Hub {
                 &prompt_id,
                 &turn_id,
                 client,
+                run.provenance.as_ref(),
             )
             .await
         {
@@ -1370,6 +1371,7 @@ impl Hub {
                 &prompt_id,
                 &turn_id,
                 client,
+                run.provenance.as_ref(),
             )
             .await
         {
@@ -1738,6 +1740,7 @@ impl Hub {
                             &prompt_id,
                             &turn_id,
                             client,
+                            run.provenance.as_ref(),
                         )
                         .await
                     {
