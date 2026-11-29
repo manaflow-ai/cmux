@@ -1,4 +1,4 @@
-import { type LocalShareControl } from "../hybrid/LocalShareSlider";
+import type { SessionInfoLocalShare } from "./localShareControl";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SessionInfoCloudControl } from "../hybrid/SessionInfoCloud";
 import { createPortal, flushSync } from "react-dom";
@@ -278,7 +278,7 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   onReconnectMcp?: (server: string) => Promise<unknown>;
   remoteControl?: { on: boolean; set: (on: boolean) => void };
   /// AutoCloud's share of this Mac (hybrid/LocalShareSlider.tsx), drawn where Remote Control's row was.
-  localShare?: LocalShareControl;
+  localShare?: SessionInfoLocalShare;
   /// Environment's cloud controls (hybrid/HybridMounts.tsx), in Remote Control's place.
   cloud?: SessionInfoCloudControl;
   onCompact?: () => void;

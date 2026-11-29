@@ -1,4 +1,5 @@
-import { localShareShown, type LocalShareControl } from "../../hybrid/LocalShareSlider";
+import { localShareOf } from "../../chatDisplay";
+import type { SessionInfoLocalShare } from "../localShareControl";
 // Session Info's Environment, drawn by the App (EnvironmentSection.tsx): where the chat runs,
 // its project, repository, branch, Remote Control, and active access grants.
 // It heads the panel bare: rows only, always open.
@@ -34,7 +35,7 @@ export type EnvironmentInput = {
   repository?: string;
   remoteControl?: { on: boolean; set: (on: boolean) => void };
   /// AutoCloud's share of this Mac (hybrid/LocalShareSlider.tsx): stands in Remote Control's row.
-  localShare?: LocalShareControl;
+  localShare?: SessionInfoLocalShare;
   /// The chat's cloud controls (RFD 0075); where present they stand in Remote Control's row.
   cloud?: SessionInfoCloudControl;
   grants?: readonly { id: string; label: string; onRemove: () => void }[];
@@ -185,7 +186,7 @@ export function environmentSection(
     });
   if (localShare) {
     // The native list has no slider row yet: the web slider's value as a menu of steps, the same key.
-    const shown = localShareShown(localShare.value);
+    const shown = localShareOf(localShare.value);
     const steps = [...new Set([10, 25, 50, 75, 90, shown])].sort((a, b) => a - b);
     rows.push({
       id: "localShare",
@@ -196,9 +197,8 @@ export function environmentSection(
       menu: steps.map((percent) => ({
         label: t("hybrid.localShare.percent", { percent }),
         symbol: percent === shown ? "checkmark" : undefined,
-        action: actions.add(`environment.localShare:${percent}`, () =>
-          localShare.locked ? localShare.locked.onClick() : localShare.onCommit(percent),
-        ),
+        action: actions.add(`environment.localShare:${percent}`, () => localShare.onCommit(percent)),
+        disabled: localShare.disabled,
       })),
       menuLabel: t("hybrid.localShare"),
     });
