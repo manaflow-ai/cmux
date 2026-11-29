@@ -77,9 +77,9 @@ nonisolated extension SidebarLayout {
         let indices = 0..<((drawn.map { $0.index }.max() ?? -1) + 1)
         // A sunk archived row draws past the row limit's cut, so it never counts toward it nor hides behind it.
         let sinks = o.sinksArchived && !o.archiveSection && !o.foldsArchived
-        let counted: (Int) -> Bool = sinks ? { limits($0) && workspace($0)?.isArchived != true } : limits
+        let counted = indices.map { limits($0) && !(sinks && workspace($0)?.isArchived == true) }
         let rule = ListRule(rule: "fold", drawn: entries(drawn), workspaces: indices.map { workspace($0).map(ListWorkspace.init) },
-                            limits: indices.map(counted), options: ListOptions(o, list: id))
+                            limits: counted, options: ListOptions(o, list: id))
         let folded = rules(rule)?.drawn?.map { ($0.index, $0.depth) } ?? drawn
         return sinks ? sinkingArchived(folded, workspace: workspace) : folded
     }
