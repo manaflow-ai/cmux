@@ -32,6 +32,7 @@ import { HEADER_GLYPH } from "../header/chatHeaderToolsModel";
 import { HeaderIcon } from "../header/HeaderIcon";
 import { useT, type StringKey } from "../i18n";
 import { Icon } from "../icons/Icon";
+import { NeedsYouMark } from "./NeedsYouMark";
 import { useAnswerHoldSet } from "../answerHold";
 import { KeyHint } from "../../../ui/KeyHint";
 import { nextShortAge, shortAge } from "../sessionList";
@@ -160,7 +161,7 @@ export function NeedsYouButton({
         <HeaderIcon name="inbox" size={HEADER_GLYPH} />
         {count > 0 && (
           <span className="acpmux-needs-you-count">
-            <span className="acpmux-needs-you-dot" aria-hidden="true" />
+            <NeedsYouMark size={12} />
             {count > 99 ? "99+" : count}
           </span>
         )}
