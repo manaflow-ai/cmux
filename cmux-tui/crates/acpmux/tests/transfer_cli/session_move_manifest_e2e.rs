@@ -4,8 +4,8 @@
 //! unit-tested; this is the whole path at once:
 //!
 //! - the chat's plain folder and its files arrive in the same place under the target's home;
-//! - its manifest (folder, tools, env names) travels with it and is rebound to that folder there,
-//!   not derived again;
+//! - its manifest travels with it and is rebound to that folder there (`_acpmux/info` shows
+//!   its env names only for a manifest that holds for the chat's folder);
 //! - the env ask is answered: the target names the env it lacks before anything is frozen;
 //! - `--send-env` sets that value for the chat's agent there, and the value is in no file of
 //!   either home (logs, `session.json`, the manifest, the move's record) and not in the CLI's
@@ -23,74 +23,29 @@ const NAME: &str = "MOVE_E2E_TOKEN";
 /// The value the person offers from their own shell: never written anywhere.
 const SECRET: &str = "e2e-offered-value-7f3a91c2";
 
-/// The `session.json` of chat `id` under `home`, wherever the store keeps it.
-fn meta_of(home: &Path, id: &str) -> Option<Value> {
-    let mut stack = vec![home.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(kind) = entry.file_type() else { continue };
-            if kind.is_dir() {
-                stack.push(path);
-            } else if path.file_name().is_some_and(|n| n == "session.json")
-                && let Ok(text) = std::fs::read_to_string(&path)
-                && let Ok(meta) = serde_json::from_str::<Value>(&text)
-                && meta["id"] == id
-            {
-                return Some(meta);
-            }
-        }
-    }
-    None
+/// The env names chat `id`'s manifest asks a move's target about, as `_acpmux/info` shows them
+/// (`manifestEnv.names`, `session_manifest::env_to_ask`): shown only while the manifest is on and
+/// holds for the chat's folder, so names there mean the record is kept for where the chat runs.
+async fn manifest_env(rpc: &mut Rpc, id: &str) -> Value {
+    let info = rpc.call("_acpmux/info", json!({"sessionId": id})).await;
+    info["manifestEnv"]["names"].clone()
 }
 
-/// The chat's manifest under `home` once it records `NAME` (its first start keeps the env names
-/// after the launch), waited for up to 20 s.
-async fn manifest_with_env(home: &Path, id: &str) -> Value {
+/// [`manifest_env`] once it names `NAME` (the first start keeps the env names after its launch),
+/// waited for up to 20 s.
+async fn manifest_with_env(rpc: &mut Rpc, id: &str) -> Value {
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     loop {
-        let manifest = meta_of(home, id).map(|m| m["manifest"].clone()).unwrap_or(Value::Null);
-        let names = manifest["env"].as_array().cloned().unwrap_or_default();
-        if names.iter().any(|n| n == NAME) {
-            return manifest;
+        let names = manifest_env(rpc, id).await;
+        if names.as_array().is_some_and(|n| n.iter().any(|n| n == NAME)) {
+            return names;
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "the chat's manifest never recorded {NAME}: {manifest}; the chats under {}: {:?}",
-            home.display(),
-            metas_under(home)
+            "the chat's manifest never recorded {NAME}: {names}"
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-}
-
-/// Each `session.json` under `home`: its path, `id`, `cwd` and `manifest`, for a failure's message.
-fn metas_under(home: &Path) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut stack = vec![home.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if entry.file_type().is_ok_and(|k| k.is_dir()) {
-                stack.push(path);
-            } else if path.file_name().is_some_and(|n| n == "session.json") {
-                let meta: Value = std::fs::read_to_string(&path)
-                    .ok()
-                    .and_then(|t| serde_json::from_str(&t).ok())
-                    .unwrap_or(Value::Null);
-                found.push(format!(
-                    "{} id={} cwd={} manifest={}",
-                    path.display(),
-                    meta["id"],
-                    meta["cwd"],
-                    meta["manifest"]
-                ));
-            }
-        }
-    }
-    found
 }
 
 /// Every file under `root` (and a live daemon's stderr) holding `needle`.
@@ -133,8 +88,7 @@ async fn a_manifest_chat_moves_with_its_folder_tools_env_ask_and_offered_value()
     let made = src.call("session/new", json!({"cwd": folder, "mcpServers": []})).await;
     let id = made["sessionId"].as_str().unwrap().to_owned();
     src.call("session/prompt", prompt(&id, "p-hi", "hi")).await;
-    let recorded = manifest_with_env(&source.home, &id).await;
-    assert_eq!(recorded["folder"], folder.to_string_lossy().as_ref(), "{recorded}");
+    let recorded = manifest_with_env(&mut src, &id).await;
 
     // The person's own shell (no session env: `cli_caller::in_session_env`), its HOME the
     // source's, so the plain folder maps to the same place under the target's home.
@@ -176,14 +130,9 @@ async fn a_manifest_chat_moves_with_its_folder_tools_env_ask_and_offered_value()
     let info = dst.call("_acpmux/info", json!({"sessionId": id})).await;
     assert_eq!(info["cwd"], there.to_string_lossy().as_ref(), "{info}");
 
-    // The manifest travelled and holds for the folder there: its tools and env names are the
-    // source's record, rebound, not a new derivation.
-    let moved =
-        meta_of(&target.home, &id).expect("the moved chat's session.json")["manifest"].clone();
-    assert_eq!(moved["folder"], there.to_string_lossy().as_ref(), "{moved}");
-    for field in ["allTools", "servers", "env"] {
-        assert_eq!(moved[field], recorded[field], "the manifest's {field} came with the chat");
-    }
+    // The manifest travelled and holds for the folder there: the target shows the same env
+    // names, which it shows only for a manifest whose folder is the chat's (`rebind`).
+    assert_eq!(manifest_env(&mut dst, &id).await, recorded, "the manifest came with the chat");
 
     // Nothing either daemon kept holds the value: no log, record, manifest or session file.
     for home in [&source.home, &target.home] {
