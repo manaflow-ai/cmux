@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// The stepped pulse's frames (`appearance.statusIndicator.pulse` `stepped`), for a discrete
 /// opacity keyframe animation: `values` and one more `keyTimes` entry, each value held from its
