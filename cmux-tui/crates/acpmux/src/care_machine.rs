@@ -21,28 +21,38 @@ pub const TICK_SECS: u64 = 300;
 /// returns stops care on that machine for good: a CI Mac, 2026-11-28/29, kept
 /// one `care tick` from its first load for over 27 h while its disk filled at
 /// 11 GiB/h ("last pass 1649 min ago", spacing 360 min). The pass lock is a
-/// flock, so the exit frees it and the next tick runs. A real pass takes
+/// flock, so ending the process frees it and the next tick runs. A real pass takes
 /// seconds to minutes; this is well past that.
 pub const TICK_DEADLINE_SECS: u64 = 30 * 60;
 
-/// Ends this process after [`TICK_DEADLINE_SECS`] (exit 124, as `timeout` does), saying so.
-/// Only `care tick` arms it: the daemon's worker runs passes on its own thread.
-pub fn arm_tick_deadline() {
-    // crash-allow: a watchdog for the headless tick: exiting frees the pass flock so the next tick runs; 124 as timeout(1).
-    arm_deadline(std::time::Duration::from_secs(TICK_DEADLINE_SECS), || std::process::exit(124));
+/// [`tick`] with a run limit: the pass runs on its own thread and, past [`TICK_DEADLINE_SECS`],
+/// this returns an error instead of waiting on it. `care tick` then returns from `main`, which
+/// ends the process and the stuck thread with it, and the kernel frees the pass flock. Only
+/// `care tick` uses it: the daemon's worker runs passes on its own thread.
+pub fn tick_within_deadline(force: bool) -> Result<Tick, String> {
+    run_within(std::time::Duration::from_secs(TICK_DEADLINE_SECS), move || tick(force))
 }
 
-fn arm_deadline(after: std::time::Duration, end: impl FnOnce() + Send + 'static) {
-    let spawned = std::thread::Builder::new().name("care-tick-deadline".into()).spawn(move || {
-        std::thread::sleep(after);
-        eprintln!(
-            "acpmux: care tick still running after {} s; ending it so the next tick can run",
-            after.as_secs()
-        );
-        end();
-    });
-    if let Err(error) = spawned {
-        eprintln!("acpmux: could not arm the care tick deadline: {error}");
+fn run_within<T: Send + 'static>(
+    limit: std::time::Duration,
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("care-tick".into())
+        .spawn(move || {
+            let _ = done.send(work());
+        })
+        .map_err(|error| format!("could not start the care tick: {error}"))?;
+    match finished.recv_timeout(limit) {
+        Ok(result) => result,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(format!(
+            "care tick still running after {} s; ending it so the next tick can run",
+            limit.as_secs()
+        )),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            Err("the care tick ended without a result".into())
+        }
     }
 }
 

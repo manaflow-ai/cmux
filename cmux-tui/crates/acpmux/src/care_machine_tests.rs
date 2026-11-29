@@ -74,11 +74,14 @@ fn writing_a_timer_stays_in_the_held_home_after_replacement() {
 
 #[test]
 fn a_tick_that_overruns_its_deadline_is_ended() {
-    let (tx, rx) = std::sync::mpsc::channel();
-    arm_deadline(std::time::Duration::from_millis(10), move || {
-        let _ = tx.send(());
+    let started = std::time::Instant::now();
+    let ended = run_within(std::time::Duration::from_millis(20), || -> Result<(), String> {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        Ok(())
     });
-    rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the deadline never fired");
+    assert!(ended.unwrap_err().contains("still running"));
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    assert_eq!(run_within(std::time::Duration::from_secs(10), || Ok(7)), Ok(7));
 }
 
 #[test]
