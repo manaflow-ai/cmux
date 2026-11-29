@@ -19,7 +19,7 @@ import {
 import { cloudSendWakes } from "../src/agent-session/acpmux/cloudWake";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import { withWakingPrompts } from "../src/agent-session/acpmux/startingSends";
-import { pendingLabel } from "../src/agent-session/acpmux/conversation/PromptDelivery";
+import { pendingLabel } from "../src/agent-session/acpmux/conversation/promptDeliveryModel";
 import { heldQueueRows, wakingStartingSends, type TrustHeldPrompt } from "../src/agent-session/acpmux/trustHeld";
 
 const HOUR_MS = 3_600_000;
