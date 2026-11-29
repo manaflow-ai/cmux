@@ -3101,6 +3101,7 @@ dependencies = [
  "cmux-pty",
  "cmux-relay",
  "cmux-remote-protocol",
+ "cmux-scope",
  "cmux-signed-envelope",
  "cmux-tailnet-local",
  "cmux-terminal-host-protocol",

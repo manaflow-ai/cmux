@@ -24,6 +24,7 @@ cmux-json.workspace = true
 cmux-braid-session.workspace = true
 cmux-deadline = { workspace = true, features = ["tokio"] }
 cmux-process.workspace = true
+cmux-scope.workspace = true
 async-trait.workspace = true
 axum.workspace = true
 base64.workspace = true
