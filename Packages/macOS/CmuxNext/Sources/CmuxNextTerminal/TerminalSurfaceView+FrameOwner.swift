@@ -135,7 +135,7 @@ extension TerminalSurfaceView {
     /// frame (T-KEYS 3): nothing redraws it, so a hold there is only lag. Each request has its own bound: a program that
     /// missed one is held again at the next size (no latch, design item 2).
     ///
-    /// A key press's snap (Reduce Motion, pane animations off) holds the same way at its placement: the snap shows at the
+    /// A key press's snap (Reduce Motion, pane animations off) holds the same way at its placement: it shows at the
     /// next frame tick and waits for no program (the user's rule, 2026-11-28, superseding RESIZE P0 20 and 21), so a
     /// program that has not redrawn by then trails its pane with its last picture at the old size, top-left.
     var programHoldTicks: UInt64 {
