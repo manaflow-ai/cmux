@@ -82,6 +82,10 @@ on:
       # falls back to the repository routing token when it is unavailable.
       CMUX_BOT_APP_KEY:
         required: false
+      # The base-red decide's own App's pushed actions-read token (leo-workspace gh-app-roles.json push.actions_secrets).
+      # Optional: without it the decide reads with the run's token.
+      BASE_RED_READ_TOKEN:
+        required: false
 
 permissions: {}
 
