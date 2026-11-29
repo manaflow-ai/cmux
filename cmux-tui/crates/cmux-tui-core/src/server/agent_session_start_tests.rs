@@ -317,6 +317,19 @@ fn a_start_whose_route_cannot_serve_it_names_the_route() {
         assert_eq!(refusal.code(), "agent_session.route_unavailable", "{reason}");
         assert_eq!(data, Some(json!({"reason": reason, "harness": "cmux"})), "{reason}");
     }
+    // The gate that refused rides along as a code; anything but a code is dropped.
+    let gated = LinkError::Rpc(
+        "x".into(),
+        json!({"reason": "route.unavailable", "gate": "claude.team.no_origin"}),
+    );
+    let StartRefused(_, data) = StartRefused::of_session_new(gated).naming(None);
+    assert_eq!(data, Some(json!({"reason": "route.unavailable", "gate": "claude.team.no_origin"})));
+    let prose = LinkError::Rpc(
+        "x".into(),
+        json!({"reason": "route.unavailable", "gate": "Some Text: /home/x"}),
+    );
+    let StartRefused(_, data) = StartRefused::of_session_new(prose).naming(None);
+    assert_eq!(data, Some(json!({"reason": "route.unavailable"})));
     let down = LinkError::Rpc("x".into(), json!({"reason": "route.unavailable"}));
     let StartRefused(refusal, data) = StartRefused::of_session_new(down).naming(None);
     assert_eq!(refusal, Refusal::RouteUnavailable);
