@@ -17,7 +17,10 @@ const CMUX: &str = "manaflow-ai/cmux";
 
 #[test]
 fn words_reads_flags_as_cobra_does() {
-    let w = words(&argv(&["pr", "create", "-Bmain", "--title=x", "-t", "--base", "--", "y"]), CREATE_VALUES);
+    let w = words(
+        &argv(&["pr", "create", "-Bmain", "--title=x", "-t", "--base", "--", "y"]),
+        CREATE_VALUES,
+    );
     let got: Vec<_> = w.iter().map(|w| (w.flag.as_deref(), w.value.as_str(), w.at)).collect();
     assert_eq!(
         got,
@@ -82,7 +85,9 @@ fn other_repos_and_commands_pass_as_they_are() {
     // A cmux base other than main is fine.
     assert!(run(&["pr", "create", "-R", CMUX, "-B", "lane/x"], None).is_ok());
     // --repo with a host is cmux.
-    assert!(run(&["pr", "create", "-R", "github.com/manaflow-ai/cmux", "-B", "main"], None).is_err());
+    assert!(
+        run(&["pr", "create", "-R", "github.com/manaflow-ai/cmux", "-B", "main"], None).is_err()
+    );
 }
 
 #[test]
@@ -115,7 +120,10 @@ fn a_create_into_main_reads_the_checkouts_diff() {
     assert!(run(&["pr", "create", "-B", "main"], cwd).is_err());
     assert!(run(&["pr", "create", "-B", "main", ACK], cwd).unwrap().warning.is_some());
     // No base: NEXT.
-    assert_eq!(run(&["pr", "create"], cwd).unwrap().args, argv(&["pr", "create", "--base", NEXT_BASE]));
+    assert_eq!(
+        run(&["pr", "create"], cwd).unwrap().args,
+        argv(&["pr", "create", "--base", NEXT_BASE])
+    );
     // A diff that touches main's own files goes to main with no ack.
     std::fs::write(d.join("Sources.swift"), "x").unwrap();
     git(&["add", "."]);

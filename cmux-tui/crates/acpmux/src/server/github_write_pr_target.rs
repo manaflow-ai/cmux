@@ -1,5 +1,6 @@
-//! The cmux PR target check on `_acpmux/github/write` (`github_write.rs`), the Rust form of
-//! leo-workspace `tools/cmux_pr_target.py`. NEXT work belongs on `feat-cmux-next`:
+//! The cmux PR target check on `_acpmux/github/write` (`github_write.rs`), for a daemon whose
+//! owner turned it on ([`ENABLE_ENV`] set to `1`; off by default, so a person's own PRs are never
+//! retargeted). With it on, NEXT work belongs on `feat-cmux-next`:
 //!
 //! - `gh pr create` in `manaflow-ai/cmux` with no `--base` gets `--base feat-cmux-next`.
 //! - A `pr create` into `main` whose changed paths are all NEXT paths ([`NEXT_PATHS`]), or whose
@@ -8,13 +9,20 @@
 //! - [`ACK`] is taken out before `gh` runs. It is refused anywhere it would mean nothing: twice, in
 //!   another repo, or with a base that is not `main`.
 //!
-//! What the Python does that this does not: a retarget of a PR a GitHub App opened is refused
-//! there (main's CLA reads the opener), which takes a GitHub read; the Python stays in front of
-//! this path, so that read is left to it.
+//! What this does not do: refuse a retarget of a PR a GitHub App opened (main's CLA reads the
+//! opener), which takes a GitHub read; a caller that needs it checks before calling.
 
 use serde_json::json;
 
 use crate::rpc::RpcError;
+
+/// The env that turns this check on (`1`); unset or anything else leaves every call as it is.
+pub const ENABLE_ENV: &str = "ACPMUX_GH_PR_TARGET";
+
+/// Whether this daemon's owner turned the check on ([`ENABLE_ENV`]).
+pub(super) fn enabled() -> bool {
+    std::env::var_os(ENABLE_ENV).is_some_and(|v| v == "1")
+}
 
 /// The word a caller adds when main is really meant.
 pub const ACK: &str = "--ack-cmux-main";
@@ -30,14 +38,55 @@ pub const NEXT_PATHS: [&str; 3] = ["cmux-tui/", "Packages/macOS/CmuxNext/", "web
 /// The flags of `gh pr create` and `gh pr edit` that take a value (`gh pr create|edit --help`), so
 /// a title or body that happens to read as [`ACK`] or `--base` is never taken for one.
 const CREATE_VALUES: &[&str] = &[
-    "-a", "--assignee", "--attach", "-B", "--base", "-b", "--body", "-F", "--body-file", "-H",
-    "--head", "-l", "--label", "-m", "--milestone", "-p", "--project", "--recover", "-r",
-    "--reviewer", "-T", "--template", "-t", "--title", "-R", "--repo",
+    "-a",
+    "--assignee",
+    "--attach",
+    "-B",
+    "--base",
+    "-b",
+    "--body",
+    "-F",
+    "--body-file",
+    "-H",
+    "--head",
+    "-l",
+    "--label",
+    "-m",
+    "--milestone",
+    "-p",
+    "--project",
+    "--recover",
+    "-r",
+    "--reviewer",
+    "-T",
+    "--template",
+    "-t",
+    "--title",
+    "-R",
+    "--repo",
 ];
 const EDIT_VALUES: &[&str] = &[
-    "--add-assignee", "--add-label", "--add-project", "--add-reviewer", "--attach", "-B", "--base",
-    "-b", "--body", "-F", "--body-file", "-m", "--milestone", "--remove-assignee", "--remove-label",
-    "--remove-project", "--remove-reviewer", "-t", "--title", "-R", "--repo",
+    "--add-assignee",
+    "--add-label",
+    "--add-project",
+    "--add-reviewer",
+    "--attach",
+    "-B",
+    "--base",
+    "-b",
+    "--body",
+    "-F",
+    "--body-file",
+    "-m",
+    "--milestone",
+    "--remove-assignee",
+    "--remove-label",
+    "--remove-project",
+    "--remove-reviewer",
+    "-t",
+    "--title",
+    "-R",
+    "--repo",
 ];
 
 /// One flag's value as cobra reads it, or a positional (`flag` None). `at` is the word holding it.
@@ -171,7 +220,8 @@ async fn changed_paths(cwd: Option<&str>, head: &str) -> Option<Vec<String>> {
     let base = base.trim();
     for r in [head.to_owned(), format!("refs/remotes/origin/{head}")] {
         let spec = format!("{r}^{{commit}}");
-        let Some(sha) = git(cwd, &["rev-parse", "--verify", "--end-of-options", &spec]).await else {
+        let Some(sha) = git(cwd, &["rev-parse", "--verify", "--end-of-options", &spec]).await
+        else {
             continue;
         };
         // No rename folding: both sides must be NEXT's. NUL framing keeps a newline in a name
@@ -196,21 +246,22 @@ pub(super) struct Target {
 pub(super) async fn check(args: &[String], cwd: Option<&str>) -> Result<Target, RpcError> {
     let keep = |warning: Option<String>| Target { args: args.to_vec(), warning };
     let found = words(args, &["-R", "--repo"]);
-    let verb: Vec<&str> = found.iter().filter(|w| w.flag.is_none()).map(|w| w.value.as_str()).take(2).collect();
+    let verb: Vec<&str> =
+        found.iter().filter(|w| w.flag.is_none()).map(|w| w.value.as_str()).take(2).collect();
     let (create, takes) = match verb.as_slice() {
         ["pr", "create" | "new"] => (true, CREATE_VALUES),
         ["pr", "edit"] => (false, EDIT_VALUES),
         _ => return Ok(keep(None)),
     };
     let parsed = words(args, takes);
-    let values: Vec<usize> = parsed.iter().filter(|w| w.flag.is_some() && !w.joined).map(|w| w.at).collect();
+    let values: Vec<usize> =
+        parsed.iter().filter(|w| w.flag.is_some() && !w.joined).map(|w| w.at).collect();
     let end = args
         .iter()
         .enumerate()
         .position(|(i, a)| a == "--" && !values.contains(&i))
         .unwrap_or(args.len());
-    let acks: Vec<usize> =
-        (0..end).filter(|i| args[*i] == ACK && !values.contains(i)).collect();
+    let acks: Vec<usize> = (0..end).filter(|i| args[*i] == ACK && !values.contains(i)).collect();
     if acks.len() > 1 {
         return Err(refused(&format!("duplicate acknowledgement; next: supply {ACK} once")));
     }
@@ -235,7 +286,9 @@ pub(super) async fn check(args: &[String], cwd: Option<&str>) -> Result<Target, 
     };
     if !repo.is_some_and(|r| r.eq_ignore_ascii_case(REPO)) {
         if ack.is_some() {
-            return Err(refused(&format!("acknowledgement is only for cmux main; next: remove {ACK}")));
+            return Err(refused(&format!(
+                "acknowledgement is only for cmux main; next: remove {ACK}"
+            )));
         }
         return Ok(keep(None));
     }
@@ -266,9 +319,9 @@ pub(super) async fn check(args: &[String], cwd: Option<&str>) -> Result<Target, 
     }
     let head = flag(["-H", "--head"]).unwrap_or_else(|| "HEAD".to_owned());
     let paths = if create { changed_paths(cwd, &head).await } else { None };
-    let next_only = paths
-        .as_ref()
-        .is_some_and(|p| !p.is_empty() && p.iter().all(|p| NEXT_PATHS.iter().any(|n| p.starts_with(n))));
+    let next_only = paths.as_ref().is_some_and(|p| {
+        !p.is_empty() && p.iter().all(|p| NEXT_PATHS.iter().any(|n| p.starts_with(n)))
+    });
     if next_only || paths.is_none() {
         let reason = if next_only {
             "changes only NEXT paths"

@@ -4,7 +4,7 @@
 //! the id of the session asking. GitHub keeps the first revision of a body in its edit history, so
 //! the check runs before `gh` does.
 //!
-//! The daemon ships in a public product and knows no fleet: the private words come with the call
+//! The daemon ships in a public product and knows no one's machines: the private words come with the call
 //! (`leakWords`), and the daemon adds the calling session's own ids itself. A repo is private only
 //! when the call says `private: true`; anything else is public. Words shorter than [`MIN_WORD`]
 //! are ignored, as ordinary words would match.
@@ -31,7 +31,7 @@ static READABLE_LINK: LazyLock<Option<Regex>> = LazyLock::new(|| {
 });
 
 /// The env naming this daemon's private-repo list: a JSON file whose `private` is a list of
-/// OWNER/REPO (leo-workspace `machines/private-repos.json`'s shape). With a list loaded, it alone
+/// OWNER/REPO, as `{"private": ["owner/repo"]}`. Unset by default. With a list loaded, it alone
 /// says which repos are private: a caller's `private: true` for a repo not in it is ignored, so a
 /// caller cannot turn the check off. With none, the caller's `private` is taken as before.
 pub const PRIVATE_REPOS_ENV: &str = "ACPMUX_GH_PRIVATE_REPOS";

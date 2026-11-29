@@ -130,7 +130,10 @@ fn the_daemons_private_list_decides_when_it_has_one() {
 
 #[test]
 fn named_repo_reads_the_flag_and_the_api_path() {
-    assert_eq!(named_repo(&argv(&["pr", "comment", "1", "-R", "github.com/o/r"])).as_deref(), Some("o/r"));
+    assert_eq!(
+        named_repo(&argv(&["pr", "comment", "1", "-R", "github.com/o/r"])).as_deref(),
+        Some("o/r")
+    );
     assert_eq!(named_repo(&argv(&["pr", "comment", "1", "--repo=o/r"])).as_deref(), Some("o/r"));
     assert_eq!(named_repo(&argv(&["api", "/repos/o/r/issues/1/comments"])).as_deref(), Some("o/r"));
     assert_eq!(named_repo(&argv(&["api", "repos/{owner}/{repo}/pulls"])), None);
