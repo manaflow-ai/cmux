@@ -1,3 +1,4 @@
+import CmuxMobileDesign
 import Foundation
 
 /// A subagent transcript's footer: what the subagent is doing or how it ended, or, while it runs
@@ -21,8 +22,9 @@ struct SubagentFooter: Equatable, Sendable {
     /// The footer `store` draws for `agent`: "Mac offline" only once the Mac has been unreachable
     /// past ``QuietStatusGate/threshold`` (`store.quietStatus`), so a blip on a phone network keeps
     /// the subagent's own state (Leo's quiet-connection rule).
-    init(_ agent: AgentSubagent, store: AgentChatStore) {
-        self.init(agent, offline: store.isOffline && store.quietStatus.isShown)
+    @MainActor init(_ agent: AgentSubagent, store: AgentChatStore) {
+        let quiet: QuietStatusGate = store.quietStatus
+        self.init(agent, offline: store.isOffline && quiet.isShown)
     }
 
     init(_ agent: AgentSubagent, offline: Bool) {
