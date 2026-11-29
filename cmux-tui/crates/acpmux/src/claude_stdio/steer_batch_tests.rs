@@ -148,7 +148,12 @@ async fn the_persons_steer_and_one_read_now_are_written_at_once() {
         p["_meta"]["steerNow"] = json!(true);
     }
     let Outbound::Lines(lines) = t.outbound(&urgent).await else { panic!() };
-    assert_eq!(text_of(&lines[0]), "stop now", "the steer read now waited: {lines:?}");
+    // A read now that stops the step ends with the note that acpmux stopped it (#63480).
+    assert_eq!(
+        text_of(&lines[0]),
+        format!("stop now{}", super::steer_batch::STEP_STOPPED_NOTE),
+        "the steer read now waited: {lines:?}"
+    );
     q.take(lines);
     q.settle(&t).await;
     let texts: Vec<String> = q.waiting.iter().map(text_of).collect();
@@ -542,7 +547,11 @@ async fn a_persons_send_now_stops_the_step_through_a_flood_of_helpers() {
     );
     let own: Vec<&Value> = lines.iter().filter(|l| l["type"] == "user").collect();
     assert_eq!(own.len(), 1, "{lines:#?}");
-    assert_eq!(text_of(own[0]), "Stop and answer me", "the person's words went into a batch");
+    assert_eq!(
+        text_of(own[0]),
+        format!("Stop and answer me{}", super::steer_batch::STEP_STOPPED_NOTE),
+        "the person's words went into a batch"
+    );
     q.take(lines.clone());
     q.settle(&t).await;
     assert!(
