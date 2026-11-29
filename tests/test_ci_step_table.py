@@ -1557,6 +1557,16 @@ class SetupTest(unittest.TestCase):
             self.assertTrue(Path(tmp, "big").exists(), out)
         self.assertNotIn("skipped: blocking step", out)
 
+    def test_fail_fast_runs_a_green_jobs_alone_step(self) -> None:
+        # fail_fast with no red: the alone step goes through run_and_print, which reads the red Event.
+        with tempfile.TemporaryDirectory() as tmp:
+            body = (f'[step.big]\njob = "linux"\nalone = true\nrun = "touch {tmp}/big"\n'
+                    '[step.ok]\njob = "linux"\nrun = "true"\n')
+            buffer = io.StringIO()
+            code, out = ci_steps.run_job(table(body), "linux", None, out=buffer, fail_fast=True), buffer.getvalue()
+            self.assertEqual(code, 0, out)
+            self.assertTrue(Path(tmp, "big").exists(), out)
+
     def test_every_post_merge_batch_job_runs_its_alone_steps_on_red(self) -> None:
         for job in ("linux", "mac", "ios"):
             text = (ROOT / f".github/workflows/cmux-next-pr-pipeline-{job}-batch.yml").read_text()
