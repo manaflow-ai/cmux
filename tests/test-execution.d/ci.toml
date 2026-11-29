@@ -559,6 +559,11 @@ lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23, AGENTS.md:214). Run python3 tests/test_ci_ios_verify_slim_refused.py after changing run_step or the slim words in scripts/ci/ios_verify.py (seconds, no build)."
 
 [[test]]
+path = "tests/test_ci_ios_verify_work_dropped.py"
+lane = "manual"
+reason = "No new CI tests (Lawrence 2026-10-23, AGENTS.md:214). Run python3 tests/test_ci_ios_verify_work_dropped.py after changing main's work folder in scripts/ci/ios_verify.py or OUT in scripts/ci/web-bundle-matrix.sh (seconds, no build)."
+
+[[test]]
 path = "tests/test_ci_job_inputs.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23, AGENTS.md:214). Checks that every pull-request job declares its inputs (a router map or scripts/ci/job-inputs-always.json) via scripts/ci/job_inputs.py; run python3 tests/test_ci_job_inputs.py yourself after changing job_inputs.py, job-inputs-always.json or a router map (seconds, no build)."

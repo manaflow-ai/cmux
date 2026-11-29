@@ -665,3 +665,51 @@ fn the_stores_run_through_the_c_abi() {
     let (status, _) = call("toast.nope", "{}");
     assert_ne!(status, CMUX_DESIGN_OK);
 }
+
+// MARK: Route (Quiet Toasts)
+
+fn route(request: Value) -> Value {
+    ok("toast.route", request)
+}
+
+#[test]
+fn a_background_notice_goes_to_the_log_and_one_with_an_action_shows() {
+    assert_eq!(route(json!({"cause": "background"}))["why"], "background");
+    assert_eq!(route(json!({"cause": "background", "quiet": true}))["route"], "logBackground");
+    assert_eq!(route(json!({"cause": "background", "hasRealAction": true}))["shows"], true);
+}
+
+#[test]
+fn with_quiet_off_every_persons_toast_shows_as_today() {
+    let reply = route(json!({"cause": "person"}));
+    assert_eq!(reply["shows"], true);
+    assert_eq!(reply["why"], Value::Null);
+}
+
+#[test]
+fn with_quiet_on_a_persons_plain_confirmation_goes_to_the_log() {
+    for tone in ["neutral", "success", "warning"] {
+        let reply = route(json!({"cause": "person", "quiet": true, "tone": tone}));
+        assert_eq!(reply["shows"], false, "{tone}");
+        assert_eq!(reply["why"], "quiet", "{tone}");
+    }
+    assert_eq!(route(json!({"cause": "person", "quiet": true}))["route"], "logQuiet");
+}
+
+#[test]
+fn with_quiet_on_what_the_person_can_act_on_or_is_waiting_for_still_shows() {
+    let shown = [
+        json!({"hasRealAction": true}),
+        json!({"tone": "error"}),
+        json!({"tone": "working"}),
+        json!({"working": true}),
+        json!({"resolvesWorking": true, "tone": "success"}),
+        json!({"untilClosed": true}),
+        json!({"keepsDuration": true}),
+    ];
+    for mut request in shown {
+        request["cause"] = json!("person");
+        request["quiet"] = json!(true);
+        assert_eq!(route(request.clone())["shows"], true, "{request}");
+    }
+}
