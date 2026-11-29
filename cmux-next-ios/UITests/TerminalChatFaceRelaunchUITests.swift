@@ -86,6 +86,11 @@ final class TerminalChatFaceRelaunchUITests: XCTestCase {
         if row.waitForNonExistence(timeout: 3) { return }
         attach(app, "menu-still-open-\(title)")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.02)).tap()
+        if row.waitForNonExistence(timeout: 3) { return }
+        // Status-bar taps can leave the menu open (run 9eabb5ef's step-16 screenshot: the menu
+        // still up, the terminal's text probe hidden under it). Last resort: the page's left
+        // gutter beside the menu; a tap that dismisses a menu is not passed to the terminal.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.6)).tap()
         _ = row.waitForNonExistence(timeout: 5)
     }
 
@@ -100,6 +105,15 @@ final class TerminalChatFaceRelaunchUITests: XCTestCase {
         }
         attach(app, step)
         XCTAssertEqual(seen, wanted, "\(step): the tab shows \(seen ?? "no face row")\n\(app.debugDescription)")
+    }
+
+    /// Starts the open tab on its terminal. A fresh install opens there; a face an earlier test
+    /// in this class left is kept across launches (the simulator's app data outlives a test), so
+    /// a tab left on chat is put back first.
+    @MainActor
+    func startOnTerminal(_ app: XCUIApplication, _ step: String) {
+        if face(app) == "chat" { show(app, "terminal") }
+        expectFace(app, "terminal", step)
     }
 
     /// A tap on the page menu's row that shows `face`.
@@ -117,7 +131,7 @@ final class TerminalChatFaceRelaunchUITests: XCTestCase {
 
         // Claude Code: opens on its terminal; the person shows its chat.
         open(app, Self.claude)
-        expectFace(app, "terminal", "01-claude-opens-on-terminal")
+        startOnTerminal(app, "01-claude-opens-on-terminal")
         show(app, "chat")
         expectFace(app, "chat", "02-before-relaunch-claude-on-chat")
 
@@ -150,16 +164,22 @@ final class TerminalChatFaceRelaunchUITests: XCTestCase {
     func testAPromptOnTheChatFaceIsTypedIntoItsTerminal() throws {
         let app = launch(["-cmux-mobile-term-no-intro", "-cmux-mobile-terminal-text-probe"])
         open(app, Self.claude)
-        expectFace(app, "terminal", "11-claude-opens-on-terminal")
+        startOnTerminal(app, "11-claude-opens-on-terminal")
         show(app, "chat")
         expectFace(app, "chat", "12-claude-on-chat")
 
-        // The regular chat's composer, under the View Only chat.
-        let bar = app.buttons["Reply to Claude"].firstMatch
+        // The regular chat's composer, under the View Only chat. The collapsed capsule's label is
+        // the chat's title ("Reply…" until the agent names it, issue 51331): found by its id.
+        let bar = app.descendants(matching: .any)["agentChat.composer.collapsed"].firstMatch
         let field = app.textViews["chat.composer.field"].firstMatch
         if !field.waitForExistence(timeout: 5) {
             XCTAssertTrue(bar.waitForExistence(timeout: 15), "the Chat face shows a composer\n\(app.debugDescription)")
-            bar.tap()
+            // On the Chat face a status-bar tap can leave the page menu open (step 12's screenshot,
+            // run 4a32a3ce): the first tap on the capsule then only closes the menu. Tap again.
+            for _ in 0..<3 where !field.exists {
+                if bar.exists { bar.tap() }
+                _ = field.waitForExistence(timeout: 4)
+            }
         }
         XCTAssertTrue(field.waitForExistence(timeout: 10), "the composer opens\n\(app.debugDescription)")
         attach(app, "13-chat-face-composer")
@@ -183,6 +203,11 @@ final class TerminalChatFaceRelaunchUITests: XCTestCase {
         show(app, "terminal")
         expectFace(app, "terminal", "16-terminal-face-shows-the-prompt")
         let screen = app.descendants(matching: .any)["debug.terminal.screenText"].firstMatch
+        if !screen.waitForExistence(timeout: 5),
+           let open = app.descendants(matching: .any)
+               .matching(NSPredicate(format: "label BEGINSWITH 'Show Chat'")).allElementsBoundByIndex.first {
+            closeMenu(app, open)  // the menu hides the page from accessibility while it is up
+        }
         XCTAssertTrue(screen.waitForExistence(timeout: 10), "the terminal's text probe\n\(app.debugDescription)")
         var rows: [String] = []
         for _ in 0..<20 {

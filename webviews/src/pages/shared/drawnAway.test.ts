@@ -1,8 +1,10 @@
 // A page parked drawn out of sight reads "hidden" but is still drawn (drawnAway.ts).
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { drawnAwayScript } from "../../../test/support/drawnAwayScript";
-import { drawnAway, pageDrawn } from "./drawnAway";
+import { importWithDom } from "../../../test/support/importWithDom";
+
+const { drawnAwayScript } = await importWithDom(() => import("../../../test/support/drawnAwayScript"));
+const { drawnAway, pageDrawn } = await importWithDom(() => import("./drawnAway"));
 
 const page = () => {
   const dom = new JSDOM("<!doctype html><body></body>", { runScripts: "outside-only", pretendToBeVisual: true });

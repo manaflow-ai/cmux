@@ -11,9 +11,9 @@
 //! bugged and we need to fix this bug". Nothing recorded what the workers were blocked on, and
 //! the waiter that now replaces a silent holder (`hung_holder.rs`, 15 s) ends the evidence too.
 //!
-//! This is the recorder. A task on the runtime stores a beat every [`BEAT_EVERY`] (once the
-//! daemon serves, its serve loop's tick does, [`serving`]); a plain OS
-//! thread, off the runtime, checks it every [`CHECK_EVERY`]. A beat older than [`STALL`] (well
+//! This is the recorder. The runtime's workers store a beat each time one parks (a worker parks
+//! only once it has run every task it had, [`parked`]); a plain OS
+//! thread, off the runtime, checks it every [`CHECK_EVERY`] while a worker is awake. A beat older than [`STALL`] (well
 //! under `hung_holder::SERVING_STALL`) is a stalled runtime: one WARN line with how long and the
 //! runtime's counts, and the stacks of every thread written to `$ACPMUX_HOME/stalls/` (macOS:
 //! `/usr/bin/sample`; Linux: each thread's state, wait channel and syscall from `/proc`). A stall
@@ -44,14 +44,19 @@
 //! end within the exit's bound) with [`EXIT_RUNTIME_STALL`], so the supervisor or the next client
 //! starts a fresh daemon. It never signals anything else, and a stall that recovers before the
 //! bound only logs.
+//!
+//! On 2026-11-28 the daemon's own beat, a task each 500 ms, and this check each second woke an
+//! idle daemon about 3 times a second (cmux20-bench: 11.4 wakeups/s against a 1.0/s budget, with
+//! the home watch's wakes for the beat file). An idle runtime has nothing to stall on: while every
+//! worker is parked the watch thread sleeps until one unparks ([`unparked`]), and it sends a
+//! probe task only when the workers stay awake and none parks for a check (a saturated runtime),
+//! so an idle daemon sets no timer here.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-/// How often the runtime's task beats.
-pub(crate) const BEAT_EVERY: Duration = Duration::from_millis(500);
 /// How often the OS thread looks at the beat: each check is a wakeup of an idle daemon, and a
 /// stall is still seen within [`STALL`] plus one check, well under the waiter's replace.
 pub(crate) const CHECK_EVERY: Duration = Duration::from_millis(2500);
@@ -199,85 +204,73 @@ fn stamp() {
     BEAT_MS.store(ms, Ordering::Relaxed);
 }
 
-/// Whether a serve loop beats for the runtime ([`serving`]), and the own beat's rest.
-pub(crate) struct Gate {
-    /// Serve loops that beat for the runtime now.
-    serving: std::sync::atomic::AtomicUsize,
-    /// Wakes the own beat when the last serve loop ends.
-    resume: tokio::sync::Notify,
-    /// Beats the own task stored (a test reads that it rests while a serve loop beats).
-    own_beats: AtomicU64,
-}
+/// The longest the watch sleeps on a parked runtime before it looks again, in case the unpark
+/// hook is not the one this runtime runs (a runtime built elsewhere): one wake in 10 minutes.
+// timeout: bound on the idle sleep; when passed the watch looks at the runtime again
+const IDLE_REST_BOUND: Duration = Duration::from_secs(600);
 
-impl Gate {
-    pub(crate) const fn new() -> Self {
-        Self {
-            serving: std::sync::atomic::AtomicUsize::new(0),
-            resume: tokio::sync::Notify::const_new(),
-            own_beats: AtomicU64::new(0),
-        }
-    }
+/// Whether the park hook ran on this process's runtime: only then does an unpark wake the watch.
+static HOOKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The watch sleeps on a parked runtime ([`rest`]); the first unpark ends the sleep.
+static RESTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static REST: (std::sync::Mutex<()>, std::sync::Condvar) =
+    (std::sync::Mutex::new(()), std::sync::Condvar::new());
+/// A probe task the watch sent is not run yet: one at a time, however long the stall.
+static PROBING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-    /// A serve loop beats for the runtime while the guard is held.
-    pub(crate) fn serving(&'static self) -> Serving {
-        stamp();
-        self.serving.fetch_add(1, Ordering::Relaxed);
-        Serving(self)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn own_beats(&self) -> u64 {
-        self.own_beats.load(Ordering::Relaxed)
-    }
-
-    /// The runtime's own beat: each [`BEAT_EVERY`] while no serve loop beats, on no timer while
-    /// one does.
-    pub(crate) async fn own_beat(&'static self) {
-        let mut every = tokio::time::interval(BEAT_EVERY);
-        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            every.tick().await;
-            // Made before the check, so a serve loop that ends in between still wakes it.
-            let resumed = self.resume.notified();
-            if self.serving.load(Ordering::Relaxed) > 0 {
-                resumed.await;
-                every.reset();
-                continue;
-            }
-            self.own_beats.fetch_add(1, Ordering::Relaxed);
-            stamp();
-        }
-    }
-}
-
-/// The daemon's gate.
-static GATE: Gate = Gate::new();
-
-/// The serve loop beats for the runtime while this is held, so the runtime's own beat rests on
-/// no timer: two timers on an idle daemon were two wakeups where one shows the runtime runs.
-#[must_use]
-pub(crate) struct Serving(&'static Gate);
-
-impl Drop for Serving {
-    fn drop(&mut self) {
-        // The last serve loop ended (shutdown): the runtime beats on its own again, so a stall
-        // in what follows is still recorded.
-        if self.0.serving.fetch_sub(1, Ordering::Relaxed) == 1 {
-            stamp();
-            self.0.resume.notify_waiters();
-        }
-    }
-}
-
-/// The serve loop's tick ([`serve_beat`], each `hung_holder::BEAT_EVERY`) stands for the own
-/// beat from now on.
-pub(crate) fn serving() -> Serving {
-    GATE.serving()
-}
-
-/// The serve loop's tick: the runtime ran a task.
-pub(crate) fn serve_beat() {
+/// The runtime's park hook (`cli/entry.rs`): a worker ran out of tasks, so the runtime runs them.
+pub(crate) fn parked() {
+    HOOKED.store(true, Ordering::Relaxed);
+    mark_worker();
     stamp();
+}
+
+/// The runtime's unpark hook (`cli/entry.rs`): wakes the watch when it sleeps on a parked runtime.
+/// One atomic load per unpark otherwise.
+pub(crate) fn unparked() {
+    if RESTING.load(Ordering::SeqCst) {
+        let _turn = REST.0.lock().unwrap_or_else(|e| e.into_inner());
+        RESTING.store(false, Ordering::SeqCst);
+        stamp();
+        REST.1.notify_all();
+    }
+}
+
+/// Whether every worker is parked now (tokio counts each park and each unpark of a worker, from 0
+/// for one that starts awake: an odd count is a parked worker).
+fn all_parked(metrics: &tokio::runtime::RuntimeMetrics) -> bool {
+    (0..metrics.num_workers()).all(|w| metrics.worker_park_unpark_count(w) % 2 == 1)
+}
+
+/// Sleeps while `idle` says the runtime is parked, until a worker unparks (at most
+/// [`IDLE_REST_BOUND`]); whether it slept.
+fn rest(idle: impl Fn() -> bool) -> bool {
+    rest_for(IDLE_REST_BOUND, idle)
+}
+
+/// [`rest`], at most `bound`.
+pub(crate) fn rest_for(bound: Duration, idle: impl Fn() -> bool) -> bool {
+    if !HOOKED.load(Ordering::Relaxed) {
+        return false;
+    }
+    let turn = REST.0.lock().unwrap_or_else(|e| e.into_inner());
+    // Set before the look: an unpark after it ends the sleep.
+    RESTING.store(true, Ordering::SeqCst);
+    if !idle() {
+        RESTING.store(false, Ordering::SeqCst);
+        return false;
+    }
+    let _turn = REST
+        .1
+        .wait_timeout_while(turn, bound, |_| RESTING.load(Ordering::SeqCst))
+        .unwrap_or_else(|e| e.into_inner());
+    RESTING.store(false, Ordering::SeqCst);
+    // At the bound with every worker still parked: the runtime ran every task it had, so the beat
+    // is now. Left at the last park, the bound read as a stall of its own length.
+    if idle() {
+        stamp();
+    }
+    true
 }
 
 /// Starts the beat on the current runtime and the watch thread. Called once from the daemon's
@@ -287,7 +280,6 @@ pub(crate) fn start() {
         return;
     };
     stamp();
-    runtime.spawn(GATE.own_beat());
     #[cfg(debug_assertions)]
     test_wedge(&runtime);
     let dir = crate::config::home().join("stalls");
@@ -307,22 +299,40 @@ fn watch(runtime: tokio::runtime::Handle, dir: PathBuf) {
             "stall watch: a held runtime ends the daemon"
         );
     }
+    let metrics = runtime.metrics();
     drive(
         None,
         exit_after,
+        || rest(|| all_parked(&metrics)),
         std::thread::sleep,
         || origin().elapsed(),
-        || Duration::from_millis(BEAT_MS.load(Ordering::Relaxed)),
+        || {
+            let beat = Duration::from_millis(BEAT_MS.load(Ordering::Relaxed));
+            // Awake workers and no park for a check: a saturated runtime parks seldom, so ask it
+            // to run one task (a stalled one never runs it).
+            if origin().elapsed().saturating_sub(beat) >= CHECK_EVERY
+                && !all_parked(&metrics)
+                && !PROBING.swap(true, Ordering::Relaxed)
+            {
+                runtime.spawn(async {
+                    stamp();
+                    PROBING.store(false, Ordering::Relaxed);
+                });
+            }
+            beat
+        },
         |step| act(&runtime, &dir, step),
     );
 }
 
 /// The watch's loop, its clock and actions passed in so a test can run it: sleep, check, act. The
 /// next sleep's lateness counts from when the action ended, so a capture slow on a slow disk is
-/// this thread's own work, not the process not running. `rounds` bounds it for a test.
+/// this thread's own work, not the process not running; so is `rest`'s sleep on a parked runtime.
+/// `rounds` bounds it for a test.
 pub(crate) fn drive(
     rounds: Option<usize>,
     exit_after: Option<Duration>,
+    mut rest: impl FnMut() -> bool,
     mut sleep: impl FnMut(Duration),
     mut now: impl FnMut() -> Duration,
     mut beat: impl FnMut() -> Duration,
@@ -333,6 +343,11 @@ pub(crate) fn drive(
     let mut done = 0;
     while rounds.is_none_or(|r| done < r) {
         done += 1;
+        // A parked runtime has nothing to stall on: the sleep until a worker unparks is neither
+        // the process not running nor a silent runtime (the unpark stamps the beat).
+        if rest() {
+            last = now();
+        }
         sleep(CHECK_EVERY);
         let woke = now();
         let own_late = woke.saturating_sub(last).saturating_sub(CHECK_EVERY);
