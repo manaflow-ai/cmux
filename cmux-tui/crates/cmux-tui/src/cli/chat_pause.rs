@@ -158,13 +158,15 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         }
     };
     let read = ["session", "info", session.as_str(), "--fields", "autoSession", "--json"];
+    // The app's acpmux, where the chats it started live, when this shell derives another one.
+    let app = super::agents::chat::app_acpmux(&global);
     let mut command = Command::new(&executable);
     command.arg0("cmux");
-    let answer =
-        match joined::run_acp(joined::acp_command(command, &read), &read, None, READ_DEADLINE) {
-            Ok(answer) => answer,
-            Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),
-        };
+    let command = joined::at_app_acpmux(joined::acp_command(command, &read), app.as_deref());
+    let answer = match joined::run_acp(command, &read, None, READ_DEADLINE) {
+        Ok(answer) => answer,
+        Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),
+    };
     let Some(row) = row_in(&answer) else {
         return Some(wire::print_local_error(
             &json!({"code":"acpmux.invalid_response","message":format!("cmux acp session info {session} named no autoSession (a daemon older than AutoCloud)"),"details":{"answer":answer},"retryable":false}),
@@ -182,6 +184,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let vm = ["vm", verb.as_str(), machine.as_str(), "--json"];
     let mut command = Command::new(&executable);
     command.arg0("cmux").args(vm);
+    let command = joined::at_app_acpmux(command, app.as_deref());
     match joined::run_acp(command, &vm, None, VM_DEADLINE) {
         Ok(done) => Some(wire::print_local_success(
             &json!({"status": verb.done(), "session_id": session, "machine": machine, "vm": done}),
