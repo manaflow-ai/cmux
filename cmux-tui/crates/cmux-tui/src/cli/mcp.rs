@@ -732,7 +732,10 @@ fn serve(global: GlobalArgs, code_mode: bool) -> i32 {
     server.code_mode = code_mode;
     server.computer_use_only = computer_use_only;
     server.allowed = allowed_tools(std::env::var_os(ALLOWED_TOOLS_ENV));
-    server.exec_listings = upstream_listing::default_dir();
+    // Behind acpmux's MCP gateway no notice of this server reaches the client, so a stored first
+    // answer could never be corrected there; the gateway starts a chat from its own kept answers.
+    server.exec_listings = upstream_listing::default_dir()
+        .filter(|_| std::env::var_os(acpmux::mcp_gateway::NO_CLIENT_NOTICES_ENV).is_none());
     server.upstreams = upstream::specs(std::env::var_os(upstream::ENV))
         .into_iter()
         .map(|spec| upstream::Proxied::new(upstream::Upstream::new(spec)))
@@ -871,6 +874,8 @@ pub(super) struct Server<B> {
     /// The client lists the tools again on `notifications/tools/list_changed` (Claude Code), so
     /// a stored first answer lasts only until the check after it.
     relists: bool,
+    /// How many more messages check a stored first answer again while the app does not answer.
+    exec_checks_left: u8,
     /// Only cmux Computer Use (`cu_*`, plus `cmux_exec` and `cmux_docs` to
     /// script it): a terminal agent while the cmux tools are off
     /// ([`TERMINAL_AGENT_ENV`]).
@@ -914,6 +919,7 @@ impl<B: Backend> Server<B> {
             exec_listed: false,
             exec_stale: None,
             relists: false,
+            exec_checks_left: 3,
             computer_use_only: false,
             call_cap: None,
             call_meta: None,
@@ -1077,8 +1083,12 @@ impl<B: Backend> Server<B> {
         let Some((key, sent)) = self.exec_stale.take() else { return };
         let tools = code_mode::descriptors(&self.list(), self.computer_use_only);
         if !self.listed_whole() {
-            // The app or daemon did not answer: the stored answer, a whole one, stays; the watch
-            // tells the client once the app is back (`watch.rs`).
+            // The app did not answer: the stored answer, a whole one, stays, and the next message
+            // checks again (a few times: a chat with no app is told by the watch once it is back).
+            if self.exec_checks_left > 0 {
+                self.exec_checks_left -= 1;
+                self.exec_stale = Some((key, sent));
+            }
             return;
         }
         if let Some(dir) = &self.exec_listings {

@@ -58,8 +58,11 @@ const SENDER: &str = "acpmux";
 pub(super) const PROMPT_PREFIX: &str = "bg-done-";
 
 impl Hub {
-    /// Whether another of the chat's own `notify` tasks (no subagent's) ended with exit 0 less
-    /// than [`POLL_WINDOW_MS`] before `record` ([`OWN_END_POLL_HOLD_MS`]).
+    /// Whether the chat is looping on `record`'s command ([`OWN_END_POLL_HOLD_MS`]): another of
+    /// its own `notify` tasks (no subagent's) with the same command ended with exit 0 less than
+    /// [`POLL_WINDOW_MS`] before it, and reached the chat (marked sent). A build then its tests, or
+    /// any chain of different short tasks, is no loop: each end wakes the chat at once (review of
+    /// cmux#66239).
     fn bg_own_end_recently(&self, dir: &Path, record: &Record) -> bool {
         let end = record.ended_at.unwrap_or_else(crate::store::now_ms);
         self.bg_records(dir).tasks.iter().any(|t| {
@@ -68,7 +71,9 @@ impl Hub {
                 && r.notify
                 && r.subagent.is_none()
                 && r.exit_code == Some(0)
-                && r.ended_at.is_some_and(|at| at <= end && end - at < POLL_WINDOW_MS)
+                && r.command == record.command
+                && r.ended_at.is_some_and(|at| at < end && end - at < POLL_WINDOW_MS)
+                && bg_run::notified_path(dir, &r.id).exists()
         })
     }
 
@@ -1157,15 +1162,20 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let generation = bg_generation(&dir, true).unwrap();
         let now = crate::store::now_ms();
-        let done = |id: &str, ago: u64, subagent: Option<Value>| Record {
-            id: id.into(),
-            session_id: session.id.clone(),
-            generation: generation.clone(),
-            notify: true,
-            exit_code: Some(0),
-            ended_at: Some(now - ago),
-            subagent,
-            ..Record::default()
+        let done = |id: &str, ago: u64, subagent: Option<Value>| {
+            let record = Record {
+                id: id.into(),
+                session_id: session.id.clone(),
+                command: "make test".into(),
+                generation: generation.clone(),
+                notify: true,
+                exit_code: Some(0),
+                ended_at: Some(now - ago),
+                subagent,
+                ..Record::default()
+            };
+            std::fs::write(bg_run::notified_path(&dir, id), b"").unwrap();
+            record
         };
         bg_run::write_record(&dir, &done("old", POLL_WINDOW_MS + 60_000, None)).unwrap();
         bg_run::write_record(&dir, &done("sub", 20_000, Some(json!({"id": "a1"})))).unwrap();
@@ -1180,6 +1190,15 @@ mod tests {
         let within = |id: &str| inbox.items.iter().find(|i| i.prompt_id == id).unwrap().within;
         assert_eq!(within("bg-done-p1"), Some(crate::hub::inbox::WAKE_DEBOUNCE_MS));
         assert_eq!(within("bg-done-p2"), Some(OWN_END_POLL_HOLD_MS));
+        drop(inbox);
+        // A build, then its tests: another command, so no loop; it wakes the chat at once.
+        let mut chain = ended("p3", &session, 0);
+        chain.command = "cargo test".into();
+        chain.ended_at = Some(now);
+        hub.bg_end_to_chat(&session, &dir, &chain, None).await;
+        let inbox = session.inbox();
+        let within = inbox.items.iter().find(|i| i.prompt_id == "bg-done-p3").unwrap().within;
+        assert_eq!(within, Some(crate::hub::inbox::WAKE_DEBOUNCE_MS));
     }
 
     /// Its failed end is still a prompt, at once.
