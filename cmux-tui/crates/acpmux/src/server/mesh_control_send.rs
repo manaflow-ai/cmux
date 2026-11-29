@@ -349,13 +349,15 @@ pub(crate) mod starting {
             || target.split_once('/').is_some_and(|(h, n)| h == host.as_str() && n == name)
     }
 
-    /// The start of `host`'s `name` ended with `e`. A refusal (not a start still pending, which
+    /// The start of `host`'s `name` ended with `e`. A failure (not a start still pending, which
     /// may come up yet) fails every unsettled send to that name now with the start's reason:
     /// each bounces once, saying why, instead of 9 minutes of `unknown_recipient`.
     pub(crate) fn refused(hub: &Hub, host: &str, name: &str, e: &RpcError) {
+        // A start the machine has not answered yet may still bring it. Any other failure,
+        // retryable or not, started nothing: a `new` again is a start of its own, and the sends
+        // kept for this one say why they never arrived.
         let reason = e.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str);
-        let retryable = e.data.as_ref().and_then(|d| d.get("retryable")).and_then(Value::as_bool);
-        if reason == Some("mesh.start_pending") || retryable == Some(true) {
+        if reason == Some("mesh.start_pending") {
             return;
         }
         // Another start of the same name still runs: its answer decides.

@@ -10,7 +10,11 @@
 //!   is no session, refused in the call;
 //! - a host the hub lists no daemon for may come back (a laptop asleep): the send is queued, the
 //!   reply says the name was not checked, and a failure at the end bounces to its sender
-//!   (`hub/dead_letters.rs`). A book that does not answer queues it the same way.
+//!   (`hub/dead_letters.rs`). A book that does not answer queues it the same way;
+//! - a bare name or `HOST/NAME` the hub did not take within its wait is checked once more
+//!   ([`unanswered`]): one the book lists nowhere, with no start of it running here, is no
+//!   session, refused in the call; one a start here is bringing waits for it, and fails with the
+//!   start's reason if it is refused (`mesh_control_send::starting`).
 
 use std::sync::Arc;
 use std::time::Duration;

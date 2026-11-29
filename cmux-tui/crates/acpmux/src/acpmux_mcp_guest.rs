@@ -232,15 +232,30 @@ pub(super) async fn new(app: &str, args: &Value) -> Value {
             Ok(record) => new_result(&name, &record),
             Err(_) => ok(format!("Started {name}. {}", out.trim()), json!({"name": name})),
         },
-        Err(CliError::Late) => ok(
-            format!(
-                "{name} is still starting (over {} s); check it with info or ls in a minute.",
-                CLI_WAIT.as_secs()
-            ),
-            json!({"name": name, "starting": true}),
-        ),
+        Err(CliError::Late) => no_session_id(&name, CLI_WAIT),
         Err(CliError::Failed(why)) => error_result(why),
     }
+}
+
+/// A `new` whose start gave no session id within `wait`: a refusal that names why, never a
+/// success. `{"name": NAME, "starting": true}` with no `sessionId` read as started to its caller,
+/// which sent to `NAME` twice (lane-b, 2026-11-29, `cmux-hosted-full-base-red`); no session of
+/// that name ever came, and each send waited 9 minutes for it. The start goes on: `ls` lists the
+/// session if it comes, a send to the name is kept while the start runs
+/// (`mesh_control_send::starting`), and one the start then fails bounces once with its reason.
+pub(super) fn no_session_id(name: &str, wait: Duration) -> Value {
+    let text = format!(
+        "{name} was not started: its start gave no session id within {} s. It may still come \
+         up: `ls` lists it if it does, and a send to {name} is kept while its start runs and \
+         bounces with the reason if the start fails. Do not treat {name} as running until `ls` \
+         or `info` shows it.",
+        wait.as_secs()
+    );
+    json!({
+        "content": [{"type": "text", "text": text}],
+        "isError": true,
+        "structuredContent": {"name": name, "sessionId": null, "reason": "new.no_session_id"},
+    })
 }
 
 pub(super) async fn machines(app: &str) -> Value {
