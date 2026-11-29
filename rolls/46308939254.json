@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46308939254",
+  "recorded_at": "2026-11-29T21:05:28Z",
+  "reason": "cmux-tui 0e5c3cc1d307 changes the image's cmux-tui (pinned 41d77a242814)",
+  "dry_run": false,
+  "cmux_tui": "0e5c3cc1d3076bff4845693cd49d7f316525c77c",
+  "fixes": [
+    {
+      "sha": "6bfe0c49569b618c7597d4fd0ca3d29835bae451",
+      "mergedAt": "2026-11-29T19:49:10Z",
+      "subject": "cmux-server: close every idle Cloud pool and hold requests while the machine is pausing (#68285)"
+    },
+    {
+      "sha": "d7f1030d057231078c66c518570d39f92c4bde85",
+      "mergedAt": "2026-11-29T19:48:15Z",
+      "subject": "acpmux/vault-egress: keep the last good machine credential on a failed read; hold and refill a hub 401 (#66488)"
+    },
+    {
+      "sha": "6345c4e5803480927f0f81cc2acad5bc77264263",
+      "mergedAt": "2026-11-29T19:46:47Z",
+      "subject": "acpmux duress bench: watchAdd names a watcher; a load driver whose every call fails fails the bench (#68367)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-29T21:05:28Z",
+    "snapshot_id": "sh-9b10ced1ae0e48df83b0918496f04831",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46308939254): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d508d90737e3f5f74ef1a773021cd25b5b2cdc83",
+    "image": "cloud-native-auto-0e5c3cc1-46308939254-1",
+    "revision": "ci-46308939254-1",
+    "at": "2026-11-29T21:05:28Z"
+  },
+  "rolled_back": false
+}
