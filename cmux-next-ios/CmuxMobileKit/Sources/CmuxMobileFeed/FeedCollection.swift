@@ -1031,15 +1031,29 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                 self.warmBatches += 1
                 guard !self.warmQueue.isEmpty else { return }
                 self.warmScheduled = true
-                var token: FrameClock.Token?
-                token = FrameClock.shared.subscribe { [weak self] _ in
-                    if let token { FrameClock.shared.unsubscribe(token) }
-                    token = nil
+                self.warmFrame { [weak self] in
                     self?.warmScheduled = false
                     self?.pumpWarmUp()
                 }
             }
         }
+    }
+
+    /// Runs `body` once at the next display frame (tests run it by hand).
+    var warmFrame: @MainActor (@escaping @MainActor () -> Void) -> Void = { body in
+        var token: FrameClock.Token?
+        token = FrameClock.shared.subscribe { _ in
+            if let token { FrameClock.shared.unsubscribe(token) }
+            token = nil
+            body()
+        }
+    }
+
+    /// Queues a warm-up draw of each of `items`, whatever its shape (tests: a refill at a chosen moment).
+    func queueWarmUp(_ items: [FeedItem]) {
+        let styles = styles, scale = scale
+        warmQueue += items.map { FeedRowLayout.make(key(for: $0), styles: styles, scale: scale) }
+        pumpWarmUp()
     }
 
     /// Main-thread time the warm-up takes per frame (seconds).
