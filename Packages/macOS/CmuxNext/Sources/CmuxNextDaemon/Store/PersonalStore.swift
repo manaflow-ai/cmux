@@ -114,12 +114,12 @@ public final class PersonalStore {
     /// one function for the store's life (the app's machine id of a transport): its index is kept until the list moves.
     public func sessionID(keyedBy key: (SessionIcon) -> String?, _ value: String) -> String? {
         let icons = sessionIcons
-        if let index = sessionIDsByKey { return index[value] }
-        var index: [String: String] = [:]
-        for record in icons { if let k = key(record), index[k] == nil { index[k] = record.id } }
-        sessionIDsByKey = index
+        if let built: [String: String] = sessionIDsByKey { return built[value] }
+        var fresh: [String: String] = [:]
+        for record in icons { if let k = key(record), fresh[k] == nil { fresh[k] = record.id } }
+        sessionIDsByKey = fresh
         sessionIDsByKeyBuilds += 1
-        return index[value]
+        return fresh[value]
     }
     public func group(_ id: WorkspaceGroupID) -> WorkspaceGroupModel? { groups.first { $0.id == id } }
     /// The group the sidebar-document group item `id` names, as the daemon reads it: `itm_g_<id>` first.
