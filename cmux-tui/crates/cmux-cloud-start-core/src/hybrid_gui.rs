@@ -106,6 +106,10 @@ pub struct Decision {
     /// [`ATTACH_ENV`] on; absent from the answer when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub turn_end: bool,
+    /// The words the app appends to `cmux cloud hybrid-begin SESSION new`, as given: the app builds
+    /// no flag itself. [`TURN_END_FLAG`] on `turn_end`; absent from the answer when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub begin_flags: Vec<String>,
 }
 
 /// Whether a kill switch's value says off.
@@ -153,7 +157,9 @@ pub fn decide(send: &Send) -> Decision {
         }
     };
     let here = skip.is_none();
-    Decision { here, off: skip, probe, turn_end: here && send.attachments && send.attach_on }
+    let turn_end = here && send.attachments && send.attach_on;
+    let begin_flags = if turn_end { vec![TURN_END_FLAG.to_owned()] } else { Vec::new() };
+    Decision { here, off: skip, probe, turn_end, begin_flags }
 }
 
 /// Whether this machine's acpmux can start the chat's agent, from its `_acpmux/harnesses`
@@ -270,6 +276,7 @@ mod tests {
         send.attach_on = true;
         let decided = decide(&send);
         assert!(decided.here && decided.turn_end);
+        assert_eq!(decided.begin_flags, vec![TURN_END_FLAG.to_owned()]);
         assert_eq!(decided.probe, "cloud hybrid gui start: here");
         send.repository = true;
         assert!(!decide(&send).turn_end, "not here: no driver to pass it to");

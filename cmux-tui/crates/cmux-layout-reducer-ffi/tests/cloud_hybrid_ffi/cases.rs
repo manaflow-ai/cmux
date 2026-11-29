@@ -74,7 +74,10 @@ fn the_apps_cloud_send_runs_its_first_turn_here_on_a_plain_folder() {
     attached["attachOn"] = json!(true);
     assert_eq!(
         call(c"cloud_hybrid_gui_start", &attached),
-        (OK, json!({"here": true, "probe": "cloud hybrid gui start: here", "turnEnd": true}))
+        (
+            OK,
+            json!({"here": true, "probe": "cloud hybrid gui start: here", "turnEnd": true, "beginFlags": ["--turn-end"]})
+        )
     );
     let mut killed = send;
     killed["killed"] = json!(true);
