@@ -397,7 +397,7 @@ fn a_pending_permission_update_names_its_page_and_is_retryable() {
         step,
         format!(
             "GitHub needs you to accept cmux's updated permissions for this account: open \
-                 {page} and accept, then run the same command again"
+             {page} and accept, then run the same command again"
         )
     );
     assert!(pending.to_string().ends_with(&format!(". Next: {step}")), "{pending}");
