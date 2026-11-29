@@ -646,7 +646,7 @@ budget = "key press to the presented frame at most 100 ms p95 (60 ms p50); conne
 # Per-stage p50 budgets (ms, 60 Hz LAN pair; cmuxterm-hq docs/design/screen-share-under-100ms.md "Budget per stage").
 # The nightly gate reads these (scripts/measure/budget_gate/probes/screen_share.py), so the budget a PR's area lookup
 # shows and the one an over-budget nightly run fails on are the same row.
-stage_budget_ms = { Input = 3, Screen = 12, Capture = 8, Encode = 8, Send = 8, Network = 2, Reassembly = 1, Decode = 5, Present = 10, Total = 57 }
+stage_budget_ms = { Input = 3, Screen = 22, Capture = 1, Encode = 8, Send = 6, Network = 1, Reassembly = 1, Decode = 5, Present = 10, Total = 57 }
 
 [[area]]
 name = "Remote connect and reconnect"

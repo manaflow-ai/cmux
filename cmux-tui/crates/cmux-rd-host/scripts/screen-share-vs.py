@@ -415,7 +415,7 @@ LEDGER_SCHEMA = "cmux.rd-stage-ledger/1"
 # (row, budget p50 ms, from -> to, the breakdown keys summed for it today or None)
 BUDGET_ROWS = (
     ("Input", 3, "viewer key down -> host inject", ("up", "inject")),
-    ("Screen", 12, "inject -> ScreenCaptureKit display time", ("draw",)),
+    ("Screen", 22, "inject -> ScreenCaptureKit display time", ("draw",)),
     # Screen's parts (budget None: inside Screen's), from the marker app's `commit N T_US` line
     # (--verbose): its own draw, and the window server's wait for the vsync it composites at.
     (" Draw", None, "inject -> marker app committed its draw", ("commit",)),
@@ -423,15 +423,15 @@ BUDGET_ROWS = (
      ("composite",)),
     # Below zero when the encoder starts before the host's own glass shows the frame: Screen ends
     # at the vsync ScreenCaptureKit composited the frame for, usually still ahead when it arrives.
-    ("Capture", 8, "display time -> encode start", ("sck", "gate")),
+    ("Capture", 1, "display time -> encode start", ("sck", "gate")),
     # Capture's parts, rows of their own (budget None: inside Capture's). Capture is
     # Gate wait + Readback - Frame lead.
     (" Frame lead", None, "frame handed over -> display time (Capture is this much less)", ("lead",)),
     (" Gate wait", None, "frame ready -> capture start (encode start without it)", ("gate_wait",)),
     (" Readback", None, "capture start -> encode start", ("readback",)),
     ("Encode", 8, "encode start -> bitstream", ("encode",)),
-    ("Send", 8, "bitstream -> last datagram on the wire", ("send",)),
-    ("Network", 2, "wire -> last shard received", ("down",)),
+    ("Send", 6, "bitstream -> last datagram on the wire", ("send",)),
+    ("Network", 1, "wire -> last shard received", ("down",)),
     ("Reassembly", 1, "last shard -> frame released", None),
     ("Decode", 5, "released -> decoded", ("decode",)),
     ("Present", 10, "decoded -> on screen", None),
