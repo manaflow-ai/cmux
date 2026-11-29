@@ -1,4 +1,0 @@
-{
-  "agent": "userOnly",
-  "why": "Whether a person's GitHub login goes to their Cloud machines is the person's own choice (on by default, cmux#66109); an agent never changes it."
-}

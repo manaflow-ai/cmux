@@ -7,32 +7,32 @@
     },
     {
       "path": "_schema.py",
-      "sha256": "7b782fa18623fdd34b9b937aa43196a97f1686b68fc404e1a2c6528506b9aa4e",
-      "size": 536773
+      "sha256": "2078464a0d34bf1c5e5233ebb3adc7f18e7f90e8a92de281df37f2fe5fa891db",
+      "size": 186634
     },
     {
       "path": "client.py",
-      "sha256": "5018b5d9aa9885befed7f66d8f4c5b25a039cf0e9c46530a181f918bf2f0428e",
-      "size": 133383
+      "sha256": "0819d463d1b8995812260f55b4cf9d848efcb96d0aa27418a90a0578e1446527",
+      "size": 44630
     },
     {
       "path": "codec.py",
-      "sha256": "fa07d12540c52a3fe2bbd42aea393c58d19ea6a48c78a5a454bcf4d0a4807f49",
-      "size": 63821
+      "sha256": "05332468283af5f82c197dcf2d7bfef959b01915e2ddf78038dc441822b20682",
+      "size": 31686
     },
     {
       "path": "metadata.py",
-      "sha256": "393af5a10815c445db940fca51a9644acea301722766efe0b5f273b90ef61599",
-      "size": 148836
+      "sha256": "8c74aef0b83100f01a5cec40c1b5d51e43dfcb952889b903bd672a53c3f12c9d",
+      "size": 52278
     },
     {
       "path": "models.py",
-      "sha256": "cca65c2e4cfd0ed6e888e5616ea52239de451d34af1b73bc5989c362edf08737",
-      "size": 264298
+      "sha256": "0fedb2aef858f82ea1e31e2194358bf1070852d33d8ddd7a34bbfc96ff17f857",
+      "size": 101233
     }
   ],
   "format": 1,
-  "ir_sha256": "d9aa68a5dabb61952b99173ca2112ad420ee5b10901a51c09e56d18abd059208",
+  "ir_sha256": "93af6692f7f686eafe3bfcb03c01e8570f8cf4dfa8a84ad93824ed07160b504d",
   "language": "python",
   "mux_protocol": 12,
   "schema_version": 2

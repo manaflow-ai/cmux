@@ -78,7 +78,7 @@ CI_OWNED_PREFER_SEED is set and says whether the seed should replace the kept
 DerivedData. It digests the workspace once and counts the inputs each would
 rebuild: those whose content differs from the kept RECORD, and from the
 MANIFEST of every seed in this commit's history that this Mac keeps
-(seed_derived_data.py CMUX_SEED_LOCAL_CACHE, as many as the disk holds). All are a local
+(seed_derived_data.py CMUX_SEED_LOCAL_CACHE: its newest, and any a job used lately). All are a local
 clone, so the one with the fewest changed inputs wins, and the adopt that
 follows clones exactly that seed (CMUX_SEED_EXACT). A seed this Mac does not
 keep costs a download of about 250 s, worth about DOWNLOAD_INPUTS changed
@@ -235,17 +235,6 @@ def read_stamp(store: Path) -> dict[str, str]:
 
 def write_stamp(store: Path, stamp: dict[str, str]) -> None:
     (store / STAMP).write_text(json.dumps(stamp, sort_keys=True))
-
-
-def mark_used(path: Path) -> None:
-    """Stamp path's own mtime with now: glaeda-disk ranks a kept tree by the newest mtime of the tree's root
-    and its top two levels (newest_mtime), and under disk pressure evicts one idle half an hour. A tree moved
-    or cloned into the store keeps the times it was extracted with, so packages an R2 restore unpacked
-    looked days idle right after save: on cmux8s on 2026-11-28 the Mac's packages, saved by one slot at
-    23:08:47Z, were gone for the next slot's check at 23:13:42Z, and 14 of 15 iOS jobs restored 2.2 GB
-    from R2 (30 s to 1129 s). Best effort: a store this cannot stamp is still a store."""
-    with contextlib.suppress(OSError):
-        os.utime(path)
 
 
 def remove(path: Path) -> None:
@@ -564,7 +553,6 @@ def check(store: Path, fingerprint: str, workspace: Path, package_store: Path | 
             clear(derived)
             result["reason"] = f"kept DerivedData grew to {size} bytes"
         else:
-            mark_used(derived)  # read by this job: the next disk pass must not take it for idle
             result["warm"] = "true"
             result["reason"] = ("this pull request's parked build" if unparked or adopt_from is not None
                                 else "kept DerivedData matches")
@@ -578,7 +566,6 @@ def check(store: Path, fingerprint: str, workspace: Path, package_store: Path | 
             remove(destination)
             result["packages_error"] = f"{type(error).__name__}: {error}"[:200]
         else:
-            mark_used(packages)
             result["packages"] = "true"
     return result
 
@@ -884,7 +871,6 @@ def save(store: Path, source_packages: Path, workspace: Path, package_store: Pat
                 # Another slot saved first; its packages are as good.
                 remove(incoming)
                 return {"packages": "false", "reason": "another slot saved at the same time"}
-            mark_used(package_store / PACKAGES)
             return {"packages": "true"}
     return {"packages": "false"}
 
@@ -975,7 +961,7 @@ def files_rebuild_app(files: list[str] | None, workspace: Path) -> bool | None:
     """Whether a GitHub compare's FILES change a package source; None if unknown."""
     if files is None:
         return None
-    # A submodule bump is listed as the bare submodule
+    # A submodule bump (vendor/bonsplit) is listed as the bare submodule
     # path, while the local records see the .swift files under it.
     if rebuilds_app(files):
         return True
@@ -1155,11 +1141,10 @@ def compare_estimate(files: list[str] | None, workspace: Path) -> int | None:
 
 
 def touch_kept_seed(key: str) -> None:
-    """Mark the chosen kept seed recent, so a concurrent prune spares it until adopt."""
+    """Mark the chosen kept seed used, so a concurrent prune spares it until adopt (seed.mark_used)."""
     path = seed.cached(key)
     if path is not None:
-        with contextlib.suppress(OSError):
-            os.utime(path)
+        seed.mark_used(path)
 
 
 def package_store(argv: list[str]) -> Path | None:

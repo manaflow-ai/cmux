@@ -1,8 +1,0 @@
-{
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Checklist/WorkspaceTodoRow.swift": {
-  "sync Rust bridge call in row, frame or body code": 2
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextControl/AppLaunchRecord.swift": {
-  "sync Rust bridge call in row, frame or body code": 1
- }
-}
