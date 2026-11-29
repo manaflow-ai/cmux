@@ -27,6 +27,7 @@ import {
   rollback,
   rolledImage,
   settle,
+  staleLockVerdict,
   type BootImage,
   type SettleInput,
   workerTakesLarge,
@@ -1284,4 +1285,56 @@ describe("auto-roll no-op outcome", () => {
       expect(outcomeOf({ roll: false, reason })).toBe("not-rolled");
     }
   });
+});
+
+// 2026-11-29: rolls 46253187727 and 46262440884 passed every gate and promote dropped both because an image input
+// merged during the bake; production kept the 10:16Z image and the Cloud image lag passed 240 min.
+describe("auto-roll approve when the lock moved during the bake", () => {
+  const live = `${AUTO_PREFIX}6e5f123e-46251465737-1`;
+  test("a run newer than production's first image is promoted; one not newer is refused", () => {
+    expect(staleLockVerdict(46262440884, live).promote).toBe(true);
+    expect(staleLockVerdict(46251465737, live).promote).toBe(false);
+    expect(staleLockVerdict(46200000000, live).promote).toBe(false);
+  });
+  test("a hand-approved first image, no first image or no candidate run is refused", () => {
+    expect(staleLockVerdict(46262440884, "cloud-native-6fde033").promote).toBe(false);
+    expect(staleLockVerdict(46262440884, "").promote).toBe(false);
+    expect(staleLockVerdict(0, live).promote).toBe(false);
+    expect(staleLockVerdict(Number.NaN, live).promote).toBe(false);
+  });
+
+  const script = path.resolve(import.meta.dir, "../../images/cmux-vm/auto-roll.ts");
+  const runApprove = async (run: number) => {
+    const dir = mkdtempSync(path.join(tmpdir(), "auto-roll-stale-lock-"));
+    try {
+      const wrangler = path.join(dir, "wrangler.jsonc");
+      const lock = path.join(dir, "inputs.lock.json");
+      writeFileSync(wrangler, checkedIn);
+      copyFileSync(new URL("../../images/cmux-vm/inputs.lock.json", import.meta.url), lock);
+      const cand = path.join(dir, "candidate.json");
+      // The lock the image was baked from: not this one.
+      writeFileSync(cand, JSON.stringify({ snapshot_id: `sh-${"b".repeat(32)}`, lock_sha256: "1".repeat(64), run }));
+      const out = await runChild("bun", [script, "approve", "--candidate", cand, "--revision", `ci-${run}-1`, "--run", String(run), "--attempt", "1", "--wrangler", wrangler, "--lock", lock], { env: process.env });
+      return { out, first: locate(readFileSync(wrangler, "utf8"), "production").images[0]?.id ?? "" };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const liveFirst = locate(checkedIn, "production").images[0]!.id;
+  const liveRun = Number(/-([0-9]+)-[0-9]+$/u.exec(liveFirst)?.[1] ?? "0");
+
+  test("the CLI promotes a newer run's image and says the lock moved", async () => {
+    const { out, first } = await runApprove(liveRun + 1);
+    expect(out.status).toBe(0);
+    expect(out.stderr).toContain("promoted anyway");
+    expect(JSON.parse(out.stdout).staleLock).toBe(true);
+    expect(first).toMatch(new RegExp(`-${liveRun + 1}-1$`, "u"));
+  }, 60_000);
+
+  test("the CLI still exits 4 and leaves the list for a run not newer than production's first", async () => {
+    const { out, first } = await runApprove(1);
+    expect(out.status).toBe(4);
+    expect(out.stderr).toContain("not promoted");
+    expect(first).toBe(liveFirst);
+  }, 60_000);
 });

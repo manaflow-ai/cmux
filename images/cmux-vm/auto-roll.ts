@@ -371,6 +371,25 @@ export function rollback(text: string, id: string, keep: readonly string[] = [])
 }
 
 /**
+ * A lock that moved while the image baked. The roll used to drop the image whenever any image input merged during
+ * its ~50 min bake: 2026-11-29 rolls 46253187727 (10:36Z) and 46262440884 (12:28Z) passed bake, 5-clone smoke and
+ * every probe, and promote answered "nothing" both times (the 10:32Z roll commit, then cmux#67155's cmux-rd pin,
+ * moved the lock), so production kept the 10:16Z image and NOW's Cloud image lag rose past 240 min. A gated image
+ * baked from an older lock is still never older than production's first image when its roll run started after that
+ * image's run (a later run checks out a later tip, so every input is at least as new); the tip's newer inputs get
+ * their own roll (the push that moved the lock starts one, and every roll bakes the tip). So it is promoted; an image
+ * whose run is not newer than production's first auto image is still refused.
+ */
+export function staleLockVerdict(candidateRun: number, productionFirst: string): { promote: boolean; reason: string } {
+  const live = new RegExp(`^${AUTO_PREFIX}[0-9a-f]{8}-([0-9]{1,20})-[0-9]{1,4}$`, "u").exec(productionFirst);
+  if (!Number.isSafeInteger(candidateRun) || candidateRun <= 0) return { promote: false, reason: "the candidate names no run" };
+  if (!live) return { promote: false, reason: `production's first image ${productionFirst || "(none)"} is not an image roll's, so the run order says nothing` };
+  const liveRun = Number(live[1]);
+  if (candidateRun <= liveRun) return { promote: false, reason: `run ${candidateRun} is not newer than production's first image ${productionFirst}` };
+  return { promote: true, reason: `run ${candidateRun} started after production's first image ${productionFirst} (run ${liveRun}), so its inputs are never older; the tip's newer inputs roll next` };
+}
+
+/**
  * The id carries the run attempt: a re-run of a roll run bakes and gates a new snapshot, a different image, so it
  * gets its own entry rather than colliding with (and being refused as) the first attempt's id. Treating "already
  * approved" as success instead would either drop the re-run's new snapshot or need the same one, which a re-baked
@@ -874,9 +893,16 @@ async function main(argv: string[]): Promise<number> {
     const candidate = JSON.parse(readFileSync(arg(rest, "--candidate"), "utf8")) as Candidate;
     const lockText = readFileSync(lock, "utf8");
     const digest = createHash("sha256").update(lockText).digest("hex");
+    let staleLock = false;
     if (digest !== candidate.lock_sha256) {
-      console.error(`approve: the lock here (${digest.slice(0, 12)}) is not the lock the image was baked from (${candidate.lock_sha256.slice(0, 12)}); the tip moved its image inputs`);
-      return 4;
+      const moved = `approve: the lock here (${digest.slice(0, 12)}) is not the lock the image was baked from (${candidate.lock_sha256.slice(0, 12)}); the tip moved its image inputs`;
+      const verdict = staleLockVerdict(candidate.run, locate(readFileSync(wrangler, "utf8"), "production").images[0]?.id ?? "");
+      if (!verdict.promote) {
+        console.error(`${moved}; not promoted: ${verdict.reason}`);
+        return 4;
+      }
+      console.error(`${moved}; promoted anyway: ${verdict.reason}`);
+      staleLock = true;
     }
     const rolled = rolledImage(candidate, arg(rest, "--revision"), pinnedCmuxTui(lockText), arg(rest, "--run"), arg(rest, "--attempt"));
     // The list is deployed with the Worker source beside it (cmux's, or cmux-platform's copy with --wrangler). A
@@ -894,7 +920,7 @@ async function main(argv: string[]): Promise<number> {
     const { text, previousFirst, large } = approve(before, entry, pinsFrom(rest), rolloutPct);
     writeFileSync(wrangler, text);
     if (entry.large !== undefined && !large) console.error(`approve: ${entry.id} is listed without its large image: staging's VM_BOOT_IMAGES would pass ${MAX_BYTES} bytes with it`);
-    console.log(JSON.stringify({ image: { id: entry.id, revision: entry.revision, snapshotId: entry.snapshotId }, previousFirst, large, rolloutPct: rolloutPct ?? 100 }, null, 2));
+    console.log(JSON.stringify({ image: { id: entry.id, revision: entry.revision, snapshotId: entry.snapshotId }, previousFirst, large, rolloutPct: rolloutPct ?? 100, staleLock }, null, 2));
     return 0;
   }
   if (command === "rollback") {
