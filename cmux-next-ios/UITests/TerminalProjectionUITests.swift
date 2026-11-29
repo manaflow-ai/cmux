@@ -368,8 +368,10 @@ final class TerminalProjectionUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(2.5))
         assertHeader("keyboard down, one-line composer")
 
-        let keyboardKey = app.buttons["terminal.key.keyboard"]
-        XCTAssertTrue(keyboardKey.waitForExistence(timeout: 5), "keyboard key\n\(app.debugDescription)")
+        // The toolbar's Show/Hide Keyboard: the key row's keyboard key shows only
+        // over the keyboard (#53325), so it can't raise it.
+        let keyboardKey = app.buttons["terminal.keyboardToggle"]
+        XCTAssertTrue(keyboardKey.waitForExistence(timeout: 5), "keyboard toggle\n\(app.debugDescription)")
         keyboardKey.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "keyboard up")
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
