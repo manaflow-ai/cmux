@@ -1979,8 +1979,8 @@ jobs:
       - name: Red on the base right now?
         id: decide
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_TOKEN_FALLBACK: ${{ steps.base-red-token.outputs.token }}
+          GH_TOKEN: ${{ steps.base-red-token.outputs.token || github.token }}
+          GH_TOKEN_FALLBACK: ${{ steps.base-red-token.outputs.token && github.token || '' }}
         run: |
           trap 'rm -rf .base-red-verdict' EXIT
           python3 -I .base-red-src/scripts/ci/base_red_skip.py decide --workflow cmux-next-guards.yml --job "tooling-tests" \

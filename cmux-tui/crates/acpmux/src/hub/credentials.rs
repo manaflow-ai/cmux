@@ -146,7 +146,8 @@ impl Hub {
         let launch = session.launch_env.lock().unwrap_or_else(|e| e.into_inner());
         let Some(env) = launch.as_ref() else { return false };
         let pairs: Vec<_> = env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-        crate::agent_credentials::recovered_from_launch(&pairs).as_ref() == Some(credential)
+        crate::agent_credentials::recovered_from_launch(&pairs)
+            .is_some_and(|launched| credential.launches_as(&launched))
     }
 
     /// A hibernated agent, or an old live agent waiting for quiet, does not carry the newest

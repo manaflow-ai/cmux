@@ -134,6 +134,7 @@ jobs:
             /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/MetricTunables.swift
             /Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
             /web/data/model-catalog/
+            /web/services/upstreamError.ts
             /release-notes/next/highlights/
             /first-party-apps/*/preview/scenes.json
             scripts/ci/toolchain-r2.sh
@@ -249,6 +250,7 @@ jobs:
             /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/MetricTunables.swift
             /Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
             /web/data/model-catalog/
+            /web/services/upstreamError.ts
             /release-notes/next/highlights/
             /first-party-apps/*/preview/scenes.json
             scripts/ci/toolchain-r2.sh
@@ -491,6 +493,7 @@ jobs:
             /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/MetricTunables.swift
             /Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
             /web/data/model-catalog/
+            /web/services/upstreamError.ts
             /release-notes/next/highlights/
             /first-party-apps/*/preview/scenes.json
             scripts/ci/toolchain-r2.sh
