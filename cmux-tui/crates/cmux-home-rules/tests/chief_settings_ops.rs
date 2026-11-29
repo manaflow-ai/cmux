@@ -447,7 +447,11 @@ fn a_live_screen_rides_out_a_few_failed_status_reads() {
         "computerSection",
         json!({ "section": back["section"], "shown": true, "showsPicture": false }),
     );
-    assert_eq!(blank["shows"], json!("keepUnavailable"), "a screen with no picture has nothing to keep");
+    assert_eq!(
+        blank["shows"],
+        json!("keepUnavailable"),
+        "a screen with no picture has nothing to keep"
+    );
 }
 
 #[test]

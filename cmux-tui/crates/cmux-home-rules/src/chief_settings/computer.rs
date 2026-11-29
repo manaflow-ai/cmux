@@ -284,8 +284,7 @@ pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "computerSection" => {
             let parsed: SectionRequest = ops::parse(request)?;
-            let (section, shows) =
-                section_after(
+            let (section, shows) = section_after(
                 parsed.section,
                 parsed.status.as_ref(),
                 parsed.paid,
