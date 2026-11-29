@@ -1,0 +1,28 @@
+{
+  "title": "Archived workspaces stay in their group, last and dimmed (restored after cmux#51734)",
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "Loose workspace Notes", "cmux": ["workspace", "new", "--name", "Notes"], "shot": false, "wait": 1},
+    {"title": "Loose workspace Inbox", "cmux": ["workspace", "new", "--name", "Inbox"], "shot": false, "wait": 1},
+    {"title": "A group Design with its first workspace", "cmux": ["action", "run", "workspace.newInNewGroup", "--name", "Design"], "shot": false, "wait": 2},
+    {"title": "Second member", "cmux": ["action", "run", "workspaceGroup.newWorkspace"], "shot": false, "wait": 1},
+    {"title": "Third member", "cmux": ["action", "run", "workspaceGroup.newWorkspace"], "shot": false, "wait": 1},
+    {"title": "Fourth member", "cmux": ["action", "run", "workspaceGroup.newWorkspace"], "shot": false, "wait": 1},
+    {"title": "Fifth member", "cmux": ["action", "run", "workspaceGroup.newWorkspace"], "shot": false, "wait": 2},
+    {"title": "Before: Design holds five live workspaces, nothing dimmed", "wait": 2},
+    {"title": "Select the third member", "cmux": ["action", "run", "prevSidebarTab"], "shot": false, "wait": 1},
+    {"title": "Select the third member (2)", "cmux": ["action", "run", "prevSidebarTab"], "shot": false, "wait": 1},
+    {"title": "Archive it: it stays in Design, moves to the end and draws dimmed, still selected", "cmux": ["action", "run", "workspace.toggleArchive"], "wait": 3},
+    {"title": "Select the member above it", "cmux": ["action", "run", "prevSidebarTab"], "shot": false, "wait": 1},
+    {"title": "Select the member above it (2)", "cmux": ["action", "run", "prevSidebarTab"], "shot": false, "wait": 1},
+    {"title": "Archive a second one: both sit at the end of Design, dimmed, in archive order", "cmux": ["action", "run", "workspace.toggleArchive"], "wait": 3},
+    {"title": "Select a live member", "cmux": ["action", "run", "prevSidebarTab"], "shot": false, "wait": 1},
+    {"title": "A live member selected: the archived rows stay dimmed at the end", "cmux": ["action", "run", "prevSidebarTab"], "wait": 3},
+    {"title": "Archive the loose Inbox: it moves to the end of the loose rows, dimmed", "cmux": ["action", "run", "workspace.selectFirst"], "shot": false, "wait": 1},
+    {"title": "Select Inbox", "cmux": ["action", "run", "nextSidebarTab"], "shot": false, "wait": 1},
+    {"title": "Select Inbox (2)", "cmux": ["action", "run", "nextSidebarTab"], "shot": false, "wait": 1},
+    {"title": "Inbox archived: last of the loose rows, dimmed", "cmux": ["action", "run", "workspace.toggleArchive"], "wait": 3},
+    {"title": "Unarchive Inbox: back in its place", "cmux": ["action", "run", "workspace.toggleArchive"], "wait": 3},
+    {"title": "Settings > Sidebar > Archived Workspaces still lists the archived ones", "cmux": ["action", "run", "openSettings", "--section", "sidebar"], "wait": 3}
+  ]
+}
