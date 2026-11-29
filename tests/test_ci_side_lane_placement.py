@@ -29,6 +29,9 @@ WORKFLOWS = ROOT / ".github/workflows"
 SIDE = "glaeda-side-std-xcode-26.6"
 STD = "glaeda-std-xcode-26.6"
 FALLBACK = "blacksmith-6vcpu-macos-26"
+# fromJSON(vars.RUNNER_POOLS).macos_26_large: the pool's live member, read from .github/runners.json. Since #65114
+# (2026-11-28) that is 6 vCPU: the 12 vCPU label held 18 queued jobs, oldest 238 min, so it is no longer a member.
+MACOS_26_LARGE = json.loads((ROOT / ".github/runners.json").read_text())["pools"]["macos_26_large"]["members"][0]
 CMUX_MAC = "cmux-mac"  # the one own-branch Mac label, behind vars.CI_OVERFLOW_MAC
 NIGHTLY_POOL = "glaeda-trusted-light-xcode-26.6"
 NIGHTLY_RUNNER = "glaeda-runner-cmux22-nightly-next"
@@ -2160,7 +2163,7 @@ class CmuxNextWiring(unittest.TestCase):
     def test_pr_tests_take_only_their_allocated_overflow_or_retry_route(self):
         jobs = self.workflow()["jobs"]
         for name in GUI_JOBS:
-            for output, expected in (("blacksmith_12_jobs", "blacksmith-12vcpu-macos-26"),
+            for output, expected in (("blacksmith_12_jobs", MACOS_26_LARGE),
                                      ("blacksmith_6_jobs", FALLBACK)):
                 context = self.context(runner=STD)
                 context["needs"][self.PLACEMENT]["outputs"].update(
@@ -2706,7 +2709,7 @@ class AppFfiBuildPlacement(unittest.TestCase):
     """
 
     PROMOTE = "glaeda-promote-side-trusted-std-xcode-26.6"
-    LARGE = "blacksmith-12vcpu-macos-26"
+    LARGE = MACOS_26_LARGE  # the 12 vCPU slot's route: fromJSON(vars.RUNNER_POOLS).macos_26_large
 
     def workflow(self) -> dict:
         return yaml.safe_load((WORKFLOWS / "app-ffi-release.yml").read_text())
