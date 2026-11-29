@@ -2423,7 +2423,7 @@ class MacJobTest(unittest.TestCase):
         # Leo, 2026-11-25: "stop waiting on ci to get these fucking things in" (the Mac queue was 175 deep).
         canary = ci_steps.load().steps["swift-canary"]
         self.assertEqual(canary.job, "linux")
-        self.assertTrue(canary.alone)
+        self.assertTrue(canary.remote)  # its fleet wait runs beside the other linux steps
         self.assertIn("scripts/ci/fleet_compile_result.py", canary.run)
         self.assertIn("--phase app-debug", canary.run)
         self.assertNotIn("swift build", canary.run)
