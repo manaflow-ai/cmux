@@ -155,6 +155,30 @@ for line in sys.stdin:
 flush()
 for f, c in inc.most_common(60): print("%5.1f%% %s" % (100.0 * c / max(total, 1), f))
 ' | sed "s/^/PERF-INCL n=$n /"
+    # Each sample charged to its nearest named acpmux function (leaf first), and the kernel/libc leaves by who calls
+    # them: which acpmux code pays for the malloc, the path walks (__d_lookup_rcu) and the map drops.
+    sudo -n perf script -i "$run/perf.data" -F ip,sym 2>/dev/null | python3 -I -c '
+import sys, collections, re
+near = collections.Counter(); pair = collections.Counter(); total = 0; stack = []
+name = re.compile(r"^<?(acpmux|cmux_[a-z_]+)::")
+def flush():
+    global total
+    if not stack: return
+    total += 1
+    own = next((f for f in stack if name.match(f)), "(none)")
+    near[own] += 1
+    pair[(stack[0][:50], own)] += 1
+    stack.clear()
+for line in sys.stdin:
+    line = line.strip()
+    if not line: flush(); continue
+    parts = line.split(None, 1)
+    if len(parts) < 2: continue
+    stack.append(re.sub(r"::h[0-9a-f]{16}$", "", re.sub(r"\+0x[0-9a-f]+$", "", parts[1]))[:150])
+flush()
+for f, c in near.most_common(40): print("NEAR %5.1f%% %s" % (100.0 * c / max(total, 1), f))
+for (leaf, f), c in pair.most_common(40): print("LEAF %5.1f%% %s <- %s" % (100.0 * c / max(total, 1), leaf, f))
+' | sed "s/^/PERF-BY n=$n /"
     sudo -n chmod a+r "$run/perf.data" 2>/dev/null || true
   fi
   tail -n 5 "$run/drive.log" | sed "s/^/DRIVE n=$n /"
