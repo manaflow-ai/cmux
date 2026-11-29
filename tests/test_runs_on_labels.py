@@ -63,7 +63,10 @@ def mutate(text: str, node, key: str, value: str) -> str:
 
 # (workflow, how to read the runs-on, where it lives, the values each described variable may hold)
 SITES = (
-    ("cmux-tui-artifacts.yml", daemon_runs_on, (_daemon_job, "runs-on"), {}),
+    # vars.CI_OVERFLOW_LINUX: the overflow switch's Linux label (cmux-tui-artifacts.yml's daemon-tests note): Blacksmith
+    # Linux while the pool is overflowed, else unset and the persistent pool's label follows.
+    ("cmux-tui-artifacts.yml", daemon_runs_on, (_daemon_job, "runs-on"),
+     {"CI_OVERFLOW_LINUX": {"blacksmith-4vcpu-ubuntu-2404"}}),
     ("cmux-tui.yml", lint_runner, (_lint_row, "runner"), {"LINUX_RUNNER": linux_runner_values()}),
 )
 
