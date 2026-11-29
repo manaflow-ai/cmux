@@ -1,9 +1,9 @@
 //! Control protocol server over Unix JSON-lines and WebSocket text frames.
 //!
 //! This is the attach surface for external frontends (the cmux app, the
-//! bundled `cmux-tui attach` client, scripts). Unix uses one JSON message
-//! per line and WebSocket uses one JSON message per text frame. Two commands
-//! additionally turn the connection full-duplex:
+//! bundled `cmux-tui attach` client, scripts). Unix sends one JSON message
+//! per line, WebSocket one per text frame. Two commands make the connection
+//! full-duplex:
 //!
 //! - `subscribe` — the server pushes `{"event":...}` lines (tree-changed,
 //!   surface-output, surface-exited, title-changed, bell) interleaved
@@ -140,7 +140,7 @@ mod agent_cli_job;
 #[cfg(unix)]
 mod agent_inventory;
 #[cfg(unix)]
-mod agent_session_attach;
+pub(crate) mod agent_session_attach;
 #[cfg(unix)]
 mod machine_chats;
 #[cfg(unix)]
@@ -183,7 +183,6 @@ pub(crate) use input_qos::current_thread_qos as current_input_thread_qos;
 pub(crate) use input_qos::raise_this_thread as raise_input_thread_qos;
 mod line_connection;
 mod line_value;
-pub(crate) mod tree_reply_flight;
 pub(crate) mod tree_reply_text;
 use command_args::{
     parse_direction, parse_split_dir, parse_zoom_mode, present_nullable, workspace_mutation,
@@ -210,6 +209,7 @@ mod browser_host_command;
 mod browser_profiles;
 pub(crate) mod clipboard_read;
 mod close_tabs_command;
+use close_tabs_command::batch_close_terminals_json;
 mod cloud_attachments;
 mod cloud_conversations;
 pub mod cloud_host_replica;
@@ -239,8 +239,6 @@ mod frontend_browser_history;
 mod history_search;
 mod icon_assets;
 mod launch_snapshot;
-#[cfg(unix)]
-pub(crate) mod machine_state_push;
 pub(crate) use launch_snapshot::{
     LAUNCH_SNAPSHOT_FILE, LaunchSnapshotFlush, MAX_LAUNCH_SNAPSHOT_BYTES,
 };
@@ -249,6 +247,8 @@ mod carrier_role;
 #[cfg(unix)]
 mod native_owner;
 mod new_screen;
+#[cfg(unix)]
+mod owner_phone;
 mod personal;
 #[cfg(unix)]
 mod phone_carrier;
@@ -347,7 +347,10 @@ pub use attach_output_coalesce::ATTACH_OUTPUT_COALESCE_CAPABILITY;
 mod terminal_snapshot;
 use terminal_snapshot::{attach_overflow_json, handle_attach_send_error, report_attach_overflow};
 mod capabilities;
-pub use capabilities::{build_capabilities, static_capabilities};
+pub use capabilities::{
+    TAB_CREATE_BROWSER_AFTER_CAPABILITY, TAB_CREATE_TERMINAL_AFTER_CAPABILITY, build_capabilities,
+    static_capabilities,
+};
 mod daemon_build;
 #[cfg(test)]
 use crate::socket_path::default_socket_path_in_runtime_dir;
@@ -1037,6 +1040,8 @@ enum Command {
     /// connections only; read-only: it saves nothing (`cmux gc` saves the
     /// unowned-host sightings).
     ProcessCensus,
+    /// `cmux live auto` (live_auto.rs). Trusted local connections only.
+    LiveAuto(crate::live_auto::Params),
     /// `terminal-command-history-v1`, trusted local only (server/command_history.rs).
     SetTerminalCommandHistory(command_history::SetParams),
     ListTerminalCommands(command_history::ListParams),
@@ -2025,6 +2030,14 @@ enum Command {
         #[serde(default)]
         stats: bool,
     },
+    /// The app's report of what it did with a notification's banner (shown, or
+    /// suppressed and why); `list-notifications` rows carry it as `delivery`.
+    RecordNotificationDelivery {
+        notification: u64,
+        desktop: String,
+        #[serde(default)]
+        reason: Option<String>,
+    },
     /// Pin or unpin a tab placement; pinned tabs sort first in their pane.
     SetTabPinned {
         surface: SurfaceId,
@@ -2170,6 +2183,8 @@ enum Command {
     CloudSelfhostInfo(cloud_conversations::NoParams),
     /// The cloud environment editor; the signed-in person only.
     CloudEnvironment(cloud_conversations::EnvironmentParams),
+    /// The person's own vault (`/v1/vault/env`, `/v1/vault/grants`) for Settings › Environment.
+    VaultEnv(cloud_conversations::EnvironmentParams),
     CloudConversationSnapshot(cloud_conversations::SnapshotParams),
     CloudConversationHistory(cloud_conversations::HistoryParams),
     CloudConversationThread(cloud_conversations::ThreadParams),
@@ -2785,21 +2800,6 @@ fn resolve_tab_refs(mux: &Mux, refs: &[TabRef]) -> anyhow::Result<Vec<SurfaceId>
 /// Upper bound on one `close-tabs` request; larger sets split into several.
 const MAX_CLOSE_TABS_SURFACES: usize = 4096;
 
-fn batch_close_terminals_json(outcome: &crate::mux::BatchCloseOutcome) -> Value {
-    Value::Array(
-        outcome
-            .terminals()
-            .into_iter()
-            .map(|terminal| {
-                json!({
-                    "terminal_id": terminal.terminal_id,
-                    "terminal_incarnation": terminal.terminal_incarnation,
-                })
-            })
-            .collect(),
-    )
-}
-
 /// A client transaction id: opaque, 1-128 printable ASCII characters.
 fn validate_client_transaction(transaction: Option<&str>) -> anyhow::Result<()> {
     if let Some(transaction) = transaction {
@@ -3028,8 +3028,6 @@ const CLIENT_DETACH_WRITE_TIMEOUT: Duration = Duration::from_millis(100);
 const CONNECTION_SURFACE_QUEUE_CAPACITY: usize = 256;
 const CONNECTION_SURFACE_QUEUE_BYTE_CAPACITY: usize = 16 * 1024 * 1024;
 const CONNECTION_SURFACE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
-const SERVER_SURFACE_WORKER_CAPACITY: usize = 16;
-const SERVER_SURFACE_RETAINED_BYTE_CAPACITY: usize = 16 * 1024 * 1024;
 /// The stack of a resource stream's or a detached wait's worker thread. No
 /// count bounds them: each one's cost is this stack (virtual; the pages it
 /// touches are its RSS), its socket's share of the connection's outbound byte
@@ -3042,11 +3040,14 @@ const RESOURCE_WORKER_STACK_BYTES: usize = 256 * 1024;
 const EVENT_SUBSCRIPTIONS_PER_CLIENT_CAPACITY: usize = 32;
 const EVENT_SUBSCRIPTIONS_SERVER_CAPACITY: usize = 1024;
 
-mod worker_admission;
-pub(crate) use worker_admission::ServerSurfaceOperationAdmission;
-use worker_admission::{
+pub(crate) use crate::worker_admission::ServerSurfaceOperationAdmission;
+use crate::worker_admission::{
     ResourceWorkerAdmission, ResourceWorkerAdmissionError, ResourceWorkerPermit,
     ServerSurfaceAdmissionError, ServerSurfaceBytesPermit,
+};
+#[cfg(test)]
+use crate::worker_admission::{
+    SERVER_SURFACE_RETAINED_BYTE_CAPACITY, SERVER_SURFACE_WORKER_CAPACITY,
 };
 
 mod render_service;

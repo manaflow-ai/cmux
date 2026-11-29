@@ -66,9 +66,9 @@ pub(crate) async fn host_health_with(
         "arch": std::env::consts::ARCH,
         // What kind of device this is (`cmux-device-kind`: `mac-mini`, `linux-server`), so every
         // view of a machine draws its own glyph; read once per process.
-        "device": cmux_device_kind::this_device().kind.as_str(),
+        "device": cmux_device_kind::shown_kind().as_str(),
         // The SF Symbol that kind draws, so a native view names it without a table of its own.
-        "deviceSymbol": cmux_device_kind::this_device().kind.symbol(),
+        "deviceSymbol": cmux_device_kind::shown_kind().symbol(),
         "cpus": std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
         "liveSessions": hub.live_session_count(),
         "uptimeSecs": crate::store::now_ms().saturating_sub(hub.started_at) / 1000,
@@ -115,6 +115,13 @@ pub(crate) async fn host_health_with(
     // What `_acpmux/autocloud_enroll` saved wins over the settings key (`Enrollment::resolve`).
     let saved = hub.config.read().await.auto_cloud_enroll.clone();
     v.set("autoCloud", json!(crate::autocloud_enroll::report_now(saved.as_ref())));
+    // A Claude session started here from another machine would fail at create with no sign-in
+    // (`claude_cloud_auth::remote_sign_in_missing`): said only when so, so an older reader and a
+    // host that can run one read the same. The automatic pick leaves the host out of a Claude
+    // start (`placement::claude_signin_refusal`).
+    if crate::claude_cloud_auth::remote_sign_in_missing_here() {
+        v.set("signIn", json!({"claude": {"remote": false}}));
+    }
     // What the machine health loop found wrong and could not fix
     // (`machine_health.rs`); none on a machine without the loop.
     if let Some(problems) = super::machine_health::problems().await {

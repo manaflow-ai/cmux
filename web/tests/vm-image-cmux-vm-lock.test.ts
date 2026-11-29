@@ -66,7 +66,12 @@ describe("images/cmux-vm/inputs.lock.json", () => {
     expect(lock.programs.map((p) => p.name).sort()).toEqual([...KNOWN_PROGRAMS, "cmux-cua", "chrome-for-testing", "cmux-browser-host", "agent-desktop", "cmux-rd", "optchat-chief"].sort());
     expect(lock.apt.ubuntu.uri).toContain(lock.apt.ubuntu.snapshot);
     expect(lock.apt.ubuntu.snapshot).toBe("20261122T000000Z");
-    expect(profileLinks(lock).map((l) => l.command)).toContain("cr");
+    // An alias link (acpmux is the cmux-tui binary); CodeRouter's `cr` left the image (Leo, 2026-11-25:
+    // "For cmux next, just rip it out for now then").
+    const commands = profileLinks(lock).map((l) => l.command);
+    expect(commands).toContain("acpmux");
+    expect(commands).not.toContain("cr");
+    expect(commands).not.toContain("coderouter");
   });
 
   test("Claude Code is the devbox Dockerfile's pin, so the native image never ships an older one", () => {
@@ -602,10 +607,11 @@ describe("cmux-rd (the cmux.rd/1 Linux host, role desktop; release cmux-rd-v<V> 
     }
   });
 
-  test("0.2.9 is pinned from release cmux-rd-v0.2.9 (#50463, run 45160613949) by URL, sha256, size and checksums.txt, baked in role desktop", () => {
+  test("0.2.10 is pinned from release cmux-rd-v0.2.10 (#63946, run 46234105091) by URL, sha256, size and checksums.txt, baked in role desktop", () => {
     const pinned = readInputsLock().programs.find((p) => p.name === "cmux-rd")!;
-    expect(pinned).toMatchObject({ ...cmuxRdReleaseShape("0.2.9"), sha256: "09e4120d8428b2e7ce626e14dbbbb74e29f0a36c2ce5b4080c958fca4496305e", size: 10234313 });
-    expect(pinned.pendingRelease).toBeUndefined();
+    expect(pinned).toMatchObject({ ...cmuxRdReleaseShape("0.2.10"), sha256: "d806b41d4d3940743592b8debe728afe8d7e4f0bcf46be19066ab114c3c1a11c", size: 13309333 });
+    // cmux-rd 0.2.11 (the WM-race fix) releases from its own merge commit; the PR that pins it clears this marker.
+    expect(pinned.pendingRelease).toBe("0.2.11");
     expect(pinned.firstUse).toBeUndefined();
     expect(bakedPrograms(readInputsLock()).map((p) => p.name)).toContain("cmux-rd");
   });

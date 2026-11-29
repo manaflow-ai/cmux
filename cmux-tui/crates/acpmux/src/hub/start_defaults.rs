@@ -138,6 +138,19 @@ pub(super) struct StartValue {
     pub source: StartSource,
 }
 
+/// The effort the person picked (a Settings row or their saved pick) that the
+/// model the chat starts on does not offer. The chat starts on the model's own
+/// level instead, the model stays as picked, and the pick itself is kept: the
+/// app shows the mismatch on the effort chip (`start.effortUnfit`) and the chat
+/// logs it (`start_default_skipped`) instead of changing anything silently
+/// (Leo 2026-11-28: "never silently change the model when reasoning effort is
+/// unsupported; show the incompatibility and keep the human's choice").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct UnfitEffort {
+    pub effort: String,
+    pub model: String,
+}
+
 fn usable(value: &str) -> bool {
     !value.is_empty() && value.len() <= MAX_VALUE && value != "default"
 }
@@ -280,7 +293,7 @@ impl Hub {
         profile: &HarnessProfile,
         saved: &crate::config::SessionDefaults,
         model: Option<&str>,
-    ) -> (Option<StartValue>, Option<StartValue>) {
+    ) -> (Option<StartValue>, Option<StartValue>, Option<UnfitEffort>) {
         let curated = super::models_view::curated_for(&self.catalog, agent, profile);
         // The harness's own config, read (blocking file IO) only when the request and the saved
         // pick leave a value open.
@@ -353,6 +366,16 @@ impl Hub {
             |m: &str| curated.as_ref().is_none_or(|c| c.models.iter().any(|x| x.id == m));
         let fits =
             |e: &String| runs.is_none_or(described) && effort_fits(curated.as_ref(), runs, e);
+        // The person's own level (Settings row, else saved pick) when the model the chat starts
+        // on is one the catalog describes and does not offer it: reported, never dropped quietly.
+        let unfit =
+            chosen.effort.clone().or_else(|| saved.effort.clone()).filter(|e| usable(e)).and_then(
+                |e| {
+                    let m = runs.filter(|m| described(m))?;
+                    (!effort_fits(curated.as_ref(), Some(m), &e))
+                        .then(|| UnfitEffort { effort: e, model: m.to_owned() })
+                },
+            );
         let start_effort = chosen
             .effort
             .clone()
@@ -379,7 +402,7 @@ impl Hub {
                     .and_then(|m| m.default_effort.clone())
                     .map(|value| StartValue { value, source: StartSource::Catalog })
             });
-        (start_model, start_effort)
+        (start_model, start_effort, unfit)
     }
 
     /// The model ids `agent` itself reported (its last session or probe);
@@ -415,8 +438,8 @@ impl Hub {
             return None;
         }
         let pinned = profile.model.clone();
-        let (model, effort) = self.start_defaults(agent, profile, &saved, pinned.as_deref());
-        let model = match pinned {
+        let (model, effort, unfit) = self.start_defaults(agent, profile, &saved, pinned.as_deref());
+        let model = match pinned.clone() {
             Some(value) => Some(StartValue { value, source: StartSource::Profile }),
             None => model,
         };
@@ -424,7 +447,7 @@ impl Hub {
             Some(value) => Some(StartValue { value: value.clone(), source: StartSource::Profile }),
             None => effort,
         };
-        if model.is_none() && effort.is_none() {
+        if model.is_none() && effort.is_none() && unfit.is_none() {
             return None;
         }
         let mut v = json!({});
@@ -432,9 +455,33 @@ impl Hub {
             v.set("model", json!(m.value));
             v.set("modelSource", json!(m.source.as_str()));
         }
+        // A profile's own effort pins it: nothing of the person's was passed over.
+        let unfit = unfit.filter(|_| profile.effort.is_none());
         if let Some(e) = effort {
             v.set("effort", json!(e.value));
             v.set("effortSource", json!(e.source.as_str()));
+        }
+        if let Some(u) = unfit {
+            v.set("effortUnfit", json!({"effort": u.effort, "model": u.model}));
+        }
+        // New Tab's own start model (Leo 2026-11-27: "it should purely just be new tab"): the one
+        // above without the saved default a pick in a chat rewrites (`note_pick`), so a chat's pick
+        // never becomes New Tab's model. Settings rows and the profile still decide it. Sent only
+        // when it differs; the page then asks for it by name.
+        if pinned.is_none() && saved.model.is_some() {
+            let own = crate::config::SessionDefaults { model: None, effort: None, ..saved.clone() };
+            let (new_tab, _, _) = self.start_defaults(agent, profile, &own, None);
+            let shown = v.get("model").and_then(Value::as_str);
+            match new_tab {
+                Some(m) if shown == Some(m.value.as_str()) => {}
+                Some(m) => {
+                    v.set("newTab", json!({"model": m.value, "modelSource": m.source.as_str()}));
+                }
+                // Nothing below the saved pick names a model: New Tab names none either.
+                None => {
+                    v.set("newTab", json!({}));
+                }
+            }
         }
         Some(v)
     }

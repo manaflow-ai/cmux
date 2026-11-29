@@ -221,6 +221,16 @@ pub struct SessionMeta {
     /// Ephemeral so this does not change the stored session format.
     #[serde(skip)]
     pub title_thin: bool,
+    /// How this daemon run's `session/new` got its agent: `warm` (it took a pooled agent),
+    /// `cold` (a pooled shape that found none ready) or `unshaped` (a start the pool never
+    /// serves). The create's answer carries it (`startPool`), so a Cloud start's `session_new`
+    /// phase says whether it paid the agent boot (goal `cloud-instant-start`). Never stored.
+    #[serde(skip)]
+    pub start_pool: Option<&'static str>,
+    /// For an `unshaped` start, the pool rules it failed, comma-joined (`lifecycle.rs` `failed`):
+    /// `not_person`, `session_env`, `route`, ... The answer carries it (`startPoolWhy`). Never stored.
+    #[serde(skip)]
+    pub start_pool_why: Option<String>,
     #[serde(default)]
     pub last_prompt: Option<String>,
     #[serde(default)]
@@ -231,6 +241,11 @@ pub struct SessionMeta {
     pub turn_count: u64,
     #[serde(default)]
     pub usage: Option<Value>,
+    /// Absolute deadline of an open cold inbox batch. Compaction warms `usage` before
+    /// delivery, so a daemon restart must restore this deadline rather than open another
+    /// window from the new usage. None in older stores and after the batch is consumed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cold_batch_due: Option<u64>,
     /// Claude Code's newest /context breakdown (`claude_stdio::context_breakdown`),
     /// sent after each turn; none from any other harness.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -359,6 +374,10 @@ pub struct SessionMeta {
     /// before the restart, and the wake's log says how long it slept.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub hibernated_ms: u64,
+    /// Its last gaps between one turn's end and the next one's start, ms, oldest first
+    /// (`hub/residency.rs` `Rhythm`): kept so `adaptive-v1` knows its rhythm after a restart.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub idle_gaps_ms: Vec<u64>,
     /// Who closed the chat last, why, and whether its work was done (`close_why.rs`): kept on
     /// every close, so a closed row (`close`) says what closed it after its log is compacted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -403,6 +422,11 @@ pub struct SessionMeta {
     /// its harness never spawns with a preset's args or system prompt.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub remote_origin: bool,
+    /// The owner's Mac gave this chat a launch credential (`agent_credentials.rs`): a fact, never
+    /// the value or its name. The credential itself lives in memory only, so a chat that says this
+    /// and holds none lost it to a daemon restart, which its sign-in failure says (cmux#57418).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub owner_credential: bool,
     /// A remote-origin session whose caller asked for the VM boundary
     /// (`hub/vm_boundary.rs`): its Claude Code runs without the platform
     /// sandbox while this machine takes the boundary. A fork or sub-session
@@ -484,6 +508,13 @@ pub struct SessionMeta {
     /// `sessionCostUsd` its last priced turn carried. A fork starts its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_cost_usd: Option<f64>,
+    /// The last turn's context and end, and the chat's cache rebuild total so far
+    /// (`hub/cache_rebuild.rs`). A fork starts its own.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::hub::cache_rebuild::CacheRebuildState::is_empty"
+    )]
+    pub cache_rebuild: crate::hub::cache_rebuild::CacheRebuildState,
     /// The pull requests this session's `gh pr create` calls printed (`hub/pull_requests.rs`),
     /// once each, oldest first. A fork starts with none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -504,6 +535,12 @@ pub struct SessionMeta {
     /// recently touched dropped first. A fork starts with none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub touched_files: Vec<crate::touched_files::TouchedFile>,
+    /// Its taint letters (RFD 0179 idea 11, `hub/taint.rs`): each unusual thing its tool calls
+    /// did (a guard override, a forced rerun, an admin merge), by letter, with when it was first
+    /// seen (Unix ms). Kept for the session's life, like a kernel's taint mask. A fork starts
+    /// with none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub taint: BTreeMap<String, u64>,
     /// The session whose agent started this one with its `start_session`
     /// tool (`hub/subsessions.rs`), with its short name and depth. `None`
     /// for a session a person or client started. Never copied to a fork.

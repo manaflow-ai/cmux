@@ -72,6 +72,7 @@ class Ctx:
     raw_cli: Path | None = None
     version_seq: int = 0
     mcp_config: Path | None = None
+    cu_host: str | None = None
     # The side-instance copy and its pid file (none with --cli): a row that relaunches the copy needs both.
     app: Path | None = None
     pid_file: Path | None = None
@@ -335,9 +336,12 @@ def row_chat_widget(ctx: Ctx) -> dict:
     routing = row_chat_widget_routes(ctx)
     fixture = load("ext_rows_chat_widget", ROOT / "scripts/measure/ext-rows-chat-widget.py")
     drawing = fixture.row_chat_widget_drawn(ctx, sys.modules[__name__])
+    # The drawing is unproven (not missing) only when its fixture says so: a gesture it cannot make unattended.
+    unproven = drawing.get("unproven")
     return {"checks": {**{f"route_{key}": value for key, value in routing["checks"].items()},
-                       **drawing["checks"], "drawing_checks_present": bool(drawing["checks"])},
-            "routing": routing, "drawing": drawing}
+                       **drawing["checks"], **({} if unproven else {"drawing_checks_present": bool(drawing["checks"])})},
+            "routing": routing, "drawing": drawing,
+            **({"unproven": unproven, "skipped_checks": drawing.get("skipped_checks") or {}} if unproven else {})}
 
 
 row_chat_widget.needs_app = True
@@ -346,24 +350,42 @@ row_chat_widget.needs_app = True
 def row_newtab(ctx: Ctx) -> dict:
     """The New Tab page (#42998): with `tabs.newTabApp` naming a `cmux.newtab/1` app (`cmux settings set`), a
     new tab mounts it: the window's `apps.views` holds a cmux.newtab/1 view with its words, and the render
-    export ran (`apps-logs`)."""
+    export ran (`apps-logs`). A saved change to its script then shows in that open page, with no new tab and
+    no relaunch (`save_changed_page`)."""
     word = f"{ctx.token} new tab"
     install = install_customize(ctx, {
         "name": "Rows new tab", "description": "A New Tab page.", "runtime": {"main": "main.js"},
         "implements": {"cmux.newtab/1": {"export": "renderNewTab", "title": "Rows new tab", "symbol": "house"}}},
-        {"main.js": ("function renderNewTab() {\n"
-                     f"  console.log({json.dumps(word)} + ' rendered')\n"
-                     f"  return VStack([Panel({{ title: 'Rows' }}, [Text({json.dumps(word)})])])\n}}\n"
-                     "globalThis.__cmuxAppExports = { renderNewTab }\n")})
+        {"main.js": newtab_script(word)})
     setting = ctx.ext(["settings", "set", "tabs.newTabApp", CUSTOMIZE_APP], timeout=30)
     opened = ctx.rpc("action.run", {"action": "workspace.newAtBottom", "focus": True}, timeout=30)
     shown = wait_for(lambda: [v for v in views(ctx, "cmux.newtab/1")
                               if any(word in t for t in v.get("texts") or [])], wait=20)
     logged = logs_with(ctx, word, wait=5)
+    # The hot-reload half: one saved change to the page's script, and the New Tab page already open shows it,
+    # with no new tab opened and the copy the same process (no relaunch).
+    saved_word, pid_before = f"{ctx.token} saved tab", app_pid(ctx)
+    resave = install_customize(ctx, {
+        "name": "Rows new tab", "description": "A New Tab page.", "runtime": {"main": "main.js"},
+        "implements": {"cmux.newtab/1": {"export": "renderNewTab", "title": "Rows new tab", "symbol": "house"}}},
+        {"main.js": newtab_script(saved_word)})
+    changed = wait_for(lambda: [v for v in views(ctx, "cmux.newtab/1")
+                                if any(saved_word in t for t in v.get("texts") or [])], wait=20)
+    same_copy = app_pid(ctx) == pid_before
     return {"checks": {"installed": install["installed"], "setting_set": setting.get("exit") == 0,
-                       "new_tab_shows_page": bool(shown) or bool(logged)},
+                       "new_tab_shows_page": bool(shown) or bool(logged),
+                       "save_changed_page": bool(shown) and resave["installed"] and bool(changed) and same_copy},
             "install": install, "settings_set": setting, "open": opened,
-            "views": shown or views(ctx), "log_lines": logged}
+            "views": shown or views(ctx), "log_lines": logged,
+            "save_change": {"install": resave, "word": saved_word, "views": changed, "same_copy": same_copy,
+                            "pid": pid_before}}
+
+
+def newtab_script(word: str) -> str:
+    return ("function renderNewTab() {\n"
+            f"  console.log({json.dumps(word)} + ' rendered')\n"
+            f"  return VStack([Panel({{ title: 'Rows' }}, [Text({json.dumps(word)})])])\n}}\n"
+            "globalThis.__cmuxAppExports = { renderNewTab }\n")
 
 
 row_newtab.needs_app = True
@@ -421,13 +443,18 @@ def row_web_pane(ctx: Ctx) -> dict:
     snapshot = wait_for(lambda: (s := ctx.rpc("snapshot.get", {}, timeout=15)) and tab in json.dumps(s) and s,
                         wait=15)
     drawn = capture_marker(ctx, "web-pane", marker) if snapshot else {"drawn": False}
-    return {"checks": {"installed": install["installed"],
-                       "web_page_listed": any(p.get("interface") == "cmux.pane/1" for p in pages
-                                              if isinstance(p, dict)),
-                       "open_answered": isinstance(opened, dict) and "error" not in opened,
-                       "page_tab_open": bool(snapshot), "page_content_drawn": drawn["drawn"]},
-            "install": install, "web_pages": pages, "open": opened,
-            "page_tab": find_tab(snapshot, tab) if snapshot else None, "drawing": drawn}
+    out = {"checks": {"installed": install["installed"],
+                      "web_page_listed": any(p.get("interface") == "cmux.pane/1" for p in pages
+                                             if isinstance(p, dict)),
+                      "open_answered": isinstance(opened, dict) and "error" not in opened,
+                      "page_tab_open": bool(snapshot), "page_content_drawn": drawn["drawn"]},
+           "install": install, "web_pages": pages, "open": opened,
+           "page_tab": find_tab(snapshot, tab) if snapshot else None, "drawing": drawn}
+    if drawn.get("skipped"):
+        # Not captured on this Mac (unattended, no screen-capture alert bypass): the drawing is unproven, not failed.
+        del out["checks"]["page_content_drawn"]
+        out.update(unproven=True, skipped_checks={"page_content_drawn": drawn["skipped"]})
+    return out
 
 
 row_web_pane.needs_app = True
@@ -477,8 +504,58 @@ def row_ext_new(ctx: Ctx) -> dict:
             **({"new_error": made.get("stderr") or made.get("output")} if made.get("exit") != 0 else {}),
             **({"shot_error": shot.get("stderr") or shot.get("output")} if not loaded else {})}
         keep_in_work(ctx, folder)
-    return {"checks": {f"kind_{k}": v["ok"] for k, v in per_kind.items()} | {"kinds_listed": bool(kinds)},
-            "kinds": kinds, "per_kind": per_kind}
+    checks = {f"kind_{k}": v["ok"] for k, v in per_kind.items()} | {"kinds_listed": bool(kinds)}
+    out = {"kinds": kinds, "per_kind": per_kind}
+    # The hot-reload half: one saved change to a scaffold, and the next `ext shot` scene shows it while the
+    # same copy runs. A headless daemon draws no scene, so with no Mac app the check is skipped, not passed.
+    kind = "section" if "section" in per_kind else next((k for k in per_kind if k != "command"), None)
+    if not ctx.control:
+        out["skipped_checks"] = {"save_changed_shot": "needs the Mac app: a headless daemon draws no scene"}
+    elif kind:
+        saved = save_change_shot(ctx, scaffold_folder_path(ctx, f"new-{kind}"), kind)
+        checks["save_changed_shot"] = saved["changed"]
+        out["save_change"] = saved
+    return {"checks": checks, **out}
+
+
+def scaffold_folder_path(ctx: Ctx, name: str) -> Path:
+    """Where `scaffold_folder(ctx, name)` put a scaffold (not emptied)."""
+    return ctx.fresh / name
+
+
+def app_pid(ctx: Ctx) -> str | None:
+    """The side copy's pid from its pid file (none with --cli): the same pid after a save means no relaunch."""
+    try:
+        return ctx.pid_file.read_text().strip() if ctx.pid_file else None
+    except OSError:
+        return None
+
+
+def save_change_shot(ctx: Ctx, folder: Path, kind: str) -> dict:
+    """`ext shot` of a scaffold, one saved edit (its first `title: "..."` words, in src/main.ts and the built
+    dist/main.js alike, so the packer's rebuild and the committed build agree), then `ext shot` again. Changed
+    when the second scene holds the new words, differs from the first, and the copy is the same process (its
+    pid file and control socket unchanged): no relaunch."""
+    word = f"Saved {ctx.token}"
+    pid_before, control_before = app_pid(ctx), ctx.control
+    first = ctx.ext(["ext", "shot", str(folder), "--json", "--out", str(ctx.work / f"save-{kind}-before.png")])
+    built = folder / "dist/main.js"
+    found = re.search(r'title: "([^"{}$]+)"', built.read_text()) if built.is_file() else None
+    edited = []
+    if found:
+        for rel in ("src/main.ts", "dist/main.js"):
+            path = folder / rel
+            if path.is_file() and found.group(1) in (text := path.read_text()):
+                path.write_text(text.replace(found.group(1), word, 1))
+                edited.append(rel)
+    second = ctx.ext(["ext", "shot", str(folder), "--json", "--out", str(ctx.work / f"save-{kind}-after.png")])
+    before, after = scene_of(first) or [], scene_of(second) or []
+    same_copy = app_pid(ctx) == pid_before and ctx.control == control_before
+    return {"changed": bool(edited) and bool(after) and after != before and word in json.dumps(after)
+            and same_copy,
+            "kind": kind, "replaced": found.group(1) if found else None, "with": word, "edited": edited,
+            "same_copy": same_copy, "pid": pid_before, "shot_exits": [first.get("exit"), second.get("exit")],
+            "scene_before": before[:20], "scene_after": after[:20]}
 
 SIDE = Path(__file__).resolve().parents[2] / "scripts/cmux-next/side-instance.sh"
 
@@ -522,7 +599,7 @@ def side_relaunch(ctx: Ctx, between=None) -> dict:
         if not survivors:
             break
     done = between() if between else None
-    launch = subprocess.run([str(SIDE), "launch", name], capture_output=True, text=True, env=env, timeout=180)
+    launch = subprocess.run([str(SIDE), "launch", name, "--", "--skip-onboarding"], capture_output=True, text=True, env=env, timeout=180)
     ctx.control, ctx.daemon = attach_copy(ctx.app, ctx.cli, ctx.pid_file, ctx.control)
     after = daemon_pids(ctx.daemon) if ctx.daemon else []
     return {"stop": stops[-1]["exit"], "stops": stops, "daemon_before": before, "daemon_after": after,
@@ -1025,12 +1102,13 @@ def row_settings(ctx: Ctx) -> dict:
 
 
 def row_git_install(ctx: Ctx) -> dict:
-    """Installs from a source (#42068 `cmux ext add SOURCE`, #44897 git references), with no network: a local
+    """Installs from a source (#42068 `cmux ext add SOURCE`, #44897 git references). With no network: a local
     folder (an `ext new` scaffold, itself a git repo) loads through `ext add` in the copy's daemon without
     installing, and only https repository references are taken. `ext add file://...` is refused, as are
     `catalog.get` (the consent card's fetch) of a `file://` URL, an `http://` URL ("only https repositories
-    install") and an https URL on a host that is not a public name; none of them fetches. A pinned https
-    install and `apps.update`'s `apps.update.needs_consent` need the network and a fetched app: not here."""
+    install") and an https URL on a host that is not a public name; none of them fetches. One pinned https
+    github.com link is fetched, loaded and listed (`github_url_installed`, the network). `apps.update`'s
+    `apps.update.needs_consent` needs an installed fetched app: not here."""
     folder = scaffold_folder(ctx, "git-src")
     made = ctx.ext(["ext", "new", f"rows-git{ctx.token[-4:]}", "--kind", "section", "--dir", str(folder),
                     "--json"], timeout=60)
@@ -1048,7 +1126,9 @@ def row_git_install(ctx: Ctx) -> dict:
         return reply.get("ok") is not True and text in json.dumps(reply.get("error"))
 
     keep_in_work(ctx, folder)
-    return {"checks": {"scaffolded": made.get("exit") == 0 and (folder / ".git").exists(),
+    github = github_install(ctx)
+    return {"checks": {"github_url_installed": github["installed"],
+                       "scaffolded": made.get("exit") == 0 and (folder / ".git").exists(),
                        "folder_added": added.get("exit") == 0 and answer.get("ok") is not False
                        and bool(answer.get("app")),
                        "file_url_add_refused": by_file.get("exit") not in (0, None),
@@ -1056,7 +1136,31 @@ def row_git_install(ctx: Ctx) -> dict:
                        "http_refused_https_only": said(stages["http"], "only https"),
                        "private_host_refused": said(stages["private_host"], "public host")},
             "new": {k: made.get(k) for k in ("exit", "json", "stderr")}, "add": added, "add_file_url": by_file,
-            "catalog_get": stages}
+            "catalog_get": stages, "github": github}
+
+
+# A public manaflow-ai example repository (its built script committed, so it loads with no build), pinned.
+GITHUB_PINNED_COMMIT = "045033d72611844e7d5fc421140cea4be4cf7a50"
+
+
+def github_install(ctx: Ctx) -> dict:
+    """`cmux ext add https://github.com/OWNER/REPO/tree/COMMIT` (the network): the daemon fetches that commit
+    and loads it, and `ext list --json` lists it with that link as where it came from. `--no-install` leaves
+    out the consent card, which only the person answers; the extension is loaded and listed either way.
+    Removed again after (`ext remove`)."""
+    link = f"https://github.com/manaflow-ai/focus-timer/tree/{GITHUB_PINNED_COMMIT}"
+    added = ctx.ext(["ext", "add", link, "--json", "--no-install"], timeout=180)
+    answer = added.get("json") if isinstance(added.get("json"), dict) else {}
+    listed = ctx.ext(["ext", "list", "--json"], timeout=60)
+    rows = [r for r in ((listed.get("json") or {}).get("extensions") or []) if isinstance(r, dict)]
+    row = next((r for r in rows if GITHUB_PINNED_COMMIT in json.dumps(r.get("from"))), None)
+    app = (row or {}).get("app") or answer.get("app")
+    removed = ctx.ext(["ext", "remove", app], timeout=60) if isinstance(app, str) and app.startswith("local/") \
+        else None
+    loaded = added.get("exit") == 0 and answer.get("ok") is True \
+        and (answer.get("from") or {}).get("commit") == GITHUB_PINNED_COMMIT
+    return {"installed": loaded and bool(row), "loaded": loaded, "listed": row, "link": link, "add": added,
+            "list_exit": listed.get("exit"), "removed": removed and removed.get("exit")}
 
 
 def row_toolbar(ctx: Ctx) -> dict:
@@ -1209,6 +1313,26 @@ def row_community(ctx: Ctx) -> dict:
             "add": added, "apps_list_query": cli_query}
 
 
+def row_updates(ctx: Ctx) -> dict:
+    """Extension updates (#44897, the background check): `apps.updates.list {check: true}` runs the update
+    check the daemon runs every few hours with `updates.checkExtensions` on (the Community index when due, and
+    each git app's repository for a newer commit) and answers after it, `checked_at` set; the list it answers
+    is the one `cmux apps update APP` installs from. The copy has no git app installed (an install is the
+    person's consent card), so the list holds no offer, and a plain list (no check) answers no `checked_at`.
+    The offer itself is the daemon test `the_update_check_offers_a_newer_release_and_apps_update_installs_it`."""
+    plain = store_op(ctx, "apps.updates.list")
+    checked = store_op(ctx, "apps.updates.list", {"check": True})
+    data = checked.get("data") or {}
+    plain_data = plain.get("data") or {}
+    refused = store_op(ctx, "apps.update", {"app": CUSTOMIZE_APP, "idempotency_key": f"{ctx.token}-u"})
+    return {"checks": {"plain_list_answers": plain.get("ok") is True and "checked_at" not in plain_data,
+                       "check_ran": checked.get("ok") is True and isinstance(data.get("checked_at"), int),
+                       "registry_answered": bool(data.get("fetched_at")) and not data.get("error"),
+                       "no_offer_without_install": data.get("updates") == [],
+                       "update_needs_the_person": refused.get("ok") is not True},
+            "plain": plain, "checked": checked, "update": refused}
+
+
 def row_share(ctx: Ctx) -> dict:
     """Sharing with a teammate (#42068, #52747): in a clone of a public extension repository, `cmux ext share
     --json` prints the pinned link (`https://github.com/OWNER/REPO/tree/COMMIT`) and the `cmux ext add` line;
@@ -1248,12 +1372,16 @@ def row_layout_swap(ctx: Ctx) -> dict:
     `cmux.sidebar/1` installs, the window draws it in place of the stock workspace list (`apps.views` holds a
     cmux.sidebar/1 view with its words, or its render export logged), a saved manifest redraws it with no
     relaunch, and with the sample gone no extension sidebar is left (the native list is the fallback). Fails
-    while the NIGHTLY has no `cmux.sidebar/1` (the install answers `interface.unknown`)."""
+    while the NIGHTLY has no `cmux.sidebar/1` (the install answers `interface.unknown`). The window draws an
+    extension list only for the app `sidebar.workspaceListApp` names (#43027, as row_sidebar_list sets it), so
+    the row names the sample there and clears it at the end; with no setting every 11-28 NIGHTLY read-back
+    (4216d281, abeec0d3, 76a640f3, fcc9fda4, a687e1d5) mounted no cmux.sidebar/1 view at all."""
     def sample(word: str, sidebar: bool = True) -> dict:
         implements = {"implements": {"cmux.sidebar/1": {"export": "renderSidebar", "title": "Rows sidebar",
                                                          "symbol": "sidebar.left"}}} if sidebar else {}
         return install_customize(ctx, {"name": "Rows sidebar", "description": "A whole-sidebar swap.",
-                                       "runtime": {"main": "main.js"}, **implements},
+                                       "runtime": {"main": "main.js"}, **implements,
+                                       **({"activation": ["onInterface:cmux.sidebar/1"]} if sidebar else {})},
                                  {"main.js": ("function renderSidebar() {\n"
                                               f"  console.log({json.dumps(word)} + ' rendered')\n"
                                               f"  return VStack([Text({json.dumps(word)})])\n}}\n"
@@ -1266,17 +1394,22 @@ def row_layout_swap(ctx: Ctx) -> dict:
 
     first_word, second_word = f"{ctx.token} sidebar", f"{ctx.token} resaved"
     first = sample(first_word)
-    first_drawn = drawn(first_word)
-    second = sample(second_word)
-    second_drawn = drawn(second_word)
-    gone = sample(f"{ctx.token} gone", sidebar=False)
-    left = wait_for(lambda: not views(ctx, "cmux.sidebar/1"), wait=10)
+    setting = ctx.ext(["settings", "set", "sidebar.workspaceListApp", CUSTOMIZE_APP], timeout=30)
+    try:
+        first_drawn = drawn(first_word)
+        second = sample(second_word)
+        second_drawn = drawn(second_word)
+        gone = sample(f"{ctx.token} gone", sidebar=False)
+        left = wait_for(lambda: not views(ctx, "cmux.sidebar/1"), wait=10)
+    finally:
+        cleared = ctx.ext(["settings", "set", "sidebar.workspaceListApp", ""], timeout=30)
     return {"checks": {"installed": first["installed"] and second["installed"],
+                       "setting_set": setting.get("exit") == 0 and cleared.get("exit") == 0,
                        "sidebar_drawn": bool(first_drawn["views"] or first_drawn["log_lines"]),
                        "save_redraws": bool(second_drawn["views"] or second_drawn["log_lines"]),
                        "stock_sidebar_back": gone["installed"] and bool(left)},
             "install": [first, second, gone], "drawn": [first_drawn, second_drawn],
-            "views": views(ctx)}
+            "settings_set": setting, "settings_cleared": cleared, "views": views(ctx)}
 
 
 row_layout_swap.needs_app = True
@@ -1295,6 +1428,17 @@ def npm_version(package: str) -> dict:
         return {"version": None, "error": f"HTTP {error.code}"}
     except (OSError, ValueError) as error:
         return {"version": None, "error": f"{type(error).__name__}: {error}"}
+
+
+def npm_checks(npm: dict, package: dict) -> tuple[dict, dict]:
+    """typed_sdk's npm check and, when it cannot run, the row's unproven note. Not on npm at all (HTTP 404)
+    waits on publishing the SDK, an outward step no unattended run takes, so it reads unproven. Published at
+    another version, or an unreadable registry, still fails."""
+    if npm.get("error") == "HTTP 404":
+        return {}, {"unproven": f"{SDK_PACKAGE} is not on npm (HTTP 404): publishing it is the person's step",
+                    "skipped_checks": {"on_npm_at_shipped_version": "not published to npm yet"}}
+    return {"on_npm_at_shipped_version": bool(npm.get("version"))
+            and npm.get("version") == package.get("version")}, {}
 
 
 def typecheck(folder: Path) -> dict:
@@ -1318,8 +1462,8 @@ def row_typed_sdk(ctx: Ctx) -> dict:
     writes `src/main.ts` on `cmux-extension-sdk` with the SDK this NIGHTLY ships in `./sdk`; the folder
     typechecks against it and a wrong type is refused (`tsc --noEmit`); an edit to the TypeScript source is
     rebuilt and drawn by `ext shot --json` with no install (hot reload from the user's own build); and the
-    package is on npm at the shipped version (`npm view cmux-extension-sdk version`). The npm check fails
-    until the SDK is published (an outward step, the matrix's open proof)."""
+    package is on npm at the shipped version (`npm view cmux-extension-sdk version`). Until the SDK is
+    published (an outward step, the matrix's open proof) the npm check is skipped and the row reads unproven."""
     # bun (the rebuild on `ext shot`) and bunx/npx (tsc) where a fleet Mac installs them (rows after this one keep the PATH).
     extra = [str(Path.home() / ".bun/bin"), "/opt/homebrew/bin", "/usr/local/bin"]
     os.environ["PATH"] = os.pathsep.join([d for d in extra if Path(d).is_dir()] + [os.environ.get("PATH", "")])
@@ -1335,7 +1479,9 @@ def row_typed_sdk(ctx: Ctx) -> dict:
         (folder / "src/main.ts").write_text(source + probe)
     broken = typecheck(folder) if source else {"exit": None, "output": "no scaffold"}
     word = f"{ctx.token} typed"
-    edited = source.replace('"All done"', json.dumps(word))
+    # A drawn text: the scaffold's first task title ("All done" draws only once every task is done; the
+    # scaffold starts at 1 of 3, so editing it changed nothing on screen).
+    edited = source.replace('"Review pull requests"', json.dumps(word), 1)
     if source:
         (folder / "src/main.ts").write_text(edited)
     shot = ctx.ext(["ext", "shot", str(folder), "--json", "--out", str(ctx.work / "typed-sdk.png")])
@@ -1344,6 +1490,7 @@ def row_typed_sdk(ctx: Ctx) -> dict:
     scene = scene_of(shot)
     built = read("dist/main.js")
     npm = npm_version(SDK_PACKAGE)
+    npm_check, npm_unproven = npm_checks(npm, package)
     return {"checks": {"scaffolded": made.get("exit") == 0 and bool(source),
                        "imports_sdk": f'from "{SDK_PACKAGE}"' in source,
                        "sdk_ships_in_folder": package.get("name") == SDK_PACKAGE and bool(package.get("version"))
@@ -1354,8 +1501,8 @@ def row_typed_sdk(ctx: Ctx) -> dict:
                        # With no Mac app nothing is drawn: the edit must load, the drawn check is left out.
                        **({"edit_drawn": loaded and word in json.dumps(scene)} if ctx.control
                           else {"edit_loaded": loaded}),
-                       "on_npm_at_shipped_version": bool(npm.get("version"))
-                       and npm.get("version") == package.get("version")},
+                       **npm_check},
+            **npm_unproven,
             "new": {k: made.get(k) for k in ("exit", "json", "stderr")}, "sdk_version": package.get("version"),
             "tsconfig_paths": paths, "typecheck": clean, "typecheck_wrong_type": broken,
             "bun": shutil.which("bun"), "npm": npm,
@@ -1475,14 +1622,25 @@ def row_servers(ctx: Ctx) -> dict:
     not_served = "server_unavailable" in unavailable["stderr"] or "server_unapproved" in unavailable["stderr"]
     checks = {"installed": install["installed"],
               "unavailable_without_server": unavailable["exit"] not in (0, None) and not_served,
-              "no_credential_refused": "apps.server_credential" in refused["none"]["said"],
-              "made_up_credential_refused": "apps.server_credential" in refused["made_up"]["said"],
               "cli_cannot_approve": refused_with(cli_approve, "apps.gesture_required", "origin")}
+    skipped: dict = {}
+    if approved_at_install:
+        checks |= {"no_credential_refused": "apps.server_credential" in refused["none"]["said"],
+                   "made_up_credential_refused": "apps.server_credential" in refused["made_up"]["said"]}
+    else:
+        # Without server:execute (granted only by the person's install card) the gate refuses every server
+        # before its credential is read (cmux-tui-core apps/servers.rs, `apps.server_unapproved`): that refusal
+        # is proven here; the credential refusals are unreachable, so unproven, never failed or passed.
+        checks["unapproved_server_refused"] = all(
+            "refused: apps.server_unapproved" in r["said"] and r["exit"] not in (0, None) for r in refused.values())
+        skipped = {k: "needs server:execute, granted only by the person's install card"
+                   for k in ("no_credential_refused", "made_up_credential_refused")}
     if servers is not None:  # the daemon lists external servers for Settings > Extensions (cmux#63365)
         checks["listed_in_settings"] = bool(entry) and entry.get("kind") == "external"
     result = {"install": install, "approved_at_install": approved_at_install, "settings_entry": entry,
               "settings_lists_servers": servers is not None, "unavailable": unavailable, "refused": refused,
-              "cli_approve": cli_approve, "user_approve": {k: v for k, v in asked_user.items() if k != "data"}}
+              "cli_approve": cli_approve, "user_approve": {k: v for k, v in asked_user.items() if k != "data"},
+              **({"skipped_checks": skipped} if skipped else {})}
     if not credential:
         result["unproven"] = ("served leg needs the person's approval: server:execute granted "
                               f"({approved_at_install}) and a credential approved in the cmux app (origin user, "
@@ -1525,6 +1683,7 @@ ROWS = {
     "toolbar": (row_toolbar, "#47325"),
     "overlay": (row_overlay, "#43014"),
     "community": (row_community, "#44898 #45142 #52659"),
+    "updates": (row_updates, "#44897 lane/ext-update-offer"),
     "share": (row_share, "#42068 #52747"),
     "layout_swap": (row_layout_swap, "#43027"),
     "typed_sdk": (row_typed_sdk, "#42797 #52685"),
@@ -1585,6 +1744,7 @@ def main() -> int:
     parser.add_argument("--daemon-socket")
     parser.add_argument("--bundle", help="with --cli: the NIGHTLY bundle the binary came from, for the receipt")
     parser.add_argument("--control-socket")
+    parser.add_argument("--cu-host", choices=["nightly"], help="preflight the installed fleet NIGHTLY host")
     parser.add_argument("--mcp-config", type=Path, help="the private settings file prepared for the MCP probe")
     parser.add_argument("--customize", required=True, help="the copy's own customize folder")
     parser.add_argument("--out", required=True)
@@ -1613,7 +1773,7 @@ def main() -> int:
     receipt["version"] = subprocess.run([str(cli), "--version"], capture_output=True, text=True).stdout.strip()
     receipt |= {"daemon_socket": daemon, "control_socket": control}
     ctx = Ctx(cli=cli, daemon=daemon, customize=Path(args.customize), work=out / "work", control=control,
-              mcp_config=args.mcp_config,
+              mcp_config=args.mcp_config, cu_host=args.cu_host,
               app=Path(args.app) if args.app else None, pid_file=Path(args.pid_file) if args.pid_file else None)
     ctx.work.mkdir(parents=True, exist_ok=True)
     ctx.raw_cli = raw_cli_for(cli, ctx.work)

@@ -108,6 +108,8 @@ SWIFT_TEST = (
     # The sidebar layout reducer's cargo test and the pinned CCmuxAppFFI check: the workspace
     # manifest, lockfile, toolchain and cargo config, besides the crates SWIFT_JOB_INPUTS names.
     "cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock", "cmux-tui/rust-toolchain.toml", "cmux-tui/.cargo",
+    # The layout reducer step sources it for its warm target dir on a self-hosted Mac outside pull requests.
+    "scripts/ci/fleet-rust-cache.sh",
     # Read by the bundle-server-helper and signing script tests.
     "cmux-tui/crates/cmux-server-core/tests/fixtures/app-service-agent.plist", "cmux-helper.entitlements",
     "scripts/sign-cmux-bundle-helpers.sh",
@@ -239,6 +241,7 @@ JOBS = {
     # the repository's configured Xcode app for pull requests.
     "ios-fast-verdict": Job((), ("plan", "xcode_app"), (
         "scripts/ci/ios_fast_verdict.py", "scripts/ci/ios_fast_verdict.sh", "scripts/ci/ci_steps.py",
+        "scripts/ci/hung_test_watchdog.py", "scripts/ci/ci_process_tree.py",
         "ci/steps.toml", "ci/run",
     ), routed="ios-kit", workflow=".github/workflows/pr-pipeline.yml"),
 }
