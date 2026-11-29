@@ -49,7 +49,7 @@
 // are in view (60 in a chat of short turns, against 31; Leo, 2026-11-04: "never ... acceptable ...
 // linear time growth degradation").
 import { MOTION_MS, MOTION_SETTLE, MOTION_SETTLE_MS } from "../../../motion/scale.generated";
-import { cssTimeMs, pacedFoldMs } from "./fold";
+import { cssTimeMs, foldMs } from "./fold";
 import { ARRIVAL_EASE, arrivalStepMs } from "./followChase";
 import type { PinCarry } from "./pinnedLiveLine";
 import { SINCE_DIVIDER } from "../model";
@@ -391,8 +391,7 @@ export function createTailGlide(): TailGlide {
         const row = glides.get(animation);
         if (row && !row.isConnected) cancelOn(row);
       }
-      // Asked every pass: the duration as read at this frame's start, not after the pass's writes.
-      if (!thread || !track || pacedFoldMs(thread) <= 0) {
+      if (!thread || !track || foldMs(thread) <= 0) {
         last = undefined;
         return;
       }

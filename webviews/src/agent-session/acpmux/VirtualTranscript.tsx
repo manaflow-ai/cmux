@@ -5679,9 +5679,9 @@ function TranscriptView({
       turnEndCapture.current === undefined &&
       !thread.current?.hasAttribute(TURN_END_ATTR) &&
       !(sends !== seenSends.current || performance.now() < sendRiseUntil.current);
+    const carry = pinLiveLine(thread.current, pinLive, !followingRef.current);
     // The glide reads where the rows lie from this placement (each frame's `top` is set from it), not
     // from every mounted row's box. Rows that flow (a live resize) lie where the page puts them: read.
-    // The pin takes the line from it too (pinnedLiveLine.ts `PinPlaced`).
     const placedGeometry = layout.geometry;
     const placedRows: PlacedRows | undefined = thread.current?.classList.contains(FLOW_CLASS)
       ? undefined
@@ -5692,7 +5692,6 @@ function TranscriptView({
           heightAt: (index) => placedGeometry.heightAt(index),
           mounted: mountedRanges,
         };
-    const carry = pinLiveLine(thread.current, pinLive, !followingRef.current, placedRows);
     tailGlide.current?.place(
       thread.current,
       tailGlides && chasing,
@@ -5704,7 +5703,7 @@ function TranscriptView({
       // The scroller's box: a row that moves out of the view is drawn at its place, unseen.
       () => ref.current?.getBoundingClientRect(),
     );
-    refreshPinned(thread.current, placedRows);
+    refreshPinned(thread.current);
     finishCarry(thread.current, carry, (px) => {
       const style = thread.current ? getComputedStyle(thread.current) : undefined;
       const floor = cssTimeMs(style?.getPropertyValue("--agent-motion-arrive") ?? "") ?? MOTION_MS.quick;
@@ -6606,16 +6605,12 @@ function TranscriptView({
   };
   const handleScroll = (node: HTMLDivElement, immediate = false) => {
     // The offset moved: what the pass read of it is gone (a test's or the reader's scroll lands
-    // between frames too). Its height is not: a scroll moves no box, and the pass's own offset write
-    // is what fires most of these events, so the height it read this frame still holds.
-    const passed = passView.current;
+    // between frames too).
     passView.current = undefined;
     // A hidden scroller (no height: a display:none view, cmuxterm-hq goals/memory-per-chat.md cut 2a) paints no
     // frame, so there is nothing for the guard to commit or the pacer to sample; armed, each kept a frame loop
-    // running for as long as the hidden view's offset events came (60 frames/s a view). Read from the
-    // page after a row commit, that height laid the rows out again before the frame (130 forced style
-    // updates in 15 s, bench/orchestrator-16.bench.ts ORCH_LAYOUT=1).
-    const hidden = (passed?.node === node ? passed.height : node.clientHeight) === 0;
+    // running for as long as the hidden view's offset events came (60 frames/s a view).
+    const hidden = node.clientHeight === 0;
     if (!hidden) {
       armFrameGuard();
       pacing.scrolled();
