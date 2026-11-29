@@ -214,10 +214,14 @@ final class FeedReplyKeyboardUITests: XCTestCase {
 
         // A draft that grows by a line at a time: the field stays above the keyboard, moved as each line
         // grows it (the list's trace says "new line"), never a frame later when the table's update ends
-        // (it said "update end": that frame showed the new line under the keyboard).
+        // (it said "update end": that frame showed the new line under the keyboard). One line per call:
+        // XCUITest lets the app go idle between calls, so each line's update has ended before the next
+        // line, as with a person typing. In one call, two lines 40 ms apart on a loaded host overlapped
+        // two updates: the older one's end put back its offset and the list moved again in the same
+        // turn (no recorded frame showed it), which this trace cannot tell from a late move.
         let text = list.cells[row.id].textViews.firstMatch
         let traced = Set(trace(list))
-        text.typeText("one\ntwo\nthree\nfour")
+        for line in ["one", "\ntwo", "\nthree", "\nfour"] { text.typeText(line) }
         (field, keyboard) = settledField(app, list, row.id)
         let moves = trace(list).filter { !traced.contains($0) && $0.contains(" reply ") }
         XCTAssertFalse(moves.isEmpty, "the growing field never moved the list")
