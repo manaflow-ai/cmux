@@ -616,7 +616,7 @@ const createDeadlineOf = (raw: string | undefined): number | undefined =>
   raw !== undefined && /^[0-9]{13}$/u.test(raw.trim()) ? Number(raw.trim()) : undefined;
 
 const createVm = (requested: CreateVmRequest, idempotencyKey: string | undefined, background = false, deadlineAt?: number) =>
-  withCaller("vm:write", "write", (caller, scope) =>
+  withCaller("vm:write", "create", (caller, scope) =>
     Effect.flatMap(Clock.currentTimeMillis, (entered) =>
     Effect.gen(function* () {
       const principal = caller.value;
@@ -782,7 +782,7 @@ const FORK_INCOMPLETE_MESSAGE =
  *   leaves it to expire.
  */
 const forkVm = (rawVmId: string, payload: ForkVmRequest, idempotencyKey: string | undefined) =>
-  withCaller("vm:write", "write", (caller, scope) =>
+  withCaller("vm:write", "create", (caller, scope) =>
     Effect.gen(function* () {
       const parsedSource = parseVmId(rawVmId);
       if (Option.isNone(parsedSource)) return yield* Effect.fail(vmNotFound());

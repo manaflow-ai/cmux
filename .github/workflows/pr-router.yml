@@ -528,6 +528,14 @@ jobs:
     permissions:
       contents: read
 
+  cmux-next-ui-shells:
+    name: ui shells build
+    needs: route
+    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-ui-shells.yml') }}
+    uses: ./.github/workflows/cmux-next-ui-shells.yml
+    permissions:
+      contents: read
+
   cmux-next-sidebar-bench:
     name: cmux-next sidebar bench
     needs: route
