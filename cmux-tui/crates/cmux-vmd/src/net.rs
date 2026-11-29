@@ -355,9 +355,9 @@ pub async fn setup(slot: &Slot, egress: &Egress) -> Result<()> {
     // tap0 forwards only the guest's own addresses; a spoofed source would skip the source NAT
     // below and leave the host carrying it.
     let ns_nat = format!(
-        "table inet vmdns {{\n  chain fwd {{\n    type filter hook forward priority 0; policy accept;\n    \
+        "table inet vmdns {{\n  chain forward {{\n    type filter hook forward priority 0; policy accept;\n    \
          iifname \"tap0\" ip saddr != {GUEST_IP} drop\n    \
-         iifname \"tap0\" ip6 saddr != {GUEST_IP6} drop\n  }}\n  chain post {{\n    type nat hook postrouting priority 100; policy accept;\n    \
+         iifname \"tap0\" ip6 saddr != {GUEST_IP6} drop\n  }}\n  chain postrouting {{\n    type nat hook postrouting priority 100; policy accept;\n    \
          oifname \"{nif}\" ip saddr {GUEST_IP} snat ip to {nip}\n    \
          oifname \"{nif}\" ip6 saddr {GUEST_IP6} snat ip6 to {nip6}\n  }}\n}}\n"
     );
