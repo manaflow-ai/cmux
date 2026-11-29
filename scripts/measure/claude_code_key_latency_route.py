@@ -11,7 +11,8 @@ POST /v1/messages:
       `--seconds`, or until POST /keylat/stop or the client hangs up
   any other request (a title, a quota check, a plain prompt)        the reply "ok", streamed or whole as asked
 POST /v1/messages/count_tokens  {"input_tokens": 1}
-POST /keylat/stop               ends every running stream at its next chunk (its turn then ends as a model's does)
+POST /keylat/stop               ends every running stream at its next chunk (its turn then ends as a model's does);
+                                a later prompt streams again
 GET  /keylat/state              {"streams_started", "streams_live", "chunks", "requests"}
 Everything else answers {} so a client's side requests do not stall it. It binds 127.0.0.1 only, on a port the
 kernel picks, written to --port-file once it listens.
@@ -31,7 +32,7 @@ WORDS = ("the reply keeps streaming while the keys are typed so every frame has 
 
 state = {"streams_started": 0, "streams_live": 0, "chunks": 0, "requests": 0}
 lock = threading.Lock()
-stop = threading.Event()
+generation = [0]  # POST /keylat/stop raises it; a stream ends when it is no longer the one it started under
 opts = argparse.Namespace(seconds=900.0, rate=20.0, log=None)
 
 
@@ -107,7 +108,8 @@ class Route(BaseHTTPRequestHandler):
         with lock:
             state["requests"] += 1
         if path == "/keylat/stop":
-            stop.set()
+            with lock:
+                generation[0] += 1
             return self.answer({"stopped": True})
         if path.endswith("/count_tokens"):
             return self.answer({"input_tokens": 1})
@@ -136,8 +138,8 @@ class Route(BaseHTTPRequestHandler):
                     state["streams_started"] += 1
                     state["streams_live"] += 1
                 try:
-                    started = time.monotonic()
-                    while not stop.is_set() and time.monotonic() - started < opts.seconds:
+                    started, mine = time.monotonic(), generation[0]
+                    while generation[0] == mine and time.monotonic() - started < opts.seconds:
                         self.event("content_block_delta", {"index": 0, "delta": {"type": "text_delta", "text": chunk_text(sent)}})
                         sent += 1
                         with lock:
