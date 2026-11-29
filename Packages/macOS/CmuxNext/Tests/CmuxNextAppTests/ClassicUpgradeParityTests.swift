@@ -25,7 +25,7 @@ struct ClassicUpgradeParityTests {
             shell(pinned, pinned: true),
             ["id": page, "type": "browser", "isPinned": false, "browser": ["urlString": "about:blank"]],
             ["id": markdown, "type": "markdown", "isPinned": false, "markdown": ["filePath": "\(home)/notes.md"]],
-            ["id": preview, "type": "filePreview", "isPinned": false, "filePreview": ["filePath": "\(home)/shot.png"]],
+            ["id": preview, "type": "filepreview", "isPinned": false, "filePreview": ["filePath": "\(home)/shot.png"]],
             ["id": gone, "type": "markdown", "isPinned": false, "markdown": ["filePath": "\(home)/gone.md"]],
         ]
         let workspace: [String: Any] = [

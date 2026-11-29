@@ -309,8 +309,8 @@ fn workspace(
     let left_out_panels = panels.iter().any(|panel| {
         !matches!(
             panel.get("type").and_then(Value::as_str).unwrap_or("terminal"),
-            "terminal" | "browser" | "markdown" | "filePreview"
-        ) || (matches!(panel.get("type").and_then(Value::as_str), Some("markdown" | "filePreview"))
+            "terminal" | "browser" | "markdown" | "filepreview" | "filePreview"
+        ) || (matches!(panel.get("type").and_then(Value::as_str), Some("markdown" | "filepreview" | "filePreview"))
             && file(panel).is_none())
     });
     // A snapshot can name a panel twice; the first wins.
@@ -365,7 +365,8 @@ const TASK_STATUSES: [&str; 5] = ["todo", "working", "needs-attention", "review"
 fn file(panel: &Map<String, Value>) -> Option<File> {
     let (field, markdown) = match panel.get("type").and_then(Value::as_str)? {
         "markdown" => ("markdown", true),
-        "filePreview" => ("filePreview", false),
+        // Classic writes `PanelType.filePreview` as its raw value, "filepreview"; the viewer's key stays camel case.
+        "filepreview" | "filePreview" => ("filePreview", false),
         _ => return None,
     };
     let path = panel
@@ -419,7 +420,7 @@ fn tab(panel: &Map<String, Value>, checkpoint: impl FnOnce() -> Option<String>) 
                 pinned,
             })
         }
-        "markdown" | "filePreview" => {
+        "markdown" | "filepreview" | "filePreview" => {
             let file = file(panel)?;
             Some(Tab {
                 working_directory: None,

@@ -328,7 +328,7 @@ fn markdown_and_file_preview_tabs_come_over_with_their_files_and_pins() {
         "panels": [
             {"id": PANEL_A, "type": "terminal", "isPinned": true, "terminal": {"workingDirectory": "/a"}},
             {"id": "md", "type": "markdown", "customTitle": "Notes", "markdown": {"filePath": "/proj/README.md"}},
-            {"id": "pv", "type": "filePreview", "filePreview": {"filePath": "/proj/shot.png"}},
+            {"id": "pv", "type": "filepreview", "filePreview": {"filePath": "/proj/shot.png"}},
             {"id": "rel", "type": "markdown", "markdown": {"filePath": "relative.md"}},
             {"id": "sim", "type": "simulator", "simulator": {}},
         ],
@@ -426,4 +426,38 @@ fn a_workspace_without_a_focused_panel_focuses_no_pane() {
     };
     let (Layout::Pane(a), Layout::Pane(b)) = (&**first, &**second) else { panic!() };
     assert!(!a.focused && !b.focused);
+}
+
+/// A save classic cmux 0.65.2.2 wrote itself, after its own CLI built the workspaces (a fleet Mac, 2026-11-29):
+/// everything the person had comes over, the file preview (type "filepreview") among it.
+#[test]
+fn a_save_classic_0_65_2_wrote_comes_over_whole() {
+    let data = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/classic-0.65.2-session.json")).unwrap();
+    let snapshot = decode::decode(&data, None, "/Users/person").unwrap();
+    let window = &snapshot.windows[0];
+    let names: Vec<&str> = window.workspaces.iter().map(|w| w.name.as_str()).collect();
+    // The unnamed home workspace is named for its folder.
+    assert_eq!(names, ["Parity", "Missing folder", "Odd grid", "Group 1", "Web", "API", "person"]);
+    let parity = &window.workspaces[0];
+    assert!(parity.named && parity.pinned && !parity.left_out_panels);
+    assert_eq!(parity.color.as_deref(), Some("#FF6B6B"));
+    assert_eq!(parity.description.as_deref(), Some("Ship the importer: every tab comes over"));
+    assert_eq!(parity.task_status.as_deref(), Some("review"));
+    let Layout::Split { first, second, .. } = &parity.layout else { panic!("{:?}", parity.layout) };
+    let (Layout::Pane(left), Layout::Pane(right)) = (&**first, &**second) else { panic!() };
+    // Left: the pinned shell, a page and the server terminal, which classic had selected.
+    assert_eq!(left.tabs.iter().map(|t| t.pinned).collect::<Vec<_>>(), [true, false, false]);
+    assert_eq!(left.tabs[1].url.as_deref(), Some("https://example.com/"));
+    assert_eq!((left.selected_tab, left.focused), (2, false));
+    // Right (focused): a terminal, the markdown viewer (selected) and the picture's preview.
+    assert_eq!((right.tabs.len(), right.selected_tab, right.focused), (3, 1, true));
+    let files: Vec<_> = right.tabs.iter().map(|t| t.file.as_ref().map(|f| (f.path.as_str(), f.markdown))).collect();
+    assert_eq!(files, [None, Some(("/Users/person/projects/api/NOTES.md", true)), Some(("/Users/person/projects/api/diagram.png", false))]);
+    let grid = &window.workspaces[2];
+    assert_eq!(grid.layout.tabs().len(), 4);
+    let group = &window.groups[0];
+    assert_eq!(group.color.as_deref(), Some("#E67E22"));
+    let members: Vec<&str> = window.workspaces.iter().filter(|w| w.group_id.as_deref() == Some(group.id.as_str())).map(|w| w.name.as_str()).collect();
+    assert_eq!(members, ["Group 1", "Web", "API"]);
+    assert_eq!(window.workspaces[5].color.as_deref(), Some("#7D6608"));
 }
