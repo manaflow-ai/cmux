@@ -91,7 +91,9 @@ impl Report {
         // Nearest rank: the smallest time at or above `pct` percent of the measured ones.
         let rank = |pct: usize| {
             let n = times.len();
-            times.get(n.saturating_mul(pct).div_ceil(100).clamp(1, n.max(1)).saturating_sub(1)).copied()
+            times
+                .get(n.saturating_mul(pct).div_ceil(100).clamp(1, n.max(1)).saturating_sub(1))
+                .copied()
         };
         Summary {
             people: self.people,
