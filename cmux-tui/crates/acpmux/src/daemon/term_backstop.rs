@@ -33,6 +33,7 @@ const BACKSTOP_ENV: &str = "ACPMUX_TEST_TERM_BACKSTOP_MS";
 static WRITE_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 
 /// The hub whose own children the hard exit ends, once there is one.
+// test-hook-allow: not a test hook; the process's one hub, a weak reference the daemon's start sets
 static HUB: Mutex<Option<Weak<crate::hub::Hub>>> = Mutex::new(None);
 
 fn backstop() -> Option<Duration> {
