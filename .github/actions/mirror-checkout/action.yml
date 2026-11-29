@@ -76,8 +76,10 @@ runs:
         if ! g cat-file -e "$sha^{commit}"; then echo "the host mirror lacks $sha"; exit 0; fi
         dest="$GITHUB_WORKSPACE/${MC_PATH#./}"; [ "$MC_PATH" = "." ] && dest="$GITHUB_WORKSPACE"
         selfdir="$GITHUB_WORKSPACE/.github/actions/mirror-checkout"
-        fail() { echo "mirror checkout failed: $1; falling back"; if [ "$dest" = "$GITHUB_WORKSPACE" ]; then find "$dest" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; else rm -rf -- "$dest"; fi; exit 0; }
-        if [ "$dest" = "$GITHUB_WORKSPACE" ]; then find "$dest" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + || fail "clear"; else rm -rf -- "$dest"; fi
+        clear() { if [ "$dest" = "$GITHUB_WORKSPACE" ]; then find "$dest" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; else rm -rf -- "$dest"; fi; }
+        # After a failure the job's later calls of this action must still find it: put its file back from the mirror.
+        fail() { echo "mirror checkout failed: $1; falling back"; clear; mkdir -p "$selfdir" && g archive "$MC_SELF_SHA" -- .github/actions/mirror-checkout/action.yml | tar -x -O > "$selfdir/action.yml" || true; exit 0; }
+        clear || fail "clear"
         mkdir -p "$dest" || fail "mkdir"
         if [ -n "$MC_SPARSE" ]; then
           paths=()

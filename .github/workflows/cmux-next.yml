@@ -3981,8 +3981,8 @@ jobs:
             mkdir -p .github/actions/mirror-checkout
             if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
               echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
             fi
-            break
           done
       - name: Give this job its own acpmux home
         run: |
@@ -4021,14 +4021,8 @@ jobs:
         if: steps.checkout.outcome == 'failure'
         run: rm -rf "$GITHUB_WORKSPACE/.git"
 
-      - name: Retry checkout after transient network failure (host git mirror)
-        id: mirror-2
-        if: steps.mirror-action.outputs.ready == 'true' && (steps.checkout.outcome == 'failure')
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: ./.github/actions/mirror-checkout
       - name: Retry checkout after transient network failure
-        if: steps.mirror-2.outputs.served != 'true' && (steps.checkout.outcome == 'failure')
+        if: steps.checkout.outcome == 'failure'
         timeout-minutes: 8
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -4467,9 +4461,8 @@ jobs:
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
         run: |
-          for d in "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE"; do
-            if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
-          done
+          d="$GITHUB_WORKSPACE"
+          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   daemon-test-fleet:
     needs: [path_route, push-head-preflight, web-bundles]
     if: ${{ inputs.same_tree_origin != 'push' && !cancelled() && github.event_name != 'pull_request' && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && ((inputs.same_tree_sha == '' && needs.path_route.outputs.daemon == 'true' && needs.push-head-preflight.outputs.current == 'true' && needs.path_route.outputs.tree_state == 'ready') || (inputs.same_tree_sha != '' && inputs.same_tree_state == 'ready' && contains(inputs.same_tree_tiers, 'daemon'))) && needs.path_route.outputs.at_land != 'true' && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && vars.CI_CMUX_NEXT_DAEMON_TEST_STEP != '0' && needs.path_route.outputs.generated_host != 'daemon-test' }}
@@ -4547,8 +4540,8 @@ jobs:
             mkdir -p .github/actions/mirror-checkout
             if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
               echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
             fi
-            break
           done
       - name: Give this job its own acpmux home
         run: |
@@ -4591,16 +4584,8 @@ jobs:
         if: steps.checkout.outcome == 'failure'
         run: rm -rf "$GITHUB_WORKSPACE/.git"
 
-      - name: Retry checkout after transient network failure (host git mirror)
-        id: mirror-2
-        if: steps.mirror-action.outputs.ready == 'true' && (steps.checkout.outcome == 'failure')
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: ./.github/actions/mirror-checkout
-        with:
-          ref: ${{ inputs.same_tree_sha || '' }}
       - name: Retry checkout after transient network failure
-        if: steps.mirror-2.outputs.served != 'true' && (steps.checkout.outcome == 'failure')
+        if: steps.checkout.outcome == 'failure'
         timeout-minutes: 8
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -5004,9 +4989,8 @@ jobs:
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
         run: |
-          for d in "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE"; do
-            if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
-          done
+          d="$GITHUB_WORKSPACE"
+          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   generated-files-base-red:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     needs: [path_route]
@@ -5239,8 +5223,8 @@ jobs:
             mkdir -p .github/actions/mirror-checkout
             if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
               echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
             fi
-            break
           done
       - name: Give this job its own acpmux home
         run: |
@@ -5279,14 +5263,8 @@ jobs:
         if: steps.checkout.outcome == 'failure'
         run: rm -rf "$GITHUB_WORKSPACE/.git"
 
-      - name: Retry checkout after transient network failure (host git mirror)
-        id: mirror-2
-        if: steps.mirror-action.outputs.ready == 'true' && (steps.checkout.outcome == 'failure')
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: ./.github/actions/mirror-checkout
       - name: Retry checkout after transient network failure
-        if: steps.mirror-2.outputs.served != 'true' && (steps.checkout.outcome == 'failure')
+        if: steps.checkout.outcome == 'failure'
         timeout-minutes: 8
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -5675,9 +5653,8 @@ jobs:
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
         run: |
-          for d in "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE"; do
-            if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
-          done
+          d="$GITHUB_WORKSPACE"
+          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   generated-verdict:
     needs: [path_route, swift-test, daemon-test]
     if: ${{ !cancelled() && ((needs.path_route.outputs.generated_host == 'swift-test' && needs.swift-test.result != 'skipped' || needs.path_route.outputs.generated_host == 'daemon-test' && needs.daemon-test.result != 'skipped')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}

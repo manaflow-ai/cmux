@@ -94,8 +94,8 @@ jobs:
             mkdir -p .github/actions/mirror-checkout
             if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
               echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
             fi
-            break
           done
       - name: Check the commit is a full sha
         env:
@@ -529,8 +529,8 @@ jobs:
             mkdir -p .github/actions/mirror-checkout
             if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
               echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
             fi
-            break
           done
       - name: Checkout this workflow's tools (host git mirror)
         id: mirror-1

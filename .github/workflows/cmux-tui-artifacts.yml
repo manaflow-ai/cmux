@@ -303,8 +303,8 @@ jobs:
             mkdir -p .github/actions/mirror-checkout
             if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
               echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
             fi
-            break
           done
       - name: Check out the workspace (host git mirror)
         id: mirror-1
@@ -498,8 +498,8 @@ jobs:
             mkdir -p .github/actions/mirror-checkout
             if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
               echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
             fi
-            break
           done
       - name: Check out the workspace (host git mirror)
         id: mirror-1
@@ -577,39 +577,8 @@ jobs:
         shell: bash
         run: rm -rf "$GITHUB_WORKSPACE/.git"; sleep 20
 
-      - name: Retry checkout after a stalled fetch (host git mirror)
-        id: mirror-2
-        if: steps.mirror-action.outputs.ready == 'true' && (steps.checkout.outcome == 'failure')
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: ./.github/actions/mirror-checkout
-        with:
-          ref: ${{ github.sha }}
-          sparse: |
-            scripts/ci/api_call_log/
-            scripts/ci/cmux_tui_superseded_push.py
-            scripts/ci/ci_pool_tokens.py
-            scripts/ci/gh_http.py
-            scripts/ci/deadline_http.py
-            scripts/ci/cmux-tui-darwin-builder
-            scripts/cmux-next/cmux-tui-build-profiles.json
-            scripts/ci/cmux_tui_tree_key.py
-            scripts/cmux-next/cmux-tui-tree-inputs.txt
-            scripts/ci/cmux-tui-tree-claim.sh
-            scripts/ci/cmux_tui_publisher_testing.py
-            scripts/ci/nightly_tree_source.py
-            scripts/ci/job_input_fingerprint.py
-            scripts/ci/ci_steps.py
-            scripts/ci/job_reuse.py
-            scripts/ci/cmux_next_route.py
-            scripts/ci/affected-jobs.json
-            scripts/ci/app_ffi_pin.py
-            scripts/ci/select_package_tests.py
-            scripts/ci/gh_expressions.py
-            .github/workflows/cmux-tui-artifacts.yml
-            .gitmodules
       - name: Retry checkout after a stalled fetch
-        if: steps.mirror-2.outputs.served != 'true' && (steps.checkout.outcome == 'failure')
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -1321,8 +1290,8 @@ jobs:
             mkdir -p .github/actions/mirror-checkout
             if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
               echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
             fi
-            break
           done
       - name: Mint the owner-status read token
         id: read-token
@@ -2124,8 +2093,8 @@ jobs:
             mkdir -p .github/actions/mirror-checkout
             if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
               echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
             fi
-            break
           done
       - name: Check out the workspace (host git mirror)
         id: mirror-1
@@ -2512,8 +2481,8 @@ jobs:
             mkdir -p .github/actions/mirror-checkout
             if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
               echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
             fi
-            break
           done
       - name: Check out the workspace (host git mirror)
         id: mirror-1
@@ -4228,8 +4197,8 @@ jobs:
             mkdir -p .github/actions/mirror-checkout
             if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
               echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
             fi
-            break
           done
       - name: Check out the workspace (host git mirror)
         id: mirror-1
@@ -4322,8 +4291,8 @@ jobs:
             mkdir -p .github/actions/mirror-checkout
             if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
               echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
             fi
-            break
           done
       - name: Check out the workspace (host git mirror)
         id: mirror-1
@@ -4654,8 +4623,8 @@ jobs:
             mkdir -p .github/actions/mirror-checkout
             if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
               echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
             fi
-            break
           done
       - name: Check out the workspace (host git mirror)
         id: mirror-1
@@ -5978,8 +5947,8 @@ jobs:
             mkdir -p .github/actions/mirror-checkout
             if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
               echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
             fi
-            break
           done
       - name: Check out the workspace (host git mirror)
         id: mirror-1

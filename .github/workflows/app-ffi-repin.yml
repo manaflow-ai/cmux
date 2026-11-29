@@ -74,8 +74,8 @@ jobs:
             mkdir -p .github/actions/mirror-checkout
             if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
               echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
             fi
-            break
           done
       - name: Mint the release App token
         id: app-token
