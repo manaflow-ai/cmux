@@ -78,7 +78,6 @@ jobs:
           persist-credentials: false
           submodules: false
           fetch-depth: 1
-          filter: blob:none
           sparse-checkout: |
             /*
             !/cmux-next-ios/verify/
