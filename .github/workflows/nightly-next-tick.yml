@@ -79,7 +79,45 @@ jobs:
       # p99.9 121 s; a hung fetch held the job for up to 3,880 s (runs 43922274429, 43973045206).
       # A reset fetch is tried once more: tick 45696501186's successor (2026-11-25 21:37Z) died in
       # checkout on "curl 56 connection reset", and no tick promoted for another 30 minutes.
+      # Leo's checkout-429 order: 0 github.com git fetches. The host's cmux mirror serves the branch only when it
+      # already holds the exact tip GitHub reports (or the dispatched sha), so the tick asks about the same commit a
+      # fresh checkout would. No mirror, a lagging mirror, a rerun on a label without one or any failure: served
+      # stays unset and the checkouts below run as before.
+      - name: Check out the branch from the host's git mirror
+        id: mirror
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANT: ${{ inputs.sha }}
+          TOOLS_SHA: ${{ github.sha }}
+          TOOLS: scripts/ci/gh_budget_wait.sh scripts/ci/nightly_next_cancelled_tip.sh scripts/ci/nightly_next_train_dispatch.py .gitmodules
+        run: |
+          set -euo pipefail
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          sha="$WANT"
+          [ -n "$sha" ] || sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/feat-cmux-next" --jq .object.sha)"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "could not read the feat-cmux-next tip"; exit 0; }
+          for c in "$sha" "$TOOLS_SHA"; do
+            if ! git -c safe.directory="$m" --git-dir="$m" cat-file -e "$c^{commit}" 2>/dev/null; then echo "the host mirror lacks $c"; exit 0; fi
+          done
+          ws="$GITHUB_WORKSPACE"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          git init -q "$ws"
+          echo "$m/objects" > "$ws/.git/objects/info/alternates"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q --detach "$sha"
+          mkdir -p "$ws/.tick-tooling"
+          git -c safe.directory="$m" --git-dir="$m" archive "$TOOLS_SHA" -- $TOOLS | tar -x -C "$ws/.tick-tooling"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $sha and the tick tools at $TOOLS_SHA from the host mirror (github.com git fetches this job: 0)"
       - id: checkout
+        if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 4
         continue-on-error: true
@@ -87,7 +125,7 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.sha != '' && inputs.sha || 'refs/heads/feat-cmux-next' }}
           fetch-depth: 150
-      - if: steps.checkout.outcome == 'failure'
+      - if: steps.mirror.outputs.served != 'true' && steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 4
         with:
@@ -97,6 +135,7 @@ jobs:
 
       # This workflow's own copy of the wrapper, not the checked-out branch's.
       - name: Checkout the gh rate-limit wait
+        if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -232,3 +271,7 @@ jobs:
               | awk '{n=$1; $1=""; printf "%s%dx%s", (NR>1 ? "; " : ""), n, $0}')"
             echo "::warning title=nightly-next tick::no newer feat-cmux-next commit is promotable ($(wc -l < "$refusals" | tr -d ' ') refused): $tally"
           fi
+
+      - name: Drop the mirror-borrowing git store
+        if: always() && steps.mirror.outputs.served == 'true'
+        run: rm -rf "$GITHUB_WORKSPACE/.git"
