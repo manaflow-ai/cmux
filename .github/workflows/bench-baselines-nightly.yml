@@ -17,8 +17,11 @@ name: Bench baselines (nightly)
 # `record-mac-fleet` runs SidebarChiefLagTests 3 times in one fleet Mac step (cmux-ci, submitted from a cmux-linux
 # runner as cmux-next-sidebar-bench.yml does), reads its SIDEBAR-CHIEF-LAG lines (`cmux-bench baselines from-log`)
 # and writes bench-baselines/v1/macos-arm64-fleet-light/<area>.json with its own stamp. Either recorder is red when it
-# ran and records nothing; the pull request side stays fail-open. The Mac step is --background (an advisory
-# measurement: it queues after foreground work and gives its place back at --queue-timeout). One that does not start
+# ran and records nothing; the pull request side stays fail-open. The Mac step queues at the light class's normal
+# priority. It was --background (behind every foreground job) until 2026-11-29: with the light queue never empty, it
+# exited 75 on every feat-cmux-next push (07:54Z, 08:16Z, 08:37Z and 08:59Z each held a gateway runner 21 min and
+# recorded nothing), so the macOS baseline never refreshed. Leo, 2026-11-29: "this is unacceptable given our capacity."
+# One that does not start
 # in time (client exit 75) is "not measured", a notice, not red: the stamp stays stale, so the next push asks again.
 # With --queue-timeout 1200 and the light class's p90 queue wait at 159 min (2026-11-28), run 46132541199 waited
 # out its 20 min, printed nothing and turned the base red for queue time. The job id ends in -fleet: the runner hook admits a
@@ -176,15 +179,15 @@ jobs:
           fi
           # One build, then the suite 3 times on the same worker (package-test-lane.sh runs each filter in turn).
           status=0
-          "$client" run --class light --background --script scripts/ci/package-test-lane.sh --ref "$GITHUB_SHA" \
+          "$client" run --class light --script scripts/ci/package-test-lane.sh --ref "$GITHUB_SHA" \
             --arg=suite --arg=Packages/macOS/CmuxNext \
             --arg=SidebarChiefLagTests --arg=SidebarChiefLagTests --arg=SidebarChiefLagTests --no-supersede \
             --env=CMUX_SWIFT_PACKAGE_TEST_TIMEOUT_SECONDS=600 \
             --timeout 2400 --queue-timeout 1200 > "$RUNNER_TEMP/mac-bench.log" 2>&1 || status=$?
           cat "$RUNNER_TEMP/mac-bench.log"
           echo "fleet step client exit $status"
-          # 75: the step did not start within --queue-timeout (queue time, not a bench result). It gave its place
-          # back (--background); nothing is recorded and the stale stamp makes the next push ask again.
+          # 75: the step did not start within --queue-timeout (queue time, not a bench result). Nothing is
+          # recorded and the stale stamp makes the next push ask again.
           if [[ "$status" == 75 ]] && ! grep -q 'SIDEBAR-CHIEF-LAG' "$RUNNER_TEMP/mac-bench.log"; then
             echo "::notice title=Mac bench baselines::not measured: the fleet light queue did not start the step within 1200 s; the next feat-cmux-next push asks again"
             echo "queued=true" >> "$GITHUB_OUTPUT"
