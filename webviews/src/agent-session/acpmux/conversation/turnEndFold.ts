@@ -614,9 +614,24 @@ function curveProgress(easing: string): ((x: number) => number) | undefined {
 
 function settle(thread: HTMLElement): { ms: number; easing: string } {
   const style = thread.ownerDocument.defaultView?.getComputedStyle(thread);
-  const ms = cssTimeMs(style?.getPropertyValue("--cmux-motion-settle") ?? "") ?? SETTLE_FALLBACK_MS;
+  const token = cssTimeMs(style?.getPropertyValue("--cmux-motion-settle") ?? "") ?? SETTLE_FALLBACK_MS;
   const easing = style?.getPropertyValue("--cmux-ease-settle").trim() || SETTLE_FALLBACK_EASE;
-  return { ms, easing };
+  // The fold runs at its own pace on the house settle: a page that slows or speeds the token moves it
+  // in step, and a page on the 0 token still folds at once.
+  return { ms: (token * turnEndPaceMs(thread)) / MOTION_SETTLE_MS, easing };
+}
+
+/// The turn-end fold's clock at the house settle token (ms). Leo, 2026-11-29: "when your stream your
+/// reply and tool calls fold that animation i think needs to be faster. it's jarring right now"; on
+/// the settle's 180 ms the work's rows kept moving for a beat after the reply had landed.
+export const TURN_END_PACE_MS = 120;
+/// Sets the fold's pace (ms) on the transcript or any element over it (the gallery's pace variants).
+export const TURN_END_PACE_ATTR = "data-turn-end-pace";
+
+/// The fold's pace over `node`: the attribute's, else the shipped TURN_END_PACE_MS.
+export function turnEndPaceMs(node: Element): number {
+  const set = Number(node.closest(`[${TURN_END_PACE_ATTR}]`)?.getAttribute(TURN_END_PACE_ATTR));
+  return Number.isFinite(set) && set > 0 ? set : TURN_END_PACE_MS;
 }
 
 /// One 120 Hz frame (ms), the frame turn-transition-jumps.test.ts reads each move in.
