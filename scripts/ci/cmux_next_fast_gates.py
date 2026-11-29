@@ -170,7 +170,7 @@ def web_lint_runs_webviews(repo: Path, base: str, merge: str) -> bool:
 # base merge's webviews type check is this gate's or no one's: cmux#49052 merged at 01:27Z on 2026-11-22 (66beef47)
 # on webview checks run 12 h earlier, before #48989 moved the code its new `foldsPrompt` read sat in, and the merged
 # tree's `Cannot find name 'foldsPrompt'` failed 13 of 23 Nightly runs (cmuxterm-hq#19108). About 1-2 minutes.
-CHECK_INPUTS = re.compile(r"^webviews/|\.xcstrings$|^cmux-tui/crates/acpmux/spec/")
+CHECK_INPUTS = re.compile(r"^webviews/|\.xcstrings$|^cmux-tui/crates/acpmux/spec/|^schemas/(?:design|type|motion)-scale/")
 
 
 def checks_needed(repo: Path, event: str, base: str, merge: str) -> bool:
