@@ -33,7 +33,7 @@ pub(super) fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": WAIT,
-            "description": "Wait until other sessions (any on this machine or a peer, not only ones you started) end their turn or need an answer, and return each one's state and last reply. Returns on the first unless all is true; a call blocks at most 50 s, so call again while timedOut. Use it after send instead of polling.",
+            "description": "Wait until other sessions (any here or on a peer, not only yours) end their turn or need an answer; returns each one's state and last reply. Returns on the first unless all; a call blocks at most 50 s, so call again while timedOut. Use it after send instead of polling.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -46,7 +46,7 @@ pub(super) fn tools() -> Vec<Value> {
         }),
         json!({
             "name": CANCEL,
-            "description": "Stop another session's running turn, as its Stop button does: its queued messages stay queued, and it can be messaged again at once. Use it for a session you did not start (stop_session stops your own sub-sessions); never your own chat.",
+            "description": "Stop another session's running turn, as its Stop button does: its queued messages stay queued and it can be messaged at once. For a session you did not start (stop_session stops your own sub-sessions); never your own chat.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

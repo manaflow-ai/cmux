@@ -43,7 +43,7 @@ pub(super) fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "watch_rm",
-            "description": "Remove a watch: it makes no new wake. Wakes it already owes are still delivered; the answer says how many.",
+            "description": "Remove a watch: no new wakes; ones it owes still go, and the answer counts them.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"id": {"type": "string", "description": "The watch id from watch_add or watch_ls."}},

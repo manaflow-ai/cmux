@@ -36,12 +36,12 @@ pub(super) fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": MACHINES,
-            "description": "List the machines cmux reaches from here: this machine, the person's paired machines and their cmux Cloud machines, each with its connection state and live sessions. Name one as new's machine.",
+            "description": "List the machines cmux reaches: this one, the person's paired machines and cmux Cloud machines, each with its connection state and live sessions. Name one as new's machine.",
             "inputSchema": {"type": "object", "properties": {}}
         }),
         json!({
             "name": MACHINE_START,
-            "description": "Start a cmux Cloud machine: resume a paused one by name, or make a new one. Returns once it answers (or says it is still starting); then start chats on it with new. With the cmux app, the app may ask the person to confirm.",
+            "description": "Start a cmux Cloud machine: resume a paused one by name, or make one. Returns once it answers (or says it is still starting); then start chats on it with new. The cmux app may ask the person to confirm.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

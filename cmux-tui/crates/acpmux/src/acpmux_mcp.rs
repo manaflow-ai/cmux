@@ -278,7 +278,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "team_listen",
-            "description": "Listen on a teammate's agent address (@member/agent) and read what it receives, once its owner granted your user. op open starts a listen (ttlSeconds 60..604800, the hub's default without it), ls lists yours and others' on your addresses, close ends one by id, read pages the messages the address received (newest first; before continues from next).",
+            "description": "Listen on a teammate's agent address (@member/agent) and read what it receives, once its owner granted your user. op open starts one (ttlSeconds 60..604800, else the hub's default), ls lists yours and others' on your addresses, close ends one by id, read pages its messages (newest first; before continues from next).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -293,7 +293,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "search",
-            "description": "Find a session's messages (prompts, replies, tool titles) holding every word of a query, newest first, from acpmux's index: use it instead of grepping a transcript. Searches your own session unless name says another (across sessions: `cmux agent search`); role assistant finds what you wrote earlier.",
+            "description": "Find a session's messages (prompts, replies, tool titles) holding every word of a query, newest first, from acpmux's index, instead of grepping a transcript. Your own session unless name says another (across sessions: `cmux agent search`); role assistant finds what you wrote.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
