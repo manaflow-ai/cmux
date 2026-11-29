@@ -16,6 +16,16 @@ use crate::agent_credentials::{AgentCredential, Family};
 use crate::store::ClaudeTokenRecovery;
 
 impl Hub {
+    /// `credential`, the one the Mac sent with a new or forked chat, held for its first spawn and
+    /// kept in the kernel's user keyring from the start (`kept_credential.rs`): a daemon restart
+    /// before the first reply (an update's, a service restart) reads it back. Memory only else.
+    pub(crate) fn hold_sent_credential(session: &Session, credential: Option<AgentCredential>) {
+        if let Some(credential) = &credential {
+            crate::kept_credential::keep(&session.id, credential);
+        }
+        *session.credential.lock().unwrap_or_else(|e| e.into_inner()) = credential;
+    }
+
     /// After a daemon restart, the credential the adopted agent `harness_pid` of `session` was
     /// launched on (`agent_credentials::recovered`), held again for its next start. A credential
     /// already held (one the Mac sent since) stays. Its family was checked when it was applied, and
