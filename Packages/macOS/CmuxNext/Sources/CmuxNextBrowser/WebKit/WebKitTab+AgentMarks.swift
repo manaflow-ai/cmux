@@ -15,22 +15,30 @@ extension WebKitTab {
 }
 
 /// WebKit adds each standard load's URL to the page's visited-link store, which colours `:visited`
-/// links. The private `_addsVisitedLinks` (WKWebViewPrivate.h, on by default) turns that off for one
-/// web view; a WebKit without it keeps adding, as before.
+/// links. The private `_addsVisitedLinks` property (WKWebViewPrivate.h, on by default) turns that off
+/// for one web view; a WebKit without it keeps adding, as before.
+///
+/// Its accessors are called through their IMPs, never through KVC: KVC resolves the key
+/// `_addsVisitedLinks` to `set_addsVisitedLinks:` / `_set_addsVisitedLinks:`, not WebKit's
+/// `_setAddsVisitedLinks:`. So `setValue(_:forKey:)` raised NSUnknownKeyException (a SIGTRAP crash
+/// at launch) even though the `responds(to:)` guard on the real setter passed.
 enum WebKitVisitedLinks {
     // crash-allow: making a selector from a string never raises; every use is behind responds(to:) on it.
     static let setter = NSSelectorFromString("_setAddsVisitedLinks:")
+    // crash-allow: making a selector from a string never raises; every use is behind responds(to:) on it.
+    static let getter = NSSelectorFromString("_addsVisitedLinks")
+
+    private typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+    private typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
 
     static func stopAdding(_ webView: WKWebView) {
-        // crash-allow: guarded by responds(to:) on the private setter the KVC key resolves to; absent on older WebKit, skipped.
-        guard webView.responds(to: setter) else { return } // crash-allow: same guard
-        webView.setValue(false, forKey: "_addsVisitedLinks")
+        guard webView.responds(to: setter), let imp = webView.method(for: setter) else { return }
+        unsafeBitCast(imp, to: Setter.self)(webView, setter, false)
     }
 
     /// Whether `webView` adds its loads as visited links (nil: this WebKit has no switch).
     static func adds(_ webView: WKWebView) -> Bool? {
-        guard webView.responds(to: setter) else { return nil }
-        // crash-allow: guarded by responds(to:) on the setter above; WebKit declares the getter with it (one @property).
-        return (webView.value(forKey: "_addsVisitedLinks") as? NSNumber)?.boolValue
+        guard webView.responds(to: getter), let imp = webView.method(for: getter) else { return nil }
+        return unsafeBitCast(imp, to: Getter.self)(webView, getter)
     }
 }

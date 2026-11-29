@@ -20,6 +20,18 @@ import WebKit
         #expect(WebKitVisitedLinks.adds(page.webView) == false)
     }
 
+    /// The switch goes through WebKit's own `_setAddsVisitedLinks:`, never KVC: KVC's key
+    /// `_addsVisitedLinks` has no setter it can find and raised NSUnknownKeyException (a launch crash).
+    @Test func stoppingVisitedLinksNeverRaisesAndRoundTrips() throws {
+        let page = WebKitEngine(fileInput: NoFileInput(), stores: .inMemory()).makeWebKitTab()
+        defer { page.close() }
+        try #require(WebKitVisitedLinks.adds(page.webView) != nil, "this WebKit has no _addsVisitedLinks")
+        WebKitVisitedLinks.stopAdding(page.webView)
+        #expect(WebKitVisitedLinks.adds(page.webView) == false)
+        WebKitVisitedLinks.stopAdding(page.webView)
+        #expect(WebKitVisitedLinks.adds(page.webView) == false)
+    }
+
     @Test func aReadMarksThePageToo() {
         let page = WebKitEngine(fileInput: NoFileInput(), stores: .inMemory()).makeWebKitTab()
         defer { page.close() }
