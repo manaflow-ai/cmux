@@ -100,6 +100,7 @@ class RetryPrompts(unittest.TestCase):
             const reconnectError = "Transport stopped; reconnect failed.";
             const usage = "cmux: reload-config takes no arguments";
             const next = "Serving, trying again {next}: {why}";
+            const connecting = "Trying again.";
             const attempt = "retry {attempt} of {of} waits out {cause}";
             const open = t("project.open");
             console.warn("Try again later");
