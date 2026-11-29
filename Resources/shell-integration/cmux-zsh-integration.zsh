@@ -407,7 +407,12 @@ _cmux_private_path_chain() {
         current="${current%/*}"
         [[ -n "$current" ]] || current="/"
     done
-    canonical="$(_cmux_resolve_path "$start")" || return 1
+    # ${start:A} is realpath(3) in this shell, not a forked /usr/bin/realpath:
+    # this check runs at startup, and a login shell whose tty is revoked can
+    # spin forever reaping a command substitution's child (ultra1, 2026-11-29:
+    # an orphaned -zsh at 99% CPU for 6 days in hasprocs, its realpath a zombie).
+    canonical="${start:A}"
+    [[ -n "$canonical" && -e "$canonical" ]] || return 1
     [[ "$canonical" == "$start" ]] || _cmux_private_path_chain_resolved "$canonical"
 }
 
@@ -422,38 +427,28 @@ _cmux_private_path_chain_resolved() {
     done
 }
 
+# Glob qualifiers lstat the path itself (as find -P did) without forking:
+# U owned by this euid, u0 by root, f:go-w: no group or other write bit,
+# t sticky, / a directory, @ a symlink.
 _cmux_private_path_node() {
     builtin emulate -L zsh
     local current="$1"
-    local owner=""
+    local -a hit
     if [[ -d "$current" && ! -L "$current" ]]; then
-        owner="$(/usr/bin/find -P "$current" -prune \( -uid "$EUID" -o -uid 0 \) -print 2>/dev/null)"
-        [[ "$owner" == "$current" ]] || return 1
-        if [[ "$(/usr/bin/find -P "$current" -prune -type d ! -perm -020 ! -perm -002 -print 2>/dev/null)" == "$current" ]]; then
-            return 0
-        fi
-        [[ "$(/usr/bin/find -P "$current" -prune -type d -perm -1000 -print 2>/dev/null)" == "$current" ]] || return 1
-        return 0
+        hit=( "$current"(N/U) "$current"(N/u0) )
+        (( ${#hit} )) || return 1
+        hit=( "$current"(N/f:go-w:) "$current"(N/t) )
+        (( ${#hit} ))
+        return $?
     fi
     if [[ -L "$current" ]]; then
-        owner="$(/usr/bin/find -P "$current" -prune \( -uid "$EUID" -o -uid 0 \) -print 2>/dev/null)"
-        [[ "$owner" == "$current" ]]
+        hit=( "$current"(N@U) "$current"(N@u0) )
+        (( ${#hit} ))
         return $?
     fi
     return 1
 }
 
-_cmux_resolve_path() {
-    if [[ -x /usr/bin/realpath ]]; then
-        /usr/bin/realpath -- "$1"
-    elif [[ -x /bin/realpath ]]; then
-        /bin/realpath -- "$1"
-    elif [[ -x /usr/bin/readlink ]]; then
-        /usr/bin/readlink -f -- "$1"
-    else
-        return 1
-    fi
-}
 typeset -g _CMUX_CLAUDE_WRAPPER_SHIM_VERIFIED=""
 _cmux_install_cli_command_shim() {
     local command_name="$1"
