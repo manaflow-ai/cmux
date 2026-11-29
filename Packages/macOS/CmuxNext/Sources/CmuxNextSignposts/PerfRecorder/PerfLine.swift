@@ -45,7 +45,8 @@ nonisolated struct PerfLine: Sendable {
             return [("step", Int(event.id)), ("g", g), ("sk", event.stepKind.label), ("p", label), ("ms", round3(event.a)),
                     ("v", round3(event.b))]
         case .tick:
-            return [("g", g), ("cb", event.id), ("period_ms", round3(event.a)), ("x", round3(event.b)), ("y", round3(event.c))]
+            // Six decimals: a reader's frame grid from a rounded period would drift a frame over a long gesture.
+            return [("g", g), ("cb", event.id), ("period_ms", round6(event.a)), ("x", round3(event.b)), ("y", round3(event.c))]
         case .busy:
             return [("g", g), ("ms", round3(event.a)), ("stage", label), ("display_ms", round3(event.b)),
                     ("event_ms", round3(event.c)), ("wake_ms", round3(event.d)),
@@ -104,6 +105,12 @@ nonisolated struct PerfLine: Sendable {
     static func round3(_ value: Double) -> Double {
         guard value.isFinite else { return -1 }
         return (value * 1_000).rounded() / 1_000
+    }
+
+    /// Six decimals (a display period: 16.666667 ms), a NaN or infinity as -1.
+    static func round6(_ value: Double) -> Double {
+        guard value.isFinite else { return -1 }
+        return (value * 1_000_000).rounded() / 1_000_000
     }
 }
 #endif

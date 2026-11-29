@@ -144,6 +144,16 @@ struct PerfRecorderTests {
         #expect(object["step"] as? Int == 7 && object["g"] as? Int == 3)
     }
 
+    /// A tick's period keeps six decimals: a reader building its frame grid from three (16.667 ms) drifts 0.33 us a
+    /// frame, a frame over a long gesture.
+    @Test func aTicksPeriodKeepsSixDecimals() throws {
+        let event = PerfEvent(time: 1, kind: .tick, id: 2, gesture: 1, a: 1_000.0 / 60, b: 1.23456, c: 2)
+        var text = ""
+        PerfLine.append(event, labels: [""], to: &text)
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        #expect(object["period_ms"] as? Double == 16.666667 && object["x"] as? Double == 1.235)
+    }
+
     /// Ticks at 60 Hz with the pointer 10 pt further at each, and a step per frame that commits 3.5 ms after its tick.
     private func gesture(frames: Int, missing: Set<Int> = []) -> (ticks: [PerfEvent], steps: [PerfSummary.Step]) {
         var ticks: [PerfEvent] = [], steps: [PerfSummary.Step] = []
