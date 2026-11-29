@@ -189,6 +189,7 @@
     "field:mailbox_ack.results#reason",
     "field:mailbox_ack.results#sig",
     "field:open#args",
+    "field:open#background",
     "field:open#delivery",
     "field:open#lane",
     "field:open#service",
