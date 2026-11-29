@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use cmux_remote_protocol::{
-    CircuitId, LaneToken, MAX_RELAY_BATCH_BYTES, ProtocolRange, RelayControl, RelayPermission,
-    RelayRole, RelaySocketAttachment, RelayTicketClaims,
+    CircuitId, LaneToken, MAX_RELAY_BATCH_BYTES, RelayControl, RelayPermission, RelayRole,
+    RelaySocketAttachment, RelayTicketClaims,
 };
 use worker::{
     Date, DurableObject, Env, Method, Request, Response, Result, State, WebSocket,
@@ -38,8 +38,8 @@ use crate::park::{
 use crate::placement::{REGION_HEADER, is_region};
 use crate::retire::{close_deadline_ms, closed_by_awake_daemon};
 use crate::wire::{
-    close, decode_control, send_control, upgrade_required, valid_circuit_id,
-    valid_opaque_identifier, websocket_upgrade,
+    CLOSE_POLICY, admits_protocol, capacity, close, decode_control, fail, send_control,
+    upgrade_required, valid_circuit_id, valid_opaque_identifier, websocket_upgrade,
 };
 
 const CONTROL_TAG: &str = "daemon-control";
@@ -52,7 +52,6 @@ const MAX_SLOT_ID_BYTES: usize = 128;
 const MAX_LANE_TOKEN_BYTES: usize = 128;
 const JOIN_TICKET_TTL_SECONDS: u64 = 30;
 const REGISTRATION_HEARTBEAT_SECONDS: u64 = 30;
-const CLOSE_POLICY: u16 = 1008;
 
 #[durable_object]
 pub struct RelaySlot {
