@@ -496,6 +496,34 @@ jobs:
           sparse-checkout: scripts/ci/cargo_package_workspace_check.py
           sparse-checkout-cone-mode: false
 
+      # actions/checkout's `git reset --hard` rewrites every file of the warm checkout (the index is
+      # rebuilt from the prior tree with no stat data), so every source is newer than the warm target/
+      # and cargo rebuilt the whole workspace each run: job 141207253298 compiled 102 cmux-tui crates,
+      # 03:00:16 -> 03:05:11, for `cargo test -p acpmux --lib remote_sandbox`; 8 of 14 sampled
+      # 2026-11-29 runs did the same, most of the workflow's 10k runner-min/day. The manifest sits in
+      # target/ on the same sticky disk, so it always describes the build next to it; a file whose
+      # content differs from the recorded blob keeps its fresh mtime and rebuilds. The tool comes from
+      # this workflow's own commit, never from the source snapshot. Leo: "de facto, im asking for 99%
+      # fewer minutes of ci time, period."
+      - name: Check out the source mtime tool
+        if: contains(inputs.command, 'cargo') && startsWith(needs.admit.outputs.runner, 'blacksmith-')
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          path: .fast-checks-mtime-tools
+          persist-credentials: false
+          sparse-checkout: scripts/blacksmith-testbox-source-mtimes.py
+          sparse-checkout-cone-mode: false
+
+      - name: Restore source mtimes for the warm cargo target
+        if: contains(inputs.command, 'cargo') && startsWith(needs.admit.outputs.runner, 'blacksmith-')
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          mkdir -p -- "$CARGO_TARGET_DIR"
+          python3 -I "$GITHUB_WORKSPACE/.fast-checks-mtime-tools/scripts/blacksmith-testbox-source-mtimes.py" \
+            restore . "$CARGO_TARGET_DIR/cmux-source-mtimes"
+
       # FAST_CHECKS_OUT is an empty directory the command may write files to (screenshots,
       # reports, logs); whatever is there when it ends, passed or not, is uploaded as the
       # fast-checks-output artifact below. Names starting with a dot are left out (the
@@ -595,6 +623,14 @@ jobs:
           write_receipt(result)
           raise SystemExit(code if actual == after else 2)
           PY
+
+      - name: Record source mtimes for the next run
+        if: always() && contains(inputs.command, 'cargo') && startsWith(needs.admit.outputs.runner, 'blacksmith-')
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          python3 -I "$GITHUB_WORKSPACE/.fast-checks-mtime-tools/scripts/blacksmith-testbox-source-mtimes.py" \
+            record . "$CARGO_TARGET_DIR/cmux-source-mtimes"
 
       # The checkout is mounted below the runner workspace, so the runner's
       # own cwd cannot keep the mount busy during sticky-disk post cleanup.
