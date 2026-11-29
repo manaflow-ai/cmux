@@ -727,7 +727,7 @@ jobs:
             # turning old debt in untouched crates into this PR's red. Retry first.
             fetched=""
             for attempt in 1 2 3; do
-              if timeout 240 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --no-tags --depth=1 origin "$BASE_SHA"; then fetched=1; break; fi
+              if timeout 240 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --no-recurse-submodules --no-tags --depth=1 origin "$BASE_SHA"; then fetched=1; break; fi
               sleep $((attempt * 5))
             done
             [[ -n "$fetched" ]] || echo "::warning::could not fetch $BASE_SHA; planning every workspace after 3 tries"
@@ -769,12 +769,15 @@ jobs:
       # (cmux#41586: 0 stale, 5 timed out on a cold 2-vCPU runner, red on a change with no Rust in it).
       # --deadline: the whole check ends inside this job's timeout-minutes, with room for the setup and the plan
       # after it, so a slow resolve is reported as unchecked instead of the job being cut (cmux#41742 review F2).
+      # The post-merge tier still runs it on a head that changes a manifest or lock: #67155 bumped cmux-rd-host to
+      # 0.2.11 under that tier with no lock check, the base autofix (no success since 11-27) never rewrote it, and
+      # the next post-merge batch went red on every --locked build in cmux-tui until #67967. Seconds, no build.
       - name: Set up pinned Rust (lock check)
-        if: ${{ steps.tier.outputs.tier != 'none' && steps.diff.outputs.locks != 'false' }}
+        if: ${{ (steps.tier.outputs.tier != 'none' || startsWith(steps.tier.outputs.reason, 'post-merge tier')) && steps.diff.outputs.locks != 'false' }}
         uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Every Cargo.lock matches its manifests
-        if: ${{ steps.tier.outputs.tier != 'none' && steps.diff.outputs.locks != 'false' }}
+        if: ${{ (steps.tier.outputs.tier != 'none' || startsWith(steps.tier.outputs.reason, 'post-merge tier')) && steps.diff.outputs.locks != 'false' }}
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
         run: |

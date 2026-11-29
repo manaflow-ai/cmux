@@ -3831,13 +3831,14 @@ function notedLiveShape(
 
 /// A chat shaped ahead whose last turn runs (pane/useTurnActions.ts `shapeAhead`): its live turn shaped once
 /// in that idle slot, kept nowhere, so the first live pass of the switch to it runs warm code (settled-page
-/// bench, chat_switch stream: ~0.8 ms cold on the switch).
-export function warmLiveTurn(rows: readonly AcpmuxRow[]): void {
+/// bench, chat_switch stream: ~0.8 ms cold on the switch). Returns those rows, for the caller to measure
+/// ahead too (App.tsx `shapeAheadFrom`); none without a prompt.
+export function warmLiveTurn(rows: readonly AcpmuxRow[]): readonly AcpmuxRow[] {
   // ends: `at` falls by one each pass and stops at the last prompt or below 0
   let at = rows.length - 1;
   while (at >= 0 && rows[at]!.kind !== "user") at -= 1;
-  if (at < 0) return;
-  liveTurn(rows[at]!, rows.slice(at + 1), 0);
+  if (at < 0) return [];
+  return liveTurn(rows[at]!, rows.slice(at + 1), 0);
 }
 
 export const liveTurnShapes = {

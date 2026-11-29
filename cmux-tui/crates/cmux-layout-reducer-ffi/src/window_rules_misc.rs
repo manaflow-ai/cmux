@@ -1,12 +1,12 @@
 //! The smaller window handlers' ops (`window_notifications_*`,
 //! `window_history_*`, `window_remote_*`, `window_browser_*`,
 //! `window_files_*`, `window_appearance_*`, `window_launch_*`, `window_restore_*`,
-//! `window_update_*`, `window_editors_*`, `window_keybind_*`, `window_server_*`, `window_crash_*`): their tables and refusals.
+//! `window_update_*`, `window_editors_*`, `window_keybind_*`, `window_server_*`, `window_crash_*`, `window_sidebar_group_drag_*`): their tables and refusals.
 
 use cmux_window_rules::{
     appearance, browser, cloud_pairing, crash_report, editors, files, history, keybind_route,
     launch, launch_recovery, notification_policy, notifications, remote, restore, screen_share,
-    server, update_idle,
+    server, sidebar_group_drag, update_idle,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -197,7 +197,7 @@ struct RestoreOrder {
 }
 
 /// The domains whose ops this module answers.
-const DOMAINS: [&[u8]; 13] = [
+const DOMAINS: [&[u8]; 14] = [
     b"window_restore_",
     b"window_notifications_",
     b"window_history_",
@@ -211,6 +211,7 @@ const DOMAINS: [&[u8]; 13] = [
     b"window_keybind_",
     b"window_server_",
     b"window_crash_",
+    b"window_sidebar_group_drag_",
 ];
 
 /// Whether `operation` is one of this module's.
@@ -667,6 +668,69 @@ pub(crate) fn respond_misc(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, 
             }
             let facts: Facts = read(request)?;
             json!({ "inSeconds": update_idle::next_check_in(facts.seconds_since_last_check, facts.interval_seconds) })
+        }
+        // A dragged sidebar group's drop rules (the app's `SidebarGroupDragPlan`): the list's top-level blocks.
+        b"window_sidebar_group_drag_blocks" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                rows: Vec<sidebar_group_drag::Row>,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "blocks": sidebar_group_drag::blocks_of(&facts.rows) })
+        }
+        // Where a whole group entering the list from another window lands (null for an empty list).
+        b"window_sidebar_group_drag_external_drop" => {
+            #[derive(Deserialize)]
+            struct Facts {
+                blocks: Vec<sidebar_group_drag::Block>,
+                y: f64,
+            }
+            let facts: Facts = read(request)?;
+            json!({ "drop": sidebar_group_drag::external_drop(facts.y, &facts.blocks) })
+        }
+        // The lifted card's height: the group cut to its header and `maxRows` rows (default 3).
+        b"window_sidebar_group_drag_card_height" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Facts {
+                rows: Vec<sidebar_group_drag::Range>,
+                top: f64,
+                full: f64,
+                max_rows: Option<usize>,
+            }
+            let facts: Facts = read(request)?;
+            let max_rows = facts.max_rows.unwrap_or(sidebar_group_drag::MAX_CARD_ROWS);
+            json!({ "height": sidebar_group_drag::card_height(&facts.rows, facts.top, facts.full, max_rows) })
+        }
+        // A drag's plan: the origin slot, the accepted slots, the gap, every slot's landing top, and the slot a card centre takes.
+        b"window_sidebar_group_drag_plan" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Facts {
+                blocks: Vec<sidebar_group_drag::Block>,
+                group_top: f64,
+                card: f64,
+                lead: f64,
+                trail: f64,
+                allowed: Option<Vec<bool>>,
+                card_centre: Option<f64>,
+            }
+            let facts: Facts = read(request)?;
+            let plan = sidebar_group_drag::Plan::new(
+                facts.blocks,
+                facts.group_top,
+                facts.card,
+                facts.lead,
+                facts.trail,
+                facts.allowed,
+            );
+            json!({
+                "origin": plan.origin,
+                "allowed": plan.allowed,
+                "gap": plan.gap(),
+                "tops": (0..=plan.blocks.len()).map(|slot| plan.top_of(slot)).collect::<Vec<_>>(),
+                "slot": facts.card_centre.map(|centre| plan.slot(centre)),
+            })
         }
         _ => return Err(ERR_INVALID),
     };
