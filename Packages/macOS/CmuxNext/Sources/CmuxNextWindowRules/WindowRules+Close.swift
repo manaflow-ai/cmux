@@ -1,6 +1,7 @@
 public import CmuxNextDaemon
 
-/// What a close asks first and whether it earns an undo toast (cmux-window-rules `close`).
+/// The close ops' plain methods and types are generated from cmux-tui/spec/window-rules-ops.json
+/// (WindowRulesFrontPlugin); these are the answers with a custom decoder, the app's facts and the fail-closed paths.
 extension WindowRules {
     /// The facts of one closing tab.
     public nonisolated struct ClosingTab: Encodable, Equatable, Sendable {
@@ -57,17 +58,6 @@ extension WindowRules {
         }
     }
 
-    /// The close warning settings (`app.warnBeforeClosingTab`, `app.warnBeforeClosingAgentSession`).
-    public nonisolated struct Warnings: Encodable, Equatable, Sendable {
-        public var warnTab: Bool
-        public var warnAgent: Bool
-
-        public init(warnTab: Bool, warnAgent: Bool) {
-            self.warnTab = warnTab
-            self.warnAgent = warnAgent
-        }
-    }
-
     /// What a close reads before it knows its question.
     public nonisolated struct Reads: Codable, Equatable, Sendable {
         /// The closing terminals' working agents as the question names them (nil: "The agent").
@@ -89,10 +79,7 @@ extension WindowRules {
         /// The rule is Rust's (cmux-window-rules `close::known_to_ask`); nil from the FFI is not known, as a shell at its
         /// prompt: the read still asks.
         @MainActor public func knownToAsk(_ tabs: [TabModel], _ warnings: Warnings) -> Bool {
-            struct Facts: Encodable { var reads: Reads; var tabs: [ProgramFacts]; var warnTab, warnAgent: Bool }
-            struct Reply: Decodable { var ask: Bool }
-            let facts = Facts(reads: self, tabs: tabs.map(ProgramFacts.init), warnTab: warnings.warnTab, warnAgent: warnings.warnAgent)
-            return WindowRules().call("window_close_known_to_ask", facts, as: Reply.self)?.ask ?? false
+            WindowRules().knownToAsk(reads: self, tabs: tabs.map(ProgramFacts.init), warnTab: warnings.warnTab, warnAgent: warnings.warnAgent)
         }
 
         /// What `close::runs_known_program` reads of a terminal: its shell's running command (OSC 133 C) and prompt, its
@@ -107,22 +94,6 @@ extension WindowRules {
                 agentDone = tab.agent.map { $0.state == .done }
                 programStatus = !tab.programStatus.isEmpty
             }
-        }
-    }
-
-    /// What the daemon said one asked terminal runs.
-    public nonisolated struct TerminalAnswer: Encodable, Equatable, Sendable {
-        /// The tab's title, named when the terminal gave no answer.
-        public var title: String
-        /// False: no answer in time, which never confirms that no program runs.
-        public var answered: Bool
-        /// The foreground program; nil for the shell only.
-        public var program: String?
-
-        public init(title: String, answered: Bool, program: String?) {
-            self.title = title
-            self.answered = answered
-            self.program = program
         }
     }
 
@@ -146,30 +117,18 @@ extension WindowRules {
         }
     }
 
-    /// Whether closing `tabs` together earns the undo toast; nil when the FFI does not answer.
-    public func closeToast(_ tabs: [ClosingTab]) -> Toast? {
-        struct Request: Encodable { var tabs: [ClosingTab] }
-        return call("window_close_toast", Request(tabs: tabs), as: Toast.self)
-    }
-
     /// What closing `tabs` reads first, or nil when it never asks (no live terminal, both warnings off).
     /// `answered` is false when the FFI does not answer.
     public func closeReads(_ tabs: [ClosingTab], _ warnings: Warnings) -> (reads: Reads?, answered: Bool) {
-        struct Request: Encodable { var tabs: [ClosingTab], warnTab: Bool, warnAgent: Bool }
-        struct Reply: Decodable { var reads: Reads? }
-        guard let reply = call("window_close_reads", Request(tabs: tabs, warnTab: warnings.warnTab, warnAgent: warnings.warnAgent), as: Reply.self) else {
-            return (nil, false)
-        }
+        guard let reply = closeReadsAnswer(tabs, warnTab: warnings.warnTab, warnAgent: warnings.warnAgent) else { return (nil, false) }
         return (reply.reads, true)
     }
 
     /// The close's question from `reads`' agents and the terminals' answers, or nil to close at once.
     /// `unansweredAsks`: a terminal that gave no answer asks by its title (a person's close).
     public func closeWarning(agents: [String?], answers: [TerminalAnswer], unansweredAsks: Bool, _ warnings: Warnings) -> (warning: Warning?, answered: Bool) {
-        struct Request: Encodable { var agents: [String?], answers: [TerminalAnswer], unansweredAsks: Bool, warnTab: Bool, warnAgent: Bool }
-        struct Reply: Decodable { var warning: Warning? }
-        let request = Request(agents: agents, answers: answers, unansweredAsks: unansweredAsks, warnTab: warnings.warnTab, warnAgent: warnings.warnAgent)
-        guard let reply = call("window_close_warning", request, as: Reply.self) else { return (nil, false) }
+        guard let reply = closeWarningAnswer(agents: agents, answers: answers, unansweredAsks: unansweredAsks,
+                                             warnTab: warnings.warnTab, warnAgent: warnings.warnAgent) else { return (nil, false) }
         return (reply.warning, true)
     }
 
