@@ -2675,26 +2675,43 @@ def read_tokens():
 
 
 def with_read_tokens(what, read):
-    """READ(token) with each read token in turn while GitHub refuses for the rate limit. The last refusal raises
-    RateLimited (its wait the soonest reset seen); any other error raises at once."""
+    """READ(token) with each read token in turn while GitHub refuses for the rate limit or refuses the token itself
+    (401). The last refusal raises RateLimited (its wait the soonest reset seen) when any token was refused for the
+    limit, else the 401; any other error raises at once."""
     tokens = read_tokens()
     if not tokens:
         # Every token was spent earlier in this process: KeyError without GH_TOKEN, as before.
         if not os.environ.get("GH_TOKEN"):
             raise KeyError("GH_TOKEN")
         raise RateLimited(f"{what}: every token spent")
-    waits = []
+    waits, limited = [], None
     for i, token in enumerate(tokens):
+        last = i == len(tokens) - 1
         try:
             return read(token)
         except urllib.error.HTTPError as error:
+            if error.code == 401:
+                # A token GitHub no longer accepts (2026-11-29: the job token's hour was spent, the first pool token
+                # answered 401 and the walk stopped there with the second pool token untried, so the report never
+                # checked the issue body, run 46213130334). It is no answer about the read:
+                # the next token goes on, and the token is not tried again in this process.
+                SPENT_TOKENS.add(token)
+                if not last:
+                    print(f"perf-cron: {what} refused token {i + 1} of {len(tokens)} itself (HTTP 401); trying the "
+                          "next", flush=True)
+                    continue
+                if limited is None:
+                    raise
+                limited.wait = min(waits) if waits else None
+                limited.args = (f"{what}: refused by each of {len(tokens)} tokens (the rate limit, HTTP 401)",)
+                raise limited from error
             if not rate_limited(error):
                 raise
             SPENT_TOKENS.add(token)
-            refused = refused_for_the_limit(what, error)
+            refused = limited = refused_for_the_limit(what, error)
             if refused.wait is not None:
                 waits.append(refused.wait)
-            if i == len(tokens) - 1:
+            if last:
                 refused.wait = min(waits) if waits else None
                 if len(tokens) > 1:
                     refused.args = (f"{what}: HTTP {error.code} with each of {len(tokens)} tokens",)
