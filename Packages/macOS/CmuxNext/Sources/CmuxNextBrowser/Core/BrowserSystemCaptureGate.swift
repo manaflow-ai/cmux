@@ -13,8 +13,10 @@ enum BrowserSystemCaptureStatus: Equatable, Sendable {
     case denied
 }
 
-/// macOS's privacy grants for cmux; tests replace it.
-@MainActor protocol BrowserSystemCaptureAccess {
+/// macOS's privacy grants for cmux; tests replace it. Sendable (every conformer is main-actor
+/// isolated), so the camera/microphone wait in `prepareDevices` captures it without region
+/// analysis: Xcode's SendNonSendable pass crashed (signal 6) on that capture otherwise.
+@MainActor protocol BrowserSystemCaptureAccess: Sendable {
     func status(_ capture: BrowserSystemCapture) -> BrowserSystemCaptureStatus
     /// Asks macOS for Screen Recording (its own alert, shown only the first time it ever asks).
     /// macOS answers at once: true only when already granted, false while its alert is up.
@@ -65,7 +67,7 @@ enum BrowserSystemCaptureStatus: Equatable, Sendable {
         guard captures.contains(where: { access.status($0) != .granted }) else { return proceed() }
         let access = access
         // task-owner: one wait on macOS's own camera/microphone alert; the page's request waits on it, nothing to cancel
-        Task {
+        Task { @MainActor in
             for capture in captures {
                 switch access.status(capture) {
                 case .granted: continue
