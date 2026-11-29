@@ -763,9 +763,12 @@ pub(crate) fn drop_plane_pair(
             continue;
         }
         let theirs = effective.get(key).filter(|v| !v.is_empty());
+        // The plane's value, or (a base URL) any URL on the plane's host, as a gateway-mode
+        // prime may write it with a path or a trailing slash.
         let plane_value = |v: &String| {
             v == planed
                 || (key == "ANTHROPIC_API_KEY" && v == crate::cloud_model_plane::PLACEHOLDER)
+                || (key == "ANTHROPIC_BASE_URL" && crate::cloud_model_plane::same_host(v, planed))
         };
         if theirs.is_none_or(plane_value) {
             unset.push(key.to_owned());
