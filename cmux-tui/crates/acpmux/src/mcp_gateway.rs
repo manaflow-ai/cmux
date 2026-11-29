@@ -470,6 +470,8 @@ fn forget_on(gateway: Option<&Gateway>, home: &Path, session: &str) {
     let _ = crate::home_fs::remove_file(launch_path(home, session));
     // Its Computer Use session ends on the worker, as the stdio bridge's ended with its pipe.
     crate::computer_use::served::end(session);
+    #[cfg(unix)]
+    crate::mcp_pool::hub::forget(session);
     if let Some(gateway) = gateway {
         gateway.forget_chat(session);
     }
@@ -1484,6 +1486,10 @@ async fn connection(gateway: Arc<Gateway>, mut stream: TcpStream) {
     }
     let path = request.path.split_once('?').map_or(request.path.as_str(), |(p, _)| p);
     let rest = path.strip_prefix("/mcp/").unwrap_or_default();
+    #[cfg(unix)]
+    if let Some((session, key)) = rest.split_once("/pool/") {
+        return pool_route::serve(&gateway, session, key, &request, &mut stream).await;
+    }
     // `/mcp/<session>/tools/<server>`: one of acpmux's own servers, named by the path, for a
     // harness that has it as its own entry (no `cmux` server to name it in `_meta`).
     let (session, tools, server) = match rest.split_once("/tools/") {
@@ -1875,21 +1881,12 @@ fn valid_session(s: &str) -> bool {
         && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-fn encode_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn decode_hex(text: &str) -> Option<Vec<u8>> {
-    text.len()
-        .is_multiple_of(2)
-        .then(|| {
-            (0..text.len())
-                .step_by(2)
-                .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
-                .collect()
-        })
-        .flatten()
-}
+#[path = "mcp_gateway_hex.rs"]
+mod hex;
+#[cfg(unix)]
+#[path = "mcp_gateway_pool_route.rs"]
+mod pool_route;
+use hex::{decode_hex, encode_hex};
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "mcp_gateway_tests.rs"]

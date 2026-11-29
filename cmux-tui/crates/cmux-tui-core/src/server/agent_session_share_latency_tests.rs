@@ -92,8 +92,12 @@ fn delivered(seen: &Seen) -> Option<(&str, u64)> {
 /// Whether `guest`'s relay still holds a daemon connection bound as that guest.
 fn bound(mux: &Mux, share: &str, guest: &str) -> bool {
     let id = format!("{GUEST_PREFIX}{share}.{guest}");
-    let authors =
-        mux.control_clients.agent_sessions.proxy_authors.lock().unwrap_or_else(|e| e.into_inner());
+    let authors = mux
+        .control_clients()
+        .agent_sessions
+        .proxy_authors
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     authors.values().any(|author| author["id"] == id.as_str())
 }
 
