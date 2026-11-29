@@ -1259,6 +1259,9 @@ final class FilePreviewPanel: Panel, ObservableObject, FilePreviewTextEditingPan
     @Published private(set) var isSaving = false
     @Published private(set) var focusFlashToken = 0
     @Published private(set) var previewMode: FilePreviewMode
+    /// Non-nil while the PDF find bar is visible.
+    @Published var pdfSearchState: BrowserSearchState?
+    var pdfSearchNeedleCancellable: AnyCancellable?
     let previewRevisionState = FilePreviewRevision()
     private let textContentRevisionState = FilePreviewRevision()
 
@@ -1351,6 +1354,7 @@ final class FilePreviewPanel: Panel, ObservableObject, FilePreviewTextEditingPan
     }
 
     func focus() {
+        guard !isPDFFindFieldFocused else { return }
         _ = restoreFocusIntent(preferredFocusIntentForActivation())
     }
 
@@ -1828,6 +1832,7 @@ struct FilePreviewPanelView: View {
                     backgroundColor: contentBackgroundColor,
                     drawsBackground: appearance.drawsContentBackground
                 )
+                .withPDFFindBar()
             case .image:
                 FilePreviewImageView(
                     panel: panel,
