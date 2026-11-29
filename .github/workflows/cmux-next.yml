@@ -2910,7 +2910,7 @@ jobs:
             {
               echo "### cmux-next fast tier on the build fleet: $1"
               echo
-              printf -- '- %s\n' "${reasons[@]}"
+              printf -- '- %s\n' ${reasons[@]+"${reasons[@]}"}
             } >> "$GITHUB_STEP_SUMMARY"
             case "$1" in
               pass) exit 0 ;;
