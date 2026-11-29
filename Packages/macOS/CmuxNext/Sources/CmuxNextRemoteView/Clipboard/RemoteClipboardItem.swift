@@ -140,7 +140,8 @@ public nonisolated final class RemoteClipboardFileStage: Sendable {
 
 /// Reads a copy of files from the URLs the pasteboard names: regular files only (folders are not
 /// sent), each whole, all within the bound. Blocking: call it off the main thread.
-public nonisolated enum RemoteClipboardFileReader {
+public nonisolated struct RemoteClipboardFileReader {
+    public nonisolated init() {}
     public enum Read: Equatable, Sendable {
         case none
         case files([RemoteClipboardFile])
