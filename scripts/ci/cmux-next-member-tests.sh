@@ -146,17 +146,9 @@ for attempt in 1 2 3; do
   status=${PIPESTATUS[0]}
   set -e
   if [ "$status" -ne 0 ] && python3 ../scripts/cmux-next/cargo-locks.py explain "$log"; then break; fi
-  if [ "$status" -eq 137 ] || { [ "$status" -ne 0 ] && grep -q 'signal: 9, SIGKILL' "$log"; }; then
-    echo "::error::the runner killed cargo, rustc or a test (SIGKILL, exit $status; out of memory is the usual cause, not confirmed here) at CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS; not a test failure of $member"
-    break
-  fi
-  if [ "$status" -eq 0 ]; then
-    grep -qE 'test result: ok\. [1-9][0-9]* passed' "$log" && break
-    echo "::error::cargo test ran no cmux_next_ test of $member (the filter matched nothing)"
-    status=1
-    break
-  fi
-  # OOM_RERUN_ONE_JOB: acpmux (936k lines) and cmux-tui-core (674k) compile at once when a change reaches both (a
+  # OOM_RERUN_ONE_JOB, ahead of the SIGKILL error below (cmux#65020 put that first, so the rerun never ran): a kill
+  # ends the step only when the kernel counted no OOM kill, or on the second. acpmux (936k lines) and cmux-tui-core
+  # (674k) compile at once when a change reaches both (a
   # Cargo.lock change does), and at CARGO_BUILD_JOBS=2 their two rustc outgrow a w4b pool slot's memory: the kernel
   # SIGKILLed the acpmux rustc twice on cmux#59165 (run 46165310642, jobs 141041525983 and 141052004120, 2026-11-28),
   # and "could not compile" below read it as a compile error. cargo lets the survivor finish, so one rerun at one job
@@ -169,6 +161,16 @@ for attempt in 1 2 3; do
       oom_rerun_done=1
       continue
     fi
+  fi
+  if [ "$status" -eq 137 ] || { [ "$status" -ne 0 ] && grep -q 'signal: 9, SIGKILL' "$log"; }; then
+    echo "::error::the runner killed cargo, rustc or a test (SIGKILL, exit $status; out of memory is the usual cause, not confirmed here) at CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS; not a test failure of $member"
+    break
+  fi
+  if [ "$status" -eq 0 ]; then
+    grep -qE 'test result: ok\. [1-9][0-9]* passed' "$log" && break
+    echo "::error::cargo test ran no cmux_next_ test of $member (the filter matched nothing)"
+    status=1
+    break
   fi
   if grep -qE 'test result: FAILED|error(\[E[0-9]+\])?: could not compile|^error\[E[0-9]+\]' "$log" \
     || ! grep -qiE 'spurious network error|failed to download|unable to update registry|failed to (fetch|get|query)|could not resolve host|couldn.t resolve host|connection (reset|refused|timed out)|operation timed out|ssl (connect )?error|http2 error|early eof|download of .* failed|registry index .*(failed|error)' "$log"; then

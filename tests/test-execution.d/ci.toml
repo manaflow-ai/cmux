@@ -480,6 +480,10 @@ path = "tests/test_ci_ios_conventions_diff.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_ios_fast_cold_mac.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_ios_fast_dispatch.py"
 lane = "linux-guard"
 
@@ -570,10 +574,6 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 [[test]]
 
 path = "tests/test_ci_layout_reducer_warm_target.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_ios_fast_cold_mac.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1407,6 +1407,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_tui_build_first_attempt_cap.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_clippy_pool_warm.py"
 lane = "linux-guard"
 
 [[test]]

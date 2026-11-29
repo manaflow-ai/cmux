@@ -34,6 +34,8 @@ on:
       - Packages/iOS/**
       - scripts/ci/cmux-next-ios-sim.sh
       - .github/workflows/ios-sim-screenshot-loop.yml
+      # Prose (package READMEs, the App Review notes) no build or screenshot reads (tests/test_ci_docs_only_prs.py).
+      - '!**/*.md'
   workflow_dispatch:
 
 permissions:

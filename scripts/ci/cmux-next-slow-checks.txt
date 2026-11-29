@@ -297,6 +297,34 @@ python3 tests/test_car_guards.py
 python3 tests/test_ci_github_token_budget.py
 # Why: note-450
 python3 scripts/ci/github_token_budget_lint.py
+# Why: these tests read .github/workflows/ and no workflow ran them, so their invariants went unenforced
+# (tests/test_ci_workflow_guards_are_wired.py, base run 46244983850).
+python3 tests/test_ci_gh_wait_within_job_timeout.py
+python3 tests/test_ci_hot_verify_paths_cover_visual.py
+python3 tests/test_ci_hot_verify_record_post_token.py
+python3 tests/test_ci_ios_verify_auto_request.py
+python3 tests/test_ci_ios_verify_auto_resolve.py
+python3 tests/test_ci_ios_verify_auto_slot_route.py
+python3 tests/test_ci_pool_checkout_keyed_by_sparse.py
+python3 tests/test_ci_pr_dispatch_pool.py
+python3 tests/test_ci_pr_full_at_land.py
+python3 tests/test_ci_rust_workspaces_reads_past_post_merge.py
+python3 tests/test_ci_tui_clippy_red_skips_ratchet.py
+python3 tests/test_ci_tui_darwin_on_linux_fat_runner.py
+python3 tests/test_cloud_machine_journey_baseline.py
+python3 tests/test_cmux_linux_archive.py
+python3 tests/test_cmux_machine_channel_roll_request.py
+python3 tests/test_cmux_next_at_land.py
+python3 tests/test_cmux_next_fast_tier_seed_reserved.py
+python3 tests/test_cmux_next_fast_tier_seed_retry_window.py
+python3 tests/test_cmux_next_media_clip_clock_cap.py
+python3 tests/test_ios_fast_sparse_keeps_test_fixtures.py
+python3 tests/test_nightly_cargo_net_retry.py
+python3 tests/test_nightly_prebuild.py
+python3 tests/test_screen_share_budget_gate.py
+python3 tests/test_webviews_batch_half.py
+python3 tests/test_workflow_mac_nounset_empty_array.py
+python3 tests/test_python_tests_reading_changes.py
 [base-red-classifier]
 python3 tests/test_test_reds.py
 python3 tests/test_base_red_excuse.py
