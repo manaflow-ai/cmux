@@ -1969,6 +1969,6 @@ struct HostStartFailed {
     started: Option<agent_host::HostRecord>,
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "hosts_tests.rs"]
 mod hosts_tests;

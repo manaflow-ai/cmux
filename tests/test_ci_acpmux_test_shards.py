@@ -9,7 +9,7 @@ One rustc compiled acpmux's lib with all ~305k lines of its #[cfg(test)] modules
 shard. This checks that:
 
 - every test module declaration in the crate carries a shard gate (a plain #[cfg(test)] test module
-  would compile and run in every shard), or is a seam: a test module other code reaches into (a
+  would compile and run in every shard), or its file opens with `#![cfg(acpmux_tests_<shard>)]`, or is a seam: a test module other code reaches into (a
   hook, a test keychain, the test allocator) stays #[cfg(test)] in every shard, and each of its test
   functions carries #[cfg(acpmux_tests_<shard>)] so it still runs in one shard only;
 - a module's shard is its top-level module's (hub, server, cli; everything else is rest);
@@ -84,6 +84,15 @@ def seam_failures(child: pathlib.Path, want: str, span: tuple[int, int] | None =
     return wrong
 
 
+INNER_SHARD = re.compile(r"(?:\s*//[^\n]*\n)*\s*#!\[cfg\(acpmux_tests_(\w+)\)\]")
+
+
+def inner_shard(child: pathlib.Path) -> re.Match | None:
+    """A file's own gate: `#![cfg(acpmux_tests_<shard>)]` before its first item, for a `#[cfg(test)] mod x;`
+    whose declaring file is over the huge-files line, where the longer outer cfg would grow it."""
+    return INNER_SHARD.match(child.read_text(encoding="utf-8")) if child.exists() else None
+
+
 def top_module(file: pathlib.Path) -> str:
     rel = file.relative_to(SRC)
     if len(rel.parts) > 1:
@@ -139,6 +148,9 @@ def main() -> int:
             line = text.count("\n", 0, m.start()) + 1
             where = f"{file.relative_to(ROOT)}:{line}"
             shard = re.match(r"all\(test, acpmux_tests_(\w+)\b", cond)
+            if not shard and text[m.end() - 1] == ";":
+                child = module_file(file, name, attrs)
+                shard = inner_shard(child) if child else None
             want = (name if top is None else top)
             want = want if want in SHARDS else "rest"
             seam = None

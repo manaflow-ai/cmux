@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 //! The hub carrier and the node key lock (split out of `hub_carrier.rs`).
 
 use super::*;
