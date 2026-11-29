@@ -78,6 +78,7 @@ fn is_git_pack(path: &str) -> bool {
 
 /// The most files one readahead batch asks for, by default ([`crate::tune::readahead_files`]).
 #[cfg(test)]
+#[cfg_attr(not(test), allow(dead_code))]
 const BATCH_FILES: usize = crate::tune::DEFAULT_READAHEAD_FILES;
 /// The most entries one readahead pick looks at, skipped ones included, so a fault never walks a
 /// big folder for nothing.
@@ -516,6 +517,7 @@ impl MutationGate {
     }
 
     #[cfg(test)]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn pause_next(&self) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
         let (entered, entered_rx) = std::sync::mpsc::channel();
         let (release_tx, release) = std::sync::mpsc::channel();
@@ -2191,6 +2193,7 @@ impl Overlay {
     }
 
     #[cfg(test)]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn pause_next_mutation(
         &self,
     ) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {

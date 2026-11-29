@@ -898,6 +898,7 @@ impl MacDesktop {
     }
 
     /// Records the menu left open for `t`'s window and reports its items.
+    #[allow(clippy::too_many_arguments)]
     fn leave_open(
         &self,
         t: &Target,
