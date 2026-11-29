@@ -54,7 +54,11 @@ for l in sys.stdin:
         print(j["executable"])' | tail -n 1)
 [[ -x "$bin" ]] || { echo "nat-punch-pair.sh: acpmux test binary build failed" >&2; exit 1; }
 test=hub_carrier::punch::tests::punch_pair_side
-"$bin" --list --ignored 2>/dev/null | grep -qx "$test: test" || { echo "nat-punch-pair.sh: $test is not in the test binary" >&2; exit 1; }
+# The list into a variable first: `--list | grep -q` under pipefail reads SIGPIPE as "not found".
+listed=$("$bin" --list --ignored 2>&1 || true)
+grep -qxF "$test: test" <<<"$listed" || {
+  echo "nat-punch-pair.sh: $test is not in the test binary $bin; it lists:" >&2
+  grep -F punch <<<"$listed" | head -n 20 >&2 || head -n 20 <<<"$listed" >&2; exit 1; }
 work=$(mktemp -d); cp "$bin" "$work/acpmux-test"; chmod 755 "$work" "$work/acpmux-test"; bin="$work/acpmux-test"
 
 p="np$$"; pub="$p-pub" rtr="$p-rtr" nat="$p-nat" rtr2="$p-rtr2" nat2="$p-nat2"
@@ -79,7 +83,11 @@ natrule() { # NS OUTSIDE INSIDE
   S ip netns exec "$1" iptables -A FORWARD -i "$2" -o "$3" -j DROP
 }
 natrule "$rtr" "${p}a1" "${p}b1"; natrule "$rtr2" "${p}c1" "${p}d1"
-S ip netns exec "$rtr2" tc qdisc add dev "${p}c1" root netem delay 20ms
+# 20 ms on the second NAT's public link where the kernel has netem; a runner without it measures with no delay and
+# the table says so.
+delay="20 ms on the second NAT"
+S modprobe sch_netem 2>/dev/null || true
+S ip netns exec "$rtr2" tc qdisc add dev "${p}c1" root netem delay 20ms 2>/dev/null || delay="no added delay (this kernel has no netem)"
 
 # pair CLASS DIAL_NS DIAL_PEERS ANSWER_NS ANSWER_PEERS BASE MODE: one side per namespace, n punches.
 pair() {
@@ -120,4 +128,5 @@ for c in dict.fromkeys(k[0] for k in t):
     cell = lambda m: "%d/%d" % tuple(t[(c, m)]) if (c, m) in t else "-"
     print("| %s | %s | %s |" % (c, cell("legacy"), cell("claim")))
 PY
+echo "Links: $delay; n=$n punches per cell, a cell counts the punches where both sides met." >>"$out/table.md"
 cat "$out/table.md"
