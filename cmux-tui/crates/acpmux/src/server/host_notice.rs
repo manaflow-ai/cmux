@@ -40,8 +40,11 @@ pub fn line(text: &str) -> Result<String, RpcError> {
 
 /// Appends the notice to every live session here; returns how many got it.
 pub fn append_all(hub: &Hub, text: &str) -> usize {
-    let live: Vec<_> =
-        hub.sessions().into_iter().filter(|s| s.meta().status != SessionStatus::Closed).collect();
+    let live: Vec<_> = hub
+        .sessions()
+        .into_iter()
+        .filter(|s| s.read_meta(|m| m.status) != SessionStatus::Closed)
+        .collect();
     for s in &live {
         hub.append(s, "mux", KIND, json!({"text": text, "source": "cloud"}));
     }
