@@ -6,11 +6,13 @@ on:
     paths:
       - .github/labels.json
       - scripts/ci/sync_labels.py
+      - tests/test_ci_sync_labels.py
       - .github/workflows/labels-sync.yml
   pull_request:
     paths:
       - .github/labels.json
       - scripts/ci/sync_labels.py
+      - tests/test_ci_sync_labels.py
       - .github/workflows/labels-sync.yml
   workflow_dispatch:
 
@@ -39,11 +41,15 @@ jobs:
           persist-credentials: false
       - name: Check the manifest parses and fits GitHub's limits
         run: python3 scripts/ci/sync_labels.py --dry-run
+      - name: Test the sync's rate-limit wait and resends
+        run: python3 tests/test_ci_sync_labels.py
 
   apply:
     if: github.event_name != 'pull_request'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: trusted issue-write token
-    timeout-minutes: 5
+    # The sync waits out a spent rate limit (up to one hourly window,
+    # RATE_WAIT_MAX_S in scripts/ci/sync_labels.py) instead of failing.
+    timeout-minutes: 70
     permissions:
       contents: read
       issues: write
