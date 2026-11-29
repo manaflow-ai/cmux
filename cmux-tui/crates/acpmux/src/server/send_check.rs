@@ -113,25 +113,70 @@ pub(crate) async fn route(
                 target = key;
                 request["sessionId"] = json!(target);
             }
-            Check::Refuse(text) => return Err(refusal(&target, text)),
+            Check::Refuse(text) if !coming(hub, &target) => return Err(refusal(&target, text)),
+            Check::Refuse(_) => unchecked = Some(starting_note(&target)),
             Check::Queue(why) => unchecked = why,
         }
     } else if !target.contains('/')
         && !valid_role(&target)
         && hub.resolve(&target).is_err()
+        && hub.resolve_remote(&target).is_none()
         && let Some(mesh) = hub.mesh.get()
-        && let Ok(book) = read_book(hub, &mesh).await
     {
-        match bare_id(&book, &target) {
-            Check::Successor(key) => {
-                target = key;
-                request["sessionId"] = json!(target);
-            }
-            Check::Refuse(text) => return Err(refusal(&target, text)),
-            Check::Queue(_) => {}
+        match read_book(hub, &mesh).await {
+            Ok(book) => match bare_name(&book, &target, coming(hub, &target)) {
+                Check::Successor(key) => {
+                    target = key;
+                    request["sessionId"] = json!(target);
+                }
+                Check::Refuse(text) => return Err(refusal(&target, text)),
+                Check::Queue(why) => unchecked = why,
+            },
+            // Queued as before, and its answer says the name was not checked.
+            Err(why) => unchecked = Some(format!("not checked: {why}")),
         }
     }
     Ok((target, unchecked))
+}
+
+/// A session named `target` may still come here: a start of that name runs now
+/// (`mesh_control_send::starting`) or one just answered (`Hub::recent_create`), and the book
+/// lists it only on the next heartbeat.
+fn coming(hub: &Hub, target: &str) -> bool {
+    super::mesh_control_send::starting::pending(target) || hub.recent_create(target).is_some()
+}
+
+fn starting_note(target: &str) -> String {
+    format!(
+        "not checked: {target} is being started and is not listed yet; it is kept until it is, \
+         and its sender is told if its start fails"
+    )
+}
+
+/// A bare `target` (no host, not a role) nothing here or on a peer has, against one read of the
+/// hub's book. `coming`: a start of that name runs here or just answered.
+///
+/// An id goes as [`bare_id`] says. A name no live session on the book has, has had
+/// (`formerNames`) or answers to as its handle, and no start here is bringing, is no session,
+/// refused in the call: queued, it was refused by the hub as `mesh.unknown_recipient` on every
+/// attempt for 9 minutes and then bounced (lane-b, 2026-11-29, two sends to
+/// `cmux-hosted-full-base-red` after a `new` that answered `starting` with no id; the hub did
+/// not answer the inline post within its wait, so each went to the outbox, exit 0).
+pub(crate) fn bare_name(book: &AddressBook, target: &str, coming: bool) -> Check {
+    match bare_id(book, target) {
+        Check::Queue(_) if looks_like_session_id(target) => return Check::Queue(None),
+        Check::Queue(_) => {}
+        found => return found,
+    }
+    match in_book(book, target) {
+        Check::Queue(Some(_)) if coming => Check::Queue(Some(starting_note(target))),
+        Check::Queue(Some(_)) => Check::Refuse(format!(
+            "no session: {target} (no session here or on a peer has that name, the mesh hub's \
+             address book lists none that has or had it, and no start of it is running here; \
+             `acpmux ls --all` lists the names that are)"
+        )),
+        other => other,
+    }
 }
 
 /// A bare session id no session here holds, against one read of the hub's book: `HOST/ID` when
