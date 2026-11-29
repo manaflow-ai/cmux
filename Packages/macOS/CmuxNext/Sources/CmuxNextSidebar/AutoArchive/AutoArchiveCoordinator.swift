@@ -172,11 +172,9 @@ public final class AutoArchiveCoordinator {
         var candidates = host.autoArchiveCandidates()
         var request = RustArchiveMarks.Request("marks", records)
         (request.candidates, request.shown) = (candidates.map(RustArchiveMarks.Candidate.init), shown.sorted())
-        let marks = RustArchiveMarks.call(request)?.marks
         var seen: [String: Date] = [:]
-        for index in candidates.indices {
-            seen[candidates[index].workspace] = ledger.lastSeen(candidates[index].workspace)
-            guard let mark = marks?[safe: index] else { continue }
+        for candidate in candidates { seen[candidate.workspace] = ledger.lastSeen(candidate.workspace) }
+        for (index, mark) in zip(candidates.indices, RustArchiveMarks.call(request)?.marks ?? []) {
             (candidates[index].shown, candidates[index].archived, candidates[index].pinned, candidates[index].groups) =
                 (mark.shown, mark.archived, mark.pinned, mark.groups)
         }

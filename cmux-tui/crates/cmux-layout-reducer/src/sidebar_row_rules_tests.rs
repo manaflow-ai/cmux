@@ -302,3 +302,17 @@ fn vectors_match_the_swift_transliteration() {
         assert!(same(&reply, &expected), "case {index}: {reply} vs {expected}");
     }
 }
+
+/// The same_title request as WorkspaceRowContent.sameTitle (RustSidebarHoverCard.swift) sends it.
+#[test]
+fn the_app_same_title_request_ignores_case_diacritics_and_edges() {
+    let ask = |a: &str, b: &str| {
+        let request: Request =
+            serde_json::from_value(serde_json::json!({"rule": "same_title", "a": a, "b": b})).expect("decodes");
+        serde_json::to_value(respond(&request)).expect("encodes")
+    };
+    assert_eq!(ask(" Café \n", "cafe"), serde_json::json!({"same": true}));
+    assert_eq!(ask("Fix login", "fix LOGIN"), serde_json::json!({"same": true}));
+    assert_eq!(ask("Fix login", "Fix logout"), serde_json::json!({"same": false}));
+    assert_eq!(ask("  ", ""), serde_json::json!({"same": false}));
+}

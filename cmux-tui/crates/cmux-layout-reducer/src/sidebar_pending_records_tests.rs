@@ -164,7 +164,8 @@ fn the_app_passes_the_writes_back_and_only_the_records_they_name() {
         {"op": "item.update", "id": "g2", "patch": {"shows_label": false}},
         {"op": "item.move", "id": "a"},
     ]);
-    let request: Request = serde_json::from_value(json!({"op": "writes", "ops": ops, "items": all})).unwrap();
+    let request: Request =
+        serde_json::from_value(json!({"op": "writes", "ops": ops, "items": all})).unwrap();
     let writes = respond(request)["writes"].clone();
     assert_eq!(writes.as_array().map(Vec::len), Some(4));
     // The app reads each write's id off its one key.
@@ -183,7 +184,10 @@ fn the_app_passes_the_writes_back_and_only_the_records_they_name() {
         items["g1"],
         json!({"id": "g1", "section": "sec_pinned", "group": {"name": "New", "collapsed": true}, "shows_label": true})
     );
-    assert_eq!(items["a"], json!({"id": "a", "section": "sec_pinned", "shows_label": true, "span": 2}));
+    assert_eq!(
+        items["a"],
+        json!({"id": "a", "section": "sec_pinned", "shows_label": true, "span": 2})
+    );
     assert_eq!(
         items["g2"],
         json!({"id": "g2", "section": "sec_main", "parent": "g9", "group": {"name": "Fresh", "collapsed": false},

@@ -117,7 +117,7 @@ struct WorkspaceHoverCardContent: Equatable {
         request.options = .init(layout: options.layout.rawValue, shows_timings: options.showsTimings, shows_prompts: options.showsPrompts,
                                 shows_waiting: options.showsWaiting, shows_git: options.showsGit, shows_ports: options.showsPorts,
                                 max_rows: options.maxRows)
-        request.timeline = timeline.map { .init(kind: $0.kind.rawValue, date: $0.date.timeIntervalSince1970, text: $0.text, is_notice: $0.isNotice) }
+        request.timeline = timeline.map(RustSidebarHoverCard.wire)
         request.pull_requests = pullRequests.map { $0.items.map(RustSidebarHoverCard.wire) }
         request.home = home
         request.since_looked = looked.flatMap { sinceLooked(timeline, after: $0) }
@@ -364,33 +364,26 @@ struct WorkspaceHoverCardContent: Equatable {
     /// (Leo 2026-10-19: "the CPU related stuff, I think people want to know"); muted while the
     /// workspace is quiet, nil before the first sample. `history` is the CPU of each sample since the card showed, newest last.
     static func resourceRow(_ report: ResourceReport?, history: [Double]) -> HoverCardRowContent? {
-        guard let line = resourceLine(report), let total = report?.total else { return nil }
-        let cpu = total.cpu ?? 0
-        let tone: HoverCardTone = cpu >= 2 ? .danger : cpu >= 1 ? .attention : .secondary
-        // Each bar against the busiest sample, at least one core, so a quiet second reads low.
-        let peak = max(1, history.max() ?? 0)
-        let bars = history.isEmpty ? nil : HoverCardAccessory.bars(history.map { $0 / peak }, tone: tone)
-        return HoverCardRowContent(text: line, ink: tone == .secondary ? .secondary : tone, accessory: bars)
+        guard let line = resourceLine(report) else { return nil }
+        var request = RustSidebarHoverCard.Request("resource_row")
+        (request.report, request.cpu, request.history) = (true, report?.total.cpu, history)
+        guard let row = RustSidebarHoverCard.call(request)?.row else { return nil }
+        return HoverCardRowContent(text: line, ink: row.tone.ink, accessory: row.bars.map { HoverCardAccessory.bars($0, tone: row.tone.ink) })
     }
 
     /// A machine's link as a color: green connected, yellow on its way, red when it cannot connect,
     /// grey when paused (it resumes on attach).
     static func connectionTone(_ status: SidebarMachine.Status) -> HoverCardTone {
-        switch status {
-        case .connected, .updateAvailable, .connecting, .reconnecting: .success
-        case .installing, .updateRequired, .installRequired, .pausing, .resuming, .deleting, .disconnected: .attention
-        case .offline, .authFailed, .unreachable, .failed: .danger
-        case .paused, .pausedIdle: .secondary
-        }
+        RustSidebarHoverCard.connection(status.rawValue)?.tone?.ink ?? .secondary
     }
 
     /// What a machine that is not plainly connected is doing, nil when connected.
     static func connectionWord(_ status: SidebarMachine.Status) -> String? {
-        switch status {
-        case .connected, .updateAvailable, .connecting, .reconnecting: nil
+        switch RustSidebarHoverCard.connection(status.rawValue)?.word {
+        case nil: nil
         case .offline: Strings.statusOffline
         case .installing: Strings.statusInstalling
-        default: Strings.attentionStatus(status)
+        case .attention: Strings.attentionStatus(status)
         }
     }
 

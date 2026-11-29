@@ -20,7 +20,14 @@ nonisolated enum RustArchiveMarks {
                 Record(section: $0.section, parent: $0.parent, archived: $0.archived, pinned_in_group: $0.pinnedInGroup, group: $0.body.isGroup)
             }
         }
-        enum CodingKeys: String, CodingKey { case op, records, items, shown, candidates = "candidates", used = "candidates_used" }
+        /// `marks` sends `candidates`, `archived` sends `used`; both go under the one `candidates` key.
+        func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: Key.self)
+            try c.encode(op, forKey: .op); try c.encode(records, forKey: .records)
+            try c.encodeIfPresent(items, forKey: .items); try c.encodeIfPresent(shown, forKey: .shown)
+            if let used { try c.encode(used, forKey: .candidates) } else { try c.encodeIfPresent(candidates, forKey: .candidates) }
+        }
+        enum Key: String, CodingKey { case op, records, items, shown, candidates }
     }
     struct Marked: Decodable { var shown: Bool; var archived: Bool; var pinned: Bool; var groups: [String] }
     struct Row: Decodable { var index: Int; var last_active: Double? }
