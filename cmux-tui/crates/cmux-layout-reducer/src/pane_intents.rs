@@ -1,20 +1,6 @@
-//! The tab strip intent decisions of a pane (Swift `PaneController`, `PaneController+Intents`,
-//! `PaneController+Groups`), as pure rules: the app gathers the facts, Rust decides, and Swift
-//! runs the daemon commands, the focus sends and the view changes the answer names.
-//!
-//! - [`strip_chrome`]: what the strip shows for a pane's snapshot (`PaneController.structure`).
-//! - [`after_apply`]: how a strip apply shows the selected tab (`PaneController.apply`).
-//! - [`select`]: what a tab selection times, ends and routes (`PaneController.select`).
-//! - [`new_terminal`]: placement, start folder and path of a New Terminal Tab
-//!   (`PaneController.newTerminalTab`).
-//! - [`close_route`] and [`close_settle`]: where one closed id goes and how a close's store
-//!   intent settles (`PaneController.prepareClose`).
-//! - [`pin_route`]: which pin write a daemon takes (`PaneController.setPinned`).
-//! - [`tab_menu_removals`]: the rows a tab's context menu drops (`PaneController.tabMenuEntries`).
-//! - [`group_command`]: a tab group command's daemon label and path (`PaneController.run`).
-//! - [`group_membership`]: the membership write after a drag (`syncGroupMembership`).
-//!
-//! Swift stays the caller until step B; `respond` answers the `pane_intents_*` JSON ops.
+//! A pane's tab strip intent decisions (Swift `PaneController`, `+Intents`, `+Groups`) as pure
+//! rules: the app gathers the facts, Rust decides, Swift runs the commands the answer names.
+//! `respond` answers the `pane_intents_*` JSON ops; Swift stays the caller until step B.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -26,21 +12,13 @@ pub const LOCAL_BROWSER_PREFIX: &str = "local-browser:";
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct StripChromeFacts {
-    /// The pane hides its tab bar itself.
     pub hides_tab_bar: bool,
-    /// The pane's workspace is an app workspace (`app-screens-v1`).
     pub app_workspace: bool,
-    /// The pane's column is a pinned dock.
     pub pinned_dock: bool,
-    /// The pinned dock's own rule hides the tab bar for the shown tab count.
     pub dock_hides_tab_bar: bool,
-    /// The docked workspaces tunable is on.
     pub docked_workspaces: bool,
-    /// The window's dock hides this workspace's tab bar for the shown tab count.
     pub window_dock_hides_tab_bar: bool,
-    /// The id of the first shown (not hidden) daemon tab.
     pub first_shown_tab: Option<String>,
-    /// The id of the first daemon tab of the record.
     pub first_record_tab: Option<String>,
 }
 
@@ -48,14 +26,10 @@ pub struct StripChromeFacts {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StripChrome {
-    /// The Home Chief pane's no-tab-bar mode.
     pub home_chief: bool,
     pub hides_strip: bool,
-    /// The vertical tab list is refused, whatever its store says.
     pub vertical_tabs_refused: bool,
-    /// The first tab cannot close (a pinned dock's own first tab).
     pub keeps_first_tab: bool,
-    /// The strip shows its + button.
     pub takes_new_tabs: bool,
 }
 
@@ -78,14 +52,10 @@ pub fn strip_chrome(facts: &StripChromeFacts) -> StripChrome {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AfterApplyFacts {
-    /// The apply selected a tab this window created.
     pub selected_new: bool,
     pub selected: Option<String>,
-    /// The tab the pane's content shows.
     pub current: Option<String>,
-    /// The selected tab is a New Tab page.
     pub selected_is_new_tab_page: bool,
-    /// The selected tab's content view is alive.
     pub selected_content_alive: bool,
 }
 
@@ -93,11 +63,8 @@ pub struct AfterApplyFacts {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ShowSelection {
-    /// `presentSelection`: shown in this turn, the frame rule making a missing view.
     Present,
-    /// `showSelected`: shown now.
     ShowNow,
-    /// `setNeedsShowSelected`: on the next frame, coalescing transient selections.
     NextFrame,
 }
 
@@ -126,10 +93,8 @@ pub enum SelectSource {
     #[default]
     Mouse,
     Keyboard,
-    /// A user intent, never the person's own selection.
     Cli,
     Palette,
-    /// App-driven (daemon echo, repair): not a user intent.
     Programmatic,
 }
 
@@ -137,35 +102,25 @@ pub enum SelectSource {
 #[serde(rename_all = "camelCase", default)]
 pub struct SelectFacts {
     pub source: SelectSource,
-    /// The tab is already the strip's selection.
     pub already_selected: bool,
-    /// The pane is in a workspace view (with its focus coordinator).
     pub has_workspace: bool,
-    /// The running action may change the view.
     pub view_change_allowed: bool,
-    /// The running action is the person's own.
     pub persons_action: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SelectRoute {
-    /// Through the workspace's focus coordinator.
     Focus,
-    /// `applySelection` directly.
     Apply,
-    /// Refused: nothing is selected.
     Drop,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SelectPlan {
-    /// The tab switch is timed (`DebugTabSwitch.began`).
     pub times_switch: bool,
-    /// Link-tab opener relations may end (Chrome's rule).
     pub ends_openers: bool,
-    /// The close rule hears the person's selection.
     pub person_selects: bool,
     pub route: SelectRoute,
 }
@@ -192,29 +147,18 @@ pub fn select(facts: &SelectFacts) -> SelectPlan {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NewTerminalFacts {
-    /// The caller's explicit start folder.
     pub cwd: Option<String>,
-    /// Text the shell gets once the tab exists.
     pub typing: bool,
-    /// A New Tab page's type-ahead follows.
     pub typing_ahead: bool,
-    /// New Terminal Tab itself: starts beside the selected tab.
     pub from_selected_tab: bool,
     pub daemon_resolves_cwd: bool,
-    /// The caller's callback owns placement.
     pub placement_owner: bool,
-    /// The caller passed a callback.
     pub has_then: bool,
-    /// The pane opens beside Home's dock (`HomeDockOpens.opensBeside`).
     pub home_placement: bool,
-    /// A selected agent view is there to ask for its folder.
     pub has_selected_agent: bool,
     pub daemon_is_local: bool,
-    /// The selected tab's terminal folder on its (remote) daemon.
     pub agent_terminal_folder: Option<String>,
-    /// The folder inherited beside the selected tab (`NewTerminalStart.inherited`).
     pub inherited: Option<String>,
-    /// The selected tab's own cwd.
     pub selected_tab_cwd: Option<String>,
     pub has_workspace: bool,
 }
@@ -223,19 +167,12 @@ pub struct NewTerminalFacts {
 #[serde(rename_all = "camelCase")]
 pub struct NewTerminalPlan {
     pub owns_placement: bool,
-    /// The new tab is selected here when it lands.
     pub select_here: bool,
-    /// Without a callback of the caller's, Home's placing callback moves the tab beside it.
     pub home_places: bool,
-    /// The selected agent is asked for its folder when the tab is made.
     pub asks_agent: bool,
-    /// The folder sent with the spawn.
     pub cwd: Option<String>,
-    /// A remote terminal beside the selected tab is tried first.
     pub tries_remote: bool,
-    /// The window's keys wait for the new terminal.
     pub holds_window_keys: bool,
-    /// The optimistic stand-in path may run (it still asks the command).
     pub may_be_optimistic: bool,
 }
 
@@ -276,27 +213,19 @@ pub fn new_terminal(facts: &NewTerminalFacts) -> NewTerminalPlan {
 pub struct CloseIdFacts {
     pub id: String,
     pub is_mirror: bool,
-    /// An app-local tab took the close (`closeLocalTab`).
     pub local_tab_closed: bool,
-    /// The daemon cancelled a creation still in flight.
     pub creation_cancelled: bool,
-    /// The pane's records hold the tab.
     pub has_tab: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CloseRoute {
-    /// The mirror leaves; the tab stays in its own pane.
     Mirror,
-    /// An app-local browser tab leaves the window state.
     LocalBrowser,
     LocalTab,
-    /// A creation is cancelled; its typed keys go.
     Creation,
-    /// A daemon close command.
     Daemon,
-    /// Nothing to close.
     Skip,
 }
 
@@ -321,25 +250,18 @@ pub fn close_route(facts: &CloseIdFacts) -> CloseRoute {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CloseSettleFacts {
-    /// The store took a close intent.
     pub has_transaction: bool,
     pub failed: bool,
-    /// A close missed its deadline.
     pub unknown: bool,
-    /// The daemon connection answered its event sequence.
     pub has_sequence: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SettleStep {
-    /// No intent to settle.
     None,
-    /// The daemon kept some: the records show what it has.
     Reject,
-    /// Out until a snapshot after the closes, read now.
     NextSnapshotAndRefresh,
-    /// Out until the store applied the events before the reply.
     AtSequence,
     NextSnapshot,
 }
@@ -348,7 +270,6 @@ pub enum SettleStep {
 #[serde(rename_all = "camelCase")]
 pub struct ClosePlan {
     pub settle: SettleStep,
-    /// The strip takes daemon truth again.
     pub resync: bool,
 }
 
@@ -371,11 +292,8 @@ pub fn close_settle(facts: &CloseSettleFacts) -> ClosePlan {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WriteRoute {
-    /// The v2 state resource operation.
     State,
-    /// The raw daemon command.
     Raw,
-    /// The daemon lacks the capability: refused.
     Refuse,
 }
 
@@ -392,82 +310,6 @@ pub fn pin_route(
     } else {
         WriteRoute::Refuse
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum TabMenuKind {
-    /// A browser tab.
-    Browser,
-    /// Any other tab, or none.
-    #[default]
-    Other,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct TabMenuFacts {
-    pub kind: TabMenuKind,
-    /// The browser tab is on Chromium (CEF).
-    pub cef: bool,
-    /// The tab stays put (Home): no promote rows.
-    pub keeps_tab: bool,
-    /// The rows Restart hides for the tab (`TabRestart.hiddenMenuItems`).
-    pub restart_hidden: Vec<String>,
-    /// The rows the Cloud moves hide for the tab (`CloudMove.hiddenMenuItems`).
-    pub cloud_hidden: Vec<String>,
-}
-
-/// The tab's promote rows (Swift `TabPromotion.actions`).
-pub const PROMOTE_ROWS: [&str; 2] = ["palette.moveTabToNewWorkspace", "tab.moveToNewWindow"];
-/// A page's rows a terminal drops.
-pub const PAGE_ROWS: [&str; 6] = [
-    "hibernateTab",
-    "wakeTab",
-    "neverHibernateSite",
-    "toggleTabAudioMute",
-    "reloadTab",
-    "tab.pictureInPicture",
-];
-/// A terminal's rows a page drops (besides the other engine).
-pub const TERMINAL_ROWS: [&str; 6] = [
-    "terminal.setTheme",
-    "terminal.clearTheme",
-    "terminal.keep",
-    "tab.restart",
-    "cloudMove",
-    "cloudBringBack",
-];
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TabMenu {
-    /// The removed rows, sorted.
-    pub removing: Vec<String>,
-    /// The menu implies a focused browser.
-    pub browser_focused: bool,
-}
-
-/// The rows a tab's context menu drops.
-pub fn tab_menu_removals(facts: &TabMenuFacts) -> TabMenu {
-    let mut removing: Vec<String> = Vec::new();
-    if facts.keeps_tab {
-        removing.extend(PROMOTE_ROWS.iter().map(|row| row.to_string()));
-    }
-    let browser = facts.kind == TabMenuKind::Browser;
-    if browser {
-        removing.push(
-            if facts.cef { "browser.openInChromium" } else { "browser.openInWebKit" }.to_string(),
-        );
-        removing.extend(TERMINAL_ROWS.iter().map(|row| row.to_string()));
-    } else {
-        removing.extend(PAGE_ROWS.iter().map(|row| row.to_string()));
-        removing.extend(facts.restart_hidden.iter().cloned());
-        removing.extend(facts.cloud_hidden.iter().cloned());
-    }
-    removing.sort();
-    removing.dedup();
-    TabMenu { removing, browser_focused: browser }
 }
 
 /// A tab group command (Swift `TabGroupCommand`, and the strip's collapse and move intents).
@@ -492,12 +334,9 @@ pub enum GroupCommand {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupCommandPlan {
-    /// The daemon command's label; none for a command that runs an action instead.
     pub label: Option<&'static str>,
     pub route: Option<WriteRoute>,
-    /// The action it runs instead.
     pub action: Option<&'static str>,
-    /// A new tab in the group (`StripNewTab.requestInGroup`), no daemon command.
     pub new_tab_in_group: bool,
 }
 
@@ -527,7 +366,6 @@ pub fn group_command(command: GroupCommand, state_groups: bool) -> GroupCommandP
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Membership {
-    /// Already in it, or the daemon has no tab groups.
     Keep,
     Join,
     Leave,
@@ -559,7 +397,6 @@ pub fn handles(operation: &str) -> bool {
             | "pane_intents_close"
             | "pane_intents_close_settle"
             | "pane_intents_pin"
-            | "pane_intents_tab_menu"
             | "pane_intents_group_command"
             | "pane_intents_group_membership"
     )
@@ -571,9 +408,8 @@ struct CloseRequest {
     ids: Vec<CloseIdFacts>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
-#[derive(Default)]
 struct PinRequest {
     serves_state_resources: bool,
     has_resource: bool,
@@ -588,14 +424,11 @@ struct GroupCommandRequest {
     state_groups: bool,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
 struct MembershipRequest {
-    #[serde(default)]
     current: Option<String>,
-    #[serde(default)]
     target: Option<String>,
-    #[serde(default)]
     tab_groups: bool,
 }
 
@@ -619,7 +452,6 @@ pub fn respond(operation: &str, request: &[u8]) -> Option<Value> {
             let request: PinRequest = read(request)?;
             json!({ "route": pin_route(request.serves_state_resources, request.has_resource, request.tab_metadata) })
         }
-        "pane_intents_tab_menu" => json!(tab_menu_removals(&read(request)?)),
         "pane_intents_group_command" => {
             let request: GroupCommandRequest = read(request)?;
             json!(group_command(request.command, request.state_groups))

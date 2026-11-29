@@ -246,53 +246,6 @@ fn pin_prefers_state_resources_then_tab_metadata() {
 }
 
 #[test]
-fn a_terminal_menu_drops_the_page_rows_and_its_own_hidden_rows() {
-    let menu = tab_menu_removals(&TabMenuFacts {
-        restart_hidden: vec!["tab.restart".into()],
-        cloud_hidden: vec!["cloudBringBack".into(), "tab.restart".into()],
-        ..Default::default()
-    });
-    let mut expected: Vec<String> = PAGE_ROWS.iter().map(|s| s.to_string()).collect();
-    expected.extend(["tab.restart".to_string(), "cloudBringBack".to_string()]);
-    expected.sort();
-    assert_eq!(menu.removing, expected);
-    assert!(!menu.browser_focused);
-}
-
-#[test]
-fn a_browser_menu_offers_the_other_engine_only() {
-    let webkit =
-        tab_menu_removals(&TabMenuFacts { kind: TabMenuKind::Browser, ..Default::default() });
-    assert!(webkit.removing.contains(&"browser.openInWebKit".to_string()));
-    assert!(!webkit.removing.contains(&"browser.openInChromium".to_string()));
-    assert!(webkit.browser_focused);
-    let cef = tab_menu_removals(&TabMenuFacts {
-        kind: TabMenuKind::Browser,
-        cef: true,
-        ..Default::default()
-    });
-    assert!(cef.removing.contains(&"browser.openInChromium".to_string()));
-    assert!(!cef.removing.contains(&"browser.openInWebKit".to_string()));
-    for row in TERMINAL_ROWS {
-        assert!(cef.removing.contains(&row.to_string()), "{row}");
-    }
-    // A page keeps its page rows.
-    assert!(!cef.removing.iter().any(|row| PAGE_ROWS.contains(&row.as_str())));
-}
-
-#[test]
-fn home_drops_its_promote_rows_on_every_kind() {
-    for kind in [TabMenuKind::Browser, TabMenuKind::Other] {
-        let menu = tab_menu_removals(&TabMenuFacts { kind, keeps_tab: true, ..Default::default() });
-        for row in PROMOTE_ROWS {
-            assert!(menu.removing.contains(&row.to_string()));
-        }
-        let free = tab_menu_removals(&TabMenuFacts { kind, ..Default::default() });
-        assert!(!free.removing.iter().any(|row| PROMOTE_ROWS.contains(&row.as_str())));
-    }
-}
-
-#[test]
 fn group_commands_carry_the_swift_labels_and_paths() {
     use GroupCommand::*;
     for state in [false, true] {
@@ -337,7 +290,7 @@ fn membership_writes_only_a_change_on_a_tab_groups_daemon() {
 
 #[test]
 fn respond_answers_every_op_it_handles_and_refuses_the_rest() {
-    let cases: [(&str, &str, serde_json::Value); 10] = [
+    let cases: [(&str, &str, serde_json::Value); 9] = [
         (
             "pane_intents_strip_chrome",
             r#"{"pinnedDock":true,"firstShownTab":"a","firstRecordTab":"a"}"#,
@@ -369,11 +322,6 @@ fn respond_answers_every_op_it_handles_and_refuses_the_rest() {
             json!({"settle":"nextSnapshotAndRefresh","resync":true}),
         ),
         ("pane_intents_pin", r#"{"tabMetadata":true}"#, json!({"route":"raw"})),
-        (
-            "pane_intents_tab_menu",
-            r#"{"kind":"browser","cef":true}"#,
-            json!({"removing":["browser.openInChromium","cloudBringBack","cloudMove","tab.restart","terminal.clearTheme","terminal.keep","terminal.setTheme"],"browserFocused":true}),
-        ),
         (
             "pane_intents_group_command",
             r#"{"command":"rename","stateGroups":true}"#,
