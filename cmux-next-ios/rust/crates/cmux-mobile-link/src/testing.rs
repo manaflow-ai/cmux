@@ -1097,6 +1097,7 @@ impl RecordedRelays {
         use_ipv4: bool,
         requested_port: u16,
     ) -> Result<(Arc<dyn webrtc::util::Conn + Send + Sync>, std::net::SocketAddr), webrtc::turn::Error> {
+        use webrtc::turn::relay::RelayAddressGenerator as _;
         if requested_port != 0 {
             return self.inner.allocate_conn(use_ipv4, requested_port).await;
         }
