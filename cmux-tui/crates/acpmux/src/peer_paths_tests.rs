@@ -459,7 +459,7 @@ fn ssh_stands_by_once_an_owned_path_carried_30_s() {
     paths.ssh_standby(30_000);
     assert!(paths.standing_by(Via::Ssh), "30 s of an owned path: ssh stands by");
     assert_eq!(paths.active(), Some(Via::Link), "the session is off ssh");
-    assert_eq!(paths.view(30_000)["paths"].to_string().matches("standby").count(), 1);
+    assert_eq!(paths.view(30_000).to_string().matches("\"standby\"").count(), 1);
     // Pongs and failures of the closing ssh tunnel no longer count.
     assert_eq!(paths.pong(Via::Ssh, 1 * MS, 30_100), None);
     assert_eq!(paths.failed(Via::Ssh, 30_200), None);
