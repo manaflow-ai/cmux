@@ -31,4 +31,13 @@ extension CloudAgentCredentials.Failure {
     private func generic(bundle: Bundle) -> String {
         String(localized: "cloud.modelConnection.unavailable", defaultValue: "The connection is temporarily unavailable.", bundle: bundle) + " (\(reasonCode))"
     }
+
+    /// A short code naming this failure, for a start's refusal to carry beside its words: the refusal's
+    /// reason, or `credential.unavailable` for a connection this Mac could not give.
+    package var reasonCode: String {
+        switch self {
+        case .refused(let reason): reason
+        case .unavailable: "credential.unavailable"
+        }
+    }
 }

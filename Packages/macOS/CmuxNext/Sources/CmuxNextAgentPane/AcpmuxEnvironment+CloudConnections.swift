@@ -57,13 +57,4 @@ extension CloudAgentCredentials.Failure {
     public static let notPerson = "acpmux.not_person"
     /// acpmux answered the credential read with neither a credential nor a reason.
     public static let noReply = "acpmux.no_reply"
-
-    /// A short code naming this failure, for a start's refusal to carry beside its words: the refusal's
-    /// reason, or `credential.unavailable` for a connection this Mac could not give.
-    public var reasonCode: String {
-        switch self {
-        case .refused(let reason): reason
-        case .unavailable: "credential.unavailable"
-        }
-    }
 }
