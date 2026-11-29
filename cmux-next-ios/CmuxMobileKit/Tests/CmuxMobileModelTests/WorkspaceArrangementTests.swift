@@ -80,6 +80,35 @@ import Testing
         #expect(SidebarArrangement.document(["ok": true, "result": [:]]) == nil)
     }
 
+    /// The document's machine section is the Workspaces order: top-level rows by `order`, a
+    /// group's members (by their own `order`) at the group's place, `itm_g_` dropped from its id.
+    @Test func ordersWorkspacesByTheDocumentsMachineSection() throws {
+        let item = { (id: String, order: String, ws: String, parent: String?) -> [String: Any] in
+            var row: [String: Any] = ["id": id, "section": "sec_m_reg", "order": order,
+                                      "body": ["type": "workspace", "ref": ["session_id": "reg", "workspace_id": ws]]]
+            if let parent { row["parent"] = parent }
+            return row
+        }
+        let reply: [String: Any] = ["result": ["revision": 3, "items": [
+            item("itm_w_reg_ws_a", "c", "ws_a", nil),
+            item("itm_w_reg_ws_b", "a", "ws_b", nil),
+            ["id": "itm_g_grp_1", "section": "sec_m_reg", "order": "b", "body": ["type": "group", "name": "G"]],
+            item("itm_w_reg_ws_d", "2", "ws_d", "itm_g_grp_1"),
+            item("itm_w_reg_ws_c", "1", "ws_c", "itm_g_grp_1"),
+        ]]]
+        let doc = try #require(SidebarArrangement.document(reply))
+        #expect(doc.rows["reg"] == [.init(value: "reg:ws_b"), .init(value: "reg:ws_c", group: "grp_1"),
+                                    .init(value: "reg:ws_d", group: "grp_1"), .init(value: "reg:ws_a")])
+        // Applied: the document's order, not the stale personal one.
+        var list = workspaces(["a", "b", "c", "d"])
+        let arrangement = SidebarArrangement(
+            rows: [.init(session: "reg", key: "a", index: 0), .init(session: "reg", key: "b", index: 1)],
+            pins: [], documentItems: doc.items, documentRows: doc.rows)
+        arrangement.apply(to: &list, registryID: "reg", legacyPinned: [])
+        let byID = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0.sidebarIndex) })
+        #expect(byID["b"] == 0 && byID["c"] == 1 && byID["d"] == 2 && byID["a"] == 3)
+    }
+
     /// With the document, a stale legacy flag (the Mac's unpin no longer clears it) pins nothing.
     @Test func theDocumentIgnoresTheLegacyFlag() {
         var list = workspaces(["a", "b", "c"])

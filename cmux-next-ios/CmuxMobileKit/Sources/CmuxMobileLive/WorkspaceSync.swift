@@ -738,6 +738,7 @@ public final class WorkspaceSync {
         if let document, let reply = try? checkResource(document), let doc = SidebarArrangement.document(reply) {
             next.pins = doc.pins
             next.documentItems = doc.items
+            next.documentRows = doc.rows
         } else if let layout, let reply = try? checkResource(layout) {
             next.pins = SidebarArrangement.pins(layout: reply)
         }
