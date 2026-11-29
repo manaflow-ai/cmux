@@ -64,10 +64,10 @@ jobs:
       group: cmux-ios-verify-auto-request-${{ github.event.pull_request.number }}
       cancel-in-progress: true
     steps:
-      # The dispatch goes out on the cmux-bot App's token first, as cmux-next-motion-frames.yml's does: the job's
-      # GITHUB_TOKEN draws on the repository's shared budget, spent with its reset 1719 s and 3560 s away on #65832
-      # and #65985 (2026-11-28/29; Leo: "why are we getting rate limited"). Each token is its own pool, so a 403 on
-      # one tries the other before any wait; the GITHUB_TOKEN stays the fallback when the App is not set up.
+      # The dispatch goes out on the job's GITHUB_TOKEN first (Leo, 2026-11-29: in-repo steps such as this one use
+      # the job GITHUB_TOKEN, its own per-repo bucket, not the shared App token), then on the cmux-bot App's: the
+      # repository's GITHUB_TOKEN budget (1,000/h, every cmux workflow's) was spent with its reset 1719 s and 3560 s
+      # away on #65832 and #65985. Each token is its own pool, so a 403 on one tries the other before any wait.
       - name: Mint the dispatch token
         id: dispatch-token
         if: ${{ vars.CMUX_BOT_APP_ID != '' }}
@@ -82,7 +82,7 @@ jobs:
           permission-actions: write
       - name: Dispatch the verify run on feat-cmux-next
         env:
-          TOKENS: ${{ steps.dispatch-token.outputs.token }} ${{ github.token }}
+          TOKENS: ${{ github.token }} ${{ steps.dispatch-token.outputs.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
