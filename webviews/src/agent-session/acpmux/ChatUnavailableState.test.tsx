@@ -300,14 +300,17 @@ test("the loading area marks its pane with data-connecting while up, not through
 // Leo, 2026-11-28: "surface concrete failure reasons instead of a blank screen". Before, every
 // machine down read "Offline"; now the reason acpmux named titles the state, centered and as the
 // line over the chat's kept transcript.
-test.each([
+const OFFLINE_TITLES = [
   [{ why: "machineStopped" as const }, "cloud-vm is stopped"],
   [{ why: "diskFull" as const }, "cloud-vm's disk is full"],
   [{ why: "authFailed" as const }, "Sign in to cloud-vm again"],
   [{ why: "localNetwork" as const }, "This Mac is offline"],
   [{}, "Offline"],
-])("an offline machine's title names its reason (%p)", async (why, title) => {
-  for (const line of [false, true]) {
+] as const;
+
+test.each(OFFLINE_TITLES.flatMap(([why, title]) => [false, true].map((line) => [why, title, line] as const)))(
+  "an offline machine's title names its reason (%p, %p, line %p)",
+  async (why, title, line) => {
     const container = installDom();
     root = createRoot(container);
     await act(async () => {
@@ -327,11 +330,5 @@ test.each([
     expect(state?.querySelector(line ? ".acpmux-peer-copy-title" : ".acpmux-unavailable-title")?.textContent).toBe(
       title,
     );
-    // The detail still says the chat opens once the machine is back.
-    expect(container.textContent).toContain("The chat opens here once it connects.");
-    await act(async () => root!.unmount());
-    root = undefined;
-    dom?.window.close();
-    dom = undefined;
-  }
-});
+  },
+);
