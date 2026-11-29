@@ -1,8 +1,8 @@
-// `cmux.acpmux.rowInsetPx` (transcript/RowInsetPx.ts): with the flag, the rows read their insets as px resolved once on
-// the thread (conversation.css `.acpmux-spacer[data-row-inset-px]`) instead of each row's calc. Every row's box must be
+// `cmux.acpmux.rowInsetPx` (transcript/RowInsetPx.ts): with the flag, the thread takes the column's insets once and the
+// rows sit --cv-lead in from it (conversation.css `.acpmux-spacer[data-row-inset-px]`) instead of each row's calc. Every row's box must be
 // the one the calc gives, in every column state the pane has (the minimap's and the computer use preview's end room,
 // Session Info's push, another Chat Text Width or Full Width, a narrow pane's outset, a scale), and at each width in the
-// settled layout, in both engines the app ships on. test/row-inset-cq-twins.test.ts holds the tokens' text.
+// settled layout, in both engines the app ships on.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import type { Browser, BrowserType, Page } from "playwright";
@@ -14,6 +14,10 @@ const STATES: {
   main?: Record<string, string>;
   shell?: Record<string, string>;
   vars?: Record<string, string>;
+  /// Under this width the state never holds: Session Info pushes only where its column fits (SessionInfo.tsx
+  /// sessionInfoStage floats it over the chat otherwise), and a column wider than the pane makes --cv-inset-end
+  /// negative, which a padding clamps to 0 and an offset does not.
+  minWidth?: number;
 }[] = [
   { name: "default" },
   { name: "minimap", main: { "data-vscode-minimap": "" } },
@@ -23,15 +27,15 @@ const STATES: {
     name: "session info push",
     shell: { "data-session-info-chat-placement": "push" },
     vars: { "--acpmux-session-info-shift": "240px", "--acpmux-session-info-column": "560px" },
+    minWidth: 560 + 2 * 16,
   },
   {
     name: "chat width 640",
     vars: {
       "--cv-column": "clamp(calc(640px / var(--cmux-ui-scale, 1)), 100%, calc(640px / var(--cmux-ui-scale, 1)))",
-      "--cv-column-cq": "clamp(calc(640px / var(--cmux-ui-scale, 1)), 100cqi, calc(640px / var(--cmux-ui-scale, 1)))",
     },
   },
-  { name: "full width", vars: { "--cv-column": "100%", "--cv-column-cq": "100cqi" } },
+  { name: "full width", vars: { "--cv-column": "100%" } },
   { name: "ui scale 1.25", vars: { "--cmux-ui-scale": "1.25", "--cmux-interface-scale": "1.25" } },
 ];
 // Wide, the column's caps, the minimap's 600 step, and under the 298 outset step.
@@ -91,7 +95,7 @@ await requireBrowserLane("row-inset-px-parity.browser.test.ts", async () => {
         shell.dataset.testAttrs = Object.keys(s.shell ?? {}).join(" ");
         main.dataset.testVars = Object.keys(s.vars ?? {}).join(" ");
       }, state);
-      for (const width of WIDTHS) {
+      for (const width of WIDTHS.filter((w) => w >= (state.minWidth ?? 0))) {
         await page.setViewportSize({ width, height: 800 });
         // Two frames on: a width change can put the thread in its flowing placement for a frame (the live
         // drag's), the same in both arms; the boxes compared are the settled ones.
@@ -112,7 +116,7 @@ await requireBrowserLane("row-inset-px-parity.browser.test.ts", async () => {
       test("rows sit where the calc puts them in every column state and width", async () => {
         const engine = playwright[name];
         const [off, on] = [await boxes(engine, false), await boxes(engine, true)];
-        expect(Object.keys(off).length).toBe(STATES.length * WIDTHS.length);
+        expect(Object.keys(off).length).toBe(STATES.reduce((n, s) => n + WIDTHS.filter((w) => w >= (s.minWidth ?? 0)).length, 0));
         for (const key of Object.keys(off)) {
           expect(off[key]!.length, key).toBeGreaterThan(0);
           expect(on[key], key).toEqual(off[key]);

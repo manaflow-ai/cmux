@@ -16,7 +16,6 @@
    bands read it; model.ts transcriptColumn mirrors it (COMPUTER_USE_PREVIEW_RESERVE). */
 .acpmux-main[data-cu-preview] {
   --cv-inset-end: max(var(--cv-inset), 204px);
-  --cv-inset-end-cq: max(var(--cv-inset-cq), 204px);
 }
 .acpmux-main[data-cu-preview] .acpmux-composer {
   padding-right: var(--cv-inset-end);

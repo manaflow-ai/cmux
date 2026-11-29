@@ -161,9 +161,9 @@ export function standInElements(
           key={`${frameKey}:${rows[index]!.id}`}
           style={{
             position: "absolute",
-            // The insets resolved once on the stand-ins' layer (RowInsetPx.ts, off by default); else the calc.
-            left: insetPx ? "var(--acpmux-inset-px)" : "var(--cv-inset)",
-            right: insetPx ? "var(--acpmux-row-right-px)" : "var(--cv-inset-end, var(--cv-inset))",
+            // The column's insets on the stand-ins' layer once (RowInsetPx.ts, off by default); else on each.
+            left: insetPx ? 0 : "var(--cv-inset)",
+            right: insetPx ? 0 : "var(--cv-inset-end, var(--cv-inset))",
             top: geometry.topAt(index),
             height: geometry.heightAt(index),
           }}

@@ -163,11 +163,6 @@
     calc((100% - var(--acpmux-session-info-shift) - var(--acpmux-session-info-column, var(--cv-column))) / 2)
   );
   --cv-inset-end: calc(100% - var(--cv-inset) - var(--acpmux-session-info-column, var(--cv-column)));
-  --cv-inset-cq: max(
-    var(--cv-edge),
-    calc((100cqi - var(--acpmux-session-info-shift) - var(--acpmux-session-info-column, var(--cv-column-cq))) / 2)
-  );
-  --cv-inset-end-cq: calc(100cqi - var(--cv-inset-cq) - var(--acpmux-session-info-column, var(--cv-column-cq)));
 }
 /* What keeps the column with one inset on both sides takes the column's end inset on its right while
    it pushes: the composer, the cards and lines over and under it. */
@@ -175,6 +170,11 @@
   > .acpmux-main
   :is(.acpmux-thread, .acpmux-permission, .acpmux-composer, .acpmux-host-error, .acpmux-switch-notice) {
   padding-right: var(--cv-inset-end);
+}
+/* With `cmux.acpmux.rowInsetPx` the thread already ends at the column's end inset (conversation.css,
+   `.acpmux-spacer[data-row-inset-px] > .acpmux-thread`), so its padding stays 0. */
+.acpmux-shell[data-session-info-chat-placement="push"] > .acpmux-main .acpmux-spacer[data-row-inset-px] > .acpmux-thread {
+  padding-right: 0;
 }
 .acpmux-shell[data-session-info-chat-placement="push"]
   > .acpmux-main
