@@ -374,24 +374,17 @@ struct WorkspaceHoverCardContent: Equatable {
     /// A machine's link as a color: green connected, yellow on its way, red when it cannot connect,
     /// grey when paused (it resumes on attach).
     static func connectionTone(_ status: SidebarMachine.Status) -> HoverCardTone {
-        connection(status)?.tone?.ink ?? .secondary
+        RustSidebarHoverCard.connection(status.rawValue)?.tone?.ink ?? .secondary
     }
 
     /// What a machine that is not plainly connected is doing, nil when connected.
     static func connectionWord(_ status: SidebarMachine.Status) -> String? {
-        switch connection(status)?.word {
+        switch RustSidebarHoverCard.connection(status.rawValue)?.word {
         case nil: nil
         case .offline: Strings.statusOffline
         case .installing: Strings.statusInstalling
         case .attention: Strings.attentionStatus(status)
         }
-    }
-
-    /// The op's `connection` rule (cmux-layout-reducer `connection_tone`, `connection_word`).
-    private static func connection(_ status: SidebarMachine.Status) -> RustSidebarHoverCard.Reply? {
-        var request = RustSidebarHoverCard.Request("connection")
-        request.status = RustSidebarHoverCard.snake(status.rawValue)
-        return RustSidebarHoverCard.call(request)
     }
 
     /// The folder worth a line (the op's `meaningful_folder` rule): its own name, or nil for none, `~`, `home`

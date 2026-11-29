@@ -62,6 +62,12 @@ nonisolated enum RustSidebarHoverCard {
 
     static func card(_ request: Request) -> Card? { RustSidebarClient.call("sidebar_hover_card_rules", request, as: Card.self) }
     static func call(_ request: Request) -> Reply? { RustSidebarClient.call("sidebar_hover_card_rules", request, as: Reply.self) }
+    /// The `connection` rule (`connection_tone`, `connection_word`) for a machine status's Swift case name.
+    static func connection(_ status: String) -> Reply? {
+        var request = Request("connection")
+        request.status = snake(status)
+        return call(request)
+    }
     static func wire(_ item: SidebarPullRequestItem) -> PrItem {
         PrItem(state: item.state.rawValue, number: item.number, title: item.title, additions: item.additions,
                deletions: item.deletions, repository: item.repository)
