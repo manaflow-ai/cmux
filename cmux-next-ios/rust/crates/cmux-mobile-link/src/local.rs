@@ -278,13 +278,10 @@ fn signaling_error(error: std::io::Error) -> SignalingError {
 /// How [`connect_hub`] races a Mac's hub addresses: each once, best first, the next
 /// [`ATTEMPT_DELAY`] after the last or at once when one fails (Happy Eyeballs).
 pub fn hub_race_policy(addresses: usize) -> RacePolicy {
-    RacePolicy {
-        stagger: ATTEMPT_DELAY,
-        attempt_timeout: HUB_CONNECT_WAIT,
-        last_attempt_timeout: HUB_CONNECT_WAIT,
-        max_in_flight: addresses.max(1),
-        max_attempts: addresses.max(1),
-    }
+    // RacePolicy is cmux-braid-path's (cmux-tui, #[non_exhaustive]): a field it adds takes INTERNET's value here
+    // instead of breaking this workspace's build (#59215, TestFlight runs 45887770731, 45894408828).
+    let addresses = addresses.max(1);
+    RacePolicy::new(ATTEMPT_DELAY, HUB_CONNECT_WAIT, HUB_CONNECT_WAIT, addresses, addresses)
 }
 
 /// Open a signaling socket to a Mac's hub, racing `addresses` (best first,

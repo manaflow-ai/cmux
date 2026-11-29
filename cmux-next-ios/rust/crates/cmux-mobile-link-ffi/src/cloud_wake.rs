@@ -101,19 +101,18 @@ pub fn cloud_wake_idle(machine: String, status: Option<String>) -> CloudWakeIdle
 fn to_hint(hint: CloudWakeHint) -> Hint {
     // The raw name as the Mac's page sends it; an unknown one is the rules' `unknownSignal`.
     let signal = serde_json::from_value::<Signal>(serde_json::Value::String(hint.signal)).ok();
-    Hint {
-        v: hint.v,
-        machine: hint.machine,
-        signal,
-        enabled: hint.enabled,
-        allowed: hint.allowed,
-        loaded: hint.loaded,
-        status: hint.status,
-        // Fields the iPhone does not send yet (`readsWithoutWake`, RFD 0144 piece 2) take the
-        // value an absent JSON field gets, so the hint wakes as before and a new field never
-        // breaks this crate's build.
-        ..Hint::default()
-    }
+    // Hint is #[non_exhaustive] (cmux-cloud-handlers, another workspace): fields the iPhone does not send yet
+    // (`readsWithoutWake`, RFD 0144 piece 2) keep the value an absent JSON field gets, so the hint wakes as
+    // before and a new field never breaks this crate's build.
+    let mut out = Hint::default();
+    out.v = hint.v;
+    out.machine = hint.machine;
+    out.signal = signal;
+    out.enabled = hint.enabled;
+    out.allowed = hint.allowed;
+    out.loaded = hint.loaded;
+    out.status = hint.status;
+    out
 }
 
 fn answer(decision: HintDecision) -> CloudWakeAnswer {

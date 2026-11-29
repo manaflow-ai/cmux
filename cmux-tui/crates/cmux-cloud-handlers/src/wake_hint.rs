@@ -61,8 +61,13 @@ pub enum Signal {
 }
 
 /// A hint as the app forwards it, with the facts its models hold.
+///
+/// non_exhaustive: the iPhone FFI (cmux-next-ios/rust, another Cargo workspace) builds one; #65536 added
+/// `reads_without_wake` and broke TestFlight run 46190211573. Outside this crate start from `Hint::default()`
+/// (what an absent JSON field gives) and set fields.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+#[non_exhaustive]
 pub struct Hint {
     /// The sender's [`WAKE_HINT_VERSION`]; 0 (absent) is not a hint.
     pub v: u32,

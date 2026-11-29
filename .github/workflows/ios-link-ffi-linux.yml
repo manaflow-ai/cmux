@@ -56,6 +56,14 @@ jobs:
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
+      # Every crate of the iPhone workspace, not only the FFI's closure: a pull request that changes a cmux-tui
+      # crate the workspace builds by path starts this job (scripts/ci/ios_rust_route.py generates the route), and
+      # this is the one pre-merge compile of cmux-next-ios/rust against it. #65536 (Hint), #59215 (RacePolicy) and a
+      # stale Cargo.lock (run 45104600244) reached the iPhone archive first (11-22 to 11-29).
+      - name: Compile the whole cmux-next-ios/rust workspace
+        working-directory: cmux-next-ios/rust
+        run: cargo check --workspace --all-targets --locked
+
       - name: Build the library and run the Linux linkage tests
         working-directory: cmux-next-ios/rust
         run: ./scripts/build-linux-ffi.sh

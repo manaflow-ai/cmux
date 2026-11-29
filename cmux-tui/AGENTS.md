@@ -13,6 +13,18 @@ The script rejects dirty or unpushed work, verifies the exact commit in every ho
 
 `rust-toolchain.toml` is the single Rust toolchain source for hosted TUI tests, package builds, and live conformance. Change that file instead of adding a workflow-specific Rust version.
 
+## A crate change also builds the workspaces that use it by path
+
+`cmux-next-ios/rust` (the iPhone app's Rust), `cmux-tui/crates/cmux-app-ffi` and `cmux-tui/crates/cmux-rd-host` are
+Cargo workspaces of their own that build cmux-tui crates by path, so `cargo check` in `cmux-tui` never compiles
+them. A pub field you add to a struct they build breaks their literals of it, and a dependency you bump leaves their
+`Cargo.lock` stale. 11-22 to 11-29 that broke four iPhone TestFlight archives (#65536 `Hint`, #59215 `RacePolicy`).
+- A pub struct another workspace builds is `#[non_exhaustive]` with a constructor (`RacePolicy::new`,
+  `Hint::default()`); keep it that way, and give a new one the same when you make it public to them.
+- A pull request that changes a crate `cmux-next-ios/rust` compiles runs `ios-link-ffi-linux.yml`, which
+  `cargo check`s that workspace. To see it before you push: `cd cmux-next-ios/rust && cargo check --workspace
+  --all-targets --locked` (under a minute warm).
+
 ## A fix names its port to the other branch
 
 A fix under cmux-tui/ that lands on main or on feat-cmux-next names, in its PR body, the PR that ports it to the other branch, or says 'No port: <why>'; the review subagent refuses a daemon fix without that line.

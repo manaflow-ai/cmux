@@ -174,13 +174,13 @@ const NEVER: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 /// flight with `race`'s stagger; serial, one at a time. No attempt timeout: each route's own
 /// attempt budget ends it, as in the pass's own loop.
 fn braid_policy(race: Option<RouteRace>, routes: usize) -> RacePolicy {
-    RacePolicy {
-        stagger: race.map_or(NEVER, |race| race.stagger),
-        attempt_timeout: NEVER,
-        last_attempt_timeout: NEVER,
-        max_in_flight: if race.is_some() { routes } else { 1 },
-        max_attempts: routes,
-    }
+    RacePolicy::new(
+        race.map_or(NEVER, |race| race.stagger),
+        NEVER,
+        NEVER,
+        if race.is_some() { routes } else { 1 },
+        routes,
+    )
 }
 
 /// What ends a race: a connect, or a failure that ends the whole pass. A route failure that

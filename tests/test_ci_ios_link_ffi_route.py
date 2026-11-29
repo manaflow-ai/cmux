@@ -132,5 +132,27 @@ class FfiClosureCovered(unittest.TestCase):
                                       "scripts/ci/pr_router.json")
 
 
+class RouteGenerated(unittest.TestCase):
+    """The route's crate globs are scripts/ci/ios_rust_route.py's output: every crate a `cargo check --workspace
+    --all-targets` of cmux-next-ios/rust compiles, no more. The hand-kept list missed ten such crates on 2026-11-29
+    (cmux-deadline, cmux-fault, cmux-json, cmux-rd-engine, ...) after cmux-cloud-handlers was added only once #65536
+    broke the iPhone archive."""
+
+    def test_the_route_lists_exactly_what_the_workspace_compiles(self) -> None:
+        import ios_rust_route
+        self.assertEqual(ios_rust_route.diff(), {}, "run `python3 scripts/ci/ios_rust_route.py write`")
+
+    def test_a_crate_only_the_workspace_reaches_starts_it(self) -> None:
+        config = pr_router.load_manifest()[NAME]
+        for crate in ("cmux-tui/crates/cmux-deadline", "cmux-tui/crates/cmux-rd-engine",
+                      "cmux-next-ios/rust/crates/cmux-mobile-host"):
+            probe = [f"{crate}/src/lib.rs"]
+            self.assertTrue(pr_router.matches_filter(config, probe) and pr_router.affects(config, probe), crate)
+
+    def test_the_job_compiles_the_whole_workspace(self) -> None:
+        text = (ROOT / ".github/workflows" / NAME).read_text(encoding="utf-8")
+        self.assertIn("cargo check --workspace --all-targets --locked", text)
+
+
 if __name__ == "__main__":
     unittest.main()

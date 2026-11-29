@@ -729,6 +729,11 @@ impl SessionEvents {
 }
 
 /// A connected link and how it travels.
+///
+/// non_exhaustive: built only in this crate (a dial), read elsewhere; a crate outside it cannot build or
+/// fully destructure one, so a field added here (#54075 added `overlay`, TestFlight run 45551824552) breaks
+/// no other crate.
+#[non_exhaustive]
 pub struct Connected {
     pub link: Link,
     pub transport: TransportKind,
