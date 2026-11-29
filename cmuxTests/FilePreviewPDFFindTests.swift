@@ -104,6 +104,38 @@ struct FilePreviewPDFFindTests {
         #expect(!manager.isFindVisible)
     }
 
+    /// Another panel's focus respects a focused text field, so leaving the PDF
+    /// must release the find field or typing keeps going into the search.
+    @Test
+    func leavingPanelReleasesFindField() throws {
+        let panel = FilePreviewPanel(workspaceId: UUID(), filePath: Self.temporaryPDFURL().path, startFileWatcher: false)
+        defer { panel.close() }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false
+        )
+        defer {
+            window.orderOut(nil)
+            window.close()
+        }
+        let pdfView = PDFView(frame: NSRect(x: 0, y: 0, width: 480, height: 280))
+        let findField = FindSelectionTrackingTextField(frame: NSRect(x: 0, y: 290, width: 200, height: 24))
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 480, height: 320))
+        content.addSubview(pdfView)
+        content.addSubview(findField)
+        window.contentView = content
+        panel.attachPDFPreview(root: pdfView, primaryResponder: pdfView)
+        window.makeKeyAndOrderFront(nil)
+        panel.startPDFFind()
+        findField.cmuxSelectionOwner = panel.pdfSearchState
+        #expect(window.makeFirstResponder(findField))
+        try #require(panel.isPDFFindFieldFocused)
+
+        panel.unfocus()
+
+        #expect(!panel.isPDFFindFieldFocused, "Leaving the PDF must release its find field")
+    }
+
     private static func pdfData(_ text: String) -> Data {
         let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         textView.string = text
