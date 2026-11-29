@@ -232,7 +232,7 @@ jobs:
     needs: window
     if: >-
       ${{ needs.window.outputs.run == 'true' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_REPAIR_SKIP_FLEET != '1' && 'cmux-gcp-repair-jit-x64' || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: mints a token from the push App's key (CMUX_PR_AUTOFIX_APP_KEY); ephemeral VM
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: mints a token from the push App's key (CMUX_PR_AUTOFIX_APP_KEY)
     timeout-minutes: 5
     permissions:
       contents: read
@@ -509,8 +509,9 @@ jobs:
     steps:
       # git before the checkout, or it downloads a tarball the script cannot move to the newest tip.
       - name: Install git, python3 and curl
-        timeout-minutes: 5
-        run: for try in 1 2 3; do apt-get update -qq -o Acquire::Retries=3 && apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 git python3 curl ca-certificates && break; [ "$try" = 3 ] && exit 1; echo "apt try $try failed (a mirror mid-sync?), updating again"; sleep 15; done
+        # Each apt-get is bounded at 80 s, so three tries plus their waits fit in 9 minutes.
+        timeout-minutes: 9
+        run: for try in 1 2 3; do timeout 80 apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20 && timeout 80 apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 -o Acquire::http::Timeout=20 git python3 curl ca-certificates && break; [ "$try" = 3 ] && exit 1; echo "apt try $try failed (a mirror mid-sync?), updating again"; sleep 15; done
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -754,6 +755,8 @@ jobs:
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - name: Setup Bun
@@ -765,16 +768,18 @@ jobs:
       - name: Give this job its own bun
         run: scripts/cmux-next/private-bun.sh
 
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version)" || true
 
       - name: Setup Node
         timeout-minutes: 5
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24.22.1"
+          node-version-file: .node-version
 
       - name: Source key of the web bundles
         id: web-bundle-key
@@ -932,16 +937,16 @@ jobs:
           no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
       # `vp` runs on Node and needs ^22.18 or ^24.11.
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version)" || true
 
       - name: Setup Node
         timeout-minutes: 5
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24.22.1"
+          node-version-file: .node-version
 
       - name: vp fmt
         working-directory: webviews
@@ -982,7 +987,7 @@ jobs:
     concurrency:
       group: cmux-next-base-autofix-target-graph-${{ github.ref_name }}
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_REPAIR_SKIP_FLEET != '1' && 'cmux-gcp-repair-jit-x64' || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: holds a contents write token for feat-cmux-next; ephemeral Blacksmith VM
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: holds a contents write token for feat-cmux-next
     timeout-minutes: 15
     permissions:
       actions: write # dispatch cmux-tui-artifacts.yml for the bot head (publish-bot-head-tree.sh)
@@ -1087,7 +1092,7 @@ jobs:
     concurrency:
       group: cmux-next-base-autofix-${{ github.ref_name }}${{ ((needs.pushed-exports.outputs.hit == 'true' && needs.pushed-exports.outputs.exports || needs.action-exports.outputs.exports) == 'true' || needs.action-exports-linux.outputs.exports == 'true' || needs.settings-exports-linux.outputs.exports == 'true') && format('-exports-{0}', github.run_id) || '' }}
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_REPAIR_SKIP_FLEET != '1' && 'cmux-gcp-repair-jit-x64' || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: holds a contents write token for feat-cmux-next; ephemeral Blacksmith VM
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: holds a contents write token for feat-cmux-next
     # 20 minutes of repair and push, plus the compile gate's wait (base-autofix-compile-gate.sh, 40 min) when a repair changes Swift.
     timeout-minutes: 65
     permissions:
@@ -1132,18 +1137,18 @@ jobs:
             printf '%s\n' "$changed" > "$RUNNER_TEMP/changed.txt"
           fi
 
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      - name: Restore pinned Node from the CI cache bucket
         if: steps.areas.outputs.strings == 'true'
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version)" || true
 
       - name: Setup Node
         timeout-minutes: 5
         if: steps.areas.outputs.strings == 'true'
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24.22.1"
+          node-version-file: .node-version
 
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.areas.outputs.shortcuts == 'true' || steps.areas.outputs.apphost == 'true' || (needs.pushed-exports.outputs.hit == 'true' && needs.pushed-exports.outputs.exports || needs.action-exports.outputs.exports) == 'true' || steps.areas.outputs.cloud == 'true'
@@ -1382,8 +1387,11 @@ jobs:
           permission-contents: write
 
       # base-autofix-land.sh opens the pull request for Swift rewrites it cannot compile (as
-      # package-deps-heal does). Its own mint, so a missing pull-requests grant on the App costs only
-      # that pull request (opened with GITHUB_TOKEN instead), never the push.
+      # package-deps-heal does). The route App opens it (ci-guard-attribution.yml): the autofix App's
+      # installation has no pull-requests permission, so asking it for one failed this mint on every
+      # run (422 "The permissions requested are not granted to this installation", runs 46248377601,
+      # 46256141765) and the pull request fell back to GITHUB_TOKEN. Its own mint, so a missing grant
+      # costs only that pull request, never the push.
       - name: Mint the pull-request token
         id: pr-token
         if: steps.commit.outputs.changed == 'true' && vars.CMUX_NEXT_BASE_AUTOFIX == '1'
@@ -1391,12 +1399,31 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
-          private-key: ${{ secrets.CMUX_PR_AUTOFIX_APP_KEY }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-pull-requests: write
+
+      # The base-autofix-sources push (the Swift rewrites' proposal branch) only. Making that branch at a
+      # feat-cmux-next commit makes GitHub check its workflow files against main's, which a token without
+      # workflows refuses ("Unable to determine if workflow can be created or updated due to timeout;
+      # `workflows` scope may be required"): runs 46248377601, 46256141765 and 46267761313 (2026-11-29),
+      # every finished run that day. cmux-bot holds workflows (cloud-devbox-image-rebake.yml); the push
+      # App's mint stays contents-only, so a missing grant here costs only the proposal, never the push.
+      - name: Mint the sources-branch token
+        id: sources-token
+        if: steps.commit.outputs.changed == 'true' && vars.CMUX_NEXT_BASE_AUTOFIX == '1' && vars.CMUX_BOT_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
-          permission-pull-requests: write
+          permission-workflows: write
 
       - name: Push the repairs
         id: push
@@ -1429,6 +1456,8 @@ jobs:
           TOKEN: ${{ steps.push-token.outputs.token || github.token }}
           # The Swift rewrites' pull request only (gh pr list/create in base-autofix-land.sh).
           PR_TOKEN: ${{ steps.pr-token.outputs.token || github.token }}
+          # The base-autofix-sources push only (push_sources in base-autofix-land.sh); empty: TOKEN.
+          SOURCES_TOKEN: ${{ steps.sources-token.outputs.token }}
           # The compile gate (base-autofix-compile-gate.sh): a repair that changes Swift is pushed only after
           # fleet-compile-check.yml passes its candidate. Like TOKEN, only the push sees it.
           COMPILE_GATE_TOKEN: ${{ github.token }}
@@ -1526,7 +1555,7 @@ jobs:
     concurrency:
       group: cmux-next-ghosttykit-checksum
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_REPAIR_SKIP_FLEET != '1' && 'cmux-gcp-repair-jit-x64' || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: holds a contents write token for feat-cmux-next; ephemeral Blacksmith VM
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: holds a contents write token for feat-cmux-next
     timeout-minutes: 100
     permissions:
       actions: write # dispatch build-ghosttykit.yml and read its runs
@@ -1605,7 +1634,7 @@ jobs:
           # The line only appends, so a moved feat-cmux-next is re-read and the
           # pin re-applied on top of it.
           for attempt in 1 2 3 4 5; do
-            git fetch --quiet --depth=1 origin feat-cmux-next
+            git fetch --no-recurse-submodules --quiet --depth=1 origin feat-cmux-next
             git reset --quiet --hard FETCH_HEAD
             rc=0; out="$(scripts/cmux-next/ghosttykit-checksum.sh "$GITHUB_WORKSPACE")" || rc=$?
             if [[ "$rc" == 3 ]]; then

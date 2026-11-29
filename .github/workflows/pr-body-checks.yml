@@ -78,6 +78,7 @@ jobs:
     # gh_budget_wait.sh waits 3600 s by default; a job this short is killed mid-sleep and reads as a cancelled red
     # (cmux#39287's comment job, 2026-11-29). tests/test_ci_gh_wait_within_job_timeout.py checks every such job.
     env:
+      GH_HTTP_DEADLINE_S: "540"  # gh_http gives up loudly before timeout-minutes
       GH_BUDGET_WAIT_MAX_SECONDS: '300'
     permissions:
       contents: read
@@ -97,6 +98,7 @@ jobs:
             scripts/ci/pr_cloud_backend_check.py
             .github/cloud-backend-paths.json
             ci/steps.toml
+            ci/steps.d/
             scripts/ci/ci_steps.py
             scripts/ci/ci_pool_tokens.py
             scripts/ci/gh_http.py
@@ -124,7 +126,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          git fetch --no-tags --quiet --depth=2 --filter=blob:none origin "$MERGE_SHA"
+          git fetch --no-recurse-submodules --no-tags --quiet --depth=2 --filter=blob:none origin "$MERGE_SHA"
           [ "$(git rev-parse "$MERGE_SHA^2")" = "$HEAD_SHA" ]
           git diff --name-only -z --no-renames "$MERGE_SHA^1" "$MERGE_SHA" | tr '\0' '\n' > "$RUNNER_TEMP/paths.txt"
           git diff --name-status --no-renames "$MERGE_SHA^1" "$MERGE_SHA" > "$RUNNER_TEMP/status.txt"
@@ -156,7 +158,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          git fetch --no-tags --quiet --depth=2 --filter=blob:none origin "$MERGE_SHA"
+          git fetch --no-recurse-submodules --no-tags --quiet --depth=2 --filter=blob:none origin "$MERGE_SHA"
           [ "$(git rev-parse "$MERGE_SHA^2")" = "$HEAD_SHA" ]
           git diff --name-only -z -M "$MERGE_SHA^1" "$MERGE_SHA" | tr '\0' '\n' > "$RUNNER_TEMP/capture-paths.txt"
           echo "listed=true" >> "$GITHUB_OUTPUT"

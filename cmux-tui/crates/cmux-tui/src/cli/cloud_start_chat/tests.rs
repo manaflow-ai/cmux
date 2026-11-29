@@ -27,6 +27,8 @@ mod drill_start;
 mod folder;
 #[path = "fresh_tests.rs"]
 mod fresh;
+#[path = "no_connection_tests.rs"]
+mod no_connection;
 #[path = "recover_tests.rs"]
 mod recover;
 #[path = "refusal_tests.rs"]
@@ -170,6 +172,7 @@ fn parse_takes_the_prompt_and_defaults_to_claude_on_a_new_machine() {
             wait: false,
             timeout: Duration::from_secs(900),
             make_room: false,
+            topic: None,
             bounded: false,
             until: None,
             allow_large: false,
@@ -3242,12 +3245,10 @@ fn a_start_refused_before_its_fresh_machine_retries_with_no_machine_named() {
     let mut fake = Fake::new(vec![signed_in(), refused(), signed_in()]);
     let Outcome::Failed { error, exit } = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
     let message = error["message"].as_str().unwrap();
-    assert_eq!(exit, 1, "{error}");
-    assert!(message.starts_with("No Cloud connection serves claude yet."), "{message}");
-    assert!(
-        message.contains("then run `cmux cloud start-chat --prompt TEXT --wait --json` again."),
-        "{message}"
-    );
+    assert_eq!((exit, error["code"].as_str()), (1, Some("cloud.no_connection")), "{error}");
+    let again = "cmux cloud start-chat --prompt TEXT --wait --json";
+    assert_eq!(error["details"]["retry"], again, "{error}");
+    assert!(message.contains(&format!("Then run `{again}` again.")), "{message}");
     assert!(!message.contains("chat-fresh"), "{message}");
     // At once: one start-session and the list reads, no wait, no new-machine and no second start.
     let verbs: Vec<&str> = fake.ran.iter().map(|step| step[1].as_str()).collect();
@@ -3258,12 +3259,12 @@ fn a_start_refused_before_its_fresh_machine_retries_with_no_machine_named() {
     let has = ok(json!({"account": {"signed_in": true}, "machines": [{"title": "chat-fresh"}]}));
     let mut fake = Fake::new(vec![signed_in(), refused(), has]);
     let Outcome::Failed { error, .. } = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
-    assert_eq!(error["message"], setup);
+    assert_eq!(error["details"]["app"]["message"], setup);
     // The list is not read: never refused on an unknown, the app's words stay.
     let unread = Ran { code: 1, stdout: String::new(), stderr: "boom".into() };
     let mut fake = Fake::new(vec![signed_in(), refused(), unread]);
     let Outcome::Failed { error, .. } = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
-    assert_eq!(error["message"], setup);
+    assert_eq!(error["details"]["app"]["message"], setup);
     // A start on a named machine is the person's own retry: no list is read for it.
     let mut fake = Fake::new(vec![signed_in(), refused()]);
     let Outcome::Failed { error, .. } =
@@ -3271,7 +3272,7 @@ fn a_start_refused_before_its_fresh_machine_retries_with_no_machine_named() {
     else {
         panic!("{:?}", fake.ran)
     };
-    assert_eq!(error["message"], setup);
+    assert_eq!(error["details"]["app"]["message"], setup);
     assert_eq!(fake.ran.len(), 2, "{:?}", fake.ran);
 }
 
@@ -3317,6 +3318,7 @@ fn a_prompt_to_a_running_chat_on_a_vm_sends_and_waits_without_a_start() {
         wait: true,
         timeout: Duration::from_secs(60),
         make_room: false,
+        topic: None,
         bounded: false,
         until: None,
         allow_large: false,
@@ -3362,6 +3364,7 @@ fn a_send_to_a_running_chat_past_its_deadline_sends_nothing_and_says_how_to_send
         wait: true,
         timeout: Duration::from_secs(secs),
         make_room: false,
+        topic: None,
         bounded: false,
         until: None,
         allow_large: false,
@@ -4484,4 +4487,17 @@ fn a_forced_chat_name_takes_the_first_free_suffix() {
     let Outcome::Done(answer) = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
     assert_eq!(answer["chat_name"], "fix-login-2");
     assert!(fake.ran[2][5].contains("for m in fix-login fix-login-2"), "{:?}", fake.ran[2]);
+}
+
+/// Probe cloud-chat-replies-production, 2026-11-29 11:30Z and 12:42Z: the gateway's whole Claude
+/// pool was spent and said so with a 429. The guest's acpmux continues that turn as a capacity
+/// outage, so start-chat waits for the continuation instead of answering `chat.turn_failed`.
+#[test]
+fn a_pool_exhausted_429_is_waited_out_like_a_503() {
+    let error =
+        "API Error: Request rejected (429) \u{b7} no non-exhausted claude accounts available";
+    let wait = capacity_wait(error, None, &json!({})).expect("a capacity wait");
+    assert_eq!(wait["failed_turns"], 1, "{wait}");
+    let own = "API Error: Request rejected (429) \u{b7} This request would exceed your account's rate limit";
+    assert!(capacity_wait(own, None, &json!({})).is_none());
 }
