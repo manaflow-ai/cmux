@@ -624,4 +624,22 @@ check '[[ $status == 0 ]] && grep -qx "tree=fallback" "$TMP/bundle-out" && kill 
   "a fallback stops only the client prefetch, not other helpers"
 python3 "$ROOT/scripts/ci/background_build.py" stop --state "$state" >/dev/null
 
+# The bound counts from the prefetch's start, beside the compile, not from the bundle step inside the
+# signing slot (NIGHTLY 46210843601 waited 230 s there after a 560 s compile, then shipped the fallback).
+prefetch_started() { # SECONDS_AGO: a running client prefetch that started that long ago
+  rm -rf "$state"; mkdir -p "$TMP/rt/cmux-tui-prefetch"
+  python3 "$ROOT/scripts/ci/background_build.py" start --state "$state" cmux-tui-client -- python3 -c "import time; time.sleep(300)" >/dev/null
+  echo $(( $(date +%s) - $1 )) > "$TMP/rt/cmux-tui-prefetch/started_epoch"
+}
+prefetch_started 600; bundle
+check '[[ $status == 0 ]] && grep -qx "tree=fallback" "$TMP/bundle-out" && grep -q "^await wait=0 " "$TMP/bundle-log" && grep -q "to cmux-tui-client" "$TMP/bundle-stdout"' \
+  "a compile longer than the bound leaves one look in the signing slot"
+prefetch_started 100; bundle
+check '[[ $status == 0 ]] && grep -qE "^await wait=1(3[5-9]|40) " "$TMP/bundle-log"' \
+  "a shorter compile leaves the rest of the bound"
+rm -rf "$state"; bundle STUB_EXACT="$own"
+check '[[ $status == 0 ]] && grep -q "^await wait=240 " "$TMP/bundle-log"' \
+  "a started_epoch without a running prefetch keeps the whole bound"
+rm -rf "$TMP/rt/cmux-tui-prefetch"
+
 (( fail == 0 )) && echo "PASS: nightly tree at install" || { echo "FAIL: nightly tree at install"; exit 1; }
