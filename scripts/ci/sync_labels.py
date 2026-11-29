@@ -17,6 +17,7 @@ import argparse
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -29,7 +30,32 @@ MANIFEST = ROOT / ".github" / "labels.json"
 API = "https://api.github.com"
 
 
-def request(method: str, url: str, token: str, payload: dict[str, Any] | None = None) -> Any:
+# The job's token is the repository installation's, whose hourly budget every workflow shares: run 46302705333
+# met it spent ("API rate limit exceeded for installation", reset 9.5 min later) and failed on its first read.
+# A sync touches a few labels, so waiting out the reset costs nothing; the job's timeout leaves room for one.
+MAX_SLEEP = 660
+
+
+def rate_limit_delay(headers: Any, attempt: int, now: float | None = None) -> int | None:
+    """Seconds to wait before asking again, or None when the refusal is not a rate limit.
+
+    403 also means "this token may not do that"; retrying that only burns the timeout, so a delay is
+    returned only when the response says it is a limit (Retry-After, or no requests remaining).
+    """
+    get = headers.get if headers else (lambda _name: None)
+    retry_after = str(get("Retry-After") or "").strip()
+    if retry_after.isdigit():
+        return min(int(retry_after), MAX_SLEEP)
+    if str(get("X-RateLimit-Remaining") or "").strip() == "0":
+        reset = str(get("X-RateLimit-Reset") or "").strip()
+        if reset.isdigit():
+            wait = int(reset) - int(time.time() if now is None else now) + 1
+            return min(max(wait, 1), MAX_SLEEP)
+        return min(30 * (attempt + 1), MAX_SLEEP)
+    return None
+
+
+def request(method: str, url: str, token: str, payload: dict[str, Any] | None = None, attempts: int = 3) -> Any:
     body = json.dumps(payload).encode() if payload is not None else None
     req = urllib.request.Request(url, data=body, method=method)
     req.add_header("Accept", "application/vnd.github+json")
@@ -37,13 +63,20 @@ def request(method: str, url: str, token: str, payload: dict[str, Any] | None = 
     req.add_header("X-GitHub-Api-Version", "2022-11-28")
     if body is not None:
         req.add_header("Content-Type", "application/json")
-    try:
-        with urllib.request.urlopen(req, timeout=30) as response:
-            text = response.read().decode()
-            return json.loads(text) if text else None
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode(errors="replace")
-        raise SystemExit(f"{method} {url} failed: {error.code} {detail}") from error
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as response:
+                text = response.read().decode()
+                return json.loads(text) if text else None
+        except urllib.error.HTTPError as error:
+            detail = error.read().decode(errors="replace")
+            delay = rate_limit_delay(error.headers, attempt) if error.code in (403, 429) else None
+            if delay is not None and attempt + 1 < attempts:
+                print(f"  rate limited on {method} {url}, waiting {delay}s for the reset", flush=True)
+                time.sleep(delay)
+                continue
+            raise SystemExit(f"{method} {url} failed: {error.code} {detail}") from error
+    raise AssertionError("unreachable")
 
 
 def load_manifest(path: Path) -> list[dict[str, str]]:
