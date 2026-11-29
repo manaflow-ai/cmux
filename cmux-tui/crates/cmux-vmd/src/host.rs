@@ -27,7 +27,7 @@ use serde_json::json;
 
 use crate::net::{self, Egress, Slot};
 use crate::proto::{GuestRequest, GuestResponse};
-use crate::{cmd, fc, vsock};
+use crate::{cmd, fc, jail, vsock};
 
 #[derive(Debug)]
 pub enum VmdError {
@@ -102,6 +102,10 @@ pub struct Config {
     /// Only a caller that drives the guest through this API should opt in: work the guest starts
     /// on its own (a background build, a model stream it holds) does not count as activity.
     pub idle_pause_seconds: u64,
+    /// Run each Firecracker under the jailer: its own uid, chroot, mount namespace and cgroup
+    /// with memory, CPU and pids limits ([`jail`]). None (the default) runs it as root in its
+    /// network namespace.
+    pub jail: Option<jail::Jail>,
 }
 
 impl Default for Config {
@@ -120,6 +124,7 @@ impl Default for Config {
             pause_to_disk: false,
             evict_paused: true,
             idle_pause_seconds: 0,
+            jail: None,
         }
     }
 }
@@ -442,6 +447,9 @@ async fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     Ok(())
 }
 
+/// A jailed machine's directory Firecracker writes a snapshot into, before it moves out.
+const SNAPSHOT_OUT: &str = "snapshot-out";
+
 async fn copy_disk(src: &Path, dst: &Path) -> Result<()> {
     let mut c = cmux_process::Command::new("cp");
     c.args(["--reflink=auto", "--sparse=always"]).arg(src).arg(dst);
@@ -466,6 +474,12 @@ impl Host {
         }
         for d in ["images", "machines", "snapshots"] {
             tokio::fs::create_dir_all(cfg.root.join(d)).await?;
+        }
+        if cfg.jail.is_some() {
+            use std::os::unix::fs::PermissionsExt as _;
+            tokio::fs::create_dir_all(jail::machines_base(&cfg.root, &cfg.firecracker)).await?;
+            // Jailed uids never need the root: each sees only its own chroot.
+            tokio::fs::set_permissions(&cfg.root, std::fs::Permissions::from_mode(0o700)).await?;
         }
         net::init_host(cfg.ipv6).await?;
         let host = Arc::new(Self {
@@ -534,17 +548,21 @@ impl Host {
                 self.lock_state().snapshots.insert(meta.id.clone(), meta);
             }
         }
-        let mut dirs = tokio::fs::read_dir(self.cfg.root.join("machines")).await?;
+        let mut dirs = tokio::fs::read_dir(self.machines_base()).await?;
         while let Some(e) = dirs.next_entry().await? {
-            let meta = match tokio::fs::read(e.path().join("meta.json")).await {
+            let dir = match self.cfg.jail {
+                Some(_) => e.path().join("root"),
+                None => e.path(),
+            };
+            let meta = match tokio::fs::read(dir.join("meta.json")).await {
                 Ok(b) => serde_json::from_slice::<MachineMeta>(&b).ok(),
                 Err(_) => None,
             };
             let found = match &meta {
                 Some(m) => Some(classify(
                     m,
-                    cmd::firecracker_pid(&e.path()).await,
-                    &e.path().join(PAUSE_DIR),
+                    cmd::firecracker_pid(&dir).await,
+                    &dir.join(PAUSE_DIR),
                 )),
                 None => None,
             };
@@ -574,7 +592,7 @@ impl Host {
                         meta.id
                     );
                     let _ = net::teardown(&Slot { n: meta.slot }).await;
-                    let _ = tokio::fs::remove_dir_all(e.path()).await;
+                    self.remove_machine_files(&dir).await;
                 }
                 (None, _) => {}
             }
@@ -606,8 +624,64 @@ impl Host {
         self.lock_state().machines.get(id).cloned().ok_or(VmdError::MachineNotFound)
     }
 
+    /// Machine `id`'s directory: under the jailer, its chroot (Firecracker's `/`).
     fn machine_dir(&self, id: &str) -> PathBuf {
-        self.cfg.root.join("machines").join(id)
+        match self.cfg.jail {
+            Some(_) => jail::chroot_dir(&self.cfg.root, &self.cfg.firecracker, id),
+            None => self.cfg.root.join("machines").join(id),
+        }
+    }
+
+    /// The directory each machine's directory (or, jailed, its chroot's parent) is made in.
+    fn machines_base(&self) -> PathBuf {
+        match self.cfg.jail {
+            Some(_) => jail::machines_base(&self.cfg.root, &self.cfg.firecracker),
+            None => self.cfg.root.join("machines"),
+        }
+    }
+
+    /// A host path in machine directory `dir` as its Firecracker names it: the same path, or
+    /// under the jailer the path inside its chroot. Every path handed to Firecracker's API (a
+    /// snapshot it writes or loads, a pause image) goes through this; a file from outside the
+    /// directory has to be put in it first ([`Host::fc_input`]).
+    pub fn fc_path(&self, dir: &Path, host_path: &Path) -> PathBuf {
+        match self.cfg.jail {
+            Some(_) => host_path
+                .strip_prefix(dir)
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|_| host_path.to_path_buf()),
+            None => host_path.to_path_buf(),
+        }
+    }
+
+    /// A read-only file from outside machine directory `dir` (a kernel, a snapshot's state and
+    /// memory) as Firecracker can open it: as it is, or under the jailer hard-linked into the
+    /// chroot as `name`, still root's and read only, so forks of one snapshot share its pages.
+    async fn fc_input(&self, dir: &Path, src: &Path, name: &str) -> Result<PathBuf> {
+        if self.cfg.jail.is_none() {
+            return Ok(src.to_path_buf());
+        }
+        let (src, dst) = (src.to_path_buf(), dir.join(name));
+        tokio::task::spawn_blocking(move || jail::link_in(&src, &dst))
+            .await
+            .map_err(anyhow::Error::from)??;
+        Ok(PathBuf::from(name))
+    }
+
+    /// Remove a machine's directory and, jailed, its chroot and cgroup (the jailer leaves both).
+    async fn remove_machine_files(&self, dir: &Path) {
+        match &self.cfg.jail {
+            Some(j) => {
+                let Some(top) = dir.parent() else { return };
+                if let Some(id) = top.file_name().and_then(|n| n.to_str()) {
+                    j.remove_cgroup(id).await;
+                }
+                let _ = tokio::fs::remove_dir_all(top).await;
+            }
+            None => {
+                let _ = tokio::fs::remove_dir_all(dir).await;
+            }
+        }
     }
 
     fn snapshot_dir(&self, id: &str) -> PathBuf {
@@ -735,13 +809,52 @@ impl Host {
 
     /// Start Firecracker for machine `id` inside `slot`'s namespace; returns its pid once the API
     /// socket is up.
-    async fn spawn_firecracker(&self, dir: &Path, slot: &Slot) -> Result<u32> {
+    async fn spawn_firecracker(
+        &self,
+        dir: &Path,
+        slot: &Slot,
+        vcpus: u8,
+        mem_mib: u32,
+    ) -> Result<u32> {
         let log = std::fs::File::create(dir.join("console.log"))?;
-        let mut c = cmux_process::Command::new("ip");
-        c.args(["netns", "exec", &slot.netns()])
-            .arg(&self.cfg.firecracker)
-            .args(["--api-sock", "api.sock", "--level", "Warning"])
-            .current_dir(dir)
+        let fc_args = ["--api-sock", "api.sock", "--level", "Warning"];
+        let mut c = match &self.cfg.jail {
+            None => {
+                let mut c = cmux_process::Command::new("ip");
+                c.args(["netns", "exec", &slot.netns()]).arg(&self.cfg.firecracker).args(fc_args);
+                c
+            }
+            Some(j) => {
+                // The chroot is the machine directory. Its uid gets the directory and the files
+                // it writes (the disk, a snapshot's out dir), never a linked-in shared file.
+                let uid = j.uid(slot.n);
+                std::os::unix::fs::chown(dir, Some(uid), Some(uid))?;
+                for f in ["rootfs.ext4", SNAPSHOT_OUT] {
+                    match std::os::unix::fs::chown(dir.join(f), Some(uid), Some(uid)) {
+                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                        _ => {}
+                    }
+                }
+                let id = dir
+                    .parent()
+                    .and_then(|p| p.file_name())
+                    .and_then(|n| n.to_str())
+                    .ok_or_else(|| anyhow!("bad chroot {}", dir.display()))?;
+                let mut c = cmux_process::Command::new(&j.jailer);
+                c.args(j.args(
+                    id,
+                    &self.cfg.firecracker,
+                    &jail::chroot_base(&self.cfg.root),
+                    &Path::new("/var/run/netns").join(slot.netns()),
+                    slot.n,
+                    vcpus,
+                    mem_mib,
+                    &fc_args,
+                ));
+                c
+            }
+        };
+        c.current_dir(dir)
             .stdin(cmux_process::Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log)
@@ -785,7 +898,7 @@ impl Host {
                     (slot, built)
                 }
                 Err(e) => {
-                    let _ = tokio::fs::remove_dir_all(&dir).await;
+                    self.remove_machine_files(&dir).await;
                     return Err(e);
                 }
             },
@@ -795,7 +908,7 @@ impl Host {
             Err(e) => {
                 let _ = net::teardown(&slot).await;
                 self.free_slot(slot.n);
-                let _ = tokio::fs::remove_dir_all(&dir).await;
+                self.remove_machine_files(&dir).await;
                 Err(e.into())
             }
         }
@@ -808,7 +921,7 @@ impl Host {
         }
         let _ = net::teardown(slot).await;
         self.free_slot(slot.n);
-        let _ = tokio::fs::remove_dir_all(dir).await;
+        self.remove_machine_files(dir).await;
     }
 
     /// Cold-boot a machine from an image. Timing: `boot_ms` runs from the first API call to the
@@ -836,8 +949,15 @@ impl Host {
             self.abandon(&dir, &slot, None).await;
             return Err(e);
         }
+        let kernel = match self.fc_input(&dir, &image_dir.join("vmlinux"), "vmlinux").await {
+            Ok(k) => k,
+            Err(e) => {
+                self.abandon(&dir, &slot, None).await;
+                return Err(e);
+            }
+        };
         let disk_ms = ms(t);
-        let pid = match self.spawn_firecracker(&dir, &slot).await {
+        let pid = match self.spawn_firecracker(&dir, &slot, vcpus, mem_mib).await {
             Ok(p) => p,
             Err(e) => {
                 self.abandon(&dir, &slot, None).await;
@@ -855,7 +975,7 @@ impl Host {
         let api = dir.join("api.sock");
         let booted = async {
             fc::call(&api, "PUT", "/boot-source", Some(&json!({
-                "kernel_image_path": image_dir.join("vmlinux"), "boot_args": boot_args.trim(),
+                "kernel_image_path": kernel, "boot_args": boot_args.trim(),
             }))).await?;
             fc::call(&api, "PUT", "/drives/rootfs", Some(&json!({
                 "drive_id": "rootfs", "path_on_host": "rootfs.ext4", "is_root_device": true, "is_read_only": false,
@@ -965,8 +1085,15 @@ impl Host {
         let written = async {
             let _ = tokio::fs::remove_dir_all(&next).await;
             tokio::fs::create_dir_all(&next).await?;
+            // Jailed, the VMM writes as its own uid, inside its chroot.
+            if let Some(j) = &self.cfg.jail {
+                let uid = j.uid(m.slot);
+                std::os::unix::fs::chown(&next, Some(uid), Some(uid))?;
+            }
             fc::call(&api, "PUT", "/snapshot/create", Some(&json!({
-                "snapshot_type": "Full", "snapshot_path": next.join("vmstate"), "mem_file_path": next.join("mem"),
+                "snapshot_type": "Full",
+                "snapshot_path": self.fc_path(&dir, &next.join("vmstate")),
+                "mem_file_path": self.fc_path(&dir, &next.join("mem")),
             }))).await?;
             Ok::<_, VmdError>(())
         }
@@ -988,6 +1115,10 @@ impl Host {
             return Err(anyhow!("firecracker for {id} would not stop; left it in memory").into());
         }
         self.lock_state().children.remove(&m.pid);
+        // The jailer leaves the cgroup behind; the resume's jailer makes a fresh one.
+        if let Some(j) = &self.cfg.jail {
+            j.remove_cgroup(id).await;
+        }
         let pause = dir.join(PAUSE_DIR);
         let _ = tokio::fs::remove_dir_all(&pause).await;
         tokio::fs::rename(&next, &pause).await?;
@@ -1051,7 +1182,7 @@ impl Host {
             let _ = tokio::fs::remove_file(dir.join(s)).await;
         }
         let t = Instant::now();
-        let pid = self.spawn_firecracker(&dir, &slot).await?;
+        let pid = self.spawn_firecracker(&dir, &slot, m.vcpus, m.mem_mib).await?;
         let api = dir.join("api.sock");
         let restored = async {
             fc::call(
@@ -1059,8 +1190,8 @@ impl Host {
                 "PUT",
                 "/snapshot/load",
                 Some(&json!({
-                    "snapshot_path": pause.join("vmstate"),
-                    "mem_backend": {"backend_type": "File", "backend_path": pause.join("mem")},
+                    "snapshot_path": self.fc_path(&dir, &pause.join("vmstate")),
+                    "mem_backend": {"backend_type": "File", "backend_path": self.fc_path(&dir, &pause.join("mem"))},
                     "resume_vm": false,
                 })),
             )
@@ -1123,15 +1254,46 @@ impl Host {
         let result = async {
             let t = Instant::now();
             if m.on_disk {
-                // No Firecracker to ask: the pause snapshot already is one.
+                // No Firecracker to ask: the pause snapshot already is one. The copies are the
+                // daemon's; jailed, they go back to read only like any snapshot.
                 let pause = mdir.join(PAUSE_DIR);
                 for f in ["vmstate", "mem"] {
                     copy_disk(&pause.join(f), &sdir.join(f)).await?;
+                    if self.cfg.jail.is_some() {
+                        jail::seal(&sdir.join(f))?;
+                    }
                 }
             } else {
-                fc::call(&api, "PUT", "/snapshot/create", Some(&json!({
-                    "snapshot_type": "Full", "snapshot_path": sdir.join("vmstate"), "mem_file_path": sdir.join("mem"),
-                }))).await?;
+                // A jailed Firecracker writes only inside its chroot: into its out dir, then the
+                // files move to the snapshot and go back to root, read only.
+                let out = match &self.cfg.jail {
+                    Some(j) => {
+                        let out = mdir.join(SNAPSHOT_OUT);
+                        tokio::fs::create_dir_all(&out).await?;
+                        let uid = j.uid(m.slot);
+                        std::os::unix::fs::chown(&out, Some(uid), Some(uid))?;
+                        out
+                    }
+                    None => sdir.clone(),
+                };
+                fc::call(
+                    &api,
+                    "PUT",
+                    "/snapshot/create",
+                    Some(&json!({
+                        "snapshot_type": "Full",
+                        "snapshot_path": self.fc_path(&mdir, &out.join("vmstate")),
+                        "mem_file_path": self.fc_path(&mdir, &out.join("mem")),
+                    })),
+                )
+                .await?;
+                if self.cfg.jail.is_some() {
+                    for f in ["vmstate", "mem"] {
+                        tokio::fs::rename(out.join(f), sdir.join(f)).await?;
+                        jail::seal(&sdir.join(f))?;
+                    }
+                    let _ = tokio::fs::remove_dir(&out).await;
+                }
             }
             let snapshot_ms = ms(t);
             let t = Instant::now();
@@ -1193,8 +1355,20 @@ impl Host {
             self.abandon(&dir, &slot, None).await;
             return Err(e);
         }
+        let staged = async {
+            let vmstate = self.fc_input(&dir, &sdir.join("vmstate"), "snapshot.vmstate").await?;
+            let mem = self.fc_input(&dir, &sdir.join("mem"), "snapshot.mem").await?;
+            Ok::<_, VmdError>((vmstate, mem))
+        };
+        let (vmstate, mem) = match staged.await {
+            Ok(s) => s,
+            Err(e) => {
+                self.abandon(&dir, &slot, None).await;
+                return Err(e);
+            }
+        };
         let disk_ms = ms(t);
-        let pid = match self.spawn_firecracker(&dir, &slot).await {
+        let pid = match self.spawn_firecracker(&dir, &slot, snap.vcpus, snap.mem_mib).await {
             Ok(p) => p,
             Err(e) => {
                 self.abandon(&dir, &slot, None).await;
@@ -1209,8 +1383,8 @@ impl Host {
                 "PUT",
                 "/snapshot/load",
                 Some(&json!({
-                    "snapshot_path": sdir.join("vmstate"),
-                    "mem_backend": {"backend_type": "File", "backend_path": sdir.join("mem")},
+                    "snapshot_path": vmstate,
+                    "mem_backend": {"backend_type": "File", "backend_path": mem},
                     "resume_vm": false,
                 })),
             )
@@ -1274,9 +1448,13 @@ impl Host {
         self.lock_state().children.remove(&m.pid);
         let slot = Slot { n: m.slot };
         let _ = net::teardown(&slot).await;
-        tokio::fs::remove_dir_all(self.machine_dir(id))
-            .await
-            .or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })?;
+        if self.cfg.jail.is_some() {
+            self.remove_machine_files(&self.machine_dir(id)).await;
+        } else {
+            tokio::fs::remove_dir_all(self.machine_dir(id)).await.or_else(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }
+            })?;
+        }
         let mut st = self.lock_state();
         st.machines.remove(id);
         st.slots.remove(&m.slot);

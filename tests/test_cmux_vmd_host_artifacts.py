@@ -2,7 +2,7 @@
 """scripts/cmux-vmd/host-artifacts.sh builds what a new microVM host installs at boot, and the workflow publishes it.
 
 A host provisions itself from this bundle with nobody's ssh (cmuxterm-hq build-fleet/microvm-host/provision.sh), so
-the bundle's layout is a contract: bin/cmux-vmd, bin/firecracker, images/autocloud/{vmlinux, rootfs.ext4.zst},
+the bundle's layout is a contract: bin/cmux-vmd, bin/firecracker, bin/jailer, images/autocloud/{vmlinux, rootfs.ext4.zst},
 autocloud-template.sh, manifest.json, and cmux-vmd/latest.json written last. The rootfs must carry the guest agent
 cmux-vmd-guest, enabled, since cmux-vmd waits on its vsock ping after every boot.
 """
