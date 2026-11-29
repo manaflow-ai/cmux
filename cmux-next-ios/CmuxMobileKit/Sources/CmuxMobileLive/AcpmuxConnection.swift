@@ -307,6 +307,10 @@ public actor AcpmuxConnection {
     /// A write is still going out: a read behind it on this channel is slow, not stalled (the Mac
     /// cannot answer what has not reached it), and the write is bounded by its own deadline.
     var isSending: Bool { !sending.isEmpty }
+    /// Link data frames this channel has heard from the Mac (its own, not the link's other
+    /// channels'). A read whose channel keeps hearing frames is slow, not stalled
+    /// (``AcpmuxHub/steady(_:stallWatch:_:)``).
+    private(set) var framesHeard: UInt64 = 0
     private var answered: [Int: Result<JSONValue, any Error>] = [:]
 
     /// A JSON-RPC notification (no id, no reply), e.g. `session/cancel`.
@@ -367,6 +371,7 @@ public actor AcpmuxConnection {
     func route(_ data: Data) {
         // Bytes heard from the Mac: the link is moving.
         progress.progressed()
+        framesHeard &+= 1
         guard cutOff == nil else { return }
         var joiner = frames
         // Before the check every message, plain or compressed, grows to at most what is left of
