@@ -1214,6 +1214,27 @@ export function waitForCloudSpareReady(api: Pick<Api, "origin" | "bearer" | "tea
   });
 }
 
+/** A `cloud.machine.pausing` frame for `machine` in `team`, as the app reads it (CloudMachineWire.machinePausing). */
+export function cloudMachinePausingFrame(value: any, machine: string, team?: string): boolean {
+  return value?.t === "ephemeral" && value?.event === "cloud.machine.pausing" && value?.data?.machine === machine
+    && (!team || value?.data?.team === team);
+}
+
+/** Listen on the team's cloud wire for `machine`'s pausing frame (the app's park signal); returns the close. */
+export function listenCloudMachinePausing(api: Pick<Api, "origin" | "bearer" | "team">, machine: string, onFrame: () => void): () => void {
+  const url = `${api.origin.replace(/^http/, "ws")}/v1/wire/cloud`;
+  const protocols = ["cmux.wire.v1", ...(api.team ? [`team.${api.team}`] : [])];
+  let ws: any;
+  try { ws = new (globalThis as any).WebSocket(url, { protocols, headers: { authorization: `Bearer ${api.bearer}` } }); } catch { return () => {}; }
+  ws.addEventListener("open", () => ws.send(JSON.stringify({ t: "subscribe", after_seq: 0, pending: [] })));
+  ws.addEventListener("message", (message: any) => {
+    let value: any;
+    try { value = JSON.parse(String(message.data)); } catch { return; }
+    if (cloudMachinePausingFrame(value, machine, api.team)) onFrame();
+  });
+  return () => { try { ws.close(); } catch {} };
+}
+
 /** A spare's own record says it is up: running on a host, the same test prepareSpareLogin's next waitMachine makes. */
 export function spareRecordReady(m: any): boolean {
   return m?.status === "running" && Boolean(m?.host);
@@ -8455,6 +8476,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             });
             if (!m?.pause_reason) throw new Error(`the machine read paused with no pause_reason (a person's pause, which no send wakes): ${short(machineStopFields(m))}`);
           },
+          pausingFrame: (onFrame) => listenCloudMachinePausing(api, created.id, onFrame),
           platformResume: platformStart,
           resumeRoute,
           platformSync: () => syncRunning(

@@ -17,7 +17,8 @@
  *   send       no resume call: the prompt alone, sent to a machine cmux paused by itself (an idle pause), the app's wake
  *              on message; a person's pause is woken only by a start (cmux-platform PERSON_PAUSED)
  *
- * The three main arms send exactly as the app does: one client dial held through the pause, the prompt sent at the
+ * The three main arms send exactly as the app does: one client dial, parked on the platform's pausing frame and redialed
+ * at the wake (CloudService.swift onPausing), the prompt sent at the
  * event. Two extra arms, labelled, are not the app's path:
  *
  *   reattach   platform's resume, but the harness ends its dial before the pause and redials and reattaches the chat
@@ -86,6 +87,9 @@ export type ResumeSample = {
   paused_at?: string;
   /** The client dial's last events before the pause call, each stamped with its clock time: the last send before it. */
   dial_before_pause?: string[];
+  /** From the pause call to the platform's `cloud.machine.pausing` frame, ms, on which the harness parked its dial as
+   * the app does (CloudService.swift onPausing: session.suspend()); null when listened for and none came. */
+  pausing_frame_ms?: number | null;
   answered_ms: number | null;
   running_ms: number | null;
   registered_ms: number | null;
@@ -155,6 +159,13 @@ export type ResumeDeps = {
    * lasts about an hour, and a 5 s cell runs longer; the first run's 900 s and 3600 s cells read 401 after it).
    */
   refreshAuth?: () => Promise<void>;
+  /**
+   * Listens on the team's cloud wire for the platform's `cloud.machine.pausing` frame for this machine (sent before the
+   * provider pause, MachinePausing.ts) and calls `onFrame` on it; returns the listener's close. The app parks its link
+   * on that frame so its heartbeat cannot wake the VM; every arm with a held dial parks on it the same way. Absent: no
+   * arm parks (the dial is held through the pause regardless).
+   */
+  pausingFrame?: (onFrame: () => void) => () => void;
   fetchImpl?: typeof fetch;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -480,8 +491,8 @@ export async function runResumeMatrix(deps: ResumeDeps, pauses: number[], n: num
             }
             await chat.caughtUp(chat.held, 30_000);
             const before = parseAgents((await ctx.exec(`${ctx.guest}${AGENT_PIDS_COMMAND}`, 60_000).catch(() => ({ stdout: "" }))).stdout);
-            // Only the reattach arm (labelled, not the app's path) ends the client's dial before the pause; every main
-            // arm holds its dial through the pause, as the app does.
+            // Only the reattach arm (labelled, not the app's path) ends the client's dial before the pause call; every
+            // main arm holds its dial until the platform's pausing frame, then parks it, as the app does.
             const reattach = arm === "reattach";
             if (reattach) chat.suspend();
             s.dial_before_pause = (chat.dial.events ?? []).slice(-4);
@@ -489,11 +500,29 @@ export async function runResumeMatrix(deps: ResumeDeps, pauses: number[], n: num
             s.pause_called_at = new Date().toISOString();
             const pauseNow = pauseOf(arm, deps);
             if (typeof pauseNow === "string") { s.cause = "unavailable"; throw new Error(pauseNow); }
-            try { await pauseNow(); } catch (e) { s.cause = "pause"; throw new Error(`pause: ${(e as Error).message}`); }
-            // The hold starts when the machine reads paused, not at the pause call's answer.
-            if (deps.status) {
-              try { s.pause_landed_ms = await awaitPaused(deps.status, pauseCalledAt, PAUSE_LAND_DEADLINE_MS, now, sleep); } catch (e) { s.cause = "pause"; throw e; }
+            // The app parks its link on the platform's pausing frame (CloudService.swift onPausing); so does the harness.
+            let parked = false;
+            let closeFrame: (() => void) | null = null;
+            if (!reattach && deps.pausingFrame) {
+              s.pausing_frame_ms = null;
+              closeFrame = deps.pausingFrame(() => {
+                if (parked) return;
+                parked = true;
+                s.pausing_frame_ms = now() - pauseCalledAt;
+                chat.suspend();
+              });
             }
+            try {
+              try { await pauseNow(); } catch (e) { s.cause = "pause"; throw new Error(`pause: ${(e as Error).message}`); }
+              // The hold starts when the machine reads paused, not at the pause call's answer.
+              if (deps.status) {
+                try { s.pause_landed_ms = await awaitPaused(deps.status, pauseCalledAt, PAUSE_LAND_DEADLINE_MS, now, sleep); } catch (e) { s.cause = "pause"; throw e; }
+              }
+            } finally {
+              closeFrame?.();
+            }
+            // A parked dial (reattach's, or one the pausing frame parked) redials at the wake, as the app reconnects.
+            const redial = reattach || parked;
             const pausedAt = now();
             s.paused_at = new Date().toISOString();
             await sleep(pause_s * 1000);
@@ -534,9 +563,9 @@ export async function runResumeMatrix(deps: ResumeDeps, pauses: number[], n: num
             // Main arms: the prompt goes out at the event on the dial held through the pause, as the app's Send does.
             // The reattach arm first redials and waits, bounded, for the chat to attach again on the new dial.
             const until = t0 + FIRST_BYTE_DEADLINE_MS;
-            if (reattach) chat.wake();
+            if (redial) chat.wake();
             const [felt] = await Promise.all([
-              (reattach ? chat.waitAttached(until) : Promise.resolve(true)).then((ok) => ok
+              (redial ? chat.waitAttached(until) : Promise.resolve(true)).then((ok) => ok
                 ? feltAfterSend(chat, `${marker} back.`, FIRST_BYTE_DEADLINE_MS, floor ?? chat.held, t0)
                 : { felt_ms: null, ack_ms: null, tries: 0, error: `the client's new dial did not attach the chat within ${FIRST_BYTE_DEADLINE_MS / 1000} s${chat.lastError ? ` (last: ${chat.lastError})` : ""}; dial: ${(chat.dial.events ?? []).slice(-4).join("; ")}`, attachFailed: true }),
               wake.catch((e: Error) => { wakeError = e.message; }),
