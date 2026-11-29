@@ -4551,10 +4551,13 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
                 "test", "shift", "break", "continue", ":", "case"}
 
     # This attempt's re-run reading first (fast-tier-rerun-placement), else macos-placement's.
-    # #67656: a Linux waiter by default (vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0'); '0' is the gateway Mac this
-    # suite guards (2026-11-29-fast-tier-fleet-mac-linux.md).
-    LINUX_WAITER = "vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0'"
-    CLIENT_RUNS_ON = ("${{ vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0' && (vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux') "
+    # #67656: a Linux waiter when vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX is set to anything but '0'; unset or '0' is
+    # the gateway Mac this suite guards (2026-11-29-fast-tier-fleet-mac-linux.md). GitHub reads an unset variable as
+    # null, and null != '0' is false (both coerce to 0), so the bare read #67656 wrote was already the gateway Mac when
+    # unset; #68654 wrote that out as (vars.X || '0') and changed no behavior. Unset is modeled as an absent key here,
+    # never '', which GitHub does not pass.
+    LINUX_WAITER = "(vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX || '0') != '0'"
+    CLIENT_RUNS_ON = ("${{ (vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX || '0') != '0' && (vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux') "
                       "|| needs.fast-tier-rerun-placement.outputs.gateway_attempt == format('{0}', github.run_attempt) "
                       "&& needs.fast-tier-rerun-placement.outputs.gateway_runner "
                       "|| needs.macos-placement.outputs.gateway_runner }}")
@@ -4769,8 +4772,10 @@ esac
         push = self.context(event="push")
         self.assertTrue(evaluate(job["if"], push))
         self.assertEqual(evaluate(one_runs_on(job), push), "glaeda-gateway-xcode-26.6")
-        # #67656: by default the client is a Linux waiter, never the gateway Mac.
-        linux = {**push, "vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX": ""}
+        # #67656: with the switch set, the client is a Linux waiter, never the gateway Mac.
+        unset = {k: v for k, v in push.items() if k != "vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX"}
+        self.assertEqual(evaluate(one_runs_on(job), unset), "glaeda-gateway-xcode-26.6", "unset is the gateway Mac")
+        linux = {**push, "vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX": "1"}
         self.assertTrue(evaluate(job["if"], linux))
         self.assertEqual(evaluate(one_runs_on(job), linux), "cmux-linux")
         self.assertEqual(evaluate(one_runs_on(job), {**linux, "vars.CI_EVAL_STEP_GATEWAY": "cmux-eval"}), "cmux-eval")
@@ -4929,9 +4934,9 @@ esac
         jobs = self.jobs()
         client, tier = jobs["fast-tier-fleet-mac"], jobs["fast-tier"]
         self.assertIn('--queue-timeout "${QUEUE_WAIT:-1200}" ', self.client_step()["run"])
-        # The gateway Mac waits 1200 s; the default Linux waiter holds no Mac and waits 2400 s (#67656).
-        for value, wait in (("0", 1200), ("", 2400)):
-            context = {"vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX": value}
+        # The gateway Mac (switch unset or '0') waits 1200 s; the Linux waiter holds no Mac and waits 2400 s (#67656).
+        for value, wait in ((None, 1200), ("0", 1200), ("1", 2400)):
+            context = {} if value is None else {"vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX": value}
             with self.subTest(on_linux=value):
                 self.assertEqual(int(evaluate(self.client_step()["env"]["QUEUE_WAIT"], context)), wait)
                 self.assertGreaterEqual(int(evaluate(client["timeout-minutes"], context)) * 60, wait + 1500 + 300)
