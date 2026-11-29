@@ -21,9 +21,12 @@ chrono.workspace = true
 cmux-process.workspace = true
 cmux-scope.workspace = true
 cmux-tui-machine-protocol.workspace = true
-//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--edge] [--raw-guest-io]
-//!          [--forward-auth-config JSON] [--ingress-listen ADDR]
-//!          [--ingress-tls-listen ADDR --ingress-tls-cert PEM --ingress-tls-key PEM]
+# The edge proxy: the host's edge CA and leaf certificates, and the OS trust roots upstream.
+cmux-vault-egress.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util = { workspace = true, features = ["service", "tokio"] }
 libc.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
@@ -37,9 +40,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 futures-util.workspace = true
-//! `--edge` serves edge rules (`crate::edge`): off by default.
-//!
-//! The front door (`cmux_vmd::ingress`) serves nothing unless `--ingress-listen` (plain HTTP,
-//! behind a TLS terminator or tunnel) or `--ingress-tls-listen` is given.
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
+tokio-tungstenite.workspace = true
 cmux-egress = { workspace = true, features = ["capture"] }
 tokio.workspace = true
