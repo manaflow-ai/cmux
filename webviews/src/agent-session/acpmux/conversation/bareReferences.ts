@@ -194,7 +194,7 @@ export function referenceScopes(
     cache.rowTurn.clear();
   }
   const last = source.length - 1;
-  /// Where the kept reading ends: above the rows a streaming turn changes.
+  // Where the kept reading ends: above the rows a streaming turn changes.
   const end = Math.max(0, source.length - cache.tail);
   // The kept reading is only read from when no row before its end is new: copied only when the
   // loop below reads more into it (a copy is O(turns), once per snapshot).
