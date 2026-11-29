@@ -68,6 +68,7 @@ pub(crate) mod icon_input;
 pub mod join_input;
 pub(crate) mod last_reply;
 pub mod ledger;
+pub mod router;
 pub(crate) mod list_read;
 pub(crate) mod ls_far;
 pub(crate) mod ls_ssh;

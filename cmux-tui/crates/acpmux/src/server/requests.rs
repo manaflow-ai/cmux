@@ -143,6 +143,38 @@ pub(super) fn ask<'a>(
         waiting,
         // The session this connection proved it runs in: its lane's fan-out cap applies.
         caller: conn.caller().filter(|_| !person),
+        // Set by `session/new` only (`routed_ask`).
+        route: None,
+        route_why: None,
+        origin: origin_label(conn.origin),
+        // Who started it on the forwarding daemon, from a proven peer only (`hub/created_by.rs`).
+        created_by: (conn.origin == Origin::Peer)
+            .then(|| mux_meta(params).and_then(|m| m.get(crate::hub::created_by::FIELD)).cloned())
+            .flatten(),
+    }
+}
+
+/// `session/new`'s ask: [`ask`] with what placement decided, for the router's workaround ledger
+/// (`router_ledger.rs`, RFD 0220 B6).
+pub(super) fn routed_ask<'a>(
+    conn: &'a Conn,
+    params: &Value,
+    who: &'a str,
+) -> crate::hub::admission::Ask<'a> {
+    let meta = mux_meta(params);
+    crate::hub::admission::Ask {
+        route: Some(crate::router_ledger::route_of(meta, conn.origin == Origin::Peer)),
+        route_why: crate::router_ledger::why_of(meta),
+        ..ask(conn, params, who)
+    }
+}
+
+fn origin_label(origin: Origin) -> &'static str {
+    match origin {
+        Origin::Local => "local",
+        Origin::Web => "web",
+        Origin::LocalApp => "app",
+        Origin::Peer => "peer",
     }
 }
 
@@ -2021,7 +2053,7 @@ async fn dispatch_method(
             let who = who(conn);
             let mut admitted = match &adopt {
                 Some(a) if a.if_live != crate::adopt::IfLive::Fork => None,
-                _ => Some(hub.admit_new(ask(conn, &params, &who)).await?),
+                _ => Some(hub.admit_new(routed_ask(conn, &params, &who)).await?),
             };
             // The session this one takes over from: its harness is kept (`requests/successor.rs`).
             let succ = successor::find(hub, conn, &params, lineage.as_ref(), adopting).await?;

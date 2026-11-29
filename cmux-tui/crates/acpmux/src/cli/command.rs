@@ -456,6 +456,10 @@ pub enum Command {
     /// helper or their subprocesses ran went, and why. Not `exec`: that is `new`'s alias.
     #[command(name = "exec-router", subcommand)]
     Exec(ExecCmd),
+    /// The router (RFD 0220): `ledger` lists the creates here that went around placement,
+    /// pinned to a host at its cap or started with no placement, with a count per launcher.
+    #[command(subcommand)]
+    Router(crate::cli::router::RouterCmd),
     /// A `gh run view` log, served from or kept in this machine's shared cache of finished CI
     /// logs (harness magic `sharedCache`, `ci_log_cache.rs`); the Bash hook puts it before `gh`.
     #[command(name = "ci-log-cache", hide = true)]
