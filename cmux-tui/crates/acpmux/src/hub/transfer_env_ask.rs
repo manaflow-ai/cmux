@@ -14,7 +14,7 @@ impl Hub {
     /// The names of `manifest.env` a start of the chat would lack here, under `as_harness` (the
     /// move's `--as`) or its own harness. Empty while off, with nothing asked, or for a harness
     /// this daemon cannot build a start for (the admission names that refusal).
-    pub(super) async fn env_lacking_here(
+    pub(in crate::hub) async fn env_lacking_here(
         &self,
         manifest: &Value,
         as_harness: Option<&str>,
@@ -60,6 +60,53 @@ impl Hub {
         };
         crate::session_manifest::env_lacking(&asked, &profile.env)
     }
+
+    /// The same question for a move over the hub, which asks nothing before its freeze: op
+    /// `move`'s `envAsk` (`{names, preset}`, the source's `manifestEnv`) against the moved chat's
+    /// harness (`manifest.session.harness`), answered in the move's own `moved` reply
+    /// (`hub/transfer_pull.rs`). Empty from a source older than the question.
+    pub(in crate::hub) async fn env_lacking_for_move(
+        &self,
+        body: &Value,
+        manifest: &Value,
+    ) -> Vec<String> {
+        match hub_ask(body, manifest) {
+            Some(ask) => self.env_lacking_here(&ask, None).await,
+            None => Vec::new(),
+        }
+    }
+    /// The offered values of a move's finish that a start of the chat would lack here (RFD 0181
+    /// B7 step 10, `transfer_secrets.rs`), by its `envAsk` against the chat's manifest: a name
+    /// not lacking, or a finish with no `envAsk`, is not set. On with the move's offers
+    /// (`chat_secrets::move_offers_on`).
+    pub(in crate::hub) async fn offers_lacking(
+        &self,
+        offered: crate::chat_secrets::Offered,
+        params: &Value,
+        manifest: &Value,
+    ) -> crate::chat_secrets::Offered {
+        if offered.0.is_empty() {
+            return offered;
+        }
+        let on = crate::chat_secrets::move_offers_on();
+        let lacking = match hub_ask(params, manifest) {
+            Some(ask) => self.env_lacking_with(on, &ask, None).await,
+            None => Vec::new(),
+        };
+        crate::chat_secrets::Offered(
+            offered.0.into_iter().filter(|(n, _)| lacking.contains(n)).collect(),
+        )
+    }
+}
+
+/// The preflight-shaped manifest [`Hub::env_lacking_with`] reads, made from op `move`'s `envAsk`
+/// and the moved chat's manifest: None when the source sent no names.
+fn hub_ask(body: &Value, manifest: &Value) -> Option<Value> {
+    let ask = body.get("envAsk")?;
+    let names = ask.get("names").filter(|n| n.is_array())?;
+    Some(json!({"sessionId": manifest.get("sessionId"),
+                "session": {"harness": manifest.pointer("/session/harness")},
+                "env": names, "preset": ask.get("preset")}))
 }
 
 #[cfg(test)]

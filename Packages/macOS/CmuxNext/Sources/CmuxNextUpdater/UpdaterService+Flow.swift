@@ -157,6 +157,10 @@ extension UpdaterService {
     private func perform(_ effect: UpdateFlowEffect) {
         switch effect {
         case .install:
+            // A repeat click installs again: never nothing.
+            log.append(installClickWaiting ? "install click: repeat click while the last one has not relaunched; installing again"
+                                           : "install click: installing")
+            installClickWaiting = true
             stagedRefresh.installStarted()
             installClickedAt = ContinuousClock.now
             picturesAtClick?()
@@ -167,9 +171,9 @@ extension UpdaterService {
             // The newest build of the ring, not a stale staged one (one click, one relaunch); then the
             // staged build's pre-warm, bounded, so its first launch is pre-warmed for a click that came
             // right after the update staged (Leo's NIGHTLY: 3 s).
-            stagedRefresh.beforeInstall(updater: self) { [weak self] in
-                self?.installAfterPrewarm { [weak self] in self?.installStagedNow() }
-            }
+            // No wait for the pre-warm either: the relaunch starts at the click (Leo 2026-11-29: "go restart to
+            // update asap"); a pre-warm still running is stopped for the install (``stopPrewarmForInstall()``).
+            stagedRefresh.beforeInstall(updater: self) { [weak self] in self?.installStagedNow() }
         case .download:
             log.append("gate: downloading the available update")
             acceptAvailable()
@@ -208,6 +212,7 @@ extension UpdaterService {
         case .note:
             installAfterSwap = false
             log.append("install click: the newer build's check failed")
+            installClickWaiting = false
             presentUpdateUI?()
         case .hidden, .installing:
             break
@@ -232,6 +237,10 @@ extension UpdaterService {
         }
         #endif
         flowMoves &+= 1
+        if installClickWaiting, !(phase.isReady) {
+            // The click's wait ended in a move: Sparkle's own phase (installing, a note, a newer download) shows now.
+            installClickWaiting = false
+        }
         let wasInstalling = flow.phase == .installing
         let wasReady = if case .ready = flow.phase { true } else { false }
         let clickedInstall = flow.installRequested
