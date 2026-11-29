@@ -1,6 +1,7 @@
 @testable import CmuxNextApp
 import CmuxNextBridge
 import CmuxNextDaemon
+import CmuxNextRemote
 import Foundation
 import Testing
 
@@ -33,5 +34,27 @@ import Testing
         services.daemon.store.noteHandshake(DaemonIdentity(capabilities: [DaemonCapability.profiles.rawValue],
                                                            generation: DaemonGeneration(rawValue: "spaces")))
         #expect(services.sidebarDoc.room("prof_work") == "prof_work")
+    }
+
+    /// Before/after in one harness: the old read (`stores().first` over the app's list) against the home read, with
+    /// 64 SSH machines registered and 64 sections x 2 reads per pass (`spaces` + `room`), 200 passes.
+    @Test func measuredBeforeAfter() throws {
+        let machines = MachineRegistry(local: DaemonService())
+        for index in 0..<64 {
+            let host = try SSHHost(destination: SSHDestination(parsing: "leo@m\(index).example.ts.net"))
+            machines.add(SSHMachineSession(host: host, binary: URL(fileURLWithPath: "/usr/bin/false"),
+                                           paths: SSHPaths(root: URL(fileURLWithPath: "/private/tmp/sidebar-doc-home-\(index)")),
+                                           environment: { [:] }, mainWork: MainWorkScheduler(budget: MainFrameBudget())))
+        }
+        let stores: @MainActor () -> [DaemonStore] = { machines.daemons.map(\.store) }
+        let before = SidebarDocument(stores: stores, machine: { _ in nil })
+        let after = SidebarDocument(stores: stores, machine: { _ in nil }, home: { machines.local.store })
+        func run(_ document: SidebarDocument) -> Duration {
+            ContinuousClock().measure { for _ in 0..<(200 * 64) { _ = document.spaces; _ = document.room("prof_work") } }
+        }
+        _ = run(before); _ = run(after)
+        let old = run(before), new = run(after)
+        print("hang-611011b230 measure: before \(old) after \(new) (64 SSH machines, 200 passes x 64 sections)")
+        #expect(new < old, "before \(old) after \(new)")
     }
 }
