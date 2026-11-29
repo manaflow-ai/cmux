@@ -238,7 +238,7 @@ extension AgentTabStore {
         standaloneViews.remove(spare)
         (views[key], spare.model.allowsTabConversion) = (spare, true)
         wire(spare.model, key: key.key, machine: key.machine)
-        spare.adoptNewTab(page); if tabStores[key] != nil { followBound(key) } // a tab taking a moved view again: track's wait ran at its first track only
+        spare.adoptNewTab(page) // the tab's New Tab context only: it adopts no chat (ask-acaf57cddd); a chat opens by its own bind (track's followBound)
     }
 
     /// Local tab `key`, which shows this Mac's chat `session`, adopts the prewarmed, connected `spare`:
