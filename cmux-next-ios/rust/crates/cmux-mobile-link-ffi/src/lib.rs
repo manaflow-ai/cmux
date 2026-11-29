@@ -54,7 +54,6 @@ mod terminal_prediction;
 mod terminal_projection;
 mod terminal_sizing_view;
 mod terminal_stream;
-mod vault;
 mod vnc;
 mod window_layout;
 mod workspace_arrangement;

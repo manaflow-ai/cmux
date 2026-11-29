@@ -290,7 +290,6 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         FeedRowCell.drawAsync(contentView)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (cell: FeedRowCell, _: UITraitCollection) in
             cell.unread.layer.borderColor = UIColor.cmuxMobileBackground.resolvedColor(with: cell.traitCollection).cgColor
-            if let current = cell.current { cell.applyAvatar(current.harness, host: current.opensTerminal && AgentAvatarMark.terminalShapeEnabled ? .terminal : .chat) }
         }
     }
 
@@ -322,10 +321,6 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        // A row reused while it springs in (FeedCollection.springIn) drops the spring and comes back whole.
-        layer.removeAllAnimations()
-        alpha = 1
-        transform = .identity
         selection.end()
         if made.contains("web") { web.release() }
         resignQuestionOther()
@@ -386,11 +381,6 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         applyErrorAndReplies(layout)
         applyComposer(layout)
         applyFooter(layout)
-    }
-
-    /// The row is its stack's newest event (`FeedStacks`): its fold line follows with no divider between them.
-    var leadsStack = false {
-        didSet { if leadsStack != oldValue { divider.isHidden = leadsStack } }
     }
 
     /// The minute changed: only the time label moves.
@@ -839,16 +829,11 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         return text
     }
 
-    /// The sender's avatar (`AgentAvatarMark`): the agent's own mark on a circle tinted with its
-    /// color, or a symbol on the raised gray circle. The images are drawn once per harness and
-    /// shared, so a row only reads the cache.
+    /// The sender's avatar (`AgentAvatarMark`): the harness symbol on the raised gray circle.
     /// A terminal agent's event (`FeedItem.opensTerminal`) sits in a rounded square, a chat's in a circle.
     private func applyAvatar(_ harness: String, host: AgentAvatarHost) {
-        let scale = traitCollection.displayScale
-        let rendered = AgentAvatarMark.rendered(harness: harness, side: 40, scale: scale)
         avatar.layer.cornerRadius = AgentAvatarMark.cornerRadius(side: 40, host: host)
-        avatar.backgroundColor = rendered.fill
-        avatarGlyph.image = rendered.glyph(dark: traitCollection.userInterfaceStyle == .dark)
+        avatarGlyph.image = AgentAvatarMark.symbol(harness, side: 40)
     }
 
     private static let fullDate: DateFormatter = {

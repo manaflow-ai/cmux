@@ -287,7 +287,7 @@ let package = Package(
         ]),
         .testTarget(name: "CmuxMobileModelTests", dependencies: ["CmuxMobileModel", .product(name: "CMUXAuthCore", package: "CMUXAuthCore")]),
         .testTarget(name: "CmuxMobileAuthTests", dependencies: [
-            "CmuxMobileAuth", "CmuxMobileModel", .product(name: "CmuxAuthRuntime", package: "CmuxAuthRuntime"),
+            "CmuxMobileAuth", .product(name: "CmuxAuthRuntime", package: "CmuxAuthRuntime"),
         ]),
         .testTarget(name: "CmuxMobileNotificationsTests", dependencies: ["CmuxMobileNotifications"]),
         .testTarget(name: "CmuxMobileTransportTests", dependencies: ["CmuxMobileTransport"]),
@@ -363,8 +363,7 @@ if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
             return false
         }
     }
-    // CmuxMobileAuth's portable TeamInviteFailure uses StackAuth's error protocol. The rest of
-    // the target is the iOS-only coordinator and its Apple frameworks, so leave those package
+    // CmuxMobileAuth is the iOS-only coordinator and its Apple frameworks, so leave those package
     // products out of the Linux projection instead of making Linux resolve the app's auth graph.
     if let auth = package.targets.first(where: { $0.name == "CmuxMobileAuth" }) {
         auth.dependencies = [

@@ -431,7 +431,7 @@ private struct CloudMachineChatsScreen: View {
         }
         .task { await connect() }
         .autoRetry(autoRetry, failing: relay?.hub.isReady != true && (failure ?? retryingCause) != nil) { await connect() }
-        // acpmux orders and picks the page; a change of the hub's list reads it again (the last
+        // acpmux picks the page and the phone sorts it; a change of the hub's list reads it again (the last
         // page stays drawn meanwhile, and after a failed read until the next change).
         .task(id: ListRead(ready: relay?.hub.isReady == true, revision: relay?.hub.listRevision ?? 0,
                            shown: shown, retry: listRetry)) {
