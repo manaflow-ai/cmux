@@ -8,14 +8,14 @@ public import CmuxNextActions
 public nonisolated final class HomeDockMoveEnd: Sendable {
     private let continuation: AsyncStream<Never>.Continuation
 
-    /// One for a caller that awaits the run's work (`capturing`), else nil. `track` gets the run's work: a task that
-    /// ends with this move.
+    /// One for a caller of `registry` that awaits the run's work (a script, the CLI), else nil: the run's work then
+    /// includes a task that ends with this move.
     @MainActor
-    public static func awaited(_ capturing: Bool, track: (ActionWork) -> Void) -> HomeDockMoveEnd? {
-        guard capturing else { return nil }
+    public static func awaited(in registry: ActionRegistry) -> HomeDockMoveEnd? {
+        guard registry.isCapturingWork else { return nil }
         let (ended, continuation) = AsyncStream<Never>.makeStream()
         // task-owner: one-shot; ends with the move (or the placement's release), never holds the placement.
-        track(Task { for await _ in ended {}; return nil })
+        registry.track(Task { for await _ in ended {}; return nil })
         return HomeDockMoveEnd(continuation)
     }
 

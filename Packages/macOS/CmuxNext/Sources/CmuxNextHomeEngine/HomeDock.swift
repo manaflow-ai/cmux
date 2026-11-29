@@ -86,8 +86,11 @@ public final class HomeDock {
     }
 
     /// The wait of a dock move that was sent: true once the tree shows `home`'s page in its dock, nil while it waits.
+    /// A Home that went away (its window closed meanwhile) ends it with false: nothing will show that dock, and the
+    /// settle's move in flight would hold every pane action until relaunch.
     static func dockMoveShown(_ home: WorkspaceModel?) -> Bool? {
-        home.flatMap { pageIsDocked(in: $0) ? true : nil }
+        guard let home else { return false }
+        return pageIsDocked(in: home) ? true : nil
     }
 
     /// Home shows from its saved state (launch-shell-first.md, piece 3): once `home`'s page is

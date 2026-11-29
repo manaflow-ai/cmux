@@ -60,7 +60,7 @@ enum HomeDockOpens {
         // The creator's own refusal paths release this hold; successful opens
         // name it below before the callback can observe the strip.
         let hold = PlacementHold(services.paneController(for: pane).map { OutboundTab.begin(in: $0) })
-        let moveEnd = HomeDockMoveEnd.awaited(services.registry.isCapturingWork) { services.registry.track($0) }
+        let moveEnd = HomeDockMoveEnd.awaited(in: services.registry)
         return { [weak services] surface in
             guard let services else { hold.cancel(); then?(surface); moveEnd?.finish(); return }
             hold.made(surface)
