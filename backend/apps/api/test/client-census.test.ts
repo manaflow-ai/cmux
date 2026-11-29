@@ -3,14 +3,15 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { importJWK, SignJWT, type JWK } from "jose"
 import { beforeEach, describe, expect, it } from "vitest"
 import worker from "../src/index.ts"
-import { censusKind, censusVersion, clearCensusBuffer, floorRefusal, MAX_ROWS_PER_DAY } from "../src/client-census.ts"
+import { censusKind, censusVersion, clearCensusBuffer, floorRefusal, MAX_ROWS_PER_DAY, type CensusEntry } from "../src/client-census.ts"
 
 /**
  * RFD 0224 Phase 6: the client version census (`GET /v1/clients/census`, counts with no ids) and the global
  * floor `CLIENT_MINIMUM_VERSION` (unset: off; a missing header passes).
  */
-const testEnv = env as unknown as { STACK_PROJECT_ID: string; STACK_TEST_PRIVATE_JWK: string; CLIENT_CENSUS_DO: DurableObjectNamespace<any> }
-const census = () => testEnv.CLIENT_CENSUS_DO.get(testEnv.CLIENT_CENSUS_DO.idFromName("global"))
+const testEnv = env as unknown as { STACK_PROJECT_ID: string; STACK_TEST_PRIVATE_JWK: string; CLIENT_CENSUS_DO: DurableObjectNamespace }
+type CensusStub = { record(rows: ReadonlyArray<CensusEntry>, now?: number): Promise<void>; read(): Promise<Array<CensusEntry>> }
+const census = () => testEnv.CLIENT_CENSUS_DO.get(testEnv.CLIENT_CENSUS_DO.idFromName("global")) as unknown as CensusStub
 const sessionToken = async (sub: string) =>
   new SignJWT({ email: `${sub}@example.com`, email_verified: true, name: sub })
     .setProtectedHeader({ alg: "ES256", kid: "stack-test" })
@@ -94,7 +95,7 @@ describe("client version census and global floor (RFD 0224 phase 6)", { timeout:
   it("a day holds at most MAX_ROWS_PER_DAY distinct rows; the rest count as other", async () => {
     const day = "2001-01-01"
     const at = Date.parse("2001-01-02T00:00:00Z")
-    const rows = Array.from({ length: MAX_ROWS_PER_DAY + 3 }, (_, i) => ({ day, path: "connect", kind: "ios", version: `9.${i}.0`, seen: 1, refused: 0 }))
+    const rows = Array.from({ length: MAX_ROWS_PER_DAY + 3 }, (_, i) => ({ day, path: "connect" as const, kind: "ios", version: `9.${i}.0`, seen: 1, refused: 0 }))
     await census().record(rows, at)
     const mine = (await census().read()).filter((r: any) => r.day === day)
     expect(mine.length).toBe(MAX_ROWS_PER_DAY + 1)
