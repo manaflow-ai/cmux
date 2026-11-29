@@ -56,29 +56,68 @@ jobs:
     name: request cmux ios verify
     if: ${{ github.event_name == 'pull_request' && github.repository == 'manaflow-ai/cmux' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' && format('{0}', vars.CI_IOS_VERIFY_PROOF) != '0' }}
     runs-on: cmux-linux
-    timeout-minutes: 30
+    # The dispatch may wait out a whole hour's quota window (IOS_VERIFY_RESET_WAIT_S), so 70.
+    timeout-minutes: 70
     permissions:
       actions: write
     concurrency:
       group: cmux-ios-verify-auto-request-${{ github.event.pull_request.number }}
       cancel-in-progress: true
     steps:
+      # The dispatch goes out on the cmux-bot App's token first, as cmux-next-motion-frames.yml's does: the job's
+      # GITHUB_TOKEN draws on the repository's shared budget, spent with its reset 1719 s and 3560 s away on #65832
+      # and #65985 (2026-11-28/29; Leo: "why are we getting rate limited"). Each token is its own pool, so a 403 on
+      # one tries the other before any wait; the GITHUB_TOKEN stays the fallback when the App is not set up.
+      - name: Mint the dispatch token
+        id: dispatch-token
+        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: write
       - name: Dispatch the verify run on feat-cmux-next
         env:
-          GH_TOKEN: ${{ github.token }}
+          TOKENS: ${{ steps.dispatch-token.outputs.token }} ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
-          IOS_VERIFY_RESET_WAIT_S: '1500'
+          # A whole hourly window and a minute: a spent pool returns only at its reset, which can be 60 min away,
+          # and the job stays in progress (pending), never red, while it waits.
+          IOS_VERIFY_RESET_WAIT_S: '3660'
         run: |
           set -uo pipefail
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::bad head $SHA"; exit 1; }
           err="$(mktemp)"
+          read -r -a tokens <<< "$TOKENS"
+          # dispatch: try each token's pool in turn; 0 = dispatched, 1 = every pool refused, last error in $err.
+          # spent_reset: the soonest reset among the pools that answered `remaining 0` (rate_limit is free).
           dispatch() {
-            gh workflow run cmux-next-ios-verify-auto.yml --repo "$REPO" --ref feat-cmux-next \
-              -f pr="$PR" -f sha="$SHA" 2>"$err" && return 0
-            cat "$err" >&2
+            local t
+            for t in "${tokens[@]}"; do
+              GH_TOKEN="$t" gh workflow run cmux-next-ios-verify-auto.yml --repo "$REPO" --ref feat-cmux-next \
+                -f pr="$PR" -f sha="$SHA" 2>"$err" && return 0
+              cat "$err" >&2
+              grep -qi 'rate limit' "$err" || return 1
+            done
             return 1
+          }
+          spent_reset() {
+            local t r soonest=0
+            for t in "${tokens[@]}"; do
+              r="$(GH_TOKEN="$t" gh api rate_limit --jq '.resources.core.reset' 2>/dev/null || echo 0)"
+              [ "${r:-0}" -gt 0 ] 2>/dev/null || continue
+              { [ "$soonest" -eq 0 ] || [ "$r" -lt "$soonest" ]; } && soonest="$r"
+            done
+            echo "$soonest"
+          }
+          requested() {
+            echo "### cmux ios verify requested for #$PR at ${SHA:0:12}" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           }
           # A refusal fails this job: a green request that started nothing leaves cmux/ios-fast
           # waiting for a proof no run will post, with nothing red to rerun (#65473 at f875e016).
@@ -87,23 +126,19 @@ jobs:
             exit 1
           }
           for try in 1 2 3; do
-            if dispatch; then
-              echo "### cmux ios verify requested for #$PR at ${SHA:0:12}" >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-            # A spent installation rate limit returns only at its reset: wait for it (bounded), once.
+            dispatch && requested
+            # Every pool spent: each returns only at its reset. Wait for the soonest (bounded by a whole window),
+            # once; the job is in progress meanwhile, so the head reads pending, not red.
             if grep -qi 'rate limit' "$err"; then
-              # The rate_limit endpoint costs no request against the limit it reports.
-              reset="$(gh api rate_limit --jq '.resources.core.reset' 2>/dev/null || echo 0)"
+              reset="$(spent_reset)"
               [ "${reset:-0}" -gt 0 ] 2>/dev/null || refused "rate limit spent and its reset time unreadable"
               wait_s=$(( reset - $(date +%s) + 5 ))
               [ "$wait_s" -le "$IOS_VERIFY_RESET_WAIT_S" ] \
                 || refused "rate limit spent; it resets in ${wait_s}s, past the ${IOS_VERIFY_RESET_WAIT_S}s bound"
-              echo "Rate limit spent; waiting ${wait_s}s for its reset, then dispatching once more."
+              echo "::notice title=cmux ios verify (auto)::every token's rate limit is spent; waiting ${wait_s}s for the soonest reset, then dispatching once more"
               [ "$wait_s" -le 0 ] || sleep "$wait_s"
               dispatch || refused "rate limit still refused after waiting ${wait_s}s for its reset"
-              echo "### cmux ios verify requested for #$PR at ${SHA:0:12}" >> "$GITHUB_STEP_SUMMARY"
-              exit 0
+              requested
             fi
             sleep $((try * 10))
           done
