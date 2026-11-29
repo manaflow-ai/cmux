@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chiefReply, chiefStartAuth, saveReplyEvidence } from "./cloud-chief-start-check";
+import { chiefReply, chiefStartAuth, replyEvidence, saveReplyEvidence } from "./cloud-chief-start-check";
 
 test("guest evidence preserves late daemon diagnostics and scrubs credentials before saving", async () => {
   const dir = mkdtempSync(join(tmpdir(), "chief-evidence-"));
@@ -17,6 +17,28 @@ test("guest evidence preserves late daemon diagnostics and scrubs credentials be
   } finally {
     rmSync(dir, { recursive: true });
   }
+});
+
+test("a busy exec route is retried per section, and a refused section does not lose the others", async () => {
+  // Run 46225825429: the one evidence exec got HTTP 503 "vm_busy" and the artifact held nothing else.
+  let calls = 0;
+  const exec = async (command: string) => {
+    calls++;
+    if (command.includes("first") && calls === 1) throw new Error('exec: HTTP 503 "vm_busy"');
+    if (command.includes("never")) throw new Error('exec: HTTP 503 "vm_busy"');
+    return { code: 0, stdout: command.includes("first") ? "first ok" : "third ok", stderr: "" };
+  };
+  const text = await replyEvidence(exec, ["echo first", "echo never", "echo third"], 500, 20);
+  expect(text).toContain("first ok");
+  expect(text).toContain("third ok");
+  expect(text).toMatch(/evidence failed after \d+ tries: .*vm_busy/);
+});
+
+test("a command's own failure is not retried", async () => {
+  let calls = 0;
+  const text = await replyEvidence(async () => { calls++; throw new Error("exec: HTTP 400 bad_request"); }, ["echo x"], 10_000, 1);
+  expect(calls).toBe(1);
+  expect(text).toContain("bad_request");
 });
 
 const row = (id: string, text: string, author = "chief") => ({

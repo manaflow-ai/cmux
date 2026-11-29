@@ -100,10 +100,7 @@ const unitFacts = async (exec: Exec) => {
 };
 const journal = (exec: Exec) => exec(asRoot("journalctl -u cmux-chief.service --no-pager -o cat -n 60"), 30_000).then((r) => r.stdout.trim().slice(-2500));
 /** What a missing reply leaves on the machine: the Chief's log, the daemon that carries its cloud conversation, its turn traces. */
-const replyEvidence = (exec: Exec) =>
-  exec(
-    asRoot(
-      [
+const REPLY_EVIDENCE = [
         "echo '== cmux-chief.service'; journalctl -u cmux-chief.service --no-pager -o short-iso -n 120 | tail -c 6000",
         "echo '== daemon on the Chief socket'; s=$(head -n 1 /etc/cmux/daemon-socket 2>/dev/null); echo \"socket $s\"; ps -eo pid,etimes,args | grep '[c]mux-tui' | head -5",
         "echo '== journal since 8 min, cloud and daemon lines'; journalctl --no-pager -o short-iso --since '-8 min' | grep -iE 'cmux-tui|cloud|conversation|websocket|subscri|wake|turn|acpmux|claude|error|warn' | grep -v ' sudo' | tail -n 120 | tail -c 9000",
@@ -114,10 +111,27 @@ const replyEvidence = (exec: Exec) =>
         // machine-auth prints which logins the agents get (names and verdicts, never a value).
         "echo '== the Chief sessions: event log tails, logins'; for f in /home/cmux/.cmux/chief/acpmux/sessions/*/events/*.ndjson; do echo \"-- $f\"; tail -n 25 \"$f\" | cut -c1-500; done 2>/dev/null | tail -c 9000; timeout 20 runuser -u cmux -- env ACPMUX_HOME=/home/cmux/.cmux/chief/acpmux /opt/cmux/current/bin/acpmux machine-auth 2>&1 | tail -c 2000",
         "echo '== traces'; d=/home/cmux/.cmux/mux/optchat/traces; ls -lt $d 2>/dev/null | head -5; f=$(ls -t $d 2>/dev/null | head -n 1); [ -n \"$f\" ] && tail -c 3000 \"$d/$f\"",
-      ].join("; "),
-    ),
-    60_000,
-  ).then((r) => `${r.stdout.trim()}\n${r.stderr.trim().slice(-500)}`, (e) => `(evidence failed: ${String(e).slice(0, 300)})`);
+];
+/** The exec route's refusals (run 46225825429: `HTTP 503 "vm_busy"` lost every section); a command's own failure is not one. */
+const EXEC_REFUSED = /\bvm_unavailable\b|\bvm_busy\b|\b50[234]\b/;
+/** Each section is its own read-only exec, retried while the route refuses it, so one refusal loses one section, not all. */
+export async function replyEvidence(exec: Exec, sections = REPLY_EVIDENCE, budgetMs = 90_000, pauseMs = 5_000): Promise<string> {
+  const out: string[] = [];
+  for (const section of sections) {
+    for (let tries = 1, until = Date.now() + budgetMs; ; tries++) {
+      const r = await exec(asRoot(section), 60_000).then(
+        (r) => ({ ok: true, text: `${r.stdout.trim()}\n${r.stderr.trim().slice(-500)}`.trim() }),
+        (e) => ({ ok: false, text: String(e).slice(0, 300) }),
+      );
+      if (r.ok || !EXEC_REFUSED.test(r.text) || Date.now() + pauseMs >= until) {
+        out.push(r.ok ? r.text : `${section.slice(0, 60)}… (evidence failed after ${tries} tries: ${r.text})`);
+        break;
+      }
+      await sleep(pauseMs);
+    }
+  }
+  return out.join("\n");
+}
 
 /** Keep the bounded guest evidence outside the step/error summaries, which truncate at 1000/2000 characters. */
 export async function saveReplyEvidence(exec: Exec, outDir: string | null, secrets: string[]): Promise<string> {
