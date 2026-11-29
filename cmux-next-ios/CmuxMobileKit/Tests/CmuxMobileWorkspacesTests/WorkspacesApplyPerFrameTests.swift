@@ -355,6 +355,31 @@ import UIKit
         #expect(abs(after - belowY) <= 0.5, "the row below the moved one moved \(after - belowY) pt")
     }
 
+    /// The same move with the rows above never drawn (the list jumped there, it did not scroll):
+    /// they hold the list layout's estimate, and the moved row's measured height takes an estimated
+    /// place, so the content above the screen changes height. The row below the moved one still
+    /// stays where it was on screen: the kept place corrects for the estimate (step 2192cf41: the
+    /// offset moved 9.33 pt and that row did not). With every row above measured, the test above
+    /// passes with no correction at all; this one does not.
+    @Test func theRowBelowTheMovedOneStaysPutOverEstimatedRows() throws {
+        let host = host()
+        defer { host.window.isHidden = true }
+        let base = Self.model(300, version: 1)
+        host.list.update(model: base, actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        host.view.layoutIfNeeded()
+        let read = try alignRowToTop(host, near: 3000)
+        let below = WorkspacesListModel.rowID("w\(read.index + 1)")
+        let belowY = try #require(screenY(host, below))
+        host.list.update(model: Self.patched(base, moving: read.index, to: 0, version: 2), actions: host.actions,
+                         animated: false, membershipKey: 0)
+        turn()
+        host.view.layoutIfNeeded()
+        #expect(host.list.shownItemIDs(inSection: "recent").first == WorkspacesListModel.rowID("w\(read.index)"))
+        let after = try #require(screenY(host, below))
+        #expect(abs(after - belowY) <= 0.5, "the row below the moved one moved \(after - belowY) pt over estimated rows")
+    }
+
     /// A row only peeking under the bar (its last 8 pt show) is not the row being read: a row the
     /// Mac moves in between it and the row below leaves the row below in place, not the sliver.
     @Test func aRowPeekingUnderTheBarIsNotTheRowBeingRead() throws {
