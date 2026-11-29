@@ -303,8 +303,8 @@ public struct WorkspacesList: View {
     /// computer is chosen. No presence or link words, the dot says them (#55034), and never
     /// "x of x Macs online" (Leo, 2026-11-24: "red dot green dot when you switch between your
     /// computers' stuff ... i dont need to see the others"). A
-    /// refresh adds no words: the rows update in place, and a failed one retries on its own
-    /// (Leo, 2026-11-16: "this needs to shut up").
+    /// refresh adds no words: the rows update in place. A failed one over rows none of whose
+    /// Macs is live says they are the last known (`subtitle`).
     var header: ComputerDots.Header {
         let workspaceMacID = rememberedWorkspaceID.flatMap { store.workspace(id: $0)?.macID }
         let linkedMacID = linking.flatMap { linking in macs.first { linking.isLinkTarget($0.id) }?.id }
@@ -315,6 +315,10 @@ public struct WorkspacesList: View {
 
     /// The header as the navigation subtitle: the dot, then its text.
     private var subtitle: Text {
+        // Rows are the last known only while none of their Macs is live (a live Mac's rows are current).
+        if case .content(refreshFailed: true) = launchState, !inbox.rowMacIDs.isEmpty, liveRowMacs(inbox).isEmpty {
+            return Text(verbatim: store.isOffline ? "Offline · last known" : "Couldn't refresh · last known")
+        }
         let header = header
         guard let dot = header.dot else { return Text(verbatim: header.text) }
         let circle = Text(Image(systemName: "circle.fill")).font(.system(size: 7))

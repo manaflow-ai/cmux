@@ -944,7 +944,7 @@ public final class LiveCoordinator {
             guard !Task.isCancelled else { return true }
             log.error("team start failed: \(String(describing: error), privacy: .public)")
             // Failed either way: a warm start's cached rows stay on screen
-            // (WorkspacesLaunchState keeps them, with no connection text);
+            // (WorkspacesLaunchState keeps them and says they are the last known);
             // the retry below catches up.
             store.teamDataState = .failed
             // Tried again on its own, bounded (`startTeam`); the list's Retry also works.
