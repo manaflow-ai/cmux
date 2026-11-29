@@ -9,7 +9,8 @@
 #   head=SHA       the pull request's head commit (the record names it)
 #   pr=N           the pull request (its published web layer; the record's PR)
 #   state64=B64    a hot-verify steps file ({"steps": [...]}, no kit), base64: the click-through after the change;
-#                  else the default walk
+#                  else the default walk. The controller caps an arg at 2048 characters, so pass a real file
+#                  gzipped: state64=$(gzip -9n < steps.json | base64 | tr -d '\n'); plain base64 still works
 #   video=0        no video.mp4
 # The swapped Swift is the change's own commits (merge base..head) applied onto the nightly's commit, as the look's
 # daemon_from is, so after/ differs from before/ by the change alone. A plan the swap cannot carry (helpers, the FFI,
@@ -60,13 +61,45 @@ hdiutil detach "$work/mnt" >/dev/null
 app="$work/app/cmux NIGHTLY.app"
 commit="$(plutil -extract CMUXCommit raw -o - "$app/Contents/Info.plist")"
 echo "UPL nightly $nightly commit=$commit"
+# A nightly stamps CMUXCommit with 7 hex, and a short sha cannot be fetched by itself: hot-apply resolves it from
+# this checkout, the bundle, or a fetch of feat-cmux-next (origin, else the public repository).
+if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+  short="$commit"
+  commit="$(python3 -I "$root/scripts/cmux-next/hot-apply.py" app-commit "$app" --repo "$root" 2>/dev/null \
+    | python3 -I -c 'import json, sys; d = json.load(sys.stdin); print(d["commit"] if d["resolved"] else "")' 2>/dev/null || true)"
+  [[ "$commit" =~ ^[0-9a-f]{40}$ && "$commit" == "$short"* ]] || { echo "UPL cannot resolve the nightly's CMUXCommit $short to a full commit"; exit 3; }
+  echo "UPL nightly commit $short is $commit"
+fi
+
+# A fleet step source is a partial clone of a bundle the step removes after checkout, with no origin: any later
+# fetch then lazy-fetches the objects the filter left out (a thin pack's bases) from that bundle and dies
+# ("could not fetch ... from promisor remote", step 0a796e7a). Point a promisor that is gone at the public repository.
+promisor="$(git -C "$root" config --get extensions.partialclone 2>/dev/null || true)"
+if [[ -n "$promisor" ]]; then
+  purl="$(git -C "$root" config --get "remote.$promisor.url" 2>/dev/null || true)"
+  if [[ -z "$purl" && ! -e "$promisor" ]] || [[ -n "$purl" && "$purl" != *://* && ! -e "$purl" ]]; then
+    gone="${purl:-$promisor}"
+    if [[ -z "$purl" ]]; then # the partial clone names the bundle path itself, not a remote
+      filter="$(git -C "$root" config --get remote.origin.partialclonefilter 2>/dev/null || echo blob:none)"
+      git -C "$root" config extensions.partialclone upl-public
+      git -C "$root" config remote.upl-public.promisor true
+      git -C "$root" config remote.upl-public.partialclonefilter "$filter"
+      promisor=upl-public
+    fi
+    git -C "$root" config "remote.$promisor.url" https://github.com/manaflow-ai/cmux.git
+    echo "UPL promisor $gone is gone: lazy fetches go to the public repository"
+  fi
+fi
 
 # The plan against NIGHTLY: what the look will do, and whether a swap carries its build.
-for sha in "$commit" "$head"; do
-  git -C "$root" cat-file -e "$sha^{commit}" 2>/dev/null || git -C "$root" fetch -q --no-tags origin "$sha" \
-    || git -C "$root" fetch -q --no-tags https://github.com/manaflow-ai/cmux.git "$sha" || { echo "UPL cannot fetch $sha"; exit 3; }
-done
-git -C "$root" merge-base "$commit" "$head" >/dev/null 2>&1 || git -C "$root" fetch -q --no-tags --unshallow origin 2>/dev/null || true
+# The step's source is a shallow tree of the step's ref with no origin: measure_merge_base fetches both commits (origin,
+# else the public repository, at depth 1 in a shallow tree, auto-gc off) and deepens until they share a base, which the
+# onto-merge below needs. A hand-rolled origin-then-URL fetch here still died (step 0a796e7a, 2026-11-29).
+# shellcheck source=fetch-commit.sh
+source "$root/scripts/measure/fetch-commit.sh"
+fork="$(measure_merge_base "$root" "$commit" "$head" 2>"$out/fetch.err")" \
+  || { echo "UPL cannot fetch $commit and $head with a shared history:"; cat "$out/fetch.err"; exit 3; }
+echo "UPL merge base of the nightly commit and the head: $fork"
 python3 "$hv" plan --source "sha:$head" --app "$app" --json >"$out/plan.json" 2>"$out/plan.err" || { cat "$out/plan.err"; exit 3; }
 read -r carried onto rust <<<"$(python3 -I - "$out/plan.json" "$head" <<'PY'
 import json, sys
@@ -83,7 +116,6 @@ echo "UPL-PLAN $(python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1]));
 if [[ "$onto" == "$head" ]] && ! git -C "$root" merge-base --is-ancestor "$commit" "$head"; then
   # No daemon_from (no rust layer): the change's own commits onto the nightly's commit, by the look's recipe
   # (hot-verify.py onto_app), so the swapped Swift lacks nothing NIGHTLY has.
-  fork="$(git -C "$root" merge-base "$commit" "$head")" || { echo "UPL no merge base of $commit and $head"; exit 3; }
   tree="$(git -C "$root" merge-tree --write-tree --no-messages --merge-base="$fork" "$commit" "$head")" \
     || { echo "UPL the change does not apply cleanly onto the nightly's commit $commit"; exit 3; }
   stamp="$(git -C "$root" show -s --format=%ct "$head")"
@@ -122,11 +154,15 @@ state_args=() video_args=()
 if [[ -n "$state64" ]]; then
   printf '%s' "$state64" | base64 -D >"$work/steps.json" 2>/dev/null || printf '%s' "$state64" | base64 -d >"$work/steps.json" \
     || { echo "UPL state64= is not base64" >&2; exit 2; }
+  if [[ "$(head -c2 "$work/steps.json" | od -An -tx1 | tr -d ' \n')" == 1f8b ]]; then
+    gunzip -c <"$work/steps.json" >"$work/steps.json.plain" || { echo "UPL state64= gzip does not inflate" >&2; exit 2; }
+    mv "$work/steps.json.plain" "$work/steps.json"
+  fi
   state_args=(--state "$work/steps.json")
 fi
 [[ "$video" == 0 ]] && video_args=(--no-video)
 python3 "$hv" look --source "sha:$head" --pr "$pr" --app "$app" --head-app "$head_app" --side upl-look \
-  --out "$out/look" --record --no-post "${rust_args[@]}" "${state_args[@]}" "${video_args[@]}" 2>&1 | tee "$out/look.log"
+  --out "$out/look" --record --no-post ${rust_args[@]+"${rust_args[@]}"} ${state_args[@]+"${state_args[@]}"} ${video_args[@]+"${video_args[@]}"} 2>&1 | tee "$out/look.log"
 code=${PIPESTATUS[0]}
 record="$out/look/proof-record.md"
 if [[ -f "$record" ]]; then
