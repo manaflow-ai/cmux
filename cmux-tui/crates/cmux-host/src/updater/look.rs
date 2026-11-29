@@ -16,7 +16,10 @@
 //!   run's last wait (`held:<reason>` or `busy:<reason>`). A run ends at its
 //!   swap or at a check that finds nothing to take. The next held, busy or
 //!   swap check starts a new one.
-//! - `swapped` is the last flip: the build's commit (12 characters) and when.
+//! - `swapped` is the last flip: the build's commit (12 characters) and when,
+//!   and once the new build served, `turns_lost`: how many sessions mid-turn
+//!   at the flip's restarts its acpmux did not keep (0 is the goal; absent:
+//!   not counted, as on a build from before the field).
 //!
 //! The check writes the block into the updater's state ([`super::State`]).
 //! [`report`] reads it, and also [`super::PENDING_FILE`]. The flip's own
@@ -69,6 +72,10 @@ pub struct Look {
 pub struct Swap {
     pub commit: String,
     pub at: u64,
+    /// The turns the flip's restarts cut ([`super::turns_lost_in`]), once the new
+    /// build served; None until then, or when they could not be counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turns_lost: Option<u32>,
 }
 
 /// How a flip ended: the build's commit (its first 12 characters), `updated`
@@ -142,7 +149,7 @@ impl Look {
             }
             Seen::Swapped(commit) => {
                 start_run(&mut look);
-                look.swapped = Some(Swap { commit: short(&commit), at });
+                look.swapped = Some(Swap { commit: short(&commit), at, turns_lost: None });
                 "swapped".to_owned()
             }
         };
@@ -174,6 +181,15 @@ impl Look {
             at,
         });
         look
+    }
+
+    /// The look with `turns_lost` on the swap to `commit`; unchanged when its
+    /// last swap is another build's (or none).
+    pub fn with_turns_lost(mut self, commit: &str, turns_lost: Option<u32>) -> Look {
+        if let Some(swap) = self.swapped.as_mut().filter(|s| s.commit == short(commit)) {
+            swap.turns_lost = turns_lost;
+        }
+        self
     }
 
     /// The block the status report carries.
@@ -220,6 +236,7 @@ pub fn seen_of(outcome: &super::role::Outcome) -> Seen {
         Outcome::Current(_) => Seen::Current,
         Outcome::Older => Seen::Older,
         Outcome::RolledBackBefore => Seen::RolledBackBefore,
+        Outcome::Staged(_) => Seen::Held("rollout".to_owned()),
         Outcome::Busy(items) => busy_seen(items),
         Outcome::Updating(commit) => Seen::Swapped(commit.clone()),
         Outcome::Failed(_) => Seen::Failed,
