@@ -98,7 +98,15 @@ export function splitEdgeWidth(
 export function SplitEdge({ side, property, storageKey, unit = "px", min, max, on = "pane" }: SplitEdgeProps) {
   const handle = useRef<HTMLDivElement>(null);
   const drag = useRef<
-    | { pane: DOMRect; side: "left" | "right"; value: number; frame: number; moved: boolean; undeclare: () => void }
+    | {
+        pane: DOMRect;
+        side: "left" | "right";
+        value: number;
+        frame: number;
+        moved: boolean;
+        /** Ends the drag's resize declaration (`split edge drag`). */
+        undeclare: () => void;
+      }
     | undefined
   >(undefined);
   const target = () => {
@@ -136,7 +144,7 @@ export function SplitEdge({ side, property, storageKey, unit = "px", min, max, o
     state.undeclare();
     // A press that never moved (half of a double-click) changes and saves nothing.
     if (state.moved) {
-      // The release lays every box out once more at the final width.
+      // The release's own write moves each box once more.
       declareSplitResize("split edge release");
       apply(state.value);
       writeStored(storageKey, state.value);
@@ -162,8 +170,8 @@ export function SplitEdge({ side, property, storageKey, unit = "px", min, max, o
         const rect = pane.getBoundingClientRect();
         const rtl = getComputedStyle(pane).direction === "rtl";
         const physical = side === "start" ? (rtl ? "right" : "left") : side === "end" ? (rtl ? "left" : "right") : side;
-        // Every frame of the drag resizes the split: declared for as long as the drag runs, each box
-        // free to move on every frame (not `once`).
+        // Every box beside the edge moves on every frame of the drag: the split's resize, declared
+        // while it runs (schemas/layout-motion/contract.json `resize`, #46599).
         const undeclare = declareMove({ event: "resize", scope: "all", by: "split edge drag" });
         drag.current = { pane: rect, side: physical, value: 0, frame: 0, moved: false, undeclare };
         pane.dataset.splitResizing = "";
@@ -186,6 +194,7 @@ export function SplitEdge({ side, property, storageKey, unit = "px", min, max, o
       onPointerCancel={end}
       onLostPointerCapture={end}
       onDoubleClick={() => {
+        declareSplitResize("split edge reset");
         apply(undefined);
         writeStored(storageKey, undefined);
       }}

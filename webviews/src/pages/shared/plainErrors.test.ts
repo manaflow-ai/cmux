@@ -132,6 +132,11 @@ const ALLOWED: readonly { file: string; line: string; why: string }[] = [
     line: "const error = reply.ok ? reply.value?.error : reply.error.message;",
     why: "compared against the host's not-available sentence to tell unsupported from failed; never shown (store.ts runEnvironments)",
   },
+  {
+    file: "settings/store.ts",
+    line: "reply.ok ? reply.value?.error : reply.error.message;",
+    why: "matches a code: runEnvironments compares it to the list-unavailable reason and returns only flags (#54956)",
+  },
 ];
 
 function* sources(dir: string): Generator<string> {
