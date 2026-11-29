@@ -177,8 +177,19 @@ class WatchdogStepTests(unittest.TestCase):
         body = self.body_of(create)
         self.assertIn("Runner label starved: cmux-gcp-repair-jit-x64", create)
         self.assertIn("one-job JIT label", body)
-        self.assertIn("CI_QUEUE_JANITOR_ON_FLEET=1", body)
+        self.assertIn("dispatched one real sweep with `on_fleet=true`", body)
         self.assertNotIn("roster", body)
+        # It recovers, not just reports: one real sweep on the fleet label (no repository variable to flip).
+        dispatches = [call["args"] for call in self.calls() if call["args"][:2] == ["workflow", "run"]]
+        self.assertEqual(dispatches, [["workflow", "run", "ci-queue-janitor.yml", "--ref", "main",
+                                       "-f", "on_fleet=true", "-f", "dry_run=false"]])
+
+    def test_a_stale_fleet_sweep_dispatches_nothing(self) -> None:
+        done = self.run_step(repo_runners=[runner(1, status="offline")])
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual([call for call in self.calls() if call["args"][:2] == ["workflow", "run"]], [])
+        [create] = self.issue_writes("create")
+        self.assertIn("without `on_fleet`", self.body_of(create))
 
     def test_a_fresh_snapshot_reads_no_roster_and_files_nothing(self) -> None:
         done = self.run_step(age_seconds=60, repo_runners=[runner(1)])

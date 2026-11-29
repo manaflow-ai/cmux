@@ -40,8 +40,6 @@ WRAPPED = re.compile(r"^\$\{\{\s*(.*?)\s*}}$", re.S)
 
 # file -> Linux runs-on values that still read a variable on main. Only shrinks.
 REMAINING: dict[str, int] = {
-    "ci-queue-janitor-watchdog.yml": 1,  # CI_QUEUE_JANITOR_ON_FLEET: the sweep's repair lever
-    "ci-queue-janitor.yml": 1,
     "cla-policy-guard.yml": 1,  # CI_TRUSTED_RUNNER, pinned by scripts/ci/validate-cla-policy.rb
     "cla.yml": 1,
 }
