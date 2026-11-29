@@ -217,40 +217,40 @@ function CommandChip({
   return (
     // The whole command, for one its name shortens (a description, or the work of `cd X && …`).
     <Tooltip label={command.command}>
-    <span
-      className="acpmux-hat-deck__mark acpmux-hat-command"
-      aria-hidden="true"
-      data-deck-key={deckKey}
-      data-command-chip
-      onPointerEnter={onEnter}
-      onClick={(event) => {
-        event.stopPropagation();
-        onOpen();
-      }}
-    >
-      <span className="acpmux-hat-deck__face">
-        <Icon name="terminal" size={ROW_ICON} row />
-      </span>
-      <span className="acpmux-hat-command__name">{name}</span>
-      {command.startedAt !== undefined && (
-        <Elapsed clock="acpmux-summary-meta acpmux-hat-command__time" since={command.startedAt} />
-      )}
-      {stop && (
-        <Tooltip label={label}>
-        <span
-          className="acpmux-hat-command__stop"
-          // A pointer twin, as the chip is: the open list's line keeps the keyboard's Stop.
-          aria-hidden="true"
-          data-state={stopping}
-          data-command-stop
-          onClick={onStop}
-        >
-          {/* icon-scale-allow: the stop square rides inside the chip's one text line */}
-          <Icon name="action.stop" size={10} selected />
+      <span
+        className="acpmux-hat-deck__mark acpmux-hat-command"
+        aria-hidden="true"
+        data-deck-key={deckKey}
+        data-command-chip
+        onPointerEnter={onEnter}
+        onClick={(event) => {
+          event.stopPropagation();
+          onOpen();
+        }}
+      >
+        <span className="acpmux-hat-deck__face">
+          <Icon name="terminal" size={ROW_ICON} row />
         </span>
-        </Tooltip>
-      )}
-    </span>
+        <span className="acpmux-hat-command__name">{name}</span>
+        {command.startedAt !== undefined && (
+          <Elapsed clock="acpmux-summary-meta acpmux-hat-command__time" since={command.startedAt} />
+        )}
+        {stop && (
+          <Tooltip label={label}>
+            <span
+              className="acpmux-hat-command__stop"
+              // A pointer twin, as the chip is: the open list's line keeps the keyboard's Stop.
+              aria-hidden="true"
+              data-state={stopping}
+              data-command-stop
+              onClick={onStop}
+            >
+              {/* icon-scale-allow: the stop square rides inside the chip's one text line */}
+              <Icon name="action.stop" size={10} selected />
+            </span>
+          </Tooltip>
+        )}
+      </span>
     </Tooltip>
   );
 }
