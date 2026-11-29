@@ -14,6 +14,7 @@ import {
   layerKeys,
   layerName,
   overlayPrepareCommand,
+  overlayPrograms,
   overlayPruneCommand,
   systemLockText,
 } from "../scripts/cmux-vm-image/layers";
@@ -350,5 +351,21 @@ describe("baked npm cache", () => {
       }
     });
     expect(scripts.has("web/scripts/cmux-vm-image/dep-cache.ts")).toBe(true);
+  });
+});
+
+describe("overlayPrograms", () => {
+  const programs = (JSON.parse(lockText) as { programs: Array<{ name: string }> }).programs;
+  test("the agents layer installs every program its profile links, the app pins included", () => {
+    // Its parent system layer may carry another cmux-tui pin; a profile link to a missing entry fails agent-tools-link.
+    const names = overlayPrograms(programs, "agents").map((p) => p.name);
+    expect(names).toEqual(programs.map((p) => p.name));
+    expect(names).toContain("cmux-tui");
+    expect(names).toContain("claude");
+  });
+  test("the app layer installs only the app programs", () => {
+    expect(overlayPrograms(programs, "app").map((p) => p.name).sort()).toEqual(
+      programs.filter((p) => ["cmux-tui", "cmux-tui-hook", "optchat-chief"].includes(p.name)).map((p) => p.name).sort(),
+    );
   });
 });

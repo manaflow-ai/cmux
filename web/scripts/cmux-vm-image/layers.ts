@@ -36,6 +36,16 @@ export const LAYER_PREFIX: Record<LayerName, string> = { system: "cmuxnp-dev-vmi
 export const isAppProgram = (name: string) => (APP_PROGRAMS as readonly string[]).includes(name);
 
 /**
+ * The programs an overlay layer installs before it relinks the profile. The profile links every program
+ * (lock.ts profileCommand), so the agents layer installs the app programs too: its cached parent system layer
+ * may carry another cmux-tui pin (another run baked it), and a link to an entry that is not on disk would fail
+ * agent-tools-link (`test -x .../cmux`). An app program whose pin matches the parent's is already on disk.
+ */
+export function overlayPrograms<T extends { name: string }>(programs: readonly T[], layer: "agents" | "app"): T[] {
+  return programs.filter((p) => layer === "agents" || isAppProgram(p.name));
+}
+
+/**
  * Files whose content the system layer depends on, besides the lock: the bake, its guest files and every image
  * source it reads. Over-inclusive on purpose: an extra rebuild costs one full bake, a missed input ships a stale
  * layer.
