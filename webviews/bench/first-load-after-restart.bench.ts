@@ -1329,7 +1329,11 @@ function addRelaunchProfile(
     }
     if (!node.callFrame.url && caller) bump(nativeByCaller, `${node.callFrame.functionName} <- ${caller}`, ms);
     bump(phaseMs, phase, ms);
-    bump(componentMs, `${phase.padEnd(8)} ${component ?? (node.callFrame.url ? "(no component)" : node.callFrame.functionName)}`, ms);
+    bump(
+      componentMs,
+      `${phase.padEnd(8)} ${component ?? (node.callFrame.url ? "(no component)" : node.callFrame.functionName)}`,
+      ms,
+    );
   });
   close();
   profiled += 1;
@@ -1354,7 +1358,11 @@ function printProfile(): void {
   top(`${what} profile, built-ins by caller:`, nativeByCaller, 20);
   if (componentMs.size) {
     top(`${what} profile, by React phase:`, phaseMs, 8);
-    top(`${what} profile, by phase and innermost component:`, componentMs, Number(process.env.PROFILE_COMPONENTS ?? 70));
+    top(
+      `${what} profile, by phase and innermost component:`,
+      componentMs,
+      Number(process.env.PROFILE_COMPONENTS ?? 70),
+    );
     console.log(`${what}: ${fiberTotal} component fibers mounted at settled (last round), by name:`);
     console.log(`  ${fiberCounts.map(([name, n]) => `${n} ${name}`).join("; ")}`);
   }
@@ -2368,9 +2376,15 @@ try {
           const counts: Record<string, number> = {};
           let total = 0;
           const nameOf = (type: unknown): string | null => {
-            if (typeof type === "function") return (type as { displayName?: string; name?: string }).displayName || (type as { name?: string }).name || "(anonymous)";
+            if (typeof type === "function")
+              return (
+                (type as { displayName?: string; name?: string }).displayName ||
+                (type as { name?: string }).name ||
+                "(anonymous)"
+              );
             if (type && typeof type === "object") {
-              const inner = (type as { type?: unknown; render?: unknown }).type ?? (type as { render?: unknown }).render;
+              const inner =
+                (type as { type?: unknown; render?: unknown }).type ?? (type as { render?: unknown }).render;
               return inner ? nameOf(inner) : null;
             }
             return null;
@@ -2391,7 +2405,12 @@ try {
               if (fiber.child) stack.push(fiber.child);
             }
           }
-          return { total, top: Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 60) };
+          return {
+            total,
+            top: Object.entries(counts)
+              .sort((a, b) => b[1] - a[1])
+              .slice(0, 60),
+          };
         });
         fiberTotal = counted.total;
         fiberCounts = counted.top;
