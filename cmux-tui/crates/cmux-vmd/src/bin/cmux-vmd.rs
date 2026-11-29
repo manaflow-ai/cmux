@@ -4,6 +4,7 @@
 //! cmux-vmd --listen 127.0.0.1:7070 --token-file /etc/cmux-vmd/token \
 //!          [--root /var/lib/cmux-vmd] [--firecracker /usr/local/bin/firecracker] \
 //!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused]
+//!          [--forward-bind 127.0.0.1]   # where port forwards listen; loopback unless set
 //! ```
 
 use std::path::PathBuf;
@@ -16,6 +17,7 @@ async fn main() -> Result<()> {
     let mut cfg = Config::default();
     let mut listen = "127.0.0.1:7070".to_owned();
     let mut token_file: Option<PathBuf> = None;
+    let mut forward_bind: std::net::IpAddr = std::net::Ipv4Addr::LOCALHOST.into();
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         if flag == "--no-ipv6" {
@@ -34,7 +36,7 @@ async fn main() -> Result<()> {
         }
         if flag == "-h" || flag == "--help" {
             println!(
-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused]"
+                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--forward-bind IP]"
             );
             return Ok(());
         }
@@ -50,6 +52,7 @@ async fn main() -> Result<()> {
             "--warm-slots" => cfg.warm_slots = value.parse()?,
             "--max-mem-mib" => cfg.max_mem_mib = value.parse()?,
             "--idle-pause-seconds" => cfg.idle_pause_seconds = value.parse()?,
+            "--forward-bind" => forward_bind = value.parse()?,
             "--dns" => cfg.dns = value.parse::<std::net::IpAddr>()?.to_string(),
             other => bail!("unknown flag {other}"),
         }
@@ -67,6 +70,10 @@ async fn main() -> Result<()> {
         tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("bind {listen}"))?;
     eprintln!("cmux-vmd: listening on {listen}, {} machines reattached", host.list().len());
     let own = cmux_vmd::ownhost::OwnHost::open(std::sync::Arc::clone(&host)).await?;
-    axum::serve(listener, cmux_vmd::server::router(host, own, token)).await?;
+    axum::serve(
+        listener,
+        cmux_vmd::server::router_with_forward_bind(host, own, token, forward_bind),
+    )
+    .await?;
     Ok(())
 }
