@@ -152,6 +152,11 @@ public final class UpdaterService {
     @ObservationIgnored public var picturesAtClick: (() -> Void)?
     /// When Restart to Update was last clicked: the pre-warm wait is bounded from it (``installAfterPrewarm(_:)``).
     @ObservationIgnored var installClickedAt: ContinuousClock.Instant?
+    /// Restart to Update was taken and the app has not relaunched yet (Sparkle's install, the quit): the
+    /// card reads Installing… and stays clickable, and a repeat click installs again. Leo 2026-11-29: "restart to update is
+    /// sometimes unresponsive/i click and it doesnt seem to do anything". Cleared when the phase leaves
+    /// Update Ready or the click ends another way (the update sheet, a failed preflight).
+    public internal(set) var installClickWaiting = false
     /// Sparkle committed to an update's relaunch (``updaterWillRelaunchApplication()``); an abandoned install clears it.
     /// The quit then skips Chromium's own shutdown: the relaunched app opens the same pages (ask-ad4a68e740).
     @ObservationIgnored public internal(set) var relaunchingForUpdate = false
@@ -787,25 +792,5 @@ extension UpdaterService {
     /// Why installing is impossible here, or nil.
     public var installUnavailableReason: String? {
         controller != nil && disabledReason == nil ? nil : UpdaterUnavailable(reason: disabledReason).description
-    }
-}
-
-/// The feed's newest build for a ring, and when that was known (``UpdaterService/lastFeedRead``).
-public struct FeedRead: Sendable, Equatable {
-    /// The newest build the feed offers this Mac, or nil when it offers nothing newer than the running one.
-    public let newest: String?
-    public let at: Date
-    public let ring: UpdateRing
-
-    public init(newest: String?, at: Date, ring: UpdateRing) {
-        self.newest = newest
-        self.at = at
-        self.ring = ring
-    }
-
-    init(_ result: UpdateProbeResult, at: Date, ring: UpdateRing) {
-        if case .updateAvailable(let item) = result.outcome { newest = item.version } else { newest = nil }
-        self.at = at
-        self.ring = ring
     }
 }
