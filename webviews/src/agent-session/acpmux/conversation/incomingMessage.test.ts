@@ -1230,3 +1230,23 @@ test("an unmarked or person-marked line keeps the text rules; an unknown mark is
   expect(incomingPrompt("Fix the grid", { client: "adopt", _meta: { lineOrigin: "person" } })).toBeUndefined();
   expect(incomingPrompt("Fix the grid", { client: "adopt", _meta: { lineOrigin: "channel" } })).toBeUndefined();
 });
+
+// Leo, 2026-11-29: "people can label other messages as under hte tool call paradigm aka not looking
+// like a user message". A prompt some tooling labeled with a kind of its own, naming no sender, is
+// tooling's line; an unlabeled prompt keeps the person's bubble, and a kind behind a switch stays its own.
+test("a prompt tooling labeled with a kind of its own draws as a tooling line, not the person's bubble", () => {
+  const text = "Nightly build 4910f9a0 is green.";
+  expect(incomingPrompt(text, { _meta: { provenance: { kind: "build_watch" } } })).toEqual({
+    kind: "message",
+    message: { name: "acpmux", text, raw: text },
+  });
+  const surge = "Held during a message surge: 3 message(s) in 2 thread(s) need you.";
+  expect(incomingPrompt(surge, { _meta: { provenance: { kind: "surge_digest", digestId: "d" } } })).toEqual({
+    kind: "message",
+    message: { name: "acpmux", text: surge, raw: surge },
+  });
+  // No label, no sender: the person's prompt, as before; a kind behind its switch keeps its reading.
+  expect(incomingPrompt(text, {})).toBeUndefined();
+  expect(incomingPrompt(text, { _meta: { origin: { actor: "person" } } })).toBeUndefined();
+  expect(incomingPrompt(text, { _meta: { provenance: { kind: "subagent_resume" } } })?.kind).not.toBe("message");
+});

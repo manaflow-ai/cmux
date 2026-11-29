@@ -744,6 +744,20 @@ function promptOf(
     const name = trimmed(provenance.fromName);
     if (name) return { kind: "message", message: { name, ...remote, ...harness, text: text.trim(), raw: text } };
   }
+  // A prompt some tooling labeled with a kind of its own (`_meta.acpmux.provenance.kind`,
+  // prompt_provenance.rs keeps a local client's), naming no sender, that this page does not know:
+  // tooling's line, folded in its turn's "Worked for" as a call is, never the person's bubble
+  // (Leo, 2026-11-29: "people can label other messages as under hte tool call paradigm aka not
+  // looking like a user message"). The person's own record carries no provenance (`ownerRecord`).
+  if (
+    provenance &&
+    typeof provenance.kind === "string" &&
+    provenance.kind !== "" &&
+    !knownKind(provenance.kind) &&
+    !EVENT_KINDS.has(provenance.kind) &&
+    provenance.from === undefined
+  )
+    return { kind: "message", message: { name: ACPMUX_SENDER, ...remote, text: text.trim(), raw: text } };
   // No proof names its sender: the name it puts first is a claim, and it is never the person's.
   if (provenance?.kind === "unverified") {
     const named = namedFirst(text.trim()) ?? fromFirst(text.trim()) ?? addressedFirst(text.trim(), context);
@@ -909,9 +923,13 @@ const KNOWN_KINDS = new Set([
 ]);
 
 /// acpmux's own prompts with words for the agent and no sender of their own (hub/turn_cap.rs
-/// `NOTICE_KIND`, hub/inbox_digest.rs `KIND`). Its other own prompts draw nothing: a continuation
-/// (subagents/retryState.ts) and the cache timer's `/compact` (cacheCompaction.ts).
-const ACPMUX_MESSAGE_KINDS = new Set(["turn_cap", "inbox_digest"]);
+/// `NOTICE_KIND`, hub/inbox_digest.rs `KIND`, hub/surge_triage.rs `PROVENANCE_KIND`). Its other own
+/// prompts draw nothing: a continuation (subagents/retryState.ts) and the cache timer's `/compact`
+/// (cacheCompaction.ts). The surge digest ("Held during a message surge: …") drew as the person's
+/// bubble, its turn an empty "Worked for 0s" of its own. Leo, 2026-11-29: "if it's our own tooling
+/// we need to make it count as/look liek a tool call … so then instead of worked for 0s with this it
+/// just goes into the lower 17".
+const ACPMUX_MESSAGE_KINDS = new Set(["turn_cap", "inbox_digest", "surge_digest"]);
 /// The kinds the design "Events that are tool calls" adds to the known set, behind
 /// `experiments.eventsAsToolCalls` (eventsAsToolCalls.experiment.ts): the row's Resume of a stopped
 /// subagent (hub/subagent_resume.rs) and an urgent forum rule (hub/forum.rs). Both are acpmux's own
