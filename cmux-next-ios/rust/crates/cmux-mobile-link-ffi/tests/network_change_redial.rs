@@ -221,8 +221,7 @@ fn shaped_options(stun: &str) -> DialOptions {
     DialOptions {
         ice_servers: vec![cmux_mobile_link::api::IceServer {
             urls: vec![format!("stun:{stun}")],
-            username: None,
-            credential: None,
+            ..Default::default()
         }],
         include_loopback: true,
         impair_inbound: Some(shape_by_profile),
@@ -253,6 +252,7 @@ async fn network_change_to_redial() {
             let stun = stun_for_mac;
             tokio::spawn(async move {
                 while let Some(session) = mac.next_session().await {
+                    // struct-literal-ok: each field is a live channel of this session; none has a default.
                     let events = SessionEvents {
                         backend: mac.events(),
                         session_id: session.first.session_id.clone(),
