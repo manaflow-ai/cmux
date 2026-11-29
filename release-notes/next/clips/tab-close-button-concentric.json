@@ -41,7 +41,7 @@
     {"title": "Pointer off again", "rpc": {"method": "debug.mouse", "params": {"action": "hover", "x": 800, "y": 400}}, "wait": 0.5, "clip": true},
     {"title": "Dark appearance", "rpc": {"method": "debug.appearance", "params": {"mode": "dark"}}, "wait": 0.8, "clip": true},
     {"title": "Pointer on the x in dark: a white square", "rpc": {"method": "debug.mouse", "params": {"action": "hover", "x": 630, "y": 46}}, "wait": 1.5, "clip": true},
-    {"title": "End", "rpc": {"method": "debug.mouse", "params": {"action": "leave"}}, "wait": 0.3}
+    {"title": "End", "rpc": {"method": "debug.mouse", "params": {"action": "hover", "x": 800, "y": 400}}, "wait": 0.3}
   ],
   "crop": [0.2, 0.0, 0.45, 0.12],
   "lead": 0.6,

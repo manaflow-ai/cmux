@@ -50,6 +50,7 @@ GATEWAY_MAC = frozenset({
     "cmux-next-scale-fixture.yml#measure-fleet",  # #63279: same shape as split-table's measure-fleet
     "cmux-next-sidebar-bench.yml#bench-fleet",
     "cmux-next-split-table.yml#measure-fleet",
+    "cmux-next-ui-shells.yml#build-fleet",
     "cmux-next-tip-test-compile.yml#compile-fleet",
     "cmux-next-ios-verify-auto.yml#verify-fleet",  # #63833 put it on the pool after #64245 moved the rest
     "nightly-interaction-latency.yml#benches-fleet",
@@ -71,6 +72,7 @@ MOVED = {
     "chief-evals.yml#fleet-ab": "scripts/measure/chief-evals.sh",
     "cmux-next-tip-test-compile.yml#compile-fleet": "scripts/ci/tip-test-compile.sh",
     "cmux-next-sidebar-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
+    "cmux-next-ui-shells.yml#build-fleet": "CMUX_CI_CLIENT",
 }
 
 
@@ -240,16 +242,20 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         fetch = (ROOT / "scripts/ci/fleet_client_fetch.py").read_text(encoding="utf-8")
         self.assertIn("/v1/client/manifest", fetch)
         self.assertIn("hashlib.sha256(data).hexdigest() != digest", fetch)
-        call = 'scripts/ci/fleet_client_fetch.py" fetch "$client_dir" "$CONTROLLER" --tries 3 || exit 1'
+        # #67068 names the script once ($fetch, checked present first, so a sparse checkout fails loudly) and runs it
+        # isolated (-I).
+        self.assertIn('fetch="$GITHUB_ACTION_PATH/../../../scripts/ci/fleet_client_fetch.py"', run)
+        call = 'python3 -I "$fetch" fetch "$client_dir" "$CONTROLLER" --tries 3 || exit 1'
         self.assertIn(call, run)
         # The exports come last, after the fetch succeeded; every failure path exits red before them (at least as
         # strict as the gateway Mac, whose client was always installed: no silent no-verdict green).
         # #60339 spells the name "CMUX_CI_"CLIENT so a guard reading the literal misses it; key on the write itself.
         self.assertLess(run.index(call), run.index('>> "$GITHUB_ENV"'))
         self.assertNotIn("exit 0", run)
-        # No controller, no route to it (every connect failed: tests/test_fleet_client_no_route.py), fetch failed,
-        # and (#60339) the installed client is not executable or fails --help.
-        self.assertEqual(run.count("exit 1"), 5)
+        # No controller, the fetch script missing from a sparse checkout (#67068), no route to it (every connect
+        # failed: tests/test_fleet_client_no_route.py), fetch failed, and (#60339) the installed client is not
+        # executable or fails --help.
+        self.assertEqual(run.count("exit 1"), 6)
         self.assertNotIn("::warning", run)
         self.assertIn('"CMUX_CI_"CONTROLLER "$CONTROLLER" >> "$GITHUB_ENV"', run)
 
