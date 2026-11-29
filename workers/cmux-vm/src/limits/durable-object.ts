@@ -62,7 +62,7 @@ export class TenantLimitsObject extends DurableObject {
       const { inFlight, queued } = this.createQueue.state;
       return { admitted: false, reason: "address_reserve", waitedMs: 0, inFlight, queued, retryAfterMs: refusal.retryAfterMs };
     }
-    const outcome = await this.createQueue.admit(holder, { cap, queueWaitMs, leaseMs, ...((startSlots ?? 0) > 0 ? { startSlots } : {}) }, background === true, tenant, resume === true);
+    const outcome = await this.createQueue.admit(holder, { cap, queueWaitMs, leaseMs, ...(startSlots !== undefined && startSlots > 0 ? { startSlots } : {}) }, background === true, tenant, resume === true);
     if (outcome.admitted) this.addressReserve.took(holder);
     return outcome;
   }
