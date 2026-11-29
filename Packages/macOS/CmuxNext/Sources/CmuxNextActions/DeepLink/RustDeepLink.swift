@@ -1,5 +1,6 @@
 import CCmuxActionCatalogFFI
 import Foundation
+import os
 
 /// The link logic in Rust (cmux-action-catalog `deep_link`, `cmux_deep_link_call`): one JSON
 /// request in (`{"op": …}`), one JSON value out. Links cross in the shape `DeepLink`'s synthesized
@@ -43,9 +44,29 @@ nonisolated enum RustDeepLink {
         return object
     }
 
+    /// Whether `text` passes Rust's id `rule`. The answer is a pure function of its inputs, so it is kept: callers
+    /// such as `CloudTeamPublisher.inputs()` check every Cloud chat's ids on the main thread on each change, and a JSON
+    /// round trip through the FFI per id per pass stalled it 2.9 s (cmuxterm-hq#40718).
     static func valid(_ rule: String, _ text: String, prefix: String? = nil) -> Bool {
+        let key = ValidKey(rule: rule, text: text, prefix: prefix)
+        if let known = validCache.withLock({ $0[key] }) { return known }
         var request: [String: Any] = ["op": "valid", "rule": rule, "text": text]
         if let prefix { request["prefix"] = prefix }
-        return bool(request)
+        let answer = bool(request)
+        validCache.withLock { cache in
+            if cache.count >= validCacheLimit { cache.removeAll(keepingCapacity: true) }
+            cache[key] = answer
+        }
+        return answer
     }
+
+    private struct ValidKey: Hashable, Sendable {
+        let rule: String
+        let text: String
+        let prefix: String?
+    }
+
+    /// Bounded: past the limit it starts over rather than growing with every id ever checked.
+    private static let validCacheLimit = 4_096
+    private static let validCache = OSAllocatedUnfairLock<[ValidKey: Bool]>(initialState: [:])
 }

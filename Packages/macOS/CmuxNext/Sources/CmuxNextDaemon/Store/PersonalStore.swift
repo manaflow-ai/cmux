@@ -55,6 +55,7 @@ public final class PersonalStore {
                     ? (offsets[Self.orderKey($0)] ?? .max) < (offsets[Self.orderKey($1)] ?? .max)
                     : $0.index < $1.index
             }
+            workspaceRank = personalWorkspaceRank(workspaceOrder, index: workspaceIndex)
         }
     }
     /// Per-terminal themes, keyed `session_id` then terminal key.
@@ -75,6 +76,9 @@ public final class PersonalStore {
     /// `workspaces` by personal position, sorted once when the list is set: the sidebar's pass reads it on every run
     /// instead of sorting every personal row of every session each time.
     @ObservationIgnored private var workspaceOrder: [PersonalWorkspace] = []
+    /// Each session's indexed row (``workspaces(session:)``) by its position in `workspaceOrder`, built with it: the sidebar
+    /// orders a pass's workspaces by these ranks, O(k log k) in the k it orders, not a walk of every session's rows.
+    @ObservationIgnored private var workspaceRank: [String: [String: Int]] = [:]
     /// `sessions` by id, rebuilt when the list is set.
     @ObservationIgnored private var sessionIndex: [String: SessionRecord] = [:]
     /// `sessionIcons` by id, rebuilt when the list is set.
@@ -177,6 +181,12 @@ public final class PersonalStore {
         return workspaceOrder
     }
 
+    /// `session`'s rows by workspace key -> position in ``workspacesInOrder`` (only the row ``workspaces(session:)`` holds).
+    public func workspaceRanks(session: String) -> [String: Int] {
+        _ = workspaces
+        return workspaceRank[session] ?? [:]
+    }
+
     /// The final personal index (`workspace.place`) that puts the row of `key` on `session` right after the last row of
     /// `group` in the personal order; nil when no other row is in the group. A row that joins a group by its personal
     /// state lands in the sidebar document right after its neighbor in this order, so it is placed after the group's
@@ -207,6 +217,18 @@ private func personalWorkspaceIndex(_ workspaces: [PersonalWorkspace]) -> [Strin
         index[workspace.sessionID, default: [:]][workspace.workspaceKey.rawValue] = workspace
     }
     return index
+}
+
+/// Each session's indexed row by its position in `order`; a row the index does not hold (a later duplicate key) has none.
+private func personalWorkspaceRank(_ order: [PersonalWorkspace],
+                                   index: [String: [String: PersonalWorkspace]]) -> [String: [String: Int]] {
+    var ranks: [String: [String: Int]] = [:]
+    for (position, row) in order.enumerated() {
+        let key = row.workspaceKey.rawValue
+        guard index[row.sessionID]?[key] == row, ranks[row.sessionID]?[key] == nil else { continue }
+        ranks[row.sessionID, default: [:]][key] = position
+    }
+    return ranks
 }
 
 /// `pins` by session then key; the last pin of a workspace wins, as building a dictionary from the list did.
