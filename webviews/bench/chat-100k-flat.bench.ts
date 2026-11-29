@@ -81,6 +81,11 @@ const PROFILE = process.env.PROFILE;
 const GROW_WAIT_MS = Number(process.env.GROW_WAIT_S ?? 900) * 1000;
 const GROW_BATCH = Number(process.env.GROW_BATCH ?? 400);
 const REPEAT = Math.max(1, Number(process.env.REPEAT ?? 3));
+// STREAM_WARM: the unmeasured streaming rounds a launch runs before its REPEAT measured ones (default 1).
+const STREAM_WARM = Math.max(0, Number(process.env.STREAM_WARM ?? 1));
+// STREAM_PAIRS: the paired streaming windows behind each stream_cpu_ratio (default 5; 0 reads the ratio from the two
+// launches' own medians, as before). See the pairing below the launches.
+const STREAM_PAIRS = Math.max(0, Number(process.env.STREAM_PAIRS ?? 5));
 const CASES = process.env.CASES ?? "all";
 const RESIZE = process.env.RESIZE !== "0";
 // Paint (x1 launches; PAINT=0 skips it): IDLE_S seconds of nothing with a turn open, one command in it still running
@@ -236,10 +241,14 @@ const printTop = (title: string, sites: Map<string, number>, limit: number) => {
     console.log(`    ${ms.toFixed(1).padStart(8)} ms  ${site}`);
 };
 
+type StreamWindow = { pct: number; msPerChunk: number };
 type Launch = {
   name: string;
   idlePct: number;
   streamPct: number;
+  /// Kept open (runLaunch's `keep`): one more streamed round of the shown chat, measured; and the launch's close.
+  stream?: () => Promise<StreamWindow>;
+  close?: () => Promise<void>;
   mb: number;
   heapMb: number;
   renderers: number;
@@ -301,13 +310,18 @@ try {
       grow = 0,
       runGrow = 0,
       match,
+      keep = false,
     }: {
       profile?: string;
       grow?: number;
       runGrow?: number;
       match?: Launch;
+      /// Leave the launch open after its readings, so its streaming can be paired with another launch's (row.close
+      /// closes it).
+      keep?: boolean;
     } = {},
   ): Promise<Launch> => {
+    let kept = false;
     // The stand-in daemon for this launch: `count` chats of `chat`, and what streamed into each since.
     const sessions = Array.from({ length: count }, (_, index) => ({
       ...chat.session,
@@ -1227,11 +1241,15 @@ try {
         // fixed-wait: the closed command's (and turn's) marks unmount before the streaming windows.
         await new Promise((resolve) => setTimeout(resolve, 1000));
       }
-      // Streaming: the shown chat (the newest) gets a reply of TPS chunks a second for STREAM_S seconds, REPEAT times.
-      // In a running launch the reply goes into the open turn; otherwise each round is a turn of its own.
+      // Streaming: the shown chat (the newest) gets a reply of TPS chunks a second for STREAM_S seconds, REPEAT times,
+      // after STREAM_WARM unmeasured rounds (default 1). In a running launch the reply goes into the open turn;
+      // otherwise each round is a turn of its own. Why the warm-up: a launch's first streamed turn also pays the
+      // streaming path's first runs (its compiles and tier-ups, the reply's first mount), so the first measured window
+      // read up to 1.5x the next two (grown_x20 63, 47, 42 % in run 9c4acea51ee9) and set the median of three apart.
       const shown = sessionId(count - 1);
       const shownCdp = pages.at(-1)!.cdp;
       const streamWindows: number[] = [];
+      const streamMsPerChunk: number[] = [];
       let sent = 0;
       // The shown page's commit batches while it streams (MutationObserver callbacks, one per batch of DOM writes): a
       // page the renderer's shared main thread starves applies more chunks a batch, so it commits fewer and reads less CPU.
@@ -1244,66 +1262,85 @@ try {
           characterData: true,
         });
       });
-      for (let round = 0; round < REPEAT; round++) {
+      let rounds = 0;
+      // One streamed round: its renderers' CPU as % of a core over the window, and as CPU ms per streamed chunk (the
+      // chunks a window sends are fixed, TPS x STREAM_S, paced by the wall clock, so a window the feeder ran late on
+      // still sends them all: ms per chunk reads the same work whatever the window's length came to).
+      const streamRound = async (profileIt = false): Promise<StreamWindow> => {
+        rounds += 1;
         if (runGrow === 0) {
           emit(shown, "mux", "user_message", {
-            text: `Stream a reply ${round + 1}`,
+            text: `Stream a reply ${rounds}`,
           });
           emit(shown, "mux", "turn_started", {});
           setStatus(shown, "running");
           await new Promise((resolve) => setTimeout(resolve, 300));
         }
-        if (profile && round === 0) {
+        if (profileIt) {
           await shownCdp.send("Profiler.enable");
           await shownCdp.send("Profiler.start");
         }
-        streamWindows.push(
-          await window(STREAM_S, async () => {
-            const began = performance.now();
-            const total = sent + Math.ceil(TPS * STREAM_S);
-            const from = sent;
-            while (sent < total) {
-              const due = Math.min(total, from + Math.floor(((performance.now() - began) / 1000) * TPS) + 1);
-              for (; sent < due; sent++)
-                emit(shown, "in", "agent_message_chunk", {
-                  method: "session/update",
-                  params: {
-                    sessionId: "agent-1",
-                    update: {
-                      sessionUpdate: "agent_message_chunk",
-                      content: { type: "text", text: `word${sent} ` },
-                    },
+        const pids = renderers(root);
+        const ticksFrom = cpuTicks(pids);
+        const from = sent;
+        const pct = await window(STREAM_S, async () => {
+          const began = performance.now();
+          const total = sent + Math.ceil(TPS * STREAM_S);
+          while (sent < total) {
+            const due = Math.min(total, from + Math.floor(((performance.now() - began) / 1000) * TPS) + 1);
+            for (; sent < due; sent++)
+              emit(shown, "in", "agent_message_chunk", {
+                method: "session/update",
+                params: {
+                  sessionId: "agent-1",
+                  update: {
+                    sessionUpdate: "agent_message_chunk",
+                    content: { type: "text", text: `word${sent} ` },
                   },
-                });
-              // fixed-wait: the wall-clock pacing of the stream itself.
-              await Bun.sleep(5);
-            }
-          }),
-        );
-        if (profile && round === 0) {
+                },
+              });
+            // fixed-wait: the wall-clock pacing of the stream itself.
+            await Bun.sleep(5);
+          }
+        });
+        const msPerChunk = ((cpuTicks(pids) - ticksFrom) / TICK_HZ / Math.max(1, sent - from)) * 1000;
+        if (profileIt) {
           const { profile: cpu } = (await shownCdp.send("Profiler.stop")) as {
             profile: unknown;
           };
-          fs.mkdirSync(profile, { recursive: true });
-          const file = path.join(profile, `${name}-streaming.cpuprofile`);
+          fs.mkdirSync(profile!, { recursive: true });
+          const file = path.join(profile!, `${name}-streaming.cpuprofile`);
           fs.writeFileSync(file, JSON.stringify(cpu));
           console.log(`chat-100k-flat: CPU profile of ${name} streaming: ${file}`);
         }
         if (runGrow === 0) {
           emit(shown, "mux", "turn_result", { status: "completed" });
           setStatus(shown, "ready");
+          // fixed-wait: the closed turn's marks unmount before the next round.
           await new Promise((resolve) => setTimeout(resolve, 1000));
         }
+        return { pct, msPerChunk };
+      };
+      const warm: StreamWindow[] = [];
+      for (let round = 0; round < STREAM_WARM; round++) warm.push(await streamRound());
+      if (warm.length)
+        console.log(
+          `  ${name}: warm-up streaming ${warm.map((w) => `${w.pct.toFixed(2)} % (${w.msPerChunk.toFixed(2)} ms/chunk)`).join(", ")} (unmeasured)`,
+        );
+      for (let round = 0; round < REPEAT; round++) {
+        const w = await streamRound(!!profile && round === 0);
+        streamWindows.push(w.pct);
+        streamMsPerChunk.push(w.msPerChunk);
       }
       const streamPct = median(streamWindows);
       const batches = await pages
         .at(-1)!
         .page.evaluate(() => (globalThis as unknown as { benchBatches: number }).benchBatches);
       console.log(
-        `  ${name}: shown page committed ${batches} DOM batches over ${REPEAT} streaming windows (${sent} chunks)`,
+        `  ${name}: shown page committed ${batches} DOM batches over ${rounds} streaming windows (${sent} chunks)`,
       );
       console.log(
-        `  ${name}: idle windows ${idleWindows.map((v) => v.toFixed(2)).join(", ")}; streaming ${streamWindows.map((v) => v.toFixed(2)).join(", ")}`,
+        `  ${name}: idle windows ${idleWindows.map((v) => v.toFixed(2)).join(", ")}; streaming ${streamWindows.map((v) => v.toFixed(2)).join(", ")} (ms/chunk ${streamMsPerChunk.map((v) => v.toFixed(2)).join(", ")})`,
       );
       await new Promise((resolve) => setTimeout(resolve, 1000));
       for (const { cdp } of pages) await cdp.send("HeapProfiler.collectGarbage");
@@ -1596,11 +1633,31 @@ try {
         p95: heapMb,
         unit: "MB",
       });
+      perfRow({
+        name: `${ROW}.${name}.stream_cpu_ms_per_chunk`,
+        p50: median(streamMsPerChunk),
+        p95: median(streamMsPerChunk),
+        unit: "ms",
+        clock: "cpu",
+      });
+      const close = async () => {
+        await context.close().catch(() => undefined);
+        await server.close().catch(() => undefined);
+        await daemon.stop(true);
+      };
+      if (keep) {
+        kept = true;
+        row.stream = () => streamRound();
+        row.close = close;
+        releases.push(close);
+      }
       return row;
     } finally {
-      await context.close().catch(() => undefined);
-      await server.close().catch(() => undefined);
-      await daemon.stop(true);
+      if (!kept) {
+        await context.close().catch(() => undefined);
+        await server.close().catch(() => undefined);
+        await daemon.stop(true);
+      }
     }
   };
 
@@ -1609,21 +1666,58 @@ try {
   // each live takes about 28 minutes on a 4-vCPU runner, so the perf cron runs it as a part of its own); CASES=all
   // runs every case. The grown-many max is chat_100k_flat.grown_many.ratio_max, and the goal reads the worse of the two.
   const pairs: [string, Launch, Launch][] = [];
+  // The streaming ratios come from paired windows, not from each launch's own median: the empty launch stays open
+  // (`keep`) while the launch it is compared with runs, and once that one has its readings the two stream in turn,
+  // empty, big, empty, ... (STREAM_PAIRS big windows, each between two empty ones, after one unmeasured round on each),
+  // and each big window's CPU per chunk is taken over the mean of the empty windows on either side of it. The ratio
+  // row is the median of those STREAM_PAIRS ratios; their spread is a row of its own. Why: the same streaming work
+  // (900 chunks, about 950 DOM batches, the renderers' CPU alone) read 27-73 % of a core in empty x20 from one
+  // launch to the next, and 72 % then 33 % in the same run minutes apart (run 9c4acea51ee9), while each launch's own
+  // three windows sat within a few % of each other: what a streamed chunk costs moves with the worker's load over
+  // minutes (other jobs on the host's cores slow the renderer's own instructions: shared caches, SMT siblings,
+  // clocks). Launches minutes apart sample different machines; windows seconds apart sample the same one, so the
+  // drift cancels in the pair. The stream_cpu_ratio_launch row keeps the old reading beside it.
+  const pairRatios = new Map<string, number[]>();
+  const pairUp = async (label: string, big: Launch, base: Launch) => {
+    if (!STREAM_PAIRS || !big.stream || !base.stream) return;
+    // Unmeasured: the empty launch sat idle while the big one loaded and settled (V8 may have flushed the streaming
+    // path's code since), so each side streams once before the pairs.
+    await base.stream();
+    await big.stream();
+    const empties = [await base.stream()];
+    const bigs: StreamWindow[] = [];
+    for (let i = 0; i < STREAM_PAIRS; i++) {
+      bigs.push(await big.stream());
+      empties.push(await base.stream());
+    }
+    const ratios = bigs.map((w, i) => w.msPerChunk / ((empties[i]!.msPerChunk + empties[i + 1]!.msPerChunk) / 2));
+    pairRatios.set(label, ratios);
+    console.log(
+      `  ${label}: paired streaming ms/chunk, ${base.name} ${empties.map((w) => w.msPerChunk.toFixed(2)).join(", ")}; ` +
+        `${big.name} ${bigs.map((w) => w.msPerChunk.toFixed(2)).join(", ")}; ratios ${ratios.map((r) => r.toFixed(2)).join(", ")}`,
+    );
+  };
   if (CASES !== "grown-many" && CASES !== "long-many") {
-    const emptyOne = await runLaunch("empty_x1", small, 1);
+    const emptyOne = await runLaunch("empty_x1", small, 1, { keep: true });
     if (CASES !== "running") {
       const longOne = await runLaunch("long_x1", long, 1, {
         profile: PROFILE,
         match: emptyOne,
+        keep: true,
       });
       pairs.push(["long_x1", longOne, emptyOne]);
+      await pairUp("long_x1", longOne, emptyOne);
+      await longOne.close?.();
       if (CASES !== "long") {
         const grownOne = await runLaunch("grown_x1", small, 1, {
           profile: PROFILE,
           grow: long.turns,
           match: emptyOne,
+          keep: true,
         });
         pairs.push(["grown_x1", grownOne, emptyOne]);
+        await pairUp("grown_x1", grownOne, emptyOne);
+        await grownOne.close?.();
       }
     }
     // Running: one chat whose single open turn takes about ROWS records live (a chunk, a tool call and its update per
@@ -1633,9 +1727,13 @@ try {
         profile: PROFILE,
         runGrow: Math.ceil(ROWS / 3),
         match: emptyOne,
+        keep: true,
       });
       pairs.push(["running_x1", runningOne, emptyOne]);
+      await pairUp("running_x1", runningOne, emptyOne);
+      await runningOne.close?.();
     }
+    await emptyOne.close?.();
   }
   // The xN baseline brackets the launches it is compared with: empty xN runs before them and again after
   // (empty_xN_after), and each xN ratio is taken over the two launches' mean. One empty xN launch's steady idle moved
@@ -1645,25 +1743,30 @@ try {
   // chosen: alternating long and empty windows in one launch (a launch is one renderer and V8 isolate, so the two
   // would share a heap and its collections), or a floor on the xN denominator (empty xN idles at 1.7-3.3 %, so a
   // floor that steadied the ratio would sit on the values it compares and hide a real difference).
-  const emptyMany = CASES === "running" ? undefined : await runLaunch(`empty_x${CHATS}`, small, CHATS);
+  const emptyMany = CASES === "running" ? undefined : await runLaunch(`empty_x${CHATS}`, small, CHATS, { keep: true });
   const many: [string, Launch][] = [];
-  if (emptyMany && CASES !== "grown-many")
-    many.push([
-      `long_x${CHATS}`,
-      await runLaunch(`long_x${CHATS}`, long, CHATS, {
-        profile: PROFILE,
-        match: emptyMany,
-      }),
-    ]);
-  if (emptyMany && CASES !== "main" && CASES !== "long" && CASES !== "long-many")
-    many.push([
-      `grown_x${CHATS}`,
-      await runLaunch(`grown_x${CHATS}`, small, CHATS, {
-        profile: PROFILE,
-        grow: long.turns,
-        match: emptyMany,
-      }),
-    ]);
+  if (emptyMany && CASES !== "grown-many") {
+    const big = await runLaunch(`long_x${CHATS}`, long, CHATS, {
+      profile: PROFILE,
+      match: emptyMany,
+      keep: true,
+    });
+    many.push([`long_x${CHATS}`, big]);
+    await pairUp(`long_x${CHATS}`, big, emptyMany);
+    await big.close?.();
+  }
+  if (emptyMany && CASES !== "main" && CASES !== "long" && CASES !== "long-many") {
+    const big = await runLaunch(`grown_x${CHATS}`, small, CHATS, {
+      profile: PROFILE,
+      grow: long.turns,
+      match: emptyMany,
+      keep: true,
+    });
+    many.push([`grown_x${CHATS}`, big]);
+    await pairUp(`grown_x${CHATS}`, big, emptyMany);
+    await big.close?.();
+  }
+  await emptyMany?.close?.();
   if (emptyMany && many.length) {
     const after = await runLaunch(`empty_x${CHATS}_after`, small, CHATS);
     const mean = (a: number, b: number) => (a + b) / 2;
@@ -1685,9 +1788,24 @@ try {
   const cpuRatio = (a: number, b: number) => Math.max(a, CPU_FLOOR_PCT) / Math.max(b, CPU_FLOOR_PCT);
   const ratios: [string, number][] = [];
   for (const [label, big, base] of pairs) {
+    const launchRatio = cpuRatio(big.streamPct, base.streamPct);
+    const paired = pairRatios.get(label);
     ratios.push([`${label}.idle_cpu_ratio`, cpuRatio(big.idlePct, base.idlePct)]);
-    ratios.push([`${label}.stream_cpu_ratio`, cpuRatio(big.streamPct, base.streamPct)]);
+    ratios.push([`${label}.stream_cpu_ratio`, paired ? median(paired) : launchRatio]);
     ratios.push([`${label}.renderer_mb_ratio`, big.mb / base.mb]);
+    // Beside the ratio, never in ratio_max: the old launch-median reading, and the paired ratios' spread (max - min)
+    // and ends, so a cut is judged against the run's own noise.
+    const extra: [string, number][] = [[`${label}.stream_cpu_ratio_launch`, launchRatio]];
+    if (paired)
+      extra.push(
+        [`${label}.stream_cpu_ratio_spread`, Math.max(...paired) - Math.min(...paired)],
+        [`${label}.stream_cpu_ratio_min`, Math.min(...paired)],
+        [`${label}.stream_cpu_ratio_max`, Math.max(...paired)],
+      );
+    for (const [name, value] of extra) {
+      console.log(`chat-100k-flat: ${name} ${value.toFixed(2)}x`);
+      perfRow({ name: `${ROW}.${name}`, p50: value, p95: value, unit: "x" });
+    }
   }
   for (const [name, value] of ratios) {
     console.log(`chat-100k-flat: ${name} ${value.toFixed(2)}x`);
