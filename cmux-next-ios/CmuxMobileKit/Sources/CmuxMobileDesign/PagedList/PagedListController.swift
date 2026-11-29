@@ -247,6 +247,14 @@ final class PagedListCollectionView: UICollectionView {
         defer { layingLayer -= 1 }
         super.layoutSublayers(of: layer)
     }
+
+    #if DEBUG
+    /// A finger on the list in a unit test, which cannot touch the screen: the list reads as tracking,
+    /// so a set of the offset is handled as the person's step (and each pass holds the reader as under
+    /// a drag). Off, it is UIKit's own.
+    var tracksInTests = false
+    override var isTracking: Bool { tracksInTests || super.isTracking }
+    #endif
 }
 
 /// The UIKit side of ``PagedList`` (verify/paged-list.md): a diffable list whose rows are SwiftUI,
