@@ -1477,7 +1477,9 @@ class KeptDevServerTest(unittest.TestCase):
             done = hv.apply_web(Path("/rules"), {"head": "a" * 40}, self.TREE, side, Path("/s"), settle=False)
         self.assertEqual(done["port"], 5173)
         self.assertIn("reused", done)
-        self.assertEqual(ran[0][-1], "5173")
+        served = [argv for argv in ran if Path(argv[0]).name == "web-overlay.sh"]
+        self.assertEqual(len(served), 1)
+        self.assertEqual(served[0][-1], "5173")
         self.assertIn({"dev_server_tree": str(self.TREE), "dev_server_port": 5173}, remembered)
 
 
