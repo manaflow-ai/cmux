@@ -93,6 +93,11 @@
 #               ui-video-shifts.md and ui-video.mp4.shifts.json: the jumps
 #               (layout shifts), blinks and staggered settles in the video
 #               (scripts/cmux-next/recording-shifts-report.py, report only)
+#             slim    leave the app zips (*.app.zip), any .mov and, when ui-video-small.mp4 exists,
+#               the full ui-video.mp4 out of evidence.zip, and list what was left out (with sizes)
+#               in slim.txt: ios_verify.py reads only the screenshots and the small video, and a
+#               whole 500+ MB zip over a lane VM's proxy route took past 19 minutes (2026-11-29).
+#               Rerun without slim for the app or the full video.
 #             profile record a CPU stack-sampling profile of the UI test run:
 #               `xctrace record --instrument 'Time Profiler' --all-processes`
 #               on the host (a simulator app is a host process, so every launch
@@ -483,6 +488,7 @@ ui_suites=()
 ui_cold=()
 ui_video=0
 ui_profile=0
+ui_slim=0
 ui_config=""
 duress_specs=()
 net_profiles=()
@@ -545,8 +551,9 @@ if [[ "$mode" == test && $# -gt 1 ]]; then
         [[ "$ui_products_job" =~ ^[0-9a-f]{24}$ ]] ||
           { echo "cmux-next-ios-sim.sh: products= wants a ui-build step's job id (24 hex), got '$ui_products_job'" >&2; exit 2; } ;;
       video) ui_video=1 ;;
+      slim) ui_slim=1 ;;
       profile) ui_profile=1 ;;
-      *) echo "cmux-next-ios-sim.sh: test takes only=LIST, ui=LIST, duress=SPEC, coldruns=N, net=PROFILE, config=debug|demo, products=JOB, video and profile, got '$sel'" >&2; exit 2 ;;
+      *) echo "cmux-next-ios-sim.sh: test takes only=LIST, ui=LIST, duress=SPEC, coldruns=N, net=PROFILE, config=debug|demo, products=JOB, video, slim and profile, got '$sel'" >&2; exit 2 ;;
     esac
   done
   if [[ -n "$ui_products_job" ]]; then
@@ -2728,7 +2735,15 @@ else
     mkdir -p "$out/corpus"
     cp "$work/corpus/"*.typescript "$work/corpus/"*.rate "$out/corpus/" 2>/dev/null || true
   fi
-  (cd "$out" && rm -f evidence.zip && zip -qr evidence.zip . -x evidence.zip)
+  slim_out=(-x evidence.zip)
+  if [[ "$ui_slim" == 1 ]]; then
+    slim_out+=('*.app.zip' '*.mov')
+    [[ -s "$out/ui-video-small.mp4" ]] && slim_out+=(ui-video.mp4)
+    (cd "$out" && for pat in "${slim_out[@]:1}"; do
+      find . -type f -name "$pat" -exec du -k {} + 2>/dev/null
+    done | sort -rn | awk '{ printf "%d KB %s\n", $1, $2 }' > slim.txt)
+  fi
+  (cd "$out" && rm -f evidence.zip && zip -qr evidence.zip . "${slim_out[@]}")
 fi
 if [[ -z "${CMUX_IOS_CLOUD_PROOF_FILE:-}" && "${CMUX_IOS_OWNER_ACCESS_PROOF:-0}" != 1 ]]; then
   cat "$summary"
