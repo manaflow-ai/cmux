@@ -998,9 +998,11 @@ pub(super) fn assert_code(reply: &Value, code: &str) {
 include!("agent_session_observe_tests.rs");
 include!("agent_session_answers_tests.rs");
 include!("agent_session_children_tests.rs");
+include!("agent_session_wake_echo_tests.rs");
 include!("agent_session_context_tests.rs");
 include!("agent_session_media_tests.rs");
 include!("agent_session_real_acpmux_tests.rs");
+include!("agent_session_host_call_tests.rs");
 
 // MARK: Capability and trust
 
