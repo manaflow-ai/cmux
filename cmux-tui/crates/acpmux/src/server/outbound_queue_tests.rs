@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! The byte-bounded outbound queue (`outbound.rs`): nothing dropped from the middle, a reader
 //! past its bound disconnected with a typed reason, and replies counted like every other line.
 

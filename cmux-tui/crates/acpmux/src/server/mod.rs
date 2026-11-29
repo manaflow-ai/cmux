@@ -33,10 +33,10 @@ pub use windows_socket::{UnixListener, bind_unix, serve_unix};
 mod abi_down;
 mod account_sign_in;
 mod accounts;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "ack_latency_bench.rs"]
 mod ack_latency_bench;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "acp_list_tests.rs"]
 mod acp_list_tests;
 mod agent_home;
@@ -44,7 +44,7 @@ mod agent_login;
 mod agent_messages;
 mod app_assets;
 mod app_reply;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 mod attach_latency_bench;
 mod auto_gate;
 mod autocloud_enroll;
@@ -54,7 +54,7 @@ pub(crate) mod browser_workspaces;
 #[cfg(test)]
 #[path = "cancel_classes_tests.rs"]
 mod cancel_classes_tests;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "cancel_prompt_tests.rs"]
 mod cancel_prompt_tests;
 pub mod carrier;
@@ -62,25 +62,25 @@ mod change_kind;
 /// Agent byte channels (design A1, RFD 0164 B9).
 pub(crate) mod channels;
 mod chat_place;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "chat_window_activity_tests.rs"]
 mod chat_window_activity_tests;
 mod chat_windows;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "chatgpt_import_tests.rs"]
 mod chatgpt_import_tests;
 mod chats;
 mod chunk_deltas;
 pub(crate) mod client_features;
 mod client_request;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "compressed_link_tests.rs"]
 mod compressed_link_tests;
 pub(crate) mod computer_use_relay;
 pub mod conn_auth;
 pub(crate) mod conn_handover;
 mod connection_loop;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "connection_token_tests.rs"]
 mod connection_token_tests;
 pub(crate) mod connections;
@@ -91,14 +91,14 @@ pub(crate) mod dual_requests;
 mod durable_gate;
 mod ephemeral;
 mod fanout;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "fanout_encode_tests.rs"]
 mod fanout_encode_tests;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "fanout_row_tests.rs"]
 mod fanout_row_tests;
 // Which connections a hub event wakes, and what that costs at 4, 16 and 64 connections.
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "fanout_interest_tests.rs"]
 mod fanout_interest_tests;
 mod felt;
@@ -118,31 +118,31 @@ pub(crate) mod host_notice;
 pub(crate) mod host_power;
 mod http_refusal;
 mod in_flight;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "inbox_gate_tests.rs"]
 mod inbox_gate_tests;
 pub(crate) mod interest;
 mod inventory_watch;
 pub(crate) mod joined_capacity;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 mod key_route_tests;
 mod keys_relay;
 mod lane_parent;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "latency_gauges_tests.rs"]
 mod latency_gauges_tests;
 mod link_v2_serve;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "list_fit_tests.rs"]
 mod list_fit_tests;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "list_follow_link_tests.rs"]
 mod list_follow_link_tests;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "list_pending_tests.rs"]
 mod list_pending_tests;
 mod list_reply;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "list_web_page_tests.rs"]
 mod list_web_page_tests;
 pub mod local_app;
@@ -163,21 +163,21 @@ mod mesh_control_send;
 pub(crate) mod mesh_direct;
 pub mod mesh_relay;
 pub(super) mod mesh_send;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 mod message_notice_tests;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "mirror_relay_tests.rs"]
 mod mirror_relay_tests;
 mod models_fanout;
 mod move_targets;
 mod new_worktree;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 mod nodelay_tests;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "omit_time_breakdown_rows_tests.rs"]
 mod omit_time_breakdown_rows_tests;
 mod outbound;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 mod outbound_queue_tests;
 pub(crate) mod outbox;
 mod pairing;
@@ -191,7 +191,7 @@ pub(crate) mod peer_status;
 mod peer_targeted;
 pub mod peer_text;
 mod pending;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "person_prove_tests.rs"]
 mod person_prove_tests;
 mod place;
@@ -205,15 +205,15 @@ mod prompt_coach;
 mod pull_request_actions;
 pub(crate) mod queue_gauge;
 mod races;
-#[cfg(all(test, acpmux_tests_server, target_os = "linux"))]
+#[cfg(all(test, target_os = "linux"))]
 #[path = "reader_bound_bench.rs"]
 mod reader_bound_bench;
 mod redact;
 pub(crate) mod remote_guard;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "reply_size_tests.rs"]
 mod reply_size_tests;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 mod request_admission_tests;
 mod requests;
 mod review_queue;
@@ -222,35 +222,35 @@ mod run_elsewhere;
 mod secrets;
 mod send_check;
 mod send_hop;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 mod send_hop_tests;
 mod session_auth;
 mod session_files;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "session_list_pages_tests.rs"]
 mod session_list_pages_tests;
 pub(crate) mod session_patch;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "session_patch_peer_tests.rs"]
 mod session_patch_peer_tests;
 mod share_host;
 pub(crate) mod shutdown_drain;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "shutdown_drain_tests.rs"]
 mod shutdown_drain_tests;
 mod shutdown_reason;
 mod sign_in_follow;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[cfg(unix)]
 #[path = "socket_access_tests.rs"]
 mod socket_access_tests;
 pub(crate) mod ssh_carry;
 mod stream;
 mod stream_cursor;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "stream_cursor_tests.rs"]
 mod stream_cursor_tests;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "stream_prev_tests.rs"]
 mod stream_prev_tests;
 mod subsessions;
@@ -277,11 +277,11 @@ mod wake_move;
 // What one change costs the watchers at 100, 1,000 and 3,000 sessions (manual).
 #[cfg(unix)]
 mod unix_bind;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "update_cost_bench.rs"]
 mod update_cost_bench;
 // What a streamed reply costs at 32 attached event streams (manual).
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "chunk_fanout_bench.rs"]
 mod chunk_fanout_bench;
 pub mod upload_frames;
@@ -289,7 +289,7 @@ mod vault;
 mod view;
 mod vm_host;
 pub(crate) mod wait;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[cfg(unix)]
 #[path = "wake_held_tests.rs"]
 mod wake_held_tests;
