@@ -13,7 +13,7 @@ public nonisolated final class HomeDockMoveEnd: Sendable {
     @MainActor
     public static func awaited(in registry: ActionRegistry) -> HomeDockMoveEnd? {
         guard registry.isCapturingWork else { return nil }
-        let (ended, continuation) = AsyncStream<Never>.makeStream()
+        let (ended, continuation) = AsyncStream<Never>.makeStream(bufferingPolicy: .bufferingNewest(0)) // it only ends
         // task-owner: one-shot; ends with the move (or the placement's release), never holds the placement.
         registry.track(Task { for await _ in ended {}; return nil })
         return HomeDockMoveEnd(continuation)
