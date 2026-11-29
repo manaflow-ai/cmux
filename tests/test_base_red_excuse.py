@@ -14622,6 +14622,8 @@ RAW_LOG_READERS = {
     "unplaced_signature": "an unplaced log's whole-log signature, compared only on identity (UnplacedSignature)",
     "refused_at_setup": "a gate: only refuses",
     "machine_fault": "a gate: a `##[error]` line tagged `[cmux-ci machine: KIND]`; only refuses, for a rerun",
+    "tested_base_of": "the base the head's run tested, off actions/checkout's merge-ref line; only refuses "
+                      "(stale_tested_base), compares and excuses nothing",
     "checkout_death": "a gate: a checkout that died before any step of the change ran (test_reds.died_in_checkout); "
                       "only refuses, for a rerun",
     "no_verdict": "a gate: a no-verdict compile is ignored only on another pass's proof (compile_pass_at)",
@@ -18487,6 +18489,8 @@ SCANNERS = {
     "base_red_excuse.failing_annotations": lambda f: excuse.failing_annotations(f.log),
     "base_red_excuse._sub_shas": lambda f: excuse._sub_shas(f.log, []),
     "base_red_excuse.mask_shas": lambda f: excuse.mask_shas(f.log),
+    # The merge ref a head's run tested, read off actions/checkout's "HEAD is now at ... Merge X into Y" line.
+    "base_red_excuse.tested_base_of": lambda f: excuse.tested_base_of(f.log, "a" * 40),
     "base_red_excuse.normalise_error": lambda f: excuse.normalise_error(f.log),
     # A ws-check head's new failure lines, looked through for a path the PR changes (at most COMPARE_FILES_CAP).
     # A ws-check run's own base pass (tools/ws-check discount_base_reds), read off the log's lines before AT.
