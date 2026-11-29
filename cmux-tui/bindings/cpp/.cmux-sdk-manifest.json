@@ -2,8 +2,8 @@
   "files": [
     {
       "path": "include/cmux/raw/generated/commands.hpp",
-      "sha256": "39ab5f4ed5cc296402f93ea8d28065ab92e84451a6f52b793f9e03bfe03f631d",
-      "size": 43675
+      "sha256": "875693b3b14dab499cb344dcbee9c5ddf746d3da498ee1ee3fe2030da34b506f",
+      "size": 43783
     },
     {
       "path": "include/cmux/raw/generated/events.hpp",
@@ -12,17 +12,17 @@
     },
     {
       "path": "include/cmux/raw/generated/models.hpp",
-      "sha256": "348463350c0f71b3eb9ec04933b6799a31f187f443f4e230151cb1c7d69c8104",
-      "size": 372204
+      "sha256": "abe0dcc04e8ce971b261661e4f118408aa5a7180f73ca68f4a87a575d7b63f64",
+      "size": 372572
     },
     {
       "path": "src/raw/generated/protocol.cpp",
-      "sha256": "7ae6e467b37832e3aa8c817a0456bf83e1191e85cd950dcd47ae7895429a062b",
-      "size": 2390517
+      "sha256": "c4423c84bbe72688bb6e5ab79b3f821993e56a1de8f09d025a40960267dc4ba0",
+      "size": 2392653
     }
   ],
   "format": 1,
-  "ir_sha256": "fc600ef57aad905b17e65a7a1f953ef91c333f1d843088d66827c92fc62b9b08",
+  "ir_sha256": "c9475fc64004768ccfa758006feb4fc1af4d065853f970a221cfb8cfc3e4f535",
   "language": "cpp",
   "mux_protocol": 12,
   "schema_version": 2
