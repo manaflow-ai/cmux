@@ -98,7 +98,7 @@ async fn watchers_of_one_record_build_its_row_once() {
     assert!(built <= RECORDS, "{built} rows built for {RECORDS} records to {WATCHERS} watchers");
 }
 
-// getrusage is unix-only; the bench that reads it runs on a fleet Mac.
+// getrusage is not in libc for windows-gnu, so the CPU reader and the bench that reads it are unix-only.
 #[cfg(unix)]
 fn cpu_seconds() -> f64 {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
