@@ -149,6 +149,9 @@ FAKE_CAPACITY_FILE=<path>: while <path> exists, every prompt, `/compact` too, fa
 error, in turn the provider's 529 overloaded, the SR2 gateway's 503 "no non-exhausted accounts"
 and the worker gateway's 502 "at its call limit": an overload storm. Each prompt's text is appended
 to <path>.seen, one JSON string per line, so a test sees what reached the model.
+FAKE_PROMPT_ERROR=<message>: every prompt fails with <message> as its error, as a harness's
+model call that came back with that error (a capture shows the pane's card for one exact error,
+scripts/cmux-next/media/states/turn-failure-gateway-stalled.json).
 FAKE_QUIT_429_FILE=<path>: while <path> exists, an agent started on a chat's conversation
 (session/load) answers the load, then, idle, prints <path>'s line on stderr and exits 0 on its own,
 as a CLI does that quits on its account's 429 between turns (`quit-after:` once, this at every start).
@@ -198,8 +201,39 @@ failed_digest = set()
 # Sessions whose "net-down" prompt cut the connection for good (auto-resume tests).
 net_down = set()
 # "rate-fail-n:N:ERROR" fails the session's turns with ERROR until N of them failed, whatever
-# their text (acpmux's continuations included); the next one runs.
+# their text (acpmux's continuations included); the next one runs. The count outlives this
+# process (a file under ACPMUX_HOME, as the outage it stands for does): acpmux may restart the
+# agent before a retry (`hub/stale_host_respawn.rs` `end_refused_before_retry`), and a gateway
+# that is down stays down for the fresh one. The file is named by acpmux's chat id
+# (ACPMUX_SESSION_ID, the same across restarts); this agent's own ids ("fake-1") repeat across
+# chats. Without that id the count stays in this process.
 rate_failures = {}
+
+
+def rate_failures_file(sid):
+    chat = os.environ.get("ACPMUX_SESSION_ID")
+    if not chat:
+        return None
+    home = os.environ.get("ACPMUX_HOME") or os.path.expanduser("~")
+    return os.path.join(home, "fake-agent-rate-failures", f"{chat}-{sid}.json")
+
+
+def rate_failures_load(sid):
+    path = rate_failures_file(sid)
+    if path and sid not in rate_failures:
+        try:
+            with open(path) as f:
+                rate_failures[sid] = json.load(f)
+        except (OSError, ValueError):
+            pass
+
+
+def rate_failures_save(sid):
+    path = rate_failures_file(sid)
+    if path:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            json.dump(rate_failures[sid], f)
 # Sessions whose "net-flaky" prompt left one more prompt to fail (auto-resume tests).
 net_flaky = set()
 next_id = 100
@@ -244,6 +278,21 @@ FAKE_SENT_LOG = os.environ.get("FAKE_SENT_LOG")
 # far, the entry, on top of what earlier turns spent): the spend burn-rate warnings' bench
 # (hub/spend_burn.rs).
 FAKE_USAGE_UPDATES = json.loads(os.environ["FAKE_USAGE_UPDATES"]) if os.environ.get("FAKE_USAGE_UPDATES") else None
+# FAKE_CALL_USAGE=<output tokens>: a "ticking:N:MS" turn sends, after each tick, one model call's own
+# usage as acpmux's Claude Code reader marks it (claude_stdio/prompt_cache.rs: `_meta.acpmux.call`,
+# `outputTokens`), so a client sees the running turn's tokens grow mid-turn, before its answer (the
+# live line's count, agentPane.display.liveLineTokens; hub_integration/turn_cost.rs).
+FAKE_CALL_USAGE = int(os.environ["FAKE_CALL_USAGE"]) if os.environ.get("FAKE_CALL_USAGE") else None
+
+
+def call_usage(sid, call):
+    """Model call CALL's (from 0) marked usage update for session SID, FAKE_CALL_USAGE tokens out."""
+    used = 12_000 + call * (FAKE_CALL_USAGE + 400)
+    update(sid, {"sessionUpdate": "usage_update", "used": used, "size": 200_000, "inputTokens": 400,
+                 "cachedReadTokens": used - 400, "cachedWriteTokens": 0, "outputTokens": FAKE_CALL_USAGE,
+                 "contextTokens": used + FAKE_CALL_USAGE, "_meta": {"acpmux": {"call": True}}})
+
+
 # FAKE_USAGE_UPDATES: each prompt request's session, and each session's cumulative cost.
 prompt_sessions = {}
 session_spent = {}
@@ -839,6 +888,9 @@ def handle_prompt(rid, params):
         return
     if os.environ.get("FAKE_UPSTREAM_URL"):
         return upstream_turn(rid, sid, text)
+    if os.environ.get("FAKE_PROMPT_ERROR"):
+        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": os.environ["FAKE_PROMPT_ERROR"]}})
+        return
     cap_file = os.environ.get("FAKE_CAPACITY_FILE")
     if cap_file:
         with open(cap_file + ".seen", "a") as seen:
@@ -944,11 +996,13 @@ def handle_prompt(rid, params):
         return
     # Recovery fixtures: preserve the session, fail the first turn with the supplied
     # provider error, then answer the continuation normally.
+    rate_failures_load(sid)
     if text.startswith("rate-fail-n:") and sid not in rate_failures:
         _, n, error = text.split(":", 2)
         rate_failures[sid] = [int(n), error]
     if sid in rate_failures and rate_failures[sid][0] > 0:
         rate_failures[sid][0] -= 1
+        rate_failures_save(sid)
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": rate_failures[sid][1]}})
         return
     # "interim-then-final: A | B" says A, calls a tool, then ends the turn saying B: a turn whose
@@ -2331,6 +2385,8 @@ def handle_prompt(rid, params):
                 cancelled.discard(sid)
                 return
             update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"tick{i} "}})
+            if FAKE_CALL_USAGE is not None:
+                call_usage(sid, i)
             time.sleep(ms / 1000)
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
@@ -2366,6 +2422,18 @@ def handle_prompt(rid, params):
 # FAKE_MODE_OPTION=1: a harness whose mode is its "mode" config option (with FAKE_NO_MODES=1, its
 # only mode): normal, strict or full-access, per session.
 MODE_OPTION = {}
+
+
+# FAKE_COLLAB=1: Codex's `collaboration_mode` option (default or plan) beside its modes, per session.
+COLLAB = {}
+
+
+def collab_options(sid):
+    return [{"id": "model", "name": "Model", "type": "select", "currentValue": "m1",
+             "options": [{"value": "m1", "name": "m1"}, {"value": "m2", "name": "m2"}]},
+            {"id": "collaboration_mode", "name": "Collaboration", "type": "select",
+             "currentValue": COLLAB.get(sid, "default"),
+             "options": [{"value": v, "name": v} for v in ("default", "plan")]}]
 
 
 def mode_options(sid):
@@ -2710,6 +2778,8 @@ def main():
             }
             if os.environ.get("FAKE_MODE_OPTION") == "1":
                 result["configOptions"] = mode_options(new_sid)
+            if os.environ.get("FAKE_COLLAB") == "1":
+                result["configOptions"] = collab_options(new_sid)
             # FAKE_PI_MODES=1: pi-acp 0.0.33's answer: its thinking levels as its `thought_level`
             # option and, for clients older than config options, again as ACP `modes`.
             if os.environ.get("FAKE_PI_MODES") == "1":
@@ -2943,6 +3013,10 @@ def main():
                     send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": None}})
                     continue
                 send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": mode_options(params.get("sessionId"))}})
+                continue
+            if os.environ.get("FAKE_COLLAB") == "1" and params.get("configId") == "collaboration_mode":
+                COLLAB[params.get("sessionId")] = v
+                send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": collab_options(params.get("sessionId"))}})
                 continue
             send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": [{"id": "model", "name": "Model", "type": "select", "currentValue": v, "options": []}]}})
         elif m == "session/prompt":

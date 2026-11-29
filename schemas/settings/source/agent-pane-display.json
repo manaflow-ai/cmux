@@ -1409,37 +1409,6 @@
           ]
         },
         {
-          "key": "agentPane.display.sessionInfo.sections.carried",
-          "name": "sessionInfoShowsCarried",
-          "note": "Whether Session Info (the chat's thread details) shows its Carried memory section (webviews/src/agent-session/acpmux/session-info/shownSections.ts). On by default: off, the section is not drawn at all.",
-          "title": {
-            "key": "settings.agentPane.display.sessionInfo.sections.carried",
-            "text": "Session Info: Carried memory"
-          },
-          "help": {
-            "key": "settings.agentPane.display.sessionInfo.sections.carried.help",
-            "text": "The MCP servers and carried the chat has."
-          },
-          "kind": "toggle",
-          "default": true,
-          "keywords": [
-            "agent",
-            "chat",
-            "acp",
-            "display",
-            "session",
-            "info",
-            "thread",
-            "details",
-            "section",
-            "show",
-            "hide",
-            "carried",
-            "memory",
-            "instructions"
-          ]
-        },
-        {
           "key": "agentPane.display.environment.placement",
           "name": "environmentPlacement",
           "note": "The machine and folder chip below the tab row (webviews/.../header/EnvironmentLine.tsx).",
@@ -1876,6 +1845,57 @@
           ]
         },
         {
+          "key": "agentPane.display.liveLineTokens",
+          "name": "liveLineTokens",
+          "note": "The running turn's tokens after the live line's time (conversation/Thinking.tsx, conversation/liveLineTokens.ts). The count is direct.ts `turnTokens`, the output acpmux's per-call usage reports (claude_stdio/prompt_cache.rs). Off is the default line, which left tokens out since cmux#42247; One count is \"47.4K out\", the reference desktop app's live line (parity: hq docs/findings/2026-11-27-look-app-parity.md C2); Out and in is \"↓ 47.4K out ↑ 2.7M in\". Leo, 2026-11-27: \"and likewise i hope y'all looked at allll the featuresets and animations and whatnot of those apps to go...\"",
+          "title": {
+            "key": "settings.agentPane.display.liveLineTokens",
+            "text": "Tokens on the Working Line"
+          },
+          "help": {
+            "key": "settings.agentPane.display.liveLineTokens.help",
+            "text": "Show how many tokens a running turn has written so far, after its time."
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "off",
+              "title": {
+                "key": "settings.choice.agentChatLiveLineTokensOff",
+                "text": "Off"
+              }
+            },
+            {
+              "value": "total",
+              "title": {
+                "key": "settings.choice.agentChatLiveLineTokensTotal",
+                "text": "One count"
+              }
+            },
+            {
+              "value": "split",
+              "title": {
+                "key": "settings.choice.agentChatLiveLineTokensSplit",
+                "text": "Out and in"
+              }
+            }
+          ],
+          "default": "off",
+          "keywords": [
+            "agent",
+            "chat",
+            "acp",
+            "display",
+            "status",
+            "working",
+            "live",
+            "tokens",
+            "usage",
+            "count",
+            "output"
+          ]
+        },
+        {
           "key": "agentPane.display.statusVerbs.custom",
           "name": "statusVerbsCustom",
           "title": {
@@ -2063,6 +2083,38 @@
             "width",
             "animation",
             "claude"
+          ]
+        },
+        {
+          "key": "agentPane.display.thinking.shimmerSteps",
+          "name": "thinkingShimmerSteps",
+          "note": "Default off: 0 keeps today's eased continuous band. A look sets it to step the band in that many even jumps a pass, as its reference app does.",
+          "title": {
+            "key": "settings.agentPane.display.thinking.shimmerSteps",
+            "text": "Shimmer Steps"
+          },
+          "help": {
+            "key": "settings.agentPane.display.thinking.shimmerSteps.help",
+            "text": "Moves the continuous shimmer in this many even steps a pass. 0 glides it smoothly."
+          },
+          "kind": "number",
+          "range": {
+            "min": 0,
+            "max": 120,
+            "step": 1,
+            "unit": "count",
+            "placeholder": 0
+          },
+          "default": 0,
+          "keywords": [
+            "agent",
+            "chat",
+            "acp",
+            "display",
+            "thinking",
+            "shimmer",
+            "steps",
+            "animation"
           ]
         },
         {
@@ -2579,6 +2631,26 @@
             "shell"
           ],
           "page_hidden": "a list of preset names and rule objects, edited in cmux-next.json"
+        },
+        {
+          "key": "experiments.chat_render_pipeline",
+          "name": "chatRenderPipeline",
+          "title": {
+            "key": "settings.experiments.chat_render_pipeline",
+            "text": "Chat Render Pipeline"
+          },
+          "help": {
+            "key": "settings.experiments.chat_render_pipeline.help",
+            "text": "Skip rendering offscreen rows from completed turns while keeping their place in the chat."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "experiment",
+            "chat",
+            "render",
+            "scroll"
+          ]
         },
         {
           "key": "agentPane.display.layout.messages",
