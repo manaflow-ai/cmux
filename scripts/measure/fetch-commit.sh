@@ -34,7 +34,7 @@ measure_fetch_commit() {
   # A partial clone whose promisor is broken (a removed step bundle, a half-written pack) fails every plain fetch with
   # "could not fetch ... from promisor remote" or "invalid index-pack output": the thin pack names delta bases this
   # checkout cannot read. --refetch ignores the local objects and takes whole ones, so it does not lean on them (the
-  # look of cmux#64221 died that way twice on cmux18, steps debd78f3 and e55f7d29, 2026-11-29).
+  # look of cmux#64221 died that way twice on a fleet Mac, steps debd78f3 and e55f7d29, 2026-11-29).
   for remote in origin "${CMUX_MEASURE_FETCH_URL:-https://github.com/manaflow-ai/cmux.git}"; do
     [[ "$remote" == origin ]] && ! git -C "$root" remote get-url origin >/dev/null 2>&1 && continue
     why="$(git -C "$root" -c gc.auto=0 -c maintenance.auto=false fetch -q --refetch --no-tags --no-recurse-submodules \
