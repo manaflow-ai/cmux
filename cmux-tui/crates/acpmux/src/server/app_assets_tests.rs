@@ -9,6 +9,7 @@ fn app_assets_paths_are_only_production_outputs() {
         "/app/pane.css",
         "/app/pane-copy.css",
         "/app/chunks/chunk-AB12.js",
+        "/app/chunks/c/chunk-AB12.js",
         "/app/locales/zh-Hant.js",
         "/app/highlight-worker.js",
         "/app/image-worker.js",
@@ -30,6 +31,11 @@ fn app_assets_paths_are_only_production_outputs() {
         "/app/locales/",
         "/app//pane.js",
         "/app/chunks/a/b.js",
+        "/app/chunks/c/a/b.js",
+        "/app/chunks/c/.hidden.js",
+        "/app/chunks/c/x.css",
+        "/app/chunks/c/",
+        "/app/locales/c/x.js",
     ] {
         assert!(asset(path).is_none(), "{path}");
     }

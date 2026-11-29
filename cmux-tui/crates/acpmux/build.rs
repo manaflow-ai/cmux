@@ -54,7 +54,11 @@ fn browser_assets() -> Result<()> {
 /// instead of shipping unreachable.
 fn pane_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
     let mut files = Vec::new();
-    for subdir in ["", "chunks", "locales"] {
+    // chunks/c: the classic copies of the lazy chunks (classicScript.mjs), when the builder wrote them.
+    for subdir in ["", "chunks", "chunks/c", "locales"] {
+        if subdir == "chunks/c" && !root.join(subdir).is_dir() {
+            continue;
+        }
         let folder = root.join(subdir);
         println!("cargo:rerun-if-changed={}", folder.display());
         for entry in std::fs::read_dir(&folder)? {
@@ -64,7 +68,9 @@ fn pane_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
                 .to_str()
                 .ok_or_else(|| Error::other(format!("non-UTF-8 name in {}", folder.display())))?;
             let kind = entry.file_type()?;
-            if subdir.is_empty() && kind.is_dir() && matches!(name, "chunks" | "locales") {
+            if (subdir.is_empty() && kind.is_dir() && matches!(name, "chunks" | "locales"))
+                || (subdir == "chunks" && kind.is_dir() && name == "c")
+            {
                 continue;
             }
             let relative =
