@@ -27,10 +27,10 @@ mod drill_start;
 mod folder;
 #[path = "fresh_tests.rs"]
 mod fresh;
-#[path = "recover_tests.rs"]
-mod recover;
 #[path = "no_connection_tests.rs"]
 mod no_connection;
+#[path = "recover_tests.rs"]
+mod recover;
 #[path = "refusal_tests.rs"]
 mod refusal_tests;
 #[path = "send_wait_tests.rs"]
