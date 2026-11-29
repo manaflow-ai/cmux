@@ -44,11 +44,14 @@ from fnmatch import fnmatch
 import json
 import os
 from pathlib import Path, PurePosixPath
+import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 
@@ -384,17 +387,77 @@ def job(tree: Tree, entry: dict, reach: set[str]) -> dict:
 STALE_LOCK_HINT = "--locked was passed"
 
 
+# A test binary that prints nothing for this long is hung, not slow: cmux-next-ios/rust's services_over_webrtc and
+# roaming.rs's blackout tests printed "has been running for over 60 seconds" and then nothing until the job's
+# 45-minute timeout cancelled it (jobs 141040688725, 141077610801, 141103478077, 141220251141; 2026-11-28/29). The
+# slowest green binary in those logs took 131 s. Only the test phase is watched: a cold compile can be quiet longer.
+TEST_STALL_S = 600
+TEST_PHASE = re.compile(r"^\s*(Running|Doc-tests) ")
+LONG_TEST = re.compile(r"^test (\S+) has been running for over \d+ seconds")
+TEST_DONE = re.compile(r"^test (\S+) \.\.\. ")
+
+
+def test_stall_s(env: dict[str, str]) -> float:
+    try:
+        return float(env.get("RUST_WORKSPACES_TEST_STALL_S", "") or TEST_STALL_S)
+    except ValueError:
+        return TEST_STALL_S
+
+
 def run_cargo(command: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, list[str]]:
-    """Run COMMAND with its output passed on as it comes. Returns its exit code and the stderr lines that name a
-    lock cargo refused to update under --locked: the only lines a failed run's cause needs."""
-    refusals = []
-    with subprocess.Popen(command, cwd=cwd, env=env, stderr=subprocess.PIPE, text=True, errors="replace") as proc:
-        for line in proc.stderr:
+    """Run COMMAND with its output passed on as it comes. Returns its exit code and the lines that name a lock cargo
+    refused to update under --locked: the only lines a failed run's cause needs. Once cargo runs test binaries, a
+    silence of test_stall_s() ends it red, naming the tests still running, instead of waiting out the job."""
+    refusals: list[str] = []
+    stall_s = test_stall_s(env)
+    lines: queue.Queue[str | None] = queue.Queue()
+    with subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                          errors="replace", start_new_session=True) as proc:
+        def pump() -> None:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                lines.put(line)
+            lines.put(None)
+        threading.Thread(target=pump, daemon=True).start()
+        testing = False
+        long_running: dict[str, None] = {}
+        while True:
+            try:
+                line = lines.get(timeout=stall_s if testing else None)
+            except queue.Empty:
+                names = ", ".join(long_running) or "the test binary that was running"
+                print(f"::error title=rust-workspaces test hang::no output for {stall_s:.0f} s while testing; "
+                      f"still running: {names}. Stopped so the job ends red instead of at its timeout.", flush=True)
+                stop_group(proc)
+                proc.wait()
+                return 124, refusals
+            if line is None:
+                break
             sys.stderr.write(line)
             sys.stderr.flush()
             if STALE_LOCK_HINT in line:
                 refusals.append(line)
+            if TEST_PHASE.match(line):
+                testing = True
+            if long := LONG_TEST.match(line):
+                long_running[long.group(1)] = None
+            elif done := TEST_DONE.match(line):
+                long_running.pop(done.group(1), None)
         return proc.wait(), refusals
+
+
+def stop_group(proc: subprocess.Popen) -> None:
+    """SIGTERM COMMAND's process group (cargo and the test binary it runs), SIGKILL whatever is left after 10 s."""
+    for sig, grace in ((signal.SIGTERM, 10), (signal.SIGKILL, 5)):
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            return
+        try:
+            proc.wait(timeout=grace)
+            return
+        except subprocess.TimeoutExpired:
+            continue
 
 
 def warnings_soft(command: list[str], repo: Path) -> list[str]:
