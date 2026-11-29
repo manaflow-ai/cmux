@@ -1187,6 +1187,10 @@ path = "tests/test_ci_router_ios_fast_skip.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_cef_shim_compile_route.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_router_web_exact.py"
 lane = "linux-guard"
 
