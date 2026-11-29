@@ -2021,7 +2021,8 @@ def cmd_judge(args: argparse.Namespace) -> int:
         return 1
     # The probe ran one suite job (or the whole suite when the red job had no manifest id):
     # its verdict is the job with the red job's name, else the worst of the suite's jobs.
-    conclusion = probe_conclusion(verdicts, probe, steps_of(args.run_id))
+    # step_memo[args.run_id] holds the steps of `jobs` (the reused run's, when reuse is set): no extra read of this run.
+    conclusion = probe_conclusion(verdicts, probe, step_memo[args.run_id])
     if state is None and probe.only.startswith(LONE_PREFIX) and not conclusion and suite_ran(verdicts, probe):
         # The id-less red job did not run without the rest of its suite (it needs a gated job, or its condition wants
         # `only` empty): this probe and the rest of its chain run the whole suite, as every such probe did before.
