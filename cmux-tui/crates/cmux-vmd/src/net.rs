@@ -258,6 +258,18 @@ fn egress_rules(egress: &Egress) -> Result<String> {
     })
 }
 
+/// Let guests open TCP connections to the host on `port` (the credential proxy), from their own
+/// veth only: the input chain otherwise drops every new connection a guest makes to the host.
+pub async fn allow_guest_port(port: u16) -> Result<()> {
+    nft(&guest_port_rule(port), None).await
+}
+
+fn guest_port_rule(port: u16) -> String {
+    format!(
+        "insert rule inet {TABLE} input iifname \"vmdh*\" tcp dport {port} ct state new accept\n"
+    )
+}
+
 /// Point `slot`'s veth at a chain holding `egress`'s rules (replacing any earlier policy).
 pub async fn apply_egress(slot: &Slot, egress: &Egress) -> Result<()> {
     let (chain, ifname) = (slot.chain(), slot.host_if());
