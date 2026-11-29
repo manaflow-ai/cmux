@@ -933,6 +933,14 @@ def trusted_base_reds(repo: Path, base: str, workspace: dict[str, str]) -> tuple
     if not isinstance(doc, dict) or doc.get("version") != VERDICT_VERSION or doc.get("complete") is not True:
         return {}, ""
     sha = str(doc.get("sha") or "")
+    # A verdict from after the base (the newest one, read while a PR's base is older) says nothing of the base: the
+    # red it records may have landed after it, and its file ids match the base's whenever the red's own files are
+    # older than both. clippy-base-seed.sh reads the newest at or before the base; this keeps any other one out.
+    if not sha or subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, base],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+        print(f"cmux-tui-clippy-changed: the verdict at {sha[:12] or '?'} is not at or before the base "
+              f"{base[:12]}; trusting none of it", flush=True)
+        return {}, ""
     members = set(workspace.values())
     trusted: dict[str, dict] = {}
     for name, row in (doc.get("red") or {}).items():
@@ -952,7 +960,7 @@ def trusted_base_reds(repo: Path, base: str, workspace: dict[str, str]) -> tuple
         # clippy-changed steps in 3.8 h (17.6 job-h), each after ~580 s, though the verdict recorded it. A red
         # whose own files are unchanged at the base still stands there: the files that fail are the same, and a
         # fix that leaves them alone (a revert of what they call) is caught by the next seed, which replaces this
-        # verdict at most SEED_INTERVAL_MINUTES later.
+        # verdict at most SEED_INTERVAL_MINUTES (30) later.
         files = row.get("file_oids")
         if isinstance(files, dict) and files and all(files.values()):
             try:

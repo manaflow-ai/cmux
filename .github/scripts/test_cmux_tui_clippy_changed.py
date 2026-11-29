@@ -527,6 +527,17 @@ class ClippyChangedTests(unittest.TestCase):
         want = self.git("rev-parse", "HEAD:cmux-tui/crates/d/src/lib.rs").strip()
         self.assertEqual(oids, {"cmux-tui/crates/c/../d/src/lib.rs": want, "cmux-tui/crates/d/src/lib.rs": want})
 
+    def test_a_verdict_from_after_the_base_is_not_trusted(self) -> None:
+        # 2026-11-29: 6 of 16 sampled base-red steps read a verdict newer than their base (the job took the newest).
+        # A red that landed after the base is not the base's, though its files' ids can match the base's.
+        self.change("cmux-tui/crates/b/src/lib.rs")
+        verdict = self.record_verdict("crates/d/src/lib.rs")  # recorded at a commit after self.base
+        self.change("cmux-tui/crates/a/src/lib.rs", "pub fn again() {}\n")
+        result = self.run_check("--base", self.base, env_extra={"CMUX_CLIPPY_BASE_VERDICT": str(verdict)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("is not at or before the base", result.stdout)
+        self.assertNotIn("not linted (red on the base)", result.stdout)
+
     def test_an_older_verdict_whose_inputs_changed_since_is_not_trusted(self) -> None:
         verdict = self.record_verdict("crates/d/src/lib.rs")
         self.change("cmux-tui/crates/d/src/lib.rs", "pub fn fixed() {}\n")  # the red file itself moves on the base
