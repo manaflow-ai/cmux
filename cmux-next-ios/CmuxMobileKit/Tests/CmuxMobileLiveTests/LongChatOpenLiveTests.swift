@@ -336,17 +336,25 @@ import Testing
         store.loadEarlier()
         await Self.waitUntil { requests.count("_acpmux/events") == 1 && !store.isLoadingEarlier }
         #expect(store.hasEarlierHistory, "a failed read ended older history")
-        // A second of asks, one every 5 ms (a scroll step or reload each): reads go out 250 ms
-        // and 750 ms after the first failure at the soonest, so at most three in all; with no
-        // delay it was one per ask. A busy run only spaces them further.
+        // Asks one every 5 ms (a scroll step or reload each) until the read after the delay goes
+        // out: with no delay the very next ask read again, so a burst shows here. A busy run only
+        // makes the wait longer; the read is awaited, not given a fixed second (a loaded runner
+        // let a fixed second pass before the 250 ms retry's request arrived).
+        let deadline = ContinuousClock.now + .seconds(30)
+        while requests.count("_acpmux/events") < 2, ContinuousClock.now < deadline {
+            store.loadEarlier()
+            try await Task.sleep(for: .milliseconds(5)) // test: a scroll step's spacing
+        }
+        #expect(requests.count("_acpmux/events") == 2, "an ask after the delay never read again")
+        // That read fails too, so the next waits 500 ms from its failure, which lands after its
+        // request: 400 ms more of asks send nothing, however slow the run.
         let start = ContinuousClock.now
-        while start.duration(to: .now) < .seconds(1) {
+        while start.duration(to: .now) < .milliseconds(400) {
             store.loadEarlier()
             try await Task.sleep(for: .milliseconds(5)) // test: a scroll step's spacing
         }
         let reads = requests.count("_acpmux/events")
-        #expect(reads >= 2, "an ask after the delay never read again")
-        #expect(reads <= 3, "\(reads) older reads in a second after a failure")
+        #expect(reads == 2, "\(reads) older reads where the doubled delay allows 2")
     }
 
     /// A chat that closes while an older read is on the wire (a slow link, a quiet Mac) stops
