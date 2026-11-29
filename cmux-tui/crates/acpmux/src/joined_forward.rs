@@ -80,6 +80,11 @@ pub(crate) fn ensure() -> Option<u16> {
     Some(bound)
 }
 
+/// A sandboxed chain's `ANTHROPIC_BASE_URL` for the forwarder on `port`.
+pub(crate) fn base_url(port: u16) -> String {
+    format!("http://127.0.0.1:{port}")
+}
+
 /// The joined hub now, through the egress proxy that fills the machine credential.
 fn joined_upstream() -> Option<Upstream> {
     let join = crate::joined_model_plane::now()?;
