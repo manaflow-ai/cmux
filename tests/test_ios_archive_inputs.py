@@ -8,12 +8,21 @@ on a full checkout and fails the archive with "Build input files cannot be found
 device-glyph generator in Packages/Shared/CmuxDeviceHub did that, and every INTERNAL build
 failed from 2026-11-29 06:43Z (run 46235967832).
 
+Patching the two lists (#67207) did not make the builds green: ARCHIVE_PATHS is read from the
+builder branch, so a new input reaches the archive only after that branch moves, and the next
+plugin to read a repo file would break it again. Leo, 2026-11-29: "clearly, we need to design the
+codebase better." So the rule is now at the cause: a package the iPhone app builds reads nothing
+outside its own folder, in its Package.swift or its plugins (`.package(path:)` excepted: the walk
+follows those, and each package they name is held to the same rule). Generated inputs are checked
+in beside the sources, with a staleness test here (the device-glyph table).
+
 This walks the local packages the iPhone app builds (project.yml's packages, then each
-Package.swift's `.package(path:)`, transitively), reads every plugin source's repo inputs, and
-checks both lists cover them.
+Package.swift's `.package(path:)`, transitively), fails on any path that leaves a package, and
+still checks both lists cover any plugin input, should one ever be allowed again.
 """
 from __future__ import annotations
 
+import importlib.util
 import os
 import re
 import unittest
@@ -23,6 +32,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "cmux-next-ios/scripts/testflight-build.sh"
 WORKFLOW = ROOT / ".github/workflows/ios-internal-nightly.yml"
 PROJECT_YML = ROOT / "cmux-next-ios/project.yml"
+
+GLYPH_GENERATOR = ROOT / "scripts/cmux-next/gen-device-glyph-swift.py"
 
 PACKAGE_PATH = re.compile(r'\.package\(\s*path:\s*"([^"]+)"')
 REPO_VAR = re.compile(r'let\s+(\w+)\s*=\s*\w+\.appending\((?:path:\s*)?"((?:\.\./)+)"\)')
@@ -92,12 +103,67 @@ def plugin_inputs(pkg: Path) -> list[tuple[Path, str]]:
     return found
 
 
+# A string literal that climbs out of the folder it is resolved against, or a call that does.
+ESCAPE = re.compile(r'"[^"\n]*\.\./[^"\n]*"|\b(?:removingLastComponent|deletingLastPathComponent)\b')
+
+
+# The manifest's own folder (`URL(fileURLWithPath: #filePath).deletingLastPathComponent()`) stays inside.
+PACKAGE_ROOT_IDIOM = re.compile(r'#filePath\)\.deletingLastPathComponent\(\)(?!\.deletingLastPathComponent)')
+
+
+def escapes(text: str, *, manifest: bool) -> list[tuple[int, str]]:
+    """(line, text) for each place a Package.swift or plugin source reaches outside its package."""
+    out = []
+    for n, line in enumerate(text.splitlines(), 1):
+        code = line.split("//", 1)[0]
+        if manifest and PACKAGE_PATH.search(code):
+            continue
+        if ESCAPE.search(PACKAGE_ROOT_IDIOM.sub("", code)):
+            out.append((n, line.strip()))
+    return out
+
+
+def package_escapes(pkg: Path) -> list[str]:
+    found = []
+    sources = [(pkg / "Package.swift", True), *((src, False) for src in sorted((pkg / "Plugins").glob("**/*.swift")))]
+    for src, manifest in sources:
+        for n, line in escapes(src.read_text(), manifest=manifest):
+            found.append(f"{os.path.relpath(src, ROOT)}:{n}: reads outside {os.path.relpath(pkg, ROOT)}: {line}")
+    return found
+
+
+# #43444's plugin, as it shipped: the detector must catch it.
+PLUGIN_43444 = """
+        let root = context.package.directory
+        let repo = root.appending("../../../")
+        let script = repo.appending("scripts/cmux-next/gen-device-glyph-swift.py")
+"""
+
+
 class ArchiveInputsTests(unittest.TestCase):
-    def test_walk_reaches_the_device_hub_plugin(self) -> None:
-        # The extractor finds the plugin that broke the builder, so an empty walk can't pass.
-        inputs = {rel for pkg in ios_packages() for _, rel in plugin_inputs(pkg)}
-        self.assertIn("webviews/src/ui/deviceGlyphKinds.json", inputs)
-        self.assertIn("scripts/cmux-next/gen-device-glyph-swift.py", inputs)
+    def test_walk_reaches_the_device_hub(self) -> None:
+        # The walk finds the package that broke the builder, so an empty walk can't pass.
+        self.assertIn(ROOT / "Packages/Shared/CmuxDeviceHub", ios_packages())
+
+    def test_no_ios_package_reads_outside_itself(self) -> None:
+        found = [line for pkg in ios_packages() for line in package_escapes(pkg)]
+        self.assertEqual(found, [], "\n" + "\n".join(found) + "\nCheck the input in under the package"
+                         " (a generated file with a staleness test, as DeviceGlyphKind.generated.swift) instead.")
+
+    def test_detector_catches_the_43444_plugin(self) -> None:
+        self.assertEqual([n for n, _ in escapes(PLUGIN_43444, manifest=False)], [3])
+        self.assertEqual(escapes('.package(path: "../CmuxEgress"),', manifest=True), [])
+        self.assertEqual(len(escapes('.binaryTarget(name: "X", path: "../../x.xcframework"),', manifest=True)), 1)
+        self.assertEqual(escapes('// see ../../scripts', manifest=True), [])
+        self.assertEqual(escapes('let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()', manifest=True), [])
+        self.assertEqual(len(escapes('URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()', manifest=True)), 1)
+
+    def test_checked_in_glyph_table_is_current(self) -> None:
+        spec = importlib.util.spec_from_file_location("gen_device_glyph_swift", GLYPH_GENERATOR)
+        gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gen)
+        self.assertEqual(gen.CHECKED_IN.read_text(), gen.render(gen.load(gen.TABLE)),
+                         f"{gen.CHECKED_IN.relative_to(ROOT)} is stale: python3 {GLYPH_GENERATOR.relative_to(ROOT)} --write-checked-in")
 
     def test_every_plugin_input_is_archived(self) -> None:
         script, archive = script_paths(), archive_paths()

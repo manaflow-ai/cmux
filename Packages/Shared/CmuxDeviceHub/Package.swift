@@ -29,8 +29,9 @@ let package = Package(
         .package(path: "../CmuxEgress"),
     ],
     targets: [
-        .plugin(name: "DeviceGlyphGeneratorPlugin", capability: .buildTool(), path: "Plugins/DeviceGlyphGeneratorPlugin"),
-        .target(name: "CmuxDeviceHub", dependencies: [.product(name: "CmuxEgress", package: "CmuxEgress")], swiftSettings: swiftSettings, plugins: ["DeviceGlyphGeneratorPlugin"]),
+        .target(name: "CmuxDeviceHub", dependencies: [.product(name: "CmuxEgress", package: "CmuxEgress")], swiftSettings: swiftSettings),
+        // DeviceGlyphKind.generated.swift is checked in, not made by a build plugin: a package the iPhone
+        // archive builds reads nothing outside this folder (tests/test_ios_archive_inputs.py).
         .testTarget(name: "CmuxDeviceHubTests", dependencies: ["CmuxDeviceHub"], swiftSettings: swiftSettings),
     ]
 )
