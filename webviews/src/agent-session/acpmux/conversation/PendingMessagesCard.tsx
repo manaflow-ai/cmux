@@ -8,7 +8,8 @@
 // and the row estimator reads it; Find opens it for a match in one of its messages. It opens at
 // once, never fading in.
 import { useContext, useId, useLayoutEffect, useMemo, type ReactNode } from "react";
-import { useT } from "../i18n";
+import { usePaneLanguage, useT } from "../i18n";
+import { intl } from "../../../ui/intl";
 import type { AcpmuxRow } from "../model";
 import { PromptMarksSession } from "../threadMinimap/promptMarks";
 import { FindReveal } from "./chatFind";
@@ -34,6 +35,7 @@ export function PendingMessagesCard({
   renderMessage(message: AcpmuxRow): ReactNode;
 }) {
   const t = useT();
+  const language = usePaneLanguage();
   const session = useContext(PromptMarksSession);
   // One open-state store (useDisclosure.ts): a click is one transition of the transcript's owner.
   const { open, set: show } = useDisclosure({ message: row.id, sessionId: session });
@@ -99,7 +101,7 @@ export function PendingMessagesCard({
             }),
           )}
           count={count}
-          senders={names.join(", ")}
+          senders={intl.ListFormat(language, { type: "conjunction" }).format(names)}
           open={open}
           bodyId={bodyId}
           onToggle={() => {
