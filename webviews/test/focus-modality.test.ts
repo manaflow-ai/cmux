@@ -380,7 +380,6 @@ describe("detectors", () => {
     // A command the app's key router took never reached the page as a key: it drops the ring first.
     for (const [file, call] of [
       ["src/pages/shared/pageStreams.ts", /\(data\) => \{(?:\s*\/\/.*)*\s*dismissFocusRing\(\);\s*onCommand\(data\);/],
-      // The pane's command handler moved with its snapshot effect (#50902).
       [
         "src/agent-session/acpmux/pane/paneSnapshot.ts",
         /command\(name, sessionId\) \{(?:\s*\/\/.*)*\s*dismissFocusRing\(\);/,

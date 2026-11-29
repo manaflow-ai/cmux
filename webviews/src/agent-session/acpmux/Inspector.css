@@ -144,7 +144,6 @@
   overflow: hidden;
   color: var(--agent-text);
   text-overflow: ellipsis;
-  white-space: nowrap;
   font-family: var(--font-mono);
 }
 
@@ -356,9 +355,7 @@
 }
 
 .acpmux-inspector-perf-label {
-  /* The label column takes the table's spare width and cuts only when the row is full. */
-  width: 100%;
-  max-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

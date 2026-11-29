@@ -17,7 +17,6 @@ export function focusVisibleWithin(scope: Element): boolean {
   const active = scope.ownerDocument.activeElement;
   if (!active || active === scope || !scope.contains(active)) return false;
   try {
-    // As the build gates `:has(:focus-visible)` in CSS: the ring the keyboard earned (focusModality).
     return focusRingShown(active);
   } catch {
     // An engine without `:focus-visible` (jsdom before 22) reads focus alone.
