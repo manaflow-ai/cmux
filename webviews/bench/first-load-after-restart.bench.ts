@@ -2600,7 +2600,7 @@ try {
       hostBusyCoresEach: loads.map((one) => (one.busyCores === null ? null : Math.round(one.busyCores * 100) / 100)),
       hostStealPctMax: max(loads.map((one) => one.stealPct).filter((v): v is number => v !== null)),
       spinMsEach: loads.map((one) => Math.round(one.spinMs * 10) / 10),
-      loadedRounds: loadedRounds(loads),
+      loadedRounds: loadedRounds(loads, os.cpus().length),
     };
     console.log(`RESTART_SETTLED_JSON ${JSON.stringify(settledRow)}`);
     json[`${mode}.settled`] = settledRow;

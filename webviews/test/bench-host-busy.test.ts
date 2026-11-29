@@ -15,13 +15,13 @@ describe("bench host load", () => {
     expect(busyBetween(after, after, 8)).toEqual({ busyCores: 0, stealPct: 0 });
   });
 
-  test("a round is loaded when others held a core or its spin ran half again as long as the quietest", () => {
-    const quiet = { busyCores: 0.1, stealPct: 0, spinMs: 20 };
-    expect(loadedRounds([quiet, quiet])).toBe(0);
-    expect(loadedRounds([quiet, { ...quiet, busyCores: 1.4 }])).toBe(1);
-    expect(loadedRounds([quiet, { ...quiet, spinMs: 31 }])).toBe(1);
-    expect(loadedRounds([quiet, { busyCores: null, stealPct: null, spinMs: 21 }])).toBe(0);
-    expect(loadedRounds([])).toBe(0);
+  test("a round is loaded when others kept a quarter of the cores busy", () => {
+    const quiet = { busyCores: 1.4, stealPct: 0, spinMs: 20 };
+    expect(loadedRounds([quiet, { ...quiet, busyCores: 6.2 }], 32)).toBe(0);
+    expect(loadedRounds([quiet, { ...quiet, busyCores: 8 }, { ...quiet, busyCores: 31 }], 32)).toBe(2);
+    expect(loadedRounds([{ ...quiet, spinMs: 60 }], 32)).toBe(0);
+    expect(loadedRounds([{ busyCores: null, stealPct: null, spinMs: 21 }], 32)).toBe(0);
+    expect(loadedRounds([], 32)).toBe(0);
   });
 
   test("the spin does its fixed work", () => {
