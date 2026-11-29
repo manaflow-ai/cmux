@@ -9,7 +9,10 @@ import Testing
     @Test func everyStyleDrawsAtItsHeight() throws {
         let cards = WorkspaceHoverCardGallery.paneShapeCards(now: Date())
         #expect(cards.count == WorkspacePaneShapeView.Style.variants.count)
-        let out = ProcessInfo.processInfo.environment["PANE_SHAPE_GALLERY_OUT"].map { URL(fileURLWithPath: $0) }
+        // A relative path is from the repository's root (`cmux-ci run --artifact` reads it there).
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let out = ProcessInfo.processInfo.environment["PANE_SHAPE_GALLERY_OUT"].map { URL(fileURLWithPath: $0, relativeTo: root) }
         if let out { try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true) }
         for (index, (name, view)) in cards.enumerated() {
             for (mode, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
