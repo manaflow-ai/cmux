@@ -1858,6 +1858,17 @@ jobs:
           tar -xzf "$tarball" -C "$dir" pscale
           "$dir/pscale" version
           echo "PSCALE_BIN=$dir/pscale" >> "$GITHUB_ENV"
+      # The pool cap goes first: migrate needs a free slot, and a Worker pool bigger than the server takes them all
+      # (53300), which stopped this job before the deploy that carries the cap (run 46202349281, cmux#65722,
+      # 2026-11-28). cap reaches only the Cloudflare API, and changes and restarts nothing when the limit is already
+      # the target (hyperdrive.sh). handbook: pool-bigger-than-the-server.
+      - name: Cap the production Hyperdrive pool before migrating
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.action == 'migrate-production' && inputs.dry_run) }}
+        working-directory: workers/cmux-vm
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: bash scripts/hyperdrive.sh cap cmux-vm-production
       # Production steps run with only the variables they need (release-rails.md, "Hardening 1"): every other
       # exported variable is unset in the subshell first, so nothing else reaches the rails or a child.
       - name: ${{ (github.event_name == 'workflow_dispatch' && inputs.action == 'migrate-production' && inputs.dry_run) && 'Inspect, plan and rehearse (dry run; production unchanged)' || 'Inspect, owner, adopt and apply (production)' }}
