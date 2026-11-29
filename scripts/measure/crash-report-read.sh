@@ -17,12 +17,24 @@
 # Read only: it launches, kills and deletes nothing. Paths under the home folder print as ~.
 #   cmux-ci run --class light --label measure --target-worker HOST \
 #     --script scripts/measure/crash-report-read.sh --ref <sha> --arg=since=2026-11-28T20:00:00Z [--arg=name=cmux-2026-11-28-123712] \
-#     [--cef sha256:<debug_sha256>]
+#     [--cef sha256:<debug_sha256>] [--arg=offset=105546716 ... --arg=uuid=<the report's CEF image uuid>]
+#
+# offset= (repeatable, decimal or 0x hex) names CEF image offsets copied from a report held on another Mac, so
+# any fleet Mac can name them: with uuid= (the report's CEF image UUID) it refuses names from a different binary.
+#
+# disasm=N (with offset=) reads what an offset's function does when atos only gives the nearest export (the
+# pinned release has no local symbols or DWARF, cmux#66083). For each offset it finds the enclosing function
+# from LC_FUNCTION_STARTS and prints one `CRR fn` line: its start, size, brk immediates (a trap), the C strings
+# it loads (adrp+add into a section of the file), and its call targets with atos's nearest export. That tells a
+# PartitionAlloc out-of-memory path from a CHECK without a dSYM. The N innermost offsets also print their
+# disassembly (up to 4 KB before the offset, 64 bytes after) as `CRR disasm` lines.
 # Python 3.9 (a Mac's /usr/bin/python3) runs the body below.
 exec "${CRR_PYTHON:-/usr/bin/python3}" -I - "$@" <<'PY'
+import bisect
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -87,10 +99,20 @@ def tidy(text):
     return str(text).replace(HOME, "~")
 
 
+OFFSETS, WANT_UUID, DISASM = [], "", -1
+
+
 def args():
+    global WANT_UUID, DISASM
     since, name = None, ""
     for arg in sys.argv[1:]:
-        if arg.startswith("since="):
+        if arg.startswith("offset="):
+            OFFSETS.append(int(arg[7:], 0))
+        elif arg.startswith("disasm="):
+            DISASM = int(arg[7:])
+        elif arg.startswith("uuid="):
+            WANT_UUID = arg[5:].upper()
+        elif arg.startswith("since="):
             since = dt.datetime.fromisoformat(arg[6:].replace("Z", "+00:00")).timestamp()
         elif arg.startswith("name="):
             name = arg[5:]
@@ -186,10 +208,140 @@ def cef_logs(since):
                 print(f"    {tidy(line)[:600]}")
 
 
+def name_offsets():
+    """Name offset= arguments: CEF offsets from a report that lives on another Mac."""
+    if SYMBOLS is None:
+        print("CRR cef offsets: no unstripped binary (pass --cef sha256:<debug_sha256>): not named")
+        return
+    if WANT_UUID and WANT_UUID != SYMBOLS[1]:
+        print(f"CRR cef offsets: uuid differs (report {WANT_UUID}, binary {SYMBOLS[1]}): not named")
+        return
+    for offset, name in zip(OFFSETS, cef_names(OFFSETS)):
+        print(f"CRR cef offset +0x{offset:x} ({offset}) => {name}")
+
+
+def sections(path):
+    """[(vmaddr, size, fileoff, name)] of every section in the arm64 slice, from otool -l."""
+    out = subprocess.run(["otool", "-arch", "arm64", "-l", path], capture_output=True, text=True, timeout=120).stdout
+    found, current = [], None
+    for line in out.splitlines():
+        words = line.split()
+        if words[:1] == ["sectname"]:
+            current = {"name": words[1]}
+        elif current is not None and len(words) == 2 and words[0] in ("segname", "addr", "size", "offset"):
+            current[words[0]] = words[1]
+            if all(k in current for k in ("segname", "addr", "size", "offset")):
+                found.append((int(current["addr"], 16), int(current["size"], 16), int(current["offset"]),
+                              current["segname"] + "," + current["name"]))
+                current = None
+    return found
+
+
+def thin_arm64(path):
+    """A path to the arm64 slice alone (llvm-objdump's generic mode reads one slice)."""
+    archs = subprocess.run(["lipo", "-archs", path], capture_output=True, text=True, timeout=60).stdout.split()
+    if len(archs) <= 1:
+        return path
+    thin = os.path.join(os.environ.get("TMPDIR", "/tmp"), "crr-cef-arm64")
+    subprocess.run(["lipo", "-thin", "arm64", "-output", thin, path], check=True, timeout=300)
+    return thin
+
+
+def cstring(handle, table, address):
+    for start, size, fileoff, _name in table:
+        if start <= address < start + size and fileoff:
+            handle.seek(fileoff + address - start)
+            raw = handle.read(240).split(b"\0", 1)[0]
+            text = raw.decode("utf-8", "replace")
+            if raw and all(32 <= b < 127 or b in (9, 10) for b in raw):
+                return text
+            return None
+    return None
+
+
+INSN = re.compile(r"^\s*([0-9a-f]+):\s+(\S+)\s*(.*)$")
+
+
+def disassemble(path, start, stop):
+    out = subprocess.run(["objdump", "-d", "--no-show-raw-insn", "--print-imm-hex",
+                          f"--start-address=0x{start:x}", f"--stop-address=0x{stop:x}", path],
+                         capture_output=True, text=True, timeout=300)
+    rows = []
+    for line in out.stdout.splitlines():
+        match = INSN.match(line)
+        if match:
+            rows.append((int(match.group(1), 16), match.group(2), match.group(3).split("//")[0].strip()))
+    if not rows and out.stderr:
+        print(f"CRR disasm objdump: {out.stderr.strip()[:300]}")
+    return rows
+
+
+def disasm_offsets():
+    """CRR fn (and CRR disasm) lines for every offset= argument: what its enclosing function does."""
+    if SYMBOLS is None or DISASM < 0 or not OFFSETS:
+        return
+    if WANT_UUID and WANT_UUID != SYMBOLS[1]:
+        return
+    path, _uuid, text_vm = SYMBOLS
+    try:
+        thin = thin_arm64(path)
+        starts_out = ""
+        for flag in ("--function-starts", "--function-starts=addrs"):
+            starts_out = subprocess.run(["objdump", "--macho", flag, thin], capture_output=True, text=True,
+                                        timeout=300).stdout
+            if starts_out.count("\n") > 2:
+                break
+        table = sections(path)
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"CRR disasm: cannot read {path}: {error}")
+        return
+    starts = sorted({int(w, 16) for w in re.findall(r"\b(?:0x)?([0-9a-f]{6,16})\b", starts_out)})
+    print(f"CRR disasm function starts={len(starts)} sections={len(table)}")
+    with open(thin, "rb") as handle:
+        for index, offset in enumerate(OFFSETS):
+            address = text_vm + offset
+            at = bisect.bisect_right(starts, address) - 1
+            begin = starts[at] if at >= 0 and address - starts[at] < 0x40000 else max(text_vm, address - 0x400)
+            end = starts[at + 1] if 0 <= at < len(starts) - 1 else address + 0x40
+            end = min(end, address + 0x4000)
+            rows = disassemble(thin, begin, end)
+            pages, strings, calls, traps = {}, [], [], []
+            for where, op, operands in rows:
+                regs = [r.strip() for r in operands.split(",")]
+                if op == "adrp" and len(regs) >= 2:
+                    target = re.search(r"0x([0-9a-f]+)", regs[1])
+                    if target:
+                        pages[regs[0]] = int(target.group(1), 16)
+                elif op == "add" and len(regs) >= 3 and regs[1] in pages and regs[2].startswith("#"):
+                    text = cstring(handle, table, pages[regs[1]] + int(regs[2][1:], 0))
+                    if text is not None and text not in strings:
+                        strings.append(text)
+                elif op in ("bl", "b") and operands:
+                    target = re.match(r"0x([0-9a-f]+)", operands)
+                    if target:
+                        calls.append(int(target.group(1), 16))
+                elif op == "brk":
+                    traps.append(f"{operands}@+0x{where - text_vm:x}")
+            names = cef_names([c - text_vm for c in dict.fromkeys(calls)][:40])
+            called = [f"+0x{c - text_vm:x}={n.split(' (in ')[0]}" for c, n in zip(dict.fromkeys(calls), names)]
+            print(f"CRR fn offset=+0x{offset:x} start=+0x{begin - text_vm:x} size=0x{end - begin:x}"
+                  f" at=+0x{address - begin:x} insns={len(rows)} brk={traps}")
+            print(f"CRR fn strings {json.dumps(strings[:40])}")
+            print(f"CRR fn calls {called[:40]}")
+            if index < DISASM:
+                for where, op, operands in rows:
+                    if address - 0x1000 <= where <= address + 0x40:
+                        mark = "  <= frame" if where == address else ""
+                        print(f"CRR disasm +0x{where - text_vm:x} {op} {operands}{mark}")
+
+
 def main():
     global SYMBOLS
     since, name = args()
     SYMBOLS = unstripped_cef()
+    if OFFSETS:
+        name_offsets()
+        disasm_offsets()
     found = 0
     for folder in (Path(HOME, "Library/Logs/DiagnosticReports"), Path("/Library/Logs/DiagnosticReports")):
         if not folder.is_dir():

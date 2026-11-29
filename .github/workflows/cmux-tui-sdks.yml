@@ -228,6 +228,7 @@ on:
       - "schemas/settings/source/samples.json"
       - "schemas/window-registry/vectors.json"
       - "schemas/window-registry-store/vectors.json"
+      - ".github/actions/cargo-build-r2/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -441,6 +442,7 @@ on:
       - "schemas/settings/source/samples.json"
       - "schemas/window-registry/vectors.json"
       - "schemas/window-registry-store/vectors.json"
+      - ".github/actions/cargo-build-r2/**"
   workflow_dispatch:
 
 concurrency:
@@ -665,17 +667,29 @@ jobs:
         with:
           python-version: "3.9"
 
-      - name: Restore pinned Node 20.19.5 from the CI cache bucket
+      # setup-node reads node-version-file from the workspace, whose root is another commit
+      # here (inputs.sha): read the pins (.node-version*) of this workflow's own commit.
+      - name: Check out the Node pins
+        if: matrix.language == 'typescript'
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: /.node-version*
+          sparse-checkout-cone-mode: false
+
+      - name: Restore pinned Node from the CI cache bucket
         if: matrix.language == 'typescript'
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 20.19.5 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version-sdk-floor)" || true
 
       - name: Set up Node.js
         if: matrix.language == 'typescript'
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "20.19.5"
+          node-version-file: .build/node-pin/.node-version-sdk-floor
 
       - name: Cache the npm cache
         if: ${{ (matrix.language == 'typescript') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
@@ -820,6 +834,7 @@ jobs:
         working-directory: cmux-tui
         run: |
           cargo fmt -p cmux-sdk -p cmux-sidebar -- --check
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test \
             -p cmux-sdk \
             -p cmux-sidebar \
@@ -919,17 +934,29 @@ jobs:
         with:
           python-version: "3.9"
 
-      - name: Restore pinned Node 20.19.5 from the CI cache bucket
+      # setup-node reads node-version-file from the workspace, whose root is another commit
+      # here (inputs.sha): read the pins (.node-version*) of this workflow's own commit.
+      - name: Check out the Node pins
+        if: matrix.language == 'typescript'
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: /.node-version*
+          sparse-checkout-cone-mode: false
+
+      - name: Restore pinned Node from the CI cache bucket
         if: matrix.language == 'typescript'
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 20.19.5 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version-sdk-floor)" || true
 
       - name: Set up Node.js
         if: matrix.language == 'typescript'
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "20.19.5"
+          node-version-file: .build/node-pin/.node-version-sdk-floor
 
       - name: Cache the npm cache
         if: ${{ (matrix.language == 'typescript') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
@@ -1055,6 +1082,7 @@ jobs:
       - name: Test Rust resource consumers
         if: matrix.language == 'rust'
         run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test \
             --manifest-path cmux-tui/bindings/examples/rust-agent-dashboard/Cargo.toml \
             --locked
@@ -1174,6 +1202,7 @@ jobs:
       - name: Test public Rust SDK crates and examples on MSRV
         run: |
           cargo +1.88.0 fmt --manifest-path cmux-tui/bindings/rust/Cargo.toml -- --check
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo +1.88.0 test --manifest-path cmux-tui/bindings/rust/Cargo.toml --locked
           cargo +1.88.0 test --manifest-path cmux-tui/bindings/rust-sidebar/Cargo.toml --locked
           cargo +1.88.0 test \
@@ -1246,17 +1275,29 @@ jobs:
         with:
           python-version: "3.12.8"
 
-      - name: Restore pinned Node 22.23.4 from the CI cache bucket
+      # setup-node reads node-version-file from the workspace, whose root is another commit
+      # here (inputs.sha): read the pins (.node-version*) of this workflow's own commit.
+      - name: Check out the Node pins
+        if: ${{ steps.tree.outputs.hit != 'true' }}
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: /.node-version*
+          sparse-checkout-cone-mode: false
+
+      - name: Restore pinned Node from the CI cache bucket
         if: ${{ steps.tree.outputs.hit != 'true' }}
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 22.23.4 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version-22)" || true
 
       - name: Set up Node.js
         if: ${{ steps.tree.outputs.hit != 'true' }}
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "22.23.4"
+          node-version-file: .build/node-pin/.node-version-22
 
       - name: Cache the npm cache
         if: ${{ (steps.tree.outputs.hit != 'true') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
@@ -1361,54 +1402,19 @@ jobs:
           path: cmux-tui/target/debug/cmux-tui
           key: ${{ steps.headless-key.outputs.key }}
 
-      # The exact binary's key names the whole cmux-tui tree, so a PR that changes
-      # cmux-tui never hits it. Restore feat-cmux-next's target dir
-      # (cmux-tui-headless-debug.yml saves it) and rebuild only what changed. Read-only here.
-      # The target dir's key is the toolchain and the UTC day, not Cargo.lock: feat-cmux-next changed cmux-tui/Cargo.lock
-      # 24 times in the 24 h to 2026-11-28 02:30Z, and each change saved another 1.75 GB entry into the repository's
-      # 10 GB GitHub cache, evicting the rest (every pull request's 18 MB web-bundle entry within ~25 min). One save
-      # a day; a later lock restores the day's entry and cargo rebuilds only what changed.
-      - name: Day of the target-dir cache
-        id: rust-day
-        if: ${{ steps.tree.outputs.hit != 'true' && (steps.headless-cache.outputs.cache-hit != 'true') }}
-        run: echo "day=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
-      - name: Cache the cmux-tui target dir
+      # cmux-tui-headless-debug.yml saves this target dir; read-only here, cargo rebuilds only what changed.
+      # In R2 (.github/actions/cargo-build-r2), not the 10 GB GitHub cache: that store churned ~10 GB/h on 2026-11-28
+      # and kept nothing unread past ~35 min, so this entry was evicted before most runs read it. Keyed on the
+      # toolchain and every Cargo.lock; a miss restores the newest entry, and a failed restore is a cold build.
+      - name: Restore the cargo build from R2
         id: headless-target
         if: ${{ steps.tree.outputs.hit != 'true' && (steps.headless-cache.outputs.cache-hit != 'true') }}
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
-          add-rust-environment-hash-key: false
-          cache-bin: false
-          workspaces: cmux-tui -> target
-          shared-key: cmux-tui-headless-debug-${{ hashFiles('cmux-tui/rust-toolchain.toml', '.cargo/config.toml') }}-${{ steps.rust-day.outputs.day }}
-          cache-workspace-crates: "true"
-          save-if: false
-
-      # The first run of a UTC day (or a lock rust-cache has no entry for) restores the newest entry under any day.
-      - name: Paths of the headless target dir
-        id: headless-target-paths
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.headless-cache.outputs.cache-hit != 'true' && steps.headless-target.outputs.cache-hit != 'true' }}
-        run: |
-          set -euo pipefail
-          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
-          {
-            echo "paths<<EOF"
-            echo "$cargo_home/registry"
-            echo "$cargo_home/git"
-            echo "$GITHUB_WORKSPACE/cmux-tui/target"
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
-      - name: Restore the newest headless target dir (any day)
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.headless-cache.outputs.cache-hit != 'true' && steps.headless-target.outputs.cache-hit != 'true' }}
         continue-on-error: true
-        timeout-minutes: 5
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        timeout-minutes: 6
+        uses: ./.github/actions/cargo-build-r2
         with:
-          path: ${{ steps.headless-target-paths.outputs.paths }}
-          key: v0-rust-cmux-tui-headless-debug-${{ hashFiles('cmux-tui/rust-toolchain.toml', '.cargo/config.toml') }}-${{ steps.rust-day.outputs.day }}-${{ runner.os }}-x64
-          restore-keys: |
-            v0-rust-cmux-tui-headless-debug-
+          mode: restore
+          name: cmux-tui-headless-debug
 
       - name: Build exact headless cmux-tui
         if: ${{ steps.tree.outputs.hit != 'true' && (steps.headless-cache.outputs.cache-hit != 'true') }}
@@ -1458,7 +1464,8 @@ jobs:
             --require python,typescript,rust,go,java,cpp,zig \
             --cmux-tui-bin "$GITHUB_WORKSPACE/cmux-tui/target/debug/cmux-tui"
 
-      # Processes and idle CPU stay flat in sessions: one daemon, a host and a shell per terminal, and N idle
+      # Processes and idle CPU stay flat in sessions: one daemon, a host and a shell per terminal (plus the one
+      # spare host kept ahead of the next new tab, R81), and N idle
       # terminals cost at most 1% + 0.02% each (cmux-tui/scripts/idle-scale-gate.py; fanout-budget-gate,
       # Leo: "we need to improve cmux"). Same exact headless daemon as above.
       - name: Idle scale gate (processes and idle CPU flat in sessions)

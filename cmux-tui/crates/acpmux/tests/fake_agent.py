@@ -201,8 +201,39 @@ failed_digest = set()
 # Sessions whose "net-down" prompt cut the connection for good (auto-resume tests).
 net_down = set()
 # "rate-fail-n:N:ERROR" fails the session's turns with ERROR until N of them failed, whatever
-# their text (acpmux's continuations included); the next one runs.
+# their text (acpmux's continuations included); the next one runs. The count outlives this
+# process (a file under ACPMUX_HOME, as the outage it stands for does): acpmux may restart the
+# agent before a retry (`hub/stale_host_respawn.rs` `end_refused_before_retry`), and a gateway
+# that is down stays down for the fresh one. The file is named by acpmux's chat id
+# (ACPMUX_SESSION_ID, the same across restarts); this agent's own ids ("fake-1") repeat across
+# chats. Without that id the count stays in this process.
 rate_failures = {}
+
+
+def rate_failures_file(sid):
+    chat = os.environ.get("ACPMUX_SESSION_ID")
+    if not chat:
+        return None
+    home = os.environ.get("ACPMUX_HOME") or os.path.expanduser("~")
+    return os.path.join(home, "fake-agent-rate-failures", f"{chat}-{sid}.json")
+
+
+def rate_failures_load(sid):
+    path = rate_failures_file(sid)
+    if path and sid not in rate_failures:
+        try:
+            with open(path) as f:
+                rate_failures[sid] = json.load(f)
+        except (OSError, ValueError):
+            pass
+
+
+def rate_failures_save(sid):
+    path = rate_failures_file(sid)
+    if path:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            json.dump(rate_failures[sid], f)
 # Sessions whose "net-flaky" prompt left one more prompt to fail (auto-resume tests).
 net_flaky = set()
 next_id = 100
@@ -965,11 +996,13 @@ def handle_prompt(rid, params):
         return
     # Recovery fixtures: preserve the session, fail the first turn with the supplied
     # provider error, then answer the continuation normally.
+    rate_failures_load(sid)
     if text.startswith("rate-fail-n:") and sid not in rate_failures:
         _, n, error = text.split(":", 2)
         rate_failures[sid] = [int(n), error]
     if sid in rate_failures and rate_failures[sid][0] > 0:
         rate_failures[sid][0] -= 1
+        rate_failures_save(sid)
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": rate_failures[sid][1]}})
         return
     # "interim-then-final: A | B" says A, calls a tool, then ends the turn saying B: a turn whose
@@ -1540,6 +1573,24 @@ def handle_prompt(rid, params):
                     return
                 time.sleep(0.05)
             update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": " kept planning"}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    # "agy-question: TEXT" asks as Antigravity asks the person a question: a permission request
+    # whose tool call id starts with "interaction_", offering a one-time allow.
+    if text.startswith("agy-question:"):
+        res = request(
+            "session/request_permission",
+            {
+                "sessionId": sid,
+                "toolCall": {"toolCallId": "interaction_1", "title": text[13:].strip(), "kind": "other", "status": "pending"},
+                "options": [
+                    {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                    {"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+                ],
+            },
+        )
+        chosen = (res or {}).get("outcome", {}).get("optionId", (res or {}).get("outcome", {}).get("outcome"))
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"chose {chosen}"}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
     if text.startswith("ask:"):
@@ -2769,6 +2820,11 @@ def main():
             if os.environ.get("FAKE_GEMINI_MODES") == "1":
                 result["modes"] = {"currentModeId": "yolo", "availableModes": [
                     {"id": mode, "name": mode} for mode in ["default", "autoEdit", "yolo", "plan"]]}
+            # FAKE_AGY_MODES=1: Antigravity's ACP modes (agy 1.5.19): no full-access mode; `auto`
+            # approves edits and safe commands and still asks before each MCP tool call.
+            if os.environ.get("FAKE_AGY_MODES") == "1":
+                result["modes"] = {"currentModeId": "default", "availableModes": [
+                    {"id": mode, "name": mode} for mode in ["default", "accept-edits", "auto", "plan"]]}
             # FAKE_FULL_ACCESS=1: a harness that also offers a full-access mode.
             if os.environ.get("FAKE_FULL_ACCESS") == "1" and "modes" in result:
                 result["modes"]["availableModes"].append({"id": "full-access", "name": "Full access"})

@@ -341,6 +341,28 @@ fn a_remote_joined_launch_counts_only_a_sign_in_of_its_own() {
     assert!(text.contains("sign in to Claude here"));
 }
 
+#[test]
+fn a_failed_credential_read_keeps_the_last_good_one_until_the_join_is_gone() {
+    use super::{KEEP_LAST_FOR, LastGood, Read};
+    let join = Join::of("https://cmux-platform-production.debussy.workers.dev").unwrap();
+    let value = || Zeroizing::new("cmm_test".to_owned());
+    let start = std::time::Instant::now();
+    let mut last = LastGood::default();
+
+    assert!(last.serve(Read::Unread, start).is_none(), "nothing read yet: nothing to keep");
+    assert!(last.serve(Read::Joined(join.clone(), value()), start).is_some());
+    let kept = last.serve(Read::Unread, start + std::time::Duration::from_secs(1));
+    assert_eq!(kept.map(|s| s.name().to_owned()).as_deref(), Some(super::CREDENTIAL_NAME));
+    assert!(
+        last.serve(Read::Unread, start + KEEP_LAST_FOR).is_none(),
+        "reads that keep failing stop serving it at the bound"
+    );
+
+    assert!(last.serve(Read::Joined(join, value()), start).is_some());
+    assert!(last.serve(Read::NotJoined, start).is_none(), "a revoke or leave drops it at once");
+    assert!(last.serve(Read::Unread, start).is_none());
+}
+
 /// A remote-origin Claude on a joined machine whose harness was already running (it outlived a
 /// daemon restart, so no spawn check saw it) answered "Not logged in · Please run /login" on
 /// every resume, typed only as a plain sign-out (lane hosts, 2026-11-29): its turn now says the
@@ -389,4 +411,24 @@ fn a_launch_with_the_placeholder_is_on_the_route() {
     assert!(!routes(&env("ANTHROPIC_API_KEY", "sk-ant-own")));
     assert!(!routes(&env("ANTHROPIC_API_KEY", "cmux-secret://ANTHROPIC_API_KEY")));
     assert!(!routes(&BTreeMap::new()));
+}
+
+/// What a host's health says (`signIn.claude.remote: false`) is the create-time refusal above,
+/// read with no launch: a joined machine with no sign-in of its own says it, and a signed-in one,
+/// one not joined, or a Cloud image (which signs in through its image) does not.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_host_says_it_has_no_remote_claude_sign_in_exactly_when_create_would_refuse() {
+    use crate::claude_cloud_auth::remote_sign_in_missing;
+    let none = |_: &str| None;
+    let m = machine(false);
+    assert!(remote_sign_in_missing(&m.root, &m.home, &none, true));
+    assert!(!remote_sign_in_missing(&m.root, &m.home, &none, false), "not joined");
+    let key = |k: &str| (k == "ANTHROPIC_API_KEY").then(|| "sk-own".to_owned());
+    assert!(!remote_sign_in_missing(&m.root, &m.home, &key, true), "a key of its own");
+    std::fs::write(m.home.join(".claude/.credentials.json"), r#"{"claudeAiOauth":{"a":1}}"#)
+        .unwrap();
+    assert!(!remote_sign_in_missing(&m.root, &m.home, &none, true), "signed in");
+    let image = machine(true);
+    assert!(!remote_sign_in_missing(&image.root, &image.home, &none, true), "a Cloud image");
 }

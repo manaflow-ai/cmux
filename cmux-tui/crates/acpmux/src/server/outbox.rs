@@ -199,9 +199,6 @@ pub(super) async fn queue(
                     });
                 }
                 super::mesh_send::Posted::Queue { post, why, unreached } => {
-                    // Kept, it would answer success (exit 0) and fail 9 minutes later as
-                    // `mesh.unknown_recipient`: a name the book lists nowhere, with no start of
-                    // it running here, is refused now (`send_check::unanswered`).
                     super::send_check::unanswered(hub, &mesh, &target).await?;
                     hub_post = Some((post, why));
                     hub_unreached = unreached;
@@ -1645,6 +1642,7 @@ async fn attempt(
         "protocolVersion": 1,
         "clientCapabilities": {},
         "clientInfo": {"name": "acpmux-outbox", "version": crate::hub::VERSION},
+        "_meta": crate::abi_hello::meta(),
     });
     if let Some(caller) = caller {
         // An unproven one goes with no token, which proves nothing: the fresh connection binds it
@@ -1657,6 +1655,7 @@ async fn attempt(
         // Never a terminal's declaration: a send that names a session or declared none is no
         // owner's terminal send (`cli_caller.rs`).
         let mut mux = crate::cli_caller::agent_declaration();
+        crate::abi_hello::stamp(&mut mux);
         if let Some(id) = id {
             mux.insert(
                 crate::hub::person::CALLER_FIELD.to_owned(),
@@ -1781,7 +1780,8 @@ async fn hand_to_socket(delivery: &Delivery, socket: &str, session: &str) -> Res
     let client = crate::client::Client::connect_without_caller(path)
         .await
         .map_err(|e| format!("the daemon at {socket} does not answer: {e}"))?;
-    let init = json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-outbox"}});
+    let init = json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-outbox", "version": crate::hub::VERSION},
+        "_meta": crate::abi_hello::meta()});
     client.request(method::INITIALIZE, init).await.map_err(|e| e.to_string())?;
     let mut request = delivery.request.clone();
     request.set("sessionId", json!(session));
