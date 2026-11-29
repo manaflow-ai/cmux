@@ -311,6 +311,7 @@ jobs:
             # (the library `cmux vm` links) built from this checkout; a failed build fails the job. Without cargo the
             # journey skips them with a note.
             if command -v cargo >/dev/null; then
+              source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
               (cd workers/cmux-vm/cli && cargo build --release --locked -p cmux-vm)
               args+=(--cmux-vm "$PWD/workers/cmux-vm/cli/target/release/cmux-vm")
             fi
