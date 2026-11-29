@@ -15,10 +15,17 @@ lists `needs = ["bun"]` also gets that `[tools]` command run first (bun, node: a
 routed steps that need it pay for), all of them at once after the setup, each in `$CI_TOOLS`. A
 setup or tool that fails fails the job. It exits 1 only when a step with `blocks = true` failed. A step with
 `blocks = false` that fails or runs past its timeout is a warning annotation: an advisory
-step never turns its job red. A step with `alone = true` runs by itself, after the others, in table order,
+step never turns its job red. A step with `remote = true` waits on another machine (the build fleet) and starts with
+the job's first steps on a thread of its own. A step with `alone = true` runs by itself, after the others, in table order,
 and is skipped (a notice, not a failure) once a step with `blocks = true` has failed: the job is red
 already, and the re-run that fixes it runs the step anyway. `--alone-on-red` (or CI_RUN_ALONE_ON_RED=1) runs it all the same: the
 post-merge batch has no re-run, so a base that stays red would otherwise never run its alone steps.
+On a red job those alone steps get a time budget: `--alone-deadline EPOCH` (or CI_ALONE_DEADLINE) is when the last
+of them must have ended. One starts only with ALONE_MIN_LEFT seconds left, its timeout cut to what is left, and one
+cut short is skipped with a warning, not called red: the job is red already. `--alone-turn N` (or CI_ALONE_TURN, the
+run number) rotates which one starts first, so a base that stays red runs each of them in turn, not the first few
+every time (28 alone steps of 15 to 65 minutes fill no 85-minute job: base linux ran into its timeout on every run
+after cmux#64297, 10:07Z and 11:32Z on 11-28, so neither showed a verdict).
 `--label NAME` says the event is a label change of NAME;
 then only the steps that list NAME in `labels` run. `--only NAMES` (comma or space separated)
 runs only those of the routed steps; empty means every routed step. A name the table does
@@ -104,7 +111,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -113,6 +120,8 @@ MAX_JOBS = 8
 SETUP_TIMEOUT = 600
 # Each `[tools]` command, all started together after the setup: a download and a checksum, not a build.
 TOOL_TIMEOUT = 180
+# An alone step on a red job starts only with this much of the job's budget left (`--alone-deadline`).
+ALONE_MIN_LEFT = 600
 # The pipeline's own definition: a change to any of them routes every step, so the change runs what it moved.
 CONTROLLER = "http://100.89.225.106:18765"
 PUBLIC_CONTROLLER = "https://gh-events.cmux.com"  # the controller's public listener (hq build-fleet/cmd/controller)
@@ -158,6 +167,9 @@ class Step:
     about: str = ""
     needs: tuple[str, ...] = ()
     alone: bool = False
+    # The step waits on work another machine does (the build fleet's compile it submits): it holds no core here, so it
+    # starts with the job's first steps on a thread of its own, not in a worker slot and not after the others.
+    remote: bool = False
     reuse: bool = True
     # False: a pull request's --pr-scope route keeps every input of this step (security-holes: a secret or a
     # workflow hole must not land to be found post-merge).
@@ -243,6 +255,7 @@ def parse(doc: dict) -> Table:
             about=raw.get("about", ""),
             needs=tuple(raw.get("needs", ())),
             alone=raw.get("alone", False),
+            remote=raw.get("remote", False),
             reuse=raw.get("reuse", True),
             pr_scope=raw.get("pr_scope", True),
             tier=raw.get("tier", "pr"),
@@ -257,6 +270,10 @@ def parse(doc: dict) -> Table:
             raise TableError(f"step {name}: `blocks` is true or false")
         if not isinstance(step.alone, bool):
             raise TableError(f"step {name}: `alone` is true or false")
+        if not isinstance(step.remote, bool):
+            raise TableError(f"step {name}: `remote` is true or false")
+        if step.remote and step.alone:
+            raise TableError(f"step {name}: a `remote` step runs beside the others, an `alone` one after them: not both")
         if not isinstance(step.reuse, bool):
             raise TableError(f"step {name}: `reuse` is true or false")
         if not isinstance(step.pr_scope, bool):
@@ -659,7 +676,8 @@ def step_env(base: Mapping[str, str], tools: str) -> dict[str, str]:
 def run_job(table: Table, job: str, paths: list[str] | None, label: str | None = None, out=sys.stdout,
             workers: int | None = None, only: list[str] | None = None, store: StepResults | None = None,
             root: Path = ROOT, pr_scope: bool = False, tier: str = "full", tools_only: bool = False,
-            alone_on_red: bool = False, strict: bool = False, fail_fast: bool = False) -> int:
+            alone_on_red: bool = False, strict: bool = False, alone_deadline: float | None = None,
+            alone_turn: int = 0, fail_fast: bool = False) -> int:
     names = route(table, paths, label, pr_scope=pr_scope, tier=tier).get(job, [])
     if pr_scope:
         deferred = [n for n in route(table, paths, label, tier=tier).get(job, []) if n not in names]
@@ -747,24 +765,59 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                         red_name.append(result.step.name)
                         red.set()
                     return result
-                parallel = [s for s in steps if not s.alone]
+                # A `remote` step (a wait on the build fleet) starts first, beside the batch: as an `alone` step the
+                # test-target compile it submits began only after every other step ended, and it ended the linux job
+                # in 4 of 8 sampled runs, 10 to 25 min after the batch (11-28/29; lane ci-wall-resource-signal).
+                remote = [s for s in steps if s.remote and not s.alone]
+                waiting = ThreadPoolExecutor(max_workers=len(remote)) if remote else None
+                pending = [waiting.submit(run_and_print, s) for s in remote] if waiting else []
+                parallel = [s for s in steps if not s.alone and not s.remote]
                 if fail_fast:
                     # The cheap steps first, so the likeliest reds (guards, lints) come before a heavy step starts.
                     parallel.sort(key=lambda s: s.timeout)
                 results += pool.map(run_and_print, parallel)
+                results += [f.result() for f in pending]
+                if waiting:
+                    waiting.shutdown()
             # An `alone` step takes the whole machine: it runs by itself, after the others, in table order.
             # Once a blocking step failed the job is red, and the re-run runs every step again: an alone step
             # (the long ones: 15 to 65 minutes) would only spend the machine, so it is skipped. `alone_on_red`
             # (the post-merge batch, which nothing re-runs) runs it anyway: it is that commit's only run of it.
-            for s in steps:
-                if not s.alone:
-                    continue
+            alone = [s for s in steps if s.alone]
+            # Not `red`: run_and_print reads that Event when it runs an alone step below.
+            red_before_alone = next((r.step.name for r in results if not r.ok and r.step.blocks), None)
+            if red_before_alone is not None and alone_on_red and alone_deadline is not None and alone:
+                # Red already: a turn of the order, so each alone step gets its run on a base that stays red.
+                turn = alone_turn % len(alone)
+                alone = alone[turn:] + alone[:turn]
+            for s in alone:
                 failed = next((r.step.name for r in results if not r.ok and r.step.blocks), None)
-                if failed is None or alone_on_red:
+                if failed is None:
                     results.append(run_and_print(s))
                     continue
-                print(f"::notice title=Step table::step {s.name} skipped: blocking step {failed} failed", file=out)
-                results.append(Result(s, 0, 0.0, "", skipped=True))
+                if not alone_on_red:
+                    print(f"::notice title=Step table::step {s.name} skipped: blocking step {failed} failed",
+                          file=out)
+                    results.append(Result(s, 0, 0.0, "", skipped=True))
+                    continue
+                if alone_deadline is None:
+                    results.append(run_and_print(s))
+                    continue
+                left = int(alone_deadline - time.time())
+                if left < ALONE_MIN_LEFT:
+                    print(f"::notice title=Step table::step {s.name} skipped: {max(left, 0)} s of the job's budget "
+                          f"left (blocking step {failed} failed; a later run takes its turn)", file=out)
+                    results.append(Result(s, 0, 0.0, "", skipped=True))
+                    continue
+                cut = left < s.timeout
+                result = run_and_print(replace(s, timeout=left) if cut else s)
+                result.step = s
+                if cut and result.code is None:
+                    print(f"::warning title=Step table::step {s.name} was cut at the job's budget after {left} s "
+                          f"(its timeout is {s.timeout} s; blocking step {failed} failed): no verdict, a later run "
+                          f"takes its turn", file=out)
+                    result = Result(s, 0, result.seconds, result.output, skipped=True)
+                results.append(result)
     if store is not None:
         for r in results:
             key = keys.get(r.step.name)
@@ -851,6 +904,11 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("--alone-on-red", action="store_true", default=os.environ.get("CI_RUN_ALONE_ON_RED") == "1",
                    help="run the `alone` steps even after a blocking step failed (the post-merge batch: no re-run); "
                         "CI_RUN_ALONE_ON_RED=1 says the same")
+    x.add_argument("--alone-deadline", type=float, default=float(os.environ.get("CI_ALONE_DEADLINE") or 0) or None,
+                   help="with --alone-on-red on a red job: the Unix time the alone steps must have ended by "
+                        "(CI_ALONE_DEADLINE)")
+    x.add_argument("--alone-turn", type=int, default=int(os.environ.get("CI_ALONE_TURN") or 0),
+                   help="with --alone-deadline: which alone step starts first, rotating (CI_ALONE_TURN)")
     x.add_argument("--fail-fast", action="store_true", default=os.environ.get("CI_RUN_FAIL_FAST") == "1",
                    help="after a blocking step fails, start no further step (running ones finish); "
                         "CI_RUN_FAIL_FAST=1 says the same")
@@ -868,7 +926,8 @@ def main(argv: list[str] | None = None) -> int:
     store = None if args.label or args.tools_only else StepResults.from_env(dict(os.environ))
     return run_job(table, args.job, paths, args.label or None, workers=args.workers or None,
                    only=parse_only(args.only), store=store, root=Path.cwd(), pr_scope=args.pr_scope, tier=args.tier,
-                   tools_only=args.tools_only, alone_on_red=args.alone_on_red, fail_fast=args.fail_fast)
+                   tools_only=args.tools_only, alone_on_red=args.alone_on_red,
+                   alone_deadline=args.alone_deadline, alone_turn=args.alone_turn, fail_fast=args.fail_fast)
 
 
 if __name__ == "__main__":
