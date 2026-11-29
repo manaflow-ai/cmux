@@ -580,6 +580,10 @@ jobs:
             # webviews/vite.config.ts loads the markdown host plugin, which resolves this folder: without it the
             # webviews type check fails on ENOENT before it checks a file (14 files, 6.7 MB).
             /Resources/markdown-viewer/
+            # webviews/src/pages/cloud/ops.ts imports the Cloud catalog's generated wire types (type-only, #38297);
+            # without this folder the webviews type check failed on the base with TS2307 in ops.ts and TS2352 in
+            # surge.test.ts (CloudMachine unresolved), run 46267217774, and every PR's gate read "fails on the base too".
+            /clients/ts/cloud/src/
             /web/
             /config/vite-plus/
             /cmux-next-ios/
