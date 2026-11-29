@@ -377,7 +377,7 @@ jobs:
       # The base branch's wrapper (checked out with its scripts above).
       - name: Wait through GitHub API rate limits in the dispatch's gh calls
         if: ${{ steps.plan.outputs.eligible == 'true' }}
-        run: bash scripts/ci/gh_budget_wait.sh --install
+        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 15
       # Start the look on feat-cmux-next. Data only: the run there reads the pull request again and takes nothing
       # else from here. A dispatch that never starts ends this job red (below).
       - name: Dispatch the look
@@ -524,7 +524,7 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-pull-requests: read
       - name: Wait through GitHub API rate limits in this job's gh calls
-        run: bash scripts/ci/gh_budget_wait.sh --install
+        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 8
       - name: Read the pull request
         id: check
         env:
@@ -600,7 +600,7 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
       - name: Wait through GitHub API rate limits in the dispatch's gh calls
-        run: bash scripts/ci/gh_budget_wait.sh --install
+        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 5
       - name: Start the web layer
         env:
           GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
@@ -936,7 +936,7 @@ jobs:
           permission-pull-requests: read
           permission-actions: write
       - name: Wait through GitHub API rate limits in this job's gh calls
-        run: bash scripts/ci/gh_budget_wait.sh --install
+        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 50
       - name: Read the pull request
         id: check
         env:

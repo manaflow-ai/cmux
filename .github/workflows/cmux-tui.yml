@@ -24,6 +24,11 @@ on:
         description: "Unique caller token used to find this run"
         required: true
         type: string
+      fail_fast:
+        description: "Full mode: cancel the rest of the run once a job fails (false runs every job to its end)"
+        required: false
+        default: true
+        type: boolean
 
 concurrency:
   # Every caller waits for one exact commit. A newer request must not cancel it.
@@ -32,6 +37,8 @@ concurrency:
 
 permissions:
   contents: read
+  # The fail-fast steps cancel their own run (POST .../actions/runs/ID/cancel).
+  actions: write
 
 env:
   # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
@@ -164,6 +171,25 @@ jobs:
         working-directory: cmux-tui
         run: cargo +1.91.0 check --workspace --locked
 
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
+
   web-frontend:
     needs: validate-inputs
     if: inputs.mode == 'full'
@@ -207,6 +233,25 @@ jobs:
           npm ci --no-audit --no-fund
           npm run check
           npm run build
+
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
 
   go-pane:
     # The Go pane-protocol SDK (cmux-tui/bindings/go-pane) and its generator
@@ -275,6 +320,25 @@ jobs:
         env:
           PYTHONPATH: cmux-tui/bindings
         run: python3 -m unittest discover -s cmux-tui/bindings/codegen/pane/tests -v
+
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
 
   lint:
     env:
@@ -514,6 +578,25 @@ jobs:
           cargo metadata --format-version 1 > /dev/null
           git diff --exit-code -- Cargo.lock
 
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
+
   valgrind-leak-check-shard:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
@@ -738,6 +821,25 @@ jobs:
               --test-threads=1
           done
 
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
+
   valgrind-leak-check:
     name: valgrind-leak-check
     if: ${{ !cancelled() && inputs.mode == 'full' }}
@@ -767,6 +869,25 @@ jobs:
             echo "$what: every job passed"
           }
           needs_verdict valgrind-leak-check "valgrind-leak-check-shard=$SHARD_RESULT"
+
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
 
   macos:
     env:
@@ -855,6 +976,8 @@ jobs:
       - name: Restore pinned Node 24.22.1 from the CI cache bucket
         shell: bash
         continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
 
       - name: Set up Node.js (acpmux web tests)
@@ -998,6 +1121,25 @@ jobs:
   # (`#[ignore]`d in a plain `cargo test`; run here with CMUX_TUI_BIN): the Chief's
   # live Home workspace block (cx-ebm.59.2). Full mode, or focused with
   # test_filter optchat_chief.
+
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
   optchat-chief:
     name: optchat-chief tests (real daemon)
     needs: validate-inputs
@@ -1116,6 +1258,25 @@ jobs:
         run: |
           export CMUX_TUI_BIN="$GITHUB_WORKSPACE/cmux-tui/target/debug/cmux-tui"
           cargo test --locked --test dm_daemon -- --ignored
+
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
 
   test:
     env:
@@ -1383,6 +1544,25 @@ jobs:
         working-directory: cmux-tui
         run: python3 scripts/smoke-attach.py
 
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
+
   test-windows:
     name: test (windows)
     needs: validate-inputs
@@ -1596,6 +1776,25 @@ jobs:
           Remove-Item -Recurse -Force 'C:\amx-peer' -ErrorAction SilentlyContinue
           Remove-Item -Recurse -Force 'C:\amx-peer-home' -ErrorAction SilentlyContinue
 
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
+
   cdp-browser-smoke:
     name: CDP browser smoke (${{ matrix.os }})
     needs: validate-inputs
@@ -1717,6 +1916,25 @@ jobs:
           cargo test -p cmux-browser-host --test chromium --locked -- \
             --ignored --exact "$test_name" --nocapture
 
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
+
   bindings-e2e:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
@@ -1829,6 +2047,25 @@ jobs:
           test "$("$CMUX_ZIG" version)" = "${{ steps.zig-sdk-version.outputs.version }}"
           bash cmux-tui/bindings/conformance/e2e.sh --require python,typescript,rust,go,java
 
+      # Fail fast (full mode): a job that failed cancels the rest of the run, so
+      # the other jobs stop instead of running on to a result that is already
+      # red (07:20-09:07Z 2026-11-29: all 8 full runs were red, and 1,335 of
+      # their 2,379 job-minutes ran after the first job had failed). A runner
+      # that refuses a job fails it before any step runs, so this step never
+      # runs for the refusals that ci-owned-pool-rescue re-runs.
+      # verify-cmux-tui-hosted.sh reads this step's name to tell this cancel
+      # apart from a rescue's: keep the two in step.
+      - name: Fail fast (cancel the run)
+        if: ${{ failure() && inputs.mode == 'full' && inputs.fail_fast != false }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --max-time 20 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+            || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
+
   build-artifacts:
     name: release-path dogfood artifacts
     needs: validate-inputs
@@ -1846,22 +2083,29 @@ jobs:
       # whose CLI intentionally reports the workspace version instead.
       version: 0.0.1-nightly.19700101.0
       pypi_version: 0.0.1.dev197001010
-      package_npm: ${{ inputs.mode == 'full' }}
-      package_pypi: ${{ inputs.mode == 'full' }}
+      # npm and PyPI packaging need every target, Intel Mac included, so they
+      # run only in the release workflows. This gate builds no Intel Mac slice:
+      # arm64 only on PR, merge, nightly and dogfood paths.
+      package_npm: false
+      package_pypi: false
       include_windows: ${{ inputs.mode == 'full' }}
-      target_set: ${{ inputs.mode == 'full' && 'all' || 'macos-arm64' }}
+      target_set: ${{ inputs.mode == 'full' && 'linux-macos-arm64' || 'macos-arm64' }}
       # Focused runs build the macOS target on a Linux runner
       # (scripts/ci/macos-cross.sh, the same path cmux-tui-artifacts
       # publishes from), so they never wait in the macOS runner queue: the
       # Mac leg queued 23-84 min and ran 17-20 min on 2026-10-20, and was the
-      # critical path. Full runs keep the Mac build, which also packages npm
-      # and PyPI. The Linux path stages the reference plugin inside the
+      # critical path. Full runs keep the arm64 Mac build. The Linux path stages the reference plugin inside the
       # cmux-tui-<target> artifact (cmux-tui-agent-screen-detection-<target>,
       # optional: left out with a warning when it does not build), so only
       # full runs build it as a separate artifact.
       # scripts/verify-cmux-tui-hosted.sh reads it from there in focused mode.
-      darwin_builder: ${{ inputs.mode == 'full' && 'mac' || 'linux' }}
+      # Full runs build x86_64-apple-darwin on Linux too (mac-arm64): its cold hosted-Mac compile
+      # was ~184 Intel-Mac min/day, every full run a new tree (cmux-tui-build-package.yml planner).
+      darwin_builder: ${{ inputs.mode == 'full' && 'mac-arm64' || 'linux' }}
       build_agent_plugin: ${{ inputs.mode == 'full' }}
+      # Focused: LTO off, 16 codegen units on the Linux macOS leg (cmux-tui-build-package.yml dev_profile):
+      # the lane's dogfood download, never shipped; full runs keep the release profile.
+      dev_profile: ${{ inputs.mode == 'focused' }}
       verify_linux_arm64: ${{ inputs.mode == 'full' }}
       # The macOS builds go straight to Blacksmith macOS 15 on every attempt.
       # Never the minis' side label: there they queued behind the side lane
