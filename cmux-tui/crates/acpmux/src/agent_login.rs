@@ -93,6 +93,7 @@ use zeroize::Zeroizing;
 mod cursor_keychain;
 pub mod github;
 mod hot;
+pub mod machine_sign_out;
 pub mod parse;
 #[cfg(test)]
 mod tests;
@@ -1059,18 +1060,6 @@ async fn claude_auth_command(cli: &Cli, args: &[&str]) -> Result<std::process::O
             LoginError::new(reason::FAILED, "Claude Code could not start")
         }
     })
-}
-
-pub(crate) async fn claude_logout(machine: &Machine, cli: &Cli) -> Result<(), LoginError> {
-    machine.refuse_shared()?;
-    let _guard = CLAUDE_ACCOUNT.lock().await;
-    if lock_table().keys().any(|(agent, _)| *agent == Agent::Claude) {
-        return Err(LoginError::new(reason::BUSY, "Claude Code is signing in"));
-    }
-    if !claude_auth_command(cli, &["auth", "logout"]).await?.status.success() {
-        return Err(LoginError::new(reason::FAILED, "Claude Code did not sign out"));
-    }
-    Ok(())
 }
 
 /// Starts `agent`'s own sign-in with `cli` on `machine` (module docs).
