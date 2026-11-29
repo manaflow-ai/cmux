@@ -171,7 +171,8 @@ step fork-clock 'test \$(( \$(date +%s) - $(date +%s) )) -le 30 && test \$(( $(d
 step fork-cmux-host 'systemctl is-active cmux-host' "cmux-host is not running in the clone"
 step fork-wg-key 'test -n "\$(wg genkey | wg pubkey)"' "no wg in the clone"
 step fork-disk 'test \$(( \$(df -B1 --output=size / | tail -n 1) / 1073741824 )) -ge $(( DISK_GIB - 1 ))' "the clone's root disk is under ${DISK_GIB} GiB"
-step fork-daemon-info 'test -S "\$(head -n 1 /etc/cmux/daemon-socket)" && test -s /etc/cmux/daemon.json' "the clone's daemon socket or daemon.json is missing"
+# A restored clone's cmux-host reseeds and restarts its session host, so the socket is briefly gone: wait for it.
+step fork-daemon-info 'for i in \$(seq 1 30); do test -S "\$(head -n 1 /etc/cmux/daemon-socket)" && break; sleep 1; done; test -S "\$(head -n 1 /etc/cmux/daemon-socket)" && test -s /etc/cmux/daemon.json' "the clone's daemon socket or daemon.json is missing"
 exit \$fail
 EOF
 )" 60000)" || { printf '%s\n' "$fork_checks" >&2; echo "a clone of the snapshot would fail its bind; templates left as they were" >&2; exit 1; }
