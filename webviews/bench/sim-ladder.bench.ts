@@ -63,6 +63,7 @@ import {
   type Metric,
   type Sample,
   SIGMAS,
+  leastSe,
   ratioInterval,
 } from "./ladderRatio";
 import { perfRow } from "./perfRow";
@@ -765,15 +766,19 @@ async function measure(
   const avg = windows.reduce((sum, w) => sum + w, 0) / Math.max(1, windows.length);
   const sd = Math.sqrt(windows.reduce((sum, w) => sum + (w - avg) ** 2, 0) / Math.max(1, windows.length - 1));
   const windowSe = sd / Math.sqrt(Math.max(1, windows.length));
+  // cpu_ms_per_s is the least window (the profile mode: the least third), so its error is the least's, not the mean's.
+  const leastOf = CPU_WINDOWS > 3 || cycles ? windows : thirds;
+  const leastErr = leastSe(leastOf);
+  const least = leastErr === null ? {} : { cpu_ms_per_s: leastErr };
   const meanAll = ((cpuV[cpuV.length - 1]! - cpuV[0]!) * 1e6) / (end - start);
   const scriptAll = ((scriptV[scriptV.length - 1]! - scriptV[0]!) * 1e6) / (scriptT[scriptT.length - 1]! - scriptT[0]!);
   console.log(
-    `SIM-LADDER   cpu windows ms/s ${windows.map(Math.round).join(", ")} | mean ${Math.round(meanAll)} +- ${windowSe.toFixed(1)} (se) over ${secs.toFixed(0)} s`,
+    `SIM-LADDER   cpu windows ms/s ${windows.map(Math.round).join(", ")} | mean ${Math.round(meanAll)} +- ${windowSe.toFixed(1)} (se), least ${Math.round(Math.min(...leastOf))} +- ${leastErr === null ? "?" : leastErr.toFixed(1)} over ${secs.toFixed(0)} s`,
   );
   let cpuRate =
     CPU_WINDOWS > 3 || cycles ? meanAll : [...windows].sort((a, b) => a - b)[Math.floor(windows.length / 2)]!;
   let scriptRate = scriptAll;
-  lastSe = { cpu_window_ms_per_s: windowSe, cpu_ms_per_s: windowSe };
+  lastSe = { cpu_window_ms_per_s: windowSe, ...least };
   lastCycles = null;
   if (cycles) {
     // Whole cycles: from the end of the first major collection seen to the end of the last, every collection between
@@ -787,7 +792,7 @@ async function measure(
       // Under MIN_CYCLES closed cycles the rate has no error worth the name: none is reported, not the windows'.
       const enough = cpu.cycles >= MIN_CYCLES;
       lastSe = {
-        cpu_ms_per_s: windowSe,
+        ...least,
         ...(enough && cpu.se !== null ? { cpu_window_ms_per_s: cpu.se * 1e6 } : {}),
         ...(enough && scr.se !== null ? { script_ms_per_s: scr.se * 1e6 } : {}),
       };
@@ -840,7 +845,7 @@ async function measure(
     );
   console.log(`SIM-LADDER   pss split MB ${pssSplit(pids)}`);
   return {
-    cpu_ms_per_s: Math.round(CPU_WINDOWS > 3 || cycles ? Math.min(...windows) : Math.min(...thirds)),
+    cpu_ms_per_s: Math.round(Math.min(...leastOf)),
     cpu_window_ms_per_s: Math.round(cpuRate),
     heap_mb: Math.round(heaps.reduce((sum, bytes) => sum + bytes, 0) / 1048576),
     script_ms_per_s: Math.round(scriptRate),

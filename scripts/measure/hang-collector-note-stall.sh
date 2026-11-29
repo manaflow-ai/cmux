@@ -101,7 +101,7 @@ struct NoteStallBench {
     @MainActor static func steady(_ label: String, iterations: Int) -> String {
         let resolved = ResolvedCount()
         let c = HangReportCollector(resolve: { _ in
-            resolved.value.wrappingIncrement(ordering: .releasing)
+            _ = resolved.value.wrappingAdd(1, ordering: .releasing)
             return [.other]
         })
         c.setEnabled(true)
