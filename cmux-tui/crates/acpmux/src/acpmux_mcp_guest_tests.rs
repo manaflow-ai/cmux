@@ -206,6 +206,25 @@ fn machines_reads_one_line_each_this_machine_first() {
     assert_eq!(machines_text(&machine_rows(&json!({"peers": []}))), "this machine  [local]");
 }
 
+/// A connected machine the pick passes over says so in `machines`, with why; one reached only
+/// through the hub says that too (2026-11-29: cmux23 read only `connected`).
+#[test]
+fn machines_says_which_connected_machine_is_not_placeable() {
+    let list = json!({"peers": [
+        {"name": "cmux23", "connected": true, "link": "connected", "via": "hub",
+         "pickPassesOver": "start refused: boom 60s ago; tried again in 9 min"},
+        {"name": "lane-1", "connected": true, "link": "connected", "via": "hub"},
+    ]});
+    let rows = machine_rows(&list);
+    assert_eq!(rows[0]["placeable"], false);
+    assert_eq!(rows[1].get("placeable"), None);
+    assert_eq!(
+        machines_text(&rows),
+        "this machine  [local]\ncmux23  [connected, via hub]  (not placeable now: start refused: \
+         boom 60s ago; tried again in 9 min)\nlane-1  [connected, via hub]"
+    );
+}
+
 fn text_of(result: &Value) -> String {
     result["content"][0]["text"].as_str().unwrap_or_default().to_owned()
 }
