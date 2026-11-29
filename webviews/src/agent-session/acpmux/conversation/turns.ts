@@ -1568,6 +1568,7 @@ function shapedTurn(
     // move down under the note (Leo, 2026-11-29: "when you press enter, the stuff should just start playing").
     const overWaiting = body.at(-1)?.liveState === "compacting" && held.length > 0 && held.every(waitsForCompaction);
     const liveLine = held.length && body.at(-1)?.below && !overWaiting ? body.splice(-1) : [];
+    if (held.length) (globalThis as any).__dbg = [body.map((r) => [r.kind, r.id, r.liveState]), held.map((r) => [r.id, r.pending, r.delivery?.state, r.delivery?.queued, sentByPerson(r)])];
     // A prompt sent after the latest turn ended that acpmux has not written yet (its record and the
     // turn it opens come over the event stream, seconds later on a busy daemon) draws the Thinking
     // line under it already, as the chat's first prompt does (`waiting`): from the send on the chat

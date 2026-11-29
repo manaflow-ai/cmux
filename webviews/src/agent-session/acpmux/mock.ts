@@ -385,7 +385,7 @@ export class MockAcpmuxSocket {
   /// Prompts sent and not yet finished; one sent while another runs is reported queued.
   private pending = 0;
   /// The text of the prompt whose turn runs now: a `/compact` makes a prompt sent behind it `afterCompaction`.
-  private running: string | undefined;
+  private runningText: string | undefined;
   /// The first-user journey cell this daemon serves (`?journey=HARNESS:STATE`), if any.
   private readonly journey: JourneyCell | undefined;
 
@@ -1300,7 +1300,7 @@ export class MockAcpmuxSocket {
         const queued = this.pending > 0 && promptId !== undefined;
         // The prompt next in line behind a running compaction starts when it ends: its bubble stays in the
         // transcript (acpmux hub/queue.rs `afterCompaction`), never a composer queue row.
-        const afterCompaction = queued && this.pending === 1 && /^\/compact\b/.test(this.running?.trim() ?? "");
+        const afterCompaction = queued && this.pending === 1 && /^\/compact\b/.test(this.runningText?.trim() ?? "");
         // A queued prompt's record names its images too, so its row shows them (ComposerQueue.tsx).
         if (queued)
           this.emit(target, {
@@ -1316,12 +1316,12 @@ export class MockAcpmuxSocket {
         const turn = this.queue
           .then(() => {
             if (queued) this.emit(target, { mux: "dequeued", msg: { promptId } });
-            this.running = text;
+            this.runningText = text;
             return this.prompt(target, text, promptId, images, recorded.pasted.length ? recorded : undefined);
           })
           .finally(() => {
             this.pending -= 1;
-            if (this.running === text) this.running = undefined;
+            if (this.runningText === text) this.runningText = undefined;
           });
         this.queue = turn.catch(() => undefined);
         return turn;
