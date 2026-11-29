@@ -362,6 +362,7 @@ jobs:
           submodules: false
           filter: blob:none
           sparse-checkout: |
+            /.gitmodules
             /scripts/measure/screen-stream-eval/
             /scripts/measure/budget_gate/
             /docs/benches/relevance-map.toml
