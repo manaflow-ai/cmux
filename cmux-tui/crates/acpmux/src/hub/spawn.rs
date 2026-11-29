@@ -859,6 +859,16 @@ impl Hub {
             if requires_claude_team && pair.is_none() {
                 return Err(claude_route_unavailable(team_gate));
             }
+            // A Cloud Claude with no team pair and no sign-in of its own has no model route:
+            // refuse the start rather than launch a chat that answers "Not logged in" (2026-11-29).
+            if claude_on_cloud
+                && pair.is_none()
+                && let Ok(flag) = &flag
+                && crate::claude_cloud_auth::cloud_without_route(&inputs, &env, flag.as_ref(), cwd)
+            {
+                tracing::warn!(session = %meta.id, code = "claude.cloud.no_route", "claude on this Cloud machine has no model route and no sign-in of its own; refusing the start");
+                return Err(claude_route_unavailable("claude.cloud.no_route"));
+            }
             if pair.is_none()
                 && let (Some(join), Ok(flag)) = (&claude_join, &flag)
             {
