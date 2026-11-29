@@ -78,66 +78,37 @@ func cloudTryAnotherApproach(chat key: String, session expected: String, through
                                               redial: { await services.cloud.refresh(ifOlderThan: .zero) }) { [services] in
                 guard let session = services.machines.session(childMachine) else { return false }
                 return session.daemon.connection != nil
-                    && session.daemon.store.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs)
-                        .contains { $0.agentSession?.session == plan.session }
+                    && CloudTryAnotherApproach.tab(showing: plan.session, in: session.daemon.store) != nil
             }
             guard ready else { throw cloudTryAnotherApproachFailure("Child machine did not connect") }
             guard let childSession = services.machines.session(childMachine) else {
                 throw cloudTryAnotherApproachFailure("Child machine is not connected")
             }
             let daemon = childSession.daemon
-            guard let parentTab = daemon.store.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs)
-                    .first(where: { $0.agentSession?.session == plan.session }),
+            guard let parentTab = CloudTryAnotherApproach.tab(showing: plan.session, in: daemon.store),
                   let pane = daemon.store.pane(holding: parentTab) else {
                 throw cloudTryAnotherApproachFailure("Child machine did not restore the parent chat")
             }
-            let attach = AgentSessionAttachClient(surface: parentTab.surface.rawValue,
-                                                   endpoint: { try await daemon.endpoint() })
-            do {
-                _ = try await attach.attach(afterSeq: nil, beforeSeq: nil, limit: 1, kinds: nil) { _, _ in }
-                let forked = try await attach.fork(throughSeq: plan.throughSeq, name: plan.parentLabel)
-                _ = try await attach.children()
-                await attach.close()
-                RemoteAgentSessionLinks.shared.noteFork(forked.session, parent: plan.session,
-                                                        host: AgentTabStore.registryHost(of: daemon))
-                opener.open = { plan, session in
-                    let pending = try services.agentTabs.open(in: pane.handle, of: daemon, session: session,
-                                                              idempotencyKey: plan.clientKey)
-                    return try await pending.value().key
-                }
-                return forked.session
-            } catch {
-                await attach.close()
-                throw error
+            let forked = try await CloudTryAnotherApproach.fork(parentTab, throughSeq: plan.throughSeq, name: plan.parentLabel,
+                                                                endpoint: { try await daemon.endpoint() })
+            RemoteAgentSessionLinks.shared.noteFork(forked, parent: plan.session, host: AgentTabStore.registryHost(of: daemon))
+            opener.open = { plan, session in
+                let pending = try services.agentTabs.open(in: pane.handle, of: daemon, session: session,
+                                                          idempotencyKey: plan.clientKey)
+                return try await pending.value().key
             }
+            return forked
         },
         openChild: { plan, _, session in
             guard let open = opener.open else { throw cloudTryAnotherApproachFailure("Child chat is unavailable") }
             return try await open(plan, session)
         },
         rerun: { _, childMachine, session, prompt in
-            // The child's own tab, once its daemon holds it: that tab's attachment sends the prompt, so the
-            // daemon pins it to the child's session, never the parent's.
-            let childTab = { @MainActor @Sendable [services] () -> (surface: UInt64, daemon: DaemonService)? in
-                guard let daemon = services.machines.session(childMachine)?.daemon,
-                      let tab = daemon.store.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs)
-                          .first(where: { $0.agentSession?.session == session }) else { return nil }
-                return (tab.surface.rawValue, daemon)
+            guard let daemon = services.machines.session(childMachine)?.daemon else {
+                throw cloudTryAnotherApproachFailure("Child machine is not connected")
             }
-            guard await CloudWait.holds(tries: 40, each: .milliseconds(250), redial: {}, until: { childTab() != nil }),
-                  let found = childTab() else {
-                throw cloudTryAnotherApproachFailure("Child chat did not open")
-            }
-            let daemon = found.daemon
-            let attach = AgentSessionAttachClient(surface: found.surface, endpoint: { try await daemon.endpoint() })
-            do {
-                _ = try await attach.attach(afterSeq: nil, beforeSeq: nil, limit: 1, kinds: nil) { _, _ in }
-                _ = try await attach.prompt(id: UUID().uuidString.lowercased(), text: prompt)
-                await attach.close()
-            } catch {
-                await attach.close()
-                throw error
-            }
+            try await CloudTryAnotherApproach.prompt(child: session, prompt, store: { daemon.store },
+                                                     endpoint: { try await daemon.endpoint() })
         })
     let result = try await fork.run(chat: key, throughSeq: throughSeq)
     return ["childMachine": result.childMachine, "childSession": result.childSession, "childTab": result.childTab,
