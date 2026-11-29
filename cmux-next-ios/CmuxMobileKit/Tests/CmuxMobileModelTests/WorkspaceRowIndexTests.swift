@@ -51,7 +51,9 @@ import Testing
         store.activeWorkspaces.count(where: \.needsAttention)
     }
 
-    @Test func pushesEqualTheLinearLookupOnRandomSequences() {
+    /// Yields the main actor each step: every `@MainActor` kit suite shares it, and a long
+    /// synchronous loop starves the others' polls and time limits (cmux#65051's verdict reds).
+    @Test func pushesEqualTheLinearLookupOnRandomSequences() async {
         for seed in 0..<80 {
             var rng = Rng(state: UInt64(seed))
             var serial = 0
@@ -59,10 +61,11 @@ import Testing
                 serial += 1
                 // A few IDs repeat on one Mac, and across Macs: the first one is the one pushed.
                 let id = rng.below(6) == 0 ? "w\(rng.below(max(serial, 1)))" : "w\(serial)"
-                return Self.workspace(id, mac: Self.macs[rng.below(macs.count)], attention: rng.coin())
+                return Self.workspace(id, mac: Self.macs[rng.below(Self.macs.count)], attention: rng.coin())
             }
             let store = Self.store(list)
             for step in 0..<150 {
+                await Task.yield()
                 let context = "seed \(seed) step \(step)"
                 switch rng.below(10) {
                 case 0:
@@ -145,7 +148,7 @@ import Testing
     /// The measurement behind RFD 0227 hot path 3, at its scale (1,100 workspaces): the old
     /// per-push cost (linear lookup, whole-list compare, whole recount) against the index.
     /// Printed, not asserted on time: equality is the gate, the numbers go in the PR.
-    @Test func costAtElevenHundredWorkspaces() {
+    @Test func costAtElevenHundredWorkspaces() async {
         let list = (0..<1_100).map { Self.workspace("w\($0)", mac: $0 % 2 == 0 ? "m1" : "m2", attention: $0 % 7 == 0) }
         let indexed = Self.store(list)
         var oracle = list
@@ -162,15 +165,18 @@ import Testing
         }
         let clock = ContinuousClock()
         var oracleCount = 0
-        let oldTime = clock.measure {
-            for (mac, rows) in pushes {
+        var oldTime = Duration.zero, newTime = Duration.zero
+        for (mac, rows) in pushes {
+            await Task.yield()
+            oldTime += clock.measure {
                 let next = Self.linearUpdate(oracle, macID: mac, rows: rows, pending: [])
                 if next != oracle { oracle = next }
                 oracleCount = oracle.count(where: \.needsAttention)
             }
         }
-        let newTime = clock.measure {
-            for (mac, rows) in pushes { indexed.updateWorkspaces(macID: mac, rows: rows) }
+        for (mac, rows) in pushes {
+            await Task.yield()
+            newTime += clock.measure { indexed.updateWorkspaces(macID: mac, rows: rows) }
         }
         print("appstore_row_push workspaces=1100 pushes=\(pushes.count) linear_per_push=\(oldTime / pushes.count) indexed_per_push=\(newTime / pushes.count)")
         #expect(indexed.workspaces == oracle)
