@@ -36,6 +36,13 @@ public nonisolated struct CloudStartCore: Sendable {
         return nil
     }
 
+    public func matchesEnvironment(_ selected: String?, machine: CloudMachine, ensured: String? = nil) -> Bool {
+        guard let selected else { return true }
+        guard let actual = machine.environmentId ?? ensured else { return false }
+        return actual == selected
+            || (ensured == selected && selected.hasPrefix("env_") && actual.hasPrefix("denv_"))
+    }
+
     // MARK: The start's own checks (`start`)
 
     /// Whether a send asks the platform for its project's set-up machine (dependencies installed once, then warm): a
@@ -143,6 +150,23 @@ public nonisolated struct CloudStartCore: Sendable {
         let request = Request(code: code ?? "", message: message, retryable: retryable, reruns: max(reruns, 0), elapsedMs: max(elapsedMs, 0))
         guard let reply = call("cloud_start_pane_recovery", request, as: Reply.self), reply.next == "rerun", let ms = reply.pauseMs, ms > 0 else { return .surface }
         return .rerun(ms: ms, cls: reply.class)
+    }
+
+    /// What a failed start's card says (`surface::surface`, ask-17e4ae3662): what failed (`what`, for example
+    /// `repoDidNotClone`) and the step it offers (`next`, for example `agentSignIn`), as the card's
+    /// `details.surface`. `nil` for a failure it cannot name, or an FFI that does not answer: the card shows the
+    /// failure's words alone, as before.
+    public func paneSurface(code: String?, message: String) -> [String: String]? {
+        struct Request: Encodable { var code: String, message: String }
+        struct Reply: Decodable { var what: String, next: String }
+        guard let reply = call("cloud_start_pane_surface", Request(code: code ?? "", message: message), as: Reply?.self) ?? nil else { return nil }
+        return ["what": reply.what, "next": reply.next]
+    }
+
+    /// [`paneSurface`] as a failed reply's `details` (`{"surface": {what, next}}`), the card's headline and next step
+    /// (ask-17e4ae3662: "surfacing right errors"); `nil` when it names nothing.
+    public func paneSurfaceDetails(code: String?, message: String) -> [String: Any]? {
+        paneSurface(code: code, message: message).map { ["surface": $0] }
     }
 
     /// A failed start the table reads: its code, words and whether the card would offer Retry.

@@ -116,6 +116,20 @@ public enum SettingsPageAnchor: String, CaseIterable, Sendable {
 
 
 class SpecTests(unittest.TestCase):
+    def test_the_oh_my_zsh_clip_installs_only_into_the_tours_shell_home(self):
+        # Its before is a real Oh My Zsh asking to update on an app from before the fix; the install
+        # writes a .zshrc, so it must stop unless ZDOTDIR is tour.py's own shell-home, never a Mac's.
+        spec = clips.load_spec("oh-my-zsh-never-asks-to-update")
+        self.assertEqual(clips.spec_problems(spec), [])
+        typed = [s["cmux"][-1] for s in spec["steps"] if s.get("cmux", [])[-2:-1] == ["--text"]]
+        install = next(t for t in typed if "ohmyzsh" in t)
+        self.assertTrue(install.startswith("[[ $ZDOTDIR == */shell-home ]] && "), install)
+        self.assertNotRegex(install, r"(^|[\s\"'=])~/")
+        self.assertNotIn("$HOME", install)
+        # A stale update stamp and a commit behind upstream: what makes Oh My Zsh ask.
+        self.assertIn("LAST_EPOCH=1", install)
+        self.assertIn("reset -q --hard HEAD~1", install)
+
     def test_a_good_spec_has_no_problems(self):
         self.assertEqual(clips.spec_problems(SPEC), [])
 
@@ -252,6 +266,45 @@ class HighlightTests(unittest.TestCase):
             (highlights / "sidebar-archive.md").write_text(f"title: T\nclip: {URL}?x=1 | {SHA}\n\nBody.\n")
             self.assertTrue(any("lives at" in p for p in clips.check(specs, highlights)))  # release-notes.py drops it
 
+    def test_check_base_refuses_a_new_or_improved_highlight_nothing_can_picture(self):
+        # workspace-row-mark-read-unread (#66177): an Improved highlight with no spec, no clip or gallery line and
+        # no webviews/ change reached the nightly with no picture and no before/after.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "repo")
+            notes = repo / "release-notes/next"
+            (notes / "highlights").mkdir(parents=True)
+            (notes / "clips").mkdir(parents=True)
+            git(repo, "init", "-q")
+            git(repo, "config", "user.email", "t@example.com")
+            git(repo, "config", "user.name", "t")
+            (notes / "highlights/old.md").write_text("title: Old\ncategory: improved\n\nBody.\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-q", "-m", "base")
+            base = git(repo, "rev-parse", "HEAD")
+            for name, head in {"menu": "category: improved", "fresh": "", "fixed": "category: fixed",
+                               "named": "category: new\ngallery: pages.home/default",
+                               "clipped": f"category: new\nclip: {URL} | {SHA}", "specced": "category: improved"}.items():
+                (notes / f"highlights/{name}.md").write_text(f"title: {name}\n{head}\n\nBody.\n".replace("\n\n\n", "\n\n"))
+            (notes / "clips/specced.json").write_text(json.dumps(SPEC))
+            (repo / "Sources").mkdir()
+            (repo / "Sources/Menu.swift").write_text("// the menu\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-q", "-m", "head")
+            problems = clips.pictureless(base, "HEAD", repo)
+            self.assertEqual([p.split(":")[0] for p in problems], ["fresh.md", "menu.md"])
+            self.assertIn("release-notes/next/clips/menu.json", problems[1])
+            self.assertIn("its before", problems[1])
+            # A webviews/ source change lets the gallery infer a state; a test file alone does not.
+            (repo / "webviews/src").mkdir(parents=True)
+            (repo / "webviews/src/Menu.test.tsx").write_text("test\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-q", "-m", "test only")
+            self.assertEqual(len(clips.pictureless(base, "HEAD", repo)), 2)
+            (repo / "webviews/src/Menu.tsx").write_text("menu\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-q", "-m", "webview")
+            self.assertEqual(clips.pictureless(base, "HEAD", repo), [])
+
     def test_publish_wants_ocr_and_uploads_nothing_without_it(self):
         with tempfile.TemporaryDirectory() as tmp:
             highlights = Path(tmp)
@@ -384,6 +437,21 @@ class NightlyTourTests(unittest.TestCase):
         with mock.patch("sys.stderr", io.StringIO()):  # no whats-new/ on the branch
             self.assertIsNone(clips.pr_media_files(get=lambda path: root[:1]))
         self.assertIs(clips.listed(None, clips.failure_marker), clips.failure_marker)
+
+    def test_pr_media_git_files_reads_the_branch_tree_without_the_rest_api(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            remote = self.history(tmp)
+            git(remote, "checkout", "-q", "-b", "pr-media")
+            self.commit(remote, "clips", 1_800_000_000, {
+                "whats-new/fade/clip-auto-after.webp": "x",
+                "whats-new/tab/clip-auto-before.failed.json": "{}",
+                "other/ignored.txt": "y"})
+            files = clips.pr_media_git_files(remote=str(remote))
+            self.assertEqual(files, {"whats-new/fade/clip-auto-after.webp",
+                                     "whats-new/tab/clip-auto-before.failed.json"})
+            with mock.patch("sys.stderr", io.StringIO()) as err:
+                self.assertIsNone(clips.pr_media_git_files(remote=str(Path(tmp, "missing"))))
+            self.assertIn("asking the REST API", err.getvalue())
 
     def commit(self, repo, message, when, files):
         """Commits FILES ({relative path: text}) at WHEN (seconds since the epoch); returns the commit."""
@@ -1256,7 +1324,7 @@ class WorkflowTests(unittest.TestCase):
         jobs = doc["jobs"]
         self.assertIn("plan --app iphone", next(s for s in jobs["plan"]["steps"] if s.get("id") == "plan")["run"])
         self.assertEqual(jobs["record"]["needs"], "plan")
-        self.assertEqual(jobs["record"]["runs-on"], "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'glaeda-gateway-xcode-26.6' }}")
+        self.assertEqual(jobs["record"]["runs-on"], "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }}")
         run = next(s for s in jobs["record"]["steps"] if s.get("id") == "record")["run"]
         self.assertTrue(run.startswith("set +e\n"))
         self.assertIn("--class simulator --script scripts/ci/cmux-next-ios-sim.sh", run)
@@ -1278,7 +1346,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("$id", key.group(1))
         self.assertIn("GITHUB_RUN_ID", key.group(1))
         self.assertIn('--queue-timeout "$QUEUE_S" --timeout "$RUN_S"', run)
-        bounds = dict(re.findall(r"\b(QUEUE_S|RUN_S)=(\d+)", run))
+        bounds = dict(re.findall(r"\b(QUEUE_S|RUN_S)=\"?(?:\$\{\w+:-)?(\d+)", run))  # QUEUE_S defaults a repo variable (#63019)
         self.assertLessEqual(int(bounds["QUEUE_S"]) + 5400 + int(bounds["RUN_S"]),
                              (jobs["record"]["timeout-minutes"] - 20) * 60)
         self.assertIn('"$client" cancel', run)

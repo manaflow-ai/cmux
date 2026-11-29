@@ -17,14 +17,14 @@ import { AgentMark } from "../shared/AgentMark";
 import { Popover, type UiVirtualAnchor } from "../../ui/Popover";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
 import { focusRoute } from "../../ui/focusRoute";
-import { DrivenList, DrivenRow, InlineCard } from "../../ui/DrivenList";
+import { DrivenList, DrivenRow } from "../../ui/DrivenList";
 import { asPlainKey, useListKeys } from "../../ui/useListKeys";
 import type { ListCommand } from "../../ui/keyStyle";
 import { isMousePress } from "../../ui/pressRelease";
 import { useOpenSide } from "../../ui/openSide";
 import { AddAccountDialog } from "./AddAccountDialog";
 import { SearchIcon } from "./ComposerPickers";
-import { reasoningChoices, type Choice, nearestLevel } from "./composerPickerModel";
+import { nearestLevel, reasoningChoices, type Choice } from "./composerPickerModel";
 import { isDefaultChoice } from "./defaultChoice";
 import { useT } from "./i18n";
 import { OnNewTab } from "./newTabComposer";
@@ -32,6 +32,7 @@ import { isModelRouterKind } from "./routerKinds";
 import { authLoginText, authText, canSessionLogin } from "./sessionAuth";
 import { signInName, useChatAccounts, type ChatAccount } from "./chatAccounts";
 import { QuickModelMenu, StarIcon, UsedMark } from "./QuickModelMenu";
+import { ClaudeConnectRow } from "./ClaudeConnectRow";
 import { droppedOrder, orderTabs, setModelPickerOrder, useModelPickerOrder } from "./modelPickerOrder";
 import { startRailDrag } from "./railReorder";
 import { CHAT_COLUMN } from "./modelPickerLayout";
@@ -57,6 +58,7 @@ import {
   heldTab,
   initialOf,
   leadRoute,
+  menuSizeNames,
   runsOffers,
   searchGroups,
   symbolOf,
@@ -353,6 +355,7 @@ function Columns({
   const [chosenLevel, setChosenLevel] = useState<string>();
   const [tuneKeys, setTuneKeys] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const profileButton = useRef<HTMLButtonElement | null>(null);
   // The running model's level or Fast shows at once, until the session reports its own.
   const [held, setHeld] = useState<{ key: string; effort?: string; fast?: boolean }>();
   // A pick of another model (with its level, Fast or provider) lands at once; its check shows until
@@ -386,7 +389,8 @@ function Columns({
   // above never runs again: take the keyboard as the menu opens, not a frame later.
   useLayoutEffect(() => {
     const node = field.current;
-    if (open && node && !node.ownerDocument.activeElement?.closest(".acpmux-cols")) node.focus({ preventScroll: true });
+    const active = node?.ownerDocument.activeElement;
+    if (open && node && !active?.closest(".acpmux-cols")) node.focus({ preventScroll: true });
   }, [open]);
   const updateAction = useRef<HTMLButtonElement | null>(null);
   // The menu never shrinks while open: a tab, a search or a model with fewer rows keeps its size, so
@@ -441,49 +445,31 @@ function Columns({
     sizeHold.current = observer;
   }, []);
   const modelsList = useRef<HTMLDivElement | null>(null);
-  // The account card opens in the flow above the lists (cmux#63167: drawn over them, it hid the
-  // checked model). The menu grows by the card's height, away from the chip, as far as it has room
-  // (heightOf), so the lists keep theirs; past the room the card scrolls and the lists keep a floor
-  // (quickModelColumns.css). Its height is its content's, whatever room it was given.
-  const [cardHeight, setCardHeight] = useState(0);
-  useLayoutEffect(() => {
-    const card = profileOpen ? popupRef.current?.querySelector<HTMLElement>(".acpmux-cols-card") : null;
-    // The card and the rule under it.
-    const next = card ? card.scrollHeight + (card.nextElementSibling?.getBoundingClientRect().height ?? 0) : 0;
-    if (next !== cardHeight) setCardHeight(next);
-  });
-  // With the card open, the highlighted model (else the checked one) is scrolled back into the list's
-  // view if the shorter list hid it, within the list alone: nothing around the menu scrolls.
-  useLayoutEffect(() => {
-    const list = modelsList.current;
-    if (!profileOpen || !list) return;
-    const row =
-      list.querySelector<HTMLElement>("[data-hl]") ??
-      list.querySelector<HTMLElement>('[role="option"][aria-selected="true"]');
-    if (!row) return;
-    const view = list.getBoundingClientRect();
-    const box = row.getBoundingClientRect();
-    if (box.top < view.top) list.scrollTop -= view.top - box.top;
-    else if (box.bottom > view.bottom) list.scrollTop += box.bottom - view.bottom;
-  }, [profileOpen, cardHeight]);
-  // A search or a tab removes rows: the rows that stay would jump up to their new slots in one frame.
+  // A search removes rows: the rows that stay would jump up to their new slots in one frame.
   // A row that moves a short way (two rows at most) keeps its old place for the frame it lands and
   // glides to the new one on one clock (a CSS keyframe, see quickModelColumns.css). A row that moves
   // further would fly across the list, under headings that do not glide, and leave frames with no
   // rows at all (Lucas 2026-11-25: "make the searching less snappy"): after a keystroke it fades in
-  // at its new slot, as a row the search just found does; after a tab it is there at once. A
+  // at its new slot, as a row the search just found does. A tab is another list: its rows are there
+  // at once, also one the old tab listed too (tabbed, below). A
   // keystroke that only removes rows glides the rest up; one that brings rows in fades them in.
   const flipSlots = useRef<Map<string, number>>(new Map());
   const flipQuery = useRef(query);
+  const flipTab = useRef(tab);
   useLayoutEffect(() => {
     const list = modelsList.current;
     if (!list) {
       flipSlots.current = new Map();
       flipQuery.current = query;
+      flipTab.current = tab;
       return;
     }
     const typed = flipQuery.current !== query;
+    // Another tab is another list: a model it shares (a starred one under its harness) is there at
+    // once, never a glide from its slot in the old list.
+    const tabbed = !typed && !query && flipTab.current !== tab;
     flipQuery.current = query;
+    flipTab.current = tab;
     // Each keystroke shows its matches from the top, the first one's heading too.
     if (typed) list.scrollTop = 0;
     const top = list.getBoundingClientRect().top - list.scrollTop;
@@ -502,7 +488,7 @@ function Columns({
       const key = row.dataset.flip ?? "";
       const { slot, height } = places[at]!;
       slots.set(key, slot);
-      if (reduced || before.size === 0) return;
+      if (reduced || tabbed || before.size === 0) return;
       const was = before.get(key);
       const dy = was === undefined ? Number.POSITIVE_INFINITY : was - slot;
       if (Math.abs(dy) < 0.5) return;
@@ -572,10 +558,8 @@ function Columns({
     (popup: HTMLElement | null | undefined) => {
       const frame = popup?.querySelector<HTMLElement>(":scope > .acpmux-cols-frame");
       if (!frame || dragging.current) return;
-      // The open account card's height on top of the menu's own (cmux#63167), never past the room.
-      const card = profileOpen ? cardHeight : 0;
       if (ownHeight) {
-        const size = `min(${ownHeight + card}px, var(--available-height, ${ownHeight + card}px))`;
+        const size = `min(${ownHeight}px, var(--available-height, ${ownHeight}px))`;
         delete frame.dataset.fitHeight;
         frame.style.minHeight = "";
         frame.style.height = size;
@@ -585,8 +569,7 @@ function Columns({
       // The default: the tallest effort column whole, from the search row to Fast (fitMenuHeight),
       // never past the room; before it is measured, the stylesheet's cap.
       if (natural?.height) {
-        const tall = natural.height + card;
-        const size = `min(${tall}px, var(--available-height, ${tall}px))`;
+        const size = `min(${natural.height}px, var(--available-height, ${natural.height}px))`;
         // The measured default, also readable where the style's min() is not (a test, an inspector).
         frame.dataset.fitHeight = String(natural.height);
         frame.style.minHeight = "";
@@ -598,7 +581,7 @@ function Columns({
       frame.style.height = "";
       frame.style.maxHeight = "";
     },
-    [ownHeight, natural, profileOpen, cardHeight],
+    [ownHeight, natural],
   );
   useLayoutEffect(() => heightOf(popupRef.current), [heightOf, popupNode]);
 
@@ -614,17 +597,7 @@ function Columns({
   // Every model name the models column can show the person (each tab's models and its Legacy ones; not
   // the providers, which the effort column lists): the default width fits the widest (Lucas 2026-11-11:
   // "the size of the widest model name available to the user"), measured as the menu opens.
-  const names = useMemo(
-    () => [
-      ...new Set(
-        list.flatMap((family) =>
-          // A tag ("New") draws after the name, a gap away: it is measured with it.
-          [...family.models, ...family.more].map((model) => (model.tag ? `${model.name}  ${model.tag}` : model.name)),
-        ),
-      ),
-    ],
-    [list],
-  );
+  const names = useMemo(() => menuSizeNames(list), [list]);
   // A face that loads after the menu opened (the UI font, a fallback first) changes every name's
   // width: the canvas measured the fallback. Each finished font load measures again, so the default
   // width never depends on whether the face was ready when the menu opened.
@@ -672,7 +645,11 @@ function Columns({
     ];
     return labels;
   }, [list, effort?.levels, fast, t]);
-  const effortKey = effortLabels.map((label) => label.text).join("\u0000");
+  // Sorted for the same reason as the names: the rail's order is not the column's width.
+  const effortKey = effortLabels
+    .map((label) => label.text)
+    .sort()
+    .join("\u0000");
   useLayoutEffect(() => {
     widthOf(popupNode);
     const column = popupNode?.ownerDocument.querySelector(CHAT_COLUMN);
@@ -681,7 +658,10 @@ function Columns({
     observer.observe(column);
     return () => observer.disconnect();
   }, [widthOf, popupNode]);
-  const shown = list.find((family) => family.id === tab);
+  const shown =
+    list.find((family) => family.id === tab) ??
+    list.find((family) => family.id === families.current) ??
+    list.find((family) => !family.starred);
   // The person's tab order (modelPickerOrder.ts): Starred first, then theirs, then the rest.
   const order = useModelPickerOrder();
   const tabs = useMemo(
@@ -702,7 +682,7 @@ function Columns({
         to,
       ),
     );
-  const shownTab = tabs.find((entry) => entry.routes.some((route) => route.id === tab));
+  const shownTab = tabs.find((entry) => entry.routes.some((route) => route.id === shown?.id));
   const found = useMemo(() => (query && search ? search.find(query) : undefined), [query, search]);
   const groups = useMemo(
     () => (found ? searchGroups(found, list, families.current) : undefined),
@@ -766,12 +746,15 @@ function Columns({
   // The chat's harness changing under an open menu (a New Tab's chat started on another harness, a
   // switch landed) moves it to that harness's tab: a menu kept open across it still showed the old
   // harness's tab and models (cmux#55750: an Antigravity chat's picker on Claude Code's). A reply
-  // streaming in keeps the harness, so the tab and the typed filter stay.
+  // streaming in keeps the harness, so the tab and the typed filter stay. A switch this menu made that
+  // lands while Starred shows keeps Starred: the picked row stays where it was clicked (Lucas
+  // 2026-11-28: the menu jumped to the harness's tab and the row flew in from the search row).
   const [seenCurrent, setSeenCurrent] = useState(families.current);
   if (families.current !== seenCurrent) {
     setSeenCurrent(families.current);
+    const pickedHere = !!pending && pending.model.family === families.current && !!shown?.starred && !query;
     if (open && families.current) {
-      setTab(heldTab(families) ?? families.current);
+      if (!pickedHere) setTab(heldTab(families) ?? families.current);
       setCol(1);
       setModelHl(-1);
       setHeld(undefined);
@@ -782,7 +765,10 @@ function Columns({
 
   // Until the arrows or the pointer move it, the running model's row is the one shown, else the
   // first one: the settings column always shows the model its rows apply to, never an empty column.
-  const firstIndex = rows.findIndex((model) => !model.disabled);
+  // A locked Cloud tab (no connection yet) still shows its first model's levels and Fast, muted, so the
+  // columns keep the local picker's size; nothing in it can be picked.
+  const locked = !query && !!shown?.locked;
+  const firstIndex = locked && rows.length > 0 ? 0 : rows.findIndex((model) => !model.disabled);
   // The chat's own tab with no row for the running model (its catalog has not loaded, or does not
   // list it: a model newer than the harness's catalog) still shows the session's levels and Fast,
   // as the list menu's Effort row did. Its first row never stands in for the running model: Fast
@@ -1281,9 +1267,9 @@ function Columns({
   const signIn = onChatTab && !activeAccount && onDefault ? signInName(menu.signIn) : undefined;
   const signedOut = (!!owner?.note && !!owner.logIn) || (onChatTab && !!auth && canSessionLogin(auth.verdict));
   const authNote = auth ? authText(auth.verdict, t) : undefined;
-  // No harness (an empty Starred tab) or one this Mac does not have: no account, so the corner draws
-  // nothing (first-run cuts, 2026-11-21: an empty person ring there was decoration). The rail's fill
-  // still runs up through it, so nothing moves when a tab with an account brings the avatar back.
+  // No harness (an empty Starred tab) or one this Mac does not have: no account to open. An empty
+  // Starred tab draws a plain person ring there, not a button; a harness this Mac does not have draws
+  // nothing. The corner keeps the avatar's size, so nothing moves when a tab brings the avatar back.
   const avatarShown = !!owner && !owner.setUp;
   const routeFace: Face | undefined = routes.length > 1 && owner ? { id: owner.id, name: owner.name } : undefined;
   const face: Face | undefined = signedOut
@@ -1302,7 +1288,7 @@ function Columns({
   const kindLabel = (kind: string | undefined) =>
     kind === "direct-api-key" ? t("turn.signIn.keyLabel") : isModelRouterKind(kind) ? t("picker.provider") : undefined;
   const faceName = signedOut
-    ? t("picker.notSignedIn")
+    ? ((owner?.logInLabel ? owner.note : undefined) ?? t("picker.notSignedIn"))
     : onChatTab && activeAccount
       ? activeAccount.name
       : (signIn ?? (routes.length > 1 && owner ? owner.name : login));
@@ -1310,9 +1296,13 @@ function Columns({
   // ("Claude Code"), unless the name above already is it.
   const accountHarness = owner && faceName !== owner.name ? owner.name : ownerName;
   const faceDetail = signedOut
-    ? t("picker.signInToUse", { harness: ownerName })
+    ? owner?.logInLabel
+      ? ownerName
+      : t("picker.signInToUse", { harness: ownerName })
     : [onChatTab && activeAccount ? kindLabel(activeAccount.kind) : undefined, accountHarness]
-        .filter(Boolean)
+        // Never the name again under itself ("Claude Code / Claude Code", cmux#66053): a harness
+        // whose default route is named as the harness has nothing more to say there.
+        .filter((part) => !!part && part !== faceName)
         .join(" · ");
   const chatChoices = (accounts.list?.accounts ?? []).filter(
     (choice) =>
@@ -1391,90 +1381,109 @@ function Columns({
   const accountsLoading = onChatTab && !!account && !accounts.list;
   const canSignIn = signedOut && (!!owner?.logIn || (onChatTab && !!auth?.onLogin));
 
-  const card = profileOpen && (
-    <InlineCard className="acpmux-cols-card" label={`${ownerName} · ${t("picker.account")}`}>
-      <div className="acpmux-cols-card-head">
-        <Avatar face={face} size={32} {...(badge ? { badge } : {})} />
-        <span className="acpmux-cols-card-who">
-          {/* tooltip-allow: a reported sign-in names where it came from ("SR2 token (sr2 claude)") */}
-          <span className="acpmux-cols-card-name" title={signIn ? menu.signIn : undefined}>
-            {faceName}
+  // The account card is its own popover, right under the avatar, floating over the menu (cmux#66053):
+  // the menu keeps its size and every model and provider stays in reach. In the menu's flow
+  // (cmux#63232) it took the lists' room and cut them off. Rendered inside the frame, so its presses
+  // and keys reach the frame's handlers as before.
+  const card = (
+    <Popover
+      open={open && profileOpen && avatarShown}
+      onOpenChange={(next, details) => {
+        // A press elsewhere in the menu closes it through the frame (a press on the avatar toggles it);
+        // one outside the menu closes the menu. Escape closes the card alone.
+        if (!next && details?.escape) setProfileOpen(false);
+      }}
+      anchor={open && profileOpen ? profileButton.current : null}
+      label={`${ownerName} · ${t("picker.account")}`}
+      className="acpmux-cols-card"
+      side="bottom"
+      align="start"
+      initialFocus={false}
+      finalFocus={false}
+    >
+      <div className="acpmux-cols-card-body">
+        <div className="acpmux-cols-card-head">
+          <Avatar face={face} size={32} {...(badge ? { badge } : {})} />
+          <span className="acpmux-cols-card-who">
+            <span className="acpmux-cols-card-name">{faceName}</span>
+            {faceDetail && <span className="acpmux-cols-detail">{faceDetail}</span>}
           </span>
-          <span className="acpmux-cols-detail">{faceDetail}</span>
-        </span>
-      </div>
-      {canSignIn && (
-        <div className="acpmux-cols-card-cta">
-          <button
-            type="button"
-            className="acpmux-cols-signin"
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={() => {
-              close();
-              if (owner?.logIn) owner.logIn();
-              else auth?.onLogin?.();
-            }}
-          >
-            {t("picker.signInTo", { harness: ownerName })}
-          </button>
         </div>
-      )}
-      {(others.length > 0 || accountsLoading || accounts.switchFailed) && (
-        <>
-          <hr className="acpmux-cols-sep" />
-          <div className="acpmux-cols-card-list">
-            <div className="acpmux-cols-caption">{t("picker.otherAccounts", { harness: ownerName })}</div>
-            {onChatTab && accounts.switchFailed && (
-              <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
-                {t("picker.accountSwitchFailed")}
-              </div>
-            )}
-            {accountsLoading && (
-              <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
-                {accounts.failed ? t("picker.accountFailed") : "…"}
-              </div>
-            )}
-            {others.map((other) => (
-              <DrivenRow
-                tabbable
-                key={other.key}
-                kind="button"
-                aria-disabled={other.disabled ? true : undefined}
-                className="acpmux-cols-row"
-                title={other.detail ? `${other.name} · ${other.detail}` : other.name}
-                onPick={() => {
-                  if (!other.disabled) other.pick();
-                }}
-              >
-                <Avatar face={other.face} size={20} />
-                <span className="acpmux-cols-name">{other.name}</span>
-                {other.detail && <span className="acpmux-cols-detail">{other.detail}</span>}
-              </DrivenRow>
-            ))}
+        {canSignIn && (
+          <div className="acpmux-cols-card-cta">
+            <button
+              type="button"
+              className="acpmux-cols-signin"
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => {
+                close();
+                if (owner?.logIn) owner.logIn();
+                else auth?.onLogin?.();
+              }}
+            >
+              {owner?.logInLabel ?? t("picker.signInTo", { harness: ownerName })}
+            </button>
           </div>
-        </>
-      )}
-      {(canAdd || (signedOut && onChatTab && auth?.onRefresh)) && (
-        <>
-          <hr className="acpmux-cols-sep" />
-          <div className="acpmux-cols-card-list">
-            {canAdd && (
-              <DrivenRow tabbable kind="button" className="acpmux-cols-row acpmux-cols-add" onPick={openAdd}>
-                <span className="acpmux-cols-addicon">
-                  <PlusIcon />
-                </span>
-                <span className="acpmux-cols-name">{t(signedOut ? "picker.useApiKey" : "picker.addAccountMore")}</span>
-              </DrivenRow>
-            )}
-            {signedOut && onChatTab && auth?.onRefresh && (
-              <DrivenRow tabbable kind="button" className="acpmux-cols-row" onPick={() => auth.onRefresh?.()}>
-                <span className="acpmux-cols-name">{t("harnesses.checkAgain")}</span>
-              </DrivenRow>
-            )}
-          </div>
-        </>
-      )}
-    </InlineCard>
+        )}
+        {(others.length > 0 || accountsLoading || accounts.switchFailed) && (
+          <>
+            <hr className="acpmux-cols-sep" />
+            <div className="acpmux-cols-card-list">
+              <div className="acpmux-cols-caption">{t("picker.otherAccounts", { harness: ownerName })}</div>
+              {onChatTab && accounts.switchFailed && (
+                <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
+                  {t("picker.accountSwitchFailed")}
+                </div>
+              )}
+              {accountsLoading && (
+                <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
+                  {accounts.failed ? t("picker.accountFailed") : "…"}
+                </div>
+              )}
+              {others.map((other) => (
+                <DrivenRow
+                  tabbable
+                  key={other.key}
+                  kind="button"
+                  aria-disabled={other.disabled ? true : undefined}
+                  className="acpmux-cols-row"
+                  title={other.detail ? `${other.name} · ${other.detail}` : other.name}
+                  onPick={() => {
+                    if (!other.disabled) other.pick();
+                  }}
+                >
+                  <Avatar face={other.face} size={20} />
+                  <span className="acpmux-cols-name">{other.name}</span>
+                  {other.detail && <span className="acpmux-cols-detail">{other.detail}</span>}
+                </DrivenRow>
+              ))}
+            </div>
+          </>
+        )}
+        {(canAdd || (signedOut && onChatTab && auth?.onRefresh)) && (
+          <>
+            <hr className="acpmux-cols-sep" />
+            <div className="acpmux-cols-card-list">
+              {canAdd && (
+                <DrivenRow tabbable kind="button" className="acpmux-cols-row acpmux-cols-add" onPick={openAdd}>
+                  <span className="acpmux-cols-addicon">
+                    <PlusIcon />
+                  </span>
+                  <span className="acpmux-cols-name">
+                    {t(signedOut ? "picker.useApiKey" : "picker.addAccountMore")}
+                  </span>
+                </DrivenRow>
+              )}
+              {signedOut && onChatTab && auth?.onRefresh && (
+                <DrivenRow tabbable kind="button" className="acpmux-cols-row" onPick={() => auth.onRefresh?.()}>
+                  <span className="acpmux-cols-name">{t("harnesses.checkAgain")}</span>
+                </DrivenRow>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </Popover>
   );
 
   const modelRow = (model: QuickModel, index: number) => {
@@ -1600,7 +1609,7 @@ function Columns({
     );
   };
 
-  const tabEmpty = !query && !!shown && rows.length === 0;
+  const tabEmpty = !query && !!shown && !shown.cloudSoon && rows.length === 0;
   return (
     <>
       <button
@@ -1730,6 +1739,7 @@ function Columns({
               <span className="acpmux-cols-corner">
                 {avatarShown && (
                   <button
+                    ref={profileButton}
                     type="button"
                     className="acpmux-cols-profile"
                     aria-haspopup="dialog"
@@ -1742,6 +1752,14 @@ function Columns({
                     <Avatar face={face} size={24} {...(badge ? { badge } : {})} />
                   </button>
                 )}
+                {/* No model on Starred (nothing starred, nothing picked): no account, so a plain person
+                    ring, not a button (Lucas 2026-11-28: an empty corner read as missing). */}
+                {!owner && (
+                  <span className="acpmux-cols-profile" data-placeholder="">
+                    <Avatar size={24} />
+                  </span>
+                )}
+                {card}
               </span>
               <SearchIcon size={14} />
               <input
@@ -1764,15 +1782,6 @@ function Columns({
             </div>
             <div className="acpmux-cols-strips">
               <hr className="acpmux-cols-sep" />
-              {/* The account card opens here, in the flow over the rail and the models: they move down
-                  and stay whole, never under it (cmux#63167: drawn over the list, it hid the checked
-                  model). */}
-              {card && (
-                <>
-                  {card}
-                  <hr className="acpmux-cols-sep" />
-                </>
-              )}
               {/* The chat's own readiness (an expired login, a route that needs sign-in, an unreachable
               machine), whatever tab or search shows: the avatar is the account, not the readiness. */}
               {auth && authNote && (
@@ -1859,7 +1868,7 @@ function Columns({
                       data-tooltip-side="left"
                       className="acpmux-cols-tab"
                       data-hl={selected ? "" : undefined}
-                      data-off={family.setUp ? "" : undefined}
+                      data-off={family.setUp || (family.note && family.logInLabel) ? "" : undefined}
                       // Every harness tab moves along the rail; Starred stays first (railReorder.ts).
                       data-tab-key={entry.key}
                       data-movable={entry.starred ? undefined : ""}
@@ -1910,7 +1919,50 @@ function Columns({
                 data-cmux-scroll-only=""
                 onScroll={(event) => markFades(event.currentTarget)}
                 data-col-focus={col === 1 ? "" : undefined}
+                data-locked={locked ? "" : undefined}
               >
+                {/* A Cloud Connect row leads with the action and shows a reason when the picker has one. */}
+                {!query && shown?.logIn && (locked || shown.cloudSoon || (shown.logInLabel && !shown.note)) && (
+                  <DrivenRow
+                    kind="button"
+                    className="acpmux-cols-row acpmux-cols-unlock"
+                    data-cloud-connect=""
+                    onPick={() => {
+                      close();
+                      shown.logIn?.();
+                    }}
+                  >
+                    <span className="acpmux-cols-name">{shown.logInLabel ?? t("harness.logIn")}</span>
+                    {shown.cloudSoon ? (
+                      <span className="acpmux-cols-detail" data-cloud-coming-soon="">
+                        {t("picker.cloud.comingSoon")}
+                      </span>
+                    ) : (
+                      (shown.cloudReason ?? shown.note) && (
+                        <span className="acpmux-cols-detail">{shown.cloudReason ?? shown.note}</span>
+                      )
+                    )}
+                  </DrivenRow>
+                )}
+                {/* The connection row for a Cloud start already waiting for setup. */}
+                {!query && shown?.connect && (
+                  <DrivenRow
+                    kind="button"
+                    className="acpmux-cols-row acpmux-cols-connect"
+                    aria-disabled={shown.connect.connected || undefined}
+                    onPick={() => {
+                      if (shown.connect?.connected) return;
+                      close();
+                      shown.connect?.onConnect();
+                    }}
+                  >
+                    <ClaudeConnectRow
+                      name={shown.name}
+                      {...(shown.mark ? { mark: shown.mark } : {})}
+                      connected={shown.connect.connected}
+                    />
+                  </DrivenRow>
+                )}
                 {/* A harness this Mac lacks (or a signed-out one) leads its list with its note and its
                   Install or Log In row, above its catalog models, where the eye lands first. */}
                 {tabEmpty && (
@@ -1929,7 +1981,7 @@ function Columns({
                     </span>
                   </div>
                 )}
-                {!query && shown?.note && shown.logIn && (
+                {!query && !locked && !shown?.cloudSoon && shown?.note && shown.logIn && (
                   <DrivenRow
                     kind="button"
                     className="acpmux-cols-row"
@@ -1938,8 +1990,13 @@ function Columns({
                       shown.logIn?.();
                     }}
                   >
-                    <span className="acpmux-cols-name">{t("harness.logIn")}</span>
+                    <span className="acpmux-cols-name">{shown.logInLabel ?? t("harness.logIn")}</span>
                   </DrivenRow>
+                )}
+                {!query && shown?.cloudSoon && !shown.logIn && (
+                  <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true" data-cloud-coming-soon="">
+                    <span className="acpmux-cols-name">{t("picker.cloud.comingSoon")}</span>
+                  </div>
                 )}
                 {!query && shown?.note && shown.setUp && (
                   <DrivenRow
@@ -1973,6 +2030,7 @@ function Columns({
             <div
               className="acpmux-cols-list acpmux-cols-tune"
               data-col-focus={col === 2 ? "" : undefined}
+              data-locked={locked ? "" : undefined}
               aria-label={t("picker.reasoning")}
             >
               <div

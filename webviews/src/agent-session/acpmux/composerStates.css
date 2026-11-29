@@ -19,7 +19,7 @@
      (tailGlide.ts, followChase.ts arrivalStepMs): one step, so all of it rests together, within
      120 ms of the event (Leo 2026-11-09: "thinking, tool calls, etc... cannot lag nor can they take
      long"; row-arrival-settle.test.ts). */
-  --agent-motion-arrive: var(--cmux-motion-quick, 80ms);
+  --agent-motion-arrive: var(--cmux-motion-arrive, var(--cmux-motion-quick, 80ms));
   --agent-motion-out: var(--cmux-motion-quick, 80ms);
   /* The native move spring's timed equivalent (MotionSpring.move: visibly at rest by 180 ms). */
   --agent-motion-move: var(--cmux-motion-standard, 180ms);
@@ -91,6 +91,18 @@
   --agent-motion-send: 0ms !important;
   --agent-motion-send-fade: 0ms !important;
   --agent-motion-send-rise: 0ms !important;
+  /* A look's streamed-text fade and send-slot morph (cmux.agentPane.style/1) go to 0 with the host's. */
+  --cmux-motion-stream: 0ms !important;
+  --cmux-motion-morph: 0ms !important;
+}
+/* Off or reduced motion keeps cmux's send-slot morph, whatever a look sets (the guaranteed-invalid
+   value, so the reads above fall back to the host's move step and ease-out). */
+:root[data-agent-motion="off"],
+:root[data-agent-motion="reduced"],
+:root[data-cmux-motion="off"],
+:root[data-cmux-motion="reduced"] {
+  --cmux-motion-morph: initial;
+  --cmux-ease-morph: initial;
 }
 [data-chat-motion="minimal"] .acpmux-scroll[data-send-entrance] {
   --agent-motion-send: 0ms !important;
@@ -506,7 +518,6 @@
 :where(button).acpmux-plan:active,
 .acpmux-steer:active,
 .acpmux-mic:active,
-.acpmux-fast:active,
 .acpmux-location-button:active {
   transition-duration: 0s;
 }
@@ -578,8 +589,10 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-agent-motion="off"]) .acpmux-send > .acpmux-send-layer {
-    animation-duration: var(--agent-motion-move, 180ms);
-    animation-timing-function: var(--agent-ease-out);
+    /* A look may time the glyph turn itself (--cmux-motion-morph, --cmux-ease-morph,
+       cmux.agentPane.style/1); unset, the move step on the host's ease-out. */
+    animation-duration: var(--cmux-motion-morph, var(--agent-motion-move, 180ms));
+    animation-timing-function: var(--cmux-ease-morph, var(--agent-ease-out));
     animation-fill-mode: both;
   }
   :root:not([data-agent-motion="off"]) .acpmux-send-layer[data-send-morph="scale"][data-send-layer="in"] {
@@ -755,8 +768,7 @@ button.acpmux-send:disabled:not(.acpmux-cancel):not(.acpmux-send-ready) {
   .acpmux-send {
     transition: background-color var(--agent-motion-hover) var(--agent-ease-out);
   }
-  .acpmux-mic,
-  .acpmux-fast {
+  .acpmux-mic {
     transition:
       background-color var(--agent-motion-hover) var(--agent-ease-out),
       color var(--agent-motion-hover) var(--agent-ease-out);
@@ -1073,9 +1085,10 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
   box-shadow: inset 0 0 0 var(--cmux-hairline, .5px) var(--acpmux-composer-edge-focus);
 }
 
-/* The row's actions, as ChatGPT and Codex show them (ComposerQueue.tsx): Steer is its ↪ glyph and its
-   word, then the trash can and ⋯, plain glyphs with the soft pill on hover only (styles.css
-   .acpmux-queued-action). The ⋯ menu wears the composer menus' look (modelPicker.css). */
+/* The row's actions (ComposerQueue.tsx): Steer is its ↪ glyph and its word, then the pencil and the
+   trash can, plain glyphs with the soft pill on hover only (styles.css .acpmux-queued-action). The
+   ⋯ menu of another agent's queued message card (QueuedMessageCard.tsx) wears the composer menus'
+   look (modelPicker.css). */
 .acpmux-queued-action.acpmux-queued-steer {
   width: auto;
   gap: 4px;
@@ -1093,7 +1106,7 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
 
 /* What the strip holds: the prompts that wait for the turn to end, one muted line each with no
    header and no number (Leo, 2026-10-21), and above them a prompt sent now that stops the turn and
-   runs next, its text led by "Steering" (ComposerQueue.tsx). Every row takes the queue's two columns
+   runs next, drawn as any queued prompt (ComposerQueue.tsx). Every row takes the queue's two columns
    (its text, its actions), so all the prompts' text starts at one edge. */
 .acpmux-queued-kind {
   flex: none;
@@ -1102,12 +1115,6 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
   font-weight: 600;
   line-height: 18px;
   letter-spacing: var(--text-detail--letter-spacing);
-}
-.acpmux-queued-kind[data-kind="steer"] {
-  /* Inline before the prompt at its smaller size: top-aligned, so the line stays 18px. */
-  vertical-align: top;
-  margin-right: 6px;
-  color: var(--agent-accent);
 }
 /* acpmux's ask to resume a failed subagent (ComposerQueue.tsx `entry.retry`): "Resume subagent"
    before the subagent's name, the prompt's own words never drawn (Leo, 2026-10-30: "this looks weird

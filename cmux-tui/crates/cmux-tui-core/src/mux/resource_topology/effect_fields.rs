@@ -202,6 +202,12 @@ pub(super) fn validate_effect_fields(
                 matches!(dimensions, (None, None) | (Some(_), Some(_))),
                 "browser pixel dimensions must be paired"
             );
+            if let Some(after) = fields.get(crate::mux::browser_tab_create::PUBLIC_AFTER_FIELD) {
+                anyhow::ensure!(
+                    after.as_str().is_some_and(|tab| !tab.is_empty()),
+                    "bad request: after must be a tab id"
+                );
+            }
         }
         _ => {}
     }
