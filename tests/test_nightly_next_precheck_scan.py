@@ -164,6 +164,29 @@ class ScanTests(unittest.TestCase):
         self.assertIn(covering[:12], plan[superseded][1])
         self.assertEqual(plan[base][0], "skip")
 
+    def test_a_hung_newer_compile_does_not_hold_the_newest_green_commit(self) -> None:
+        # 2026-11-29: from 12:52Z the NIGHTLY stayed on 45a777e while 261 commits landed. Fleet
+        # compile job 5168d278 hung "running" from 11:42Z, so every push after it was "superseded"
+        # by a check that never ended, or was never checked at all. None of those commits is
+        # promotable (nothing compiled them), but the newest green commit below them still is, and
+        # the walk must reach it rather than stop at the first commit without a verdict.
+        older_green = self.commit("app/a.swift")
+        Results.records[older_green] = record(older_green, "pass")
+        green = self.commit("app/b.swift")
+        Results.records[green] = record(green, "pass")
+        hung = self.commit("app/c.swift")
+        Results.records[hung] = record(hung, "running")
+        superseded = [self.commit("app/d.swift") for _ in range(3)]
+        for sha in superseded:
+            Results.records[sha] = (200, {**record(sha, "superseded")[1], "superseded_by": hung})
+        never_checked = self.commit("app/e.swift")
+        plan = self.scan()
+        for sha in [never_checked, *superseded, hung]:
+            self.assertEqual(plan[sha][0], "skip", plan[sha])
+            self.assertIn("not prechecked yet", plan[sha][1])
+        self.assertEqual(plan[green], ("ask", "the build fleet compiled it in Release"))
+        self.assertEqual(plan[older_green][0], "ask")
+
     def test_an_unreadable_service_asks_every_commit(self) -> None:
         sha = self.commit("app/a.swift")
         Results.records[sha] = (500, None)
