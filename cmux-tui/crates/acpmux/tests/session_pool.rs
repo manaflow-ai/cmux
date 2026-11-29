@@ -551,6 +551,50 @@ async fn a_create_answer_says_whether_its_agent_came_warm() {
     assert_eq!(warm["_meta"]["acpmux"]["startPool"], "warm", "{warm}");
 }
 
+/// An `unshaped` create's answer names the pool rules it failed (`startPoolWhy`): a Claude
+/// Code start from a connection that proved no person is `not_person` (the bench's misses and,
+/// we expect, a Cloud VM's chats: its daemon's socket proves no person). Proved, it is pooled.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unshaped_create_says_which_pool_rule_it_failed() {
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_claude.py");
+    let fakeb = json!({"kind": "claude-stdio", "family": "claude", "argv": ["python3", fake]});
+    let daemon = Daemon::with_fakeb_proven("why", &fakeb);
+    let home = daemon.home.clone();
+    let create = json!({"cwd": home, "mcpServers": [], "_meta": {"acpmux": {"harness": "fakeb"}}});
+    let mut script = daemon.rpc().await;
+    let unshaped = script.call("session/new", create.clone()).await;
+    assert_eq!(unshaped["_meta"]["acpmux"]["startPool"], "unshaped", "{unshaped}");
+    assert_eq!(unshaped["_meta"]["acpmux"]["startPoolWhy"], "not_person", "{unshaped}");
+
+    let mut person = daemon.rpc().await;
+    person.prove().await;
+    let cold = person.call("session/new", create).await;
+    assert_eq!(cold["_meta"]["acpmux"]["startPool"], "cold", "{cold}");
+    assert!(cold["_meta"]["acpmux"].get("startPoolWhy").is_none(), "{cold}");
+}
+
+/// A Cloud machine's cmux daemon relays the person's start over the unix socket, which proves no
+/// person, tagged `priority: interactive` (cmux-tui-core `person_priority_tags`): that create
+/// may take the pool's warm Claude Code. An untagged script's create still may not.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_interactive_tagged_script_create_may_take_the_pool() {
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_claude.py");
+    let fakeb = json!({"kind": "claude-stdio", "family": "claude", "argv": ["python3", fake]});
+    let daemon = Daemon::with_fakeb_proven("tagged", &fakeb);
+    let home = daemon.home.clone();
+    let mut script = daemon.rpc().await;
+    let tagged = json!({"cwd": home, "mcpServers": [],
+        "_meta": {"acpmux": {"harness": "fakeb", "tags": {"priority": "interactive"}}}});
+    let cold = script.call("session/new", tagged).await;
+    assert_eq!(cold["_meta"]["acpmux"]["startPool"], "cold", "{cold}");
+    assert!(cold["_meta"]["acpmux"].get("startPoolWhy").is_none(), "{cold}");
+
+    let background = json!({"cwd": home, "mcpServers": [],
+        "_meta": {"acpmux": {"harness": "fakeb", "tags": {"priority": "background"}}}});
+    let unshaped = script.call("session/new", background).await;
+    assert_eq!(unshaped["_meta"]["acpmux"]["startPoolWhy"], "not_person", "{unshaped}");
+}
+
 /// The one pooled host's record, once an ended entry's record is gone (a read of the pool's
 /// folder lists them in no order).
 async fn one_pool_record(daemon: &Daemon) -> Value {
