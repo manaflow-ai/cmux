@@ -110,6 +110,7 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-actions: write
       - name: Dispatch the verify run on feat-cmux-next
+        id: dispatch
         env:
           TOKENS: ${{ github.token }} ${{ steps.dispatch-token.outputs.token }}
           REPO: ${{ github.repository }}
@@ -118,6 +119,13 @@ jobs:
           # A whole hourly window and a minute: a spent pool returns only at its reset, which can be 60 min away,
           # and the job stays in progress (pending), never red, while it waits.
           IOS_VERIFY_RESET_WAIT_S: '3660'
+          # Parked, not held: past this many seconds to the reset, the job saves the parked key (the next step) and
+          # ends green instead of sleeping on cmux-linux. 39 of 100 request runs in the 2026-11-29 23-03Z spent-pool
+          # hours slept 10-23 min each (run 46216264009: 02:32-02:55Z), about 2,175 runner-min. Leo, 2026-11-29:
+          # "whatever we need to cut, we cut. whatever we can reuse, we reuse." cmux-next-ios-verify-requeue.yml
+          # dispatches a parked head every 20 min, and cmux/ios-fast reads pending until its verify posts. Repo variable
+          # CI_IOS_VERIFY_REQUEST_PARK=0 sleeps as before.
+          IOS_VERIFY_PARK_AFTER_S: ${{ format('{0}', vars.CI_IOS_VERIFY_REQUEST_PARK) == '0' && '999999' || '120' }}
         run: |
           set -uo pipefail
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::bad head $SHA"; exit 1; }
@@ -162,6 +170,15 @@ jobs:
               reset="$(spent_reset)"
               [ "${reset:-0}" -gt 0 ] 2>/dev/null || refused "rate limit spent and its reset time unreadable"
               wait_s=$(( reset - $(date +%s) + 5 ))
+              if [ "$wait_s" -gt "$IOS_VERIFY_PARK_AFTER_S" ]; then
+                # Step id 0 names no fleet step: the requeue reads it as ended and dispatches at its next pass.
+                echo "parked=ios-verify-parked-$PR-$SHA-0" >> "$GITHUB_OUTPUT"
+                until_z="$(date -u -d "@$reset" +%H:%MZ 2>/dev/null || date -u -r "$reset" +%H:%MZ)"
+                echo "::notice title=cmux ios verify (auto)::every token's rate limit is spent until ${until_z}; parked: cmux-next-ios-verify-requeue.yml dispatches this head after the reset, and cmux/ios-fast stays pending"
+                echo "### cmux ios verify #$PR at ${SHA:0:12}: parked until the rate-limit reset at ${until_z}; cmux-next-ios-verify-requeue.yml dispatches it" >> "$GITHUB_STEP_SUMMARY"
+                : > "$RUNNER_TEMP/ios-verify-parked"
+                exit 0
+              fi
               [ "$wait_s" -le "$IOS_VERIFY_RESET_WAIT_S" ] \
                 || refused "rate limit spent; it resets in ${wait_s}s, past the ${IOS_VERIFY_RESET_WAIT_S}s bound"
               echo "::notice title=cmux ios verify (auto)::every token's rate limit is spent; waiting ${wait_s}s for the soonest reset, then dispatching once more"
@@ -172,6 +189,14 @@ jobs:
             sleep $((try * 10))
           done
           refused "dispatch refused 3 times: $(tail -n 1 "$err")"
+      # The parked key, as verify-fleet saves it: an empty file under a key the requeue lists. A key that exists
+      # already means the head is parked already.
+      - name: Park the head for cmux-next-ios-verify-requeue.yml
+        if: ${{ steps.dispatch.outputs.parked != '' }}
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/ios-verify-parked
+          key: ${{ steps.dispatch.outputs.parked }}
 
   # -fleet: the gateway runner's hook takes only job ids ending in it.
   verify-fleet:
