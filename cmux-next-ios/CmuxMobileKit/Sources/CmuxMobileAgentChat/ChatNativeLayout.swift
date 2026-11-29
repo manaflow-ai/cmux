@@ -514,6 +514,13 @@ final class ChatNativeLayouts {
         entries = entries.filter { ids.contains($0.key) }
     }
 
+    /// The row's entry and queue state (tests: why a row kept its estimate).
+    func state(_ id: String) -> String {
+        let entry = entries[id].map { "entry(rev \($0.revision), open \($0.expanded), layout \($0.layout.map { "\($0.height)" } ?? "nil"))" } ?? "no entry"
+        let wait = queued[id].map { "queued(gen \($0.generation)/\(generation), rev \($0.revision), open \($0.expanded))" } ?? "not queued"
+        return "\(entry) \(wait)"
+    }
+
     func has(_ id: String, revision: Int, expanded: Bool) -> Bool {
         guard let entry = entries[id] else { return false }
         return entry.revision == revision && entry.expanded == expanded
@@ -582,10 +589,12 @@ final class ChatNativeLayouts {
                         self.entries[job.id] = Entry(revision: job.revision, expanded: job.expanded, layout: layout)
                         self.madeOffMain += 1
                         landed.append(job.id)
-                    } else if let entry = self.entries[job.id], entry.revision == job.revision, entry.expanded == job.expanded {
+                    } else if let entry = self.entries[job.id], entry.revision == job.revision, entry.expanded == job.expanded,
+                              entry.layout != nil {
                         // Made on the main thread while this batch was out (its cell was shown,
                         // `makeNow`): that made no reload, so its row still weighs its estimate. A
-                        // turn shown whole had every row made so and kept estimates for good.
+                        // turn shown whole had every row made so and kept estimates for good. A
+                        // SwiftUI row (no layout) is not weighed again: it keeps the height its cell measured.
                         landed.append(job.id)
                     }
                 }

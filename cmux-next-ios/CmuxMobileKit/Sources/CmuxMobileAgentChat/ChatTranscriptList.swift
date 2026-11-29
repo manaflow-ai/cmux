@@ -914,6 +914,15 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         reload()
     }
 
+    /// Row `id`'s weighing state (tests: why a row kept its estimate).
+    func layoutState(_ id: String) -> String {
+        guard let row = rows[id] else { return "\(id): no row" }
+        let item = layout.row(of: id).flatMap { $0 < layout.items.count ? layout.items[$0] : nil }
+        return "\(id): rev \(revisions[id] ?? 0) open \(lookup.expanded(id)) turn \(row.turnID) shown \(shownTurns[row.turnID] != nil) "
+            + "item(exact \(item?.exact.description ?? "-"), est \(item.map { "\($0.estimate)" } ?? "-"), rev \(item.map { "\($0.revision)" } ?? "-")) "
+            + lookup.layouts.state(id)
+    }
+
     /// Whether the row is drawn natively (its layout can be made here).
     func canLayOut(_ id: String) -> Bool {
         rows[id].map { lookup.eligible($0) } ?? false
