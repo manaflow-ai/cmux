@@ -79,9 +79,9 @@ pool_run() {
     [[ -n "${CONTROLLER:-}" ]] || { verdict_out none 0 0 "no CMUX_FLEET_CONTROLLER variable"; return 0; }
     local root="${RUNNER_TEMP:-/tmp}/fleet-client" try
     mkdir -p "$root"
-    # scripts/ci/fleet_client_fetch.py: no curl needed; exit 7 is no route on every try (it logs its own ::error).
+    # .github/actions/fleet-client/fleet_client_fetch.py: no curl needed; exit 7 is no route on every try (it logs its own ::error).
     local frc=0
-    python3 -I "$(dirname "${BASH_SOURCE[0]}")/fleet_client_fetch.py" fetch "$root" "$CONTROLLER" --tries 3 --sleep "${RETRY_SLEEP:-10}" || frc=$?
+    python3 -I "$(dirname "${BASH_SOURCE[0]}")/../../.github/actions/fleet-client/fleet_client_fetch.py" fetch "$root" "$CONTROLLER" --tries 3 --sleep "${RETRY_SLEEP:-10}" || frc=$?
     if (( frc == 7 )); then verdict_out none 0 0 "the controller did not answer from ${RUNNER_NAME:-this runner}"; return 0; fi
     if (( frc != 0 )); then verdict_out none 0 0 "the fleet client did not download"; return 0; fi
     client="$root/ci-client.py"
@@ -156,11 +156,11 @@ verdict_out() {
 reach() {
   local here="${RUNNER_NAME:-this runner}" try
   [[ -n "${CONTROLLER:-}" ]] || { echo "no CMUX_FLEET_CONTROLLER variable"; out "reach=no"; return 0; }
-  # scripts/ci/fleet_client_fetch.py probe, not curl: a runner image without curl read as "no route" here (exit 127),
+  # .github/actions/fleet-client/fleet_client_fetch.py probe, not curl: a runner image without curl read as "no route" here (exit 127),
   # and the slow owned-Mac fallback ran with nothing in the log saying why. Exit 7 only is no route; anything else is
   # a loud error, still falling back so the run gets its verdict.
   local prc=0
-  python3 -I "$(dirname "${BASH_SOURCE[0]}")/fleet_client_fetch.py" probe "$CONTROLLER" --timeout "${REACH_TIMEOUT:-5}" --tries 2 --sleep "${RETRY_SLEEP:-2}" --quiet || prc=$?
+  python3 -I "$(dirname "${BASH_SOURCE[0]}")/../../.github/actions/fleet-client/fleet_client_fetch.py" probe "$CONTROLLER" --timeout "${REACH_TIMEOUT:-5}" --tries 2 --sleep "${RETRY_SLEEP:-2}" --quiet || prc=$?
   if (( prc == 0 )); then
     echo "the controller answers from $here"
     out "reach=yes"

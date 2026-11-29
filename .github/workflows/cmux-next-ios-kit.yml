@@ -680,7 +680,7 @@ jobs:
           [[ -n "$CONTROLLER" ]] || { echo "no CMUX_FLEET_CONTROLLER variable"; exit 1; }
           client="$RUNNER_TEMP/fleet-client"
           mkdir -p "$client" "$RUNNER_TEMP/sim-linux"
-          python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$client" "$CONTROLLER"
+          python3 -I "$GITHUB_WORKSPACE/.github/actions/fleet-client/fleet_client_fetch.py" fetch "$client" "$CONTROLLER"
           # The test targets the pool run leaves out: the ones skipped everywhere, and with "on" the bundles that stay
           # on the Mac (scripts/ci/ios_sim_bundles.py). Exit 3: every bundle stays on the Mac, so nothing is submitted.
           skip_file="$RUNNER_TEMP/sim-linux/skips"

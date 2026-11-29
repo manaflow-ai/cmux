@@ -421,14 +421,14 @@ jobs:
     permissions:
       contents: read
     steps:
-      # The shared fleet client fetch (scripts/ci/fleet_client_fetch.py), one file: Python's urllib, no curl on the image,
+      # The shared fleet client fetch (.github/actions/fleet-client/fleet_client_fetch.py), one file: Python's urllib, no curl on the image,
       # and a loud error naming why a fetch failed instead of a silent fallback.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           fetch-depth: 1
           sparse-checkout: |
-            scripts/ci/fleet_client_fetch.py
+            .github/actions/fleet-client/fleet_client_fetch.py
           sparse-checkout-cone-mode: false
       - name: Fetch the fleet client from the controller
         env:
@@ -438,7 +438,7 @@ jobs:
           [[ -n "$CONTROLLER" ]] || { echo "::error::set the CMUX_FLEET_CONTROLLER repository variable"; exit 1; }
           client="$RUNNER_TEMP/fleet-client"
           mkdir -p "$client"
-          python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$client" "$CONTROLLER"
+          python3 -I "$GITHUB_WORKSPACE/.github/actions/fleet-client/fleet_client_fetch.py" fetch "$client" "$CONTROLLER"
 
       - name: Build the stack on the fleet
         env:

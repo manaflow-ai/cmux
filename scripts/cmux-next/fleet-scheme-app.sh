@@ -19,7 +19,7 @@ derived_data="${2:?usage: fleet-scheme-app.sh JOB_ID DERIVED_DATA}"
 work="$(mktemp -d "${TMPDIR:-/tmp}/fleet-scheme-app.XXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/client"
-python3 -I "$(dirname "${BASH_SOURCE[0]}")/../ci/fleet_client_fetch.py" fetch "$work/client" "$CONTROLLER"
+python3 -I "$(dirname "${BASH_SOURCE[0]}")/../../.github/actions/fleet-client/fleet_client_fetch.py" fetch "$work/client" "$CONTROLLER"
 CMUX_CI_CONTROLLER="$CONTROLLER" python3 "$work/client/ci-client.py" artifact "$job" "$work/cmux.app.zip"
 products="$derived_data/Build/Products/Debug"
 rm -rf -- "$products"

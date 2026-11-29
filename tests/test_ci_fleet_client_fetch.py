@@ -1,4 +1,4 @@
-"""scripts/ci/fleet_client_fetch.py is the one fleet client fetch: no curl, a loud error, exit 7 for no route.
+""".github/actions/fleet-client/fleet_client_fetch.py is the one fleet client fetch: no curl, a loud error, exit 7 for no route.
 
 The guard half refuses a new copy: 13 workflows and scripts fetched the controller's manifest with `curl` plus an inline
 Python heredoc, and on an image without curl (cmux#66610) the step failed, or soft-failed into a slow fallback with
@@ -19,9 +19,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-HELPER = ROOT / "scripts/ci/fleet_client_fetch.py"
+HELPER = ROOT / ".github/actions/fleet-client/fleet_client_fetch.py"
 # Readers that may name the client endpoints: the helper, and fleet-test-products.py (urllib, its own manifest use).
-ALLOWED = {"scripts/ci/fleet_client_fetch.py", "scripts/ci/fleet-test-products.py"}
+ALLOWED = {".github/actions/fleet-client/fleet_client_fetch.py", "scripts/ci/fleet-test-products.py"}
 
 
 def serve(files: dict[str, bytes], manifest: dict | None = None):
@@ -111,7 +111,19 @@ class NoCopies(unittest.TestCase):
             for n, line in enumerate(text.splitlines(), 1):
                 if re.search(r"v1/client/(manifest|files/)", line) and not line.lstrip().startswith("#"):
                     bad.append(f"{rel}:{n}: {line.strip()[:120]}")
-        self.assertEqual(bad, [], "fetch the fleet client with scripts/ci/fleet_client_fetch.py, not curl or a copy")
+        self.assertEqual(bad, [], "fetch the fleet client with .github/actions/fleet-client/fleet_client_fetch.py, not curl or a copy")
+
+
+class ActionIsSelfContained(unittest.TestCase):
+    def test_fleet_client_action_runs_only_files_in_its_own_folder(self):
+        # Ten workflows check out only .github/actions/fleet-client (sparse); when the action ran
+        # $GITHUB_ACTION_PATH/../../../scripts/ci/fleet_client_fetch.py (cmux#66719) every one of them failed with
+        # "can't open file" (chief-evals run 46234488010). The fetch lives beside action.yml so that checkout is enough.
+        text = (ROOT / ".github/actions/fleet-client/action.yml").read_text()
+        escapes = [ln.strip() for ln in text.splitlines()
+                   if re.search(r"(GITHUB_ACTION_PATH|github\.action_path *\}\})/\.\.", ln) and not ln.lstrip().startswith("#")]
+        self.assertEqual(escapes, [], "the fleet-client action must not read outside its folder: sparse checkouts lack it")
+        self.assertTrue(HELPER.is_file())
 
 
 if __name__ == "__main__":

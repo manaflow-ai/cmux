@@ -29,7 +29,7 @@ fetch_client() {
   client="$dir/fleet-client"
   [[ -f "$client/ci-client.py" ]] && return 0
   mkdir -p "$client"
-  python3 -I "$(dirname "${BASH_SOURCE[0]}")/fleet_client_fetch.py" fetch "$client" "$CONTROLLER"
+  python3 -I "$(dirname "${BASH_SOURCE[0]}")/../../.github/actions/fleet-client/fleet_client_fetch.py" fetch "$client" "$CONTROLLER"
 }
 
 case "${1:-}" in

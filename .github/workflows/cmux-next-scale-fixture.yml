@@ -73,14 +73,14 @@ jobs:
     timeout-minutes: 120
     permissions: {}
     steps:
-      # The shared fleet client fetch (scripts/ci/fleet_client_fetch.py), one file: Python's urllib, no curl on the image,
+      # The shared fleet client fetch (.github/actions/fleet-client/fleet_client_fetch.py), one file: Python's urllib, no curl on the image,
       # and a loud error naming why a fetch failed instead of a silent fallback.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           fetch-depth: 1
           sparse-checkout: |
-            scripts/ci/fleet_client_fetch.py
+            .github/actions/fleet-client/fleet_client_fetch.py
           sparse-checkout-cone-mode: false
       # No checkout: the gateway runner takes only thin cmux-ci clients. The Mac checks the sha out itself.
       - name: Scale fixture on a fleet GUI Mac
@@ -119,7 +119,7 @@ jobs:
           if [[ "$DETACH" != 0 && "$usage" != *--detach* && "$LOCAL_CLIENT_ONLY" != 1 && -n "${CONTROLLER:-}" ]]; then
             fresh="$RUNNER_TEMP/fleet-client"
             mkdir -p "$fresh"
-            if python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$fresh" "$CONTROLLER"; then
+            if python3 -I "$GITHUB_WORKSPACE/.github/actions/fleet-client/fleet_client_fetch.py" fetch "$fresh" "$CONTROLLER"; then
               printf '#!/bin/sh\nexec python3 -I %q "$@"\n' "$fresh/ci-client.py" > "$fresh/cmux-ci"
               chmod +x "$fresh/cmux-ci"
               fresh_usage="$("$fresh/cmux-ci" run --help 2>/dev/null || true)"
