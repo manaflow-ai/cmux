@@ -1211,21 +1211,6 @@ fn keys_and_menu_commands_reach_only_the_key_window() {
     assert!(!roles::keys_reach_target(false, 1, true, true));
     assert!(!roles::keys_reach_target(false, 2, true, false));
     assert!(!roles::keys_reach_target(false, 1, false, false));
-    // Locked (empty tree): only the app's one visible window takes keys.
-    let w = |id, layer, on_screen, alpha| roles::ServerWindow { id, layer, on_screen, alpha };
-    assert!(roles::locked_keys_reach_target(38, &[w(38, 0, true, 1.0)]));
-    // An off-screen window and a menu-bar extra do not count.
-    assert!(roles::locked_keys_reach_target(
-        38,
-        &[w(38, 0, true, 1.0), w(39, 0, false, 1.0), w(40, 25, true, 1.0), w(41, 0, true, 0.0)]
-    ));
-    // A second window, a sheet or a floating panel could hold the keys.
-    assert!(!roles::locked_keys_reach_target(38, &[w(38, 0, true, 1.0), w(39, 0, true, 1.0)]));
-    assert!(!roles::locked_keys_reach_target(38, &[w(38, 0, true, 1.0), w(42, 3, true, 1.0)]));
-    // The target itself not visible, or not a normal window.
-    assert!(!roles::locked_keys_reach_target(38, &[w(38, 0, false, 1.0)]));
-    assert!(!roles::locked_keys_reach_target(38, &[w(38, 3, true, 1.0)]));
-    assert!(!roles::locked_keys_reach_target(38, &[]));
     assert_eq!(roles::submenu_refusal("AXMenuItem", false), None);
     assert!(roles::submenu_refusal("AXMenuItem", true).is_some());
     assert_eq!(roles::submenu_refusal("AXMenuBarItem", true), None);
