@@ -165,10 +165,15 @@ pub(crate) fn beat(phase: Phase) {
     if std::env::var_os("ACPMUX_TEST_NO_BEAT").is_some() {
         return;
     }
-    let line = json!({"pid": std::process::id(), "phase": phase.name(), "atMs": now_ms()});
-    if let Err(e) = crate::config::write_atomic_unsynced(path, line.to_string().as_bytes()) {
+    if let Err(e) = write_beat(path, phase) {
         tracing::debug!("daemon beat: {e}");
     }
+}
+
+/// Writes one beat to `path`.
+pub(crate) fn write_beat(path: &Path, phase: Phase) -> anyhow::Result<()> {
+    let line = json!({"pid": std::process::id(), "phase": phase.name(), "atMs": now_ms()});
+    crate::config::write_atomic_unsynced(path, line.to_string().as_bytes())
 }
 
 /// The beat in `home` when `pid` wrote it, with its age: a beat of another pid is a previous
