@@ -93,6 +93,7 @@
     "field:_meta.acpmux#topic",
     "field:_meta.acpmux#via",
     "field:_meta.acpmux#vmBoundary",
+    "field:_meta.acpmux#waitForLink",
     "field:_meta.acpmux#waitStart",
     "field:_meta.acpmux#workflowAllowedTools",
     "field:_meta.acpmux#workspaceId",
@@ -133,6 +134,7 @@
     "method:_acpmux/browser_workspaces",
     "method:_acpmux/callers",
     "method:_acpmux/chat/route.set",
+    "method:_acpmux/chat_export",
     "method:_acpmux/chat_fork",
     "method:_acpmux/chat_move",
     "method:_acpmux/chat_open",
@@ -1190,6 +1192,10 @@
       "method:_acpmux/prompts_list",
       "method:_acpmux/prompts_save"
     ],
+    "prompt-link-wait-v1": [
+      "method:session/prompt",
+      "notify:_acpmux/prompt_held"
+    ],
     "queue-approval-v1": [
       "method:_acpmux/queue_approve",
       "method:_acpmux/queue_decline"
@@ -1358,6 +1364,10 @@
       "method:_acpmux/transfer_receive",
       "method:_acpmux/transfer_stage",
       "method:_acpmux/transfer_stage_finish"
+    ],
+    "transfer-uploads-v1": [
+      "method:_acpmux/transfer_receive",
+      "method:_acpmux/transfer_write"
     ],
     "trigger-chat-v1": [
       "method:trigger/chat.ensure",
