@@ -232,7 +232,7 @@ test("the crossing fold's clocks are the page's settle token", async () => {
   const { MOTION_MS, MOTION_SETTLE_MS } = await import("../../../motion/scale.generated");
   const dom = new JSDOM("<!doctype html><main></main>", { pretendToBeVisual: true });
   const thread = dom.window.document.querySelector<HTMLElement>("main")!;
-  // The shipped pace (140 ms) scales the settle's clocks; the settle's own pace (180) reads them as set.
+  // The shipped pace (120 ms) scales the settle's clocks; the settle's own pace (180) reads them as set.
   expect(turnEndCrossTiming(thread)).toMatchObject({
     fadeMs: (MOTION_MS.micro * TURN_END_PACE_MS) / MOTION_SETTLE_MS,
     moveMs: TURN_END_PACE_MS,

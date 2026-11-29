@@ -1,5 +1,5 @@
 // The turn-end fold's clock starts again when a later pass finds a move too long for its curve
-// (turnEndFold.ts `turnEndFoldTiming`: a long move flattens the curve, never past the fold's pace (140 ms),
+// (turnEndFold.ts `turnEndFoldTiming`: a long move flattens the curve, never past the fold's pace (120 ms),
 // so it never crawls; Leo, 2026-11-11: "it should not be slow"). When it starts again after a frame
 // has painted, every row and copy goes on from where it was drawn, never from the
 // swap's places: a row the growth did not move keeps going one way, and a copy that has started to
