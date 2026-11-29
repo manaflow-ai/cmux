@@ -1308,14 +1308,17 @@ impl Hub {
             agents.map_or((Value::Null, Value::Null), |(l, o)| (json!(l), json!(o)));
         let stuck: Vec<Value> = sessions
             .iter()
+            // Read in place: a whole `SessionMeta` clone per live chat on every status was most
+            // of this scan, and nearly no chat is stuck.
             .filter_map(|s| {
-                let m = s.meta();
-                let (reason, since, error) = (m.status != SessionStatus::Closed)
-                    .then(|| m.harness_failures.stuck())
-                    .flatten()?;
-                Some(json!({"sessionId": m.id, "name": m.name, "harness": m.harness,
-                "lastSeq": m.last_seq, "state": "stuck", "stuckReason": reason,
-                "stuckSince": since, "stuckError": error}))
+                s.read_meta(|m| {
+                    let (reason, since, error) = (m.status != SessionStatus::Closed)
+                        .then(|| m.harness_failures.stuck())
+                        .flatten()?;
+                    Some(json!({"sessionId": m.id, "name": m.name, "harness": m.harness,
+                    "lastSeq": m.last_seq, "state": "stuck", "stuckReason": reason,
+                    "stuckSince": since, "stuckError": error}))
+                })
             })
             .collect();
         // Read after every wait above and held through no other.
