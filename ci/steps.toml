@@ -1538,7 +1538,8 @@ scripts/ci/new_red_only.sh "Dev landing workflow" -- python3 tests/test_cmux_nex
 # the tests still named the old labels) until a fix-forward (retro r9360bd7c).
 [step.next-checks-structure]
 job = "linux"
-timeout = 600
+# The group took 6 min on a loaded 16 vCPU lane host (test_cmux_next_checks_workflow.py 274 s of it); a red re-runs on the base.
+timeout = 900
 title = "Checks job structure (cmux-next.yml workflow contract tests)"
 about = "the [checks-structure] commands of scripts/ci/cmux-next-slow-checks.txt (the cmux-next.yml checks step of the same name), red only when this change adds it"
 land_gate = true
