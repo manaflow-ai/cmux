@@ -70,19 +70,23 @@ struct PerfRecorderTests {
         ring.gestureEnded(1)
         let pressed = ring.gestureBegan(2, at: 500_000_000)
         _ = ring.describeBegin(kind: .window, mode: 3)
-        let corrected = try #require(ring.activated(at: 540_000_000))
+        let late = ring.activated(at: 540_000_000) // a mutating call stays out of the macro: #require captures its base
+        let corrected = try #require(late)
         let next = ring.gestureBegan(3, at: 900_000_000)
         #expect(!pressed.first && !next.first, "the activation belongs to the gesture it came during")
         #expect(corrected.gesture == 2 && corrected.time == 500_000_000 && corrected.stepKind == .window && corrected.name == 3)
         #expect(corrected.flags & PerfEvent.firstSinceActivation != 0 && corrected.a == 0 && corrected.b == 40)
         // Past the late-activation window, an activation is for the next gesture again.
         #expect(ring.activated(at: 900_000_000 + PerfRecorder.lateActivationNanos + 1) == nil)
-        #expect(ring.gestureBegan(4, at: 2_000_000_000).first)
+        let fourth = ring.gestureBegan(4, at: 2_000_000_000)
+        #expect(fourth.first)
         // A gesture that already was first is not written again, and the activation is spent on it.
         #expect(ring.activated(at: 3_000_000_000) == nil)
-        #expect(ring.gestureBegan(5, at: 3_050_000_000).first)
+        let fifth = ring.gestureBegan(5, at: 3_050_000_000)
+        #expect(fifth.first)
         #expect(ring.activated(at: 3_100_000_000) == nil)
-        #expect(!ring.gestureBegan(6, at: 3_500_000_000).first)
+        let sixth = ring.gestureBegan(6, at: 3_500_000_000)
+        #expect(!sixth.first)
     }
 
     /// `since_ms` is clamped to the uptime: a span longer than the awake time, past `UInt64` or infinite means every
