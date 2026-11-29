@@ -144,7 +144,7 @@ async fn handle(hub: &Arc<Hub>, conn: &Arc<Conn>, params: &Value) -> Result<Valu
     }
     github_write_leaks::check(&call.args, call.cwd.as_deref(), &guard, &sessions)?;
     // A bot's squash merge credits enrolled people it misses (fails open; inert with no config).
-    super::github_write_coauthors::rewrite(&mut call).await;
+    coauthors::rewrite(&mut call).await;
     let target = if github_write_pr_target::enabled() {
         github_write_pr_target::check(&call.args, call.cwd.as_deref()).await?
     } else {
@@ -209,6 +209,9 @@ async fn run(call: &Call) -> Result<(i32, String, String), RpcError> {
     };
     Ok((out.status.code().unwrap_or(-1), capped(&out.stdout), capped(&out.stderr)))
 }
+
+#[path = "github_write_coauthors.rs"]
+mod coauthors;
 
 #[cfg(test)]
 #[path = "github_write_tests.rs"]

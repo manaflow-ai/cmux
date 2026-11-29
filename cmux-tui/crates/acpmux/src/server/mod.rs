@@ -110,7 +110,6 @@ mod forum;
 mod github_lane;
 mod github_prs;
 mod github_write;
-mod github_write_coauthors;
 mod github_write_leaks;
 mod github_write_pr_target;
 mod goal;

@@ -6,7 +6,7 @@
 //! changes. `BOT_COAUTHORS=off` or `"enabled": false` turns it off. One GraphQL read through `gh`, under the caller's env as `run()`
 //! builds it, bounded to 15 s. Fail open: any error leaves the argv as it came; nothing is refused.
 
-use super::github_write::Call;
+use super::Call;
 use regex::Regex;
 use serde_json::Value;
 use std::collections::HashSet;
