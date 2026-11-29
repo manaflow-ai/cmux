@@ -114,10 +114,20 @@ cleanup_strings() {
 trap cleanup_strings EXIT
 # strings_fresh leaves the checkout it read in candidate_root for the web bundles check
 # (web_bundles_green), which removes it: one worktree a candidate, not two.
-candidate_root=""
+candidate_root="" candidate_web_key=""
+# web_bundle_key <root>: the source key of <root>'s web bundles, empty when it cannot be computed.
+# The workflows key with the declared toolchain (web-bundle-key.py's defaults), never this runner's.
+web_bundle_key() { # <root>
+  local key
+  [[ -n "$1" && -f "$1/scripts/cmux-next/web-bundle-key.py" ]] || return 0
+  key="$(cd "$1" && env -u CMUX_WEB_BUN_VERSION -u CMUX_WEB_NODE_VERSION \
+      python3 scripts/cmux-next/web-bundle-key.py . --source 2>/dev/null)" || return 0
+  [[ "$key" =~ ^[0-9a-f]{64}$ ]] && printf '%s' "$key"
+  return 0
+}
 strings_fresh() { # <sha>
   local root="$repo_root" rc=0
-  candidate_root=""
+  candidate_root="" candidate_web_key=""
   if [[ "$1" != "$head" ]]; then
     cleanup_strings
     strings_tmp="$(mktemp -d "${TMPDIR:-/tmp}/nightly-next-strings.XXXXXX")"
@@ -129,6 +139,12 @@ strings_fresh() { # <sha>
     root="$strings_tmp/wt"
   fi
   candidate_root="$root"
+  # The web bundle key is read here, before gen-strings.mjs runs: with strings.json untracked it
+  # regenerates in place and rewrote the tracked webviews/src/pages/shared/desktop.css, so a key
+  # read after it hashed that rewrite, not the commit, and missed the bundles cmux-next.yml
+  # published under the commit's own key (tick 46284641143, 2026-11-29: 24 green commits refused,
+  # 756fd810 keyed 06945ff9 against its job's 2c4752ad; nightly-next held 4 h).
+  candidate_web_key="$(web_bundle_key "$root")"
   if [[ ! -f "$root/webviews/scripts/pages/gen-strings.mjs" ]]; then
     return 0
   fi
@@ -184,9 +200,10 @@ web_matrix_green() { # <sha>
 }
 web_bundles_objects="${CMUX_NIGHTLY_NEXT_WEB_BUNDLES_URL:-https://ci-cache-next.cmux.com/v1/any/objects}"
 web_bundles_reason=""
-# web_bundles_green <sha> <root>: 0 = built green (or unknown, or off), 1 = not built green. Sets
-# web_bundles_reason. <root> is a checkout of <sha>.
-web_bundles_green() { # <sha> <root>
+# web_bundles_green <sha> <root> [<key>]: 0 = built green (or unknown, or off), 1 = not built green. Sets
+# web_bundles_reason. <root> is a checkout of <sha>; <key>, when given, is its key read before
+# anything wrote to <root> (strings_fresh's candidate_web_key).
+web_bundles_green() { # <sha> <root> [<key>]
   web_bundles_reason=""
   [[ "${NIGHTLY_NEXT_WEB_BUNDLES:-1}" != 0 ]] || { web_bundles_reason="the web bundles check is off (NIGHTLY_NEXT_WEB_BUNDLES=0)"; return 0; }
   local root="$2" key ext code tick="" any_down=""
@@ -194,9 +211,9 @@ web_bundles_green() { # <sha> <root>
     web_bundles_reason="it has no scripts/cmux-next/web-bundle-key.py, so its web bundles are not checked"
     return 0
   fi
-  # The workflows key with the declared toolchain (web-bundle-key.py's defaults), never this runner's.
-  if ! key="$(cd "$root" && env -u CMUX_WEB_BUN_VERSION -u CMUX_WEB_NODE_VERSION \
-      python3 scripts/cmux-next/web-bundle-key.py . --source 2>/dev/null)" || [[ ! "$key" =~ ^[0-9a-f]{64}$ ]]; then
+  key="${3:-}"
+  [[ -n "$key" ]] || key="$(web_bundle_key "$root")"
+  if [[ -z "$key" ]]; then
     echo "::warning title=nightly-next web bundles::could not compute the web bundle key of ${1:0:12}; promoting it with its web bundles unchecked" >&2
     web_bundles_reason="its web bundle key could not be computed, so its web bundles are not checked"
     return 0
@@ -572,7 +589,7 @@ request() { # <sha>
     return 1
   fi
   local web_rc=0
-  web_bundles_green "$1" "$candidate_root" || web_rc=$?
+  web_bundles_green "$1" "$candidate_root" "$candidate_web_key" || web_rc=$?
   cleanup_strings
   if (( web_rc != 0 )); then
     echo "not promoting ${1:0:12}: $web_bundles_reason; an older commit whose web bundles built is promoted, and the next tick asks again"
