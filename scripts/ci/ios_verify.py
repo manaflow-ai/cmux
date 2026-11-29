@@ -298,6 +298,9 @@ def stream(cmd: list[str], tag: str, env: dict | None = None) -> tuple[int, str]
 # account: "fleet registry reservation lease-...: nothing is moved to or tested on it ... omit target_worker so the job
 # places on the rest of the fleet". A worker hint was then a FAIL unrelated to the PR (cmux/ios-fast red on a lease).
 LEASE_REFUSAL = re.compile(r"reservation lease|omit target_worker", re.I)
+# A controller older than `slim` refuses the step before it runs: `invalid ci-step: ... got "slim"` (2026-11-29,
+# cmux#63286's proof: every shard refused, the verify failed with nothing run).
+SLIM_REFUSAL = re.compile(r'invalid ci-step:.*got "slim"')
 
 
 def short(host: str | None) -> str:
@@ -335,6 +338,13 @@ def run_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "1",
         # would dedupe the retry back onto the refusal.
         tries = attempt if not refused else f"{attempt}-fallback{len(refused)}"
         run = dispatch_step({**step, "worker": where}, head, pr, strict, tries, queue_s)
+        if run["result"] == "fail" and "slim" in step["args"] and SLIM_REFUSAL.search(run["tail"]):
+            # The head's script takes `slim` but the live controller's ci-step check does not yet (it validates the
+            # words before any Mac runs): the same step without it packs a bigger artifact and is the same work.
+            print(f"ios verify: {step['name']}: the controller does not take `slim` yet; sending it without",
+                  file=sys.stderr, flush=True)
+            step = {**step, "args": unslim(step["args"])}
+            run = dispatch_step({**step, "worker": where}, head, pr, strict, f"{tries}-noslim", queue_s)
         if strict or where is None or run["result"] in ("pass", "queued", "detached") or not LEASE_REFUSAL.search(run["tail"]):
             run["refused_workers"] = refused
             return run
