@@ -909,9 +909,13 @@ const KNOWN_KINDS = new Set([
 ]);
 
 /// acpmux's own prompts with words for the agent and no sender of their own (hub/turn_cap.rs
-/// `NOTICE_KIND`, hub/inbox_digest.rs `KIND`). Its other own prompts draw nothing: a continuation
-/// (subagents/retryState.ts) and the cache timer's `/compact` (cacheCompaction.ts).
-const ACPMUX_MESSAGE_KINDS = new Set(["turn_cap", "inbox_digest"]);
+/// `NOTICE_KIND`, hub/inbox_digest.rs `KIND`, hub/surge_triage.rs `PROVENANCE_KIND`). Its other own
+/// prompts draw nothing: a continuation (subagents/retryState.ts) and the cache timer's `/compact`
+/// (cacheCompaction.ts). The surge digest read as the person's prompt drew an empty "Worked for 0s"
+/// under it (Leo, 2026-11-29: "this becomes literally empty worked for 0s because of the \"held
+/// during a message surge\" ... we need to make it count as/look liek a tool call"); as acpmux's
+/// message it folds into its turn's Worked for (turns.ts `isAgentPrompt`).
+const ACPMUX_MESSAGE_KINDS = new Set(["turn_cap", "inbox_digest", "surge_digest"]);
 /// The kinds the design "Events that are tool calls" adds to the known set, behind
 /// `experiments.eventsAsToolCalls` (eventsAsToolCalls.experiment.ts): the row's Resume of a stopped
 /// subagent (hub/subagent_resume.rs) and an urgent forum rule (hub/forum.rs). Both are acpmux's own
