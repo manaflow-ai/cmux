@@ -101,7 +101,7 @@ for n in "${nlist[@]}"; do
       # Bounded by root's own timeout: a later `sudo kill -INT` of the sudo PID is not relayed to perf, so perf
       # was torn down by the job's process-group kill and left a perf.data with no finished header (0 samples).
       sudo -n timeout -s INT -k 30 "$((seconds > 10 ? seconds - 5 : seconds))" \
-        "$perf_bin" record -F 499 -g -p "$pid" -o "$run/perf.data" >"$run/perf-record.log" 2>&1 &
+        "$perf_bin" record -e cpu-clock -F 499 -g -p "$pid" -o "$run/perf.data" >"$run/perf-record.log" 2>&1 &
       perf_pid=$!
     fi
     # Sample until the daemon exits; keep the last readable per-thread table. Halfway through, list the
