@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { agentStepPlan, DAEMON_TERMINAL_TRIES, stallEvidenceCommand, workspaceEnsureCommand, attachedComputerUse, computerUseWorkerCommand, CU_SERVER, gatewayProblems, LEGACY_CU_SERVER, parseRecordedLaunch, probeOptionsFromArgv, rdActivateCommand, rdConnectCommand, rdOtherUserCommand, rdReadCommand, rdStaticCheckCommand, RECORD_TRIES, recorderScript, recordSteps, requiredTools, screenshotShowsDisplay, staticCheckCommand, toolListProblems, videoToolProblems } from "../scripts/cmux-vm-image/agent-tools-probe";
+import { agentStepPlan, browserStallCommand, DAEMON_TERMINAL_TRIES, stallEvidenceCommand, workspaceEnsureCommand, attachedComputerUse, computerUseWorkerCommand, CU_SERVER, gatewayProblems, LEGACY_CU_SERVER, parseRecordedLaunch, probeOptionsFromArgv, rdActivateCommand, rdConnectCommand, rdOtherUserCommand, rdReadCommand, rdStaticCheckCommand, RECORD_TRIES, recorderScript, recordSteps, requiredTools, screenshotShowsDisplay, staticCheckCommand, toolListProblems, videoToolProblems } from "../scripts/cmux-vm-image/agent-tools-probe";
 import { readFileSync as readSource } from "node:fs";
 import {
   A11Y_SCRIPT,
@@ -1129,5 +1129,16 @@ describe("a failing agent-tools-link check names itself (rolls 46227523819, 4622
     for (const label of ["browser link and headless run", "cmux and cmux-cua executable", "display and cua units not running at bake", "cmux --version"])
       expect(link).toContain(`agent-tools-link: check failed: ${label}`);
     await bashSyntax(link);
+  });
+});
+
+describe("a browser leg that times out on its first CDP call records what Chromium was doing (roll 46234670709)", () => {
+  test("the evidence command parses and reads each process's wait, the font list time and a timed headless launch", async () => {
+    const cmd = browserStallCommand();
+    await bashSyntax(cmd);
+    for (const part of ["/proc/$p/wchan", "/proc/$p/stack", "fc-list-ms=", "chrome-launch-ms=", "chrome-stderr", "/proc/loadavg"]) expect(cmd).toContain(part);
+    // Bounded: every slow read has a timeout, so a hung guest still lets the probe finish.
+    expect(cmd).toContain("timeout 60 runuser");
+    expect(cmd).toContain("timeout 45 runuser");
   });
 });

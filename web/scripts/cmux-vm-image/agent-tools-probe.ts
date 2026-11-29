@@ -616,11 +616,40 @@ async function callServers(vm: Vm, check: Checker, result: ProbeResult, outDir: 
   }
   const mcpBrowser = await readGuest(vm, `${PROBE_DIR}/mcp-cmux.json`).catch(() => "");
   check("browser-page-title", mcpBrowser.includes(PAGE_TITLE), `the browser host ${mcpBrowser.includes(PAGE_TITLE) ? "returned" : "did not return"} "${PAGE_TITLE}"`);
+  if (!mcpBrowser.includes(PAGE_TITLE)) await browserStallEvidence(vm, outDir);
   await pngCheck(vm, check, result, outDir, "browser");
   await pngCheck(vm, check, result, outDir, "cua", AGENT_DISPLAY_SIZE);
   const host = await run(vm, `pgrep -u ${DEVBOX_WORK_USER} -f '[c]mux-browser-host serve' | wc -l; tr '\\0' ' ' < /proc/$(pgrep -u ${DEVBOX_WORK_USER} -f '[c]hrome-linux64/chrome' | head -1)/cmdline 2>/dev/null | grep -cE -- '--no-sandbox|--disable-setuid-sandbox' || true`);
   const [hosts, sandboxOff] = host.stdout.trim().split("\n");
   check("browser-host-socket-activated-sandbox-on", Number(hosts) >= 1 && sandboxOff === "0", `hosts=${hosts} sandbox-off-switches=${sandboxOff}`);
+}
+
+/**
+ * What the browser host's Chromium was doing when its first CDP call (Browser.setPermission) timed out. That timeout
+ * is the probe's most common red (14 of 25 sampled failed rolls, hq docs/findings/2026-11-23-image-roll-slot-held.md;
+ * rolls 46234670709 and 43958052175): five relaunches, about 10 s each, while the live image answers in about 600 ms.
+ * The host sends Chromium's stderr to /dev/null, so the failure named no cause and retries were the only fix tried.
+ * As root, once, on failure only: each Chromium process's state, kernel wait channel and stack, and how long the
+ * work user's fontconfig takes to list fonts (fonts-noto-cjk is baked; a stale cache rescans it on every launch).
+ */
+export function browserStallCommand(): string {
+  return [
+    `for p in $(pgrep -u ${DEVBOX_WORK_USER} -f '[c]hrome-linux64/chrome'); do echo "chrome pid=$p state=$(awk '{print $3}' /proc/$p/stat 2>/dev/null) wchan=$(cat /proc/$p/wchan 2>/dev/null) args=$(tr '\\0' ' ' < /proc/$p/cmdline 2>/dev/null | cut -c1-160)"; head -12 /proc/$p/stack 2>/dev/null | sed 's/^/  stack /'; done`,
+    'echo "chrome-count=$(pgrep -c -f \'[c]hrome-linux64/chrome\' || true)"',
+    `s=$(date +%s%N); timeout 60 runuser -u ${DEVBOX_WORK_USER} -- fc-list >/dev/null 2>&1; echo "fc-list-exit=$? fc-list-ms=$(( ($(date +%s%N) - s) / 1000000 ))"`,
+    'ls -la --time-style=+%s /var/cache/fontconfig 2>&1 | head -8',
+    `ls -la --time-style=+%s ${DEVBOX_WORK_HOME}/.cache/fontconfig 2>&1 | head -5`,
+    // One sandboxed headless launch as the work user, timed, its stderr kept (the host's goes to /dev/null).
+    `s=$(date +%s%N); timeout 45 runuser -u ${DEVBOX_WORK_USER} -- sh -c 'd=$(mktemp -d); /usr/local/bin/chromium --headless=new --disable-gpu --enable-logging=stderr --user-data-dir="$d" --dump-dom "data:text/html,<title>t</title>ok" 2>/tmp/cmux-probe-chrome.stderr | grep -c ok'; echo "chrome-launch-exit=$? chrome-launch-ms=$(( ($(date +%s%N) - s) / 1000000 ))"; tail -15 /tmp/cmux-probe-chrome.stderr 2>/dev/null | cut -c1-240 | sed 's/^/  chrome-stderr /'`,
+    'cat /proc/loadavg; free -m | head -2',
+    "true",
+  ].join("; ");
+}
+
+async function browserStallEvidence(vm: Vm, outDir: string): Promise<void> {
+  const r = await run(vm, browserStallCommand(), 120_000).catch((error) => ({ stdout: `unread: ${String(error).slice(0, 200)}` }));
+  writeFileSync(path.join(outDir, "browser-stall.txt"), r.stdout);
+  console.log(`BROWSER STALL (first CDP call timed out):\n${r.stdout.split("\n").slice(0, 40).join("\n")}`);
 }
 
 /** As root: the worker the daemon started for CU_SERVER, its units and what it may do (worker-* keys). */
