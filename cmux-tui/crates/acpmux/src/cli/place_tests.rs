@@ -94,6 +94,7 @@ fn an_automatic_start_tries_the_next_machine_after_a_chain_refusal() {
         next_line("vm", &refused),
         "vm refused the start (its remote chain): trying the next machine"
     );
+    assert!(worktree_left_line("vm").contains("`acpmux worktree clean` on vm"));
 }
 
 #[test]
