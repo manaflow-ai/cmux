@@ -222,6 +222,8 @@ struct MacScreenStateControlTests {
         #expect(idle["window_id"] == CmuxNextSettings.JSONValue.null && idle["window_pid"] == CmuxNextSettings.JSONValue.null)
         #expect(idle["window_on_primary_display"]?.boolValue == false)
         #expect(idle["hub_session"] == CmuxNextSettings.JSONValue.null && idle["session_scope"] == CmuxNextSettings.JSONValue.null)
+        // Nothing asked the hub: no answer says how it approved.
+        #expect(idle["hub_approval"] == CmuxNextSettings.JSONValue.null)
 
         let start = ContinuousClock.now
         session.timings.connectStarted(at: Date(timeIntervalSince1970: 1_700_000_000), start)
@@ -243,7 +245,10 @@ struct MacScreenStateControlTests {
         session.reach(.frame)
         session.framePresented(size: CGSize(width: 1920, height: 1080))
 
+        // The hub's answer said a stored permission approved the request (no one on the host acted).
+        pages.tab("a")?.pane?.model.hub?.hubApproval = "permission"
         let live = try #require(try rows(pages, tab: "a").first)
+        #expect(live["hub_approval"]?.stringValue == "permission")
         #expect(live["phase"]?.stringValue == "ended", "a connect began: the phase is the session's")
         #expect(live["connect_started_at"]?.stringValue == "2023-11-14T22:13:20Z")
         // A picture showed: the read names the stage it reached and when each stage before it ended.
