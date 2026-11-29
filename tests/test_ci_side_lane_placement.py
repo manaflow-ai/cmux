@@ -38,6 +38,8 @@ GUI = "glaeda-gui-std-xcode-26.6"
 SIDE_ROUTE = "mac-std"
 GUI_ROUTE = "mac-gui"
 GUI_JOBS = ("swift-test", "daemon-test", "generated-files")
+# What fromJSON(vars.RUNNER_POOLS).macos_26_large reads (github_context takes each pool's first member).
+LARGE_POOL = json.loads((Path(__file__).resolve().parents[1] / ".github/runners.json").read_text())["pools"]["macos_26_large"]["members"][0]
 # glaeda#1530: jobs that need a logged-in session but not the console gui token. They take the
 # session label while an online runner carries it, else the gui label exactly as before.
 SESSION = "glaeda-session-std-xcode-26.6"
@@ -2160,7 +2162,7 @@ class CmuxNextWiring(unittest.TestCase):
     def test_pr_tests_take_only_their_allocated_overflow_or_retry_route(self):
         jobs = self.workflow()["jobs"]
         for name in GUI_JOBS:
-            for output, expected in (("blacksmith_12_jobs", "blacksmith-12vcpu-macos-26"),
+            for output, expected in (("blacksmith_12_jobs", LARGE_POOL),
                                      ("blacksmith_6_jobs", FALLBACK)):
                 context = self.context(runner=STD)
                 context["needs"][self.PLACEMENT]["outputs"].update(
@@ -2706,7 +2708,9 @@ class AppFfiBuildPlacement(unittest.TestCase):
     """
 
     PROMOTE = "glaeda-promote-side-trusted-std-xcode-26.6"
-    LARGE = "blacksmith-12vcpu-macos-26"
+    # The build reads fromJSON(vars.RUNNER_POOLS).macos_26_large: that pool's lead member, which runners.json moved
+    # off the 12 vCPU label on 2026-11-27 (it stranded its jobs), not a fixed label.
+    LARGE = LARGE_POOL
 
     def workflow(self) -> dict:
         return yaml.safe_load((WORKFLOWS / "app-ffi-release.yml").read_text())

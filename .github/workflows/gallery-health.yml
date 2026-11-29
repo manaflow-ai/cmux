@@ -123,6 +123,7 @@ jobs:
             /.github/
             /config/vite-plus/
             /schemas/
+            /web/services/upstreamError*
             /design/icons/neko-candidates/
             /first-party-apps/*/preview/**
             /Resources/ghostty/themes/
@@ -134,6 +135,7 @@ jobs:
             /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/MetricTunables.swift
             /Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
             /web/data/model-catalog/
+            /web/services/upstreamError.ts
             /release-notes/next/highlights/
             /first-party-apps/*/preview/scenes.json
             scripts/ci/toolchain-r2.sh
@@ -238,6 +240,7 @@ jobs:
             /.github/
             /config/vite-plus/
             /schemas/
+            /web/services/upstreamError*
             /design/icons/neko-candidates/
             /first-party-apps/*/preview/**
             /Resources/ghostty/themes/
@@ -249,6 +252,7 @@ jobs:
             /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/MetricTunables.swift
             /Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
             /web/data/model-catalog/
+            /web/services/upstreamError.ts
             /release-notes/next/highlights/
             /first-party-apps/*/preview/scenes.json
             scripts/ci/toolchain-r2.sh
@@ -480,6 +484,7 @@ jobs:
             /.github/
             /config/vite-plus/
             /schemas/
+            /web/services/upstreamError*
             /design/icons/neko-candidates/
             /first-party-apps/*/preview/**
             /Resources/ghostty/themes/
@@ -491,6 +496,7 @@ jobs:
             /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/MetricTunables.swift
             /Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
             /web/data/model-catalog/
+            /web/services/upstreamError.ts
             /release-notes/next/highlights/
             /first-party-apps/*/preview/scenes.json
             scripts/ci/toolchain-r2.sh
@@ -820,7 +826,7 @@ jobs:
           name: gallery-reds-${{ matrix.shard }}
           path: ${{ runner.temp }}/reds
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 3
 
       - name: Fail past the case budget
         if: ${{ !cancelled() && steps.cap.outcome == 'failure' }}
