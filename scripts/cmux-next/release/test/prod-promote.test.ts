@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { candidateRuns, gh, ghGraphql, GH_RATE_LIMIT_WAIT_MS, guardedVarGate, HOLD_NO_END_HOURS, holdLapsed, holdOff, holdPinned, holdReleases, holdStale, isPromotableLineage, main, missingSecrets, pickCandidate, rollbackPlan, serving, stagingRuns, SOAK_MINUTES, type Approvals, type GitRunner } from "../prod-promote.ts"
+import { candidateRuns, gh, ghGraphql, GH_RATE_LIMIT_WAIT_MS, guardedVarGate, HOLD_NO_END_HOURS, holdLapsed, holdOff, holdPinned, holdReleases, holdStale, isPromotableLineage, main, missingSecrets, pageStaleIssue, pickCandidate, rollbackPlan, serving, stagingRuns, SOAK_MINUTES, type Approvals, type GitRunner } from "../prod-promote.ts"
 
 const SHA = "0123456789abcdef0123456789abcdef01234567"
 const OTHER = "89abcdef0123456789abcdef0123456789abcdef"
@@ -675,6 +675,68 @@ describe("G1 reads staging runs over GraphQL when the REST hour is spent", () =>
       if (savedToken === undefined) delete process.env.GITHUB_TOKEN
       else process.env.GITHUB_TOKEN = savedToken
     }
+  })
+})
+
+describe("the prod-stale page goes over GraphQL when the REST hour is spent", () => {
+  // backend.yml run 46278219787 (2026-11-29 15:36Z): the issue read got "API rate limit exceeded for installation", the
+  // stale step exited 2, and the page never fired while production sat 47 commits behind a stale G6 hold.
+  const saved: { fetch: typeof fetch; token: string | undefined } = { fetch: globalThis.fetch, token: undefined }
+  const spentHour = () => new Response(JSON.stringify({ message: "API rate limit exceeded for installation." }), {
+    status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.floor(Date.now() / 1000) + 29 * 60) },
+  })
+  type Issue = { id: string; number: number; body: string; comments: { nodes: Array<{ body: string }> } }
+  const stub = (issues: Array<Issue>, rest: () => Response = spentHour) => {
+    const calls: Array<string> = []
+    const mutations: Array<{ op: string; variables: Record<string, unknown> }> = []
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input))
+      if (url.pathname !== "/graphql") {
+        calls.push(`${init?.method ?? "GET"} ${url.pathname}`)
+        return rest()
+      }
+      const { query, variables } = JSON.parse(String(init?.body)) as { query: string; variables: Record<string, unknown> }
+      const op = /^\s*mutation[^{]*\{\s*(\w+)/.exec(query)?.[1]
+      calls.push(`POST /graphql ${op ?? "query"}`)
+      if (!op) return Response.json({ data: { repository: { id: "R_cmux", label: { id: "LA_stale" }, issues: { nodes: issues } } } })
+      mutations.push({ op, variables })
+      return Response.json({ data: { [op]: { clientMutationId: null } } })
+    }) as typeof fetch
+    return { calls, mutations }
+  }
+  const page = (stale: boolean, state: string) => ({ stale, current: state === "current", body: `why\n<!-- prod-stale state: ${state} -->`, marker: `<!-- prod-stale state: ${state} -->` })
+  beforeAll(() => {
+    saved.fetch = globalThis.fetch
+    saved.token = process.env.GITHUB_TOKEN
+    process.env.GITHUB_TOKEN = "test-token"
+  })
+  afterEach(() => { globalThis.fetch = saved.fetch })
+  afterAll(() => { if (saved.token === undefined) delete process.env.GITHUB_TOKEN; else process.env.GITHUB_TOKEN = saved.token })
+
+  it("stale with no open issue opens one, labelled prod-stale, at once (no wait for the reset)", async () => {
+    const { calls, mutations } = stub([])
+    expect(await pageStaleIssue(page(true, "behind:2fb993087b11:hold-stale"))).toBe("opened")
+    expect(calls).toEqual(["GET /repos/manaflow-ai/cmux/issues", "POST /graphql query", "POST /graphql createIssue"])
+    expect(mutations[0]!.variables).toMatchObject({ repo: "R_cmux", title: "cmux-api production is stale", labels: ["LA_stale"] })
+  })
+  it("a new stale state comments once; the same state says nothing again", async () => {
+    const issue = { id: "I_1", number: 61249, body: "x\n<!-- prod-stale state: age:aaaaaaaaaaaa -->", comments: { nodes: [] } }
+    const first = stub([issue])
+    expect(await pageStaleIssue(page(true, "behind:2fb993087b11"))).toBe("commented")
+    expect(first.mutations.map((m) => m.op)).toEqual(["addComment"])
+    const again = stub([{ ...issue, comments: { nodes: [{ body: "y\n<!-- prod-stale state: behind:2fb993087b11 -->" }] } }])
+    expect(await pageStaleIssue(page(true, "behind:2fb993087b11"))).toBe("unchanged")
+    expect(again.mutations).toEqual([])
+  })
+  it("current closes the open issue, without a second comment when REST already posted it", async () => {
+    const { mutations } = stub([{ id: "I_1", number: 61249, body: "x", comments: { nodes: [{ body: "y\n<!-- prod-stale state: current -->" }] } }])
+    expect(await pageStaleIssue(page(false, "current"))).toBe("closed")
+    expect(mutations).toEqual([{ op: "closeIssue", variables: { id: "I_1" } }])
+  })
+  it("a 403 with requests left is a permission: it throws and never goes to GraphQL", async () => {
+    const { calls } = stub([], () => new Response("{}", { status: 403, headers: { "x-ratelimit-remaining": "4200" } }))
+    await expect(pageStaleIssue(page(true, "behind:2fb993087b11"))).rejects.toThrow("HTTP 403")
+    expect(calls).toEqual(["GET /repos/manaflow-ai/cmux/issues"])
   })
 })
 
