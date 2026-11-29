@@ -49,15 +49,11 @@ pub(super) struct Ask {
     pub provider: &'static str,
 }
 
-/// The machine-side command for `provider` (one of [`PROVIDERS`], so nothing is quoted), as the
-/// work user when the exec runs as root, like `machine_route::GUEST`.
+/// The machine-side command for `provider` (one of [`PROVIDERS`], so nothing is quoted): the
+/// Cloud start's own [`GUEST`](cmux_cloud_start_core::machine_route::GUEST), as the work user.
 pub(super) fn guest(provider: &str) -> String {
-    format!(
-        "c=/home/cmux/.cmux/bin/cmux-tui; [ -x \"$c\" ] || c=cmux-tui; \
-if [ \"$(id -u)\" = 0 ] && id cmux >/dev/null 2>&1; then \
-set -- setpriv --reuid=cmux --regid=cmux --init-groups env HOME=/home/cmux USER=cmux LOGNAME=cmux; \
-else set --; fi; \"$@\" \"$c\" acp --json machine-logout --provider {provider} 2>/dev/null; true"
-    )
+    cmux_cloud_start_core::machine_route::GUEST
+        .replace("machine-auth", &format!("machine-logout --provider {provider}"))
 }
 
 /// `Some(exit code)` when `args` is `vm logout …` (or the old `machine logout …`).
@@ -153,41 +149,14 @@ pub(super) fn parse(words: &[String], output: &mut OutputMode) -> Result<Option<
     Ok(Some(Ask { machine, provider }))
 }
 
-fn route_args(route: &Route, machine: &str, guest: &str) -> Vec<String> {
-    let target = format!("machine:{machine}");
-    match route {
-        Route::App => ["cloud", "exec", "--target", target.as_str(), "--command", guest, "--json"]
-            .map(str::to_owned)
-            .to_vec(),
-        Route::Direct { team } => {
-            let mut args: Vec<String> = [
-                "--json",
-                "machine",
-                "access",
-                "exec",
-                "--target",
-                target.as_str(),
-                "--timeout-ms",
-                "120000",
-            ]
-            .map(str::to_owned)
-            .to_vec();
-            if let Some(team) = team {
-                args.extend(["--team".to_owned(), team.clone()]);
-            }
-            args.extend(["--".to_owned(), guest.to_owned()]);
-            args
-        }
-    }
-}
-
 fn reply_error(code: &str, message: &str, machine: &str) -> Value {
     json!({"code": code, "message": message, "retryable": false, "details": {"machine_id": machine}})
 }
 
 /// The machine's report with its id, or the error object.
 pub(super) fn ask(runner: &mut dyn Runner, ask: &Ask, route: &Route) -> Result<Value, Value> {
-    let result = step_result(&runner.cmux(&route_args(route, &ask.machine, &guest(ask.provider))))?;
+    let result =
+        step_result(&runner.cmux(&route.exec(&ask.machine, &guest(ask.provider), "120000")))?;
     let stdout = result.get("stdout").and_then(Value::as_str).unwrap_or_default();
     if stdout.trim().is_empty() {
         return Err(reply_error(
