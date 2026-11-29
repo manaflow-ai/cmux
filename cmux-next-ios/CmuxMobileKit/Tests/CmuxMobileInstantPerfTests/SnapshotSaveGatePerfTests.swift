@@ -1,3 +1,6 @@
+// LiveCoordinator is iOS-only (#if os(iOS)), so this bench builds and runs in the iOS simulator leg;
+// macOS `swift test` skips it rather than failing to compile (kit job 141132831775).
+#if os(iOS)
 @testable import CmuxMobileLive
 import CmuxMobileModel
 import Foundation
@@ -65,3 +68,4 @@ extension InstantPerfTests {
         }
     }
 }
+#endif
