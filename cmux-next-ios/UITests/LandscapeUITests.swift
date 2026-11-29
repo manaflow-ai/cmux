@@ -6,10 +6,9 @@ import XCTest
 ///
 /// The read-back of that ask (ask-6045d9eaa3) on the shipped code: the phone
 /// is turned to landscape and each step checks one thing, with a screenshot:
-///   a. the terminal tab's page menu opens and the window stays landscape (#54462);
-///   b. a swipe of the top bar to the next tab and back keeps it landscape;
-///   c. editing the browser tab's address bar keeps it landscape;
 ///   e. a wide Markdown table in an agent chat scrolls sideways under a left swipe.
+/// Steps a-c (the terminal tab, its neighbours and the top bar kept landscape)
+/// and d (Wide terminal output) went with the terminal's landscape and Wide.
 /// "Landscape" is the app's own window: wider than tall. Every step is a
 /// plain assertion.
 /// Run it with `cmux-next-ios-sim.sh test ui=LandscapeUITests video`.
@@ -21,93 +20,6 @@ final class LandscapeUITests: XCTestCase {
 
     override func tearDown() {
         XCUIDevice.shared.orientation = .portrait
-    }
-
-    // MARK: a-c: the workspace's terminal tab, its neighbours and the top bar
-
-    @MainActor
-    func testA_TerminalPageMenuKeepsLandscape() {
-        let app = launchTerminalTab()
-        XCTAssertTrue(turnSideways(app), "the terminal page turns landscape: \(size(app))")
-        attach(app, "a1-landscape-before-menu")
-
-        let menu = app.buttons["Page Menu"].firstMatch
-        let copyDirectory = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Copy Directory'")).firstMatch
-        XCTAssertFalse(copyDirectory.exists, "the page menu starts closed")
-        let title = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'zsh'")).firstMatch
-        XCTAssertTrue(title.waitForExistence(timeout: 5), "the top bar's title\n\(app.debugDescription)")
-        // The title pill opens the page menu; a tap while the page still zooms in
-        // (step ec551b50: the workspace at 926x426 in an 874x402 window), or on a
-        // collapsed pill, is taken without opening it: up to three taps, as
-        // PaneDragMoveUITests does.
-        for attempt in 0..<3 where !copyDirectory.exists {
-            if attempt == 1, menu.exists, menu.isHittable { menu.tap() } else { title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
-            _ = copyDirectory.waitForExistence(timeout: 4)
-        }
-        XCTAssertTrue(copyDirectory.waitForExistence(timeout: 5), "the terminal page menu's Copy Directory action appears\n\(app.debugDescription)")
-        attach(app, "a2-menu-open")
-        XCTAssertTrue(isLandscape(app), "the page menu is open and the window stays landscape: \(size(app))")
-
-        // Dismiss the menu (a tap outside it) and look again.
-        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.15)).tap()
-        XCTAssertTrue(waitFor(5) { !copyDirectory.exists }, "dismissing the page menu removes its actions")
-        attach(app, "a3-menu-closed")
-        XCTAssertTrue(isLandscape(app), "the menu closed and the window stays landscape: \(size(app))")
-    }
-
-    @MainActor
-    func testB_SwipingBetweenTabsKeepsLandscape() {
-        let app = launchTerminalTab()
-        XCTAssertTrue(turnSideways(app), "the terminal page turns landscape: \(size(app))")
-        attach(app, "b1-terminal-landscape")
-
-        // ws-cmux's tabs: Claude, zsh, Swift docs: a swipe toward Swift docs (a browser), the other way back.
-        let towardBrowser = swipeToBrowserTab(app)
-        let browserAddress = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Address' OR label BEGINSWITH 'Show toolbar'")).firstMatch
-        XCTAssertTrue(browserAddress.waitForExistence(timeout: 5), "the swipe reaches the browser tab\n\(app.debugDescription)")
-        attach(app, "b2-swiped-to-browser-tab")
-        let onBrowser = isLandscape(app)
-        XCTAssertTrue(onBrowser, "landed on the browser tab, the window stays landscape: \(size(app))")
-
-        swipeTopBar(app, toLeft: !(towardBrowser ?? false))
-        _ = waitFor(5) { self.isLandscape(app) }
-        attach(app, "b3-swiped-back-to-terminal")
-        XCTAssertTrue(isLandscape(app), "swiped back to the terminal tab, the window is landscape: \(size(app))")
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'zsh'")).firstMatch.waitForExistence(timeout: 5),
-                      "the terminal tab is the one on screen\n\(app.debugDescription)")
-    }
-
-    @MainActor
-    func testC_EditingTheAddressBarKeepsLandscape() {
-        let app = launchTerminalTab()
-        XCTAssertTrue(turnSideways(app), "the terminal page turns landscape: \(size(app))")
-        // A terminal tab has no editable address (its title opens the page menu): the address bar
-        // is the browser tab's, one swipe away.
-        _ = swipeToBrowserTab(app)
-        settle(1.5)
-        let address = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Address' OR label BEGINSWITH 'Show toolbar'")).firstMatch
-        XCTAssertTrue(address.waitForExistence(timeout: 10), "the browser tab's address bar\n\(app.debugDescription)")
-        attach(app, "c1-browser-tab-before-edit")
-        let before = isLandscape(app)
-        address.tap()
-        let field = app.textFields["Search or enter website"].firstMatch
-        if !field.waitForExistence(timeout: 3) {
-            // A collapsed toolbar's first tap only expands it.
-            let expandedAddress = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Address'")).firstMatch
-            XCTAssertTrue(expandedAddress.waitForExistence(timeout: 5), "the expanded browser address")
-            expandedAddress.tap()
-        }
-        XCTAssertTrue(field.waitForExistence(timeout: 5), "the browser address editor appears\n\(app.debugDescription)")
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "editing the address opens the keyboard")
-        XCTAssertTrue(isLandscape(app), "focusing the address stays landscape: \(size(app))")
-        field.typeText("example.com")
-        XCTAssertTrue(waitFor(5) { field.value as? String == "example.com" },
-                      "the focused address actually changes to the typed value; got \(String(describing: field.value))")
-        attach(app, "c2-address-bar-editing")
-        let during = isLandscape(app)
-        print("LANDSCAPE c before=\(before) during=\(during) size=\(size(app))")
-        XCTAssertTrue(during, "editing the address bar, the window stays landscape: \(size(app))")
-        XCTAssertEqual(before, during, "starting the edit does not turn the window (before \(before), during \(during))")
     }
 
     // MARK: e: a wide Markdown table in an agent chat
@@ -187,58 +99,6 @@ final class LandscapeUITests: XCTestCase {
     // MARK: Driving
 
     @MainActor
-    private func launchTerminalTab() -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
-        app.launch()
-        let field = app.textViews["terminal.composer.field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 30), "the workspace's terminal tab\n\(app.debugDescription)")
-        settle(1.5)
-        return app
-    }
-
-    /// Turns the phone to landscape and waits for the window to follow.
-    @MainActor
-    private func turnSideways(_ app: XCUIApplication) -> Bool {
-        XCUIDevice.shared.orientation = .landscapeLeft
-        let turned = waitFor(10) { self.isLandscape(app) }
-        settle(0.8)
-        return turned
-    }
-
-    /// A quick horizontal drag across the top bar's capsule (TabsKit's toolbar swipe).
-    @MainActor
-    private func swipeTopBar(_ app: XCUIApplication, toLeft: Bool) {
-        let pill = app.buttons.matching(NSPredicate(
-            format: "label BEGINSWITH 'zsh' OR label BEGINSWITH 'Address' OR label BEGINSWITH 'Show toolbar' OR label BEGINSWITH 'Swift docs' OR label BEGINSWITH 'New session'"
-        )).firstMatch
-        guard pill.waitForExistence(timeout: 5) else {
-            XCTFail("the top bar's capsule\n\(app.debugDescription)")
-            return
-        }
-        let from = pill.coordinate(withNormalizedOffset: CGVector(dx: toLeft ? 0.85 : 0.15, dy: 0.5))
-        let to = pill.coordinate(withNormalizedOffset: CGVector(dx: toLeft ? -0.6 : 1.6, dy: 0.5))
-        from.press(forDuration: 0.02, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
-    }
-
-    /// Swipes the top bar from the zsh tab to its browser neighbour (Swift docs) and
-    /// returns the direction that got there (`toLeft`), or nil. Step ec551b50: a drag
-    /// to the left went to the Claude tab, the one before zsh, so the drag to the
-    /// right is tried first; from Claude, two drags to the left pass zsh to the docs.
-    @MainActor
-    private func swipeToBrowserTab(_ app: XCUIApplication) -> Bool? {
-        let address = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Address' OR label BEGINSWITH 'Show toolbar'")).firstMatch
-        swipeTopBar(app, toLeft: false)
-        if address.waitForExistence(timeout: 4) { return false }
-        for _ in 0..<2 where !address.exists {
-            swipeTopBar(app, toLeft: true)
-            _ = address.waitForExistence(timeout: 4)
-        }
-        return address.exists ? true : nil
-    }
-
-    @MainActor
     private func isLandscape(_ app: XCUIApplication) -> Bool {
         let frame = app.windows.firstMatch.frame
         return frame.width > frame.height
@@ -253,16 +113,6 @@ final class LandscapeUITests: XCTestCase {
     @MainActor
     private func settle(_ seconds: Double) {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
-    }
-
-    @MainActor
-    private func waitFor(_ seconds: Double, _ condition: () -> Bool) -> Bool {
-        let deadline = Date().addingTimeInterval(seconds)
-        while Date() < deadline {
-            if condition() { return true }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-        }
-        return condition()
     }
 
     @MainActor
