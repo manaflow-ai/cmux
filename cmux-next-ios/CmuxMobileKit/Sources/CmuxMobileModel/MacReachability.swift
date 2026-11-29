@@ -106,6 +106,12 @@ public enum MacReachability: Equatable, Sendable {
         }
     }
 
+    /// Tailscale only, this iPhone off its tailnet: the view leads with Open Tailscale, then Retry.
+    public var opensTailscale: Bool {
+        if case .tailscale(.phoneOff) = self { return true }
+        return false
+    }
+
     /// The SF Symbol of the state.
     public var symbol: String {
         switch self {
@@ -158,7 +164,7 @@ public enum MacReachability: Equatable, Sendable {
         case .authRequired: "Sign in again"
         case .notAllowed: "\(macName) didn't allow this iPhone"
         case .phoneOffline: "This iPhone is offline"
-        case .tailscale(.phoneOff): "Tailscale isn't connected on this iPhone"
+        case .tailscale(.phoneOff): "Tailscale isn't connected"
         case .tailscale(.macOff): "Tailscale isn't running on \(macName)"
         case .tailscale(.unreachable): "\(macName) isn't reachable on your tailnet"
         case .tailscale(.noAnswer): "Update cmux on \(macName) for Tailscale Only"
@@ -191,15 +197,15 @@ public enum MacReachability: Equatable, Sendable {
         case .notAllowed: "Allow this iPhone on \(macName), then retry."
         case .phoneOffline: "Connect to Wi-Fi or cellular. \(macName) reconnects on its own when the network is back."
         case .tailscale(.phoneOff):
-            "Tailscale Only reaches \(macName) through the Tailscale app. Open Tailscale and connect, then retry. To use cmux's own connection instead, turn on Fall back to WireGuard in Settings → Transport."
+            "Connect Tailscale to reach \(macName), or turn on Fall back to WireGuard in Settings."
         case .tailscale(.macOff):
-            "\(macName) has no tailnet address. Open Tailscale on the Mac and connect, then retry, or turn on Fall back to WireGuard in Settings → Transport."
+            "Connect Tailscale on \(macName), then retry."
         case .tailscale(.unreachable):
-            "\(macName) is on a tailnet, but this iPhone couldn't reach it there. Make sure both are on the same tailnet and the Mac is awake, then retry."
+            "Put this iPhone and \(macName) on the same tailnet and make sure the Mac is awake."
         case .tailscale(.noAnswer):
-            "\(macName) can't take a Tailscale Only connection yet. Update cmux on the Mac and make sure it's awake, then retry."
+            "Update cmux on \(macName), then retry."
         case .tailscale(.unsupported):
-            "The cmux service can't set up Tailscale Only connections yet. Choose WireGuard in Settings → Transport for now."
+            "Choose WireGuard in Settings → Transport for now."
         }
     }
 

@@ -49,7 +49,9 @@ import Testing
         }
         #expect(titles.count == problems.count)
         let off = MacReachability.tailscale(.phoneOff)
-        #expect(off.title(macName: "Studio") == "Tailscale isn't connected on this iPhone")
+        #expect(off.title(macName: "Studio") == "Tailscale isn't connected")
+        #expect(off.opensTailscale)
+        #expect(!MacReachability.tailscale(.macOff).opensTailscale)
         #expect(off.message(macName: "Studio", now: now).contains("Fall back to WireGuard"))
     }
 
