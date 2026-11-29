@@ -16,11 +16,6 @@ import { teardownDom } from "./support/domTeardown";
 import { actTurn, until } from "./support/until";
 import { installTranscriptScrollHeight } from "./support/transcriptScrollHeight";
 
-// A browser runs frames after the task that asked them; jsdom runs them on timers, so on a loaded
-// host a sync task longer than a frame lets every overdue frame fire before a timer the test set
-// after it. A test that models "one sync task, then the frame" holds the frames through that task.
-let framesHeld = false;
-const heldFrames: FrameRequestCallback[] = [];
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
   pretendToBeVisual: true,
@@ -48,8 +43,7 @@ const replacements: Record<string, unknown> = {
     disconnect() {}
   },
   getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
-  requestAnimationFrame: (callback: FrameRequestCallback) =>
-    framesHeld ? (heldFrames.push(callback), 0) : dom.window.requestAnimationFrame(callback),
+  requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
   cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
   IS_REACT_ACT_ENVIRONMENT: true,
 };
@@ -280,10 +274,7 @@ test("a switch to another chat commits once, then its reset once, deferred", asy
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     commits = 0;
-    // The switch as the app does it: one sync task, then the frame. Frames asked meanwhile wait for the
-    // task's end, as a browser runs them; under load jsdom's frame timers otherwise fire inside the
-    // reset's wait below and their own commit counts as a third (1 then 3, at load 110 on 16 cores).
-    framesHeld = true;
+    // The switch as the app does it: one sync task, then the frame.
     flushSync(() => root.render(tree("chat-f", chat("f", 40))));
     // Sync work its effects ask runs in microtasks of the same task, still before the frame.
     for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
@@ -291,15 +282,14 @@ test("a switch to another chat commits once, then its reset once, deferred", asy
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    // The reset lands in one deferred commit; as blocking state it took two whole-transcript renders.
-    expect(commits).toBe(2);
-    framesHeld = false;
-    for (const frame of heldFrames.splice(0)) dom.window.requestAnimationFrame(frame);
+    // After the frame come two deferred commits: the reset, in one (as blocking state it took two
+    // whole-transcript renders), and the thread rail's ticks, which draw in the frame after the chat's
+    // first paint (#59677: ThreadMinimap.tsx `ticksDrawn`, threadMinimap/ticksFrame.ts), a commit of
+    // the rail alone.
+    expect(commits).toBe(3);
     // The new chat shows its own rows once the transition lands.
     expect(host.textContent).toContain("f message");
   } finally {
-    framesHeld = false;
-    heldFrames.length = 0;
     await act(async () => root.unmount());
     host.remove();
   }
