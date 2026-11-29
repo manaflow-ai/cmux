@@ -230,7 +230,14 @@ test("New since you looked rides the Worked for above a reply the person read", 
 
 // Leo, 2026-11-29: "ok i just saw "8 new messages" settle in between two of my steered messages instead
 // of going on the closest worked for. new or old, doesn't matter".
-const steer = (id: string, at: number): AcpmuxRow => ({ id, version: 1, at, kind: "user", text: `steer ${id}` });
+const steer = (id: string, at: number): AcpmuxRow => ({
+  id,
+  version: 1,
+  at,
+  kind: "user",
+  text: `steer ${id}`,
+  steer: "landed",
+});
 
 test("New since you looked between two steers goes on the closest Worked for", () => {
   const rows = [
@@ -245,10 +252,11 @@ test("New since you looked between two steers goes on the closest Worked for", (
     end,
   ];
   for (const folds of [new Set<string>(), opened]) {
-    const shown = ids(drawn("codex", folds, rows));
+    // The steers too (`drawn` leaves user rows out): no steer may sit between the line and Worked for.
+    const shown = ids(turnView(rows, folds, { now: 70_000, agentFamily: "codex" }));
     const at = shown.indexOf(SINCE_DIVIDER);
+    expect(at).toBeGreaterThan(-1);
     expect(shown[at + 1]?.startsWith(WORKED)).toBe(true);
-    expect(shown.indexOf("u1")).not.toBe(at - 1);
   }
 });
 
