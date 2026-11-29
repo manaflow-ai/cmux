@@ -55,7 +55,7 @@ import { FolderPopover } from "./FolderPopover";
 import { isGitHubLocation } from "./folderRows";
 import { cloudRepositoryPick, cloudSourceFolders, type CloudFolder } from "./sourcePickerModel";
 import { GitHubMark, GitHubGlyph } from "./GitHubIcons";
-import { githubFolderRepo, useGitHubPicker, type GitHubPicker } from "./githubRepos";
+import { githubFolderRepo, useGitHubPicker, type GitHubPicker, isGitURLFolder } from "./githubRepos";
 import { ExtraFolderList } from "./ExtraFolderList";
 import {
   addExtraFolder,
@@ -942,10 +942,11 @@ export function ComposerContext({
       onGitHubHere(repo, candidates);
       return;
     }
-    // Anywhere else (another machine) a GitHub repository runs on Cloud: its pick moves the new chat there.
-    if (repo && runMode && runMode.mode !== "cloud" && !started && !readOnly) runMode.onMode("cloud");
+    // Anywhere else (another machine) a GitHub repository or a Git URL runs on Cloud: its pick moves the new chat there.
+    const cloned = Boolean(repo) || isGitURLFolder(cwd);
+    if (cloned && runMode && runMode.mode !== "cloud" && !started && !readOnly) runMode.onMode("cloud");
     // One of this Mac's folders, listed with Cloud picked while the chip held a machine: the chat is this Mac's.
-    if (cloudListsThisMac && selectedComputer !== "local" && !repo) setSelectedComputer("local");
+    if (cloudListsThisMac && selectedComputer !== "local" && !cloned) setSelectedComputer("local");
     onProject?.(cwd);
     if (!repo && !routeElsewhere && (selectedComputer === "local" || cloudListsThisMac)) onFolderPicked?.(cwd);
     const environment = savedRows && savedFolders.find((candidate) => normalizeCwd(candidate.folder) === cwd);
@@ -1249,13 +1250,19 @@ export function ComposerContext({
               newProject={newProject}
               cloningRepository={cloningRepository}
               {...(pendingRepository ? { pendingRepository } : {})}
+              macPaths={cloudSide && cloudListsThisMac}
               onNewWorktree={
                 !cloudSide && currentFolder && onNewWorktree ? () => onNewWorktree(currentFolder) : undefined
               }
               {...(extra ? { extra } : {})}
               sources={
                 cloudSide
-                  ? { github, cloudFolders, onCloudFolder: pickCloudFolder, onEmpty: chooseNoFolder }
+                  ? {
+                      github,
+                      cloudFolders,
+                      onCloudFolder: pickCloudFolder,
+                      onEmpty: chooseNoFolder,
+                    }
                   : {
                       github: sandboxPicked ? undefined : github,
                       onClone: sandboxPicked ? undefined : onCloneRepository,

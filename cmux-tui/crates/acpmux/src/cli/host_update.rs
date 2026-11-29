@@ -960,7 +960,9 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
         );
         return up.end(Outcome::Current, SAME_BUILD_SILENT, why);
     }
-    // From here on the peer changes.
+    // From here on the peer changes; the host first learns who asks (`update_caller.rs`).
+    let asker = crate::update_caller::of(remote.host(), (&probe.build, &binary_build));
+    let _ = run(remote, &asker.stamp_script());
     let running = probe.build.as_deref().and_then(build_commit);
     let version = match push_update(remote, &binary, running, opts.allow_downgrade, opts.now) {
         Ok(version) => version,
@@ -1007,9 +1009,8 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
             format!("this Mac's daemon runs the cmux app's acpmux {held}; it updates with the app");
         return up.end(Outcome::Current, APP_HELD_REASON, why);
     }
-    // A turn may have started while the binary was copied: read the
-    // sessions again right before the restart, and put the binary back
-    // rather than restart under it.
+    // A turn may have started while the binary was copied: read the sessions again right
+    // before the restart, and put the binary back rather than restart under it.
     if opts.if_idle {
         let again = match remote.exec(&probe_script(true, opts.now), None) {
             Ok(out) => Some(out),
@@ -1037,11 +1038,11 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
     let linux = probe.uname.starts_with("Linux");
     let restart = if linux { linux_restart(false, true) } else { launchd_restart() };
     let restarted = restart_checked(remote, &restart, pushed.as_deref());
-    // The daemon was stopped (a refusal stops nothing): the window starts
-    // now, whether it came back on the new build, needs a rollback, or the
-    // link dropped. A stamp that cannot be written only loses the window.
+    // The daemon was stopped (a refusal stops nothing): the window starts now, whether it came
+    // back on the new build, needs a rollback, or the link dropped; the host's ledger names who
+    // asked. A stamp or row that cannot be written only loses the window or the row.
     if !restarted.refused {
-        let _ = run(remote, &stamp_restart());
+        let _ = run(remote, &asker.after_restart(remote.host(), stamp_restart()));
     }
     let (reason, why) = match restarted.result {
         Ok(status) => {
@@ -1059,11 +1060,10 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
     if reason == "lockLost" {
         return up.end(Outcome::Failed, &reason, why);
     }
-    // The ssh link dropped under the restart (`Connection to UNKNOWN port
-    // 65535 timed out`: a keepalive timeout through a ProxyJump, huge-blue
-    // 2026-11-06), which says nothing about the new daemon. Ask again on a
-    // new connection: a daemon on the pushed build is updated, and a host
-    // that still does not answer is unreachable, never rolled back blind.
+    // The ssh link dropped under the restart (`Connection to UNKNOWN port 65535 timed out`: a
+    // keepalive timeout through a ProxyJump, huge-blue 2026-11-06), which says nothing about the
+    // new daemon. Ask again on a new connection: a daemon on the pushed build is updated, and a
+    // host that still does not answer is unreachable, never rolled back blind.
     if restarted.link_lost {
         match remote.exec(AWAIT_DAEMON, None) {
             Ok(out) if out.ok => {
