@@ -477,12 +477,19 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         indicators[id]?.cancel()
     }
 
-    /// A read (no host is created): the tab's pill says "Reattaching…" while
-    /// its reattach has lasted `QuietStatusGate.threshold` or more.
+    /// A read (no host is created): the tab's pill says "Reattaching…" (or
+    /// "Connecting…", "Can't connect", "Mac offline") only once its outage has
+    /// lasted `QuietStatusGate.threshold`; before that the tab shows its last
+    /// frame and says nothing. The only place a terminal tab shows its
+    /// connection: no row by the composer (Leo, 2026-11-17: "The reconnect
+    /// takes an extra line").
     func statusSubtitle(for tab: WorkspaceTab) -> String? {
         let indicator = indicator(tab.id)
-        if indicator.isOffline { return "Mac offline" }
-        return indicator.isShown ? "Reattaching…" : nil
+        guard indicator.isShown else { return nil }
+        let model = hosts[tab.id]?.model
+        // With the saved copy's age: "Mac offline · updated 3 min ago" (Leo, 2026-11-25).
+        if indicator.isOffline { return model?.offlineSubtitle(String(localized: "Mac offline")) ?? String(localized: "Mac offline") }
+        return model.flatMap { $0.offlineSubtitle($0.connectionState.pillSubtitle) } ?? "Reattaching…"
     }
 
     func focusInput(for tab: WorkspaceTab, in workspace: Workspace) {
