@@ -56,6 +56,7 @@ export interface TenantPolicyService {
   readonly maxVms: (tenantId: TenantId) => number;
   /** Live snapshots per tenant; a budget separate from VMs. */
   readonly maxSnapshots: (tenantId: TenantId) => number;
+  /** The per-minute budget for `rateClass`: DEV_TEST_RATE_PER_MINUTE off production, else the default. */
   readonly rate: (rateClass: RateClass) => RateRule;
   /** Largest file upload accepted, in bytes. */
   readonly maxUploadBytes: number;
@@ -114,6 +115,15 @@ export const PRODUCTION_DEV_TEST_MAX_VMS = 20;
 /** Warm-start pools keep many snapshots per team; snapshots cost storage, not compute. */
 export const DEFAULT_MAX_SNAPSHOTS = 100;
 export const DEFAULT_RATE_PER_MINUTE: Readonly<Record<RateClass, number>> = { read: 600, write: 60, exec: 300, files: 300 };
+/**
+ * Off production every tenant is dev/test, and most of its traffic is one shared staging test team: every drill,
+ * journey and benchmark spends that one team's bucket. At 60 writes/min (creates, pauses, resumes, deletes, resizes
+ * and mesh writes share it) a pause-resume drill starved a benchmark's creates, which failed `VM API: HTTP 429`
+ * QuotaExceeded (rate) 943 ms into the create, before any provider call (2026-11-29 06:26Z, cmuxterm-hq#40294), the
+ * same shape as the machine-count cap above (#56552). Ten times the default keeps a brake on a runaway loop.
+ * Production is unchanged, its listed smoke tenant included.
+ */
+export const DEV_TEST_RATE_PER_MINUTE: Readonly<Record<RateClass, number>> = { read: 6000, write: 600, exec: 3000, files: 3000 };
 /** Workers accept request bodies up to 100 MB on most plans; stay under it. */
 export const DEFAULT_MAX_UPLOAD_BYTES = 96 * 1024 * 1024;
 
@@ -138,7 +148,10 @@ export const makeTenantPolicy = (config: PolicyConfig): TenantPolicyService => {
           ? PRODUCTION_DEV_TEST_MAX_VMS
           : DEFAULT_MAX_VMS),
     maxSnapshots: () => config.maxSnapshots ?? DEFAULT_MAX_SNAPSHOTS,
-    rate: (rateClass) => ({ perMinute: config.ratePerMinute?.[rateClass] ?? DEFAULT_RATE_PER_MINUTE[rateClass] }),
+    rate: (rateClass) => ({
+      perMinute: config.ratePerMinute?.[rateClass]
+        ?? (config.environment !== "production" ? DEV_TEST_RATE_PER_MINUTE[rateClass] : DEFAULT_RATE_PER_MINUTE[rateClass]),
+    }),
     maxUploadBytes: config.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES,
   };
 };

@@ -462,8 +462,24 @@ impl Hub {
     fn reads_usage(m: &SessionMeta, now: u64, no_model: &HashSet<String>) -> bool {
         !(m.status == SessionStatus::Closed && m.updated_at.saturating_add(DAY_MS) < now)
             && (no_model.contains(&m.harness)
-                || (m.agent_session_id.as_deref().is_some_and(|s| !s.is_empty())
+                || ((m.agent_session_id.as_deref().is_some_and(|s| !s.is_empty())
+                    || Self::never_ran(m))
                     && transcript_family(m.family.as_deref().unwrap_or_default()).is_some()))
+    }
+
+    /// Whether `m`'s chat had turns but its agent never ran any of them: each ended with the
+    /// agent process gone before it answered (`agent.exited`, `spawn.failed`, as a launcher
+    /// that cannot start or a missing binary), and it carries no conversation from elsewhere.
+    /// Claude Code and Codex write their transcript before their first model call, so such a
+    /// chat spent nothing: zeros, like [`Self::unprompted`]. A chat with any other turn, whose
+    /// transcript is missing, still reads null: that is a path this daemon failed to find.
+    fn never_ran(m: &SessionMeta) -> bool {
+        m.turn_count > 0
+            && m.harness_failures.agent_never_ran(m.turn_count)
+            && m.watching.is_none()
+            && m.previous_agent_session_ids.is_empty()
+            && m.history_from.is_none()
+            && m.parent_id.is_none()
     }
 
     /// Whether `m`'s chat has had no turn and holds no conversation from elsewhere
@@ -500,7 +516,10 @@ impl Hub {
                 continue;
             }
             let argv = m.spawn_argv.clone().filter(|_| m.watching.is_none());
-            if no_model.contains(&m.harness) {
+            // A chat whose agent never ran and never named its session has no transcript to
+            // look for: zeros, read as a no-model chat's.
+            let no_session = m.agent_session_id.as_deref().is_none_or(str::is_empty);
+            if no_model.contains(&m.harness) || (no_session && Self::never_ran(&m)) {
                 let source = Source {
                     family: NO_MODEL_FAMILY.to_owned(),
                     agent_session_id: m.agent_session_id.clone().unwrap_or_default(),
@@ -541,7 +560,7 @@ impl Hub {
                 created_at: m.created_at,
                 argv,
                 env,
-                unprompted: Self::unprompted(&m),
+                unprompted: Self::unprompted(&m) || Self::never_ran(&m),
             };
             // The window acpmux started it with when the person set none and the settings name
             // one (`harness_limits::lift_claude`).
@@ -660,7 +679,8 @@ impl Hub {
                     .entry(id.clone())
                     .or_insert_with(|| path.as_deref().and_then(Tracker::load).unwrap_or_default());
                 let now = crate::store::now_ms();
-                // An unprompted chat with no transcript spent nothing: zeros, tagged by the
+                // An unprompted chat, or one whose agent never ran, with no transcript spent
+                // nothing: zeros, tagged by the
                 // transcript it will write, so its first turn's records are read at once.
                 let found = tracker
                     .refresh(source, now, &models)
