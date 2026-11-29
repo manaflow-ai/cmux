@@ -22,6 +22,8 @@ export type AcpmuxSessionEntry = {
   /** The icon it set (acpmux `icon`), drawn in place of its harness mark (`SessionMark`). */
   icon?: HarnessIconSpec;
   title?: string;
+  /** Where the title came from (acpmux `titleSource`): `kept` is a fork's, the name its chat showed. */
+  titleSource?: string;
   name?: string;
   harness?: string;
   /** The harness's own id for the chat (Claude Code's session id): the device chat index lists it too. */
@@ -59,6 +61,12 @@ export type AcpmuxSessionEntry = {
   pinned?: boolean;
   /** Tagged `archived` through `_acpmux/tag` (the chat menu's Archive): off every list, found only by search. */
   archived?: boolean;
+  /** Why acpmux settled the chat (its `settled` tag, hub/auto_settle.rs): a settled chat is an
+   *  archived one with a reason, so it is `archived` too; a plain Archive has none. */
+  settled?: SettleReason;
+  /** The chat's own auto-settle override (its `autoSettle` tag): `never` keeps acpmux from
+   *  settling it; absent follows the settings. */
+  autoSettle?: "never";
   /** A side chat: a fork tagged `side` with its chat's session, shown beside that chat and off every list. */
   side?: boolean;
   pullRequest?: SessionPullRequest;
@@ -202,6 +210,13 @@ export const hostKind = (value: unknown) => (value === "local" || value === "clo
 export const PINNED_TAG = "pinned";
 /** The tag the chat menu's Archive sets. */
 export const ARCHIVED_TAG = "archived";
+/** Why a chat settled (acpmux hub/auto_settle.rs `SETTLED_TAG`): its pull requests merged or
+ *  closed, it sat idle, or `acpmux session settle` did it by hand. */
+export const SETTLED_TAG = "settled";
+export const SETTLE_REASONS = ["merged", "closed", "idle", "manual"] as const;
+export type SettleReason = (typeof SETTLE_REASONS)[number];
+/** A chat's own auto-settle override (acpmux `OVERRIDE_TAG`); only `never` means anything. */
+export const AUTO_SETTLE_TAG = "autoSettle";
 /** The tag New side chat sets on its fork (the value is the chat's session). */
 export const SIDE_TAG = "side";
 /** acpmux's tag on the fork a side question (`/btw`) is asked in, while it lives. */
@@ -349,6 +364,7 @@ export function sessionEntry(session: Record<string, any> & { sessionId: string 
     formerNames: formerNamesOf(session.formerNames),
     icon: parseSessionIcon(session.icon),
     title: session.title,
+    titleSource: text(session.titleSource),
     name: session.name,
     harness: session.harness,
     agentSessionId: text(session.agentSessionId),
@@ -371,6 +387,7 @@ export function sessionEntry(session: Record<string, any> & { sessionId: string 
     worktree: text(session.worktree),
     pinned: session.pinned === true || tagged(session.tags, PINNED_TAG),
     archived: session.archived === true || tagged(session.tags, ARCHIVED_TAG),
+    ...settleTags(session.tags),
     // A side question's throwaway copy (`aside`, acpmux hub/aside.rs) is never listed either.
     side: session.side === true || tagged(session.tags, SIDE_TAG) || tagged(session.tags, ASIDE_TAG),
     pullRequest: pullRequest(session.pullRequest),
@@ -418,6 +435,20 @@ export function sessionEntry(session: Record<string, any> & { sessionId: string 
     laneError: text(session.lane?.error),
     usageStats: usageStatsOf(session.usageStats),
     ...(auto && { autoSession: auto }),
+  };
+}
+
+/** The `settled` reason and the `autoSettle` override from acpmux's tags. A reason counts only on an
+ *  archived chat: un-settling (`_acpmux/archive` false) drops the archive and the reason together,
+ *  so a reason without the archive is a stale copy. An unknown reason (a newer acpmux's) reads as
+ *  `manual`, so the chat still shows as settled. */
+export function settleTags(tags: unknown): { settled?: SettleReason; autoSettle?: "never" } {
+  const reason = tagValue(tags, SETTLED_TAG);
+  const known = (SETTLE_REASONS as readonly string[]).includes(reason ?? "");
+  const settled = reason === undefined || !tagged(tags, ARCHIVED_TAG) ? undefined : known ? reason : "manual";
+  return {
+    ...(settled !== undefined && { settled: settled as SettleReason }),
+    ...(tagValue(tags, AUTO_SETTLE_TAG) === "never" && { autoSettle: "never" as const }),
   };
 }
 
@@ -514,6 +545,7 @@ export function sessionTitle(
   session: {
     displayName?: string;
     title?: string;
+    titleSource?: string;
     lastPrompt?: string;
     name?: string;
     peer?: string;
@@ -526,6 +558,11 @@ export function sessionTitle(
   // The name it was given (acpmux decides it: a given handle) reads everywhere first.
   const given = session.displayName?.trim();
   if (given) return given;
+  // A fork's title is the name its chat showed (acpmux titles.rs `KEPT`): it reads before the fork's
+  // `<name>-fork` handle, so a fork, a model change that forks the chat in its tab included, keeps the
+  // chat's name (Lucas, 2026-11-28).
+  const kept = session.titleSource === "kept" ? session.title?.trim() : undefined;
+  if (kept) return kept;
   const name = senderSessionName(session.name ?? "", session.peer);
   const bare = name.split("/").pop() ?? name;
   // acpmux names a session `agent` or `agent-N`, and a fork `<name>-fork`, also made unique with `-N`.
@@ -565,11 +602,14 @@ const shown = (value: unknown): string | undefined => {
 /**
  * A folderless workspace's private chat folder, `~/Library/Application Support/cmux/agent-home/<workspace-id>`
  * (AGENT-CWD-FOR-FOLDERLESS-WORKSPACE), or a DEV build's own,
- * `~/Library/Application Support/cmux-next/builds/<key>/agent-home/<workspace-id>` (BuildStatePaths `agentHome`).
+ * `~/Library/Application Support/cmux-next/builds/<key>/agent-home/<workspace-id>` (BuildStatePaths `agentHome`),
+ * or NIGHTLY's `~/Library/Application Support/cmux-next/agent-home/<workspace-id>` (persona walk P1 step 0a082d21).
  * It is not a project, so it is never shown by its id (cmux#53226: a tagged build listed its own by UUID).
  */
 export function isAgentHome(cwd: string | undefined): boolean {
-  return /\/Library\/Application Support\/(?:cmux|cmux-next\/builds\/[^/]+)\/agent-home(?:\/|$)/.test(cwd ?? "");
+  return /\/Library\/Application Support\/(?:cmux|cmux-next|cmux-next\/builds\/[^/]+)\/agent-home(?:\/|$)/.test(
+    cwd ?? "",
+  );
 }
 
 /**

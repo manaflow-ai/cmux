@@ -96,7 +96,7 @@ body,
 }
 .hc-tag {
   padding: 0 var(--ds-space-1);
-  border-radius: 4px;
+  border-radius: var(--ds-radius-sm);
   font-size: var(--text-caption);
   font-weight: var(--weight-emphasis);
   line-height: 16px;
@@ -414,6 +414,13 @@ body,
   background: transparent;
   color: var(--page-text-2);
 }
+/* A disabled tool reads in the tertiary ink at full strength, like .hc-send: the toolbar's
+   0.6 dim on the secondary ink fell to 2.0-2.3:1, under the 2.5 disabled floor. */
+.hc-tool.ui-toolbar-button[data-disabled],
+.hc-tool[data-disabled] {
+  opacity: 1;
+  color: var(--page-text-3);
+}
 .hc-tool:hover:not([data-disabled]) {
   background: var(--page-hover);
   color: var(--page-text);
@@ -600,6 +607,7 @@ body,
 }
 .hc-send.hc-send-later.ui-toolbar-button {
   width: 20px;
+  /* The seam between Send's two halves is a hairline, not a spacing step. */
   margin-inline-start: var(--cmux-hairline);
   border-start-start-radius: 0;
   border-end-start-radius: 0;
@@ -764,7 +772,7 @@ body,
   margin: 0 0 8px;
   padding: 4px;
   border: 1px solid var(--page-separator);
-  border-radius: 8px;
+  border-radius: var(--ds-radius-lg);
   list-style: none;
 }
 .hc-scheduled-row {
@@ -773,7 +781,7 @@ body,
   gap: 8px;
   min-height: 32px;
   padding: 0 4px 0 8px;
-  border-radius: 6px;
+  border-radius: var(--ds-radius-md);
   color: var(--page-text-2);
 }
 .hc-scheduled-row:hover,

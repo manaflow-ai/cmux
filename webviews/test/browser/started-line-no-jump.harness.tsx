@@ -10,7 +10,10 @@ import "../../src/agent-session/acpmux/styles.css";
 import "../../src/agent-session/acpmux/conversation/conversation.css";
 import "../../src/agent-session/acpmux/subagents/subagents.css";
 import { SubagentStartedLine } from "../../src/agent-session/acpmux/subagents/SubagentStartedLine";
-import { SubagentNavContext } from "../../src/agent-session/acpmux/subagents/subagentGroupModel";
+import {
+  SubagentHarnessContext,
+  SubagentNavContext,
+} from "../../src/agent-session/acpmux/subagents/subagentGroupModel";
 import { SUBAGENT_STARTED } from "../../src/agent-session/acpmux/subagents/subagentRows";
 import type { Subagent } from "../../src/agent-session/acpmux/subagents/subagentFold";
 import strings from "../../src/agent-session/acpmux/generated/strings.json";
@@ -43,26 +46,35 @@ const AGENTS = [
   agent("chat/toolu_b", "Analyze Lucas's Claude bottleneck on the long session", 1_400),
   agent("chat/toolu_c", "Check the third thing nobody asked about", 1_600),
 ];
-const line = (count: number): AcpmuxRow => ({
+// Names shorter than a chip's 6em floor, as a turn's own short subagent names (Foxtrot, Golf).
+const SHORT = [agent("chat/toolu_f", "Foxtrot", 1_000), agent("chat/toolu_g", "Golf", 1_400)];
+// `ended`: the line beside a closed turn whose subagents all finished ("… finished"), each drawn
+// with its chat's mark and its toned badge, as a Claude chat's own subagents are.
+const line = (count: number, short = false, ended = false): AcpmuxRow => ({
   id: `${SUBAGENT_STARTED}:group`,
   kind: SUBAGENT_STARTED,
   at: 1_000,
   version: count,
-  subagents: AGENTS.slice(0, count),
+  subagents: (short ? SHORT : AGENTS)
+    .slice(0, count)
+    .map((each) => (ended ? { ...each, state: "completed" as const, endedAt: 9_000 } : each)),
   startedNamed: count,
+  ...(ended && { startedEndedLine: true }),
 });
 
 const host = document.getElementById("root")!;
 host.style.padding = "16px";
 const root = createRoot(host);
-const show = (count: number, width: number) =>
+const show = (count: number, width: number, short = false, ended = false) =>
   flushSync(() =>
     root.render(
-      <SubagentNavContext.Provider value={() => {}}>
-        <div data-testid="row" style={{ width: `${width}px` }}>
-          {count > 0 && <SubagentStartedLine row={line(count)} />}
-        </div>
-      </SubagentNavContext.Provider>,
+      <SubagentHarnessContext.Provider value={ended ? "claude" : undefined}>
+        <SubagentNavContext.Provider value={() => {}}>
+          <div data-testid="row" style={{ width: `${width}px` }}>
+            {count > 0 && <SubagentStartedLine row={line(count, short, ended)} />}
+          </div>
+        </SubagentNavContext.Provider>
+      </SubagentHarnessContext.Provider>,
     ),
   );
 (window as unknown as { show: typeof show }).show = show;

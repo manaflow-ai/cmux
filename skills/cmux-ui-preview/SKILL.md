@@ -1,6 +1,6 @@
 ---
 name: cmux-ui-preview
-description: "Show UI work in the chat by default: start the surface's live mode, open the preview in a cmux browser tab you created, and cmux puts a before and after picture of that page on the turn's edited-files card on its own; `cmux browser <tab> screenshot` when you must see it yourself; end with how to try it. Use before your first edit to any UI (webviews, Settings, chat pane, a site, the Rust daemon's UI, Swift views)."
+description: "Use before your first edit to any UI (webviews, Settings, chat pane, a site, Swift views): live mode plus a preview tab, which cmux pictures before and after each turn."
 ---
 
 # Live UI preview in the chat
@@ -19,6 +19,22 @@ Start the live mode for the surface (details in the `cmux-live` skill):
 | Rust (cmux-tui, acpmux) | `cmux live start --rust --build-host HOST`; a merged commit: `scripts/cmux-next/hot-apply.py apply SHA` |
 | Swift edits inside function bodies | `cmux live start --swift` (live code) |
 | A copy of the person's NIGHTLY with your web or daemon change | `cmux app try .` |
+| Swift view changes no hot-swap takes (new views, layout, a new type) | the tiny shell build below, not the app build |
+
+Prefer, in order: hot-swap (`cmux live start --swift`, web hot reload) > a tiny UI shell build > a full app
+build. The tiny build compiles one host of `Prototypes/UiLayerHost` (never the app) and shoots its scene in
+light and dark on a fleet Mac:
+
+```bash
+cmux-ci run --class light --display --script scripts/ci/ui-shell-shoot.sh --ref SHA \
+  --arg=--scene --arg=tabs --arg=--appearance --arg=light,dark \
+  --artifact Prototypes/UiLayerHost/.build/ui-shell-shoot.tar
+```
+
+It writes `SCENE[-VARIANT]-light.png`, `-dark.png` and `receipt.json` (`build_s`, `shoot_s`). Scenes and their
+variants: `python3 scripts/cmux-next/check-ui-shell-scenes.py --json` here, or `--list` to the script. A
+scene a change needs that no host draws: add a `UiShellScene` in that host and to the tables in
+`scripts/cmux-next/ui-preview-worker.py` (`check-ui-shell-scenes.py` fails a mismatch).
 
 Then open the page in a cmux browser tab from your chat (the `cmux-browser` skill):
 
@@ -40,11 +56,17 @@ replies to show progress; the card already shows it.
 
 ## 3. Look or drive only when you need to
 
-- `cmux browser "$TAB" screenshot --out shot.png` (`--selector "#el"`, `--full-page`) when you
-  must judge the result yourself (layout, a regression), not after every edit. Read the file to
-  see it.
-- `cmux browser "$TAB" snapshot --interactive`, then `click`, `fill` and the rest on the same tab
-  to walk a flow (the `cmux-browser` skill).
+- Start with the `look` MCP tool when you only need a cheap check of the latest frame. It returns
+  one JPEG (at most 512 px on its long edge) from the selected agent-driven tab when one is showing,
+  plus one line naming the tab, its URL when available, its dimensions and dHash movement. If no page
+  is showing, the safe fallback is a whole-window frame labelled `window`; open an agent-driven page
+  before using browser selectors or interaction. It does not click or type.
+- Use `cmux browser "$TAB" screenshot --out shot.png` (`--selector "#el"`, `--full-page`) when you
+  need to judge layout or a regression in detail. Read the file to see it.
+- Use `cmux browser "$TAB" snapshot --interactive`, then `click`, `fill` and the rest on the same
+  tab, or cmux Computer Use (`cu_*`), when the flow needs interaction. For an agent-driven page, the
+  `look` result and these tools use the same tab; a `window` result has no page to drive, so open one
+  first (the `cmux-browser` and `cmux-computer-use` skills).
 
 ## 4. At turn end: say how to try it
 

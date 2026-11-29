@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
-use super::{AnyTransport, ForumOwner};
+use crate::forum_owner::{AnyTransport, ForumOwner};
 use crate::server::origin_gate::{
     set_peer_key_for_test, set_role_for_test, set_verified_app_for_test,
 };
@@ -274,4 +274,27 @@ fn only_the_app_process_reads_the_forum() {
     let reply = send(&mux, &script, "forum.snapshot", json!({}), None);
     assert_eq!(reply["ok"], false, "{reply}");
     assert!(fake.sent().is_empty());
+}
+
+/// Seeded secrets on the wire (cmux_egress::capture): the agent key rides only in the token
+/// exchange's `Authorization`, the team only in `x-cmux-team`. tests/egress_seeded.json names this
+/// test for `cmux_tui_core::server::forum_routed`.
+#[test]
+fn seeded_secrets_ride_only_where_the_forum_needs_them() {
+    cmux_egress::capture::install().unwrap();
+    let key = "cfk_SEEDforumRoutedKey-7d20";
+    let team = "SEEDroutedTeam-35fe";
+    let owner = ForumOwner::at(cmux_forum_hosted::DEVELOPMENT_BASE_URL.to_owned(), team, key);
+    // The capture server answers `200 {}`: the exchange decodes no token and the call ends.
+    let _ = super::run(&owner, "forum.snapshot", super::ForumRequest::Snapshot { space: None });
+    let sent = cmux_egress::capture::requests_to("cmux-platform-development.debussy.workers.dev");
+    assert!(!sent.is_empty(), "the exchange reached the capture server");
+    let places = cmux_egress::capture::leaks(key);
+    assert!(!places.is_empty(), "{sent:?}");
+    assert!(
+        places.iter().all(|p| p.ends_with(" /v1/forum/token: header authorization")),
+        "{places:?}"
+    );
+    let places = cmux_egress::capture::leaks(team);
+    assert!(places.iter().all(|p| p.ends_with(": header x-cmux-team")), "{places:?}");
 }

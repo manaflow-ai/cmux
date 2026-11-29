@@ -28,7 +28,6 @@
 //! TODO: a chat coming back does not send only the delta (`transfer_base`) over the hub: a
 //! guarded stage rewrites every line, so the target's own copy cannot stand in for a base.
 
-use super::transfer_guard::Guard;
 use super::transfer_out::transfer_precopy::PREFIX_SCHEMA;
 use super::transfer_out::{inside, transfers_dir};
 use super::transfer_pull::{
@@ -37,8 +36,29 @@ use super::transfer_pull::{
 };
 use super::*;
 
-/// How long the source waits for the target to stage a prefix.
+/// The most the source waits for the target to stage a prefix (the cap of [`stage_wait`]).
 pub(super) const STAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+/// What a stage waits whatever its size: a hub round trip, the target's dial back and its guard.
+const STAGE_BASE_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
+/// The link speed a stage's wait assumes for its pages, in bytes a second (a slow hub circuit).
+const STAGE_BYTES_PER_SEC: u64 = 1 << 20;
+
+/// How long the source waits for the target to stage `prepared`: a base the hub round trip fits
+/// in, plus its files' bytes at [`STAGE_BYTES_PER_SEC`], at most [`STAGE_WAIT`]. The stage is an
+/// optimization, and a move whose stage does not answer goes whole (`session_move_hub.rs`
+/// `precopy`), so a stage never holds the move for the 120 s it once did when the target never
+/// answered (the echo offload probe's outbound move timed out at its 120 s cap, 2026-11-29 05:00Z
+/// and 10:54Z, with a tiny chat).
+fn stage_wait(prepared: &Value) -> std::time::Duration {
+    let bytes: u64 = field(prepared, "files")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| f.get("size").and_then(Value::as_u64))
+        .fold(0, u64::saturating_add);
+    let pages = std::time::Duration::from_secs(bytes / STAGE_BYTES_PER_SEC);
+    STAGE_BASE_WAIT.saturating_add(pages).min(STAGE_WAIT)
+}
 
 /// The file in a stage's folder naming the control its records were rewritten for.
 pub(super) const CONTROL_FILE: &str = "control";
@@ -96,7 +116,7 @@ impl Hub {
         }
         let op = crate::mesh_relay_config::MOVE_OP;
         let key = format!("stage-{prepare_id}");
-        match self.hub_control(daemon, op, body, key, STAGE_WAIT).await? {
+        match self.hub_control(daemon, op, body, key, stage_wait(prepared)).await? {
             Ok(result) => result
                 .and_then(|r| serde_json::from_str::<Value>(&r).ok())
                 .and_then(|r| field(&r, "stageId").as_str().map(str::to_owned))
@@ -114,6 +134,9 @@ impl Hub {
     ) -> Result<Value, RpcError> {
         if body.get("stage").is_some() {
             return self.transfer_pull_stage(source, source_host, body).await;
+        }
+        if body.get("listed").is_some() {
+            return self.transfer_pull_listed(body).await;
         }
         self.transfer_pull(source, source_host, body).await
     }
@@ -148,14 +171,7 @@ impl Hub {
         if !plain_daemon(source) {
             return Err(pull_error("source", "the message names no source daemon"));
         }
-        let roots = self.config.read().await.web_roots.clone();
-        if roots.is_empty() {
-            return Err(pull_error(
-                "no_roots",
-                "this machine names no webRoots, so no moved chat may work here",
-            ));
-        }
-        let guard = Guard::parse(&json!({"control": "peer", "roots": roots})).await?;
+        let guard = self.hub_move_guard().await?;
         let dial = self.transfer_dial().ok_or_else(|| {
             pull_error("no_route", "this daemon has no hub carrier to the source")
         })?;
@@ -207,3 +223,7 @@ pub(super) fn stage_control(dir: &Path) -> Option<Control> {
 fn field<'a>(v: &'a Value, k: &str) -> &'a Value {
     v.get(k).unwrap_or(&Value::Null)
 }
+
+#[cfg(test)]
+#[path = "transfer_hub_precopy_tests.rs"]
+mod tests;

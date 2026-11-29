@@ -1,7 +1,7 @@
 //! The WebSocket relay's tail replay (RFD 0142 R3, make-before-break; PROTOCOL.md "WebSocket relay"), as a
-//! pure model of `LinkRelay`'s tail in `backend/src/link-relay.ts`. The fake backend
-//! ([`crate::testing`]) relays through it, so every Rust test of a link on the relay runs against a relay that
-//! replays, as production does (`LINK_RELAY_TAIL` is on unless set to `off`).
+//! pure model of `LinkRelay`'s tail in `backend/src/link-relay.ts` (`LINK_RELAY_TAIL` is on unless set to
+//! `off`). The fake backend ([`crate::testing`]) keeps its tail in it when `FakeOptions::relay_tail` is on, so
+//! a Rust test of a link on the relay replays with the Worker's bounds (one tail a session, not a device).
 //!
 //! The relay keeps the last [`TAIL_MS`] of frames it relayed toward each device, or found no socket for, at
 //! most [`TAIL_BYTES`] a session, oldest dropped first. When a device joins again (a newer socket replacing

@@ -197,7 +197,7 @@ async fn fork(daemon: &Arc<Client>, args: &Value) -> Value {
     match daemon.request(method::SESSION_FORK, fork_params(&id, args)).await {
         Ok(v) => {
             let name = v.pointer("/_meta/acpmux/name").and_then(Value::as_str).unwrap_or("?");
-            let session = v["sessionId"].as_str().unwrap_or_default();
+            let session = v.get("sessionId").and_then(Value::as_str).unwrap_or_default();
             let peer = chat.split_once('/').map(|(host, _)| host);
             let at = peer.map(|p| format!(" on {p}")).unwrap_or_default();
             let mut structured = json!({"name": name, "sessionId": session, "from": chat});
@@ -233,15 +233,15 @@ async fn machine_start(args: &Value) -> Value {
         Ok(v) => v,
         Err(e) => return error_result(e),
     };
-    let cmux = std::env::var_os(crate::hosted_mcp::CMUX_BIN_ENV).unwrap_or_else(|| "cmux".into());
+    let cmux = crate::login_env::cmux_cli();
     let mut command = cmux_process::Command::new(cmux);
-    command.args(&argv);
+    command.args(&argv).envs(crate::tool_env::scoped());
     match run_bounded(command, "cmux", &argv, None, CLI_WAIT).await {
         Ok(out) => {
             let record = serde_json::from_str::<Value>(out.trim()).unwrap_or(json!({}));
             let shown = ["name", "id", "machine"]
                 .iter()
-                .find_map(|k| record[*k].as_str())
+                .find_map(|k| record.get(*k).and_then(Value::as_str))
                 .or_else(|| arg(args, "machine"))
                 .unwrap_or("the machine")
                 .to_owned();
@@ -271,7 +271,21 @@ async fn run_acpmux(
 ) -> Result<String, CliError> {
     let me = crate::self_command::SelfCommand::current()
         .map_err(|e| CliError::Failed(format!("{e}")))?;
-    run_bounded(me.process_command(argv), "acpmux", argv, stdin, wait).await
+    run_cli(&me, argv, stdin, wait).await
+}
+
+/// [`run_bounded`] on `me` with `argv`.
+async fn run_cli(
+    me: &crate::self_command::SelfCommand,
+    argv: &[String],
+    stdin: Option<&str>,
+    wait: Duration,
+) -> Result<String, CliError> {
+    // The chat's env, caller token included, as its own shell's `acpmux` would have: in the
+    // daemon's gateway it is the request's scope, which a child does not inherit.
+    let mut command = me.process_command(argv);
+    command.envs(crate::tool_env::scoped());
+    run_bounded(command, "acpmux", argv, stdin, wait).await
 }
 
 #[cfg(test)]

@@ -79,6 +79,8 @@ enum AgentPaneHandshakeReply {
                 if handshake.cwd == nil { handshake.cwd = model.tabsNewTabFolder }
             }
             if model.sessionId == nil, let folderNeeded = model.seed?.folderNeeded { handshake.folderNeeded = AgentPaneHandshake.FolderNeeded(reason: folderNeeded.reason) }
+            // A start the last page sent and never saw end: this page shows it (AgentPaneCloudStartResume).
+            if request == .ready { handshake.cloudStartResume = model.cloudStartResumeForPage() }
             handshake.linkScheme = model.linkScheme
             handshake.tab = model.tabKey()
             // A chat on another machine names that machine (its host set it), never this Mac.
@@ -110,6 +112,10 @@ enum AgentPaneHandshakeReply {
                 step("repository")
             }
             AgentPaneLaunchTimings.shared.mark("agent_pane.handshake_github")
+            // A subagent's pane stays its subagent's: a fresh page opens on the one the last page showed.
+            let chat = model.sessionId ?? handshake.sessionId
+            if let opened = AgentPaneShownSubagent(reveal: model.pendingRevealTurn, session: chat) { model.shownSubagent = opened }
+            if request == .ready { handshake.subagentPane = model.shownSubagent?.subagent(of: chat) }
             handshake.revealTurn = model.pendingRevealTurn
             model.pendingRevealTurn = nil
             // Only a fresh page reads it; a reconnect keeps it for the page's own ready.
@@ -120,6 +126,11 @@ enum AgentPaneHandshakeReply {
                 model.wakeSource = nil
                 step("wake")
                 handshake.wake = model.pendingWake
+                // The page opens on the wake's subagent (when no reveal opens another): the next page built does too.
+                if AgentPaneShownSubagent(reveal: handshake.revealTurn, session: chat) == nil,
+                   let woken = AgentPaneShownSubagent(subagent: model.pendingWake?.subagentPane, session: chat) {
+                    model.shownSubagent = woken
+                }
                 (model.handedWake, model.pendingWake) = (model.pendingWake, nil)
                 model.openWaits.ran(.handshake)
             }
@@ -146,7 +157,9 @@ enum AgentPaneHandshakeReply {
             var details: [String: Any] = [:]
             // The web pane shows nothing while a daemon starts or restarts and its retries can
             // outlast it (``AgentPaneHostError/isTransient``); a refusal they cannot is said at once.
-            if (error as? AgentPaneHostError)?.isTransient == true { details["reconnecting"] = true }
+            let hostError = error as? AgentPaneHostError
+            let unclassified = hostError == nil && !(error is any AgentPaneHostRefusal)
+            if hostError?.isTransient == true || unclassified { details["reconnecting"] = true }
             // A restart the host carries out (an update's handoff, a start under way): the page's
             // link is not down, so it shows no chip (webviews hostRetry.ts `hostPlannedRestart`).
             if (error as? AgentPaneHostError)?.isPlannedRestart == true { details["handoff"] = true }
@@ -179,4 +192,5 @@ enum AgentPaneHandshakeReply {
         guard let owner = model.acpmuxRestartOffered else { return AgentPaneModel.unsupported("acpmux.restart") }
         model.acpmuxRestartOffered = nil
         return AgentPaneReply.success(["stopped": await model.host.restartAcpmux(owner: owner)])
-    }}
+    }
+}

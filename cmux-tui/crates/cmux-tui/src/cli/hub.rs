@@ -344,13 +344,19 @@ pub(super) fn parse(
         other => return Err(format!("unknown verb {other} (cmux hub --help)")),
     };
     let token = token.unwrap_or_else(|| {
-        if env("CMUX_CLOUD_ACCESS_TOKEN").is_some() { TokenSource::Env } else { TokenSource::App }
+        if super::api_tokens::env_credential(env).is_some() {
+            TokenSource::Env
+        } else {
+            TokenSource::App
+        }
     });
     let platform = match platform.or_else(|| env("CMUX_PLATFORM_URL")) {
         Some(p) => Some(
             super::cloud_client_session::secure_origin(p.trim())
                 .map_err(|m| m.replace("the cmux API", "the cmux platform"))?,
-        ),
+        )
+        // The person named this platform (--platform or the env); a redirect off it is still checked.
+        .inspect(|p| cmux_egress::allow_named(p)),
         None => None,
     };
     Ok((Common { platform, team, token }, verb))

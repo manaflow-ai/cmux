@@ -164,6 +164,7 @@ public struct CloudMachine: Sendable, Hashable, Identifiable, Codable {
     public var createdBy: String?
     /// The team that owns the machine (the cmux-next record's `team`); nil on a classic record.
     public var team: String?
+    public var environmentId: String?
     public var address: Address?
     public var size: Size?
     /// Server-declared provider operations; nil when the record carried none.
@@ -197,6 +198,9 @@ public struct CloudMachine: Sendable, Hashable, Identifiable, Codable {
     }
     /// Why the last pause, resume or resize failed; nil when it did not.
     public var lastChangeFailure: ChangeFailure?
+    /// A create the server still retries (the record's `pending_error`): its last provider error, `text` naming the
+    /// failed tries; nil once it binds or fails.
+    public var pendingError: ChangeFailure?
     /// The newest unresolved Pause, Resume or Kill sent from this app (``CloudMachineChanges``).
     public var pendingChange: Status?
     /// Local mutation identity; never read from a server record.
@@ -208,10 +212,11 @@ public struct CloudMachine: Sendable, Hashable, Identifiable, Codable {
 
     /// The crate's JSON names two fields as the classic record does.
     enum CodingKeys: String, CodingKey {
-        case id, provider, region, status, displayName, slug, kind, image, imageVersion, createdAt, createdBy, team, address, size
+        case id, provider, region, status, displayName, slug, kind, image, imageVersion, createdAt, createdBy, team, environmentId, address, size
         case declaredCapabilities = "capabilities"
         case pauseReason, idlePauseMinutes, idlePause, hourlyRateUsd, updatedAt, serverRevision, runningSince, evictAt, sizePick, disk
         case lastChangeFailure = "error"
+        case pendingError
         case pendingChange, pendingMutationID, failedMutationID, servesDesktop
     }
 

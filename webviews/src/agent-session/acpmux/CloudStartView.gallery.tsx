@@ -154,6 +154,22 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
         },
       },
     },
+    "failed-chat-not-shown": {
+      note: "The start opened but its Cloud chat never drew here in a minute: the card names it, keeps the prompt, and offers Retry (reattach, no second start) and Not now.",
+      props: {
+        start: {
+          ...begun,
+          step: "opening",
+          agent: "Claude Code",
+          ...known,
+          opened: true,
+          state: "failed",
+          code: "cloud_chat_not_shown",
+          message: "The Cloud chat started but didn't open in this tab. Retry to open it again.",
+          retryable: false,
+        },
+      },
+    },
     "signed-out": {
       note: "The first Cloud send is kept in the composer while the inline sign-in action opens the browser callback.",
       props: {
@@ -291,6 +307,51 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
         onDismiss: () => undefined,
       },
     },
+    "agent-out-of-usage": {
+      note: "The machine's agent (Claude) is out of usage: said as that, never as Cloud being unavailable; Run on This Mac goes on here.",
+      props: {
+        start: {
+          ...begun,
+          step: "opening",
+          ...known,
+          state: "failed",
+          code: "cloud_start_failed",
+          message: "The agent's account is out of usage. Try again later, switch accounts, or run on This Mac.",
+        },
+        onRunHere: () => undefined,
+        onDismiss: () => undefined,
+      },
+    },
+    "machine-not-started": {
+      note: "A start that failed with no words of its own: the machine didn't start, with Retry.",
+      props: {
+        start: {
+          ...begun,
+          step: "machine",
+          state: "failed",
+          code: "cloud_start_failed",
+          message: "The Cloud machine didn't start. Try again.",
+          retryable: true,
+        },
+        onRetry: () => undefined,
+        onRunHere: () => undefined,
+      },
+    },
+    "repo-not-cloned": {
+      note: "The repository didn't clone on the machine: the host's own sentence names it, with Retry.",
+      props: {
+        start: {
+          ...begun,
+          step: "folder",
+          ...known,
+          state: "failed",
+          code: "cloud_start_failed",
+          message: "Couldn't clone manaflow-ai/cmux on paint-dev. Check the repository's access and try again.",
+          retryable: true,
+        },
+        onRetry: () => undefined,
+      },
+    },
     "cloud-disabled": {
       note: "Cloud is off in the app (cloud_disabled): a sentence, never the raw code; Run on This Mac sends the same prompt here, Not now leaves the draft.",
       props: {
@@ -319,6 +380,7 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
       },
     },
     "start-failed-retry": {
+      // retry-prompt-ok: Retry sends the start prompt again and starts a billed Cloud machine.
       note: "A start that failed on its way with no retry flag (the agent didn't start): Retry sends it again under the same key, Run on This Mac beside it.",
       props: {
         start: {
@@ -454,6 +516,53 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
           clone: { state: "done", ...timing },
           setup: { state: "failed", status: "failed", logTail: "npm ERR! missing script: build", ...timing },
         },
+      },
+    },
+    "recovery-setup-selected": {
+      note: "A failed setup keeps its target and offers Edit cloud environment before Retry.",
+      props: {
+        start: {
+          ...begun,
+          state: "failed",
+          environment: "env_selected",
+          retryable: true,
+          message: "Environment setup failed.",
+          setup: { state: "failed", status: "failed", hasScript: true, logTail: "setup exited with status 1" },
+        },
+        onOpenEnvironment: () => undefined,
+        onRetry: () => undefined,
+      },
+    },
+    "recovery-setup-resolved": {
+      note: "A failed setup keeps its target and offers Edit cloud environment before Retry.",
+      props: {
+        start: {
+          ...begun,
+          state: "failed",
+          environment: "env_selected",
+          environmentId: "env_resolved",
+          retryable: true,
+          message: "Environment setup failed.",
+          setup: { state: "failed", status: "failed", hasScript: true, logTail: "setup exited with status 1" },
+        },
+        onOpenEnvironment: () => undefined,
+        onRetry: () => undefined,
+      },
+    },
+    "recovery-setup-status-only": {
+      note: "A failed setup keeps its target and offers Edit cloud environment before Retry.",
+      props: {
+        start: {
+          ...begun,
+          state: "failed",
+          environment: "env_selected",
+          environmentId: "env_resolved",
+          retryable: true,
+          message: "Environment setup failed.",
+          setup: { state: "pending", status: "failed", hasScript: true, logTail: "setup exited with status 1" },
+        },
+        onOpenEnvironment: () => undefined,
+        onRetry: () => undefined,
       },
     },
     "checklist-setup-skipped": {

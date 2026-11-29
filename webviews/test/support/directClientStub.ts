@@ -15,6 +15,8 @@ function idleFields(): Record<string, unknown> {
     fedMode: false,
     disposed: false,
     rows: new OrderedRows(),
+    // The oldest record the chat holds, which every publish reads (heldFromAt).
+    events: [],
     // The rail's indexed prompt slots, which every row publish reads (#42298).
     indexedPlaceholders: new Map(),
     supersededRowIds: new Set<string>(),
@@ -29,6 +31,8 @@ function idleFields(): Record<string, unknown> {
     },
     queue: [],
     queueWithdrawn: [],
+    // The lost-request check's strikes, which a reset and rejectPending clear (#54538).
+    requestStrikes: new Map(),
     waitingSteers: [],
     listener: () => undefined,
     // Where the chat's rows come from, which every publish and reset reads: v1, no chat on the store.

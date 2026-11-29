@@ -379,7 +379,7 @@ function cssBlock(data, roles) {
   out.push(`  /* glass content: ${data.glassContent.for} */`);
   out.push(`  --ds-glass-content-tint: ${data.glassContent.tint}%;`);
   out.push(`  /* glass ink: ${data.glassInk.for} */`);
-  out.push(`  --ds-glass-ink-secondary: ${data.glassInk.secondary}%;`);
+  out.push(`  --ds-glass-ink-secondary: var(--cmux-glass-ink-secondary, ${data.glassInk.secondary}%);`);
   out.push(`  --ds-glass-ink-status: ${data.glassInk.status}%;`);
   out.push(`  --ds-glass-ink-chip-status: ${data.glassInk.chipStatus}%;`);
   out.push(`  --ds-glass-ink-keycap: ${data.glassInk.keycap}%;`);
@@ -436,7 +436,7 @@ function cssBlock(data, roles) {
     `    --ds-transient-web-tint: ${data.transientMaterial.webTintDark}%;`,
     `    --ds-glass-edge-top: ${data.glassEdge.topDark}%;`,
     `    --ds-glass-content-tint: ${data.glassContent.darkTint}%;`,
-    `    --ds-glass-ink-secondary: ${data.glassInk.darkSecondary}%;`,
+    `    --ds-glass-ink-secondary: var(--cmux-glass-ink-secondary, ${data.glassInk.darkSecondary}%);`,
     `    --ds-glass-ink-status: ${data.glassInk.darkStatus}%;`,
     `    --ds-glass-underlay: ${data.glassUnderlay.darkValue}%;`,
   ];
@@ -481,7 +481,8 @@ function theme(data, type, motion) {
   for (const control of data.controls)
     out.push(`  --spacing-control-${control.name}: var(--ds-control-${control.name});`);
   for (const icon of data.icons) out.push(`  --spacing-icon-${icon.name}: var(--ds-icon-${icon.name});`);
-  for (const radius of [...data.radii, ...data.namedRadii])
+  // A radius marked `"tailwind": false` (full) leaves Tailwind's own utility of that name as it is.
+  for (const radius of [...data.radii, ...data.namedRadii].filter((entry) => entry.tailwind !== false))
     out.push(`  --radius-${radius.name}: var(--ds-radius-${radius.name});`);
   for (const step of [...type.steps.map((entry) => entry.name), ...TYPE_ALIASES]) {
     out.push(
