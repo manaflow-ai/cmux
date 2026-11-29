@@ -1058,6 +1058,8 @@ jobs:
     timeout-minutes: 40
     permissions:
       contents: read
+      # RFD 0051 route 9's Linux app build by OIDC on a Mac off the tailnet (ios_fast_verdict.sh, fleet_ios_build.py).
+      id-token: write
     outputs:
       verdict: ${{ steps.verdict.outputs.verdict }}
     env:
