@@ -352,6 +352,7 @@ appearance.toolbarButtonStyle
 appearance.twoTone
 appearance.wallpaperLighting
 appearance.wallpaperTint
+autocloud.localShare
 browser.agentMouse.maxMoveMs
 browser.agentMouse.motion
 browser.agents.openSignedOut
