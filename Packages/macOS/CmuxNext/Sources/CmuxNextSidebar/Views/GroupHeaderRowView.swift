@@ -47,7 +47,7 @@ final class GroupHeaderRowView: SidebarRowView {
     /// The next layout came from a status change, not a reload: the spinner's slot animates.
     private var fadesNextActivity = false
     private let badge = UnreadBadgeView()
-    private let pin = DecorativeImageView()
+    let pin = DecorativeImageView()
     /// The group's icon inside its chip, before the name (`workspace-group-icon-v1`).
     let glyph = SidebarIconView()
     /// The row's fill: the band (`SidebarGroupHeaderStyle.band` and `.wash`); internal so tests can
@@ -71,9 +71,7 @@ final class GroupHeaderRowView: SidebarRowView {
     /// its menu and editor.
     let pinButton = SidebarIconButton.rowControl(icon: .browserToolbarUnpin, label: GroupEditorStrings.unpin)
     private var pinned = false
-    /// The bar's pin as its own Unpin (`SidebarPinToggle`, Leo 2026-11-29: "i can neither unpin by clicking the pin
-    /// icon"): a press on the pin unpins the group instead of folding it. Made when a pinned group first offers Unpin.
-    private(set) var pinToggle: SidebarPinToggle?
+    var pinToggle: SidebarPinToggle? // the bar's pin as its own Unpin (`GroupHeaderRowView+PinToggle`)
     /// A remote group's machine mark (``SidebarGroup/machine``, ``SidebarHostGroupLook``).
     let machineMark = DecorativeImageView()
     /// A remote group's status dot, in the machine header's colors (`SectionHeaderRowView.tone`).
@@ -722,30 +720,6 @@ final class GroupHeaderRowView: SidebarRowView {
 extension GroupHeaderRowView {
     /// The remote group's machine mark leads the name, in the icon's place (``SidebarHostGroupLook/leadingMark``).
     var leadsWithMachineMark: Bool { machineIsShown && hostLook == .leadingMark }
-    /// The pinned group's pin square in the header's coordinates; nil when it draws no pin (tests, #38061).
-    var pinSquareFrame: CGRect? { pin.isHidden || pin.image == nil ? nil : pin.frame }
-
-    /// A pinned group's drawn pin unpins it on a press and previews the unpinned bar under the pointer
-    /// (`SidebarPinToggle`), as a pinned workspace row's pin does.
-    private func layoutPinToggle(shows: Bool) {
-        let offers = shows && pinned && onUnpin != nil
-        if offers, pinToggle == nil {
-            let toggle = SidebarPinToggle(over: pin, label: GroupEditorStrings.unpin)
-            toggle.onUnpin = { [weak self] in self?.onUnpin?() }
-            toggle.button.tintOverride = pinButton.tintOverride
-            addSubview(toggle.button)
-            pinToggle = toggle
-        }
-        pinToggle?.button.setAccessibilityIdentifier(accessibilityIdentifier().isEmpty ? nil : accessibilityIdentifier() + ".leadingPin")
-        pinToggle?.place(over: pin.frame, enabled: offers)
-    }
-    /// The pin's drawn ink in the header's coordinates; nil without a pin (tests).
-    var pinInkFrame: CGRect? {
-        guard let square = pinSquareFrame, let image = pin.image,
-              let ink = SidebarGlyphInk.shared.box(of: image, glyph: SidebarItemRowView.pinGlyph) else { return nil }
-        return SidebarItemRowView.drawnInk(ink, image: image, in: square)
-    }
-
     private var machineIsShown: Bool { !machineMark.isHidden || !machineDot.isHidden || !machineWords.isHidden }
 
     /// Whether this header is a remote group's (tests, the gallery).

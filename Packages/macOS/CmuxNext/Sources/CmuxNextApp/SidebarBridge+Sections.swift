@@ -142,9 +142,8 @@ extension SidebarBridge {
     /// its workspace's menu, with Unpin, never the generic item menu.
     func pinnedWorkspaceID(ofItem id: LayoutItemID) -> SidebarWorkspaceID? {
         guard let ref = (model.layout.item(id) ?? model.listedItem(id))?.ref,
-              let (workspace, _) = WorkspaceLayoutRefs(machines: services.machines).workspace(for: ref) else { return nil }
-        let drawnPinned = model.layout.section(SidebarLayoutDocument.pinnedSectionID)?.items.contains { $0.id == id } == true
-        guard drawnPinned || PinCommands(context: AppActionContext(services: services)).isWorkspacePinned(workspace) else { return nil }
+              let (workspace, _) = WorkspaceLayoutRefs(machines: services.machines).workspace(for: ref),
+              model.layout.section(SidebarLayoutDocument.pinnedSectionID)?.items.contains(where: { $0.id == id }) == true || PinCommands(context: AppActionContext(services: services)).isWorkspacePinned(workspace) else { return nil }
         return SidebarWorkspaceID(workspace.id)
     }
 

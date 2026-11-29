@@ -42,7 +42,8 @@ import Testing
         var found: [SidebarIconButton] = []
         var stack = [view]
         while let node = stack.popLast() {
-            if let button = node as? SidebarIconButton, button.label == label, shows(button) { found.append(button) }
+            // A pin that is its own Unpin (`SidebarPinToggle`) draws nothing at rest; `PinIsItsOwnUnpinTests` covers it.
+            if let button = node as? SidebarIconButton, button.label == label, shows(button), !button.drawsIconOnlyOnHover { found.append(button) }
             stack.append(contentsOf: node.subviews)
         }
         return found
