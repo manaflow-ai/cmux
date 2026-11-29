@@ -73,6 +73,7 @@ dependencies = [
  "cmux-relay",
  "cmux-remote",
  "cmux-remote-protocol",
+ "cmux-rollout",
  "cmux-scope",
  "cmux-sdk",
  "cmux-server",
@@ -2429,6 +2430,7 @@ dependencies = [
  "cmux-json",
  "cmux-link",
  "cmux-process",
+ "cmux-rollout",
  "cmux-server",
  "cmux-server-core",
  "cmux-signed-envelope",
@@ -2682,10 +2684,13 @@ dependencies = [
 name = "cmux-mobile-ffi"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "cmux-cloud-config",
  "cmux-conversation",
  "cmux-feed-push-core",
  "cmux-mobile-core",
  "cmux-rd-screen",
+ "serde",
  "serde_json",
  "uniffi",
 ]
@@ -3156,6 +3161,15 @@ name = "cmux-repro"
 version = "0.1.0"
 dependencies = [
  "cmux-process",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "cmux-rollout"
+version = "0.1.0"
+dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3677,6 +3691,7 @@ dependencies = [
  "cmux-remote",
  "cmux-remote-protocol",
  "cmux-repro",
+ "cmux-rollout",
  "cmux-scope",
  "cmux-sdk",
  "cmux-server",
@@ -4011,6 +4026,7 @@ dependencies = [
  "cmux-remote",
  "cmux-remote-protocol",
  "cmux-repro",
+ "cmux-rollout",
  "cmux-scope",
  "cmux-sdk",
  "cmux-server",
