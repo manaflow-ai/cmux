@@ -218,7 +218,11 @@ jobs:
           # the acpmux lib's rustc alone still lost to the 14 GiB cap at CARGO_BUILD_JOBS=1, nothing else running
           # (cmux-machine-channel-cargo-seed run 46176740958, aarch64 job 141077770866, OOM rerun 19:03-19:19Z),
           # so neither the giant lock (#65281) nor a lone rerun fits it in a slot.
-          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || '' }}
+          # The thin legs take cmux-gcp-build-jit-x64 (cmuxterm-hq runner_pool.py BUILD_JIT_LABEL): a VM of their own, never a
+          # one-shot. On cmux-gcp-nightly-jit-x64 the runner pool ran them as one-shots beside a busy pool VM's slots when no
+          # nj VM was spare: 32-35 min a leg against 17 on an nj VM (cmux-machine-channel, 2026-11-29 04:39-05:19Z), and the
+          # Cloud machine channel fell 64 min behind (goal fix-running-cloud-channel, bound 60).
+          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' && 'cmux-gcp-nightly-jit-x64' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && 'cmux-gcp-build-jit-x64') || '' }}
           LINUX_ARM64_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04-arm' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404-arm' || (inputs.linux_arm64_runner != '' && inputs.linux_arm64_runner || vars.LINUX_ARM64_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_arm64) }}
           VERIFY_LINUX_ARM64: ${{ inputs.verify_linux_arm64 }}
           LTO: ${{ inputs.lto }}
