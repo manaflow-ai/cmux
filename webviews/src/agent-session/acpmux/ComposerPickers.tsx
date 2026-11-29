@@ -69,6 +69,7 @@ import { postNative } from "./native";
 import { rememberPick } from "./lastPick";
 import {
   cloudPickerEntries,
+  cloudServedEntries,
   cloudSignedOut,
   openCloudSettings,
   pickerOnCloud,
@@ -335,7 +336,13 @@ export function ComposerPickers({
   const cloudSwitch = onCloud && locked && !forks;
   // On Cloud, never this Mac's list: none of the machine's agents listed yet leaves the picker empty.
   const legacyCloud = onCloud && !cloudServed;
-  const pickerEntries = legacyCloud ? cloudPickerEntries(allEntries) : allEntries;
+  // A Cloud picker lists only what the Cloud machine runs; this Mac's launch profiles (claude-sr2) stay
+  // out of it, served or not (cmux#66503).
+  const pickerEntries = legacyCloud
+    ? cloudPickerEntries(allEntries)
+    : onCloud && cloudServed
+      ? cloudServedEntries(allEntries, cloudServed)
+      : allEntries;
   // On Cloud, Claude Code and Codex are pickable once a connection serves their family on Cloud; the rest
   // list as signed out with Cloud's set up button (cloudPickerEntries.ts `useCloudFamilies`).
   const cloudFamilies = useCloudFamilies(legacyCloud && !cloudSetup);
@@ -1390,7 +1397,7 @@ export function ComposerPickers({
         : undefined;
   // Accounts are this Mac's acpmux routes: a chat on another machine has none here.
   const quickAccount: QuickMenuExtras["account"] =
-    chatAccounts && summary?.sessionId && !summary.host && summary.hostKind !== "cloud"
+    chatAccounts && summary?.sessionId && !summary.host && summary.hostKind !== "cloud" && !onCloud
       ? { sessionId: summary.sessionId, accounts: chatAccounts }
       : undefined;
   // Fast mode is one checkbox row in the menu, after Account. On is any tier past off;
