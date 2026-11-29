@@ -360,6 +360,34 @@ impl std::ops::Deref for Outbox {
 }
 
 impl Outbox {
+    /// Fails every delivery not settled yet whose target `named` matches, with `error`, and
+    /// answers their ids: a start of the session they wait for was refused, so none of them can
+    /// arrive (`mesh_control_send::starting`). Each one goes into failed once and bounces once
+    /// (`hub/dead_letters.rs`); one a later attempt fails again is settled and left alone.
+    pub fn fail_unsettled_to(&self, named: impl Fn(&str) -> bool, error: &str) -> Vec<String> {
+        let ids: Vec<String> = self
+            .book()
+            .deliveries
+            .values()
+            .filter(|d| {
+                !d.settled() && !d.projection_only() && !d.is_team_receipt() && named(&d.target)
+            })
+            .map(|d| d.id.clone())
+            .collect();
+        for id in &ids {
+            self.update(id, |d| {
+                if d.settled() {
+                    return;
+                }
+                d.state = State::Failed;
+                let last = d.error.take().map(|e| format!("; last error: {e}")).unwrap_or_default();
+                d.error = Some(format!("{error}{last}"));
+                crate::attach::strip(&mut d.request);
+            });
+        }
+        ids
+    }
+
     /// Changes delivery `id` with `f`; the save goes to the disk writer, never waited on here.
     /// A change whose save is lost (a failed write, a stop before the writer reached it) leaves
     /// the file a state a restart goes on from safely (an attempt's count, an answer the next
@@ -712,34 +740,6 @@ impl OutboxState {
         self.book().deliveries.values().any(|d| {
             !d.settled() && !d.projection_only() && !d.is_team_receipt() && named(&d.target)
         })
-    }
-
-    /// Fails every delivery not settled yet whose target `named` matches, with `error`, and
-    /// answers their ids: a start of the session they wait for was refused, so none of them can
-    /// arrive (`mesh_control_send::starting`). Each one goes into failed once and bounces once
-    /// (`hub/dead_letters.rs`); one a later attempt fails again is settled and left alone.
-    pub fn fail_unsettled_to(&self, named: impl Fn(&str) -> bool, error: &str) -> Vec<String> {
-        let ids: Vec<String> = self
-            .book()
-            .deliveries
-            .values()
-            .filter(|d| {
-                !d.settled() && !d.projection_only() && !d.is_team_receipt() && named(&d.target)
-            })
-            .map(|d| d.id.clone())
-            .collect();
-        for id in &ids {
-            self.update(id, |d| {
-                if d.settled() {
-                    return;
-                }
-                d.state = State::Failed;
-                let last = d.error.take().map(|e| format!("; last error: {e}")).unwrap_or_default();
-                d.error = Some(format!("{error}{last}"));
-                crate::attach::strip(&mut d.request);
-            });
-        }
-        ids
     }
 
     /// One snapshot per changed book, shared by every quiet link. While the writer holds the
