@@ -139,7 +139,7 @@ test("a nested child waiting for a question remains discoverable before its indi
 // the browser test agent-pane-status-marks.test.ts until #50569 took the home lists off the plain
 // new chat (the builder screen went to the opt-in send-parity look); the rule is the model's.
 test("the inbox lists a chat waiting on input, never one whose machine is lost", () => {
-  const open = session({ sessionId: "open", title: "New chat", status: "idle", turnCount: 0, indicator: null });
+  const open = session({ sessionId: "open", title: "New chat", status: "idle", turnCount: 0 });
   const asking = session({
     sessionId: "asking",
     title: "Asks a question",
