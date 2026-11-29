@@ -31,7 +31,8 @@ fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
 #[test]
 fn without_apply_it_prints_the_plan_and_removes_nothing() {
     let (tmp, root, cache) = fixture();
-    let applied = run_at(&root, vec![cache.clone()], tmp.path(), NeverDelete::default(), false);
+    let applied =
+        run_at(&root, vec![cache.clone()], tmp.path(), NeverDelete::default(), false, false);
     assert!(!applied.enabled);
     assert!(applied.removed.is_empty());
     assert!(root.join("target").exists() && cache.join("old").exists());
@@ -43,7 +44,8 @@ fn without_apply_it_prints_the_plan_and_removes_nothing() {
 #[test]
 fn with_apply_it_removes_the_plan_and_says_so() {
     let (tmp, root, cache) = fixture();
-    let applied = run_at(&root, vec![cache.clone()], tmp.path(), NeverDelete::default(), true);
+    let applied =
+        run_at(&root, vec![cache.clone()], tmp.path(), NeverDelete::default(), true, false);
     assert!(!root.join("target").exists());
     assert!(root.join("Cargo.toml").exists() && root.join(".gitignore").exists());
     let out = lines(&applied);
@@ -55,7 +57,7 @@ fn with_apply_it_removes_the_plan_and_says_so() {
 fn never_delete_keeps_it_and_the_output_says_why() {
     let (tmp, root, cache) = fixture();
     let rule = NeverDelete::from_globs([format!("{}/target", root.display())]);
-    let applied = run_at(&root, vec![cache], tmp.path(), rule, true);
+    let applied = run_at(&root, vec![cache], tmp.path(), rule, true, false);
     assert!(root.join("target").exists());
     let out = lines(&applied);
     assert!(out.iter().any(|l| l.starts_with("kept") && l.contains("never-delete")), "{out:?}");

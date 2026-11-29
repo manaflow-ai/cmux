@@ -1542,7 +1542,7 @@ inputs = [
 run = '''
 base="$(git rev-parse HEAD^1)"
 git cat-file -e "$base^{commit}"
-scripts/ci/new_red_only.sh "UI text budget" -- python3 -I scripts/cmux-next/check-ui-text-budget.py --base "$base" .
+NEW_RED_ONLY_LINES=' words, budget |: stale row |: new row ' scripts/ci/new_red_only.sh "UI text budget" -- python3 -I scripts/cmux-next/check-ui-text-budget.py --base "$base" .
 '''
 
 [step.next-base-red-classifier]
@@ -3761,6 +3761,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/holder_runtime/service/*",
   "cmux-tui/crates/cmux-tui-core/src/journal_ingress/*",
   "cmux-tui/crates/cmux-tui-core/src/language_packs/*",
+  "cmux-tui/crates/cmux-tui-core/src/live_auto/*",
   "cmux-tui/crates/cmux-tui-core/src/model/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/*",
   "cmux-tui/crates/cmux-tui-core/src/mux/notifications/*",
