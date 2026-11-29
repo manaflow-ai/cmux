@@ -418,7 +418,12 @@ PARTS = [
     # Infinite items (scripts/measure/infinite-items.py, CMUX-571): a release acpmux and headless cmux-tui with 10, 100
     # and 1,000 workspaces (a terminal tab and an agent chat each) through simulated days; memory vs empty, idle CPU
     # and growth per day, the rows behind goal infinite-items-flat in cmuxterm-hq's NOW.
-    {"name": "infinite-items", "where": "linux", "kind": "webui", "needs": "infinite-items", "feeds_goal": "infinite-items-flat"},
+    # build_seconds: the cap of its two build runs. The Linux job has no Rust cache, and on 2026-11-29 (run
+    # 46295522453, cmux-gcp-perf-jit-x64) the cold musl build outlasted its own 1800 s and the suite's 1800 s behind
+    # it (the suite builds what the build left), so the product arm left no rows and the part failed after 7184 s; the
+    # third run finished the build about 18 minutes in, some 78 minutes of building in all.
+    {"name": "infinite-items", "where": "linux", "kind": "webui", "needs": "infinite-items", "feeds_goal": "infinite-items-flat",
+     "build_seconds": 5400},
     # A 1,000,000-event chat (webviews/bench/million-event-chat.bench.ts, CMUX-571, cmux#37713): the pane client's open,
     # one older page and its heap, for long turns and for 4-record turns. Its own part (about 2 minutes).
     {"name": "web-ui-million", "where": "linux", "kind": "webui", "needs": "web-ui-million"},
@@ -1475,8 +1480,8 @@ def linux_bench_runs(root, part="diff-viewer"):
         script = os.path.join(root, CHAT_SEARCH)
         return {"build": (["bash", script, "build-only"], root or ".", {}), "suite": (["bash", script], root or ".", {})}
     if part == "infinite-items":
-        # The release build first, in a run of its own: each run has its own 30-minute cap (linux_run_seconds) and the
-        # linux job's cap covers both (linux_job_minutes). A cold build of acpmux, cmux-tui and its Zig terminal engine
+        # The release build first, in a run of its own: each run has its own cap (linux_run_seconds: 30 minutes, the
+        # builds the part's build_seconds) and the linux job's cap covers them all (linux_job_minutes). A cold build of acpmux, cmux-tui and its Zig terminal engine
         # outlasted 38 minutes on a 4-vCPU runner (2026-11-17); its leg runs on the one cmux-linux label like the others.
         # The suite's build is then a no-op; its rows are the part's (a webui part keeps the last run's).
         # all-live: the same 1,000 items with lazy start off (every shell started at once), in a run of its own after
@@ -4470,9 +4475,25 @@ LINUX_RUN_TIMEOUT_S = 1800
 LINUX_SETUP_MINUTES = 10
 
 
-def linux_run_seconds(part):
-    """The cap of each of a Linux part's bench runs (pure): its run_seconds, else LINUX_RUN_TIMEOUT_S."""
-    return int(PART_BY_NAME[part].get("run_seconds") or LINUX_RUN_TIMEOUT_S)
+def linux_run_seconds(part, run=None):
+    """The cap of each of a Linux part's bench runs (pure): its run_seconds, else LINUX_RUN_TIMEOUT_S. A build run
+    (named "build" or "...-build") of a part with build_seconds has that cap instead."""
+    spec = PART_BY_NAME[part]
+    if run and (run == "build" or run.endswith("-build")) and spec.get("build_seconds"):
+        return int(spec["build_seconds"])
+    return int(spec.get("run_seconds") or LINUX_RUN_TIMEOUT_S)
+
+
+def linux_failed_why(runs, exits, rows_run, has_rows):
+    """Why a Linux part failed, as one line naming the failing operation (pure): the runs that did not exit 0, in the
+    order they ran, and the row run that left no rows. It is the last line of the result's tail, which record_part
+    stores as the part's reason: before it, the reason was whatever the last run printed last, and a part whose build
+    and product arm both timed out showed a later arm's progress line ("N=1000 day 1 ...", cmux#24569)."""
+    bad = [f"{name}: exit {exits[name]}" for name in runs if name in exits and exits[name] != 0]
+    out = []
+    if rows_run and not has_rows:
+        out.append(f"{rows_run} left no rows")
+    return "failed: " + "; ".join(out + bad or ["no run failed and no reason was recorded"])
 
 
 def linux_job_minutes(part):
@@ -4482,7 +4503,7 @@ def linux_job_minutes(part):
     starting a round at GOD_PAIRED_DEADLINE_S after the first, and a round may then run GOD_PAIRED_ROUND_TIMEOUT_S more;
     the part's other runs follow them."""
     runs = linux_bench_runs("", part)
-    benches = sum(linux_run_seconds(part) for name in runs if name != "paired")
+    benches = sum(linux_run_seconds(part, name) for name in runs if name != "paired")
     if "paired" in runs:
         benches += GOD_PAIRED_PANE_BUILD_S + GOD_PAIRED_DEADLINE_S + GOD_PAIRED_ROUND_TIMEOUT_S
     return LINUX_SETUP_MINUTES + -(-benches // 60)
@@ -5184,7 +5205,7 @@ def cmd_run_linux_part(o):
     part = getattr(o, "part", "diff-viewer")
     runs = linux_bench_runs(ROOT, part)
     report, tail, ok = {}, [], True
-    load = {}
+    load, exits, rows_run, has_rows = {}, {}, None, True
     if part in GHOSTTY_PARTS:
         env, tail = prepare_ghostty(ROOT, env)
     for name, (argv, cwd, extra) in runs.items():
@@ -5196,10 +5217,11 @@ def cmd_run_linux_part(o):
             tail += [line, f"paired: {len(report['paired']['rounds'])} rounds, {report['paired']['stopped']}"]
             continue
         before = host_contention() if part != "web-ui" else []
-        stdout, stderr, code = run_capped(argv, cwd, {**env, **extra}, linux_run_seconds(part))
+        stdout, stderr, code = run_capped(argv, cwd, {**env, **extra}, linux_run_seconds(part, name))
         value = last_json_object(stdout) if code is not None else None
         if code is None:
-            code = f"timeout ({linux_run_seconds(part)} s)"
+            code = f"timeout ({linux_run_seconds(part, name)} s)"
+        exits[name] = code
         # A script that prints its error to stdout (no stderr) still shows it.
         tail += [f"{name}: exit {code}"] + (stderr.strip() or (stdout if code != 0 else "")).splitlines()[-10:]
         if before:
@@ -5236,10 +5258,13 @@ def cmd_run_linux_part(o):
             # says so in the tail, not a failed part that drops the product arm's rows.
             if name == next(n for n in runs if n not in ("build", "paired")):
                 ok = isinstance(value, dict) and bool(value.get("rows"))
+                rows_run, has_rows = name, ok
             elif name != "build" and not (isinstance(value, dict) and value.get("rows")):
                 report["incomplete"] = (report.get("incomplete") or []) + [f"{name}: no rows (exit {code})"]
         elif code != 0 or value is None:
             ok = False
+            if code == 0:
+                exits[name] = "0 with no JSON result"
         else:
             report[name] = value
     if PART_BY_NAME[part]["kind"] == "webui":
@@ -5249,6 +5274,8 @@ def cmd_run_linux_part(o):
         report["bench_versions"] = diff_bench_versions(ROOT)
         report["load"] = load
     json.dump(report, open(os.path.join(o.out, "report.json"), "w"), indent=1)
+    if not ok:
+        tail.append(linux_failed_why(runs, exits, rows_run, has_rows))
     result = {"state": "done" if ok else "failed", "seconds": round(time.monotonic() - started), "tail": tail[-40:],
               "worker": o.runner_class}
     json.dump(result, open(os.path.join(o.out, "result.json"), "w"), indent=1)
