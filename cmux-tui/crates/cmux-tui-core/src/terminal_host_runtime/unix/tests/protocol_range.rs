@@ -110,7 +110,10 @@ fn pty_custody_accepts_every_version_in_its_range() {
     assert_eq!(pty_custody_versions(), floor..=n);
     for frame_version in pty_custody_versions() {
         for selected in floor..=frame_version {
-            assert!(custody_versions_ok(frame_version, selected), "v{frame_version} -> v{selected}");
+            assert!(
+                custody_versions_ok(frame_version, selected),
+                "v{frame_version} -> v{selected}"
+            );
         }
         assert!(!custody_versions_ok(frame_version, frame_version + 1), "answer newer than hello");
     }

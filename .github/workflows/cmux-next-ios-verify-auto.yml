@@ -388,6 +388,9 @@ jobs:
             python3 -I scripts/ci/ios_verify_routes.py "$RUNNER_TEMP/ios-verify-record.json" >> "$GITHUB_STEP_SUMMARY" || true
           fi
           [[ "$rc" == 75 ]] && { echo "::error title=cmux ios verify (auto)::a step was still queued for a simulator worker at 60 min; no verdict, nothing posted, cmux/ios-fast stays pending"; exit 75; }
+          # 5: the proof was made and GitHub refused its post even after retries; ios_verify.py kept it on this runner
+          # and printed `--repost DIR`. A rerun of this job posts the kept proof first and re-attaches to the same steps.
+          [[ "$rc" == 5 ]] && { echo "::error title=cmux ios verify (auto)::the proof was made but its post failed; it is kept on $RUNNER_NAME, rerun this job to post it"; exit 5; }
           [[ "$rc" -le 1 ]] || { echo "::error title=cmux ios verify (auto)::ios_verify.py exited $rc"; exit "$rc"; }
           [[ "$rc" == 0 && ! -s "$RUNNER_TEMP/ios-verify-record.json" ]] && echo "not iOS-affecting at the plan: no record needed" >> "$GITHUB_STEP_SUMMARY"
           exit 0
