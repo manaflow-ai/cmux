@@ -209,7 +209,10 @@ pub fn decide(
         return Ok(Decision::RolledBack);
     }
     if !revoked
-        && let Some(why) = payload.rollout.held_back(host_id(paths).as_deref(), &payload.commit)
+        && let Some(why) = payload
+            .rollout
+            .for_ring(rollout_ring(paths))
+            .held_back(host_id(paths).as_deref(), &payload.commit)
     {
         return Ok(Decision::Staged(why));
     }
@@ -224,6 +227,12 @@ pub fn decide(
         from,
         to,
     })))
+}
+
+/// The rollout ring the platform wrote for this machine ([`cmux_rollout::RING_FILE`]):
+/// internal machines read the channel's internal-first share; no file reads as customer.
+pub fn rollout_ring(paths: &Paths) -> cmux_rollout::Ring {
+    cmux_rollout::Ring::read(&paths.at(cmux_rollout::RING_FILE))
 }
 
 /// The id a staged rollout buckets this machine by: its bound instance id, else its
