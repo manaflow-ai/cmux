@@ -38,9 +38,12 @@ TITLE = "Screen share budget gate"
 ERROR_TITLE = "screen share budget"
 BUDGET_SCHEMA = "cmux.screen-share-budget/1"
 RESULTS_SCHEMA = "cmux.screen-stream-eval/1"
-# "Budget per stage", p50 on a 60 Hz LAN pair (ms). screen-share-vs.py's BUDGET_ROWS carry the
-# same numbers; screen-stream-eval/test_budget_gate.py keeps the two equal.
-BUDGETS = {
+# "Budget per stage", p50 on a 60 Hz LAN pair (ms): the "Screen sharing" [[area]]'s stage_budget_ms in
+# docs/benches/relevance-map.toml, the same file a PR's area lookup reads (Leo, c-b8f3358600: "fast retrieval of bench
+# reference per product area"). screen-share-vs.py's BUDGET_ROWS carry the same numbers;
+# screen-stream-eval/test_budget_gate.py keeps the two equal. FALLBACK_BUDGETS judge a run when the map does not load,
+# and the gate says so on its own line (fail open, loudly).
+FALLBACK_BUDGETS = {
     "Input": 3,
     "Screen": 12,
     "Capture": 8,
@@ -52,6 +55,27 @@ BUDGETS = {
     "Present": 10,
     "Total": 57,
 }
+AREA = "Screen sharing"
+MAP = Path(__file__).resolve().parents[4] / "docs/benches/relevance-map.toml"
+
+
+def map_budgets(path=MAP):
+    """(budgets, None) from the map's AREA stage_budget_ms, else (FALLBACK_BUDGETS, why the map was not used)."""
+    try:
+        import tomllib  # noqa: PLC0415 - 3.11+; an older python falls back below
+        doc = tomllib.loads(Path(path).read_text())
+    except Exception as error:  # noqa: BLE001 - the gate still judges on the fallback
+        return dict(FALLBACK_BUDGETS), f"{path} does not load ({type(error).__name__}: {error})"
+    for area in doc.get("area", []):
+        got = area.get("stage_budget_ms") if area.get("name") == AREA else None
+        if isinstance(got, dict) and got and all(isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+                                                 for v in got.values()):
+            return {k: got[k] for k in got}, None
+    return dict(FALLBACK_BUDGETS), f"{path} has no [[area]] {AREA!r} with a stage_budget_ms of positive numbers"
+
+
+BUDGETS, BUDGETS_FALLBACK = map_budgets()
+BUDGETS_SOURCE = f"docs/benches/relevance-map.toml [[area]] {AREA!r} stage_budget_ms"
 TRANSPORT = ("Send", "Network", "Reassembly")
 
 # (regex, kind, stage): the eval step's log lines, in the order a run reaches them. A kind repeats
