@@ -1129,8 +1129,9 @@ fn pointer_input_to_a_window_covered_at_the_persons_pointer_does_not_wait() {
         assert_ne!(out.code.as_deref(), Some("person_in_control"), "{tool}: {:?}", out.body);
         assert!(!out.is_error, "{tool}: {:?}", out.body);
     }
-    // The window in front, where the pointer is, still waits.
-    let out = e.call(&ctx(None), "scroll", &json!({"window_id": "2", "dy": 3}));
+    // Once nothing covers Safari at the pointer, it waits again.
+    *d.pointer.lock().unwrap() = Some(Point { x: 150.0, y: 150.0 });
+    let out = e.call(&ctx(None), "scroll", &json!({"window_id": "1", "dy": 3}));
     assert_eq!(out.code.as_deref(), Some("person_in_control"));
 }
 
