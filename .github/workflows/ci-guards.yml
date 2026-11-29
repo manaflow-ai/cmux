@@ -1639,6 +1639,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_internal_notes.py
 
+      - name: Validate the INTERNAL iOS signer's archive hand-off wait
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_internal_wait_handoff.py
+
       - name: Validate the trusted web complexity workflow
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_web_complexity_trusted_workflow.py
@@ -1932,6 +1936,28 @@ jobs:
       - name: Validate every workflow guard is wired
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_guards_are_wired.py
+
+      # Guards that read .github/workflows/ but no workflow ran (Validate every workflow guard is wired); each passes at
+      # the feat-cmux-next tip.
+      - name: Validate the workflow guards no step ran
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: |
+          python3 tests/test_ci_hot_verify_paths_cover_visual.py
+          python3 tests/test_ci_hot_verify_record_post_token.py
+          python3 tests/test_ci_ios_verify_auto_request.py
+          python3 tests/test_ci_pool_checkout_keyed_by_sparse.py
+          python3 tests/test_ci_rust_workspaces_reads_past_post_merge.py
+          python3 tests/test_ci_tui_clippy_pool_warm.py
+          python3 tests/test_ci_tui_clippy_red_skips_ratchet.py
+          python3 tests/test_ci_tui_darwin_on_linux_fat_runner.py
+          python3 tests/test_cmux_linux_archive.py
+          python3 tests/test_cmux_machine_channel_roll_request.py
+          python3 tests/test_cmux_next_fast_tier_seed_reserved.py
+          python3 tests/test_cmux_next_fast_tier_seed_retry_window.py
+          python3 tests/test_nightly_cargo_net_retry.py
+          python3 tests/test_screen_share_budget_gate.py
+          python3 tests/test_webviews_batch_half.py
+          python3 tests/test_workflow_mac_nounset_empty_array.py
 
       - name: Validate workflow routing and iOS guard fixtures
         if: ${{ !cancelled() && matrix.group == 'ci' }}
