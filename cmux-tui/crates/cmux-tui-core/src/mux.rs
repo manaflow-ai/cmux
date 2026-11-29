@@ -922,7 +922,7 @@ pub struct Mux {
     daemon_shutdown_waker: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     pub(crate) control_clients: crate::server::ClientRegistry,
     /// One whole-tree `list-workspaces` build for concurrent readers.
-    pub(crate) tree_reply_flight: crate::server::tree_reply_flight::TreeReplyFlight,
+    pub(crate) tree_reply_flight: crate::tree_reply_flight::TreeReplyFlight,
     /// The ring of changed workspace ids for `list-workspaces {since}`
     /// (workspace_delta.rs; the request side is server/list_workspaces_delta.rs).
     pub(crate) workspace_delta: crate::workspace_delta::WorkspaceDelta,

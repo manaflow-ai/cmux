@@ -114,3 +114,67 @@ fn a_hub_move_receipt_names_each_prep_step_and_the_whole_move() {
     assert_eq!(timings["freezeMs"], json!(807));
     assert!(timings["totalMs"].as_u64().is_some());
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_hub_move_stages_its_history_while_it_reads_the_folder() {
+    let wait = std::time::Duration::from_millis(1500);
+    let started = tokio::time::Instant::now();
+    let read = async {
+        tokio::time::sleep(wait).await;
+        "read"
+    };
+    let stage = async {
+        tokio::time::sleep(wait).await;
+        Some("staged")
+    };
+    assert_eq!(read_while_staging(read, stage, false).await, ("read", Some("staged")));
+    // Together, not one after the other (3000 ms).
+    assert_eq!(started.elapsed(), wait);
+
+    let staged = std::sync::atomic::AtomicBool::new(false);
+    let stage = async {
+        staged.store(true, std::sync::atomic::Ordering::SeqCst);
+        Some(())
+    };
+    assert_eq!(read_while_staging(async { 1 }, stage, true).await, (1, None));
+    assert!(!staged.load(std::sync::atomic::Ordering::SeqCst), "a dry run stages nothing");
+}
+
+#[tokio::test]
+async fn the_freeze_rereads_only_a_checkouts_branch_and_changes() {
+    // A folder that was no checkout (or a named --cwd) runs no git inside the freeze.
+    assert_eq!(frozen_checkout(None).await.unwrap(), None);
+
+    let dir = tempfile::tempdir().unwrap();
+    let top = dir.path().canonicalize().unwrap();
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&top)
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "a"]);
+    let before = Checkout {
+        top: top.clone(),
+        branch: Some("main".into()),
+        origin: Some("https://example.com/o/r.git".into()),
+        dirty: false,
+        default_branch: Some("main".into()),
+    };
+    // The chat switched branch and wrote a file between the first read and the freeze.
+    git(&["checkout", "-q", "-b", "work"]);
+    std::fs::write(top.join("new.txt"), "x").unwrap();
+    let after = frozen_checkout(Some(&before)).await.unwrap().unwrap();
+    assert_eq!(after.branch.as_deref(), Some("work"));
+    assert!(after.dirty);
+    // What cannot change in those seconds is kept, not read again.
+    assert_eq!(after.origin, before.origin);
+    assert_eq!(after.default_branch, before.default_branch);
+    assert_eq!(after.top, top);
+}
