@@ -789,6 +789,43 @@ def nightly_tips(until: int, get=None) -> list[str]:
     return list(dict.fromkeys(r["head_sha"] for r in runs if re.fullmatch(r"[0-9a-f]{40}", r["head_sha"])))
 
 
+NOTES_INDEX = "https://files-next.cmux.com/nightly-next/notes/index.json"
+
+
+def notes_tips(until: int, read=None) -> list[str]:
+    """The nightly-next tips a nightly shipped, newest first: the `head` of each build in the public notes
+    index (NOTES_INDEX; READ(url) returns its JSON), dated on or before UNTIL's day. Every one built and
+    shipped, and reading it spends no GitHub API quota. On 2026-11-29 the runners' installation token ran out
+    (cmux run 46257456787: "no nightly tips read (ClipError)"), the befores fell back to the bare parent
+    36fa69f1, which does not compile (SettingDescriptor+Palette.swift: main actor-isolated curatedThemes), and
+    run 46235816397 lost every before it planned. A failed read gives none, and the plan asks nightly_tips."""
+    import time
+    if read is None:
+        import urllib.request
+        def read(url):
+            request = urllib.request.Request(url, headers={"User-Agent": "cmux-whats-new-clips/1"})
+            with urllib.request.urlopen(request, timeout=15) as response:
+                return json.loads(response.read().decode())
+    day = time.strftime("%Y-%m-%d", time.gmtime(until))
+    try:
+        builds = read(NOTES_INDEX).get("builds") or []
+    except Exception as error:  # a network or JSON error: the REST read is next
+        print(f"::warning title=What's New clip::no notes index read ({type(error).__name__}); "
+              "asking the REST API for nightly tips")
+        return []
+    def number(build):
+        return int(build["build"]) if str(build.get("build", "")).isdigit() else 0
+    builds = sorted((b for b in builds if isinstance(b, dict) and isinstance(b.get("head"), str)
+                     and re.fullmatch(r"[0-9a-f]{40}", b["head"]) and str(b.get("date", "")) <= day),
+                    key=number, reverse=True)
+    return list(dict.fromkeys(b["head"] for b in builds))
+
+
+def shipped_tips(until: int) -> list[str]:
+    """notes_tips, else nightly_tips (the REST read) when the notes index gives none."""
+    return notes_tips(until) or nightly_tips(until)
+
+
 def plan(base: str, head: str, tours: Path, limit: int = PLAN_LIMIT, exists=published,
          root: Path = ROOT, days: int = CLIP_REANNOUNCE_DAYS, extra_befores: int = PLAN_EXTRA_BEFORES,
          app: str | None = None, marker=None, tips=None, before_only: int = PLAN_BEFORE_ONLY) -> list[dict]:
@@ -1311,7 +1348,7 @@ def main(argv: list[str] | None = None) -> int:
             if files is None:
                 files = pr_media_files()
             rows = plan(a.base, a.head, a.tours, a.limit, exists=listed(files, published), app=a.app,
-                        marker=listed(files, failure_marker), tips=nightly_tips)
+                        marker=listed(files, failure_marker), tips=shipped_tips)
             a.out.write_text(json.dumps(rows, indent=2) + "\n")
             print(len(rows))
             return 0
