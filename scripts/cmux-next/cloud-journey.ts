@@ -135,6 +135,7 @@ import { gzipSync } from "node:zlib";
 import { appStartDetail } from "./cloud-chat-matrix.ts";
 import { codeword, deviceHome as memoryDeviceHome, follow as memoryFollow, PROMPT as MEMORY_PROMPT, push as memoryPush, PUSH_STEP as MEMORY_PUSH_STEP, REPLY_STEP as MEMORY_REPLY_STEP, replyNamesCodeword } from "./cloud-memory-codeword.ts";
 import { collectGuestDiagnostics, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
+import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, MACHINE_AUTH } from "./cloud-journey-first-run.ts";
 import { parseRepoSeed, REPO_SEED_STEP, repoSeedDetail, repoSeedRuns, repoSeedScripts } from "./cloud-journey-repo-seed.ts";
 import { EXEC_CONFORMANCE_CARGO_CASE, EXEC_CONFORMANCE_STEP, execConformanceCargoStart, execConformanceCargoWait, execConformanceCase, execConformanceOn, execConformanceProbe, JOURNEY_ACPMUX_DIR, JOURNEY_ACPMUX_MAX_BYTES, journeyAcpmuxAssemble, journeyAcpmuxPieces, journeyAcpmuxWrite, parseCaseNames, parseRows, rowText, verdict } from "./cloud-journey-exec-conformance.ts";
 import { ChatClient, chaosProbeRow, countingTurnScript, feltTurnScript, runChaos } from "./cloud-chaos.ts";
@@ -650,6 +651,17 @@ export const CREATE_OP_TIMEOUT_MS = 300_000;
 export function expiresAtMs(v: number): number {
   if (!Number.isFinite(v) || v <= 0) return Infinity;
   return v < 1e12 ? v * 1000 : v;
+}
+
+/** A cmux access token with a team claim, signed with the journey's install key: cmux-platform's /v1/machines (a
+ *  fork) takes this, not the Stack session (machines/Auth.ts). It lives 600 s; mint one per use. */
+export async function teamAccessToken(apiOrigin: string, install: { id: string; key: CryptoKey }, userId: string, team: string | undefined, secrets: string[]): Promise<string> {
+  const ch = await http("POST", `${apiOrigin}/v1/auth/challenge`, { user: userId, install: install.id, ...(team ? { team } : {}) }, {});
+  if (ch.status !== 200) throw new Error(`fork token: challenge HTTP ${ch.status} ${short(ch.body)}`);
+  const tok = await http("POST", `${apiOrigin}/v1/auth/token`, { user: userId, install: install.id, nonce: ch.body.nonce, signature: await sign(install.key, `${ch.body.message_prefix}${ch.body.nonce}`) }, {}, 25_000);
+  if (tok.status !== 200 || typeof tok.body.access_token !== "string") throw new Error(`fork token: HTTP ${tok.status} ${short(tok.body.error ?? tok.body)}`);
+  secrets.push(tok.body.access_token);
+  return tok.body.access_token as string;
 }
 
 export class Api {
@@ -6199,6 +6211,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   const signIn = argValue("--sign-in", argv) ?? "password";
   if (signIn !== "password" && signIn !== "oidc") throw new Error(`--sign-in ${signIn}: password or oidc`);
   const freshAccount = argv.includes("--fresh-account");
+  // --first-run: the first-run receipts leg after the first exec (cloud-journey-first-run.ts).
+  const firstRun = argv.includes("--first-run");
   if (freshAccount && signIn !== "password") throw new Error("--fresh-account signs up and in with a password: drop --sign-in oidc");
   // When the password sign-in ran: the resume matrix signs in again once it is RESIGN_AFTER_MS old.
   let signedInAt = 0;
@@ -7206,6 +7220,45 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         if (r.code !== 0 || !r.stdout.includes("journey-ok")) throw new Error(`exit ${r.code} ${r.stdout.slice(-200)} ${r.stderr.slice(-200)}`);
         return { value: null, detail: r.stdout.trim().split("\n").join(" ") };
       });
+      // --first-run: receipts for the AutoCloud first-run case table (cloud-journey-first-run.ts): each provider's own
+      // sign-in from its unmodified CLI here, which login this agent VM holds, and that a fork of it (a sub-agent's
+      // work VM) holds none.
+      if (firstRun) {
+        await J.step(FIRST_RUN_FLOW_STEP, async () => {
+          const r = await exec(`${GUEST}${flowCommand(20)}`, 120_000);
+          const problem = flowProblem(r.stdout);
+          if (problem) throw new Error(problem);
+          return { value: null, detail: flowDetail(r.stdout) };
+        }).catch(() => undefined);
+        await J.step(FIRST_RUN_AUTH_STEP, async () => {
+          const r = await exec(`${GUEST}${MACHINE_AUTH}`, 60_000);
+          return { value: null, detail: `${created.id}: ${authDetail(authReading(r.stdout))}` };
+        }).catch(() => undefined);
+        await J.step(FIRST_RUN_FORK_STEP, async () => {
+          const forkTeam = api.team ?? scopedTeam ?? install.team;
+          const platform = clientPlatformOrigin((await api.raw("GET", "/v1/client-config", undefined, 30_000)).body);
+          const token = await teamAccessToken(backend.api, install, install.user ?? user.id ?? user.user?.id, forkTeam, J.secrets);
+          const forked = await http("POST", `${platform}/v1/machines/${encodeURIComponent(created.id)}/fork`, { clientKey: `${tag}-first-run-fork` }, { authorization: `Bearer ${token}`, ...(forkTeam ? { "x-cmux-team": forkTeam } : {}) }, 180_000, true);
+          if (forked.status !== 200 || typeof forked.body?.id !== "string") throw new Error(`fork: HTTP ${forked.status} ${short(forked.body)}`);
+          const fork = forked.body.id as string;
+          try {
+            const forkExec = directExec(api, fork, J);
+            const t0 = Date.now();
+            for (;;) {
+              const ok = await forkExec("true", 15_000).then((x) => x.code === 0, () => false);
+              if (ok) break;
+              if (Date.now() - t0 > 180_000) throw new Error(`no exec on the fork ${fork} in 180 s`);
+              await sleep(1_000);
+            }
+            const reading = authReading((await forkExec(`${GUEST}${MACHINE_AUTH}`, 60_000)).stdout);
+            const problem = forkProblem(reading);
+            if (problem) throw new Error(`${fork}: ${problem}`);
+            return { value: null, detail: `fork ${fork} of ${created.id}: ${authDetail(reading)}` };
+          } finally {
+            await api.deleteMachine(fork, `${tag}-first-run-fork-delete`).catch((e) => console.log(`first-run fork ${fork} NOT deleted: ${String((e as Error)?.message ?? e).slice(0, 200)}`));
+          }
+        }).catch(() => undefined);
+      }
       // A chat opened with a folder: how long git_seed takes to ready the repository on this machine, cloned from
       // GitHub and borrowed from a warm mirror (cloud-journey-repo-seed.ts). Opt-in: each run pulls the repo once.
       const seedRuns = repoSeedRuns(process.env.CMUX_JOURNEY_REPO_SEED_RUNS);
@@ -7292,15 +7345,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           // and got 401 "a cmux access token with a team claim is required", so every routed side ran here. The
           // journey's install signs one naming the team, fresh for each case (it lives 600 s).
           const forkTeam = api.team ?? scopedTeam ?? install.team;
-          const forkToken = async (): Promise<string> => {
-            const userId = install.user ?? user.id ?? user.user?.id;
-            const ch = await http("POST", `${backend.api}/v1/auth/challenge`, { user: userId, install: install.id, ...(forkTeam ? { team: forkTeam } : {}) }, {});
-            if (ch.status !== 200) throw new Error(`fork token: challenge HTTP ${ch.status} ${short(ch.body)}`);
-            const tok = await http("POST", `${backend.api}/v1/auth/token`, { user: userId, install: install.id, nonce: ch.body.nonce, signature: await sign(install.key, `${ch.body.message_prefix}${ch.body.nonce}`) }, {}, 25_000);
-            if (tok.status !== 200 || typeof tok.body.access_token !== "string") throw new Error(`fork token: HTTP ${tok.status} ${short(tok.body.error ?? tok.body)}`);
-            J.secrets.push(tok.body.access_token);
-            return tok.body.access_token as string;
-          };
+          const forkToken = () => teamAccessToken(backend.api, install, install.user ?? user.id ?? user.user?.id, forkTeam, J.secrets);
           const rows: ReturnType<typeof parseRows> = [];
           for (const name of cases) {
             // A token fresh for each case (it lives 600 s; the fork backend reads it once per run).
