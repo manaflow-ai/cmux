@@ -4,7 +4,7 @@
 //! test for the `cmux_session_cloud::store` gate site.
 
 use cmux_egress::capture;
-use cmux_session_cloud::{Cloud, config::Config, offload, store::BlobStore as _};
+use cmux_session_cloud::{Cloud, config::Config, offload};
 
 const HOST: &str = "cloud-api.cmux.dev";
 

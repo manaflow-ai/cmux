@@ -155,9 +155,9 @@ impl SurfaceEncoder for VideoToolbox {
         // SAFETY: wraps the live surface in a new pixel buffer (no copy); released below.
         let status = unsafe {
             CVPixelBufferCreateWithIOSurface(
-                std::ptr::null(),
+                null(),
                 frame.io_surface,
-                std::ptr::null(),
+                null(),
                 &mut pixel_buffer,
             )
         };
