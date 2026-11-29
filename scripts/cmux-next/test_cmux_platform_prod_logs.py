@@ -1151,6 +1151,15 @@ class IdleKeptTests(unittest.TestCase):
         self.assertIsNone(logs.window_needle(["cloud.idle.kept", "workload"]))
         self.assertIsNone(logs.window_needle(["hunter2 secret"]))
 
+    def test_a_piece_of_an_own_error_phrase_is_a_window_needle(self):
+        # Staging 2026-11-29: the phrase matched only after the 20,000-event cap read a sampled 0 (hq#41390-41393).
+        self.assertEqual(logs.window_needle(["tenant read did not answer"]), "tenant read did not answer")
+        self.assertEqual(logs.window_needle(["the personal VM tenant is still being confirmed"]),
+                         "the personal VM tenant is still being confirmed")
+        self.assertIsNone(logs.window_needle(["did not"]))
+        self.assertIsNone(logs.window_needle(["tenant read did not answer", "retry"]))
+        self.assertIsNone(logs.window_needle(["tenant read hunter2 secret"]))
+
 
 class QueryTests(unittest.TestCase):
     def test_the_query_filters_on_the_chosen_service_in_the_shared_account(self):
