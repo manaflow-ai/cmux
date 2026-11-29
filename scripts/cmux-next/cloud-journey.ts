@@ -141,7 +141,7 @@ import { ChatClient, chaosProbeRow, countingTurnScript, feltTurnScript, runChaos
 import { pauseWithReconciliation, runnerNow, runWakeEcho, setupProbe, startWithRetry, wakeEchoMarkdown, summarize as wakeEchoSummary, type WakeCycle } from "./cloud-wake-echo.ts";
 import { FAIL_STREAK, parseServerTiming, RESUME_ARMS, type ResumeArm, resumeMarkdown, resumeRouteCall, type ResumeSample, type ResumeStop, runProviderArm, runResumeMatrix, syncRunning } from "./cloud-resume-matrix.ts";
 import { clientSpans, hopDurations, mintSendTrace, modelFloor, readSendTrace, readStartTrace, sendTraceRows, sendTraceTable, slowestHop, snappyReport, snappyRun, traceMarkdown } from "./cloud-start-trace.ts";
-import { allSpentDetail, claudeLoginCandidates, type LoginPick, pickClaudeLogin, probeClaudeLogin, rotationLine, teamFallback, teamRouteInfra } from "./claude-login-pool.ts";
+import { allSpentDetail, claudeLoginCandidates, type LoginPick, ownLoginRefusal, pickClaudeLogin, probeClaudeLogin, rotationLine, teamFallback, teamRouteInfra } from "./claude-login-pool.ts";
 import { answeredPath, answerTimings, DAEMON_CHECK, MachineFailed, pickVmApiTenant, type StartPath, type StartSample, type StartTarget, startBenchMarkdown, summarize, timeStart, traceFacts } from "./cloud-start-bench.ts";
 
 // The shipped app's CloudMachineCreateFlow.named and the platform's CHAT_START_SHAPE (2/4/20, cmux-platform#1756).
@@ -6792,6 +6792,12 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     }
 
     if (preclaim) {
+      // A preclaim copies its own login onto each spare: with none usable, say why (a reason code) before any claim.
+      const ownRefusal = startBench !== undefined ? null : ownLoginRefusal(claudePick, claudeCandidates.length, claudeLogin, (l) => validLogin("claude", l));
+      if (ownRefusal) {
+        await J.step(ensureBench !== undefined ? "ensure bench" : "preclaim burst", async () => { throw new Error(ownRefusal); });
+        return 1;
+      }
       const userId = String(user?.id ?? user?.user?.id ?? "");
       const accountTeam = team ?? String(user?.personal_team ?? user?.team ?? "");
       const account = `${userId}/${accountTeam}`;
