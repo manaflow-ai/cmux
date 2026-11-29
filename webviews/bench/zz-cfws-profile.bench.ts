@@ -464,8 +464,11 @@ try {
           pcdp.on("Tracing.dataCollected", (e: any) => traceEvents.push(...e.value));
           const traced = new Promise((r) => pcdp.once("Tracing.tracingComplete", r));
           await pcdp.send("Tracing.start", { traceConfig: { includedCategories: ["devtools.timeline", "disabled-by-default-devtools.timeline", "blink", "cc", "v8.execute", "toplevel", "disabled-by-default-devtools.timeline.frame"] }, transferMode: "ReportEvents" } as any);
-          const profile = { nodes: [], samples: [], timeDeltas: [] } as any;
+          await pcdp.send("Profiler.enable");
+          await pcdp.send("Profiler.setSamplingInterval", { interval: 100 });
+          await pcdp.send("Profiler.start");
           const warm = await click(target, text, OPEN_TIMEOUT_MS);
+          const { profile } = (await pcdp.send("Profiler.stop")) as any;
           await pcdp.send("Tracing.end");
           await traced;
           fs.writeFileSync(`/tmp/cfws-trace-${target === LONG ? "long" : "empty"}-${Date.now()}-paint${Math.round(warm.paint)}.json`, JSON.stringify(traceEvents));
@@ -482,7 +485,7 @@ try {
             const top = [...self].sort((a, b) => b[1] - a[1]).slice(0, 40);
             console.log("PROFILE warm " + JSON.stringify(warm.frames.filter((f) => f > 20)));
             for (const [k, v] of top) console.log(`  ${v.toFixed(1)} ms ${k}`);
-            void (`/tmp/cfws-prof-${target === LONG ? "long" : "empty"}-${Date.now()}-paint${Math.round(warm.paint)}.cpuprofile`, JSON.stringify(profile));
+            fs.writeFileSync(`/tmp/cfws-prof-${target === LONG ? "long" : "empty"}-${Date.now()}-paint${Math.round(warm.paint)}.cpuprofile`, JSON.stringify(profile));
           }
           return { cold, warm };
         } finally {
