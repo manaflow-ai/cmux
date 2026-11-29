@@ -14,7 +14,7 @@ pub(in crate::hub) async fn agent_blocks(
     if web() {
         return acp_prompt_blocks(session, blocks);
     }
-    let family = session.meta().family;
+    let family = session.read_meta(|m| m.family.clone());
     let copied = crate::model_copies::add(&session.id, family.as_deref(), blocks).await;
     // Tests only: a Stop or a remote device comes while the copies are made.
     #[cfg(test)]

@@ -323,7 +323,8 @@ impl Hub {
             landed |= e.kind == "transferred_in" && *field(&e.msg, "transferId") == transfer_id;
             !landed
         });
-        landed.then(|| json!({"sessionId": session.id, "cwd": session.meta().cwd}))
+        landed
+            .then(|| json!({"sessionId": session.id, "cwd": session.read_meta(|m| m.cwd.clone())}))
     }
 
     /// The guard of a hub move landing here: this daemon's `webRoots`, and the home folder too

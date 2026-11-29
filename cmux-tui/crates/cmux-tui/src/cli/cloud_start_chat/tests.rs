@@ -661,12 +661,12 @@ fn a_fresh_chats_turn_is_pushed_over_the_link() {
         {"seq": 0, "at": 500, "dir": "in", "kind": "claude.system.init", "msg": {}},
         {"seq": 1, "at": 1_000, "dir": "mux", "kind": "user_message", "msg": {"text": "pong"}},
         {"seq": 2, "at": 1_020, "dir": "out", "kind": "session/prompt", "msg": {}},
-        {"seq": 2, "at": 1_400, "dir": "in", "kind": "claude.system.init", "msg": {}},
-        update(2, 2_100, "po"), update(3, 2_200, "ng"),
-    ], "last_seq": 3, "ended": "timeout"})));
+        {"seq": 3, "at": 1_400, "dir": "in", "kind": "claude.system.init", "msg": {}},
+        update(4, 2_100, "po"), update(5, 2_200, "ng"),
+    ], "last_seq": 5, "ended": "timeout"})));
     fake.pushes.push_back(Ok(json!({"records": [
-        {"seq": 4, "at": 3_000, "dir": "mux", "kind": "turn_end", "msg": {"stopReason": "end_turn"}},
-    ], "last_seq": 4, "ended": "turn_end"})));
+        {"seq": 6, "at": 3_000, "dir": "mux", "kind": "turn_end", "msg": {"stopReason": "end_turn"}},
+    ], "last_seq": 6, "ended": "turn_end"})));
     let Outcome::Done(answer) = run(&mut fake, &request(&["--prompt", "pong", "--wait"])) else {
         panic!("{:?}", fake.ran)
     };
@@ -686,7 +686,7 @@ fn a_fresh_chats_turn_is_pushed_over_the_link() {
     assert_eq!(fake.called[1].0, "send_link");
     assert_eq!(fake.called[2], ("cloud.machine_stream".to_owned(), json!({"machine": "vm-1"})));
     assert_eq!(fake.called[3].1, json!({"socket": "/tmp/link.sock", "surface": 7, "after_seq": 0}));
-    assert_eq!(fake.called[4].1["after_seq"], 3);
+    assert_eq!(fake.called[4].1["after_seq"], 5);
 }
 
 /// The first prompt of a chat this run started goes over the machine's link in one round trip: no `cloud exec`
