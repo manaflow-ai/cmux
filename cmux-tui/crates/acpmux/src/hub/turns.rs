@@ -401,7 +401,6 @@ impl Hub {
         let settled = answer.wait_for(Option::is_some).await.map_err(|_| dropped())?.clone();
         settled.unwrap_or_else(|| Err(dropped()))
     }
-
 }
 
 /// Clears `Session::ending` once `finish_turn` leaves, however it leaves, and wakes a shutdown

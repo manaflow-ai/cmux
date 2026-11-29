@@ -92,6 +92,30 @@ class IosLiveLeaseOwner(unittest.TestCase):
         self.assertEqual(self.ok("a", "whoami", CODEX_THREAD_ID="t-9").split("/")[1], "t-9")
         self.assertEqual(self.ok("a", "whoami", IOS_LIVE_OWNER="me/x"), "me/x")
 
+    def test_slots_per_host_spec(self) -> None:
+        # HOST=N gives that host its own count; host.sh keeps it in host.conf for the launchd supervisor.
+        spec = dict(IOS_LIVE_SLOTS_PER_HOST="otherhost=5,fakehost=1")
+        self.assertEqual(self.ok("a", "lease", "take", **spec).splitlines()[-1], "fakehost/1")
+        r = self.call("b", "lease", "take", **spec)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("every slot is held", r.stderr)
+        conf = (self.host_home / "ios-live" / "host.conf").read_text()
+        self.assertEqual(conf.splitlines()[0], "slots=1")
+        # *=N is the fallback for an unnamed host.
+        self.assertEqual(self.ok("b", "lease", "take", IOS_LIVE_SLOTS_PER_HOST="*=2").splitlines()[-1], "fakehost/2")
+        bad = self.call("a", "slots", IOS_LIVE_SLOTS_PER_HOST="fakehost=x")
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("bad IOS_LIVE_SLOTS_PER_HOST", bad.stderr)
+
+    def test_preview_host_gets_warm_counts(self) -> None:
+        # A preview host (here: IOS_LIVE_HOSTS names one) keeps every slot warm; the pool keeps its one.
+        env = dict(IOS_LIVE_HOSTS="cmux10s-mac-mini", IOS_LIVE_SLOTS_PER_HOST="")
+        self.assertEqual(self.ok("a", "lease", "take", **env).splitlines()[-1], "cmux10s-mac-mini/1")
+        conf = (self.host_home / "ios-live" / "host.conf").read_text().split()
+        self.assertEqual(conf, ["slots=6", "warm_slots=6", "warm_every=600"])
+        self.ok("b", "lease", "take", IOS_LIVE_PREVIEW_HOSTS="0", **env)
+        self.assertEqual((self.host_home / "ios-live" / "host.conf").read_text().split(), ["slots=3"])
+
 
 if __name__ == "__main__":
     sys.exit(unittest.main())

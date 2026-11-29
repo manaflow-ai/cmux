@@ -16,7 +16,6 @@ tokio::task_local! {
 const PINGS_TIMED: usize = 4;
 
 impl Peer {
-
     /// Asks the peer for `id`'s row whole (`_acpmux/session_resync`): a patch of it did not apply
     /// to what this link holds. Its answer is not waited for here: the row comes as a
     /// `session_changed` on this link, which the read loop holds.

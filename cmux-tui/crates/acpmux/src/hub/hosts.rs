@@ -1406,7 +1406,6 @@ impl Hub {
             });
         }
     }
-
 }
 
 /// A prompt to ask again (`Hub::ask_again_once_cut`): the agent's request id, the permission id,
