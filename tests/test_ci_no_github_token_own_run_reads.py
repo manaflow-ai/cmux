@@ -72,9 +72,6 @@ BASELINE: set[str] = {
     # ios-kit (ci/steps.toml) asks for the `ios macos` job while both still run, so neither needs nor an
     # artifact can carry it yet; it fails open (an unread verdict runs the simulator leg).
     "scripts/ci/ios_macos_leg.py",
-    # The INTERNAL signer waits on the archive job, a sibling still running; cmux#68278 reads the artifact list
-    # first and keeps the job list as a second signal, so neither needs nor an artifact alone carries it yet.
-    "scripts/ci/ios_internal_wait_handoff.py",
     "scripts/ci/manual_dispatch_guard.py",
     "scripts/ci/next_batch.py",
     "scripts/ci/nightly_next_hedge_verdict.py",
