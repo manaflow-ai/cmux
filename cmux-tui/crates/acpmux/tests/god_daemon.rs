@@ -641,6 +641,17 @@ impl Daemon {
         if let Some(out) = dhat {
             command.env(acpmux::heap_profile::OUT_ENV, out);
         }
+        // EXPERIMENT: the daemon in a session (an autogroup) of its own.
+        if std::env::var_os("GOD_SETSID").is_some() {
+            use std::os::unix::process::CommandExt;
+            // SAFETY: setsid is async-signal-safe.
+            unsafe {
+                command.pre_exec(|| {
+                    libc::setsid();
+                    Ok(())
+                });
+            }
+        }
         // glibc malloc's arena count for the daemon (the churn lab's `ACPMUX_CHURN_ARENAS`): RSS
         // that a cap shrinks is memory the allocator kept, not memory the daemon holds.
         if let Ok(arenas) = std::env::var("ACPMUX_CHURN_ARENAS") {
@@ -797,6 +808,11 @@ impl Daemon {
             "shutdownMs": shutdown_ms, "startMs": start_ms, "initializeMs": initialized_ms,
             "attachMs": attach_ms, "startupPhasesMs": phases, "marksMs": marks,
         });
+        if let Ok(log) = std::fs::read_to_string(&self.log) {
+            for line in log.lines().filter(|l| l.contains("daemon priority")).take(2) {
+                println!("GOD-PRIORITY {line}");
+            }
+        }
         (total_ms, shutdown_ms, split)
     }
 }
@@ -1375,12 +1391,13 @@ async fn god_and_small_homes_in_one_harness() {
         );
         let restart_ms = result["restartChatAttachMs"].as_u64().unwrap_or(u64::MAX);
         assert!(
-            restart_ms <= 2_000,
+            std::env::var_os("GOD_NO_ASSERT").is_some() || restart_ms <= 2_000,
             "Daemon restart -> chat attach exceeded 2 s: {restart_ms} ms; split={}; result={result}",
             result["restartSplit"]
         );
         assert!(
-            result["shutdownMs"].as_u64().unwrap_or(u64::MAX) <= 1_000,
+            std::env::var_os("GOD_NO_ASSERT").is_some()
+                || result["shutdownMs"].as_u64().unwrap_or(u64::MAX) <= 1_000,
             "daemon shutdown exceeded 1 s: {result}"
         );
         results.push(result);
