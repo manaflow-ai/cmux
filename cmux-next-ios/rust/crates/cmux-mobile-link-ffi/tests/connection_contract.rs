@@ -272,8 +272,14 @@ fn every_protocol_version_matches_and_names_its_old_peer_tests() {
         for g in guards {
             let file = g[0].as_str().unwrap();
             let func = g[1].as_str().unwrap();
-            let src = std::fs::read_to_string(crates_dir().join(file))
-                .unwrap_or_else(|_| panic!("{name}: {file} is gone"));
+            let path = crates_dir().join(file);
+            let mut src = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("{name}: {file} is gone"));
+            // scripts/cmux-next/move-inline-tests.py moves a module's tests to its
+            // sibling FILE_tests.rs; a guard naming the module still finds them there.
+            let stem = path.file_stem().unwrap().to_string_lossy();
+            if let Ok(tests) = std::fs::read_to_string(path.with_file_name(format!("{stem}_tests.rs"))) {
+                src.push_str(&tests);
+            }
             assert!(src.contains(&format!("fn {func}(")), "{name}: {file} lost fn {func}");
         }
     }
