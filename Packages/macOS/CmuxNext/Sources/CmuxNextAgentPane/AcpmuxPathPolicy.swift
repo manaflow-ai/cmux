@@ -228,10 +228,18 @@ nonisolated enum AcpmuxPathPolicy {
                     // (feature-flows walk 46238585289: a Customize chat at launch read only
                     // "transport.path_invalid", naming neither).
                     let reason = scope.agentHome == nil ? noStartFolderReason : agentHomeUnmadeReason
-                    let workspaceFolder = scope.fillCwd.map { fill in
-                        noProject ? "\(fill) (no project asked)" : canonical(fill).map { homeOrAbove($0) ? "\($0) (the home folder or above)" : $0 } ?? "\(fill) (gone)"
-                    } ?? "none"
-                    let agentHomeText = scope.agentHome.map { "\($0.workspace) not made" } ?? "unknown (no workspace holds the chat)"
+                    var workspaceFolder = "none"
+                    if let fill = scope.fillCwd {
+                        if noProject {
+                            workspaceFolder = fill + " (no project asked)"
+                        } else if let real = canonical(fill) {
+                            workspaceFolder = homeOrAbove(real) ? real + " (the home folder or above)" : real
+                        } else {
+                            workspaceFolder = fill + " (gone)"
+                        }
+                    }
+                    var agentHomeText = "unknown (no workspace holds the chat)"
+                    if let agentHome = scope.agentHome { agentHomeText = agentHome.workspace + " not made" }
                     logger.error("agent pane start refused: \(reason, privacy: .public), workspace folder \(workspaceFolder, privacy: .public), agent-home \(agentHomeText, privacy: .public)")
                     return .failure(Refusal(error: .pathInvalid, requestID: id, method: method, reason: reason))
                 }
