@@ -153,4 +153,4 @@ jobs:
           name: cloud-mvp-nightly-readback
           path: ${{ runner.temp }}/cloud-mvp-nightly-readback
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report

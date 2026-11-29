@@ -146,4 +146,4 @@ jobs:
             cmux-vm-image-out/*.qcow2.sha256
             cmux-vm-image-out/qcow2-export*
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report

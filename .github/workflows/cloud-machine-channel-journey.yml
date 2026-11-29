@@ -123,7 +123,7 @@ jobs:
           name: machine-channel-journey-baseline
           path: ${{ runner.temp }}/cloud-journey/baseline-test-team/journey.json
           if-no-files-found: ignore
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
       # Only a baseline with no failed step is kept: a red one (a staging capacity miss) would hide a regression,
       # and so a rollback, from every push for the rest of the hour; the next push runs it again instead.
       - name: Is this baseline green

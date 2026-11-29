@@ -1513,7 +1513,7 @@ jobs:
         with:
           name: base-autofix-own-exports
           path: ${{ runner.temp }}/base-autofix-own-exports.txt
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           if-no-files-found: error
 
   # When the ghostty gitlink moves, pins its GhosttyKit checksum

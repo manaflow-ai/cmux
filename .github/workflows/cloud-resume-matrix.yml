@@ -276,7 +276,7 @@ jobs:
             ${{ runner.temp }}/resume-matrix/**/journey.json
             ${{ runner.temp }}/resume-matrix/**/summary.md
           if-no-files-found: warn
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
   table:
     needs: [machine, machine-day]
@@ -308,4 +308,4 @@ jobs:
         with:
           name: resume-matrix
           path: ${{ runner.temp }}/samples
-          retention-days: 3
+          retention-days: 3  # retention-class: report

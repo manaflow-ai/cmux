@@ -2714,7 +2714,7 @@ jobs:
         with:
           name: tooling-tests-passed-${{ github.run_attempt }}
           path: ${{ runner.temp }}/tooling-reuse/tooling-passed.json
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           if-no-files-found: ignore
 
   # One writer per shared answer (Leo, 2026-11-28: "> scheduled job hit GitHub's shared rate limit"): each base push

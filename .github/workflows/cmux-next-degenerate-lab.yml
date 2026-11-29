@@ -330,7 +330,7 @@ jobs:
         with:
           name: ${{ needs.plan.outputs.key }}
           path: ${{ runner.temp }}/degenerate-lab-marker
-          retention-days: 2
+          retention-days: 2  # retention-class: rerun
 
       - name: Fail on a failed run
         if: steps.merge.outputs.status != '0'

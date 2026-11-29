@@ -135,5 +135,5 @@ jobs:
             artifacts/ios-sim/ui-video.mp4
             artifacts/ios-sim/SUMMARY.md
             artifacts/ios-sim/ui-tests-failures.txt
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           if-no-files-found: warn

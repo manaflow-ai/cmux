@@ -1049,7 +1049,7 @@ jobs:
         with:
           name: cmux-next-media-context
           path: ${{ runner.temp }}/context/context.json
-          retention-days: 3
+          retention-days: 3  # retention-class: report
       - name: Mint the dispatch's cmux-bot token
         id: cmux-bot-token
         if: ${{ vars.CMUX_BOT_APP_ID != '' }}

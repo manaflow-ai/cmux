@@ -2637,7 +2637,7 @@ jobs:
           name: ${{ needs.tree-preflight.outputs.reuse_key }}
           path: ${{ runner.temp }}/ci-job-pass
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
 
   publish-ref-notice:

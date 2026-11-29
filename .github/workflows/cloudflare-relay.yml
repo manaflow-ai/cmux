@@ -209,7 +209,7 @@ jobs:
           name: cmux-cloudflare-relay-edge-hashes-${{ github.sha }}
           path: ${{ runner.temp }}/edge-hashes
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # The built Worker under `wrangler dev`, driven over its wire by tests/relay_do_behavior.mjs: the
       # Router and both Durable Objects as the runtime runs them, which `cargo test` cannot reach. Without

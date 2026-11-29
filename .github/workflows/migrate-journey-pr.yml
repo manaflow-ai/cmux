@@ -340,4 +340,4 @@ jobs:
             ${{ runner.temp }}/migrate-ssh-host/sshd.log
             ${{ runner.temp }}/migrate-journey/home-*/.cmux/migrate/**
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report

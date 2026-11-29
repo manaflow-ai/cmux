@@ -540,7 +540,7 @@ jobs:
         with:
           name: CCmuxAppFFI.xcframework
           # A universal run's artifact is what a stable release downloads; it publishes no release to keep it.
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           path: ${{ runner.temp }}/dist/*
           if-no-files-found: error
 

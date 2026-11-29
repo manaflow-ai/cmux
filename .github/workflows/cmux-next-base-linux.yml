@@ -199,7 +199,7 @@ jobs:
         with:
           name: base-green-${{ matrix.job }}
           path: ${{ runner.temp }}/green-tip
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           if-no-files-found: error
       - name: Name the merges since the last green tip
         if: failure()
