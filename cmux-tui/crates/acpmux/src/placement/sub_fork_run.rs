@@ -296,9 +296,16 @@ pub async fn job_main() -> anyhow::Result<()> {
     tokio::io::AsyncReadExt::read_to_end(&mut tokio::io::stdin(), &mut input).await?;
     let mut stdout = tokio::io::stdout();
     match serde_json::from_slice::<Job>(&input) {
-        Ok(job) if job.command.is_some() => {
-            run_job(&job, &super::run_vm_shell::ShellHarness, &mut stdout).await?
-        }
+        // A run VM's command: no harness login stays on this work VM ([`super::work_vm_login`]).
+        // A failed scrub answers an error before any output, so the caller runs the command on
+        // the agent VM and deletes this fork.
+        Ok(job) if job.command.is_some() => match super::work_vm_login::scrub() {
+            Ok(_) => run_job(&job, &super::run_vm_shell::ShellHarness, &mut stdout).await?,
+            Err(e) => {
+                let line = Frame::Error(format!("workload.login_scrub_failed: {e}")).line();
+                stdout.write_all(line.as_bytes()).await?
+            }
+        },
         Ok(job) => run_job(&job, &acpmux_harness(), &mut stdout).await?,
         Err(e) => {
             stdout.write_all(Frame::Error(format!("not a job: {e}")).line().as_bytes()).await?
