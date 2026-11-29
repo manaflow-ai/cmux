@@ -175,6 +175,9 @@ pub(super) mod page_rule;
 pub(super) mod reader;
 #[path = "inbox_restore.rs"]
 mod restore;
+#[path = "inbox_shown.rs"]
+mod shown;
+pub(crate) use shown::address_of_shown;
 #[path = "inbox_ride_along.rs"]
 mod ride_along;
 #[path = "inbox_surge.rs"]
@@ -766,19 +769,6 @@ fn display_sender(sender: &Value, fallback: &str) -> String {
     }
 }
 
-/// The address an authenticated sender's shown name decorates: `HOST/NAME (label: L)` is this
-/// daemon's text around the session's address (`display_sender_name`), never a part of it, and
-/// an agent that replies to the name its inbox showed sends to that whole string (2026-11-29,
-/// leo-relay's reply to `lane-host-b/... (label: ...)` bounced `mesh.unknown_recipient`).
-/// None when `shown` carries no such suffix. A self-declared label is never mapped: it is no
-/// address this daemon vouched for.
-pub(crate) fn address_of_shown(shown: &str) -> Option<&str> {
-    let inner = shown.strip_suffix(')')?;
-    let at = inner.rfind(" (label: ")?;
-    let address = &inner[..at];
-    (!address.is_empty() && !address.contains(' ')).then_some(address)
-}
-
 fn display_sender_name(sender: &Value, fallback: &str) -> String {
     if let Some(name) = relayed_name(sender) {
         return name;
@@ -792,8 +782,6 @@ fn display_sender_name(sender: &Value, fallback: &str) -> String {
     match (label, declared, authenticated) {
         (Some(label), true, false) if token => label.to_owned(),
         (Some(label), true, false) => format!("{label} (self-declared, unauthenticated)"),
-        // A label that is the name itself adds nothing but a string that reads as an address and
-        // is none (`address_of_shown`).
         (Some(label), true, true) if fallback.is_empty() || label == fallback => label.to_owned(),
         (Some(label), true, true) => format!("{fallback} (label: {label})"),
         // A session with a given name reads by it, with the name it was known by
