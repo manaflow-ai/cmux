@@ -2292,6 +2292,52 @@ fn a_tab_moves_to_a_pane_named_alone() {
     assert!(!sent.iter().any(|s| s["request"]["operation"] == "tab.move"), "{sent:?}");
 }
 
+/// `tab_create_terminal {after}` makes the tab in the pane of the `after` tab, moves it
+/// right after that tab and focuses it (Leo, ask-9a479b69cf: "open the tab right after
+/// your existing tab"); with a pane named too, it is refused before anything is sent.
+#[test]
+fn a_tab_created_after_a_tab_lands_right_after_it_focused() {
+    let pane = "pane_00000000000000000000000000000007";
+    let screen = "screen_00000000000000000000000000000008";
+    let workspace = "ws_00000000000000000000000000000009";
+    let anchor = "tab_00000000000000000000000000000001";
+    let created = "tab_00000000000000000000000000000002";
+    let record = json!({"id": pane, "pane_id": pane, "index": 2, "screen_id": screen,
+                        "workspace_id": workspace, "tab_id": created});
+    let fake = Fake { resource_result: Some(record), ..Fake::default() };
+    let mut server = Server::new(fake, None);
+    let result = server
+        .call(&json!({"name": "tab_create_terminal",
+                       "arguments": {"after": anchor, "name": "sudo"}}))
+        .expect("a tool result");
+    assert_ne!(result["isError"], true, "{result}");
+    let sent = server.backend.sent.borrow();
+    let operations: Vec<&str> =
+        sent.iter().filter_map(|s| s["request"]["operation"].as_str()).collect();
+    let at = |operation: &str| {
+        operations.iter().position(|o| *o == operation).unwrap_or_else(|| panic!("{sent:?}"))
+    };
+    assert!(at("tab.create_terminal") < at("tab.move"), "{operations:?}");
+    assert!(at("tab.move") < at("tab.focus"), "{operations:?}");
+    let create = &sent[at("tab.create_terminal")]["request"]["params"];
+    assert!(create.get("after").is_none(), "{create}");
+    assert_eq!(create["name"], "sudo", "{create}");
+    let moved = &sent[at("tab.move")]["request"]["params"];
+    assert_eq!(moved["destination_pane"], pane, "{moved}");
+    assert_eq!(moved["index"], 3, "{moved}");
+    drop(sent);
+
+    let fake = Fake { resource_result: Some(json!({"id": pane})), ..Fake::default() };
+    let mut server = Server::new(fake, None);
+    let result = server
+        .call(&json!({"name": "tab_create_terminal",
+                       "arguments": {"after": anchor, "pane": pane}}))
+        .expect("a tool result");
+    assert_eq!(result["isError"], true, "{result}");
+    let sent = server.backend.sent.borrow();
+    assert!(!sent.iter().any(|s| s["request"]["operation"] == "tab.create_terminal"), "{sent:?}");
+}
+
 /// `open` puts a file in one call: below this chat it splits this pane down and opens the
 /// file with that pane as the target; without the app it says so instead of opening
 /// nothing (tests/tool-evals open-r16b: 2 to 4 steps an open before).
