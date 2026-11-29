@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { DNS_SCOPE_PATH, DNS_SMOKE_COMMAND, dnsCheckProblems, dnsScopeUnits, MACHINE_HEALTH_DIR, resolverBakeCommand } from "../scripts/cmux-vm-image/dns";
+import { DNS_SCOPE_PATH, DNS_SMOKE_COMMAND, dnsCheckProblems, dnsScopeUnits, MACHINE_HEALTH_DIR, resolverBakeCommand, SECOND_PROVIDER_DROP_IN } from "../scripts/cmux-vm-image/dns";
 import { runChild } from "./helpers/run-child";
 
 // cmux-dns-check runs against stubs of systemctl, journalctl, getent and tailscale on PATH and a
@@ -266,6 +266,17 @@ async function scope(g: Guest) {
   });
   return { code: r.status, stdout: r.stdout, calls: readFileSync(g.log, "utf8").trim().split("\n").filter(Boolean) };
 }
+
+describe("second resolver operator", () => {
+  test("appends after the provider's servers: no empty DNS= reset, sorted after 60- and 62-", () => {
+    const text = dnsScopeUnits()[SECOND_PROVIDER_DROP_IN];
+    expect(SECOND_PROVIDER_DROP_IN).toBe("/etc/systemd/resolved.conf.d/65-cmux-dns-second-provider.conf");
+    expect(text).toContain("[Resolve]\nDNS=1.1.1.1 1.0.0.1\n");
+    expect(text.split("\n").filter((l) => /^DNS=\s*$/.test(l))).toEqual([]);
+    expect(["60-freestyle-vms.conf", "62-cmux-dns-scope.conf", path.basename(SECOND_PROVIDER_DROP_IN)].sort().at(-1)).toBe(path.basename(SECOND_PROVIDER_DROP_IN));
+    expect(resolverBakeCommand()).toContain("systemctl try-reload-or-restart systemd-resolved.service");
+  });
+});
 
 describe("cmux-dns-scope", () => {
   test("parses; the units run it from the provider's drop-in, resolv.conf and the stub", async () => {
