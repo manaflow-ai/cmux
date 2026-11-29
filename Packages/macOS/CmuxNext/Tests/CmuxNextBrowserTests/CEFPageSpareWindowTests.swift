@@ -160,7 +160,7 @@ extension CEFSparePageSuites {
             #expect(SpareSpy.log.contains("thaw 101 devtools"), "the frozen placeholder is thawed")
             #expect(SpareSpy.activated.contains(101), "and made Chromium's active tab")
             for _ in 0..<50 { await Task.yield() }
-            #expect(SpareSpy.loads.isEmpty, "no load before Chromium answered the thaw")
+            #expect(SpareSpy.loads.isEmpty, "no load before Chromium answered the thaw: log \(SpareSpy.log) stacks \(SpareSpy.loadStacks)")
 
             await Self.thawAnswers(runtime, 101)
             #expect(SpareSpy.loads.map(\.browser) == [101], "the address loads once, after the thaw's answer")

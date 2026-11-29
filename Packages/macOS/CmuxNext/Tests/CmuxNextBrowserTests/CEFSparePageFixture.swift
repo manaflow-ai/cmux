@@ -123,6 +123,7 @@ nonisolated enum SpareSpy {
     nonisolated(unsafe) static var nextBrowser: Int32 = 30
     /// Every page-state call in order: `freeze <b>`, `thaw <b>` (either freeze path), `move <b>`, `activate <b>`, `load <b>`.
     nonisolated(unsafe) static var log: [String] = []
+    nonisolated(unsafe) static var loadStacks: [String] = []
     /// What `cmux_shim_tab_set_frozen` answers (1: the renderer-path freeze took the page).
     nonisolated(unsafe) static var setFrozenAnswer: Int32 = 1
     nonisolated(unsafe) static var forkAPI: Int32 = 27
@@ -156,6 +157,7 @@ nonisolated enum SpareSpy {
         activated = []
         closed = []
         loads = []
+        loadStacks = []
         log = []
         webAuthnModes = []
         createWindowCalls = 0
@@ -201,6 +203,7 @@ nonisolated enum SpareSpy {
         let loadURL: @convention(c) (Int32, UnsafePointer<CChar>?) -> Void = { browser, url in
             SpareSpy.loads.append((browser, url.map { String(cString: $0) } ?? ""))
             SpareSpy.log.append("load \(browser)")
+            SpareSpy.loadStacks.append("rt=\(SpareSpy.runtime.map { String(UInt(bitPattern: ObjectIdentifier($0).hashValue), radix: 16) } ?? "nil") " + Thread.callStackSymbols.prefix(10).joined(separator: " | "))
         }
         let setFrozen: @convention(c) (Int32, Int32) -> Int32 = { browser, frozen in
             guard SpareSpy.setFrozenAnswer == 1 else { return 0 }
