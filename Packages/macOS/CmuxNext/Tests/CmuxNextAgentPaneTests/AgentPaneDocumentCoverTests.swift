@@ -334,6 +334,11 @@ struct AgentPaneDocumentCoverTests {
         #expect(kept == 0, "a kept cover over a document that drew nothing checked \(kept) times in 400 ms")
         #expect(view.loadingView.superview === view, "the give-up showed a document that drew nothing")
         #expect(view.loadingView.awaitsGiveUp, "the give-up stopped waiting")
+        // The page answers its handshake (cmux#68955: then it is running, and only its paint report was lost): the
+        // wait ends with no timer, the checks start again and the page shows.
+        view.model.hasHandshake = true
+        try await Self.settle(.seconds(5)) { view.model.hasPainted }
+        #expect(view.model.hasPainted, "a kept cover whose page answered its handshake never checked again")
     }
 
     /// The real thing on real WebKit: the page's web content process is killed (`_killWebContentProcess`, what app

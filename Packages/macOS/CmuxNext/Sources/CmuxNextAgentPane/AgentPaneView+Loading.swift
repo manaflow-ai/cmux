@@ -30,7 +30,10 @@ public final class AgentPaneLoadingView: NSView {
     /// relaunch), and its `pane.painted` may then never come. Seen unpainted at ``silentChecks``
     /// checks in a row, the page counts as painted and shows as it is: like the pane's
     /// other covers (`PanePaintHold.limit`, the launch image), it never stays for good. Out of
-    /// sight (a parked spare, a hidden tab, a window ordered out) it waits.
+    /// sight (a parked spare, a hidden tab, a window ordered out) it waits with no timer, until a
+    /// sight change (``sightMayHaveChanged()``) finds the pane seen: a check that looked again every
+    /// interval woke the idle app for as long as a pane stayed unseen (cmux20-bench, 2026-11-29:
+    /// `agentPane.paintCheck` 0.49/s of the app's 3.41/s).
     var paintCheckInterval: Duration = .seconds(4) {
         didSet { if onGiveUp != nil { schedulePaintCheck() } }
     }
@@ -54,6 +57,13 @@ public final class AgentPaneLoadingView: NSView {
     var openTiming: AgentPaneOpenTiming?
     /// Reports an open still unpainted at ``AgentPaneOpenTiming/notLoadedAfter``.
     let openTimingTimer = DemandTimer(owner: "agentPane.openTiming")
+    /// The checks stopped out of sight: the next sight change that finds the pane seen starts them.
+    private var waitsForSight = false
+    /// The give-up kept the cover over a document that drew nothing: it waits for that document's
+    /// first frame (``rearmWhenDocumentPaints(_:_:)``), with no timer.
+    private var waitsForDocument = false
+    /// Says when the pane may have come into sight: its window, occlusion, or it or an ancestor shown or hidden.
+    private let sightProbe = AgentPaneVisibilityProbe(frame: .zero)
     /// Whether the page's bridge is up: it answered the handshake, so it speaks for itself.
     var pageIsAlive: (@MainActor () -> Bool)?
     /// Whether this cover may show the busy mark. Every loading chat shows it (cmux#48605); only a
@@ -70,7 +80,7 @@ public final class AgentPaneLoadingView: NSView {
     #if DEBUG || CMUX_BENCH_HOOKS
     var isLeaving: Bool { leaving }
     /// Whether the give-up (``giveUpWhenSeenUnpainted(_:)``) is still armed.
-    var awaitsGiveUp: Bool { onGiveUp != nil }
+    var awaitsGiveUp: Bool { onGiveUp != nil || waitsForDocument }
     /// Whether the mark's delay runs: a timer that will wake the main thread and put the mark in this view.
     var markIsPending: Bool { markTimer.isScheduled }
     /// Whether a paint check's deadline is armed: a timer that will wake the main thread.
@@ -89,6 +99,8 @@ public final class AgentPaneLoadingView: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.progressIndicator)
         setAccessibilityLabel(Self.label)
+        sightProbe.onChange = { [weak self] in self?.sightMayHaveChanged() }
+        addSubview(sightProbe)
     }
 
     @available(*, unavailable)
@@ -146,6 +158,31 @@ public final class AgentPaneLoadingView: NSView {
         onGiveUp = giveUp
         seenUnpainted = 0
         sawAlive = false
+        waitsForDocument = false
+        schedulePaintCheck()
+    }
+
+    /// The give-up kept the cover over a document that drew nothing: `rearm` runs once, at the first of `page`'s
+    /// document drawing its first frame (the page host's native probe) or the page answering its handshake
+    /// (`answered`, which keeping the cover depends on too), in place of a check every interval until either came.
+    func rearmWhenDocumentPaints(
+        _ page: PageWebView, answered: (@escaping @MainActor () -> Void) -> Void, _ rearm: @escaping @MainActor () -> Void
+    ) {
+        waitsForDocument = true
+        let fire: @MainActor () -> Void = { [weak self] in
+            guard let self, waitsForDocument else { return }
+            waitsForDocument = false
+            rearm()
+        }
+        page.whenPainted { fire() }
+        answered(fire)
+    }
+
+    /// The pane may have come into sight (``sightProbe``, or the pane moved to another superview): checks
+    /// stopped out of sight start again once it is seen.
+    func sightMayHaveChanged() {
+        guard waitsForSight, onGiveUp != nil, !leaving, superview != nil, paneIsSeen else { return }
+        waitsForSight = false
         schedulePaintCheck()
     }
 
@@ -171,6 +208,8 @@ public final class AgentPaneLoadingView: NSView {
             giveUp()
             return
         }
+        // Out of sight it waits with no timer: a sight change starts the checks again.
+        guard paneIsSeen else { waitsForSight = true; return }
         schedulePaintCheck()
     }
 
@@ -205,6 +244,8 @@ public final class AgentPaneLoadingView: NSView {
         guard superview != nil, !leaving else { return }
         paintTimer.cancel()
         onGiveUp = nil
+        waitsForSight = false
+        waitsForDocument = false
         pageIsAlive = nil
         hideMark()
         leaving = true
@@ -280,7 +321,9 @@ extension AgentPaneView {
             if page != nil { documentCover.gaveUp(kept: kept) }
             if kept {
                 loadingLogger.error("agent pane page did not report its first paint in sight and its document drew nothing; keeps its loading state session=\(self.model.sessionId ?? "none", privacy: .public)")
-                armPaintGiveUp()
+                // Checked again once the document draws or the page answers, not on a timer until then.
+                guard let page else { armPaintGiveUp(); return }
+                loadingView.rearmWhenDocumentPaints(page, answered: { [weak self] fire in self?.model.onHandshake = { [weak self] in self?.model.onHandshake = nil; fire() } }) { [weak self] in self?.armPaintGiveUp() }
                 return
             }
             loadingLogger.error("agent pane page did not report its first paint in sight; showing it")
