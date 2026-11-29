@@ -8,8 +8,7 @@
 
 use cmux_layout_reducer::tab_drag_ghost::{
     self as ghost, GhostLayout, GhostMotion, LifecycleEvent, Phase, Point, Rect, Spring,
-    SpringParameters,
-    WindowCandidate,
+    SpringParameters, WindowCandidate,
 };
 
 #[repr(C)]
@@ -427,13 +426,4 @@ pub extern "C" fn cmux_tab_drag_lifecycle_step(
         restore: u8::from(s.restore),
         release: u8::from(s.release),
     }
-}
-
-/// Field-for-field equality of two motions (`TabDragGhostMotion: Equatable`).
-#[unsafe(no_mangle)]
-pub extern "C" fn cmux_tab_drag_ghost_motion_eq(
-    a: CmuxTabDragGhostMotion,
-    b: CmuxTabDragGhostMotion,
-) -> u8 {
-    u8::from(a == b)
 }

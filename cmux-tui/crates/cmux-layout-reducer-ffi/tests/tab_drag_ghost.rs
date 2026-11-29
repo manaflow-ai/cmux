@@ -14,7 +14,13 @@ fn params(response: f64, damping_fraction: f64) -> CmuxTabDragSpringParameters {
 }
 
 fn motion() -> CmuxTabDragGhostMotion {
-    cmux_tab_drag_ghost_motion_new(rect(10.0, 20.0, 100.0, 30.0), 0.0, 0, params(0.25, 0.9), params(0.3, 1.0))
+    cmux_tab_drag_ghost_motion_new(
+        rect(10.0, 20.0, 100.0, 30.0),
+        0.0,
+        0,
+        params(0.25, 0.9),
+        params(0.3, 1.0),
+    )
 }
 
 #[test]
@@ -24,7 +30,7 @@ fn new_motion_rests_at_its_rect() {
     assert_eq!(p.rect, rect(10.0, 20.0, 100.0, 30.0));
     assert_eq!((p.cardness, p.opacity, p.scale, p.settled), (0.0, 1.0, 1.0, 1));
     assert_eq!(m.has_preview, 1);
-    assert_eq!(cmux_tab_drag_ghost_motion_eq(m, motion()), 1);
+    assert_eq!(m, motion());
 }
 
 #[test]
@@ -42,7 +48,7 @@ fn jump_target_moves_then_settles() {
             CmuxTabDragPoint { x: 0.0, y: 0.0 },
         );
     }
-    assert_eq!(cmux_tab_drag_ghost_motion_eq(m, start), 0);
+    assert_ne!(m, start);
     assert_eq!(m.target_rect, rect(200.0, 220.0, 300.0, 200.0));
     let mut frames = 0;
     while unsafe { cmux_tab_drag_ghost_motion_step(&mut m, 1.0 / 120.0) } == 1 {
@@ -93,7 +99,10 @@ fn layout_matches_the_rust_rule() {
     assert_eq!(l.card, want.card.into());
     assert_eq!(l.pivot, want.pivot.into());
     let pt = CmuxTabDragPoint { x: 50.0, y: 40.0 };
-    assert_eq!(cmux_tab_drag_ghost_on_screen_point(l, pt), want.on_screen_point(Point::new(50.0, 40.0)).into());
+    assert_eq!(
+        cmux_tab_drag_ghost_on_screen_point(l, pt),
+        want.on_screen_point(Point::new(50.0, 40.0)).into()
+    );
     let g = cmux_tab_drag_ghost_grab_point(rect(10.0, 20.0, 100.0, 30.0), grab, tab);
     assert!((g.x - 22.0).abs() < 1e-9 && (g.y - 28.0).abs() < 1e-9);
 }

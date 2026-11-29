@@ -1372,7 +1372,6 @@ void cmux_tab_drag_ghost_motion_set_has_preview(CmuxTabDragGhostMotion *state,
 uint8_t cmux_tab_drag_ghost_motion_step(CmuxTabDragGhostMotion *state, double dt);
 void cmux_tab_drag_ghost_motion_snap(CmuxTabDragGhostMotion *state);
 CmuxTabDragGhostPresented cmux_tab_drag_ghost_motion_presented(CmuxTabDragGhostMotion state);
-uint8_t cmux_tab_drag_ghost_motion_eq(CmuxTabDragGhostMotion a, CmuxTabDragGhostMotion b);
 CmuxTabDragGhostLayout cmux_tab_drag_ghost_layout(
     CmuxTabDragGhostMotion state, CmuxTabDragPoint card_size, double inset,
     CmuxTabDragPoint grab_offset, CmuxTabDragPoint tab_size);
