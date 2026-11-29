@@ -3915,6 +3915,7 @@ dependencies = [
  "cmux-url-input",
  "cmux-usage-patterns",
  "crossbeam-channel",
+ "fancy-regex 0.16.2",
  "flate2",
  "fs4",
  "futures-util",
