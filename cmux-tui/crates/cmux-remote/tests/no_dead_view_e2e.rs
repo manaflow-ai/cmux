@@ -319,7 +319,7 @@ async fn run_once(scale: usize, snapshot_resume: bool) -> Run {
                     "-c".into(),
                     concat!(
                         "stty -echo; printf 'READY\\n'; ",
-                        "while IFS= read -r n mark done_file; do ",
+                        "while read -r n mark done_file; do ",
                         "sleep 0.3; ",
                         "yes 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde ",
                         "| head -c \"$n\"; ",
