@@ -20,6 +20,7 @@
 
 pub mod chief_names;
 pub mod computer;
+pub mod computer_lease;
 pub mod engine;
 pub mod model_menu;
 pub mod names;
@@ -82,6 +83,21 @@ pub const OPS: &[&str] = &[
     "computerSection",
     "computerNote",
     "computerPoll",
+    // computer lease
+    "computerLeaseCurrent",
+    "computerLeasePerform",
+    "computerLeaseRun",
+    "computerLeaseNotHeld",
+    "computerLeaseInUse",
+    "computerLeaseInput",
+    "computerLeaseApply",
+    "computerMachineKey",
+    "computerTrimmedReason",
+    "computerMachineName",
+    "computerMachineGone",
+    "computerAttached",
+    "computerMachineStatus",
+    "computerAgentActs",
 ];
 
 /// Runs `chief_settings.NAME`.
@@ -110,6 +126,7 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         "controlLine" | "computerSection" | "computerNote" | "computerPoll" => {
             computer::call(name, request)
         }
+        name if computer_lease::OPS.contains(&name) => computer_lease::call(name, request),
         _ => Err(OpError::Unknown),
     }
 }
