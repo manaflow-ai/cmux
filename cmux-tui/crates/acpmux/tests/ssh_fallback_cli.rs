@@ -476,9 +476,11 @@ fn an_ssh_that_cannot_log_in_leaves_the_delivery_queued_until_it_can() {
     });
     assert!(matches!(queued["status"].as_str(), Some("queued" | "delivering")), "{queued}");
     assert_eq!(pair.turns(), before, "nothing reached B");
-    // ssh works again: the next attempt carries it.
+    // ssh works again: the next attempt carries it, once the host's carry cool-down after the
+    // refused one has run out (`server/ssh_carry.rs` COOLDOWN_FIRST, 60 s; #53719). A 60 s wait
+    // here ended with it, so the carry that delivers it came just after the test gave up.
     fs::remove_file(pair.dir.join("fail")).unwrap();
-    let delivered = within(60, "delivered once ssh works", || {
+    let delivered = within(120, "delivered once ssh works", || {
         let v = pair.status(&id);
         (v["status"] == "delivered").then_some(v)
     });
