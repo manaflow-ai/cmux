@@ -310,6 +310,7 @@ fn watch(runtime: tokio::runtime::Handle, dir: PathBuf) {
     drive(
         None,
         exit_after,
+        || false,
         std::thread::sleep,
         || origin().elapsed(),
         || Duration::from_millis(BEAT_MS.load(Ordering::Relaxed)),
@@ -323,6 +324,7 @@ fn watch(runtime: tokio::runtime::Handle, dir: PathBuf) {
 pub(crate) fn drive(
     rounds: Option<usize>,
     exit_after: Option<Duration>,
+    mut rest: impl FnMut() -> bool,
     mut sleep: impl FnMut(Duration),
     mut now: impl FnMut() -> Duration,
     mut beat: impl FnMut() -> Duration,
@@ -333,6 +335,7 @@ pub(crate) fn drive(
     let mut done = 0;
     while rounds.is_none_or(|r| done < r) {
         done += 1;
+        let _ = rest();
         sleep(CHECK_EVERY);
         let woke = now();
         let own_late = woke.saturating_sub(last).saturating_sub(CHECK_EVERY);

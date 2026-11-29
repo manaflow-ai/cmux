@@ -182,6 +182,22 @@ pub(crate) fn serve_tick(accepting: bool) {
     }
 }
 
+pub(crate) struct AcceptBeat {
+    last: std::time::Instant,
+}
+
+impl AcceptBeat {
+    pub(crate) fn due(&mut self, now: std::time::Instant) -> bool {
+        self.last = now;
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn at(last: std::time::Instant) -> Self {
+        Self { last }
+    }
+}
+
 /// The width every beat is padded to, so each write covers the whole of the one before.
 const BEAT_WIDTH: usize = 127;
 

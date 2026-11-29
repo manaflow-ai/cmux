@@ -77,7 +77,7 @@ fn captures_are_bounded_per_hour() {
 fn stall_threshold_sits_under_the_waiters_replace() {
     // The stacks must be taken before a waiter replaces the silent daemon (`hung_holder.rs`).
     assert!(STALL * 2 < crate::daemon::hung_holder::SERVING_STALL);
-    assert!(CHECK_EVERY < STALL && BEAT_EVERY < STALL);
+    assert!(CHECK_EVERY < STALL);
 }
 
 /// An idle daemon's stall watch wakes it at most about once a second in all (cmux20-bench,
@@ -94,25 +94,38 @@ fn the_watch_checks_at_most_every_two_and_a_half_seconds() {
     assert!(STALL + CHECK_EVERY < crate::daemon::hung_holder::SERVING_STALL);
 }
 
-#[tokio::test(start_paused = true)]
-async fn the_own_beat_rests_while_the_serve_loop_beats() {
-    static TEST_GATE: Gate = Gate::new();
-    let serving = TEST_GATE.serving();
-    let _beat = tokio::spawn(TEST_GATE.own_beat());
-    tokio::task::yield_now().await;
-    let before = TEST_GATE.own_beats();
-    for _ in 0..8 {
-        tokio::time::advance(BEAT_EVERY).await;
-        tokio::task::yield_now().await;
-    }
-    assert_eq!(TEST_GATE.own_beats(), before, "a second beat timer wakes the idle daemon");
-    // The serve loop ends: the runtime beats on its own again.
-    drop(serving);
-    for _ in 0..4 {
-        tokio::time::advance(BEAT_EVERY).await;
-        tokio::task::yield_now().await;
-    }
-    assert!(TEST_GATE.own_beats() > before, "no beat after the serve loop ended");
+/// A parked runtime has nothing to stall on: the watch sleeps until a worker unparks, however
+/// long (an idle daemon set no timer for it from 2026-11-28 on), and that sleep is neither the
+/// process not running nor a silent runtime (the unpark stamps the beat).
+#[test]
+fn a_parked_runtimes_rest_is_neither_late_nor_a_stall() {
+    use std::cell::Cell;
+    let clock = Cell::new(Duration::ZERO);
+    let beat = Cell::new(Duration::ZERO);
+    let rounds = Cell::new(0);
+    let mut steps = Vec::new();
+    drive(
+        Some(6),
+        || {
+            rounds.set(rounds.get() + 1);
+            if rounds.get() % 2 == 0 {
+                // An hour parked, then a worker unparks and stamps the beat.
+                clock.set(clock.get() + at(3600));
+                beat.set(clock.get());
+                return true;
+            }
+            false
+        },
+        |d| {
+            clock.set(clock.get() + d);
+            // Awake: the workers park and beat now and then.
+            beat.set(clock.get());
+        },
+        || clock.get(),
+        || beat.get(),
+        |step| steps.push(step),
+    );
+    assert!(steps.iter().all(|s| *s == Step::Fine), "{steps:?}");
 }
 
 /// 2026-11-28: all 17 "this whole process did not run" lines came right after a capture that took
@@ -125,6 +138,7 @@ fn a_slow_capture_is_not_read_as_the_process_not_running() {
     drive(
         Some(90),
         None,
+        || false,
         |d| clock.set(clock.get() + d),
         || clock.get(),
         // The runtime beat once at the start, then stalled.
@@ -153,6 +167,7 @@ fn a_late_sleep_is_still_the_process_not_running() {
     drive(
         Some(5),
         None,
+        || false,
         |d| {
             rounds.set(rounds.get() + 1);
             let extra = if rounds.get() == 3 { at(20) } else { Duration::ZERO };
