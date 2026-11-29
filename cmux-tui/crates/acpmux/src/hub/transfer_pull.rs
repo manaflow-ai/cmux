@@ -488,7 +488,7 @@ impl Hub {
         // Values the source holds for names a start here lacks (`session move --send-env`,
         // `transfer_secrets.rs`), asked over the circuit, never the hub: in the in-process finish
         // only, whose `envAsk` it checks again.
-        let offered = self.pull_offers(&mut *pages, transfer_id, body, &env_lacking).await;
+        let offered = self.pull_offers(&mut pages, transfer_id, body, &env_lacking).await;
         if let Some(values) = offered.to_finish() {
             finish.set(crate::chat_secrets::MOVE_FIELD, values);
             finish.set("envAsk", body.get("envAsk").cloned().unwrap_or(Value::Null));
