@@ -1,5 +1,6 @@
 public import CmuxNextCloud
 public import Foundation
+import os
 
 extension AcpmuxEnvironment {
     /// This Mac's connections in order (`_acpmux/connections`, cmux-tui/docs/model-connections.md), for
@@ -33,16 +34,34 @@ extension AcpmuxEnvironment {
 }
 
 extension AcpmuxHost {
-    /// Joins the Settings startup path and gives readiness plus the connection read five seconds
-    /// together. Cancellation ends only this caller's wait on shared daemon startup.
+    /// Joins the Settings startup path, then reads the connections. Cancellation ends only this
+    /// caller's wait on shared daemon startup.
     public func readyCloudConnections() async -> [CloudSetup.Connection]? {
         await readyCloudCredentialConnections()?.connections
     }
 
+    /// How long the read waits for acpmux to be ready (``readyEnvironment()``): a loaded Mac's daemon is waited out,
+    /// as the host's own lookup is (#28083). One 5 s deadline over readiness and the read together came back unread
+    /// on a Mac at load 63-73 on 15 cores, though the read itself answers in tens of milliseconds, and the Cloud start
+    /// that asked went on with no connection and ended "aren't routed through the Cloud service" (cmux#66059).
+    nonisolated static let cloudConnectionsReadyWait: Duration = .seconds(30)
+    /// The read's own deadline once acpmux is ready.
+    nonisolated static let cloudConnectionsReadDeadline: Duration = .seconds(10)
+
     package func readyCloudCredentialConnections() async -> CloudAgentCredentials.ConnectionState? {
-        try? await withAgentPaneDeadline(.seconds(5), label: "cloud connections") {
-            let environment = try await self.readyEnvironment()
-            return await environment.cloudCredentialConnections(deadline: nil)
+        let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.cloud")
+        let began = ContinuousClock.now
+        let environment: AcpmuxEnvironment
+        do {
+            environment = try await withAgentPaneDeadline(Self.cloudConnectionsReadyWait, label: "cloud connections ready") { try await self.readyEnvironment() }
+        } catch {
+            logger.error("cloud connections unread: acpmux not ready after \(began.duration(to: .now), privacy: .public): \(String(describing: error), privacy: .public)")
+            return nil
         }
+        let read = try? await withAgentPaneDeadline(Self.cloudConnectionsReadDeadline, label: "cloud connections") {
+            await environment.cloudCredentialConnections(deadline: nil)
+        }
+        if read == nil { logger.error("cloud connections unread: the read failed or missed its deadline after \(began.duration(to: .now), privacy: .public)") }
+        return read
     }
 }
