@@ -193,10 +193,20 @@ pub(super) enum Row {
 /// [`READER_STALL`] ends at its next line, whatever the total, as its own bound would; one under
 /// it is still served, so a cheap read's answer always goes out. Waiting for the total to pass
 /// this first let a hundred readers that never read hold it all, past a 768 MiB memory ceiling
-/// (duress bigchat leg, 2026-11-26): the total is now what the gauge reports against.
-pub(super) const TOTAL_BYTE_BOUND: usize = 1 << 30;
+/// (duress bigchat leg, 2026-11-26).
+///
+/// Past this total a stalled reader keeps only [`STALLED_SHARE`]: a fair share each still let
+/// a hundred never-read readers of three big chats hold 214 MB under the 4 MiB share, about 2 MB
+/// each (an attach's page and the live records after it), half the daemon's memory, and the
+/// daemon's workers waited in the kernel's memory.high throttle while `ls` took 3 s (duress bigchat
+/// leg, 2026-11-29). So what stalled readers hold together is this bound plus
+/// [`STALLED_SHARE`] each, whatever their number; a reader taking lines is never cut by it.
+pub(super) const TOTAL_BYTE_BOUND: usize = 64 << 20;
 /// What a connection whose reader is stalled ([`READER_STALL`]) may hold.
 pub(super) const FAIR_SHARE: usize = 4 << 20;
+/// What a stalled reader may hold while every queue together is past [`TOTAL_BYTE_BOUND`]: a
+/// cheap read's answer and a few live records still fit.
+pub(super) const STALLED_SHARE: usize = 256 << 10;
 /// How long a reader over [`FAIR_SHARE`] may take nothing before it is ended.
 /// One that is taking lines is slow, not stuck, and keeps its connection up to its own bound: on
 /// cosmic-gray the cut fell on the app's coordinator chats mid-replay, each cut cost a re-attach of
@@ -475,9 +485,7 @@ impl Shared {
         // ceiling, and every answer waited on it (duress bigchat leg, 2026-11-26). So what never-read
         // readers hold is their fair share each for at most the stall bound; one that is taking
         // lines keeps its own bound.
-        let over_total = |state: &State| {
-            state.held + size > self.fair_share && state.progress_at.elapsed() >= self.reader_stall
-        };
+        let over_total = |state: &State| self.stalled_over(state, state.held + size);
         if state.held + size > self.bound || over_total(state) {
             state.settle();
         }
@@ -545,11 +553,22 @@ impl Shared {
             return true;
         }
         state.settle();
-        if state.held > self.fair_share && state.progress_at.elapsed() >= self.reader_stall {
+        if self.stalled_over(&state, state.held) {
             self.end_overrun(&mut state, false, 0, self.fair_share);
             return true;
         }
         false
+    }
+
+    /// Whether a reader that would hold `held` is stalled past what it may hold: over its fair
+    /// share, or over [`STALLED_SHARE`] while every queue together is past the total bound.
+    fn stalled_over(&self, state: &State, held: usize) -> bool {
+        if state.progress_at.elapsed() < self.reader_stall {
+            return false;
+        }
+        held > self.fair_share
+            || (held > STALLED_SHARE.min(self.fair_share)
+                && state.pool.load(Ordering::Relaxed) > self.total_bound)
     }
 
     fn queue_line(state: &mut State, mut line: Line, lane: Lane) {
