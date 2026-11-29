@@ -147,3 +147,52 @@ fn the_successor_gets_this_daemons_flags_but_not_its_fds() {
     .to_vec();
     assert_eq!(handover_args(&args), ["acp", "daemon", "run", "--take-over", "--memory", "--dev"]);
 }
+
+/// The swap names its caller from the record the updater left (`update_caller.rs`), in its log
+/// words and in the host's restart ledger file; with none (an older updater), "caller unknown".
+#[test]
+fn the_swap_names_who_asked_in_its_line_and_ledger_row_or_caller_unknown() {
+    let home = tempfile::tempdir().unwrap();
+    let installed = Path::new("/home/u/.local/bin/acpmux");
+    let now = std::time::SystemTime::now();
+    let older = caller_of_swap(
+        home.path(),
+        &home.path().join(".acpmux"),
+        "the installed path was replaced",
+        installed,
+        now,
+    );
+    assert_eq!(older, "caller unknown");
+
+    let asker = crate::update_caller::UpdateCaller {
+        host: "host-a".into(),
+        tool: "host update".into(),
+        session: None,
+        from: Some("b1".into()),
+        to: Some("b2".into()),
+    };
+    let stamp = cmux_process::Command::new("sh")
+        .args(["-c", &asker.stamp_script()])
+        .env("HOME", home.path())
+        .status()
+        .unwrap();
+    assert!(stamp.success());
+    let asked = caller_of_swap(
+        home.path(),
+        &home.path().join(".acpmux"),
+        "the installed path was replaced",
+        installed,
+        now,
+    );
+    assert_eq!(asked, "asked by host-a host update, from b1 to b2");
+
+    let ledger = std::fs::read_to_string(crate::update_caller::ledger_path(home.path())).unwrap();
+    let rows: Vec<serde_json::Value> =
+        ledger.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(rows.len(), 2, "{ledger}");
+    assert_eq!(rows[0]["who"], "caller unknown");
+    assert_eq!(rows[1]["who"], "host-a host update");
+    assert_eq!(rows[1]["step"], "exe swap");
+    let why = rows[1]["why"].as_str().unwrap();
+    assert!(why.contains("/home/u/.local/bin/acpmux") && why.ends_with("from b1 to b2"), "{why}");
+}
