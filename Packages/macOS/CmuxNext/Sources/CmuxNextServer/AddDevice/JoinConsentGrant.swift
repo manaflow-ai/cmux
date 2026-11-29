@@ -1,4 +1,5 @@
 public import Foundation
+import os
 
 /// SECURITY: what makes a grant stale where its bytes go out (round 15 P1). A grant takes a ticket when it
 /// starts; the Labs switch moving or a settings load invalidates every older one, and the line writes a
