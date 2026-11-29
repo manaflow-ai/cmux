@@ -271,7 +271,7 @@ name = "Chat index and transcripts (Rust)"
 paths = ["cmux-tui/crates/cmux-chat-index"]
 situations = ["persisted-format"]
 benches = ["chat-size", "transcript-shifts"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-chat-index"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-chat-index", "cargo test --manifest-path cmux-tui/Cargo.toml --release -p cmux-chat-index --test scale_stress -- --exact at_scale_budgets"]
 
 [[area]]
 name = "Agent chat transcript (web)"
