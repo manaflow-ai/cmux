@@ -703,13 +703,7 @@ impl Peer {
             timings.ping_every,
         );
         ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        // A quiet link (`Peer::link_quiet`) waits `quiet_ping_every` after a pong for its next
-        // ping, not `ping_every`: `resting` is that wait past `ping_every`, set by the pong and
-        // cleared by the next frame. It is not the peer's silence, so every check of silence
-        // below takes it off: once the ping goes out the link is checked exactly as a busy one
-        // (a dead quiet link drops `resting` later than a busy one, 1.5 s at the defaults). A
-        // request, or any frame but a pong, puts the link back on `ping_every` at once.
-        // `rested_in_gap` is the most it rested within the gap the budget learns from next.
+        // What a quiet link rests past `ping_every` (`Peer::quiet_rest`): off every silence below.
         let mut resting = Duration::ZERO;
         let mut rested_in_gap = Duration::ZERO;
         let mut last_frame = tokio::time::Instant::now();
@@ -1170,7 +1164,7 @@ impl Peer {
                     // Nor a gap this process was starved through (`peer_starved.rs`).
                     let starved_now = std::time::Instant::now();
                     let gap = gap.saturating_sub(crate::peer_starved::global().within(starved_now, gap));
-                    // Nor the wait a quiet link rested between its pings.
+                    // Nor a quiet link's rest.
                     let gap = gap.saturating_sub(std::mem::replace(&mut rested_in_gap, resting));
                     let (was, silence) = self.with_silence(|b| {
                         let was = b.current();
@@ -1240,8 +1234,7 @@ impl Peer {
                     }
                     frame_gap = frame_gap.max(last_frame.elapsed());
                     last_frame = tokio::time::Instant::now();
-                    // A frame ends a quiet link's rest: back on `ping_every` until a pong finds it
-                    // quiet again (below).
+                    // A frame ends a rest.
                     if !std::mem::take(&mut resting).is_zero() {
                         ping.reset_after(timings.ping_every);
                     }
@@ -1293,17 +1286,10 @@ impl Peer {
                                 replacing_since = None;
                                 silence_due = None;
                             }
-                            // Every ping answered on a quiet link: the next waits `quiet_ping_every`.
-                            if let (Some(every), Some(rtt)) = (timings.quiet_ping_every, rtt)
-                                && pinged.is_empty()
-                                && replacing.is_none()
-                                && wake_probe.is_none()
-                                && rtt + every < crate::peer_paths::DOUBT_AFTER
-                                && self.link_quiet()
-                            {
-                                ping.reset_after(every);
-                                resting = every.saturating_sub(timings.ping_every);
-                                rested_in_gap = rested_in_gap.max(resting);
+                            let settled = pinged.is_empty() && replacing.is_none() && wake_probe.is_none();
+                            if let Some(rest) = self.quiet_rest(rtt, settled) {
+                                ping.reset_after(timings.ping_every + rest);
+                                (resting, rested_in_gap) = (rest, rested_in_gap.max(rest));
                             }
                             continue;
                         }
@@ -1530,10 +1516,11 @@ impl Peer {
                     }
                     // Before the frame is marked: a link a wake check drops never had it.
                     check_wake!();
-                    // A request on a resting link: its ping goes out now, so the request is
-                    // checked as on a busy link (the rest stays off its silence until a frame).
+                    // A request on a resting link: its ping goes out now, and the link is
+                    // silent from here, never from before the rest (the request's 2 s bound).
                     if !resting.is_zero() {
                         ping.reset_immediately();
+                        resting = resting.min(last_frame.elapsed());
                     }
                     // Read before the write: a large frame's write is not the peer's silence.
                     let silent = heard.as_ref().map_or(last_frame.elapsed(), |h| h.silent().min(last_frame.elapsed())).min(reader.reading());

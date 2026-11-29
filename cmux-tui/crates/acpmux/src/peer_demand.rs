@@ -231,6 +231,21 @@ impl Peer {
         }
     }
 
+    /// On a pong that answered every ping (`settled`: no replacement or wake check running),
+    /// how much longer than `ping_every` the next ping waits: `quiet_ping_every - ping_every`
+    /// when the link is quiet ([`Self::link_quiet`]) and that pace, plus the round trip `rtt`,
+    /// stays inside `peer_paths::DOUBT_AFTER` (the path is not doubted for a ping it skipped).
+    ///
+    /// `serve` takes the rest off every silence it measures, so once the ping goes out the link
+    /// is checked exactly as a busy one: a quiet link that dies is found the rest later (1.5 s
+    /// at the defaults), a link in use at the same instant as before. A request on a resting
+    /// link sends its ping at once, and any frame but a pong ends the rest.
+    pub(super) fn quiet_rest(&self, rtt: Option<Duration>, settled: bool) -> Option<Duration> {
+        let every = self.timings.quiet_ping_every?;
+        let quiet = settled && rtt? + every < crate::peer_paths::DOUBT_AFTER && self.link_quiet();
+        quiet.then(|| every.saturating_sub(self.timings.ping_every))
+    }
+
     /// Whether the ready link has gone unused for [`IDLE_CLOSE_AFTER`] and closes now
     /// (`serve`, on its ping tick).
     pub(super) fn idle_due(&self) -> bool {
