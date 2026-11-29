@@ -144,7 +144,6 @@
   overflow: hidden;
   color: var(--agent-text);
   text-overflow: ellipsis;
-  white-space: nowrap;
   font-family: var(--font-mono);
 }
 
@@ -356,8 +355,9 @@
 }
 
 .acpmux-inspector-perf-label {
-  max-width: 240px;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: var(--font-mono);
 }

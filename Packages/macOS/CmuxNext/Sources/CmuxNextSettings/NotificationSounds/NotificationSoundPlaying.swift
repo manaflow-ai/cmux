@@ -19,8 +19,12 @@ public protocol NotificationSoundPlaying: AnyObject {
     /// `NSSound(named:)` cannot find) and `notifications.sounds.maxSeconds` (0: each sound plays to
     /// its end).
     func use(files: [String: URL], maxSeconds: Double)
+
+    /// `notifications.sounds.volume` moved from `old` to `new`: a sound still playing follows it now.
+    func retune(from old: Double, to new: Double)
 }
 
 extension NotificationSoundPlaying {
     public func use(files: [String: URL], maxSeconds: Double) {}
+    public func retune(from old: Double, to new: Double) {}
 }

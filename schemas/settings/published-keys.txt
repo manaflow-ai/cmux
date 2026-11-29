@@ -33,10 +33,12 @@ agentPane.display.inspector.placement
 agentPane.display.layout.composer
 agentPane.display.layout.header
 agentPane.display.layout.messages
+agentPane.display.liveLineTokens
 agentPane.display.minimap
 agentPane.display.modelChipIcon
 agentPane.display.modelPickerOrder
 agentPane.display.modelPickerStyle
+agentPane.display.ownHarnessUpdatesOnly
 agentPane.display.pinnedPlan
 agentPane.display.presentation
 agentPane.display.promptCoach
@@ -70,6 +72,7 @@ agentPane.display.thinking.jumpButton
 agentPane.display.thinking.shimmer
 agentPane.display.thinking.shimmerBand
 agentPane.display.thinking.shimmerPeriod
+agentPane.display.thinking.shimmerSteps
 agentPane.display.transcriptLook
 agentPane.display.transcriptTokens
 agentPane.display.transcriptView
@@ -96,6 +99,7 @@ agentPane.showDictation
 agentPane.showMachineLoadWarnings
 agentPane.spellChecking
 agentPane.zoom
+agents.additionalDirectories
 agents.appControl
 agents.autoRetry.attempts
 agents.autoRetry.capacityFallbackAfter
@@ -129,6 +133,12 @@ agents.coldWake.compactAboveTokens
 agents.coldWake.enabled
 agents.commitAttribution
 agents.defaultPermissionMode
+agents.defaults.claude.effort
+agents.defaults.claude.model
+agents.defaults.codex.effort
+agents.defaults.codex.model
+agents.env
+agents.envExclude
 agents.guidance.claude
 agents.guidance.codex
 agents.guidance.otherAgents
@@ -139,11 +149,22 @@ agents.mcpServers.enabled
 agents.modelRouter.model
 agents.promptCache
 agents.promptSuggestions
+agents.providers.claude.args
+agents.providers.claude.env
+agents.providers.claude.home
+agents.providers.claude.path
+agents.providers.codex.args
+agents.providers.codex.env
+agents.providers.codex.home
+agents.providers.codex.path
+agents.sandbox.mode
+agents.sandbox.network
 agents.subsessions.answerQuestions
 agents.subsessions.enabled
 agents.subsessions.maxChildren
 agents.subsessions.maxDepth
 agents.subsessions.maxRunning
+agents.titles.model
 agents.trust.autoTrust
 agents.trust.ownOrgs
 agents.trust.projectRoots
@@ -333,6 +354,7 @@ appearance.wallpaperLighting
 appearance.wallpaperTint
 browser.agentMouse.maxMoveMs
 browser.agentMouse.motion
+browser.agents.openSignedOut
 browser.builtInAdBlocker
 browser.customSearchEngine.search
 browser.customSearchEngine.suggest
@@ -513,6 +535,7 @@ experiments.attachmentTypeIcons
 experiments.browserProfileCard
 experiments.chatInstantUnderLoad
 experiments.chatWidgets
+experiments.chat_render_pipeline
 experiments.cloudDiskBar
 experiments.cloudToggle
 experiments.compactionThresholdInsight
@@ -522,6 +545,7 @@ experiments.composerHatGroups
 experiments.composerV2
 experiments.eventsAsToolCalls
 experiments.expandedEditsEstimate
+experiments.feed
 experiments.foldSummaryCounts
 experiments.forum
 experiments.forumCallCard
@@ -586,7 +610,9 @@ imessage.automationSkipped
 imessage.enabled
 labs.agentCustomization
 labs.appStore
+labs.automations
 labs.bundledCodexAppServer
+labs.chatMultiplayer
 labs.classicHome
 labs.commentThreads
 labs.connectionsUpcoming
@@ -650,6 +676,7 @@ markdown.theme
 media.pictureInPicture.enabled
 mobile.allowIPhoneConnections
 mobile.autoApprovePhones
+mobile.siteDataHandoff
 mobile.terminalSizing
 mobile.terminalSizingOrder
 models.spreadUsage
@@ -789,6 +816,7 @@ sidebar.priorityView.showIdle
 sidebar.priorityView.shown
 sidebar.priorityView.statusWords
 sidebar.profileMenu.style
+sidebar.relativeTimestamps
 sidebar.sectionLook
 sidebar.sections.hidden
 sidebar.sections.order
@@ -984,6 +1012,7 @@ ui.reducedBackgrounds
 updates.automatic
 updates.channel
 updates.checkAutomatically
+updates.checkExtensions
 updates.checkIntervalSeconds
 updates.daemon
 updates.downloadAutomatically
@@ -1001,7 +1030,9 @@ updates.quietHours
 updates.showFeatureTips
 updates.showWhatsNew
 updates.web
+updates.webCas
 updates.whatsNewInstall
+window.settingsPresentation
 window.titlebar
 window.titlebarButtons
 window.trafficLightClearance

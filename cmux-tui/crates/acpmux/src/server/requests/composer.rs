@@ -80,7 +80,8 @@ pub(super) async fn handle(
         return hub.composer_set(&s, surface, text, params.get("images"), &conn.label());
     }
     if m == method::MUX_DRAFT_GET {
-        let mut answer = json!({"sessionId": s.id, "draft": s.meta().composer_draft});
+        let mut answer =
+            json!({"sessionId": s.id, "draft": s.read_meta(|m| m.composer_draft.clone())});
         // The draft's attachments, asked for (`hub/draft_attachments.rs`): an older page never
         // asks, and an older daemon never answers them, so the page knows to keep its own.
         if params.get("attachments").and_then(Value::as_bool) == Some(true) {
@@ -108,10 +109,10 @@ pub(super) async fn handle(
                 object.insert("held".to_owned(), json!(held));
             }
         }
-        if let Some(text) = text {
-            if let Some(object) = answer.as_object_mut() {
-                object.insert("draft".to_owned(), json!(hub.set_composer_draft(&s, text)?));
-            }
+        if let Some(text) = text
+            && let Some(object) = answer.as_object_mut()
+        {
+            object.insert("draft".to_owned(), json!(hub.set_composer_draft(&s, text)?));
         }
         return Ok(answer);
     }
@@ -149,7 +150,7 @@ pub(super) fn on_accepted(
 async fn bookmarks(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Value, RpcError> {
     let s = hub.resolve(session_key(params)?)?;
     if m == method::MUX_BOOKMARK_GET {
-        let marks: Vec<u64> = s.meta().bookmarks.iter().copied().collect();
+        let marks: Vec<u64> = s.read_meta(|m| m.bookmarks.clone()).iter().copied().collect();
         return Ok(json!({"sessionId": s.id, "bookmarks": marks}));
     }
     let seq = params

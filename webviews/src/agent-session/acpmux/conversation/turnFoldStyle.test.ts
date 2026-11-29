@@ -223,10 +223,41 @@ test("New since you looked goes above a Worked for with no reply after it, at th
   expect(shown.indexOf(SINCE_DIVIDER)).toBe(shown.indexOf(`${WORKED}-p`) - 1);
 });
 
-test("New since you looked stays under a reply the person read", () => {
+test("New since you looked rides the Worked for above a reply the person read", () => {
   const shown = ids(drawn("codex", new Set(), [prompt, work("w1", 1_000, 1), say("a", 50_000, "Done."), end, since]));
-  expect(shown.indexOf(SINCE_DIVIDER)).toBeGreaterThan(shown.indexOf("a"));
-  expect(shown.indexOf(`${WORKED}-p`)).toBeLessThan(shown.indexOf("a"));
+  expect(shown.indexOf(SINCE_DIVIDER)).toBe(shown.indexOf(`${WORKED}-p`) - 1);
+});
+
+// Leo, 2026-11-29: "ok i just saw "8 new messages" settle in between two of my steered messages instead
+// of going on the closest worked for. new or old, doesn't matter".
+const steer = (id: string, at: number): AcpmuxRow => ({
+  id,
+  version: 1,
+  at,
+  kind: "user",
+  text: `steer ${id}`,
+  steer: "landed",
+});
+
+test("New since you looked between two steers goes on the closest Worked for", () => {
+  const rows = [
+    prompt,
+    work("w1", 1_000, 2),
+    say("n1", 10_000, NOTE),
+    steer("u1", 11_000),
+    since,
+    steer("u2", 12_000),
+    work("w2", 20_000, 3),
+    say("a", 50_000, "Done."),
+    end,
+  ];
+  for (const folds of [new Set<string>(), opened]) {
+    // The steers too (`drawn` leaves user rows out): no steer may sit between the line and Worked for.
+    const shown = ids(turnView(rows, folds, { now: 70_000, agentFamily: "codex" }));
+    const at = shown.indexOf(SINCE_DIVIDER);
+    expect(at).toBeGreaterThan(-1);
+    expect(shown[at + 1]?.startsWith(WORKED)).toBe(true);
+  }
 });
 
 // Leo, 2026-11-11: "Background command completed. Do those not count as the f-ing works for?"
@@ -239,7 +270,7 @@ const shellEnd = (id: string, at: number, state: "completed" | "stopped" | "fail
 });
 
 for (const family of ["claude", "codex", "gemini", "muse"])
-  test(`${family}: a background command that finished or stopped folds under Worked for`, () => {
+  test(`${family}: a background command that finished or stopped is the composer hat's, never a transcript row`, () => {
     const rows = [
       prompt,
       work("w1", 1_000, 2),
@@ -252,10 +283,15 @@ for (const family of ["claude", "codex", "gemini", "muse"])
     const closed = drawn(family, new Set(), rows);
     const worked = closed.find((row) => row.kind === WORKED)!;
     expect(ids(closed.filter((row) => row.kind !== "turnSummary"))).toEqual([worked.id, "a"]);
-    // Opened, they draw in their places among the work.
+    // By default the composer hat's line says those ends, and the transcript draws none of them,
+    // opened or not (Leo, 2026-11-25: "what if we simply put it into the composer hat and iddnt put
+    // it into the transcript?"; backgroundRuns.ts hatSaysEnd, #56287).
+    // Opened, the fold shows the work around them, and the reply stays after it.
     const opened = ids(drawn(family, new Set([worked.id]), rows));
-    expect(opened.indexOf("bg1")).toBeGreaterThan(opened.indexOf(worked.id));
-    expect(opened.indexOf("bg2")).toBeLessThan(opened.indexOf("a"));
+    expect(opened).not.toContain("bg1");
+    expect(opened).not.toContain("bg2");
+    expect(opened.indexOf("w1")).toBeGreaterThan(opened.indexOf(worked.id));
+    expect(opened.indexOf("w2")).toBeLessThan(opened.indexOf("a"));
   });
 
 test("a background command that failed stays in sight beside the closed Worked for", () => {

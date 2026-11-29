@@ -42,7 +42,7 @@ import type { CapacityWaitState } from "./capacityWait";
 import type { VideoInfo } from "./composer/videoAttachments";
 import type { AttachmentSource } from "./attachments";
 import type { HarnessIconSpec } from "../shared/harnessIcons";
-import type { ChatUnavailable } from "./chatUnavailable";
+import type { ChatOpenRefusal, ChatUnavailable } from "./chatUnavailable";
 import type { ChatPresence, Participant } from "./multiplayer/participants";
 import { editedPaths } from "./toolPaths";
 import type { PermissionClientState } from "./permissions/protocol";
@@ -280,6 +280,12 @@ export type AcpmuxBackgroundRun = {
   /// ended when they all ended alike: a run of only those reads "N subagents stopped".
   subagents?: number;
   subagentEnd?: "finished" | "stopped" | "disconnected" | "failed";
+  /// How many members are rows the harness wrote into the turn (backgroundRuns.ts `harnessWork`),
+  /// each folded as a tool call is: task notifications, messages from other agents (an inbox relay
+  /// counts its messages) and subagents' "Report from" lines.
+  notifications?: number;
+  messages?: number;
+  reports?: number;
   rows: string[];
 };
 
@@ -355,6 +361,9 @@ export type PromptDelivery = {
   /// acpmux is starting or reconnecting: the pane holds the prompt and sends it once acpmux answers
   /// (sendWhenReady.ts). The row says "Sending when ready".
   waitingForHost?: boolean;
+  /// The chat's Cloud machine is paused and this send wakes it (cloudWake.ts): the row says "Waking the
+  /// machine…" at once, and the prompt goes once the chat is back (startingSends.ts `withWakingPrompts`).
+  waitingForMachine?: boolean;
   hop?: PromptDeliveryHop;
   /// The refusal's code and acpmux's reason (`trust.pending`): the failure's cause, which the card's
   /// words and actions follow (sendFailure.ts). `error` is the refuser's own words, for Details.
@@ -492,6 +501,11 @@ export type AcpmuxTurnRetry = {
   host?: string;
   /// When the harness tries again, epoch ms (acpmux adds the harness's delay to its own clock).
   retryAt?: number;
+  /// What the live line says (hub/turn_retry.rs `retry_line`): a full or rate-limited model, or one
+  /// out of reach.
+  line?: "busy" | "unavailable";
+  /// How long the retries go on before the live line says so, ms from the first.
+  showAfterMs?: number;
 };
 
 /// The client's row that carries the running turn's retries (direct.ts): kind "typing", so no
@@ -511,6 +525,11 @@ export type ClaimCheck = {
 /// The chat a fork came from, on the fork's "Forked from" notice row (direct.ts `forked`): its
 /// session, and its title as the row's text names it (conversation/ForkedFromLine.tsx links it).
 export type ForkedFrom = { parentId: string; chat: string };
+
+/// The person's own prompt (typed here or on another of their devices), not another agent's
+/// message, a task's result or harness bookkeeping: what prompt recall and the scroll rail keep.
+export const sentByPerson = (row: AcpmuxRow) =>
+  row.kind === "user" && !row.incoming && !row.received && !row.untyped && row.from === undefined;
 
 export type AcpmuxRow = {
   id: string;
@@ -835,6 +854,9 @@ export type AcpmuxRow = {
   doingSendSession?: string;
   doingDraft?: boolean;
   untimed?: boolean;
+  /// The live line under a running turn's "Working for" header (turns.ts `shapeLiveTurn`,
+  /// `sentHeader`): that header says what the chat waits on, so the line does not say it again.
+  headed?: boolean;
   /// The live line's turn, by its prompt's row id (conversation/thinkingVerbs.ts): kept from send to
   /// the echo, so the line's verb stays one word for the whole turn.
   verbKey?: string;
@@ -882,6 +904,9 @@ export type AcpmuxRow = {
   /// with `end_turn`) and runs next: accepted, drawn inside that turn (turnStart.ts
   /// ``continuesTurn``), with no mark of its own.
   continues?: boolean;
+  /// A hidden prompt row that opens the turn acpmux carried the person's unread steer into: the row
+  /// id of that steer, which keeps its place in the turn before (direct.ts `openCarriedTurn`).
+  carries?: string;
   /// The summary of a turn a prompt sent now ended, not Stop or Esc (direct.ts): the turn goes on
   /// under that prompt, so it draws no "You stopped after" (conversation/turns.ts).
   continued?: boolean;
@@ -1458,6 +1483,8 @@ export type AcpmuxSnapshot = {
     branch?: string;
     worktree?: string;
     title?: string;
+    /** Where the title came from (acpmux `titleSource`): `kept` is a fork's, the name its chat showed. */
+    titleSource?: string;
     name?: string;
     /** The name it was given (acpmux `displayName`, "Mango"): the header shows it first. */
     displayName?: string;
@@ -1562,6 +1589,10 @@ export type AcpmuxSnapshot = {
   /// Composer only: this new chat's first send starts it on a Cloud machine (Cloud picked as where
   /// it runs, `cloud.startChat`), not on this Mac. That machine decides the chat's start mode.
   startsOnCloud?: true;
+  /// Composer only: Auto is picked as where this new chat runs, and its first send may start it on a
+  /// Cloud machine. Its model picker is Cloud's (cloudAgentPick.ts), as with Cloud picked: one pick for
+  /// Cloud and Auto, apart from This Mac's; where Auto runs it here, it starts on that same pick.
+  cloudPicker?: true;
   /// Composer only, with `startsOnCloud`: the permission mode picked for that Cloud start
   /// (cloudModePick.ts), which the send carries (`CloudStart.mode`).
   cloudStartMode?: string;
@@ -1723,6 +1754,15 @@ export type AcpmuxSnapshot = {
       effort?: string;
       modelSource?: StartSource;
       effortSource?: StartSource;
+      /** The person's own level (Settings row, else saved pick) that `model` does not offer, so the
+       * chat starts on `effort` instead: shown on the chip, never dropped quietly (Leo 2026-11-28:
+       * "Never silently change the model when reasoning effort is unsupported; show the
+       * incompatibility and keep the human's choice."). */
+      effortUnfit?: { effort: string; model: string };
+      /** New Tab's own start model when it differs from `model`: the same chain without the saved
+       * default a pick in a chat rewrites (Leo 2026-11-27: "it should purely just be new tab").
+       * Empty when nothing below that pick names a model. */
+      newTab?: { model?: string; modelSource?: StartSource };
     };
     /** A profile from the chat's folder (`<folder>/.cmux/harnesses/<id>.toml`), with its state:
      * enabled, waiting for the user's Enable, waiting for the folder's Trust answer, or broken
@@ -1788,6 +1828,7 @@ export type AcpmuxSnapshot = {
   /** A `cmux://session/<id>` link named this session and the daemon has none: the pane says so
    * instead of showing another chat. Unset once a session is selected. */
   missingSession?: string;
+  openRefusal?: ChatOpenRefusal;
   /** Why `missingSession` is not here: deleted, or on a machine that is not connected (or still
    * connecting, which the pane shows as loading). chatUnavailable.ts. */
   unavailable?: ChatUnavailable;
@@ -2218,6 +2259,16 @@ function openThoughtBody(text: string, width: number): number {
     after = !title;
   }
   return height;
+}
+
+/// A notice's row (rows/NoticeRow.tsx, conversation.css `.cv-notice`): the one-line row, and for a long text (an
+/// error's reason) its 20px lines with the row's air around them, so the reason is never cut off.
+function noticeHeight(text: string, width: number): number {
+  const line = toolRowHeight();
+  if (!text) return line;
+  if (openedPrepared.size > 256) openedPrepared.clear();
+  const lines = textHeight(text, Math.max(80, width), openedPrepared, undefined, 20 * chromeScale);
+  return Math.max(line, lines + line - 22 * chromeScale);
 }
 
 /// A shell call the reader opened (`useRowDisclosure`, ToolRow.tsx): the fold's gap over its Shell
@@ -2805,6 +2856,10 @@ export const isStatusRow = (row: AcpmuxRow | undefined) =>
 /// row, hidden bookkeeping included, and rowLayoutLinearity.test.ts counts those reads.
 const isIncomingLine = (kind: string | undefined) => kind === "message" || kind === "notice";
 const isStatusKind = (row: AcpmuxRow) =>
+  // A notice ("Forked from <chat>", a fork's start failing) is one quiet `.cv-tools` line (rows/NoticeRow.tsx):
+  // flush under a reply's footer row and beside the other lines, as "Background task finished" is. As a block it
+  // stood 24 from both neighbours and two fork notices stood a block apart (Lucas, 2026-11-28).
+  row.kind === "notice" ||
   row.kind === "backgroundTask" ||
   row.kind === SUBAGENT_DONE ||
   row.kind === SUBAGENT_STARTED ||
@@ -3162,8 +3217,8 @@ function fallbackRowHeight(
   // WorkflowCard: head, metadata, latest line, progress bar and focus line.
   if (row.kind === WORKFLOW_CARD) return finish(124);
   if (row.kind === SUBAGENT_ROW) return finish(row.status === "last" || row.status === "only" ? 56 : 48);
-  // Empty child copy is measured on mount; start with two body lines.
-  if (row.kind === SUBAGENT_EMPTY) return finish(2 * metrics().lineHeight);
+  // Empty child copy (blank while loading, one line after) is one body line.
+  if (row.kind === SUBAGENT_EMPTY) return finish(metrics().lineHeight);
   // The 27px disclosure line, and the live status lines in its place.
   // The running turn's line as its last row is the footer's slot (footerRow(), conversation.css
   // `.cv-worked.is-below`; transcriptGrid.ts MARK_FOOTER_SLOT), so the end-of-turn swap keeps its place.
@@ -3726,6 +3781,8 @@ function measuredRowHeight(
   if (row.incoming?.kind === "hidden") return finish(0);
   // A finished step of only quiet thoughts draws nothing (conversation/ThoughtRow.tsx).
   if (onlyQuietThoughts(row)) return finish(0);
+  // A notice is one `.cv-tools` line (rows/NoticeRow.tsx), never Markdown: it wraps a long text on 20px lines.
+  if (row.kind === "notice") return finish(noticeHeight(row.text ?? "", width));
   if (!row.text) return fallbackRowHeight(row, width, beforeFooter, lastTurn, actions, sessionId);
   // A prompt with only attachments in its recorded parts draws them in the strip and no bubble
   // (UserBubble.tsx `inlineAttachmentOnly`), so its text is never measured as a bubble's.

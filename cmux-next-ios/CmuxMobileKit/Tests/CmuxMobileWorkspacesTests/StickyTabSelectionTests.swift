@@ -22,7 +22,8 @@ import CmuxMobileAgentChat
         let store = AppStore.mock(tabMemory: .inMemory([:]))
         store.macConnection[mac] = .connected
         let clock = GridTestClock()
-        let source = WorkspaceTabsSource(store: store, workspaceID: "ws-cmux", sessions: AgentSessionDirectory(), clock: clock)
+        // Every pane: the default filter (#56982) hides t-docs, the browser tab these tests count.
+        let source = everyPane(WorkspaceTabsSource(store: store, workspaceID: "ws-cmux", sessions: AgentSessionDirectory(), clock: clock))
         source.opened()
         source.activate("t-zsh")
         return Rig(store: store, source: source, clock: clock)
@@ -67,7 +68,7 @@ import CmuxMobileAgentChat
         Self.publish(rig.store, without: nil)
         rig.source.refreshTabs()
         #expect(rig.source.activeTabID == "t-zsh")
-        #expect(rig.source.tabs.map(\.id) == ["t-claude", "t-zsh", "t-docs"])
+        #expect(rig.source.allTabs.map(\.id) == ["t-claude", "t-zsh", "t-docs"])
         // The tab comes back: no stale hold clock fires later.
         rig.clock.advance(by: .seconds(60))
         await Self.settle()
