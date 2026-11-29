@@ -101,8 +101,8 @@ final class CloudMachineSession {
     @ObservationIgnored var refresher: (@MainActor (_ force: Bool) async -> Void)?
     /// A resume an attach started is in flight.
     private(set) var resuming = false
-    /// A person's attach came while another resume was in flight and the platform had not yet said
-    /// `starting`: the record that says so dials (``attach(origin:)``, cmux#66354).
+    /// A person's resume is out and the platform's record does not read it started yet (``attach(origin:)``,
+    /// cmux#66354): the first record that reads starting or running dials, before the start answers.
     @ObservationIgnored private var dialOnceStarting = false
     /// Why the last attach's resume failed (localized), until the next attach.
     /// For an app link, a click's connect on a paused machine is its resume.
@@ -185,9 +185,11 @@ final class CloudMachineSession {
     /// running (cmux#66354): the relay parks a device's connect until the machine registers again
     /// (design/cloud-carrier.md), so the serve child, the tickets and the Noise handshake run while the
     /// guest restores instead of after it. A resume already in flight (a typing prewarm, a wake on focus)
-    /// dials the same way once its record reads starting (``dialOnceStarting``).
+    /// dials the same way (``dialOnceStarting``).
     func attach(origin: CloudLinkOrigin = .user) {
         if origin == .user, machine.shownStatus == .starting {
+            // The start is out already: dial once the platform's record reads it started (a dial to a
+            // machine it still reads paused is refused, `cloud.machine.paused`).
             if machine.status == .starting || machine.status == .running { return connect(origin: .user) }
             dialOnceStarting = true
             return
@@ -197,12 +199,19 @@ final class CloudMachineSession {
         guard !resuming, !disconnected, let resumer else { return }
         resuming = true
         resumeFailure = nil
+        // The start's answer comes after the provider call (vmapi), often after the guest already runs
+        // (resume matrix, 30 s pauses: answered p50 4.8 s and up to 23 s, running 3.1 s, while a dial held
+        // through the pause had the reply's first byte at 1.2 s). So a person's resume does not wait for
+        // it: the first record that reads starting or running (the machine's state push) dials, and the
+        // relay parks that connect until the guest registers.
+        if origin == .user { dialOnceStarting = true }
         // task-owner: one resume per attach; a second attach while it runs waits on it
         Task {
             defer { resuming = false }
             do {
                 try await resumer(machineID, origin)
             } catch {
+                dialOnceStarting = false
                 guard !disconnected else { return }
                 resumeFailure = CloudStrings.errorText(error)
                 return
@@ -214,6 +223,7 @@ final class CloudMachineSession {
             // synthetic running status that makes the later paused -> running edge disappear.
             // A person's attach dials now: the platform took the resume (`starting`), and the relay
             // parks the connect until the guest registers.
+            if origin == .user { dialOnceStarting = false }
             if !disconnected, origin == .user { connect(origin: .user) } else if !disconnected, !machine.status.isLive { connect() }
         }
     }
@@ -258,7 +268,7 @@ final class CloudMachineSession {
             // connect that was to start it says why (`CloudMachineStageInput`).
             // A dial that went out while a resume is still starting the machine (``attach(origin:)``) is
             // not the resume's failure: the record's running edge dials again.
-            if machine.status == .paused, machine.shownStatus != .starting, origin == .user { resumeFailure = CloudAppLinks.endedMessage(error) }
+            if machine.status == .paused, machine.shownStatus != .starting, !resuming, origin == .user { resumeFailure = CloudAppLinks.endedMessage(error) }
             showEnded(error)
             return
         }
