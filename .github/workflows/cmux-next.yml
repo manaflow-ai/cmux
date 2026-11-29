@@ -116,6 +116,8 @@ on:
       - clients/ts/cloud/src/generated.ts
       - config/vite-plus/**
       - tests/test_build_web_bundles_from.sh
+      # Why: the failure card imports it (webviews failureCopy.ts, #62023)
+      - web/services/upstreamError.ts
       - tests/test_web_bundle_key_inputs.sh
       - tests/test_web_ota_pointer.sh
       - tests/test_web_ota_publication_contract.py
@@ -515,6 +517,8 @@ on:
       - clients/ts/cloud/src/generated.ts
       - config/vite-plus/**
       - tests/test_build_web_bundles_from.sh
+      # Why: the failure card imports it (webviews failureCopy.ts, #62023)
+      - web/services/upstreamError.ts
       - tests/test_web_bundle_key_inputs.sh
       - tests/test_web_ota_pointer.sh
       - tests/test_web_ota_publication_contract.py
@@ -1398,7 +1402,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
+        with: &mint-the-cmux-bot-read-token-with
           app-id: ${{ vars.CMUX_BOT_APP_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-administration: read
@@ -1410,7 +1414,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
+        with: &mint-the-owned-pool-routing-token-with
           app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
@@ -1448,7 +1452,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
+        with: &mint-the-glaeda-read-token-with
           app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-actions: read
@@ -2358,7 +2362,7 @@ jobs:
         continue-on-error: true
         if: ${{ (steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') && steps.bun-warm.outputs.warm != 'true' && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) && steps.fsr-bun-cache.outputs.hit != 'true' }}
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
+        with: &cache-the-webviews-bun-package-cache-with
           path: ~/.bun/install/cache
           key: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/bun.lock', 'webviews/bun.lock', 'cmux-tui/frontends/web/bun.lock', 'scripts/react-doctor/bun.lock', 'agent-chat/bun.lock', 'backend/bun.lock') }}
           restore-keys: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-
@@ -2366,10 +2370,7 @@ jobs:
       - name: Cache the webviews Bun package cache (restore only off base branches)
         if: ${{ (steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') && steps.bun-warm.outputs.warm != 'true' && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ~/.bun/install/cache
-          key: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/bun.lock', 'webviews/bun.lock', 'cmux-tui/frontends/web/bun.lock', 'scripts/react-doctor/bun.lock', 'agent-chat/bun.lock', 'backend/bun.lock') }}
-          restore-keys: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-
+        with: *cache-the-webviews-bun-package-cache-with
 
       # The React Compiler's output (CMUX_VITE_TRANSFORM_CACHE, webviews/reactCompiler.mjs and
       # scripts/agent-pane/reactCompilerPlugin.mjs), the pattern cmux-tui-build-package.yml uses for the pane.
@@ -2584,11 +2585,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          permission-administration: read
-          permission-organization-self-hosted-runners: read
+        with: *mint-the-cmux-bot-read-token-with
 
       - name: Mint the owned-pool routing token
         id: route-token
@@ -2596,11 +2593,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          permission-administration: read
-          permission-organization-self-hosted-runners: read
+        with: *mint-the-owned-pool-routing-token-with
 
       - name: Mint the cmux-bot runner-read token
         id: route-token-fallback
@@ -2813,11 +2806,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          permission-administration: read
-          permission-organization-self-hosted-runners: read
+        with: *mint-the-cmux-bot-read-token-with
 
       - name: Mint the owned-pool routing token
         id: route-token
@@ -2825,11 +2814,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          permission-administration: read
-          permission-organization-self-hosted-runners: read
+        with: *mint-the-owned-pool-routing-token-with
 
       - name: Mint the cmux-bot runner-read token
         id: route-token-fallback
@@ -2951,7 +2936,10 @@ jobs:
             .github/actions/fleet-client
             scripts/ci/fleet_client_fetch.py
             scripts/ci/cmux-next-steps/fast-tier-fleet-mac-submit.sh
+            scripts/ci/reset-stale-submodules.sh
           persist-credentials: false
+      - if: ${{ vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0' }}
+        run: scripts/ci/reset-stale-submodules.sh
       - if: ${{ vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0' }}
         continue-on-error: true
         timeout-minutes: 3
@@ -3004,11 +2992,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          permission-administration: read
-          permission-organization-self-hosted-runners: read
+        with: *mint-the-cmux-bot-read-token-with
 
       - name: Mint the owned-pool routing token
         id: route-token
@@ -3016,11 +3000,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          permission-administration: read
-          permission-organization-self-hosted-runners: read
+        with: *mint-the-owned-pool-routing-token-with
 
       - name: Mint the cmux-bot runner-read token
         id: route-token-fallback
@@ -3053,11 +3033,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          permission-actions: read
-          permission-pull-requests: read
+        with: *mint-the-glaeda-read-token-with
 
       # Why: note-425
       - name: Restore the shared pool snapshot
@@ -3160,7 +3136,7 @@ jobs:
       # Why: 2026-11-24-fast-tier-2.md, note-199
       - name: Give this job its own acpmux home
         if: env.CMUX_FAST_TIER_FLEET != 'report'
-        run: |
+        run: &give-this-job-its-own-acpmux-home-run |
           home="$RUNNER_TEMP/acpmux-home"
           rm -rf "$home" && mkdir -m 700 "$home"
           echo "ACPMUX_HOME=$RUNNER_TEMP/acpmux-home" >> "$GITHUB_ENV"
@@ -3270,6 +3246,7 @@ jobs:
           CMUX_FAST_TIER_OWNED_SEED: ${{ (vars.CI_FAST_TIER_OWNED_SEED || '1') != '0' && '1' || '' }}
           CMUX_SPM_SCRATCH_SEED_EVICT: ${{ vars.CI_SPM_SCRATCH_SEED_EVICT || '1' }}
           CMUX_FAST_TIER_SECOND_SEED_ROOT: ${{ vars.CI_FAST_TIER_SECOND_SEED_ROOT }}  # passed as is: `== '0'` coerces an unset var (null) to 0 and matches
+          CMUX_FAST_TIER_THIRD_SEED_ROOT: ${{ vars.CI_FAST_TIER_THIRD_SEED_ROOT }}  # as the second's
         run: |
           python3 scripts/ci/owned_spm_scratch.py lease "$GITHUB_WORKSPACE"
           python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext
@@ -3383,7 +3360,7 @@ jobs:
       # Why: note-42
       - name: Record this pass for the same inputs
         if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-        run: |
+        run: &record-this-pass-for-the-same-inputs-run |
           mkdir -p "$RUNNER_TEMP/ci-job-pass"
           printf '%s\n' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" > "$RUNNER_TEMP/ci-job-pass/pass.txt"
 
@@ -3882,9 +3859,7 @@ jobs:
       # Why: note-45
       - name: Record this pass for the same inputs
         if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/ci-job-pass"
-          printf '%s\n' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" > "$RUNNER_TEMP/ci-job-pass/pass.txt"
+        run: *record-this-pass-for-the-same-inputs-run
 
       - name: Save the pass
         if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
@@ -3971,12 +3946,7 @@ jobs:
     steps:
       # Why: note-219
       - name: Give this job its own acpmux home
-        run: |
-          home="$RUNNER_TEMP/acpmux-home"
-          rm -rf "$home" && mkdir -m 700 "$home"
-          echo "ACPMUX_HOME=$RUNNER_TEMP/acpmux-home" >> "$GITHUB_ENV"
-          # Why: 2026-11-24-fast-tier-3.md
-          echo "ACPMUX_SOCKET=" >> "$GITHUB_ENV"
+        run: *give-this-job-its-own-acpmux-home-run
 
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
@@ -4021,7 +3991,7 @@ jobs:
         run: echo "CMUX_TEST_REQUIRE_GUI=1" >> "$GITHUB_ENV"
 
       - name: Select Xcode
-        run: ./scripts/select-ci-xcode.sh
+        run: ./scripts/select-ci-xcode.sh && bash scripts/ci/job_deadline.sh --set 130
 
       # Why: note-49
       - name: Fingerprint this job's inputs
@@ -4051,7 +4021,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
+        with: &mint-the-cmux-bot-artifact-read-token-with
           app-id: ${{ vars.CMUX_BOT_APP_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           owner: ${{ github.repository_owner }}
@@ -4135,6 +4105,7 @@ jobs:
         env:
           WARM_TARGET: ${{ runner.environment == 'self-hosted' && github.event_name != 'pull_request' && '1' || '' }}
         run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           if [ -n "$WARM_TARGET" ]; then
             # shellcheck disable=SC1091
             source ../scripts/ci/fleet-rust-cache.sh
@@ -4415,9 +4386,7 @@ jobs:
       # Why: note-54
       - name: Record this pass for the same inputs
         if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (env.CMUX_NEXT_FOLD_GENERATED != 'true' || steps.generated-files-verdict.outputs.verdict == 'fresh') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/ci-job-pass"
-          printf '%s\n' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" > "$RUNNER_TEMP/ci-job-pass/pass.txt"
+        run: *record-this-pass-for-the-same-inputs-run
 
       - name: Save the pass
         if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (env.CMUX_NEXT_FOLD_GENERATED != 'true' || steps.generated-files-verdict.outputs.verdict == 'fresh') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
@@ -4495,12 +4464,7 @@ jobs:
     steps:
       # Why: note-246
       - name: Give this job its own acpmux home
-        run: |
-          home="$RUNNER_TEMP/acpmux-home"
-          rm -rf "$home" && mkdir -m 700 "$home"
-          echo "ACPMUX_HOME=$RUNNER_TEMP/acpmux-home" >> "$GITHUB_ENV"
-          # Why: 2026-11-24-fast-tier-3.md
-          echo "ACPMUX_SOCKET=" >> "$GITHUB_ENV"
+        run: *give-this-job-its-own-acpmux-home-run
 
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
@@ -4623,7 +4587,7 @@ jobs:
           CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
           # Why: note-552
           CMUX_LAN_CACHE_TIMEOUT: "480"
-        with:
+        with: &restore-the-cmuxnext-build-the-base-seed-with
           backend: r2
           path: ${{ format('{0}/Packages/macOS/CmuxNext/.build', steps.spm-root.outputs.root || github.workspace) }}
           key: ${{ steps.seed-key.outputs.swift-key }}
@@ -4792,7 +4756,7 @@ jobs:
         env:
           CMUX_STRINGS_BEST_EFFORT: "1"
           CMUX_NEXT_JOB_BUILT: plain
-        run: |
+        run: &pack-the-exports-for-the-base-autofix-run |
           set -euo pipefail
           # Why: 2026-11-24-daemon-test-1.md
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] && [[ "$(python3 -I -c 'import json, os; print(str((json.load(open(os.environ["GITHUB_EVENT_PATH"])).get("inputs") or {}).get("base_tier", "")).lower())')" != true ]]; then
@@ -4914,9 +4878,7 @@ jobs:
       # Why: 2026-11-25-daemon-reuse.md
       - name: Record this pass for the same inputs
         if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (env.CMUX_NEXT_FOLD_GENERATED != 'true' || steps.generated-files-verdict.outputs.verdict == 'fresh') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/ci-job-pass"
-          printf '%s\n' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" > "$RUNNER_TEMP/ci-job-pass/pass.txt"
+        run: *record-this-pass-for-the-same-inputs-run
 
       - name: Save the pass
         if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (env.CMUX_NEXT_FOLD_GENERATED != 'true' || steps.generated-files-verdict.outputs.verdict == 'fresh') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
@@ -5142,12 +5104,7 @@ jobs:
     steps:
       # Why: note-267
       - name: Give this job its own acpmux home
-        run: |
-          home="$RUNNER_TEMP/acpmux-home"
-          rm -rf "$home" && mkdir -m 700 "$home"
-          echo "ACPMUX_HOME=$RUNNER_TEMP/acpmux-home" >> "$GITHUB_ENV"
-          # Why: 2026-11-24-fast-tier-3.md
-          echo "ACPMUX_SOCKET=" >> "$GITHUB_ENV"
+        run: *give-this-job-its-own-acpmux-home-run
 
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
@@ -5225,12 +5182,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-actions: read
+        with: *mint-the-cmux-bot-artifact-read-token-with
 
       - name: Look for a pass on the same inputs
         id: reuse
@@ -5262,6 +5214,7 @@ jobs:
           CMUX_FAST_TIER_OWNED_SEED: ${{ (vars.CI_FAST_TIER_OWNED_SEED || '1') != '0' && '1' || '' }}
           CMUX_SPM_SCRATCH_SEED_EVICT: ${{ vars.CI_SPM_SCRATCH_SEED_EVICT || '1' }}
           CMUX_FAST_TIER_SECOND_SEED_ROOT: ${{ vars.CI_FAST_TIER_SECOND_SEED_ROOT }}  # passed as is: `== '0'` coerces an unset var (null) to 0 and matches
+          CMUX_FAST_TIER_THIRD_SEED_ROOT: ${{ vars.CI_FAST_TIER_THIRD_SEED_ROOT }}  # as the second's
         run: |
           python3 scripts/ci/owned_spm_scratch.py lease "$GITHUB_WORKSPACE"
           python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext
@@ -5297,11 +5250,7 @@ jobs:
           CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
           # Why: note-552
           CMUX_LAN_CACHE_TIMEOUT: "480"
-        with:
-          backend: r2
-          path: ${{ format('{0}/Packages/macOS/CmuxNext/.build', steps.spm-root.outputs.root || github.workspace) }}
-          key: ${{ steps.seed-key.outputs.swift-key }}
-          restore-keys: ${{ steps.seed-key.outputs.swift-restore-keys }}
+        with: *restore-the-cmuxnext-build-the-base-seed-with
 
       - name: Replay the seed's input times
         if: ${{ steps.seed-restore.outputs.cache-matched-key != '' && steps.reuse.outputs.hit != 'true' }}
@@ -5458,14 +5407,7 @@ jobs:
           CMUX_STRINGS_BEST_EFFORT: "1"
           CMUX_NEXT_JOB_BUILT: plain
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}
-        run: |
-          set -euo pipefail
-          # Why: 2026-11-24-daemon-test-1.md
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] && [[ "$(python3 -I -c 'import json, os; print(str((json.load(open(os.environ["GITHUB_EVENT_PATH"])).get("inputs") or {}).get("base_tier", "")).lower())')" != true ]]; then
-            echo "not a base tier dispatch: no pack"
-            exit 0
-          fi
-          scripts/cmux-next/base-autofix-exports-pack.sh "$RUNNER_TEMP/base-exports" | tee -a "$GITHUB_OUTPUT"
+        run: *pack-the-exports-for-the-base-autofix-run
 
       - name: Upload the exports for the base autofix
         if: ${{ steps.reuse.outputs.hit != 'true' && steps.base-exports.outcome == 'success' && steps.base-exports.outputs.name != '' }}
@@ -5540,9 +5482,7 @@ jobs:
       # Why: 2026-11-24-generated-files-1.md, note-279
       - name: Record this pass for the same inputs
         if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && steps.stale.outputs.autofixed != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/ci-job-pass"
-          printf '%s\n' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" > "$RUNNER_TEMP/ci-job-pass/pass.txt"
+        run: *record-this-pass-for-the-same-inputs-run
 
       - name: Save the pass
         if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && steps.stale.outputs.autofixed != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
@@ -5815,12 +5755,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-actions: read
+        with: *mint-the-cmux-bot-artifact-read-token-with
 
       - name: Look for a pass on the same inputs
         id: reuse
@@ -5906,9 +5841,7 @@ jobs:
 
       - name: Record this pass for the same inputs
         if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (!startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || steps.cef.outputs.dir != '') }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/ci-job-pass"
-          printf '%s\n' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" > "$RUNNER_TEMP/ci-job-pass/pass.txt"
+        run: *record-this-pass-for-the-same-inputs-run
 
       - name: Save the pass
         if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (!startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || steps.cef.outputs.dir != '') }}
@@ -6023,7 +5956,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
+        with: &mint-the-cmux-bot-read-token-with-3
           app-id: ${{ vars.CMUX_BOT_APP_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-administration: read
@@ -6036,7 +5969,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
+        with: &mint-the-owned-pool-read-token-with
           app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
           private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
@@ -6717,7 +6650,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
+        with: &mint-the-cmux-bot-same-tree-status-token-with
           app-id: ${{ vars.CMUX_BOT_APP_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           owner: ${{ github.repository_owner }}
@@ -6762,14 +6695,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-statuses: write
-          permission-actions: read
-          permission-checks: read
+        with: *mint-the-cmux-bot-same-tree-status-token-with
       - name: Post the same-tree status
         env:
           GH_TOKEN: ${{ github.token }}
@@ -6825,12 +6751,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          permission-administration: read
-          permission-organization-self-hosted-runners: read
-          permission-actions: read
+        with: *mint-the-cmux-bot-read-token-with-3
 
       - name: Mint the owned-pool read token
         id: route-token
@@ -6838,12 +6759,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          permission-administration: read
-          permission-organization-self-hosted-runners: read
-          permission-actions: read
+        with: *mint-the-owned-pool-read-token-with
       - name: Place the compile
         id: place
         env:
@@ -7117,30 +7033,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/cmux-next-dev-handoff"
           gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/cmux-next-dev-handoff/jobs.json"
           gh api "repos/$GH_REPO/actions/runs/$RUN_ID" > "$RUNNER_TEMP/cmux-next-dev-handoff/run.json"
-          python3 - "$RUNNER_TEMP/cmux-next-dev-handoff/jobs.json" "$RUNNER_TEMP/cmux-next-dev-handoff/run.json" "$RUN_ID" "$SOURCE_SHA" "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/cmux-next-dev-handoff/receipt.json" <<'PY'
-          import datetime as dt, json, pathlib, sys
-          jobs = json.loads(pathlib.Path(sys.argv[1]).read_text())["jobs"]
-          run = json.loads(pathlib.Path(sys.argv[2]).read_text())
-          run_id, source_sha, summary, receipt_path = sys.argv[3:]
-          candidates = [j for j in jobs if j.get("name") == "cmux NEXT DEV Release compile"]
-          if len(candidates) != 1 or candidates[0].get("conclusion") != "success":
-              raise SystemExit(f"DEV Release compile receipt invalid: {candidates}")
-          job = candidates[0]
-          parse = lambda value: dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
-          run_started, compile_started, completed = map(parse, (run["created_at"], job["started_at"], job["completed_at"]))
-          receipt = {
-              "schema": "cmux-next-dev-handoff-v1", "source_run_id": int(run_id), "source_sha": source_sha,
-              "source_run_started_at": run_started.isoformat(), "compile_started_at": compile_started.isoformat(),
-              "compile_completed_at": completed.isoformat(), "handoff_requested_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-              "queue_ms": max(0, int((compile_started - run_started).total_seconds() * 1000)),
-              "compile_ms": max(0, int((completed - compile_started).total_seconds() * 1000)),
-              "runner_name": job.get("runner_name"), "runner_labels": job.get("labels", []),
-          }
-          out = pathlib.Path(receipt_path)
-          out.write_text(json.dumps(receipt, indent=2) + "\n")
-          pathlib.Path(summary).write_text("## cmux NEXT DEV handoff\n" + "\n".join(f"- {k}: `{receipt[k]}`" for k in ("source_run_id", "source_sha", "queue_ms", "compile_ms", "runner_name")) + "\n")
-          print(json.dumps(receipt, sort_keys=True))
-          PY
+          # The job has no checkout: read the receipt script at this run's commit.
+          gh api -H 'Accept: application/vnd.github.raw' "repos/$GH_REPO/contents/scripts/ci/cmux-next-dev-handoff-receipt.py?ref=$GITHUB_SHA" > "$RUNNER_TEMP/cmux-next-dev-handoff/receipt.py"
+          python3 -I "$RUNNER_TEMP/cmux-next-dev-handoff/receipt.py" "$RUNNER_TEMP/cmux-next-dev-handoff/jobs.json" "$RUNNER_TEMP/cmux-next-dev-handoff/run.json" "$RUN_ID" "$SOURCE_SHA" "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/cmux-next-dev-handoff/receipt.json"
       - name: Upload queue-delay receipt
         if: steps.receipt.outcome == 'success'
         continue-on-error: true
@@ -7255,7 +7150,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
+        with: &mint-the-cmux-bot-read-token-with-2
           app-id: ${{ vars.CMUX_BOT_APP_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           owner: ${{ github.repository_owner }}
@@ -7302,14 +7197,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-actions: read
-          permission-contents: read
-          permission-pull-requests: read
+        with: *mint-the-cmux-bot-read-token-with-2
 
       - name: Find the one merge to revert
         id: find
@@ -7366,7 +7254,7 @@ jobs:
         id: token
         timeout-minutes: 2
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
+        with: &mint-the-cmux-bot-status-token-with
           app-id: ${{ vars.CMUX_BOT_APP_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           owner: ${{ github.repository_owner }}
@@ -7409,12 +7297,7 @@ jobs:
         id: token
         timeout-minutes: 2
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-statuses: write
+        with: *mint-the-cmux-bot-status-token-with
 
       - name: Publish the fallback's verdict as cmux-next/compile
         timeout-minutes: 56
