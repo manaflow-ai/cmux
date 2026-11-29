@@ -110,6 +110,22 @@ fn whole_clone_only_without_haves_filters_or_depth() {
     }
 }
 
+#[test]
+fn filtered_only_with_a_filter_line() {
+    let req = |extra: &str| {
+        format!(
+            "{}0001{}{}{}0000",
+            encode("command=fetch\n"),
+            encode(&format!("want {A}\n")),
+            extra,
+            encode("done\n")
+        )
+    };
+    assert!(filtered(req(&encode("filter blob:none\n")).as_bytes()));
+    assert!(!filtered(req("").as_bytes()));
+    assert!(!filtered(req(&encode(&format!("have {B}\n"))).as_bytes()));
+}
+
 fn band(n: u8, data: &[u8]) -> Vec<u8> {
     let mut out = format!("{:04x}", data.len() + 5).into_bytes();
     out.push(n);

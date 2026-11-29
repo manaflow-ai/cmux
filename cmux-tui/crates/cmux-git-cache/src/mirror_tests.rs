@@ -9,6 +9,28 @@ fn dir_is_per_tenant_and_safe() {
     assert!(odd.starts_with("/c/") && !odd.to_string_lossy().contains(".."));
 }
 
+#[tokio::test]
+async fn a_partially_cloned_repository_is_never_filled() {
+    let root = tempfile::tempdir().unwrap();
+    let m = Mirrors::new(root.path().to_owned());
+    let dir = m.dir("machine", "manaflow-ai/cmux");
+    Mirrors::mark_partial_only(&dir);
+    assert!(Mirrors::partial_only(&dir));
+    m.fill_later(dir.clone(), "http://127.0.0.1:9/never".to_owned(), None);
+    assert!(!m.filling(&dir), "a partial-only repository started a full fill");
+    assert!(!dir.join("objects").exists(), "a partial-only repository got a mirror");
+}
+
+#[test]
+fn a_filled_mirror_is_not_marked_partial_only() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("r.git");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(FILLED), b"").unwrap();
+    Mirrors::mark_partial_only(&dir);
+    assert!(!Mirrors::partial_only(&dir));
+}
+
 #[test]
 fn a_first_fill_asks_github_for_the_repository_size() {
     assert_eq!(
