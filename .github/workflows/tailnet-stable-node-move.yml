@@ -124,10 +124,8 @@ jobs:
         run: |
           set -euo pipefail
           df -h "$GITHUB_WORKSPACE" "${CARGO_TARGET_DIR:-$GITHUB_WORKSPACE}" 2>/dev/null || true
-          # One job per 6 GiB of a memory-capped pool slot (scripts/ci/cargo-mem-jobs.sh): uncapped, the kernel
-          # SIGKILLed the acpmux lib rustc twice (run 46177212071, both attempts, cmux-runner-pool-w1a-0246).
-          CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(bash "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh" 2>/dev/null || true)}"
-          if [[ -n "$CARGO_BUILD_JOBS" ]]; then export CARGO_BUILD_JOBS; echo "CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS"; else unset CARGO_BUILD_JOBS; fi
+          # Memory-capped slots: job count and giant-crate lock (scripts/ci/cargo-mem-env.sh).
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           # One cargo invocation for both binaries: two (acpmux with tailnet, then cmux-tui without) resolve
           # different feature sets, so every shared crate compiled twice; run 46187511771 spent 2 h 20 min in
           # this step on a freestyle runner and hit the 150-min cap before the move started.
