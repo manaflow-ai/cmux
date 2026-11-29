@@ -103,9 +103,26 @@ pub(crate) async fn awake() {
     let _ = quiet.wait_for(|quiet| !*quiet).await;
 }
 
+/// Waits out a pause: true once the machine is awake (at once when not quiet), false when
+/// `ended` ends first (a loop stopping).
+pub(crate) async fn awake_or(ended: impl std::future::Future<Output = ()>) -> bool {
+    if !quiet() {
+        return true;
+    }
+    tokio::select! {
+        () = awake() => true,
+        () = ended => false,
+    }
+}
+
 /// Whether the quiet goes on after one wait planned as `planned` that took `mono` on the
 /// monotonic clock and `wall` on the wall clock, `held` since [`enter`].
-pub(crate) fn still_quiet(planned: Duration, mono: Duration, wall: Duration, held: Duration) -> bool {
+pub(crate) fn still_quiet(
+    planned: Duration,
+    mono: Duration,
+    wall: Duration,
+    held: Duration,
+) -> bool {
     let gap = mono.saturating_sub(planned).max(wall.saturating_sub(mono));
     gap < RESUME_SLACK && held < QUIET_BOUND
 }
@@ -122,7 +139,10 @@ fn watch_resume() {
         if !still_quiet(LOOK, took, wall, held) {
             *state.since.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
             state.quiet.send_replace(false);
-            tracing::info!(held_s = held.as_secs(), "pause quiet: the machine resumed; hub links on");
+            tracing::info!(
+                held_s = held.as_secs(),
+                "pause quiet: the machine resumed; hub links on"
+            );
             return;
         }
     }
