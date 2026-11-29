@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46265509897",
+  "recorded_at": "2026-11-29T13:48:57Z",
+  "reason": "image inputs changed in 727b3df4a8f2af609352940abb8f108a93959870..825cadc86575cfd754805165808930882af73410; cmux-tui 0d98fc1abad8, the commit the Cloud machine channel serves (pinned b27fa4d99154)",
+  "dry_run": false,
+  "cmux_tui": "0d98fc1abad800844a109b823f98eee48058ef50",
+  "fixes": [
+    {
+      "sha": "825cadc86575cfd754805165808930882af73410",
+      "mergedAt": "2026-11-29T13:04:06Z",
+      "subject": "cloud-vm-image: sbom budget timeouts retry once on a clone; syft bounds follow guest memory (#67809)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-11-29T13:48:57Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
