@@ -208,7 +208,13 @@ pub struct EngineParts {
     pub stops: Arc<Stops>,
     /// The platform's window streams for the live preview ([`crate::preview`]).
     pub preview: Arc<dyn crate::preview::PreviewSource>,
+    /// Told of every call that passed the policy on a window (its session,
+    /// label, window and app), for the host's activity ([`crate::activity`]).
+    pub targets: Option<TargetObserver>,
 }
+
+/// See [`EngineParts::targets`].
+pub type TargetObserver = Arc<dyn Fn(&CallContext, &Window, &TargetApp) + Send + Sync>;
 
 /// Time since the first call, from the monotonic clock.
 fn monotonic() -> Duration {
@@ -231,6 +237,7 @@ impl EngineParts {
             clock: Arc::new(monotonic),
             stops: Arc::new(Stops::default()),
             preview: Arc::new(crate::preview::NoPreview),
+            targets: None,
         }
     }
 }
@@ -262,6 +269,7 @@ pub struct Engine {
     stops: Arc<Stops>,
     /// The display recordings ([`crate::record`], the `record` tool).
     recorder: Arc<crate::record::Recorder>,
+    targets: Option<TargetObserver>,
 }
 
 /// What a capture checks before it reads a window.
@@ -339,6 +347,7 @@ impl Engine {
             sleep: parts.sleep,
             clock: parts.clock,
             stops: parts.stops,
+            targets: parts.targets,
         }
     }
 
@@ -398,12 +407,56 @@ impl Engine {
     /// preview card (also before anyone watches: the daemon's watch starts
     /// with the session's first action); nothing while the preview is off.
     fn note_preview_window(&self, ctx: &CallContext, window_id: &str, app: Option<&TargetApp>) {
-        if !self.preview.enabled() {
+        let previews = self.preview.enabled();
+        if !previews && self.targets.is_none() {
             return;
         }
         let Ok(Some(window)) = self.desktop.window(window_id) else { return };
-        let name = app.map(|a| a.name.as_str()).unwrap_or_default();
-        self.preview.note_window(&ctx.session, &ctx.label, &window.id, window.frame, name);
+        if let (Some(targets), Some(app)) = (&self.targets, app) {
+            targets(ctx, &window, app);
+        }
+        if previews {
+            let name = app.map(|a| a.name.as_str()).unwrap_or_default();
+            self.preview.note_window(&ctx.session, &ctx.label, &window.id, window.frame, name);
+        }
+    }
+
+    /// One live preview frame of `window_id` ([`crate::preview_poll`]):
+    /// its own pixels only, and only while its app is still allowed now
+    /// (the deny list, protected apps, Never, mode off) and the screen is
+    /// not locked, so the preview never shows what an agent's screenshot
+    /// could not.
+    pub fn preview_capture(&self, window_id: &str) -> crate::preview_poll::Capture {
+        use crate::preview_poll::Capture;
+        if !self.desktop.window_capture_isolated() || self.desktop.screen_locked() {
+            return Capture::Skip;
+        }
+        let window = match self.desktop.window(window_id) {
+            Ok(Some(window)) => window,
+            Ok(None) | Err(crate::desktop::DesktopError::TargetNotFound(_)) => {
+                return Capture::Closed;
+            }
+            Err(_) => return Capture::Skip,
+        };
+        let config = self.config();
+        let app = self.app_of(&window);
+        if config.mode == policy::Mode::Off
+            || self.blocked(&config, &self.sessions.saved(), &app).is_some()
+        {
+            return Capture::Skip;
+        }
+        match self.desktop.capture(&CaptureTarget::Window(window_id.to_string())) {
+            Ok(frame) => Capture::Frame(frame),
+            Err(crate::desktop::DesktopError::TargetNotFound(_)) => Capture::Closed,
+            Err(_) => Capture::Skip,
+        }
+    }
+
+    /// Show Window (the person's menu bar row): raises `window_id` within
+    /// its app, never activating it (the cmux app brings the app forward,
+    /// since the person asked). The window's process.
+    pub fn raise_window(&self, window_id: &str) -> Result<u32, crate::desktop::DesktopError> {
+        self.desktop.raise_window(window_id)
     }
 
     /// The agent session ended: hide its cursor and forget what it saw.

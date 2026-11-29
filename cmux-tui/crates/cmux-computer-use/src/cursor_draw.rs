@@ -111,6 +111,11 @@ impl ShowCursor {
         Self { inner, on: AtomicBool::new(on), up: Mutex::new(BTreeSet::new()) }
     }
 
+    /// Whether the person's setting lets the cursor draw now.
+    pub fn on(&self) -> bool {
+        self.on.load(Ordering::SeqCst)
+    }
+
     pub fn set(&self, on: bool) {
         if self.on.swap(on, Ordering::SeqCst) && !on {
             let up = std::mem::take(&mut *self.up.lock().unwrap_or_else(PoisonError::into_inner));
