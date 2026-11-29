@@ -77,6 +77,10 @@ pub(super) fn run_for(
     };
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    // A background check's or auto-update's run: at background priority (`background_cli`).
+    if crate::background_cli::on_background_thread() {
+        crate::background_cli::lower_at_exec_std(&mut cmd);
+    }
     let mut child = cmd.spawn().map_err(|e| format!("{program}: {e}"))?;
     let (tx, rx) = std::sync::mpsc::channel();
     for pipe in [
