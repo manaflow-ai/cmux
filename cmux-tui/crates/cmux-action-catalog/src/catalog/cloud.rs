@@ -7,6 +7,10 @@ use crate::text::t;
 
 const GROUP: &str = "CloudActionCatalog";
 
+/// Explicit machine placement; omitted keeps the server's default.
+#[rustfmt::skip]
+const CLOUD_PROVIDER: Argument = Argument { name: "provider", title: t("AccountsActions", "argument.provider", "Provider"), kind: ArgKind::String, required: false, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+
 /// A stored Cloud secret, by its Keychain account (`*/NAME`, or `owner/repo/NAME` for one repo);
 /// the App lists the accounts of `~/.config/cmux/cloud-secrets.json`, which holds no value.
 #[rustfmt::skip]
@@ -35,13 +39,13 @@ pub static ACTIONS: &[Action] = &[
         id: "newCloudMachine",
         group: GROUP,
         title: t("ActionCatalog", "action.newCloudMachine", "New Cloud Machine…"),
-        description: Some("Creates a Cloud machine; returns machine_id, title, status and target once the server has it. After 30 s it answers pending: true and the create goes on: check `cmux cloud list-machines` before another. Options: --size small|medium|large|xlarge, --name, --persistent (no idle pause), --bootstrap-script FILE (--bootstrap lane for a lane host), --machine-config FILE (a .cmux/machine.toml), --environment ID|NAME (boot in that Cloud environment), answering bootstrap, machine_config and enrollment. An agent's create may ask the person first."),
+        description: Some("Creates a Cloud machine; returns machine_id, title, status and target once the server has it. After 30 s it answers pending: true and the create goes on: check `cmux cloud list-machines` before another. Options: --provider gcp|own-host|freestyle (omission keeps the server default), --size small|medium|large|xlarge, --name, --persistent (no idle pause), --bootstrap-script FILE (--bootstrap lane for a lane host), --machine-config FILE (a .cmux/machine.toml), --environment ID|NAME (boot in that Cloud environment), answering bootstrap, machine_config and enrollment. An agent's create may ask the person first."),
         keywords: &["vm", "remote", "create"],
         category: "cloud",
         symbol: "server.rack",
         surfaces: PALETTE | KEYBOARD | MENU | CONTEXT_MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        arguments: &[args::NAME.optional(), args::SIZE.optional(), args::PERSISTENT.optional(), args::BOOTSTRAP.optional(), args::BOOTSTRAP_SCRIPT.optional(), args::MACHINE_CONFIG.optional(), args::REPO.optional(), args::ENVIRONMENT],
+        arguments: &[CLOUD_PROVIDER, args::NAME.optional(), args::SIZE.optional(), args::PERSISTENT.optional(), args::BOOTSTRAP.optional(), args::BOOTSTRAP_SCRIPT.optional(), args::MACHINE_CONFIG.optional(), args::REPO.optional(), args::ENVIRONMENT],
         cli_name: "cloud new-machine",
         main_menu: Some("file"),
         waits_for_result: true,
@@ -68,7 +72,7 @@ pub static ACTIONS: &[Action] = &[
         id: "palette.cloud.snapshot",
         group: GROUP,
         title: t("ActionCatalog", "action.palette.cloud.snapshot", "Snapshot Cloud Machine"),
-        description: Some("Takes a snapshot of the machine (--target machine:<id>) and returns machine_id and snapshot_id. From an agent or a script it first asks the person in the cmux window (Allow or Don't Allow): the CLI says so at once with the dialog_id, waits, and exits non-zero if they chose Don't Allow or nobody answered in 10 minutes."),
+        description: Some("Takes a snapshot of the machine (--target machine:<id>) and returns machine_id and snapshot_id. From an agent or a script it runs at once with no Allow (it only changes the person's own machine) and shows no toast; the app log records it."),
         keywords: &["vm", "backup"],
         category: "cloud",
         symbol: "camera.aperture",
@@ -103,7 +107,7 @@ pub static ACTIONS: &[Action] = &[
         id: "palette.cloud.promoteTemplate",
         group: GROUP,
         title: t("ActionCatalog", "action.palette.cloud.promoteTemplate", "Promote Machine to Template"),
-        description: Some("Saves the machine (--target machine:<id>) as a template: a snapshot named template-<first 12 characters of the machine id>-<Unix seconds>, which `cmux cloud restore-machine --target machine:<id> --snapshot <snapshot id>` starts new machines from. Returns machine_id and snapshot_id. From an agent or a script it first asks the person in the cmux window (Allow or Don't Allow): the CLI says so at once with the dialog_id, waits, and exits non-zero if they chose Don't Allow or nobody answered in 10 minutes."),
+        description: Some("Saves the machine (--target machine:<id>) as a template: a snapshot named template-<first 12 characters of the machine id>-<Unix seconds>, which `cmux cloud restore-machine --target machine:<id> --snapshot <snapshot id>` starts new machines from. Returns machine_id and snapshot_id. From an agent or a script it runs at once with no Allow (it only changes the person's own machine) and shows no toast; the app log records it."),
         keywords: &["vm", "template"],
         category: "cloud",
         symbol: "star.square",
@@ -950,7 +954,7 @@ pub static ACTIONS: &[Action] = &[
         id: "cloudResizeMachine",
         group: GROUP,
         title: t("ActionCatalog", "action.cloudResizeMachine", "Resize Machine…"),
-        description: Some("Resizes the machine (--target machine:<id>): --size small, medium, large or xlarge (2 vCPU and 4 GB, 4 and 8, 8 and 16, or 16 and 24), --disk GIB (the disk's new size in whole GiB: 4 GiB steps, up to 256, grow-only), or both in one call; at least one. Returns machine_id, target, and size and disk_gib as given once Cloud has resized it. From an agent or a script it first asks the person in the cmux window (Allow or Don't Allow): the CLI says so at once with the dialog_id, waits, and exits non-zero if they chose Don't Allow or nobody answered in 10 minutes."),
+        description: Some("Resizes the machine (--target machine:<id>): --size small, medium, large or xlarge (2 vCPU and 4 GB, 4 and 8, 8 and 16, or 16 and 24), --disk GIB (the disk's new size in whole GiB: 4 GiB steps, up to 256, grow-only), or both in one call; at least one. Returns machine_id, target, and size and disk_gib as given once Cloud has resized it. From an agent or a script it runs at once with no Allow (it only changes the person's own machine) and shows no toast; the app log records it."),
         keywords: &["vm", "cloud tree", "cpu", "memory", "disk", "storage"],
         category: "cloud",
         symbol: "arrow.up.left.and.arrow.down.right",

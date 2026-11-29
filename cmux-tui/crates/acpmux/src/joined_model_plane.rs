@@ -34,6 +34,14 @@ pub(crate) const HEADER: &str = "x-cmux-inference-authorization";
 /// Codex's provider id for the hub's gateway route.
 pub(crate) const CODEX_PROVIDER: &str = "cmux_hub";
 
+/// Whether a launch `env` reaches its model through the hub with this machine's credential: a
+/// value carries [`CREDENTIAL_NAME`]'s placeholder, which only the egress proxy fills. Such an
+/// agent's refused sign-in is the route's, never the person's (`turn_retry.rs`).
+pub(crate) fn routes(env: &BTreeMap<String, String>) -> bool {
+    let held = placeholder(CREDENTIAL_NAME);
+    env.values().any(|v| v.contains(&held))
+}
+
 /// The hub this machine joined, as the model plane uses it: an `https://` origin with a DNS host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Join {
@@ -101,6 +109,64 @@ pub(crate) fn no_sign_in() -> String {
 recorded. To use your team's model route, run `mkdir -p {dir} && echo team > {file}` (what `cr \
 use team claude` records on a cmux Cloud machine), or sign in to Claude here."
     )
+}
+
+/// The launch error of a sandboxed remote-origin Claude launch (a peer's `acpmux new --machine`,
+/// a remote device) on a joined machine with no sign-in of its own. The hub's route needs this
+/// daemon's loopback egress proxy, which a remote chain's sandbox never reaches, so a team choice
+/// does not help it: the fixes are a launch that starts here, one its caller puts at the VM
+/// boundary (`hub/vm_boundary.rs`: unsandboxed, it takes the route as a local launch does), or a
+/// sign-in here.
+pub(crate) fn remote_no_sign_in() -> String {
+    "This machine is joined to your team, but a Claude session started from another machine \
+cannot use your team's model route here (its sandbox reaches no local proxy) and this machine \
+has no Claude sign-in of its own. Start the session on this machine (`acpmux new` run here, not \
+`--machine` from a peer), start it from a peer that holds this machine as a dedicated agent VM \
+(`vmBoundary`), or sign in to Claude here."
+        .to_owned()
+}
+
+/// The `details.cause` of a turn [`type_remote_signed_out`] typed: a client or a revive pass
+/// tells it from a sign-in that lapsed, since resuming the same session never fixes it.
+pub(crate) const REMOTE_NO_SIGN_IN_CAUSE: &str = "joined.remote_origin_no_sign_in";
+
+/// Type a Claude turn that failed on its sign-in ("Not logged in · Please run /login") in a
+/// remote-origin session on a joined machine (`joined`: [`now`] has a join, off macOS): its
+/// message becomes [`remote_no_sign_in`], typed `auth.signed_out` with
+/// [`REMOTE_NO_SIGN_IN_CAUSE`]. The spawn check (`hub/spawn.rs` `claude_remote_joined`) stops a
+/// new one; this covers a harness that was already running, including one that outlived a
+/// daemon restart, whose spawn env this daemon never saw (`claude_auth::explain` needs it), so
+/// the turn said only Claude's own words and every resume failed the same way (lane hosts,
+/// 2026-11-29). Returns whether it typed `e`.
+pub(crate) fn type_remote_signed_out(
+    e: &mut crate::rpc::RpcError,
+    harness: &str,
+    remote_origin: bool,
+    joined: bool,
+) -> bool {
+    if !(remote_origin && joined && harness.to_ascii_lowercase().contains("claude"))
+        || crate::recovery::auth_kind(&e.message) != Some(crate::recovery::kind::AUTH_SIGNED_OUT)
+        || crate::recovery::says_api_key(&e.message)
+    {
+        return false;
+    }
+    e.message = remote_no_sign_in();
+    crate::recovery::object_data(e);
+    let Some(serde_json::Value::Object(data)) = &mut e.data else { return false };
+    data.insert("reason".into(), serde_json::json!(crate::recovery::SIGN_IN_REQUIRED));
+    data.insert("errorKind".into(), serde_json::json!(crate::recovery::kind::AUTH_SIGNED_OUT));
+    data.insert(
+        "recovery".into(),
+        serde_json::json!(
+            "Start the session on this machine (`acpmux new` run here, not `--machine` from a \
+             peer), or sign in to Claude here. Until then every send to this session fails the same way."
+        ),
+    );
+    data.insert(
+        "details".into(),
+        serde_json::json!({"harness": harness, "cause": REMOTE_NO_SIGN_IN_CAUSE}),
+    );
+    true
 }
 
 /// The launch error of a launch that chose the team's route (`CMUX_<AGENT>_AUTH=team` or the

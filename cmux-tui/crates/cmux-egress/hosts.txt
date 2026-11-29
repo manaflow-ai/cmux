@@ -24,6 +24,11 @@
 # when: only when an agent uses that integration in your signed-in browser
 # off: don't give an agent the integration, or sign out of the site in cmux's browser
 accounts.google.com
+# Google Vertex AI, when you give an agent (Gemini, Antigravity) a Google Cloud Vertex key
+# sends: your prompts, the files and output the agent sends, and your Google Cloud key
+# when: when an agent uses your Vertex key
+# off: remove the Google Cloud key
+aiplatform.googleapis.com
 # cmux's chat relay API on staging, only when chosen
 # sends: your chatmux session's messages and your account token
 # when: only when you choose staging
@@ -74,6 +79,16 @@ api.github.com
 # when: when an agent on a Cloud machine calls a GitHub tool
 # off: don't connect GitHub to Cloud machines
 api.githubcopilot.com
+# the Kimi Code API, when you connect a Kimi Code subscription
+# sends: your Kimi token, to read the account it signed in
+# when: when you connect Kimi Code
+# off: disconnect Kimi Code in Settings > Models
+api.kimi.ai
+# the Kimi Code API in China, when you connect a Kimi Code subscription there
+# sends: your Kimi token, to read the account it signed in
+# when: when you connect Kimi Code in China
+# off: disconnect Kimi Code in Settings > Models
+api.kimi.com
 # the clock and weather widget's forecast, only when you install it (a customize template)
 # sends: your city's coordinates
 # when: when the clock and weather widget refreshes
@@ -109,6 +124,26 @@ app.notion.com
 # when: only when an agent uses that integration in your signed-in browser
 # off: don't give an agent the integration, or sign out of the site in cmux's browser
 app.slack.com
+# Kimi's sign-in service, when you connect a Kimi Code subscription
+# sends: the sign-in's device code for your Kimi tokens, and the refresh token when one expires
+# when: when you connect Kimi Code, and when its token is renewed
+# off: disconnect Kimi Code in Settings > Models
+auth.kimi.ai
+# Kimi's sign-in service in China, when you connect a Kimi Code subscription there
+# sends: the sign-in's device code for your Kimi tokens, and the refresh token when one expires
+# when: when you connect Kimi Code in China, and when its token is renewed
+# off: disconnect Kimi Code in Settings > Models
+auth.kimi.com
+# OpenAI's sign-in service, when you sign in with ChatGPT (Codex in Cloud, Settings > Models); its sign-in page also opens in your browser when you sign Codex in
+# sends: the sign-in's one-time code for your ChatGPT tokens, and the refresh token when one expires
+# when: when you sign in with ChatGPT, and when that sign-in's token is renewed
+# off: sign out of ChatGPT in Settings > Models
+auth.openai.com
+# xAI's sign-in service, when you connect a SuperGrok subscription; its sign-in page also opens in your browser when you sign an agent in
+# sends: the sign-in's device code for your SuperGrok tokens, and the refresh token when one expires
+# when: when you connect SuperGrok, and when its token is renewed
+# off: disconnect SuperGrok in Settings > Models
+auth.x.ai
 # images in GitHub pages and agent replies
 # sends: an image request (your IP address and the image's URL)
 # when: when a GitHub page or agent reply you open shows an image
@@ -264,6 +299,11 @@ compute.googleapis.com
 # when: only when an agent uses that integration in your signed-in browser
 # off: don't give an agent the integration, or sign out of the site in cmux's browser
 docs.google.com
+# the Claude Code installer's script and native build: claude.ai/install.sh redirects here, and `acpmux harness install claude` follows it
+# sends: a plain download request, no account data
+# when: when you install Claude Code from the first-run Install button or `acpmux harness install claude`
+# off: don't install Claude Code
+downloads.claude.ai
 # the Google integration, only when an agent uses it in your signed-in browser
 # sends: the requests your signed-in browser makes for the agent's task, with that site's cookies
 # when: only when an agent uses that integration in your signed-in browser
@@ -379,10 +419,10 @@ monitoring.googleapis.com
 # when: only after you turn telemetry on
 # off: `app.sendAnonymousTelemetry` off (the default)
 o4507547940749312.ingest.us.sentry.io
-# the pinned cmux-rd release download on a joined Linux machine (GitHub redirects release assets here)
-# sends: a download request for the pinned cmux-rd release (no account data)
-# when: once per pinned cmux-rd version, on an x86_64 Linux machine joined to your hub
-# off: no setting yet; it never runs on a machine that is not joined
+# the same release and log files, on GitHub's older download host; also the pinned cmux-rd release download on a joined Linux machine
+# sends: a download request for the file asked for (no account data)
+# when: when you install or update an agent or a fork's release, or once per pinned cmux-rd version on an x86_64 Linux machine joined to your hub
+# off: no setting yet; the cmux-rd download never runs on a machine that is not joined
 objects.githubusercontent.com
 # museum art for backgrounds, when you search for art
 # sends: your art search words, then image requests
@@ -399,6 +439,11 @@ openaccess-cdn.clevelandart.org
 # when: when you install OpenCode
 # off: don't install OpenCode
 opencode.ai
+# OpenRouter's sign-in service, when you connect an OpenRouter account; Settings also opens its API key page in your browser
+# sends: the sign-in's one-time code for your OpenRouter key
+# when: when you connect OpenRouter
+# off: disconnect OpenRouter in Settings > Models
+openrouter.ai
 # update channel push: tells the app a new build is out
 # sends: an update-channel subscription, no account data
 # when: while the app runs, to learn a new build is out
@@ -429,10 +474,10 @@ raw.githubusercontent.com
 # when: when an npm-installed cmux CLI checks for a newer version, or an agent installs a package
 # off: no setting yet
 registry.npmjs.org
-# the pinned cmux-rd release download on a joined Linux machine (GitHub redirects release assets here)
-# sends: a download request for the pinned cmux-rd release (no account data)
-# when: once per pinned cmux-rd version, on an x86_64 Linux machine joined to your hub
-# off: no setting yet; it never runs on a machine that is not joined
+# a release file github.com redirects to: an agent's installer, a fork's release, or the pinned cmux-rd download on a joined Linux machine
+# sends: a download request for the file asked for (no account data); GitHub learns the file asked for
+# when: when you install or update an agent or a fork's release, or once per pinned cmux-rd version on an x86_64 Linux machine joined to your hub
+# off: no setting yet; the cmux-rd download never runs on a machine that is not joined
 release-assets.githubusercontent.com
 # shared workspace links in development builds
 # sends: the shared workspace link's contents
