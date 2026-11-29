@@ -67,24 +67,20 @@ public final class ReopenedRowHolds {
     /// document shows it); at `limit` at the latest.
     public func release(_ id: Int, after applied: @escaping @MainActor @Sendable () async -> Void,
                         catchingUp: @escaping @MainActor @Sendable () -> Bool) {
-        // task-owner: ReopenedRowHolds (one per reopen); ends at the document's catch-up or the limit.
+        // task-owner: ReopenedRowHolds (one per reopen); ends at the document's catch-up or the limit, whichever is first.
         // main-hop-allow: one per Cmd-Shift-T; it waits off the frame and its main work is one array removal, at 1 s at most.
+        let placed = Task { @MainActor [weak self] in
+            await applied()
+            let (caught, later) = ObservationStream<Bool>.current { !catchingUp() }
+            if !caught { for await done in later where done { break } }
+            self?.release(id)
+        }
+        // task-owner: ReopenedRowHolds; the one-shot bound on a held row.
+        // main-hop-allow: one per Cmd-Shift-T, at `limit`; one array removal.
         Task { @MainActor [weak self] in
-            // concurrency-allow: Observations ends on cancellation; the one-shot deadline bounds the wait.
-            await withTaskGroup(of: Void.self) { group in
-                group.addTask { @MainActor in
-                    await applied()
-                    let (caught, later) = ObservationStream<Bool>.current { !catchingUp() }
-                    if caught { return }
-                    for await done in later where done { return }
-                }
-                group.addTask {
-                    // wakeup-allow: one-shot bound on a held row.
-                    try? await Task.sleep(for: Self.limit)
-                }
-                await group.next()
-                group.cancelAll()
-            }
+            // wakeup-allow: one-shot bound on a held row.
+            try? await Task.sleep(for: Self.limit)
+            placed.cancel()
             self?.release(id)
         }
     }
