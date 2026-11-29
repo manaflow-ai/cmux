@@ -64,14 +64,9 @@ fn serve_session_socket_for_test(
     session: &str,
     path: std::path::PathBuf,
     mux: Arc<Mux>,
-) -> Box<dyn std::any::Any> {
-    Box::new(
-        super::bind_session_socket(session, Some(path))
-            .expect("bind the test session socket")
-            .serve_restoring()
-            .expect("serve the test session socket")
-            .attach(mux),
-    )
+) -> anyhow::Result<Box<dyn std::any::Any>> {
+    let pending = super::bind_session_socket(session, Some(path))?.serve_restoring()?;
+    Ok(Box::new(pending.attach(mux)))
 }
 
 fn feed_github_push_live(mux: &Arc<Mux>) -> bool {

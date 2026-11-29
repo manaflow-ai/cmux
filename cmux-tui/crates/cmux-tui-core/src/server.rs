@@ -3132,9 +3132,8 @@ use journal_stream::run_session_journal_stream;
 use session_event_stream::run_session_event_stream;
 
 mod git_lane;
-mod hooks;
+pub mod hooks;
 pub(crate) use hooks::hooks;
-pub use hooks::install_hooks;
 mod resource_waits;
 use resource_waits::start_resource_wait;
 mod resource_clients;

@@ -1891,16 +1891,14 @@ pub fn main() -> std::process::ExitCode {
     cmux_tui_core::startup_timings::process_mark("process.start");
     // SAFETY: the first statements of main: no other thread runs yet (G4).
     unsafe { startup_env::take_link_token_from_env() };
-    // SAFETY: still the first statements of main: one thread. Under a test,
-    // name the test process for every process this one starts (cx-leo45).
+    // SAFETY: still one thread. Under a test, name every process this one starts (cx-leo45).
     #[cfg(any(target_vendor = "apple", target_os = "linux"))]
     unsafe {
         cmux_tui_core::test_owner::adopt();
     }
     // Before any mode can serve `identify` or `ping`, or run acpmux.
     cmux_tui_core::server::install_build_stamp(build_stamp());
-    // The connection layer's half of the mux, before any mode builds one (RFD 0174 step 5b).
-    cmux_tui_core::server::install_hooks();
+    cmux_tui_core::server::hooks::install_hooks(); // before any mode builds a mux
     cmux_tui_core::release::install_distribution_version(version_report::DISTRIBUTION_STAMP);
     acpmux::hub::install_build(acpmux_build_id::build());
     // acpmux is headless; its interactive commands open the terminal UI this binary links.

@@ -113,13 +113,14 @@ pub(crate) struct ServerHooks {
     /// Binds `session`'s socket at `path` and serves `mux` on it, restoring; the returned guard
     /// stops it when dropped (`server::bind_session_socket`, `serve_restoring`, `attach`).
     #[cfg(test)]
-    pub(crate) serve_session_socket_for_test: fn(&str, PathBuf, Arc<Mux>) -> Box<dyn std::any::Any>,
+    pub(crate) serve_session_socket_for_test:
+        fn(&str, PathBuf, Arc<Mux>) -> anyhow::Result<Box<dyn std::any::Any>>,
 }
 
 static HOOKS: OnceLock<ServerHooks> = OnceLock::new();
 
 /// Sets the connection layer's table. The daemon binary calls it first thing
-/// (`cmux_tui_core::server::install_hooks`, from `cmux-tui`'s `main`), before it builds a mux;
+/// (`cmux_tui_core::server::hooks::install_hooks`, from `cmux-tui`'s `main`), before it builds a mux;
 /// the first table set stays, so a second call changes nothing and returns false.
 pub(crate) fn install(hooks: ServerHooks) -> bool {
     HOOKS.set(hooks).is_ok()
