@@ -726,6 +726,14 @@ PROVIDER_ERROR_PHRASES = frozenset({
     "an orphan-report transport is unavailable", "no transport for the census",
 })
 PROVIDER_HTTP = re.compile(r"^HTTP ([1-5][0-9]{2})(?![0-9])")
+# The fixed refusal cmux-platform vmapi/CloudProvider.ts transientCause appends to a transient "HTTP <status>": the VM
+# API's error tag and its budget or dependency name, both matched there by the same shapes as here (QUOTA_BUDGET,
+# UNAVAILABLE_DEPENDENCY). Staging 2026-11-29: creates failed "VM API: HTTP 429" and "HTTP 503" and the class could
+# not say whether the 429 was the team's write rate or the provider's capacity, nor which dependency the 503 named.
+PROVIDER_REFUSAL = re.compile(
+    r"^: (?:QuotaExceeded(?: \(([a-zA-Z][a-zA-Z0-9.]{0,40})\))?"
+    r"|ServiceUnavailable(?: \(([a-zA-Z][a-zA-Z0-9._-]{0,63}(?: \((?:HTTP [0-9]{3}|no response)\))?)\))?"
+    r"|ForkIncomplete)$")
 # Every provider module prefixes its messages with its name (vmapi/CloudProvider.ts unavailable: "VM API: ...",
 # vmapi/Network.ts "VM API network: ...", gce "GCE: ...", ownhost "own-host: "); the class keeps the prefix.
 PROVIDER_SOURCES = ("VM API network: ", "VM API: ", "GCE: ", "own-host: ")
@@ -793,7 +801,8 @@ def _provider_phrase_class(message):
         return "boot image is not listed yet"
     m = PROVIDER_HTTP.match(message)
     if m:
-        return f"HTTP {m.group(1)}"
+        refusal = PROVIDER_REFUSAL.match(message[m.end():])
+        return f"HTTP {m.group(1)}" + (message[m.end():] if refusal else "")
     m = PROVIDER_STEP_HTTP.match(message)
     if m:
         return f"{m.group(1)} HTTP {m.group(2)}"
@@ -1022,6 +1031,18 @@ VM_ADMISSION_REASONS = ("queue_full", "wait_expired")
 VM_SEND_INTS = ("sendMs", "polls", "pollFails", "lastPollStatus")
 VM_SEND_ERRORS = ("timeout", "network")
 VM_FAIL_KINDS = ("capacity_overloaded",)
+# vm_create's failedStep (handlers/vms.ts createFailureOf): an UpstreamError operation ("vm-provider.createVm",
+# "createSendUncertain", "persistCreateIntent: <reason>") or an error _tag. Only the name before any ":" is kept, and
+# only when it is a short identifier: the fast create 503s carried their step, but the reader dropped it.
+VM_FAILED_STEP = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
+
+
+def vm_failed_step(v):
+    """failedStep's operation name (text before any ":"), or None when it is not a short identifier."""
+    if not isinstance(v, str):
+        return None
+    name = v.split(":", 1)[0].strip()
+    return name if VM_FAILED_STEP.match(name) else None
 
 
 def http_status_or_none(v):
@@ -1080,6 +1101,13 @@ def vm_event(j):
         out["failStatus"] = fail_status
     if j.get("failKind") in VM_FAIL_KINDS:
         out["failKind"] = j["failKind"]
+    step = vm_failed_step(j.get("failedStep"))
+    if step is not None:
+        out["failedStep"] = step
+    if "failedStep" in j:
+        failed_status = http_status_or_none("none" if j.get("failedStatus") is None else j.get("failedStatus"))
+        if failed_status is not None:
+            out["failedStatus"] = failed_status
     return out
 
 
