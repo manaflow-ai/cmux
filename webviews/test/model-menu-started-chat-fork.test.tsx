@@ -259,7 +259,8 @@ async function search(text: string) {
 // configuration or transport of a family is a route on the account card, never a tab.
 const tabNames = () => railTabs().map((tab) => tab.getAttribute("aria-label") ?? "");
 
-const card = () => menu()?.querySelector<HTMLElement>(".acpmux-cols-card") ?? null;
+/// The account card: its own popover beside the menu (cmux#66084), not inside it.
+const card = () => (menu() ? dom.window.document.querySelector<HTMLElement>(".acpmux-cols-card") : null);
 /// Opens the account card (the avatar's), when the shown harness has one.
 async function openCard(): Promise<HTMLElement | null> {
   if (card()) return card();

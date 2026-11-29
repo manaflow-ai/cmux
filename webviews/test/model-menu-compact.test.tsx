@@ -314,7 +314,8 @@ async function openCard() {
   const avatar = cols()!.querySelector<HTMLElement>("button.acpmux-cols-profile");
   expect(avatar, "the account avatar").not.toBeNull();
   await click(avatar!);
-  const card = cols()!.querySelector<HTMLElement>(".acpmux-cols-card");
+  // The card is its own popover beside the menu (cmux#66084), not inside it.
+  const card = doc().querySelector<HTMLElement>(".acpmux-cols-card");
   expect(card, "the account card").not.toBeNull();
   return card!;
 }
