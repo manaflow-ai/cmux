@@ -191,8 +191,29 @@ export const MAX_REVOKED_INSTALLS = 100
  * unknown, so a dropped install's token and key stay refused. withInstallAuthority drops its
  * incarnation in the same commit.
  */
-export const pruneRevokedInstalls = (input: UserState, keep: number = MAX_REVOKED_INSTALLS): UserState => {
-  const state = dropOrphanPresenceKeys(input)
+/**
+ * How long an undelivered KRL notice (ssh_revoke_pending) is kept. Every team certificate expires within
+ * an hour (team-ssh.ts MAX_CERT_MS) and a revoked install's token is refused, so it gets no new one: past
+ * this a notice would revoke nothing still valid. A notice a team never confirms used to stay for good:
+ * the production probe account held 6305 (1.4 MB) and every install.register answered owner.state_full
+ * (11-29, hq run 46256094510). Kept well past the certificate lifetime, for a TeamDO that is down a while.
+ */
+export const KRL_NOTICE_TTL_MS = 6 * 60 * 60_000
+
+/** Drops KRL notices older than KRL_NOTICE_TTL_MS (each one logged, so a team that never confirms is seen). */
+export const dropStaleKrlNotices = (state: UserState, now: number, ttl: number = KRL_NOTICE_TTL_MS): UserState => {
+  const pending = state.ssh_revoke_pending
+  if (!pending) return state
+  const stale = Object.entries(pending).filter(([, n]) => n.at < now - ttl)
+  if (stale.length === 0) return state
+  console.error(JSON.stringify({ msg: "krl notices expired undelivered", count: stale.length, teams: [...new Set(stale.flatMap(([, n]) => n.teams))].slice(0, 5) }))
+  const next = { ...pending }
+  for (const [install] of stale) delete next[install]
+  return { ...state, ssh_revoke_pending: next }
+}
+
+export const pruneRevokedInstalls = (input: UserState, keep: number = MAX_REVOKED_INSTALLS, now?: number): UserState => {
+  const state = dropOrphanPresenceKeys(now === undefined ? input : dropStaleKrlNotices(input, now))
   const revoked = Object.values(state.installs).filter((i) => i.revoked_at !== null)
   if (revoked.length <= keep) return state
   const held = new Set([
@@ -313,7 +334,7 @@ export const evictStaleInstalls = (state: UserState, now: number, incoming = 1, 
  */
 const revokeInstall = (state: UserState, cur: typeof Install.Type, now: number): ReduceResult<UserState> => {
   const r = revokeOne(state, cur, now)
-  return r.ok && r.changed !== false ? { ...r, state: pruneRevokedInstalls(r.state) } : r
+  return r.ok && r.changed !== false ? { ...r, state: pruneRevokedInstalls(r.state, MAX_REVOKED_INSTALLS, now) } : r
 }
 
 // evictStaleInstalls applies these same effects in one batch: change both together.
@@ -449,7 +470,7 @@ export const makeUserDomain = (appIdHash: string): Domain<UserState> => withInst
       case "install.register":
       case "install.register_server": {
         // Prune first, in this commit: a head already past the size limit heals on its next register.
-        const base = pruneRevokedInstalls(state)
+        const base = pruneRevokedInstalls(state, MAX_REVOKED_INSTALLS, ctx.now)
         if (!base.user) return reject("validation.invalid", "call user.ensure first")
         const d = op === "install.register_server" ? decodeParams<typeof InstallRegisterServerParams.Type>({ params: InstallRegisterServerParams } as unknown as CloudOpDef, params) : decodeParams<typeof InstallRegister.params.Type>(InstallRegister, params)
         if (!d.ok) return d
