@@ -37,7 +37,7 @@ const BOOK_QUIET: Duration = Duration::from_secs(10);
 /// the send's `recipientNote`). Skipped while [`BOOK_QUIET`] runs after one that did not answer.
 pub(crate) async fn read_book(hub: &Hub, mesh: &Arc<dyn MeshHub>) -> Result<AddressBook, String> {
     let now = tokio::time::Instant::now();
-    if let Some(until) = *hub.send_book_quiet.lock().unwrap_or_else(|e| e.into_inner())
+    if let Some(until) = *hub.outbox.book_quiet_until.lock().unwrap_or_else(|e| e.into_inner())
         && now < until
     {
         return Err("the mesh hub's address book did not answer a moment ago".into());
@@ -50,7 +50,7 @@ pub(crate) async fn read_book(hub: &Hub, mesh: &Arc<dyn MeshHub>) -> Result<Addr
             BOOK_WAIT.as_millis()
         )),
     };
-    *hub.send_book_quiet.lock().unwrap_or_else(|e| e.into_inner()) =
+    *hub.outbox.book_quiet_until.lock().unwrap_or_else(|e| e.into_inner()) =
         read.is_err().then(|| tokio::time::Instant::now() + BOOK_QUIET);
     read
 }
