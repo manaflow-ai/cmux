@@ -360,6 +360,11 @@ fn home_of(tag: &str) -> PathBuf {
 }
 
 /// Every regular file under `root`, however deep.
+/// No model probes in a daemon whose Codex store a test counts: a probe's `session/new` writes
+/// a rollout into the same `CODEX_HOME` (the probe's cleanup removes it a moment later), so a
+/// count taken while one runs read two rollouts (run 46231098870).
+const NO_PROBES: &[(&str, &str)] = &[("ACPMUX_PROBE_HARNESSES", "")];
+
 fn files_under(root: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut todo = vec![root.to_owned()];
@@ -494,8 +499,9 @@ async fn codex_store_moves(way: Way) {
         json!({"FAMILY": "codex", "FAKE_CODEX_STORE": "1",
                "CODEX_HOME": home_of(&format!("{tag}-{side}")).join(".codex")})
     };
-    let target = Daemon::with_env(&format!("{tag}-t"), None, env("t"), &[], "ask").await;
-    let source = Daemon::with_env(&format!("{tag}-s"), Some(&target), env("s"), &[], "ask").await;
+    let target = Daemon::with_env(&format!("{tag}-t"), None, env("t"), NO_PROBES, "ask").await;
+    let source =
+        Daemon::with_env(&format!("{tag}-s"), Some(&target), env("s"), NO_PROBES, "ask").await;
     let mut cells = Cells { harness: "codex-store", red: Vec::new() };
     let cwd = source.home.join("project");
     std::fs::create_dir(&cwd).unwrap();
@@ -722,8 +728,9 @@ async fn a_move_whose_agent_store_cannot_land_fails_and_the_source_keeps_the_cha
         json!({"FAMILY": "codex", "FAKE_CODEX_STORE": "1",
                "CODEX_HOME": home_of(&format!("{tag}-{side}")).join(".codex")})
     };
-    let target = Daemon::with_env(&format!("{tag}-t"), None, env("t"), &[], "ask").await;
-    let source = Daemon::with_env(&format!("{tag}-s"), Some(&target), env("s"), &[], "ask").await;
+    let target = Daemon::with_env(&format!("{tag}-t"), None, env("t"), NO_PROBES, "ask").await;
+    let source =
+        Daemon::with_env(&format!("{tag}-s"), Some(&target), env("s"), NO_PROBES, "ask").await;
     let cwd = source.home.join("project");
     std::fs::create_dir(&cwd).unwrap();
     let mut src = Rpc::connect(&source.socket).await;
