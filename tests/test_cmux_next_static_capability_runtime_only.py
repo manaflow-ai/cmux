@@ -64,14 +64,34 @@ def constants() -> dict[str, list[tuple[Path, str]]]:
     return found
 
 
+PATH_MOD = re.compile(r'#\[path\s*=\s*"([^"]+)"\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*;')
+
+
+def path_modules(stem: str) -> set[str]:
+    """The stems of the `#[path = "x.rs"] mod m;` files that module `stem` (stem.rs) declares: a
+    const it re-exports (`pub use m::NAME`) lives there, not in stem.rs (agent_session_start.rs's
+    `#[path = "agent_session_prewarm.rs"] mod prewarm;`, cmux#64654)."""
+    stems: set[str] = set()
+    for path in CRATES.rglob(f"{stem}.rs"):
+        if "target" in path.parts:
+            continue
+        for target in PATH_MOD.findall(path.read_text(encoding="utf-8", errors="replace")):
+            stems.add(Path(target).stem)
+    return stems
+
+
 def narrow(candidates: list[tuple[Path, str]], modules: list[str]) -> list[tuple[Path, str]]:
     """The candidates in the module the path names, most specific first: `a::b` is b.rs
-    or b/, then a_b.rs (a `#[path]` module file), then a.rs or a/. A path naming a
-    re-exported crate (crate::cloud_conversations) matches no file and keeps them all."""
+    or b/, then a `#[path]` module file b.rs declares (its re-exports' home), then a_b.rs
+    (a `#[path]` module file), then a.rs or a/. A path naming a re-exported crate
+    (crate::cloud_conversations) matches no file and keeps them all."""
     tests = []
     if modules:
         last = modules[-1]
         tests.append(lambda p: p.stem == last or last in p.relative_to(CRATES).parts[:-1])
+        declared = path_modules(last)
+        if declared:
+            tests.append(lambda p: p.stem in declared)
     if len(modules) > 1:
         tests.append(lambda p: p.stem == "_".join(modules[-2:]))
         tests.append(lambda p: p.stem == modules[-2] or modules[-2] in p.relative_to(CRATES).parts[:-1])
@@ -117,6 +137,12 @@ class StaticCapabilityRuntimeOnlyTests(unittest.TestCase):
         resolved = {resolve(e, consts) for e in PUSH.findall(function_body(rust, "identify_capabilities"))}
         self.assertIn("agent-session-folders-v1", resolved)
         self.assertIn("agent-session-start-v1", resolved)
+
+    def test_resolver_follows_a_path_module_reexport(self) -> None:
+        # agent_session_start.rs re-exports this from its `#[path = "agent_session_prewarm.rs"] mod prewarm;`
+        # (cmux#64654): naming it through agent_session_start must reach the const in that file.
+        expr = "agent_session_attach::agent_session_start::AGENT_SESSION_PREWARM_CLAUDE_AUTH_CAPABILITY"
+        self.assertEqual(resolve(expr, constants()), "agent-session-prewarm-claude-auth-v1")
 
 
 if __name__ == "__main__":

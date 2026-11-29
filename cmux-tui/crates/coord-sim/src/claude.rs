@@ -49,16 +49,37 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let session = format!("sim-claude-{}", std::process::id());
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?.display().to_string();
     let (tx, rx) = mpsc::channel::<Value>();
-    std::thread::spawn(move || {
-        for line in std::io::stdin().lock().lines() {
-            let Ok(line) = line else { break };
-            if let Ok(v) = serde_json::from_str::<Value>(&line)
-                && tx.send(v).is_err()
-            {
-                break;
+    // stdin is read on a thread of this scope, which joins it before `run` returns: the reader ends
+    // when stdin closes (the daemon went away) or `rx` is dropped, as agent.rs's scope does.
+    std::thread::scope(|s| {
+        s.spawn(move || {
+            for line in std::io::stdin().lock().lines() {
+                let Ok(line) = line else { break };
+                if let Ok(v) = serde_json::from_str::<Value>(&line)
+                    && tx.send(v).is_err()
+                {
+                    break;
+                }
             }
+        });
+        // A failed write (stdout gone) can leave the reader blocked on a stdin still open: end the
+        // process then, as returning from `run` did, rather than wait on that join.
+        if let Err(e) = serve(rx, &session, &cwd, every, turn) {
+            eprintln!("coord-sim claude: {e}");
+            std::process::exit(1);
         }
-    });
+        Ok(())
+    })
+}
+
+/// The stand-in's loop: answers control requests and runs turns until stdin closes.
+fn serve(
+    rx: mpsc::Receiver<Value>,
+    session: &str,
+    cwd: &str,
+    every: Duration,
+    turn: Duration,
+) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
     let mut s =
         Stand { hooks: HashMap::new(), queued: VecDeque::new(), answers: HashMap::new(), next: 0 };
@@ -71,8 +92,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
             },
         };
         match msg["type"].as_str() {
-            Some("control_request") => s.control(&mut out, &msg, &session)?,
-            Some("user") => s.turn(&mut out, &rx, &session, &cwd, every, turn)?,
+            Some("control_request") => s.control(&mut out, &msg, session)?,
+            Some("user") => s.turn(&mut out, &rx, session, cwd, every, turn)?,
             _ => {}
         }
     }

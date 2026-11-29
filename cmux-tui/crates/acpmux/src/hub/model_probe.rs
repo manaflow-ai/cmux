@@ -382,7 +382,11 @@ impl Hub {
         #[cfg(unix)]
         let mut group = EndGroupOnDrop(child.pid.and_then(|p| i32::try_from(p).ok()));
         // Drain anything the agent sends so its writer never blocks.
-        let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
+        // Owned by the hub's scope: aborted below at the probe's end, and by the hub's close if the
+        // probe's own future is dropped first (the 60 s bound, a stopping daemon).
+        let drain = self
+            .scope
+            .spawn_named("model-probe-drain", async move { while rx.recv().await.is_some() {} });
         let listed = tokio::time::timeout(std::time::Duration::from_secs(50), async {
             child
                 .request(method::INITIALIZE, json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "acpmux", "version": env!("CARGO_PKG_VERSION")}}))
