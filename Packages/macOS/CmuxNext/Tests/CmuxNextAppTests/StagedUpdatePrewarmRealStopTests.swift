@@ -125,6 +125,10 @@ import Testing
         for process in processes.sorted(by: { $0.role < $1.role }) {
             print("BENCH prewarm stop (\(stop.rawValue)): \(process.role) exited \(ms(watch.exits[process])) ms after the stop; Sparkle went on at \(ms(wentOn)) ms")
         }
+        // The stop's own measure: its kqueue wait on each group's leader (the watch's main-queue handlers run only after it).
+        for line in updater.log.recent where line.contains("process groups killed") {
+            print("BENCH prewarm stop (\(stop.rawValue)): \(line)")
+        }
         let alive = watch.aliveWhenSparkleWentOn ?? []
         #expect(alive.isEmpty, "still running when Sparkle went on (\(stop.rawValue)): \(alive.map(\.role)); \(updater.log.recent)")
     }
