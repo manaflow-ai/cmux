@@ -179,6 +179,17 @@ fn eviction_candidate<'a>(machines: impl IntoIterator<Item = &'a MachineMeta>) -
 /// host threads less running machines' vCPUs (paused machines use none). `max_vms` is how many
 /// machines this host could hold now: the ones it has plus default-size ones in `mem_mib_free`,
 /// capped by its network slots.
+/// The drain marker's name under the daemon's root ([`Host::draining`]).
+pub const DRAIN_FILE: &str = "draining";
+
+/// A draining host's contract capacity: no room for another machine.
+fn drained(c: &mut serde_json::Value) {
+    let vms = c["vms"].clone();
+    crate::set_field(c, "max_vms", vms);
+    crate::set_field(c, "mem_mib_free", json!(0));
+    crate::set_field(c, "draining", json!(true));
+}
+
 fn contract_capacity<'a>(
     machines: impl IntoIterator<Item = &'a MachineMeta> + Clone,
     budget_mib: u64,
@@ -664,6 +675,7 @@ impl Host {
     /// [`Self::reserve`], but a full host first writes its longest-paused in-memory machines to
     /// disk (`evict_paused`), one at a time, until the request fits or none is left.
     async fn reserve_evicting(&self, mem_mib: u32) -> Result<Reservation<'_>> {
+        self.refuse_if_draining()?;
         loop {
             let full = match self.reserve(mem_mib) {
                 Err(VmdError::HostFull(msg)) if self.cfg.evict_paused => msg,
@@ -685,6 +697,27 @@ impl Host {
                 )));
             }
         }
+    }
+
+    /// The drain marker: while `<root>/draining` exists the host starts nothing (create, fork and
+    /// resume answer host_full) and reports no room, so placement moves on and an operator (hq
+    /// tools/fleet-reconcilers/vmd_kernel_drain.py) can write every machine to disk and reboot.
+    pub fn drain_path(&self) -> PathBuf {
+        self.cfg.root.join(DRAIN_FILE)
+    }
+
+    pub fn draining(&self) -> bool {
+        self.drain_path().exists()
+    }
+
+    fn refuse_if_draining(&self) -> Result<()> {
+        if self.draining() {
+            return Err(VmdError::HostFull(format!(
+                "draining for a reboot ({} exists); place elsewhere",
+                self.drain_path().display()
+            )));
+        }
+        Ok(())
     }
 
     /// What this host has left, for placement: memory budget, machines by state, slots, disk.
@@ -709,14 +742,16 @@ impl Host {
             "disk_free_bytes": disk_free_bytes(&self.cfg.root),
             "pause_to_disk": self.cfg.pause_to_disk,
             "evict_paused": self.cfg.evict_paused,
+            "draining": self.draining(),
         })
     }
 
     /// The own-host contract's capacity view ([`contract_capacity`]).
     pub fn contract_capacity(&self) -> serde_json::Value {
+        let draining = self.draining();
         let st = self.lock_state();
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
-        contract_capacity(
+        let mut c = contract_capacity(
             st.machines.values(),
             self.cfg.max_mem_mib,
             st.reserved_mib,
@@ -724,7 +759,11 @@ impl Host {
             threads,
             self.cfg.default_mem_mib,
             u64::from(net::MAX_SLOT) + 1,
-        )
+        );
+        if draining {
+            drained(&mut c);
+        }
+        c
     }
 
     pub fn snapshots(&self) -> Vec<SnapshotMeta> {
@@ -1017,6 +1056,8 @@ impl Host {
         if m.state == RunState::Running {
             return Err(VmdError::InvalidState { operation: "resume", state: "running" });
         }
+        // Even an in-memory resume, which reserves nothing: a draining host is about to reboot.
+        self.refuse_if_draining()?;
         if m.on_disk {
             return self.resume_from_disk(id, &m).await;
         }
@@ -1544,6 +1585,17 @@ mod tests {
     }
 
     #[test]
+    fn a_draining_host_reports_no_room() {
+        let ms = [machine("run", RunState::Running, false, 1, 1)];
+        let mut c = contract_capacity(&ms, 16384, 0, true, 8, 4096, 100);
+        assert!(c["max_vms"].as_u64().unwrap() > 1);
+        drained(&mut c);
+        assert_eq!(c["max_vms"], 1, "the machines it has, none more");
+        assert_eq!(c["mem_mib_free"], 0);
+        assert_eq!(c["draining"], true);
+    }
+
+    #[test]
     fn contract_capacity_counts_evictable_memory_and_running_vcpus() {
         let ms = [
             machine("run", RunState::Running, false, 1, 1),
@@ -1847,6 +1899,22 @@ mod tests {
         assert_eq!(h.host.pause_idle(t0 + Duration::from_secs(30)).await, vec![h.id.clone()]);
         std::fs::remove_dir_all(&m.root).unwrap();
         std::fs::remove_dir_all(&h.root).unwrap();
+    }
+
+    /// A draining host starts nothing: a resume answers host_full until the marker goes.
+    #[tokio::test]
+    async fn a_draining_host_refuses_to_start_machines() {
+        let m = fake_machine("drain", RunState::Paused, &[], 0).await;
+        std::fs::write(m.root.join(DRAIN_FILE), "").unwrap();
+        assert!(m.host.draining());
+        let err = m.host.resume(&m.id).await.unwrap_err();
+        assert!(matches!(err, VmdError::HostFull(ref msg) if msg.contains("draining")), "{err}");
+        assert_eq!(m.host.capacity()["draining"], true);
+        assert_eq!(m.host.contract_capacity()["max_vms"], 1);
+        std::fs::remove_file(m.root.join(DRAIN_FILE)).unwrap();
+        assert!(!m.host.draining());
+        m.host.resume(&m.id).await.unwrap();
+        std::fs::remove_dir_all(&m.root).unwrap();
     }
 
     /// A guest call in flight holds the machine awake past its window.
