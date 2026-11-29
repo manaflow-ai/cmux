@@ -2796,6 +2796,14 @@ async fn hub_carrier_a_pre_copied_chat_moves_only_its_tail_inside_the_freeze() {
     assert!(copied.bundle * 5 < whole.bundle, "the freeze's bundle is the tail: {copied:?}");
     assert!(copied.page_bytes * 5 < whole.page_bytes, "{copied:?} vs {whole:?}");
     assert!(copied.pages < whole.pages, "{copied:?} vs {whole:?}");
+    // The freeze's pages ride in the `move` body over the parked circuit
+    // (`hub/transfer_inline.rs`): zero page round trips inside it (before: one per file, 1 to 3
+    // between clouds, 105 ms each). The whole move, over the hub, still pages every one.
+    assert!(copied.pages >= 1, "{copied:?}");
+    assert_eq!(copied.page_reads, 0, "a page round trip inside the freeze: {copied:?}");
+    assert_eq!(copied.inline_pages, copied.pages, "{copied:?}");
+    assert_eq!(whole.page_reads, whole.pages, "{whole:?}");
+    assert_eq!(whole.inline_pages, 0, "{whole:?}");
     assert!(copied.carried_in_freeze * 5 < whole.carried_in_freeze, "{copied:?} vs {whole:?}");
     // A loose wall-clock bound (measured 132 ms): a freeze that waits on a timeout fails here.
     assert!(copied.freeze_ms < 5_000, "the pre-copied freeze took {} ms", copied.freeze_ms);
@@ -2803,31 +2811,9 @@ async fn hub_carrier_a_pre_copied_chat_moves_only_its_tail_inside_the_freeze() {
     assert!(copied.staged_carried >= whole.bundle / 2, "{copied:?} vs {whole:?}");
 }
 
-/// How [`move_over_relay`] moves the chat.
-#[derive(Clone, Copy, PartialEq)]
-enum Way {
-    /// Whole, its control as op `move` to B's hook.
-    Whole,
-    /// Pre-copied, its control as op `move` to B's hook.
-    PreCopiedHub,
-    /// Pre-copied, its control from A's `_acpmux/transfer_hub` over B's parked stage circuit.
-    PreCopiedCircuit,
-}
-
-/// What one move over the relay measured, from its freeze (the begin) to its commit.
-#[derive(Debug)]
-struct MoveRun {
-    via: String,
-    dial_ms: Option<u64>,
-    bundle: u64,
-    pages: u64,
-    page_bytes: u64,
-    pages_ms: u64,
-    freeze_ms: u128,
-    carried_in_freeze: u64,
-    staged_carried: u64,
-    staging_ms: u128,
-}
+#[path = "hub_carrier/move_run.rs"]
+mod move_run;
+use move_run::{MoveRun, Way};
 
 async fn move_over_relay(way: Way) -> MoveRun {
     let precopy = way != Way::Whole;
@@ -3091,6 +3077,8 @@ async fn move_over_relay(way: Way) -> MoveRun {
         dial_ms: moved_timings["dialMs"].as_u64(),
         bundle,
         pages: moved_timings["pages"].as_u64().unwrap_or(0),
+        page_reads: moved_timings["pageReads"].as_u64().unwrap_or(u64::MAX),
+        inline_pages: moved_timings["inlinePages"].as_u64().unwrap_or(0),
         page_bytes: moved_timings["pageBytes"].as_u64().unwrap_or(0),
         pages_ms: moved_timings["pagesMs"].as_u64().unwrap_or(0),
         freeze_ms: freeze.as_millis(),

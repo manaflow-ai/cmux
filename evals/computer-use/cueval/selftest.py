@@ -163,6 +163,16 @@ def main(out_dir: str | None = None) -> int:
     expect(len(tr.tool_calls) == 1 and tr.tool_calls[0]["name"] == "cua-driver.click" and tr.input_tokens == 300
            and tr.final_text == "DONE", "Codex --json parse: calls, tokens, final text")
 
+    # Prewarm: every app a reset opens and that is not running yet, once, Finder never (it always runs).
+    from . import platform_env as penv
+    from . import tasks as tasksmod
+    pids = penv._pids
+    try:
+        penv._pids = lambda proc: {1} if proc == "TextEdit" else set()
+        warm = tasksmod.warm_apps(tasksmod.load_tasks(None, "dev", "macos"))
+    finally:
+        penv._pids = pids
+    expect(warm == ["calculator", "browser"], f"prewarm opens the cold apps once, not a running one: {warm}")
     # Waterfall: startup to init, think, look and act latency less settle, final; and the fail causes.
     from .waterfall import fail_cause, waterfall
     timed = list(CLAUDE_SAMPLE)
