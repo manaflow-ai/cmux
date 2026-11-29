@@ -241,6 +241,7 @@ jobs:
           python3 tests/test_ci_ios_fast_verdict.py
           python3 tests/test_ci_ios_fast_dispatch.py
           python3 tests/test_ios_app_build_agreement.py
+          python3 tests/test_ci_ios_verify_detach.py
           python3 tests/test_ci_ios_verify_queue_park.py
           python3 tests/test_ci_mobile_old_phones.py
           python3 tests/test_indexnow_notification.py
@@ -433,6 +434,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_kit_sim_fleet.py
 
+      - name: Validate the iOS sim public client names itself (Cloudflare 1010)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_ios_sim_public_user_agent.py
+
       - name: Validate post-merge batch gallery states
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_post_merge_batch_gallery_states.py
@@ -460,6 +465,10 @@ jobs:
       - name: Validate the Cloud MVP readback gives its copy its own keychain
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cloud_mvp_readback_keychain.py
+
+      - name: Validate the fleet client fetch and that every checkout of its action carries it
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_fleet_client_fetch.py
 
       - name: Validate motion frames dispatch
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -500,6 +509,14 @@ jobs:
       - name: Validate the layout reducer test reuses a warm target dir
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_layout_reducer_warm_target.py
+
+      - name: Validate the ios fast verdict reuses the fleet FFI on a cold Mac and fails fast with no simulator
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_ios_fast_cold_mac.py
+
+      - name: Validate reload-build neither builds acpmux cold nor waits past its deadline
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_reload_build_no_cold_wait.py
 
       - name: Validate the cmux machine channel lane
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2329,6 +2346,10 @@ jobs:
       - name: Validate reload-build cache keys
         if: ${{ !cancelled() && matrix.group == 'app-host-cache' }}
         run: python3 tests/test_ci_reload_build_cache_keys.py
+
+      - name: Validate web bundle jobs restore the React Compiler cache
+        if: ${{ !cancelled() && matrix.group == 'app-host-cache' }}
+        run: python3 tests/test_ci_web_bundles_compiler_cache.py
 
       - name: Validate local build cache preflight
         if: ${{ !cancelled() && matrix.group == 'app-host-cache' }}
