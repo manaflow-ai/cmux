@@ -231,14 +231,17 @@ public enum VaultTriggers {
 }
 
 #if DEBUG
-/// Fixed vaults for the gallery's screenshots (`-cmux-mobile-recovery-gallery vault-off|vault-pending|vault-on|vault-failed`).
+/// Fixed vaults for the gallery's screenshots (`-cmux-mobile-recovery-gallery vault-off|vault-pending|vault-on|vault-failed|vault-busy`).
 public struct GalleryVaultService: VaultService {
     let json: String
     /// `failed`: every read is unreachable, the page's "Couldn't load the vault" state.
     let unreachable: Bool
+    /// `busy`: the vault is off and Turn On never answers, so the page holds its busy spinner.
+    let turnOnHangs: Bool
 
     public init(state: String) {
         unreachable = state == "failed"
+        turnOnHangs = state == "busy"
         let phone = #"{"id":"dev_phone","kind":"iphone","label":"Leo's iPhone","state":"STATE","safetyCode":"4821 0937","thisDevice":true}"#
         let mac = #"{"id":"dev_mac","kind":"mac","label":"Leo's MacBook Pro","state":"active","safetyCode":"1650 2284","thisDevice":false}"#
         let ipad = #"{"id":"dev_cli","kind":"cli","label":"build-box (cmux CLI)","state":"pending","safetyCode":"7703 1149","thisDevice":false}"#
@@ -262,7 +265,10 @@ public struct GalleryVaultService: VaultService {
         if unreachable { throw VaultFailure.unreachable }
         return json
     }
-    public func turnOn() async throws -> String { json }
+    public func turnOn() async throws -> String {
+        if turnOnHangs { try await Task.sleep(for: .seconds(3600)) }
+        return json
+    }
     public func approve(code: String) async throws {}
     public func removeDevice(id: String) async throws {}
     public func set(name: String, scope: String, value: String) async throws {}
