@@ -34,7 +34,8 @@ import { allowVmPublicEgress, getVmPublicEgress, revokeVmPublicEgress } from "./
 import { VmImageList } from "../api/images.ts";
 import { visibleVmImages, vmImageAllowed, vmImageEvidenceOf, type VmImageAllowed } from "../proofs/vm-image.ts";
 import { CmuxVmApi, CreatedVm, Vm, VmList, type CreateVmRequest, type ForkVmRequest, type VmState } from "../api.ts";
-import { OwnershipStore } from "../db/stores.ts";
+import { OwnershipStore, ownershipConflictOf } from "../db/stores.ts";
+import { StoreError } from "../db/sql.ts";
 import { MeshStore } from "../db/mesh.ts";
 import { agentBudgetAllows, agentSlotOwner, agentStartAllows, ciSizeAllowed, revokeVmClientSessions, withAgentLabels, withRunCap } from "./agent-sandboxes.ts";
 import { actorRef, carriesRequiredLabels, CurrentPrincipal, type Principal } from "../domain/principal.ts";
@@ -237,8 +238,15 @@ const createFailureOf = (exit: Exit.Exit<unknown, unknown>, provider: UpstreamEr
   const error = failure.value;
   if (error instanceof UpstreamError) return { step: error.operation, status: error.status };
   const tag = typeof error === "object" && error !== null ? Reflect.get(error, "_tag") : undefined;
+  // A 503 after the provider call (the grow, the journal fence or the ownership write of a found VM) carries its
+  // dependency's name in its message (errors.ts unavailable). Staging 2026-11-29 06:25-06:28Z: 9 retries that found
+  // their cut create's VM failed in 0.4-17 s with failedStep "ServiceUnavailable" only, so no line said which step.
+  const dependency = tag === "ServiceUnavailable" ? FAILED_DEPENDENCY.exec(String(Reflect.get(Object(error), "message")))?.slice(1) : undefined;
+  if (dependency?.[0] !== undefined) return { step: dependency[0], status: dependency[1] === undefined ? null : Number(dependency[1]) };
   return { step: typeof tag === "string" ? tag : "unknown", status: null };
 };
+/** The dependency name and its HTTP status at the end of a ServiceUnavailable message (errors.ts dependencyOf). */
+const FAILED_DEPENDENCY = /\(([A-Za-z][A-Za-z0-9._-]{0,63})(?: \((?:HTTP (\d{3})|no response)\))?\)$/;
 
 /**
  * The vm_create line: one per create that reached the provider. A phase that made no provider call is null
@@ -277,6 +285,7 @@ const vmCreateLine = (phases: TimedPhases, request: { readonly ok: boolean; read
   recoverAfterMs: phases["recoverAfterMs"] ?? null,
   resizeMs: phases["resizeMs"] ?? null,
   recordMs: phases["recordMs"] ?? null,
+  ...("recordConflict" in phases ? { recordConflict: phases["recordConflict"] } : {}),
   meshAtCreate: request.meshId !== null,
   ...(request.meshId === null ? {} : { meshId: request.meshId, meshJoined: phases["meshJoined"] ?? false, memberMs: phases["memberMs"] ?? null }),
   providerTotalMs: phases["providerTotalMs"] ?? null,
@@ -427,15 +436,30 @@ const createRecordedTimed = <C, S, M>(
       labels: spec.labels,
       ...(committed ? {} : { committed: false }),
     })));
+    // A record that wrote nothing because the id is already recorded otherwise (stores.ts OwnershipConflict) can never
+    // pass on a retry of this key: the row is fixed. It is named on the vm_create line (`recordConflict`, column names
+    // only) and answered as the key's final refusal (409 creation.intent_refused, which the platform stops retrying at
+    // once), or as a deleted VM for a tombstoned row. Any other store failure stays a retryable 503.
+    const noteConflict = (error: StoreError) => Effect.gen(function* () {
+      const fields = ownershipConflictOf(error);
+      if (fields === undefined) return undefined;
+      phases["recordConflict"] = fields.join(",");
+      yield* Effect.logWarning("ownership_record_conflict", { vmId: cmuxId, fields: fields.join(","), resumed: attempt.prior?.phase === "creating" });
+      return fields;
+    });
+    const recordRefusal = (error: StoreError) => Effect.map(noteConflict(error), (fields) =>
+      fields === undefined ? unavailable(error)
+        : fields.includes("deleted") ? vmNotFound()
+        : new Conflict({ message: "This VM creation's record refuses this attempt (recorded allocation differs); retrying this Idempotency-Key never creates it", code: "creation.intent_refused" }));
     if (Either.isLeft(grown)) {
       // Recorded but uncommitted: the owner can list and delete it while the intent keeps its quota slot;
       // only a same-key retry or reconcile that reaches the floors commits it. A failed write leaves the intent.
-      yield* timedPhase(phases, "recordMs", record(false)).pipe(Effect.ignore);
+      yield* timedPhase(phases, "recordMs", record(false)).pipe(Effect.tapError((error) => error instanceof StoreError ? noteConflict(error) : Effect.void), Effect.ignore);
       return yield* Effect.fail(grown.left.status === 429
         ? new QuotaExceeded({ message: "VM capacity is exhausted for now; retry later", retryAfterSeconds: 60, budget: "capacity" })
         : unavailable(grown.left));
     }
-    yield* timedPhase(phases, "recordMs", record(true)).pipe(Effect.mapError(unavailable));
+    yield* timedPhase(phases, "recordMs", record(true)).pipe(Effect.catchAll((error) => error instanceof StoreError ? Effect.flatMap(recordRefusal(error), Effect.fail) : Effect.fail(unavailable(error))));
     // A VM the provider created on the mesh's network is recorded as that mesh's member, as attachMeshVm records one
     // after its provider attach: the platform's attach then finds the row, makes no provider attach call and only
     // applies the mesh's rules. Written only for a committed VM whose provider answer showed it on exactly this
