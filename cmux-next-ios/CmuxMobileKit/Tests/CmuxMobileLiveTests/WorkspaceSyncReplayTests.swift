@@ -310,6 +310,49 @@ import Testing
         #expect(sync.daemon == nil, "the bind the unbind replaced bound its channel")
     }
 
+    /// A redial the Mac answers `unchanged` takes the projection back with the order and pins that
+    /// link's setup read (`WorkspaceProjection.adopt` rearranges): a workspace the Mac moved while
+    /// the phone was away is in its new place in the redial's first rows, not one list later.
+    @Test(.timeLimit(.minutes(1)))
+    func anUnchangedRedialShowsTheMacsNewOrder() async throws {
+        let mac = "m-\(UUID().uuidString.prefix(8).lowercased())"
+        defer { WorkspaceSync.noteHeld(nil, macID: mac) }
+        let snapshot = #"{"ok":true,"data":{"workspace_revision":1,"registry_id":"r","tree_revision":"t1","workspaces":[{"id":1,"key":"one","name":"One","screens":[]},{"id":2,"key":"two","name":"Two","screens":[]}]}}"#
+        let order = { (keys: [String]) in
+            let rows = keys.enumerated().map { #"{"session_id":"r","workspace_key":"\#($1)","index":\#($0)}"# }
+            return #"{"ok":true,"data":{"workspaces":["# + rows.joined(separator: ",") + "]}}"
+        }
+        let first = ReplayDaemonChannel(snapshotBody: snapshot, capabilities: [WorkspaceSync.knownCapability],
+                                        unchangedRevision: "t1", personalBody: order(["one", "two"]))
+        // The Mac moved Two to the top while the phone was away; its tree is still `t1`.
+        let redial = ReplayDaemonChannel(snapshotBody: snapshot, capabilities: [WorkspaceSync.knownCapability],
+                                         unchangedRevision: "t1", personalBody: order(["two", "one"]))
+        defer {
+            first.finish()
+            redial.finish()
+        }
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        var published: [DaemonTree] = []
+        sync.onTree = { published.append($0) }
+        // The rows as the sidebar places them (`sidebarIndex`), top first.
+        let places = { (tree: DaemonTree?) in
+            (tree?.workspaces ?? []).sorted { ($0.sidebarIndex ?? .max) < ($1.sidebarIndex ?? .max) }.map(\.id)
+        }
+        await sync.bind(await WorkspaceSync.prepare(first, deviceID: "test", deviceName: "iPhone", macID: mac,
+                                                    sendsKnown: true), macID: mac)
+        #expect(places(sync.tree) == ["one", "two"])
+        let held = sync.projection
+        let before = published.count
+        await sync.bind(await WorkspaceSync.prepare(redial, deviceID: "test", deviceName: "iPhone", macID: mac,
+                                                    sendsKnown: true), macID: mac)
+        #expect(redial.listWorkspaceRequests == 0 && redial.unchangedLists >= 1,
+                "the redial's list was not answered unchanged")
+        #expect(sync.projection === held, "the redial did not take the projection back")
+        let redialRows = try #require(published.dropFirst(before).first, "the redial published no tree")
+        #expect(places(redialRows) == ["two", "one"], "the redial's first rows kept the order of the line that went")
+        await sync.bind(nil, macID: mac)
+    }
+
     @Test func setupFailureRecoversOnWorkspaceAddedWithoutAnotherBind() async throws {
         let channel = ReplayDaemonChannel(failIdentify: true)
         defer { channel.finish() }
@@ -385,6 +428,8 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
     private let unchangedRevision: String?
     /// The `list-agents` reply (nil: no agents).
     private let agentsBody: String?
+    /// The `list-personal` reply (nil: no personal order).
+    private let personalBody: String?
     private var snapshotBody: String?
     private let lock = NSLock()
     private var inbox: [Data] = []
@@ -406,10 +451,11 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
     init(replayOnRequest: Int? = nil, failIdentify: Bool = false, snapshotBody: String? = nil, captureRaceOnRequest: Int? = nil,
          holdSnapshotRequests: Set<Int> = [], onSnapshotHeld: (@Sendable () -> Void)? = nil, dropCommand: String? = nil,
          capabilities: [String] = [], notifications: [String] = [], unchangedRevision: String? = nil,
-         agentsBody: String? = nil) {
+         agentsBody: String? = nil, personalBody: String? = nil) {
         self.replayOnRequest = replayOnRequest
         self.unchangedRevision = unchangedRevision
         self.agentsBody = agentsBody
+        self.personalBody = personalBody
         self.captureRaceOnRequest = captureRaceOnRequest
         self.holdSnapshotRequests = holdSnapshotRequests
         self.onSnapshotHeld = onSnapshotHeld
@@ -468,6 +514,8 @@ private final class ReplayDaemonChannel: LinkChannel, @unchecked Sendable {
                 push(Self.withID(id, body: #"{"ok":true,"data":{"capabilities":["# + listed + "]}}"))
             } else if command == "list-agents" {
                 push(Self.withID(id, body: agentsBody ?? #"{"ok":true,"data":{"agents":[]}}"#))
+            } else if command == "list-personal", let personalBody {
+                push(Self.withID(id, body: personalBody))
             } else if command == "list-notifications" {
                 push(Self.withID(id, body: #"{"ok":true,"data":{"notifications":["# + notifications.joined(separator: ",") + "]}}"))
             } else {
