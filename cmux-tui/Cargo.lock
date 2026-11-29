@@ -17,6 +17,7 @@ dependencies = [
  "arc-swap",
  "async-trait",
  "axum",
+ "backtrace",
  "base64",
  "blake2",
  "bytes",
@@ -37,7 +38,6 @@ dependencies = [
  "cmux-cloud-environment",
  "cmux-cloud-start-core",
  "cmux-cloud-wire",
- "cmux-coderouter",
  "cmux-codex-acp",
  "cmux-command-class",
  "cmux-composer-send",
@@ -80,6 +80,7 @@ dependencies = [
  "cmux-session-pack",
  "cmux-share-approval",
  "cmux-signed-bundle",
+ "cmux-signed-envelope",
  "cmux-source-scan",
  "cmux-stack-auth",
  "cmux-supervise-core",
@@ -89,6 +90,7 @@ dependencies = [
  "cmux-tailnet-front",
  "cmux-tailnet-join",
  "cmux-tailnet-local",
+ "cmux-tcp-listeners",
  "cmux-team-messaging",
  "cmux-transport",
  "cmux-transport-rewrite",
@@ -131,6 +133,7 @@ dependencies = [
  "reqwest",
  "ring",
  "rusqlite",
+ "rustc-hash 2.1.3",
  "rustls",
  "schemars 1.2.2",
  "security-framework",
@@ -1423,6 +1426,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-app-feed"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "p256",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "cmux-app-host"
 version = "0.1.0"
 dependencies = [
@@ -1604,6 +1620,7 @@ dependencies = [
  "cmux-embed",
  "cmux-json",
  "cmux-process",
+ "cmux-tcp-listeners",
  "getrandom 0.3.4",
  "hmac",
  "libc",
@@ -1629,6 +1646,7 @@ dependencies = [
 name = "cmux-browser-rules"
 version = "0.1.0"
 dependencies = [
+ "cmux-url-input",
  "serde",
  "serde_json",
 ]
@@ -1915,37 +1933,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-coderouter"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "base64",
- "cmux-egress",
- "cmux-json",
- "cmux-link",
- "cmux-local-auth",
- "cmux-unix-socket",
- "fs4",
- "getrandom 0.3.4",
- "hex",
- "hmac",
- "http",
- "libc",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
- "tower-http",
- "tracing",
- "url",
- "uuid",
- "zeroize",
-]
-
-[[package]]
 name = "cmux-codex-acp"
 version = "0.1.0"
 source = "git+https://github.com/manaflow-ai/cmux-codex-acp?rev=dfa59bc25deb4328b06c6a8a1ada74e86f447408#dfa59bc25deb4328b06c6a8a1ada74e86f447408"
@@ -2140,6 +2127,7 @@ dependencies = [
 name = "cmux-design-core"
 version = "0.1.0"
 dependencies = [
+ "cmux-motion",
  "serde",
  "serde_json",
 ]
@@ -2446,6 +2434,7 @@ dependencies = [
  "cmux-supervise-core",
  "cmux-tui-util",
  "cmux-unix-socket",
+ "cmux-vault-e2e",
  "flate2",
  "libc",
  "ring",
@@ -2611,6 +2600,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-live-sync"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cmux-sync",
+ "crossbeam-channel",
+ "diffy",
+ "ignore",
+ "notify",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
 name = "cmux-local-auth"
 version = "0.1.0"
 dependencies = [
@@ -2765,6 +2770,8 @@ dependencies = [
 name = "cmux-palette-ranker"
 version = "0.1.0"
 dependencies = [
+ "memchr",
+ "proptest",
  "serde",
  "serde_json",
  "unicode-general-category",
@@ -3156,6 +3163,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-screen-stream"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-screenshots"
 version = "0.1.0"
 dependencies = [
@@ -3309,6 +3325,7 @@ name = "cmux-signed-envelope"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "cmux-process",
  "ring",
  "serde",
  "serde_json",
@@ -3449,6 +3466,13 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "cmux-tcp-listeners"
+version = "0.1.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -3916,6 +3940,7 @@ dependencies = [
  "cmux-action-catalog",
  "cmux-agent-customize",
  "cmux-agent-pane-policy",
+ "cmux-agent-screen-detection",
  "cmux-api-compat",
  "cmux-app-host",
  "cmux-app-manifest",
@@ -3929,6 +3954,7 @@ dependencies = [
  "cmux-bytes",
  "cmux-cas",
  "cmux-chat-index",
+ "cmux-cloud",
  "cmux-cloud-api",
  "cmux-cloud-client",
  "cmux-cloud-config",
@@ -3936,6 +3962,7 @@ dependencies = [
  "cmux-cloud-environment",
  "cmux-cloud-handlers",
  "cmux-cloud-machine",
+ "cmux-cloud-phone-acp",
  "cmux-cloud-start-core",
  "cmux-cloud-wire",
  "cmux-composer-send",
@@ -3998,6 +4025,7 @@ dependencies = [
  "cmux-unix-socket",
  "cmux-usage-patterns",
  "cmux-vault-e2e",
+ "cmux-view-rows",
  "cmux-vm",
  "cmux-vm-pool",
  "cmux-vnc",

@@ -275,6 +275,30 @@ class PlanAndJudgeTest(unittest.TestCase):
         self.assertEqual(plan["base"], "c" * 40)
         self.assertEqual(pmb.plan_batch("a" * 40, runs, self.suites, lambda base: None or [], lambda rid: False)["suites"], ["web", "rust"])
 
+    def test_tip_compile_keeps_package_changes_after_a_no_verdict_batch(self) -> None:
+        suites = {
+            **self.suites,
+            "tip-test-compile": pmb.Suite("tip-test-compile", "tip.yml", ["Packages/**"], {}),
+        }
+        runs = [run(2, "b" * 40, "2026-11-21T10:00:00Z"), run(1, "c" * 40, "2026-11-21T09:00:00Z")]
+        paths = {"b" * 40: ["webviews/src/x.ts"], "c" * 40: ["Packages/Example/Tests/ExampleTests.swift"]}
+        jobs = {
+            2: [{"name": pmb.TIP_COMPILE_JOB, "conclusion": "success",
+                 "steps": [{"name": pmb.TIP_COMPILE_PASS_STEP, "conclusion": "skipped"}]}],
+            1: [{"name": pmb.TIP_COMPILE_JOB, "conclusion": "success",
+                 "steps": [{"name": pmb.TIP_COMPILE_PASS_STEP, "conclusion": "success"}]}],
+        }
+        plan = pmb.plan_batch("a" * 40, runs, suites, paths.__getitem__,
+                              tip_verified=lambda rid: pmb.tip_compile_passed(jobs[rid]))
+        self.assertEqual(plan["base"], "b" * 40)
+        self.assertEqual(plan["tip_compile_base"], "c" * 40)
+        self.assertEqual(plan["suites"], ["web", "tip-test-compile"])
+
+        plan = pmb.plan_batch("a" * 40, runs[:1], suites, paths.__getitem__,
+                              tip_verified=lambda rid: pmb.tip_compile_passed(jobs[rid]))
+        self.assertEqual(plan["tip_compile_base"], "--all")
+        self.assertEqual(plan["suites"], ["web", "tip-test-compile"])
+
     def test_job_id_matches_matrix_legs(self) -> None:
         self.assertEqual(self.suites["rust"].job_id("test (linux, 1)"), "test")
         self.assertEqual(self.suites["rust"].job_id("other"), "")
@@ -679,7 +703,10 @@ class WiringTest(unittest.TestCase):
                 # #61885 folded several Swift checks into one workflow); an expression is plan's output of its name.
                 if isinstance(v, str) and "${{" not in v:
                     continue
-                self.assertEqual(v, f"${{{{ needs.plan.outputs.{k} }}}}", f"{key}: {k}")
+                expected = f"${{{{ needs.plan.outputs.{k} }}}}"
+                if (key, k) == (pmb.TIP_COMPILE_SUITE, "base"):
+                    expected = "${{ needs.plan.outputs.tip_compile_base || needs.plan.outputs.base }}"
+                self.assertEqual(v, expected, f"{key}: {k}")
             if key == "gallery-health":
                 self.assertEqual(job["with"]["base"], "${{ needs.plan.outputs.base }}")
             self.assertNotIn("name", job, f"{key}: the caller job's name must be the suite key")
@@ -1036,6 +1063,41 @@ class DispatchProbeRetryTests(unittest.TestCase):
         self.assertEqual(calls.count("POST"), 3)
 
 
+class JudgeEarlierRunUnreadableTest(unittest.TestCase):
+    """Batch 46199718366's judge died on one earlier run's jobs read (HTTP 502, then a dropped stream) and judged nothing."""
+
+    def judge(self, bad: int):
+        args = Namespace(mode="batch", manifest=str(pmb.MANIFEST), repo="o/r", branch="feat-cmux-next", run_id="70",
+                         sha="f" * 40, reds_dir="", dry_run=True, summary=None, github_output=None)
+        seen: list = []
+
+        def run_jobs(repo, rid, api=None):
+            if int(rid) == bad:
+                raise RuntimeError(f"gh api GET repos/o/r/actions/runs/{rid}/jobs: stream error: stream ID 1; CANCEL; received from peer")
+            return []
+
+        def new_reds(sha, verdicts, runs, jobs_of, *a, **k):
+            seen.append(jobs_of(60))
+            return [], []
+
+        with mock.patch.object(pmb, "run_jobs", run_jobs), mock.patch.object(pmb, "list_runs", return_value=[]), \
+                mock.patch.object(pmb, "new_reds", new_reds), mock.patch.object(pmb, "stuck_reds", return_value=[]), \
+                mock.patch.object(pmb, "red_states", return_value=""), mock.patch("sys.stderr"):
+            return pmb.cmd_judge(args), seen
+
+    def test_an_unreadable_earlier_run_reads_as_unjudged(self) -> None:
+        code, seen = self.judge(60)
+        self.assertEqual(code, 0)
+        self.assertEqual(seen, [({}, False)])
+
+    def test_an_unreadable_own_run_still_fails_the_judge(self) -> None:
+        with self.assertRaises(RuntimeError):
+            self.judge(70)
+
+    def test_a_dropped_stream_is_a_transient_read(self) -> None:
+        self.assertTrue(pmb.TRANSIENT_READ.search("gh api GET x: stream error: stream ID 1; CANCEL; received from peer"))
+
+
 class JudgeOriginUnreadableTest(unittest.TestCase):
     def judge(self, tries: int):
         args = Namespace(mode=pmb.PROBE, manifest=str(pmb.MANIFEST), repo="o/r", branch="feat-cmux-next", run_id="70",
@@ -1245,6 +1307,105 @@ class DeeperReachTest(unittest.TestCase):
         self.assertEqual(pmb.with_skip_reason(note, skipped), note[:-1] + ": " + skipped[self.job] + ".")
         self.assertEqual(pmb.with_skip_reason("`other / job` was already red: a known red, no bisect.", skipped),
                          "`other / job` was already red: a known red, no bisect.")
+
+    # Gallop: batch run 46164328032 (11-28) named 23 reds "no green batch run in reach (82 read)" and bisected none.
+    def gallop_probe(self, rid: int, sha: str, verdict: str, status: str = "completed") -> dict:
+        self.jobs[rid] = ({self.job: ("cmux-tui-sdks", verdict)}, True)
+        return run(rid, "9" * 40, "2026-11-27T09:00:00Z", status=status, title=f"probe cmux-tui-sdks {self.only()} at {sha}")
+
+    def only(self) -> str:
+        return self.suites["cmux-tui-sdks"].probe_only(self.job.partition(" / ")[2])
+
+    def gallop(self, runs: list[dict], **kw):
+        self.jobs[20] = ({self.job: ("cmux-tui-sdks", "failure")}, True)  # red on every batch run read
+        back = lambda sha, n: f"{n:040x}" if sha == "2" * 40 else ""
+        gallops: list = []
+        skipped: dict = {}
+        stuck = pmb.stuck_reds("6" * 40, self.verdicts, runs + self.reach + self.deep, lambda rid: self.jobs[rid],
+                               self.suites, skipped=skipped, back=back, gallops=gallops, **kw)
+        return stuck, gallops, skipped
+
+    def test_a_red_with_no_green_in_reach_gallops_back_one_commit_first(self) -> None:
+        stuck, gallops, skipped = self.gallop([])
+        self.assertEqual(stuck, [])
+        self.assertEqual(gallops, [(self.job, "cmux-tui-sdks", f"{1:040x}", "2" * 40, 1)])
+        self.assertIn("galloping back 1 commits", skipped[self.job])
+        with mock.patch.dict(os.environ, {"POST_MERGE_GALLOP": "0"}):
+            stuck, gallops, skipped = self.gallop([])
+        self.assertEqual((stuck, gallops), ([], []))
+        self.assertNotIn("galloping", skipped[self.job])
+
+    def test_a_red_gallop_doubles_the_distance(self) -> None:
+        probes = [self.gallop_probe(61, f"{1:040x}", "failure"), self.gallop_probe(62, f"{2:040x}", "failure")]
+        _, gallops, skipped = self.gallop(probes)
+        self.assertEqual(gallops, [(self.job, "cmux-tui-sdks", f"{4:040x}", "2" * 40, 4)])
+        self.assertIn("galloping back 4 commits", skipped[self.job])
+        # A gallop probe still running starts no other.
+        _, gallops, _ = self.gallop([self.gallop_probe(63, f"{4:040x}", "", status="in_progress")] + probes)
+        self.assertEqual(gallops, [])
+
+    def test_a_green_gallop_is_bisected_like_a_stuck_red(self) -> None:
+        probes = [self.gallop_probe(61, f"{1:040x}", "failure"), self.gallop_probe(62, f"{2:040x}", "success")]
+        # The bisect's chain starts mid-range (stuck_chain_start), so the gallop probes are no finished bisects of it.
+        stuck, gallops, _ = self.gallop(probes, chain_start=lambda good, bad: "c" * 40)
+        self.assertEqual(gallops, [])
+        self.assertEqual(stuck, [(self.job, "cmux-tui-sdks", f"{2:040x}", "2" * 40)])
+
+    def test_the_gallop_stops_at_its_cap(self) -> None:
+        probes = [self.gallop_probe(100 + k, f"{2 ** k:040x}", "failure") for k in range(20) if 2 ** k <= pmb.GALLOP_MAX_COMMITS]
+        stuck, gallops, skipped = self.gallop(probes)
+        self.assertEqual((stuck, gallops), ([], []))
+        self.assertIn(f"no green galloping back {pmb.GALLOP_MAX_COMMITS} commits", skipped[self.job])
+
+    def test_a_capped_gallop_keeps_the_reach_reason_and_starts_no_probe(self) -> None:
+        self.jobs[20] = ({self.job: ("cmux-tui-sdks", "failure")}, True)
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        today = [run(200 + i, "9" * 40, stamp, title=f"probe cmux-tui-sdks {self.only()} at {i:040x}")
+                 for i in range(pmb.DEFAULT_JOB_PROBES_PER_DAY)]
+        for r in today:
+            self.jobs[r["id"]] = ({}, True)
+        real = pmb.stuck_reds
+
+        def stuck(sha, verdicts, runs, jobs_of, suites, **kw):
+            return real(sha, verdicts, runs, lambda rid: self.jobs.get(rid, ({}, True)), suites,
+                        **{**kw, "back": lambda s, n: f"{n:040x}"})
+        note = f"`{self.job}` was already red on `55555555555` (run 50): a known red, no bisect."
+        dispatched: list = []
+        summaries: list = []
+        args = Namespace(manifest="m", mode="batch", reuse="", run_id=70, repo="o/r", branch="feat", sha="6" * 40,
+                         reds_dir="", dry_run=False, summary=None, github_output=None)
+        with mock.patch.object(pmb, "load_manifest", return_value=self.suites), \
+                mock.patch.object(pmb, "run_jobs", return_value=[]), \
+                mock.patch.object(pmb, "suite_verdicts", return_value=self.verdicts), \
+                mock.patch.object(pmb, "list_runs", return_value=today + self.reach), \
+                mock.patch.object(pmb, "with_deeper_runs", return_value=today + self.reach + self.deep), \
+                mock.patch.object(pmb, "new_reds", return_value=([], [note])), \
+                mock.patch.object(pmb, "stuck_reds", stuck), \
+                mock.patch.object(pmb, "dispatch_probe", lambda repo, branch, probe: dispatched.append(probe)), \
+                mock.patch.object(pmb, "summary", lambda path, text: summaries.append(text)), \
+                mock.patch.object(pmb, "write_outputs", lambda path, values: None):
+            self.assertEqual(pmb.cmd_judge(args), 0)
+        self.assertEqual(dispatched, [])
+        text = "\n".join(summaries)
+        self.assertIn("no green batch run in reach", text)
+        self.assertNotIn("galloping back", text)
+        self.assertIn(f"cap {pmb.DEFAULT_JOB_PROBES_PER_DAY}", text)
+        # Under the cap the same red's gallop probe is dispatched: the good-anchor probe at the gallop sha.
+        summaries.clear()
+        with mock.patch.object(pmb, "load_manifest", return_value=self.suites), \
+                mock.patch.object(pmb, "run_jobs", return_value=[]), \
+                mock.patch.object(pmb, "suite_verdicts", return_value=self.verdicts), \
+                mock.patch.object(pmb, "list_runs", return_value=self.reach), \
+                mock.patch.object(pmb, "with_deeper_runs", return_value=self.reach + self.deep), \
+                mock.patch.object(pmb, "new_reds", return_value=([], [note])), \
+                mock.patch.object(pmb, "stuck_reds", stuck), \
+                mock.patch.object(pmb, "dispatch_probe", lambda repo, branch, probe: dispatched.append(probe)), \
+                mock.patch.object(pmb, "summary", lambda path, text: summaries.append(text)), \
+                mock.patch.object(pmb, "write_outputs", lambda path, values: None):
+            self.assertEqual(pmb.cmd_judge(args), 0)
+        self.assertEqual([(p.sha, p.good, p.bad) for p in dispatched], [(f"{1:040x}", f"{1:040x}", "2" * 40)])
+        self.assertTrue(pmb.is_anchor(dispatched[0]))
+        self.assertIn("galloping back 1 commits", "\n".join(summaries))
 
     def test_no_deeper_read_when_every_red_has_a_green_in_reach(self) -> None:
         self.jobs[40] = ({self.job: ("cmux-tui-sdks", "success")}, True)

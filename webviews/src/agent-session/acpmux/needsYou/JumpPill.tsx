@@ -1,5 +1,5 @@
 // Jump to latest while asks are open (Leo 2026-10-20, from Claude Code desktop): the floating
-// button becomes a pill, the Needs you dot, "Needs your input" (or how many asks are open) and a
+// button becomes a pill, the Needs you mark (the question card's icon), "Needs your input" (or how many asks are open) and a
 // down chevron. A press goes to the chat's own ask first (it waits at the foot of the chat), then
 // cycles through the asks of the chats it started, newest first. With nothing open it is the plain
 // button again. It reads the Needs you list (model.ts), never a signal of its own. Debug Settings
@@ -14,6 +14,7 @@
 import type { CSSProperties } from "react";
 import { useT } from "../i18n";
 import { leaveOnScreenRef } from "../../../ui/tabReach";
+import { NeedsYouMark } from "./NeedsYouMark";
 
 export type TranscriptNeedsYou = {
   /// The open asks the pill speaks for: this chat's and its started chats' (`pillAsks`).
@@ -49,7 +50,7 @@ export function NeedsYouPill({
       inert={!shown}
       onClick={(event) => onJump(event.currentTarget === document.activeElement)}
     >
-      <span className="acpmux-needs-you-dot" aria-hidden="true" />
+      <NeedsYouMark />
       <span className="acpmux-needs-you-pill__label">{label}</span>
       <svg className="acpmux-needs-you-pill__chevron" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
         <path
