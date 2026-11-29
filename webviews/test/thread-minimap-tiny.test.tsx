@@ -144,8 +144,14 @@ for (let height = 96; height <= 336; height += 16)
           end,
         ];
         for (const at of offsets.filter((at) => at >= 0)) {
-          scroller.scrollTop = at;
           await act(async () => {
+            // A reader's scroll: a wheel first. A scroll with no reader input is layout, which never lets
+            // go of the latest row (#26088), so the view went back to its end, and the rail read the
+            // offsets going back and forth as a fling and left its list where it was until rest.
+            scroller.dispatchEvent(
+              new dom.window.WheelEvent("wheel", { deltaY: at - scroller.scrollTop || -1, bubbles: true }),
+            );
+            scroller.scrollTop = at;
             scroller.dispatchEvent(new dom.window.Event("scroll"));
             // The rail places its band in the frame after a scroll event, and its list in the frame after
             // that, as a browser runs them (ThreadMinimap.tsx `scrolled`, `place`).
