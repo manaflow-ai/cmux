@@ -628,6 +628,14 @@ const READER_SCROLL_MS = 1000;
 /// (cx-02st5, agent-pane-follow-live), so a rise inside the follow deadband stays layout work.
 const UNSEEN_READER_MOVE_PX = FOLLOW_BOTTOM_DEADBAND_PX;
 
+/// How long a pause in the wheel ends its gesture, for the travel a nudge at the end adds up
+/// (`nudgeAtEnd`): a trackpad's events come every frame or so while the fingers move.
+const NUDGE_GESTURE_MS = 200;
+/// The most upward wheel travel a followed view at its end takes as the trackpad settling rather
+/// than the reader leaving: under the 3px a deliberate move up parks the reader at
+/// (transcript-parked-stream.test.ts).
+const NUDGE_AT_END_PX = 2;
+
 /// How long a followed view keeps the room a queued prompt's card left, for the prompt to arrive.
 const FLOOR_HOLD_MS = 1000;
 
@@ -1260,6 +1268,8 @@ function TranscriptView({
   // ref so those events cannot turn a pinned transcript into a one-frame jump when the composer
   // stack changes height.
   const followingRef = useRef(true);
+  /// The upward wheel travel of the gesture going on (`nudgeAtEnd`, below), and when it last moved.
+  const endNudge = useRef({ up: 0, at: Number.NEGATIVE_INFINITY });
   /// Tells the client the oldest row in view (`keepFromInView`, below). The view following again tells it at once,
   /// in the same turn: the client sheds while it follows (direct.ts `setFollowing`), and a record that came before
   /// the next commit shed by the count alone, cutting the rows on screen (#44776 F1).
@@ -5148,7 +5158,13 @@ function TranscriptView({
         !clamped &&
         (unseenReaderMove ||
           unhandledMove ||
-          (performance.now() - inputAt <= READER_SCROLL_MS && scrolledTo.current.top - live > 0));
+          (performance.now() - inputAt <= READER_SCROLL_MS &&
+            scrolledTo.current.top - live > 0 &&
+            // A followed view still inside the follow deadband of its end is at the end: a nudge of a
+            // pixel or two there (a resting finger, the trackpad's settle) is no leaving, or it turned
+            // following off and the reply streamed away below (Leo, 2026-11-29: "it is too much of a
+            // cue condition instead of just being a thing"; agent-pane-bottom-plain-state D).
+            !(followingRef.current && live >= end - FOLLOW_BOTTOM_DEADBAND_PX)));
       if (readerLeft) follow(false);
       if (readerUpPending.current && readerLeft) readerUpPending.current = false;
       // A real wheel can move the live offset before its scroll event reaches React. Keep that
@@ -6657,7 +6673,16 @@ function TranscriptView({
     const sprangBack = !upPending && next >= node.scrollHeight - node.clientHeight - 0.5;
     // A recent upward input is authoritative even when it moved only a pixel or two. The
     // deadband absorbs layout rounding, but must not turn a real trackpad step into bottom follow.
-    const movedUp = !sprangBack && next < was.top - 0.5;
+    // A followed view nudged up inside the follow deadband of its end, by a gesture whose whole travel
+    // stays inside it (`nudgeAtEnd`), is still at the latest row: the bottom is a state, not a cue that
+    // a pixel's settle turns off and on (Leo, 2026-11-29: "it is too much of a cue condition instead
+    // of just being a thing. it should rarely cue up events"; agent-pane-bottom-plain-state D).
+    const nudgedAtEnd =
+      followingRef.current &&
+      next >= node.scrollHeight - node.clientHeight - FOLLOW_BOTTOM_DEADBAND_PX &&
+      endNudge.current.up <= NUDGE_AT_END_PX &&
+      performance.now() - endNudge.current.at <= READER_SCROLL_MS;
+    const movedUp = !sprangBack && !nudgedAtEnd && next < was.top - 0.5;
     const recentUp = !programmatic && movedUp;
     // Only the reader's own downward scroll input brings following back at the end; the input hold
     // alone (`programmatic`) is any input of the last second, a press or a hover after a lost
@@ -6936,6 +6961,21 @@ function TranscriptView({
     };
     let pointerY: number | undefined;
     let touchY: number | undefined;
+    const nudge = endNudge.current;
+    /// A wheel up that keeps a followed view inside the follow deadband of its end, its gesture's
+    /// travel added up: the view is still at the latest row, so following stays, and nothing that
+    /// hangs on it (Jump to latest, the bottom fade, the rows mounted above, the chat's newest page)
+    /// changes. Leaving the end is the reader's move past it: the event that carries the gesture's
+    /// travel past the deadband lets go, as any wheel up did, before its scroll event comes.
+    const nudgeAtEnd = (wheel: WheelEvent) => {
+      const now = performance.now();
+      if (now - nudge.at > NUDGE_GESTURE_MS) nudge.up = 0;
+      nudge.at = now;
+      nudge.up += Math.max(0, -wheel.deltaY);
+      if (!followingRef.current || jumpTarget.current !== undefined || wheel.deltaMode !== 0) return false;
+      const fromEnd = Math.max(0, node.scrollHeight - node.clientHeight - node.scrollTop);
+      return nudge.up <= NUDGE_AT_END_PX && fromEnd + nudge.up <= FOLLOW_BOTTOM_DEADBAND_PX;
+    };
     /// The input behind a downward scroll of the transcript itself, or undefined for any other.
     const readerDownInput = (event: Event | undefined, pointer?: PointerEvent, touch?: Touch) => {
       if (event?.type === "wheel") {
@@ -7039,7 +7079,9 @@ function TranscriptView({
       // Release the follow intent synchronously when a reader starts moving up. The browser can
       // deliver the input before its scroll event; a streamed snapshot in that gap must not pin
       // the view back to the bottom. Capture the event so nested rows cannot commit first.
-      if (movingUp) followIntent(false, true);
+      const atEndStill = movingUp && event?.type === "wheel" && nudgeAtEnd(event as WheelEvent);
+      if (event?.type === "wheel" && !movingUp) nudge.up = 0;
+      if (movingUp && !atEndStill) followIntent(false, true);
       // A new downward/neutral gesture supersedes a retained scrollbar target. Without clearing
       // it here, the reserve-drain effect would put the reader back at the loaded edge after they
       // deliberately returned toward newer messages.
@@ -7049,13 +7091,13 @@ function TranscriptView({
         ["wheel", "keydown", "pointerdown", "pointermove", "touchstart", "touchmove"].includes(event.type)
       )
         olderScrollTarget.current = undefined;
-      readerUpPending.current = movingUp;
+      readerUpPending.current = movingUp && !atEndStill;
       if (jumpTarget.current !== undefined) {
         stopJump();
         scrolledTo.current = { top: node.scrollTop, atLatest: false };
         followIntent(false);
       }
-      return Boolean(movingUp);
+      return Boolean(movingUp) && !atEndStill;
     };
     const unsubscribeIntent = intent.subscribe(cancelProgrammatic);
     // End or Cmd-Down with the page focused, where the browser scrolls nothing: to the latest
