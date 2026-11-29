@@ -396,6 +396,7 @@ mod session_usage;
 mod settings_watch;
 pub(crate) mod settled_view;
 mod shared;
+pub use shared::Shared;
 #[cfg(test)]
 mod shared_row_tests;
 mod shutdown;
@@ -795,7 +796,7 @@ pub struct HubEvent {
     /// The record's `session/update` line as attached connections that read it raw get it (every
     /// origin but a peer daemon's), built by the first connection that sends it and shared by the
     /// rest (`server::deliver`). HOT PATH AUDIT area F, row A4: a streamed token is copied and
-    /// encoded once, not once per attached connection. Held only while one sends it ([`Shared`]).
+    /// encoded once, not once per attached connection.
     pub update_line: Arc<Shared<String>>,
     /// The record's `_acpmux/event` params (`server::event_value`) for an event stream of a chat
     /// of this daemon's own, built by the first connection that sends it and shared by the rest
@@ -830,8 +831,6 @@ pub struct EventRow {
     pub peers: [SharedRow; 4],
     pub fanout: crate::gauges::FanoutClock,
 }
-
-pub use shared::Shared;
 
 impl EventRow {
     /// The cell of a peer's row for a connection that wants its `tools` and, when `lean`, no
