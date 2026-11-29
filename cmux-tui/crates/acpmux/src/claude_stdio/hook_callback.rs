@@ -112,6 +112,7 @@ impl Translator {
                 (rid.to_owned(), self.stdin_replies.clone(), self.replies_ready.clone());
             let (home, session) =
                 (self.plugin_hook_home.get().cloned(), self.acp_session_id.clone());
+            let said = self.partial_said.clone();
             #[cfg(test)]
             let hard = DEADLINE.try_with(|d| *d).unwrap_or(SYNC_HARD_BOUND);
             #[cfg(not(test))]
@@ -134,6 +135,16 @@ impl Translator {
                             || crate::bg_hook::MCP_CALLS.contains(&tool)
                             || crate::model_router::SUBAGENT_TOOLS.contains(&tool));
                     output = plugin_answer(tool_callback, home, &session, &input).await;
+                    let note = async {
+                        let (input, answer) = (input.clone(), output.clone());
+                        tokio::task::spawn_blocking(move || partial_note(&said, &input, &answer))
+                            .await
+                            .ok()
+                            .flatten()
+                    };
+                    if let Some(text) = within(PARTIAL_BOUND, note, None).await {
+                        output = with_context(output, &text);
+                    }
                 }
                 crate::gauges::hook_answers().answered(started.elapsed());
                 replies.lock().await.push(hook_reply(&rid, output));
@@ -212,6 +223,59 @@ async fn plugin_answer(
             .unwrap_or_else(|| json!({}));
     }
     json!({})
+}
+
+/// How long the partial-folder read (a few small files beside each folder's marker) may take
+/// before the tool goes ahead without the note.
+#[cfg(unix)]
+const PARTIAL_BOUND: Duration = Duration::from_secs(2);
+
+/// RFD 0206: the line for the partial folders a tool about to run works in, each said once per
+/// session (`said`), so the agent reads in its first result there that the folder holds only
+/// part of its files and why. None for a whole folder, one already said, or a call `output`
+/// denies (it never runs, so nothing is said yet).
+#[cfg(unix)]
+pub(super) fn partial_note(
+    said: &std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>,
+    input: &Value,
+    output: &Value,
+) -> Option<String> {
+    if output.pointer("/hookSpecificOutput/permissionDecision").and_then(Value::as_str)
+        == Some("deny")
+    {
+        return None;
+    }
+    let folders = cmux_git::native_hook::partial_folders(input);
+    if folders.is_empty() {
+        return None;
+    }
+    let mut said = said.lock().ok()?;
+    let lines: Vec<String> = folders
+        .into_iter()
+        .filter(|(folder, _)| said.insert(folder.clone()))
+        .map(|(folder, note)| cmux_git::native_hook::partial_line(&folder, &note))
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// `output` (a PreToolUse answer that lets the tool run) with `text` added to its
+/// `additionalContext`, which Claude Code puts beside the tool's result.
+#[cfg(unix)]
+pub(super) fn with_context(mut output: Value, text: &str) -> Value {
+    if !output.is_object() {
+        output = json!({});
+    }
+    let specific = &mut output["hookSpecificOutput"];
+    if !specific.is_object() {
+        *specific = json!({});
+    }
+    specific["hookEventName"] = json!("PreToolUse");
+    let context = match specific["additionalContext"].as_str() {
+        Some(before) if !before.is_empty() => format!("{before}\n\n{text}"),
+        _ => text.to_owned(),
+    };
+    specific["additionalContext"] = json!(context);
+    output
 }
 
 /// The repo-sync callback's output from `check`, run on a blocking thread, by `hard` at the
