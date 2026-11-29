@@ -12845,131 +12845,6 @@ public func FfiConverterTypeFeedInsertGroup_lower(_ value: FeedInsertGroup) -> R
 
 
 /**
- * One row order turned into another by moving a few rows.
- */
-public struct FeedMovePlan: Equatable, Hashable {
-    public var removed: [String]
-    /**
-     * From the last row to the first: each step's `before` row is already in its place.
-     */
-    public var steps: [FeedMoveStep]
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(removed: [String], 
-        /**
-         * From the last row to the first: each step's `before` row is already in its place.
-         */steps: [FeedMoveStep]) {
-        self.removed = removed
-        self.steps = steps
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension FeedMovePlan: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeFeedMovePlan: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeedMovePlan {
-        return
-            try FeedMovePlan(
-                removed: FfiConverterSequenceString.read(from: &buf), 
-                steps: FfiConverterSequenceTypeFeedMoveStep.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: FeedMovePlan, into buf: inout [UInt8]) {
-        FfiConverterSequenceString.write(value.removed, into: &buf)
-        FfiConverterSequenceTypeFeedMoveStep.write(value.steps, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeFeedMovePlan_lift(_ buf: RustBuffer) throws -> FeedMovePlan {
-    return try FfiConverterTypeFeedMovePlan.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeFeedMovePlan_lower(_ value: FeedMovePlan) -> RustBuffer {
-    return FfiConverterTypeFeedMovePlan.lower(value)
-}
-
-
-/**
- * One step of a move edit: put `id` before `before` (none: after the last
- * row). `moved`: a shown row moving; else a new row.
- */
-public struct FeedMoveStep: Equatable, Hashable {
-    public var id: String
-    public var before: String?
-    public var moved: Bool
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(id: String, before: String?, moved: Bool) {
-        self.id = id
-        self.before = before
-        self.moved = moved
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension FeedMoveStep: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeFeedMoveStep: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeedMoveStep {
-        return
-            try FeedMoveStep(
-                id: FfiConverterString.read(from: &buf), 
-                before: FfiConverterOptionString.read(from: &buf), 
-                moved: FfiConverterBool.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: FeedMoveStep, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.id, into: &buf)
-        FfiConverterOptionString.write(value.before, into: &buf)
-        FfiConverterBool.write(value.moved, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeFeedMoveStep_lift(_ buf: RustBuffer) throws -> FeedMoveStep {
-    return try FfiConverterTypeFeedMoveStep.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeFeedMoveStep_lower(_ value: FeedMoveStep) -> RustBuffer {
-    return FfiConverterTypeFeedMoveStep.lower(value)
-}
-
-
-/**
  * What stacking needs to know of one Feed event.
  */
 public struct FeedStackItem: Equatable, Hashable {
@@ -13412,6 +13287,89 @@ public func FfiConverterTypeGroupEditRow_lift(_ buf: RustBuffer) throws -> Group
 #endif
 public func FfiConverterTypeGroupEditRow_lower(_ value: GroupEditRow) -> RustBuffer {
     return FfiConverterTypeGroupEditRow.lower(value)
+}
+
+
+/**
+ * What tucks on one screen.
+ */
+public struct HarnessTuck: Equatable, Hashable {
+    /**
+     * The harness the program name names; nil: not a harness (a shell, an editor), nothing tucks.
+     */
+    public var harness: TuckHarness?
+    /**
+     * The first row (0 = the screen's top) of the bottom block that only repeats status; nil:
+     * nothing tucks.
+     */
+    public var tuckFrom: UInt32?
+    /**
+     * A question the person must answer is on screen (a permission dialog, a numbered menu,
+     * a y/n): nothing tucks, and the key row stays up for its arrows and Return.
+     */
+    public var prompt: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The harness the program name names; nil: not a harness (a shell, an editor), nothing tucks.
+         */harness: TuckHarness?, 
+        /**
+         * The first row (0 = the screen's top) of the bottom block that only repeats status; nil:
+         * nothing tucks.
+         */tuckFrom: UInt32?, 
+        /**
+         * A question the person must answer is on screen (a permission dialog, a numbered menu,
+         * a y/n): nothing tucks, and the key row stays up for its arrows and Return.
+         */prompt: Bool) {
+        self.harness = harness
+        self.tuckFrom = tuckFrom
+        self.prompt = prompt
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension HarnessTuck: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeHarnessTuck: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> HarnessTuck {
+        return
+            try HarnessTuck(
+                harness: FfiConverterOptionTypeTuckHarness.read(from: &buf), 
+                tuckFrom: FfiConverterOptionUInt32.read(from: &buf), 
+                prompt: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: HarnessTuck, into buf: inout [UInt8]) {
+        FfiConverterOptionTypeTuckHarness.write(value.harness, into: &buf)
+        FfiConverterOptionUInt32.write(value.tuckFrom, into: &buf)
+        FfiConverterBool.write(value.prompt, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHarnessTuck_lift(_ buf: RustBuffer) throws -> HarnessTuck {
+    return try FfiConverterTypeHarnessTuck.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHarnessTuck_lower(_ value: HarnessTuck) -> RustBuffer {
+    return FfiConverterTypeHarnessTuck.lower(value)
 }
 
 
@@ -17339,6 +17297,167 @@ public func FfiConverterTypeTerminalFitDecision_lift(_ buf: RustBuffer) throws -
 #endif
 public func FfiConverterTypeTerminalFitDecision_lower(_ value: TerminalFitDecision) -> RustBuffer {
     return FfiConverterTypeTerminalFitDecision.lower(value)
+}
+
+
+/**
+ * A terminal page's states. Times are milliseconds since the state began,
+ * on one monotonic clock Swift picks.
+ */
+public struct TerminalStreamFacts: Equatable, Hashable {
+    /**
+     * The page is on screen, settled and taking input.
+     */
+    public var pageShown: Bool
+    /**
+     * The app is in the foreground.
+     */
+    public var appActive: Bool
+    /**
+     * Since the page left the screen (`None` while it is shown).
+     */
+    public var offScreenMs: UInt64?
+    /**
+     * Since the app left the foreground (`None` while it is active).
+     */
+    public var backgroundMs: UInt64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The page is on screen, settled and taking input.
+         */pageShown: Bool, 
+        /**
+         * The app is in the foreground.
+         */appActive: Bool, 
+        /**
+         * Since the page left the screen (`None` while it is shown).
+         */offScreenMs: UInt64?, 
+        /**
+         * Since the app left the foreground (`None` while it is active).
+         */backgroundMs: UInt64?) {
+        self.pageShown = pageShown
+        self.appActive = appActive
+        self.offScreenMs = offScreenMs
+        self.backgroundMs = backgroundMs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TerminalStreamFacts: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTerminalStreamFacts: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalStreamFacts {
+        return
+            try TerminalStreamFacts(
+                pageShown: FfiConverterBool.read(from: &buf), 
+                appActive: FfiConverterBool.read(from: &buf), 
+                offScreenMs: FfiConverterOptionUInt64.read(from: &buf), 
+                backgroundMs: FfiConverterOptionUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TerminalStreamFacts, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.pageShown, into: &buf)
+        FfiConverterBool.write(value.appActive, into: &buf)
+        FfiConverterOptionUInt64.write(value.offScreenMs, into: &buf)
+        FfiConverterOptionUInt64.write(value.backgroundMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalStreamFacts_lift(_ buf: RustBuffer) throws -> TerminalStreamFacts {
+    return try FfiConverterTypeTerminalStreamFacts.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalStreamFacts_lower(_ value: TerminalStreamFacts) -> RustBuffer {
+    return FfiConverterTypeTerminalStreamFacts.lower(value)
+}
+
+
+/**
+ * What the session does now, and when to ask again.
+ */
+public struct TerminalStreamPlan: Equatable, Hashable {
+    /**
+     * Keep (or open) the output stream; false: close it, keep the cache.
+     */
+    public var stream: Bool
+    /**
+     * Ask again this many milliseconds from now, with no new state
+     * (`None`: nothing changes until a state does).
+     */
+    public var recheckInMs: UInt64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Keep (or open) the output stream; false: close it, keep the cache.
+         */stream: Bool, 
+        /**
+         * Ask again this many milliseconds from now, with no new state
+         * (`None`: nothing changes until a state does).
+         */recheckInMs: UInt64?) {
+        self.stream = stream
+        self.recheckInMs = recheckInMs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TerminalStreamPlan: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTerminalStreamPlan: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalStreamPlan {
+        return
+            try TerminalStreamPlan(
+                stream: FfiConverterBool.read(from: &buf), 
+                recheckInMs: FfiConverterOptionUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TerminalStreamPlan, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.stream, into: &buf)
+        FfiConverterOptionUInt64.write(value.recheckInMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalStreamPlan_lift(_ buf: RustBuffer) throws -> TerminalStreamPlan {
+    return try FfiConverterTypeTerminalStreamPlan.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalStreamPlan_lower(_ value: TerminalStreamPlan) -> RustBuffer {
+    return FfiConverterTypeTerminalStreamPlan.lower(value)
 }
 
 
@@ -24067,6 +24186,102 @@ public func FfiConverterTypeTransport_lower(_ value: Transport) -> RustBuffer {
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * A harness the phone knows by its terminal's program name.
+ */
+
+public enum TuckHarness: Equatable, Hashable {
+    
+    /**
+     * Claude Code: a ruled input box (`─` rows around `❯`), a footer under it.
+     */
+    case claude
+    /**
+     * Codex CLI: an unruled `›` line, a model and cwd footer under it, a `• Working` line above.
+     */
+    case codex
+    /**
+     * opencode: a `┃` barred box closed by a `╹▀▀` rule, a hint row under it.
+     */
+    case openCode
+    /**
+     * Gemini CLI, Amp, pi: a boxed (`╭─╮`, `╰─╯`) or ruled input box, a footer under it.
+     */
+    case boxed
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TuckHarness: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTuckHarness: FfiConverterRustBuffer {
+    typealias SwiftType = TuckHarness
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TuckHarness {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .claude
+        
+        case 2: return .codex
+        
+        case 3: return .openCode
+        
+        case 4: return .boxed
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TuckHarness, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .claude:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .codex:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .openCode:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .boxed:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTuckHarness_lift(_ buf: RustBuffer) throws -> TuckHarness {
+    return try FfiConverterTypeTuckHarness.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTuckHarness_lower(_ value: TuckHarness) -> RustBuffer {
+    return FfiConverterTypeTuckHarness.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 
 public enum UploadStage: Equatable, Hashable {
     
@@ -25249,30 +25464,6 @@ fileprivate struct FfiConverterOptionTypeFeedInsertEdit: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterOptionTypeFeedMovePlan: FfiConverterRustBuffer {
-    typealias SwiftType = FeedMovePlan?
-
-    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-        guard let value = value else {
-            writeInt(&buf, Int8(0))
-            return
-        }
-        writeInt(&buf, Int8(1))
-        FfiConverterTypeFeedMovePlan.write(value, into: &buf)
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-        switch try readInt(&buf) as Int8 {
-        case 0: return nil
-        case 1: return try FfiConverterTypeFeedMovePlan.read(from: &buf)
-        default: throw UniffiInternalError.unexpectedOptionalTag
-        }
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 fileprivate struct FfiConverterOptionTypeLastPlaceAnchor: FfiConverterRustBuffer {
     typealias SwiftType = LastPlaceAnchor?
 
@@ -25793,6 +25984,30 @@ fileprivate struct FfiConverterOptionTypeMacRecoveryResult: FfiConverterRustBuff
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeMacRecoveryResult.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeTuckHarness: FfiConverterRustBuffer {
+    typealias SwiftType = TuckHarness?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeTuckHarness.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeTuckHarness.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -26388,31 +26603,6 @@ fileprivate struct FfiConverterSequenceTypeFeedInsertGroup: FfiConverterRustBuff
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeFeedInsertGroup.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterSequenceTypeFeedMoveStep: FfiConverterRustBuffer {
-    typealias SwiftType = [FeedMoveStep]
-
-    public static func write(_ value: [FeedMoveStep], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterTypeFeedMoveStep.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FeedMoveStep] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [FeedMoveStep]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeFeedMoveStep.read(from: &buf))
         }
         return seq
     }
@@ -28013,33 +28203,6 @@ public func cmuxLinkParse(url: String) -> ParsedCmuxLink?  {
 })
 }
 /**
- * The edit that moves `movers` (an ask that was answered leaves the pinned
- * group for its place in time, one that opened again goes back), with
- * inserts and removals beside them; none when any other row changes place
- * too (a re-sort), or when no mover or more than `limit` move at once.
- */
-public func feedMoveEdit(old: [String], new: [String], movers: [String], limit: UInt32) -> FeedMovePlan?  {
-    return try!  FfiConverterOptionTypeFeedMovePlan.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_feed_move_edit(
-        FfiConverterSequenceString.lower(old),
-        FfiConverterSequenceString.lower(new),
-        FfiConverterSequenceString.lower(movers),
-        FfiConverterUInt32.lower(limit),$0
-    )
-})
-}
-/**
- * The steps applied to `old` (what the list does to its snapshot).
- */
-public func feedMoveEditApplied(edit: FeedMovePlan, old: [String]) -> [String]  {
-    return try!  FfiConverterSequenceString.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_feed_move_edit_applied(
-        FfiConverterTypeFeedMovePlan_lower(edit),
-        FfiConverterSequenceString.lower(old),$0
-    )
-})
-}
-/**
  * The edit when the rows both orders keep stay in the same order (a live
  * event, a done swipe); none when they do not (a re-sort), so the list
  * rebuilds the section instead.
@@ -28064,6 +28227,28 @@ public func feedStacking(items: [FeedStackItem], expanded: [String], `open`: [St
         FfiConverterSequenceTypeFeedStackItem.lower(items),
         FfiConverterSequenceString.lower(expanded),
         FfiConverterSequenceString.lower(`open`),$0
+    )
+})
+}
+/**
+ * The tuckable block of `rows` (the screen's rows, top to bottom, as text) drawn by `program`.
+ */
+public func harnessTuck(program: String, rows: [String]) -> HarnessTuck  {
+    return try!  FfiConverterTypeHarnessTuck_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_harness_tuck(
+        FfiConverterString.lower(program),
+        FfiConverterSequenceString.lower(rows),$0
+    )
+})
+}
+/**
+ * The harness a terminal's program name (its foreground process, or the agent its hook
+ * reported) names.
+ */
+public func tuckHarness(program: String) -> TuckHarness?  {
+    return try!  FfiConverterOptionTypeTuckHarness.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_tuck_harness(
+        FfiConverterString.lower(program),$0
     )
 })
 }
@@ -28895,6 +29080,16 @@ public func terminalSizingTitle(input: SizingViewInput, participant: SizingParti
 })
 }
 /**
+ * Whether the page's output stream stays open now (see the module docs).
+ */
+public func terminalStreamPlan(facts: TerminalStreamFacts) -> TerminalStreamPlan  {
+    return try!  FfiConverterTypeTerminalStreamPlan_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_stream_plan(
+        FfiConverterTypeTerminalStreamFacts_lower(facts),$0
+    )
+})
+}
+/**
  * The scope wire text for what the person picked: `all` (every machine), `repo` with
  * `owner/name`, or `machine` with `vm_…`. Nil when the target is not one the vault takes.
  */
@@ -29534,16 +29729,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_func_cmux_link_parse() != 54420) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_feed_move_edit() != 55354) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_feed_move_edit_applied() != 40757) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_feed_snapshot_edit() != 17619) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_feed_stacking() != 45213) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_harness_tuck() != 50034) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_tuck_harness() != 65008) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_set_lan_memory_dir() != 45946) {
@@ -29648,7 +29843,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_func_pane_filter_decode() != 25789) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_pane_filter_default() != 6491) {
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_pane_filter_default() != 37152) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_pane_filter_encode() != 63147) {
@@ -29754,6 +29949,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_sizing_title() != 35658) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_stream_plan() != 31789) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_vault_scope() != 16234) {

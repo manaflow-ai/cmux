@@ -781,6 +781,26 @@
       "size": 8564
     },
     {
+      "path": "ColumnDock.java",
+      "sha256": "e811486b1da1c66a6e767cd45c45fb1ed5fede6ab615c1cee63d71b2913e0c57",
+      "size": 6453
+    },
+    {
+      "path": "ColumnDockEdge.java",
+      "sha256": "d77d92d765e269e8b0bd19e0c293a1256128405c339a6628794fcff59292a50a",
+      "size": 926
+    },
+    {
+      "path": "ColumnDockMode.java",
+      "sha256": "72ace5fd65a1a6ac5de1cb3679a20fb518f7f2a00acf15cf04c5ef8dd4e75e07",
+      "size": 896
+    },
+    {
+      "path": "ColumnDockRole.java",
+      "sha256": "d73750bc3fd7f54cd5e426f4ff065063ceb902c3bcd02c33ca2d88e4279c84b6",
+      "size": 880
+    },
+    {
       "path": "ColumnMoveDirection.java",
       "sha256": "178a47739f57e6fc29537961ff6e3b9033465595b3d6ce9e1e8572668a4f66dc",
       "size": 913
@@ -802,8 +822,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "5e45ca5b9aaba93dc5ae66526bc0aeb19d20fa3ace7f6b60fc94da96d1e61961",
-      "size": 87896
+      "sha256": "bdf68bbcfc21f8a6d8500708cf72336b761fd4e50884c7e8bb93cb411a43b10a",
+      "size": 88605
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -1532,8 +1552,8 @@
     },
     {
       "path": "GeneratedCmuxClient.java",
-      "sha256": "6cf4b0dfaa48779e199c637b773349f7bf9e6de801bf7152b005e87d12f64ab9",
-      "size": 75003
+      "sha256": "f64a96f3fed11c4f8bb80812338aa20e8599b33b250691d5eec863d408132432",
+      "size": 75664
     },
     {
       "path": "GetBlobRequest.java",
@@ -1777,8 +1797,8 @@
     },
     {
       "path": "LayoutColumnNode.java",
-      "sha256": "ce81501e698a5acef9b124d5e3bb42db2493c8ee3190abcd8b8b49f48eddd22e",
-      "size": 4543
+      "sha256": "c8e874ae85976cee06b4eedff0d19aec8fa1bf01bab815c26fcb29fa59989311",
+      "size": 4470
     },
     {
       "path": "LayoutLeaf.java",
@@ -1924,6 +1944,11 @@
       "path": "ListWorkspacesSince.java",
       "sha256": "fab2edd7d67aa3d008b3e17cb82782d2833881d308e51153e9d8b2061c41675c",
       "size": 2533
+    },
+    {
+      "path": "LiveAutoRequest.java",
+      "sha256": "be967827d486777b03293ec65f1e2ad32c15be063d1c4aafff3420e7c8573aaa",
+      "size": 2563
     },
     {
       "path": "LivePane.java",
@@ -2347,7 +2372,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "9ba3fc73cb4a05f6544507d66401925a99d4c7cfc3634a256fdb186c07a10ea1",
+      "sha256": "46bd561bc3efbff6599936218f7b88b79bb12ece9bad0c489b6a4d1d319ca6c8",
       "size": 8753
     },
     {
@@ -2414,6 +2439,11 @@
       "path": "ReattachViewResult.java",
       "sha256": "5f8db51ac1656b23e4926dcb0264390eb2a192a6baf6de6b0ed6b036264188e2",
       "size": 2698
+    },
+    {
+      "path": "RecordNotificationDeliveryRequest.java",
+      "sha256": "63f3fb5182b4575fdfc2942981d63d7a2459a003a74ac6d3e07798d197cae697",
+      "size": 3827
     },
     {
       "path": "RegisterBrowserProviderRequest.java",
@@ -3816,6 +3846,11 @@
       "size": 2294
     },
     {
+      "path": "VaultEnvRequest.java",
+      "sha256": "6c3aa0b02f19302f8f13caada7cd73d81339b2495af3d32bbc73c1169677a9e4",
+      "size": 4346
+    },
+    {
       "path": "ViewAttachmentOutcome.java",
       "sha256": "85d28a1a2fc077c11ec292cc7f387e8794aa3dc22e141da7c760722f3c8e7170",
       "size": 963
@@ -3942,7 +3977,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "aa7779b3359ce4c7b932c9de646ff247ae742afc7c712a93c9e618c22b5d7f09",
+  "ir_sha256": "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

@@ -132,13 +132,40 @@ const readStream = (owner: string, op: string, p: Principal, params: unknown) =>
 const cloudNotHere = (owner: string) =>
   owner === "cloud:CloudDO" ? new OwnerUnreachable({ code: "owner.unreachable", message: "NEXT Cloud is served by cmux-platform", retryable: true }) : undefined
 
-const unreachable = (e: unknown) => new OwnerUnreachable({ code: "owner.unreachable", message: String(e), retryable: true })
+/**
+ * What a call's exception was, as a short token the prod log reader prints (never the free-text message): a
+ * Durable Object reset or overload, a lost connection, a missing binding, a deadline, a TypeError, or `error`.
+ */
+export const unreachableKind = (e: unknown): string => {
+  const text = String(e)
+  const flags = (typeof e === "object" && e !== null ? e : {}) as { overloaded?: unknown; retryable?: unknown }
+  if (text.includes("no CLOUD_DO binding")) return "unbound"
+  if (flags.overloaded === true) return "do_overloaded"
+  if (/reset because its code was updated|Durable Object reset/i.test(text)) return "do_reset"
+  if (/overloaded|too many requests queued/i.test(text)) return "do_overloaded"
+  if (/network connection lost|connection (?:was )?(?:closed|reset)/i.test(text)) return "network_lost"
+  if (/exceeded/i.test(text)) return "limit_exceeded"
+  if (/timed? ?out|deadline/i.test(text)) return "timeout"
+  if (e instanceof TypeError) return "type_error"
+  return flags.retryable === true ? "do_retryable" : "error"
+}
+
+/**
+ * The retryable owner.unreachable a call's exception becomes, logged with the call site (`step`) and the exception's
+ * kind: cmux-api answered it with no log line at all, so a person's "Approve this machine in your cmux feed, then try
+ * again. (owner.unreachable)" (2026-11-29) could not be traced to the call that threw.
+ */
+const unreachableAt = (step: string) => (e: unknown) => {
+  console.error(JSON.stringify({ msg: "owner unreachable", step, type: unreachableKind(e) }))
+  return new OwnerUnreachable({ code: "owner.unreachable", message: String(e), retryable: true })
+}
+const unreachable = unreachableAt("owner_call")
 
 /** Principal for a given owner: TeamDO calls carry the grant classes UserDO resolved. */
 const principalFor = (owner: string, p: Principal) =>
   owner === "cloud:UserDO"
     ? Effect.succeed(p)
-    : Effect.tryPromise({ try: () => principalForOwner(requestEnv(), owner, p), catch: unreachable }).pipe(
+    : Effect.tryPromise({ try: () => principalForOwner(requestEnv(), owner, p), catch: unreachableAt("principal_for") }).pipe(
         Effect.flatMap((q) => (q && !("refused" in q) ? Effect.succeed(q) : Effect.fail(new Forbidden({ code: "auth.forbidden", message: q?.refused ?? "install revoked or grant invalid" }))))
       )
 
@@ -148,7 +175,7 @@ const submitTo = (owner: string, principalIn: Principal, frame: { op: string; pa
       const route = ownerRoute(owner, principal)
       return rpc<SubmitResult>(route.stub.submit(route.entity, principal, { t: "op" as const, ...frame }))
     },
-    catch: unreachable
+    catch: unreachableAt("owner_submit")
   }))
 
 const callbackUrl = () => integrationCallbackUrl(requestEnv())
@@ -305,7 +332,7 @@ const OpsLive = HttpApiBuilder.group(CloudApi, "ops", (handlers) =>
       Effect.gen(function* () {
         const shape = yield* CurrentPrincipal
         // G8: a cross-team approval answer carries that team's SSO session (approval-route.ts answerPrincipal).
-        const principal = yield* Effect.tryPromise({ try: () => answerPrincipal(requestEnv(), toPrincipal(shape), payload.op, payload.params), catch: unreachable })
+        const principal = yield* Effect.tryPromise({ try: () => answerPrincipal(requestEnv(), toPrincipal(shape), payload.op, payload.params), catch: unreachableAt("answer_principal") })
         if (vmRefused(principal, payload.op)) return yield* new Forbidden({ code: "auth.forbidden", message: "a machine install may call only its own machine's ops" })
         const def = cloudOpByName.get(payload.op)
         if (!def || def.class !== "mutation") return yield* new BadRequest({ code: "validation.invalid", message: `unknown mutation ${payload.op}` })
@@ -325,7 +352,7 @@ const OpsLive = HttpApiBuilder.group(CloudApi, "ops", (handlers) =>
           if (requestEnv().CLOUD_APPROVE_ONE_CALL !== "1") return reply({ ok: false, code: "approval.one_call_off", message: "answer through feed.answer on this deployment", retryable: false })
           const resolved = yield* principalFor("cloud:ConnectionDO", principal)
           const p = (payload.params ?? {}) as ApproveParams
-          return reply(yield* Effect.tryPromise({ try: () => approveInOneCall(liveApproveDeps(requestEnv(), resolved), principal, p, frame.idempotency_key), catch: unreachable }))
+          return reply(yield* Effect.tryPromise({ try: () => approveInOneCall(liveApproveDeps(requestEnv(), resolved), principal, p, frame.idempotency_key), catch: unreachableAt("approve_one_call") }))
         }
         if (payload.op === "participant.avatar.set") return yield* Effect.tryPromise({ try: () => avatarSetRoute(requestEnv(), principal, frame), catch: unreachable }) // Participant avatars (home-avatar-routes.ts).
         // Integration ops with external effects run in the ConnectionDO's own ledger (connection-do.ts).
@@ -555,7 +582,7 @@ const OpsLive = HttpApiBuilder.group(CloudApi, "ops", (handlers) =>
         const avatar = payload.op === "participant.avatar.get" ? yield* Effect.tryPromise({ try: () => avatarGetRoute(requestEnv(), resolved, payload.params), catch: unreachable }) : undefined
         if (avatar) return "invalid" in avatar ? yield* new BadRequest({ code: "validation.invalid", message: avatar.invalid }) : "hidden" in avatar ? yield* new BadRequest({ code: "selector.not_found", message: "no such participant picture" }) : { op: payload.op, value: avatar.value, stream: "avatars", revision: "0" }
         // G8: an approval is read from the team and owner (ConnectionDO, or CloudDO for Cloud) that posted it, for its members (approval-route.ts).
-        const { reader, owner } = payload.op === "integration.approval.get" ? yield* Effect.tryPromise({ try: () => approvalRoute(requestEnv(), resolved, payload.params), catch: unreachable }) : { reader: resolved, owner: def.owner }
+        const { reader, owner } = payload.op === "integration.approval.get" ? yield* Effect.tryPromise({ try: () => approvalRoute(requestEnv(), resolved, payload.params), catch: unreachableAt("approval_route") }) : { reader: resolved, owner: def.owner }
         // Home search reads the PlanetScale projection through the read-only Hyperdrive (home-search.ts).
         if (payload.op === "home.search") {
           const r = yield* Effect.tryPromise({ try: () => homeSearch(requestEnv(), reader, (payload.params ?? {}) as SearchParams), catch: unreachable })
@@ -585,7 +612,7 @@ const OpsLive = HttpApiBuilder.group(CloudApi, "ops", (handlers) =>
             const route = ownerRoute(owner, reader)
             return rpc<ReadResult>(route.stub.readOp(route.entity, reader, payload.op, payload.params))
           },
-          catch: unreachable
+          catch: unreachableAt("owner_read")
         })
         if (!r.ok) {
           if (r.code === "automation.moved") return yield* new BadRequest({ code: "selector.not_found", message: r.message })

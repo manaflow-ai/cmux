@@ -17,14 +17,16 @@ private let warmLog = Logger(subsystem: "dev.cmux.mobile", category: "terminal")
 /// owns the status bar area and the toolbar, the terminal's actions go into
 /// the page menu, and the grid card is a snapshot of the page (no second live
 /// surface). One host (model + controller) per tab. The `warmLimit` most
-/// recently shown tabs keep their surface and attached session, so switching
-/// between them needs no reattach and no new surface; an older one is cooled
-/// (session detached, surface released) and keeps its last rows, which its
-/// new surface is fed at once: live at full opacity, scrolling and taking keys
-/// (queued for the attach) while it reattaches.
+/// recently shown tabs keep their surface and parsed grid, so switching
+/// between them needs no new surface; an older one is cooled (session
+/// detached, surface released) and keeps its last rows, which its new surface
+/// is fed at once: live at full opacity, scrolling and taking keys (queued for
+/// the attach) while it reattaches. A warm tab is a cache, not a live stream:
+/// off screen past its grace its session closes its attach
+/// (`TerminalStreamGate`), and shown again it attaches once to catch up.
 @MainActor
 final class GhosttyTerminalTabContent: TerminalTabContent {
-    /// Live Ghostty surfaces (and Mac attaches) kept across tab switches.
+    /// Ghostty surfaces (parsed grids) kept across tab switches.
     static let warmLimit = 4
     private var hosts: [String: TerminalTabHost] = [:]
     private var warm = TerminalWarmSet<String>(limit: GhosttyTerminalTabContent.warmLimit)
@@ -608,6 +610,14 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         model.focusComposer()
     }
 
+    func sendPrompt(_ text: String, for tab: WorkspaceTab, in workspace: Workspace) -> Bool {
+        host(for: tab, in: workspace).model.sendPrompt(text)
+    }
+
+    func interruptAgent(for tab: WorkspaceTab, in workspace: Workspace) -> Bool {
+        host(for: tab, in: workspace).model.interruptAgent()
+    }
+
     /// Each tab's card view, made once per slot: a card body is a lookup.
     private var cardViews: [String: (slot: ObjectIdentifier, view: AnyView)] = [:]
 
@@ -838,8 +848,11 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         let known = tabs.filter { hosts[$0.id] != nil }
         let states = known.compactMap { tab -> TerminalCardLiveRefresh.Tab? in
             guard let model = hosts[tab.id]?.model, !tab.hasEndedShell else { return nil }
+            // A page whose output stream stopped (off screen past its grace) shows its cache:
+            // its card reads the Mac's screen instead of copying the page.
             return TerminalCardLiveRefresh.Tab(id: tab.id, pageStarted: model.pageStarted,
-                                               capturable: model.pageStarted && model.canCaptureCard, behind: model.cardIsBehind)
+                                               capturable: model.pageStarted && model.canCaptureCard && model.outputStreaming,
+                                               behind: model.cardIsBehind)
         }
         for action in liveRefresh.due(states, now: CACurrentMediaTime()) {
             switch action {
@@ -880,14 +893,10 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         if let live = model.session.underlyingSession as? DaemonTerminalSession, let macID = hostMacs[tab.id], let show = showConnectedDevices {
             actions.append(TerminalTabAction(title: "Connected Devices…", systemImage: "laptopcomputer.and.iphone") { show(live, macID) })
         }
-        // Fit to Phone, one tap away and remembered for this program (Leo, 2026-11-21): on,
-        // the Mac's terminal resizes to the phone; off, the Mac keeps its columns.
+        // Fit to Phone, also directly in the title capsule (Leo, 2026-11-21): on,
+        // the Mac's terminal resizes to the phone; off, the phone projects it.
         if liveTabs.contains(tab.id) {
-            let program = model.session.programName
-            let fits = fitToPhoneMemory.fitToPhone(for: program)
-            actions.append(TerminalTabAction(title: "Fit to Phone", systemImage: fits ? "checkmark" : "iphone") { [weak self] in
-                self?.setFitToPhone(!fits, program: program, tab: tab, in: workspace)
-            })
+            actions.append(fitToPhoneAction(model: model, tab: tab, in: workspace))
             // The projection's exception undone by hand: typing into a TUI fitted it to the
             // phone on its own (`TerminalProjectingSession`); this gives the Mac its size back
             // and forgets the program.
@@ -926,7 +935,31 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         ]
     }
 
-    /// Per-program Fit to Phone (the page menu's toggle).
+    func titleAction(for tab: WorkspaceTab, in workspace: Workspace) -> TerminalTabAction? {
+        // prepareCard creates the slot before TabsKit reads the toolbar. Reading its
+        // observed host updates this button after a reconnect or a mode change.
+        guard let model = slots[tab.id]?.host.model, liveTabs.contains(tab.id),
+              hostMacs[tab.id] == workspace.macID else { return nil }
+        return fitToPhoneAction(model: model, tab: tab, in: workspace)
+    }
+
+    private func fitToPhoneAction(model: TerminalModel, tab: WorkspaceTab, in workspace: Workspace) -> TerminalTabAction {
+        // The program's remembered choice, which `TerminalSessionChoice` builds from:
+        // with Re-wrap on Phone off (the default, #62286) a page that keeps the Mac's
+        // grid is a plain session too, so the session's type can't say "not fit".
+        let fits = fitToPhoneMemory.fitToPhone(for: model.session.programName)
+        return TerminalTabAction(title: TerminalFitToPhoneMemory.title, systemImage: fits ? "checkmark" : "iphone",
+                                 isSelected: fits) { [weak self] in
+            // Read the current session at the tap, even if an open menu predates a
+            // reconnect or the foreground program changed while it was open.
+            guard let self, let current = self.hosts[tab.id]?.model else { return }
+            let program = current.session.programName
+            self.setFitToPhone(!self.fitToPhoneMemory.fitToPhone(for: program), program: program,
+                              tab: tab, in: workspace)
+        }
+    }
+
+    /// Per-program Fit to Phone (the title button and page menu's shared toggle).
     var fitToPhoneMemory = TerminalFitToPhoneMemory()
 
     /// Remembers `program`'s Fit to Phone and applies it now: this tab's host is built

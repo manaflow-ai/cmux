@@ -62,6 +62,13 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+/// Whether a stop keeps this daemon's chats: agents under agent hosts (as the hub runs them,
+/// never for a memory store, whatever `ACPMUX_AGENT_HOSTS` says), or chats on disk. The
+/// app-orphan watch never stops a NIGHTLY or Release daemon without it.
+pub(super) fn keeps_chats_across_stop(hub: &crate::hub::Hub, memory_store: bool) -> bool {
+    hub.agent_hosts_enabled() || !memory_store
+}
+
 /// How long the app's socket may refuse connects before the daemon stops.
 pub(crate) const ORPHAN_EXIT_DELAY: Duration = Duration::from_secs(60 * 60);
 /// How often the daemon tries the app's socket.
