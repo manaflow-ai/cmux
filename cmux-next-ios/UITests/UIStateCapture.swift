@@ -313,12 +313,20 @@ class UIStateCaptureCase: XCTestCase {
     /// Scrolls down, a short drag at a time, until `element` is on screen (at most 12 drags).
     @MainActor
     static func scrollTo(_ app: XCUIApplication, _ element: XCUIElement, _ what: String) -> String? {
+        // Visible means wholly within the top 70 % of the window, clear of the floating tab bar:
+        // a row under the tab bar still has a finite frame, and a tap there hits the tab bar.
+        func clear() -> Bool {
+            guard element.exists, onScreen(element) else { return false }
+            let window = app.windows.firstMatch.frame
+            return element.frame.minY >= window.minY + window.height * 0.1
+                && element.frame.maxY <= window.minY + window.height * 0.7
+        }
         for _ in 0..<12 {
-            if element.exists && onScreen(element) { return nil }
+            if clear() { return nil }
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
                 .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
         }
-        return element.exists && onScreen(element) ? nil : "\(what) is not on screen after 12 scrolls"
+        return clear() ? nil : "\(what) is not clear of the tab bar after 12 scrolls"
     }
 
     @MainActor
