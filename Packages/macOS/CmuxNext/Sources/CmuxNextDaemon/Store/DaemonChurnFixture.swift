@@ -1,0 +1,35 @@
+#if DEBUG || CMUX_BENCH_HOOKS
+public import Foundation
+
+/// `debug.machine_churn` (DEBUG and bench builds; scripts/cmux-next/machine-churn-bench.py): a remote machine whose link
+/// drops and comes back. Leo's NIGHTLY of 2026-11-29 listed 649 machines whose links restarted a few times a minute
+/// ("cmux is chugging rn and has been for the past few hours"); each restart is one change of one machine's store.
+/// A fixture machine's store holds one workspace on one terminal and flips between connected and a failed link.
+@MainActor
+public enum DaemonChurnFixture {
+    /// Seeds `store` as fixture machine `index`: its tree, its handshake and a connected link.
+    public static func seed(_ store: DaemonStore, index: Int) {
+        let pane = PaneSnapshot(id: PaneID(rawValue: 1), tabs: [TabSnapshot(surface: SurfaceID(rawValue: 1), title: "zsh")])
+        let screen = ScreenSnapshot(id: ScreenID(rawValue: 1), layout: .leaf(pane.id), panes: [pane])
+        store.apply(snapshot: DaemonTree(registryID: "s-churn-\(index)", workspaces: [
+            WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 1), key: WorkspaceKey(rawValue: "churn-\(index)"), name: "churn \(index)", screens: [screen]),
+        ]))
+        guard let identity = identity(index) else { return }
+        store.noteHandshake(identity)
+        store.connectionState = .connected(identity)
+    }
+
+    /// Flips fixture machine `index`'s link: a connected one fails, a failed one connects again (one change each).
+    public static func flip(_ store: DaemonStore, index: Int) {
+        if case .connected = store.connectionState {
+            store.markFailed("link dropped")
+        } else if let identity = identity(index) {
+            store.connectionState = .connected(identity)
+        }
+    }
+
+    private static func identity(_ index: Int) -> DaemonIdentity? {
+        try? JSONDecoder().decode(DaemonIdentity.self, from: Data(#"{"app":"cmux-tui","protocol":1,"session":"s-churn-\#(index)","generation":"g1"}"#.utf8))
+    }
+}
+#endif

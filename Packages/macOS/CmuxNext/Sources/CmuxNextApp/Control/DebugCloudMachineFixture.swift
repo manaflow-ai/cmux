@@ -28,35 +28,10 @@ import CmuxNextSidebar
 /// Answers the machine id, whether the registry holds `cloudWorkspace`, and the header's frame.
 @MainActor
 enum DebugCloudMachineFixture {
-    /// The fixture machine's id when the call names none.
-    static let defaultName = "demo-cloud"
+    static let defaultName = "demo-cloud" // the fixture machine's id when the call names none
 
-    /// The fixture accepts the sidebar's status names plus `starting`, which is the
-    /// Cloud API spelling for the sidebar's `resuming` state. Keeping this mapping
-    /// here makes capture inputs explicit and rejects typos instead of silently
-    /// rendering the connected state.
-    static func parseStatus(_ raw: String?) -> SidebarMachine.Status? {
-        guard let raw else { return .connected }
-        switch raw {
-        case "connected": return .connected
-        case "connecting": return .connecting
-        case "reconnecting": return .reconnecting
-        case "offline": return .offline
-        case "update-available", "updateAvailable": return .updateAvailable
-        case "update-required", "updateRequired": return .updateRequired
-        case "install-required", "installRequired": return .installRequired
-        case "installing": return .installing
-        case "auth-failed", "authFailed": return .authFailed
-        case "unreachable": return .unreachable
-        case "failed": return .failed
-        case "paused": return .paused
-        case "paused-idle", "pausedIdle": return .pausedIdle
-        case "pausing": return .pausing
-        case "starting", "resuming": return .resuming
-        case "deleting": return .deleting
-        default: return nil
-        }
-    }
+    /// A capture's status name (``SidebarMachine/Status/init(fixtureName:)``); none names `connected`.
+    static func parseStatus(_ raw: String?) -> SidebarMachine.Status? { if let raw { SidebarMachine.Status(fixtureName: raw) } else { .connected } }
 
     /// Holds (or, `false`, drops) `cloudWorkspace` in `services`' registry context, as a Cloud machine's
     /// active workspace does, without a session or a sign-in: only in that app's ``AppServices/DebugFixtures``, never
