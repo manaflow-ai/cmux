@@ -198,7 +198,7 @@ final class OnboardingService {
     func firstRunRoute(isFirstRun: Bool) -> FirstRunSetup.Route? {
         guard services.environment.launchSteps == .firstRun else { return nil }
         let route = setup.route(isFirstRun: isFirstRun, replacedKeys: [CLIInstallHandlers.offeredAtLaunchKey], screenReader: NSWorkspace.shared.isVoiceOverEnabled)
-        if route == .startCard { DebugTimings.markLaunch("first_run.setup_card_shown") }; return route
+        if route == .startCard { DebugTimings.markLaunch("first_run.setup_card_shown") }; services.daemon.logger.notice("first run: isFirstRun=\(isFirstRun, privacy: .public) route=\(String(describing: route), privacy: .public) meetChief=\(self.chief.shows, privacy: .public)"); return route // why a launch drew no card (goal next-first-run-setup, walk 46246494182)
     }
     /// After it (``AppEnvironment/launchSteps``): for `.windows` the first-run windows, then this Mac's first launch is finished.
     func showFirstRunSteps(_ route: FirstRunSetup.Route?, isFirstRun: Bool) async {
