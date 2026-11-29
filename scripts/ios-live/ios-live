@@ -222,10 +222,11 @@ ${env}bash \$f $(printf '%q ' "$@"); r=\$?; echo; echo __ios_live_rc=\$r"
 # make_patch OUT: prints the base sha; OUT gets this checkout's change against it (binary diff).
 # The base is the merge base with the last-fetched origin/feat-cmux-next, so it is on origin; the
 # host fetches it when it lacks it. No fetch here: a fetch costs seconds on every edit.
+# make_patch OUT BASE: the same against BASE (a commit on origin), so a pushed HEAD sends only what is not pushed.
 make_patch() {
-  local out="$1" top base idx
+  local out="$1" top base="${2:-}" idx
   top="$(git rev-parse --show-toplevel)" || die "run from a cmux checkout"
-  base="$(git -C "$top" merge-base HEAD origin/feat-cmux-next)" || die "no merge base with origin/feat-cmux-next"
+  [[ -n "$base" ]] || base="$(git -C "$top" merge-base HEAD origin/feat-cmux-next)" || die "no merge base with origin/feat-cmux-next"
   idx="$(mktemp)"
   cp "$(git -C "$top" rev-parse --path-format=absolute --git-path index)" "$idx"
   GIT_INDEX_FILE="$idx" git -C "$top" add -A -- cmux-next-ios scripts >/dev/null 2>&1 || true
@@ -249,7 +250,7 @@ slot_take() {
     for h in "${order[@]}"; do
       host="$h"; slot=""; rc=0
       n="$(host_sh slot-take "$owner" "$minutes" "${pass/any/}")" || rc=$?
-      n="$(grep . <<<"$n" | tail -n 1 | tr -d '[:space:]')"
+      n="$(grep . <<<"$n" | tail -n 1 | tr -d '[:space:]' || true)"
       if [[ "$rc" == 0 && "$n" =~ ^[0-9]+$ ]]; then
         mkdir -p "$(dirname "$held_file")"
         echo "$h $n" >"$held_file"
@@ -338,16 +339,19 @@ case "$cmd" in
     echo "ios-live: $cmd end to end (diff, send, apply, redraw): $(since "$t0") s" ;;
   test)
     # test [--ref SHA] MODE [ARG...]: cmux-next-ios-sim.sh MODE ARGS on your slot's host, warm, no fleet queue.
-    # The ref: --ref, else HEAD when it is pushed (no patch), else the merge base plus your change as a patch.
+    # The ref: --ref (exactly that commit), else HEAD when it is pushed plus what is not committed as a patch, else
+    # the merge base plus your whole change as a patch.
     ref=""; [[ "${1:-}" == --ref ]] && { ref="${2:?--ref SHA}"; shift 2; }
     [[ $# -gt 0 ]] || set -- test
     t0="$(now)"; tmp=""
     top="$(git rev-parse --show-toplevel)" || die "run from a cmux checkout"
-    if [[ -z "$ref" ]] && u="$(git -C "$top" rev-parse -q --verify '@{upstream}' 2>/dev/null)" \
-      && git -C "$top" merge-base --is-ancestor HEAD "$u" && [[ -z "$(git -C "$top" status --porcelain -- cmux-next-ios scripts)" ]]; then
-      ref="$(git -C "$top" rev-parse HEAD)"
+    if [[ -z "$ref" ]]; then
+      pushed=""
+      if u="$(git -C "$top" rev-parse -q --verify '@{upstream}' 2>/dev/null)" && git -C "$top" merge-base --is-ancestor HEAD "$u"; then
+        pushed="$(git -C "$top" rev-parse HEAD)"
+      fi
+      tmp="$(mktemp)"; ref="$(make_patch "$tmp" "$pushed")"; [[ -s "$tmp" ]] || { rm -f "$tmp"; tmp=""; }
     fi
-    if [[ -z "$ref" ]]; then tmp="$(mktemp)"; ref="$(make_patch "$tmp")"; [[ -s "$tmp" ]] || { rm -f "$tmp"; tmp=""; }; fi
     id="$(host_sh ${tmp:+--patch "$tmp"} test-start "$owner" "$ref" "$@" | grep . | tail -n 1 | tr -d '[:space:]')" \
       || { rm -f "${tmp:-/nonexistent}"; die "test-start failed on $host/${slot:-$person}"; }
     rm -f "${tmp:-/nonexistent}"
