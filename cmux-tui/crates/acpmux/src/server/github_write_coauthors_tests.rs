@@ -1,4 +1,4 @@
-//! The cases of leo-workspace `tools/test_bot_coauthors.py`, against the port.
+//! Cases for the squash co-author rewrite.
 
 use super::*;
 
@@ -7,7 +7,12 @@ const LEO_TRAILER: &str =
     "Co-authored-by: Leo Li <13091533+teamleaderleo@users.noreply.github.com>";
 
 fn leo() -> Person {
-    default_people().remove(0)
+    Person {
+        name: "Leo Li".into(),
+        login: Some("teamleaderleo".into()),
+        email: "13091533+teamleaderleo@users.noreply.github.com".into(),
+        also: vec!["cheerleaderleo@outlook.com".into()],
+    }
 }
 
 fn ana() -> Person {
@@ -183,8 +188,9 @@ fn off_switch_and_config() {
             && !switched_off(Some("on"))
     );
     assert!(load(Some(r#"{"enabled": false, "people": []}"#)).is_empty());
-    assert_eq!(load(None), vec![leo()]);
-    assert_eq!(load(Some("not json")), vec![leo()]);
+    assert!(load(None).is_empty());
+    assert!(load(Some("not json")).is_empty());
+    assert!(load(Some(r#"{"enabled": true}"#)).is_empty());
     let both = r#"{"people": [{"name": "Leo Li", "login": "teamleaderleo", "email": "13091533+teamleaderleo@users.noreply.github.com", "also": ["cheerleaderleo@outlook.com"]}, {"name": "Ana Dev", "login": "anadev", "email": "7+anadev@users.noreply.github.com"}, {"name": "no email"}]}"#;
     assert_eq!(load(Some(both)), vec![leo(), ana()]);
 }

@@ -1,10 +1,9 @@
-//! Squash co-authors for `_acpmux/github/write`: a port of leo-workspace `tools/bot_coauthors.py`
-//! `gh-args`. A squash merge a bot lands (`gh pr merge --squash`, or `gh api -X PUT
+//! Squash co-authors for `_acpmux/github/write`. A squash merge a bot lands (`gh pr merge --squash`, or `gh api -X PUT
 //! repos/O/R/pulls/N/merge` with `merge_method=squash`) that brings no message of its own gets the
 //! message GitHub would write, plus a `Co-authored-by:` trailer for each enrolled person the PR does
 //! not credit yet. Enrolled people come from `ACPMUX_BOT_COAUTHORS_FILE` (`{"enabled": bool,
-//! "people": [{name, login, email, also}]}`), else `DEFAULT`; `BOT_COAUTHORS=off` or
-//! `"enabled": false` turns it off. One GraphQL read through `gh`, under the caller's env as `run()`
+//! "people": [{name, login, email, also}]}`); with no such file nobody is enrolled and nothing
+//! changes. `BOT_COAUTHORS=off` or `"enabled": false` turns it off. One GraphQL read through `gh`, under the caller's env as `run()`
 //! builds it, bounded to 15 s. Fail open: any error leaves the argv as it came; nothing is refused.
 
 use super::github_write::Call;
@@ -74,26 +73,17 @@ pub(super) struct Plan {
     pub pin: Option<String>,
 }
 
-pub(super) fn default_people() -> Vec<Person> {
-    vec![Person {
-        name: "Leo Li".into(),
-        login: Some("teamleaderleo".into()),
-        email: "13091533+teamleaderleo@users.noreply.github.com".into(),
-        also: vec!["cheerleaderleo@outlook.com".into()],
-    }]
-}
-
-/// The enrolled people from the config text: `None` (no file, unreadable) or text that does not
-/// parse is `DEFAULT`; `"enabled": false` is nobody.
+/// The enrolled people from the config text: `None` (no file, unreadable), text that does not
+/// parse, or `"enabled": false` is nobody.
 pub(super) fn load(text: Option<&str>) -> Vec<Person> {
     let Some(doc) = text.and_then(|t| serde_json::from_str::<Value>(t).ok()) else {
-        return default_people();
+        return Vec::new();
     };
     if doc.get("enabled").and_then(Value::as_bool) == Some(false) {
         return Vec::new();
     }
     let rows = doc.get("people").or(Some(&doc)).and_then(Value::as_array);
-    let Some(rows) = rows else { return default_people() };
+    let Some(rows) = rows else { return Vec::new() };
     let s = |v: &Value, k: &str| {
         v.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned)
     };
