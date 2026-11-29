@@ -39,6 +39,18 @@ test("probe", async () => {
   const COUNT = Number(process.env.PROBE_N ?? 40000);
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
+  const { PromptHeads } = await import("./promptHeads");
+  const timing: Record<string, number> = {};
+  const wrap = (obj: any, name: string, label = name) => {
+    const orig = obj[name];
+    obj[name] = function (this: unknown, ...args: unknown[]) {
+      const t = performance.now();
+      try { return orig.apply(this, args); } finally { timing[label] = (timing[label] ?? 0) + performance.now() - t; }
+    };
+  };
+  wrap(PromptHeads, "merged");
+  const proto = AcpmuxDirectClient.prototype as any;
+  for (const name of (process.env.PROBE_WRAP ?? "shedOlderHeld,shownEarlierPrompts,emitNow,snapshot,reduce,holdLive").split(",")) if (proto[name]) wrap(proto, name);
   let target = "";
   let total = 0;
   let socket: { deliver: (message: unknown) => void } | undefined;
@@ -84,7 +96,8 @@ test("probe", async () => {
     if (index % 400 === 399) { await tick(); flush(); }
     if (index % 20000 === 19999) {
       const now = performance.now();
-      console.log(`rec ${index + 1}: ${(now - t0).toFixed(0)} ms/20k held=${c.events.length} rows=${c.rows.size ?? "?"} snaprows=${snapshot.rows.length} lastSeq=${c.lastSeq} shedPrompts=${c.shedPrompts?.size} retryAt=${c.shedRetryAt}`);
+      console.log(`rec ${index + 1}: ${(now - t0).toFixed(0)} ms/20k held=${c.events.length} rows=${c.rows.size ?? "?"} snaprows=${snapshot.rows.length} lastSeq=${c.lastSeq} shedPrompts=${c.shedPrompts?.size} retryAt=${c.shedRetryAt} ${JSON.stringify(Object.fromEntries(Object.entries(timing).map(([k, v]) => [k, Math.round(v)])))}`);
+      for (const k in timing) timing[k] = 0;
       t0 = now;
     }
   }
