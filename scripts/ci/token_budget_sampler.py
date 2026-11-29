@@ -130,6 +130,10 @@ def summary(paths: list[str], step_summary: str | None) -> int:
     rows = hours(paths)
     for row in rows:
         print("token-budget-hour: " + " ".join(f"{key}={value}" for key, value in row.items()))
+        if row["dry_after_min"] is not None:
+            # The detector for the pace (github_token_pace.py): a paced hour never runs dry before its reset.
+            print(f"::warning title=GITHUB_TOKEN pool dry::the hour from {row['window']} ran dry "
+                  f"{row['dry_after_min']} min in ({row['minutes_at_zero']} min at zero); a paced hour does not")
     if step_summary and rows:
         keys = list(rows[0])
         with open(step_summary, "a", encoding="utf-8") as handle:

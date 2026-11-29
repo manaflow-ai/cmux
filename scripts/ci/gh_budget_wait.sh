@@ -42,6 +42,32 @@ ledger_dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gh-budget-wait"
 max_total="${GH_BUDGET_WAIT_MAX_SECONDS:-3600}"
 attempts="${GH_BUDGET_WAIT_ATTEMPTS:-6}"
 server_attempts="${GH_BUDGET_WAIT_5XX_ATTEMPTS:-4}"
+# Waiters released at a reset wake over this many seconds, not together: on 2026-11-29 the hour from
+# 03:55:26Z spent 2,659 calls in 5 minutes and was dry at 12.2 (run 46219794657). Then they ask the
+# pace authority (github_token_pace.py) before trying again.
+spread="${GH_BUDGET_WAIT_SPREAD_SECONDS:-300}"
+case "$spread" in '' | *[!0-9]*) spread=300 ;; esac
+pace_py="${GH_TOKEN_PACE_PY:-$(dirname "$0")/github_token_pace.py}"
+
+# Sleep until the shared hour is on pace (github_token_pace.py; bounded by this job's wait left).
+# No python3 or no pace script is on pace.
+wait_for_pace() {
+  local left
+  left=$((max_total - $(waited_so_far)))
+  [ "$left" -gt 0 ] && [ -f "$pace_py" ] && command -v python3 >/dev/null 2>&1 || return 0
+  [ "$left" -le 600 ] || left=600
+  local line slept spent
+  line="$(JOB_TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}" python3 "$pace_py" wait gh-budget-wait --max-wait "$left" 2>/dev/null)" || return 0
+  echo "$line" >&2
+  # The pace wait counts against this job's total, as every other wait does.
+  slept="${line##*waited=}"
+  case "$slept" in '' | *[!0-9]*) return 0 ;; esac
+  [ "$slept" -gt 0 ] || return 0
+  spent="$(waited_so_far)"
+  { mkdir -p "$ledger_dir" && echo $((spent + slept)) >"$ledger_dir/waited.$$" &&
+    mv -f "$ledger_dir/waited.$$" "$ledger_dir/waited"; } 2>/dev/null || true
+  log_wait "$line"
+}
 
 # No ledger yet is nothing waited; one that cannot be read or parsed counts as the whole
 # budget spent (fail closed: an earlier step's waits are unknown).
@@ -65,7 +91,7 @@ seconds_to_reset() {
     2>/dev/null || echo 0)"
   case "$reset" in '' | *[!0-9]*) reset=0 ;; esac
   if [ "$reset" -gt "$now" ]; then
-    echo "$((reset - now + 5)) reset"
+    echo "$((reset - now + 5 + (spread > 0 ? RANDOM % (spread + 1) : 0))) reset"
   else
     left=$((60 << (try - 1)))
     [ "$left" -le 300 ] || left=300
@@ -79,7 +105,7 @@ seconds_to_reset_core() {
   now="$(date +%s)"
   reset="$("$REAL_GH" api rate_limit --jq '.resources.core.reset' 2>/dev/null || echo 0)"
   case "$reset" in '' | *[!0-9]*) reset=0 ;; esac
-  if [ "$reset" -gt "$now" ]; then echo $((reset - now + 5)); else echo 60; fi
+  if [ "$reset" -gt "$now" ]; then echo $((reset - now + 5 + (spread > 0 ? RANDOM % (spread + 1) : 0))); else echo 60; fi
 }
 
 # Log a wait. A caller that reads stderr with stdout (`2>&1`, as the nightly guard scripts that
@@ -157,6 +183,12 @@ if [ "${1:-}" = "--install" ]; then
   else
     echo "::warning title=GitHub API budget::no gh_budget_wait.cjs beside this script; github-script steps in this job will not wait through a rate limit"
   fi
+  here="$(dirname "$0")"
+  if [ -f "$here/github_token_pace.py" ] && [ -f "$here/app_spend_mark.py" ] && mkdir -p "$ledger_dir" &&
+    cp "$here/github_token_pace.py" "$here/app_spend_mark.py" "$ledger_dir/"; then
+    [ -z "${GITHUB_ENV:-}" ] || echo "GH_TOKEN_PACE_PY=$ledger_dir/github_token_pace.py" >>"$GITHUB_ENV"
+    export GH_TOKEN_PACE_PY="$ledger_dir/github_token_pace.py"
+  fi
   real="$(command -v gh 2>/dev/null || true)"
   if [ -z "$real" ] || [ -z "${GITHUB_PATH:-}" ]; then
     echo "::warning title=GitHub API budget::no gh or GITHUB_PATH; gh calls in this job will not wait through a rate limit"
@@ -177,6 +209,7 @@ if [ "${1:-}" = "--reserve" ]; then
   if [ "$left" -lt "$want" ]; then
     wait_for_budget "$(seconds_to_reset_core)" "the core budget has $left calls left, under $want" || true
   fi
+  wait_for_pace
   exit 0
 fi
 
@@ -216,6 +249,7 @@ while :; do
     fi
     wait_for_budget "$want" "gh ${1:-} ${2:-} $gave_up (try $try of $attempts)" ||
       { gave_up="$gave_up; this job's ${max_total}s of waiting is spent"; break; }
+    [ "$kind" != reset ] || wait_for_pace
   elif grep -qE 'HTTP 5[0-9][0-9]|(502 Bad Gateway|503 Service Unavailable|504 Gateway Time-?out)' "$work/err"; then
     # GitHub's own 5xx (2026-11-20: `gh workflow run` answered "HTTP 500: Failed to run workflow
     # dispatch"): back off 10, 20, 40 s, at most GH_BUDGET_WAIT_5XX_ATTEMPTS tries in all.

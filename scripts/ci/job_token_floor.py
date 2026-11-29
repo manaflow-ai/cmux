@@ -11,7 +11,8 @@ for installation", and the post-merge batch stopped. The binding rule (cmuxterm-
 unfloored-spender-drains-installation.md): "Every recurring spender on a shared installation stops at a floor, as
 the mints do."
 
-When the job token's core remaining is under the floor, this writes `held=true` to GITHUB_OUTPUT and the job's
+When the job token's core remaining is under the floor, or the hour is ahead of the pace that
+github_token_pace.py sets for every spender (a recurring tick is the cheapest call to move later), this writes `held=true` to GITHUB_OUTPUT and the job's
 github.token uses are gated on `steps.<id>.outputs.held != 'true'` (a step's `if:`, or a fallback token that is
 empty while held), so the pass keeps its last state, ends green and the next tick looks again after the reset. The
 calls under the floor belong to the paths that publish, land and dispatch (the nightly's notarization, the
@@ -40,6 +41,7 @@ from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from app_spend_mark import read_pool, write_output  # noqa: E402
+from github_token_pace import ahead as pace_ahead  # noqa: E402
 
 DEFAULT_SHARE = 0.3
 MIN_SHARE = 0.2
@@ -68,9 +70,14 @@ def check(tag: str, raw_floor: str | None, env: Mapping[str, str], *, read: Call
     floor = floor_calls(raw_floor, pool["limit"])
     out(f"{POOL_MARK}{tag} at={int(now())} limit={pool['limit']} used={pool['used']} "
         f"remaining={pool['remaining']} reset={pool['reset']} floor={floor}")
-    held = pool["remaining"] < floor
+    over = pace_ahead(pool, now())
+    held = pool["remaining"] < floor or over > 0
     write_output(env, held="true" if held else "false", remaining=str(pool["remaining"]))
-    if held:
+    if held and pool["remaining"] >= floor:
+        out(f"{HELD_MARK}{tag} held ahead={over} of pace remaining={pool['remaining']} floor={floor}")
+        out(f"::notice title=GITHUB_TOKEN pace::{tag} sends nothing on github.token this pass: the hour has "
+            f"spent {over} calls ahead of its pace (github_token_pace.py); the next pass looks again.")
+    elif held:
         until = datetime.fromtimestamp(pool["reset"], timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
         out(f"{HELD_MARK}{tag} held remaining={pool['remaining']} floor={floor} until={until}")
         out(f"::notice title=GITHUB_TOKEN floor::{tag} sends nothing on github.token this pass: "
