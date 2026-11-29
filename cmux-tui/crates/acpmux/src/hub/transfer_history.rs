@@ -324,6 +324,14 @@ impl Hub {
         Some(self.store.session_dir(id)?.join(PENDING_FILE))
     }
 
+    /// [`Hub::pending_note`]'s path for a read only: `session_path`, which writes nothing. Session
+    /// Info reads it for every chat, and `session_dir` writes a fork's referenced history into
+    /// its folder first (`store/fork_view.rs`), so opening a fork's Session Info copied the
+    /// whole chat it was forked from.
+    fn pending_note_to_read(&self, id: &str) -> Option<PathBuf> {
+        Some(self.store.session_path(id)?.join(PENDING_FILE))
+    }
+
     /// At a finish: the chat's folder notes the history it awaits, when the receive's staged
     /// prefix was one whose history follows. A store with no folder notes nothing, and takes no
     /// history later.
@@ -349,14 +357,14 @@ impl Hub {
     /// The history a moved chat here still awaits, for Session Info (`historyFollowing`):
     /// `{throughSeq, sinceMs}`, None once it arrived (or it never followed). One small file read.
     pub(in crate::hub) fn history_following(&self, id: &str) -> Option<Value> {
-        let note = read_json(&self.pending_note(id)?)?;
+        let note = read_json(&self.pending_note_to_read(id)?)?;
         let through = field(&note, "afterSeq").as_u64()?;
         Some(json!({"throughSeq": through, "sinceMs": field(&note, "at").as_u64()}))
     }
 
     /// The history a chat here awaits: `(afterSeq, digest)`.
     fn history_awaited(&self, id: &str) -> Option<(u64, String)> {
-        let note = read_json(&self.pending_note(id)?)?;
+        let note = read_json(&self.pending_note_to_read(id)?)?;
         let digest = field(&note, "digest").as_str().unwrap_or_default().to_owned();
         Some((field(&note, "afterSeq").as_u64()?, digest))
     }

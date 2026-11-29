@@ -590,7 +590,21 @@ async fn a_report_taken_for_a_lane_that_closes_before_it_goes_never_reaches_the_
     hub.kill(&lane, true).await.unwrap();
     hub.lane_hand_over(&lane.id, due).await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    assert_eq!(parent.meta().turn_count, 0, "the closed lane's report went in");
+    // The lane's close itself tells the parent with its exit record (`exit_notify.rs`, #60258);
+    // its taken report never goes in, as a prompt or otherwise.
+    let went_in: Vec<Value> = hub
+        .events(&parent.id, 0, 100_000)
+        .unwrap()
+        .into_iter()
+        .filter(|r| matches!(r.kind.as_str(), "user_message" | "queued"))
+        .map(|r| r.msg["_meta"]["provenance"]["kind"].clone())
+        .collect();
+    assert!(
+        went_in.iter().all(|kind| kind == crate::exit_record::KIND),
+        "the closed lane's report went in: {went_in:?}"
+    );
+    let texts = serde_json::to_string(&hub.events(&parent.id, 0, 100_000).unwrap()).unwrap();
+    assert!(!texts.contains("last words"), "the closed lane's report went in");
     hub.kill(&parent, true).await.unwrap();
 }
 
