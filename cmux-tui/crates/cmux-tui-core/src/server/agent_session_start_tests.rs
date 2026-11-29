@@ -321,6 +321,19 @@ fn a_start_whose_route_cannot_serve_it_names_the_route() {
     let StartRefused(refusal, data) = StartRefused::of_session_new(down).naming(None);
     assert_eq!(refusal, Refusal::RouteUnavailable);
     assert_eq!(data, Some(json!({"reason": "route.unavailable"})));
+    // acpmux's gate (the check that refused) passes when it is a short code, never otherwise.
+    let gated = LinkError::Rpc(
+        "x".into(),
+        json!({"reason": "route.unavailable", "gate": "managed_settings"}),
+    );
+    let StartRefused(_, data) = StartRefused::of_session_new(gated).naming(None);
+    assert_eq!(data, Some(json!({"reason": "route.unavailable", "gate": "managed_settings"})));
+    let prose = LinkError::Rpc(
+        "x".into(),
+        json!({"reason": "route.unavailable", "gate": "a long message"}),
+    );
+    let StartRefused(_, data) = StartRefused::of_session_new(prose).naming(None);
+    assert_eq!(data, Some(json!({"reason": "route.unavailable"})));
     // Naming leaves every other refusal as it was, and a sign-in's own harness stays.
     assert_eq!(
         StartRefused::from(Refusal::Refused).naming(Some("cmux")),

@@ -1208,7 +1208,15 @@ impl StartRefused {
                 .and_then(Value::as_str)
                 .filter(|reason| ROUTE_REASONS.contains(reason))
         {
-            return Self(Refusal::RouteUnavailable, Some(json!({"reason": reason})));
+            let mut facts = json!({"reason": reason});
+            // Which of acpmux's checks refused (`spawn::claude_route_refused`), a short code like
+            // the reason, so a probe of a start whose machine is gone still says why.
+            if let Some(gate) =
+                data.get("gate").and_then(|gate| acpmux_reason(&json!({"reason": gate})))
+            {
+                facts.insert("gate", json!(gate));
+            }
+            return Self(Refusal::RouteUnavailable, Some(facts));
         }
         // A permission policy the agent cannot keep (acpmux `policy_unenforceable`: a remote
         // start asks for `ask`, and an ACP agent with no mode that asks cannot hold it) is

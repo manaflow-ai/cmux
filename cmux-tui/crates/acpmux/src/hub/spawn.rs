@@ -21,6 +21,16 @@ pub(super) fn claude_route_unavailable() -> RpcError {
         .with_data(json!({"reason": "route.unavailable"}))
 }
 
+/// [`claude_route_unavailable`] naming the check that refused (`gate`, a short code), logged too:
+/// every explicit Claude Cloud start on production refused with one bare reason and the app
+/// deletes the refused start's machine, so nothing said which check fired (cmuxterm-hq
+/// `goals/probes-cover-start-combinations.md`, CLI rows 2026-11-28 19:01Z on).
+pub(super) fn claude_route_refused(session: &str, gate: &'static str) -> RpcError {
+    tracing::warn!(%session, gate, code = "route.unavailable", "a Claude start has no model route");
+    RpcError::invalid_params("The selected Claude model route is unavailable.")
+        .with_data(json!({"reason": "route.unavailable", "gate": gate}))
+}
+
 fn require_launch_credential(
     meta: &SessionMeta,
     credential: Option<&crate::agent_credentials::AgentCredential>,
@@ -521,10 +531,10 @@ impl Hub {
             if crate::config::derive_family(&meta.harness, &p) != "claude"
                 || !crate::claude_cloud_auth::launches_claude_itself(&p.argv)
             {
-                return Err(claude_route_unavailable());
+                return Err(claude_route_refused(&meta.id, "login_not_claude"));
             }
             let account = crate::server::claude_machine_login_env(&*self.config.read().await)
-                .ok_or_else(claude_route_unavailable)?;
+                .ok_or_else(|| claude_route_refused(&meta.id, "no_machine_login"))?;
             let settings = meta.stop_condition.as_deref().map(super::stop_condition::settings);
             if !crate::claude_cloud_auth::apply_machine_login(
                 &mut p.env,
@@ -532,7 +542,7 @@ impl Hub {
                 account,
                 settings.as_ref().and_then(Value::as_object),
             ) {
-                return Err(claude_route_unavailable());
+                return Err(claude_route_refused(&meta.id, "machine_login_settings"));
             }
         }
         // The owner's Cloud credential: straight to the provider, no coderouter route
@@ -686,7 +696,8 @@ impl Hub {
         let claude_launch =
             claude_family && crate::claude_cloud_auth::launches_claude_itself(&p.argv);
         if requires_claude_team && !claude_launch {
-            return Err(claude_route_unavailable());
+            let gate = if claude_family { "not_claude_launch" } else { "not_claude_family" };
+            return Err(claude_route_refused(&meta.id, gate));
         }
         if claude_family
             && !claude_launch
@@ -721,7 +732,9 @@ impl Hub {
             .then(|| crate::agent::resolved_profile_env(&p))
         {
             Some(Ok(env)) => Some(env),
-            Some(Err(_)) if requires_claude_team => return Err(claude_route_unavailable()),
+            Some(Err(_)) if requires_claude_team => {
+                return Err(claude_route_refused(&meta.id, "profile_env"));
+            }
             Some(Err(error)) if claude_join.is_some() => {
                 let why = format!("its profile env does not resolve: {error}");
                 return Err(joined_declined(&meta.id, "claude", "profile_env", &why));
@@ -751,7 +764,7 @@ impl Hub {
             let team_settings_file =
                 requires_claude_team && crate::claude_cloud_auth::has_file_flag_settings(args);
             if team_settings_file && meta.remote_origin {
-                return Err(claude_route_unavailable());
+                return Err(claude_route_refused(&meta.id, "settings_file_remote"));
             }
             let flag = crate::claude_cloud_auth::flag_settings(args, cwd);
             if team_settings_file {
@@ -759,7 +772,7 @@ impl Hub {
                     .as_ref()
                     .ok()
                     .and_then(Option::as_ref)
-                    .ok_or_else(claude_route_unavailable)?;
+                    .ok_or_else(|| claude_route_refused(&meta.id, "settings_unread"))?;
                 if crate::claude_cloud_auth::team_settings_would_copy_secret(settings) {
                     return Err(claude_route_unavailable()
                         .with_data(json!({"reason": "route.settings_secret"})));
@@ -788,11 +801,15 @@ impl Hub {
             }
             let pair = match &flag {
                 Ok(_) if requires_claude_team => {
-                    crate::claude_cloud_auth::required_team_pair(
+                    match crate::claude_cloud_auth::required_team_pair(
                         &inputs,
                         crate::codex_cloud_auth::host_resolves,
                     )
                     .await
+                    {
+                        Ok(pair) => Some(pair),
+                        Err(gate) => return Err(claude_route_refused(&meta.id, gate)),
+                    }
                 }
                 Ok(flag) if claude_on_cloud => {
                     crate::claude_cloud_auth::team_pair(
