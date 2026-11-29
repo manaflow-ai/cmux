@@ -24,7 +24,7 @@ const TOKEN: &str = "subrouter2";
 /// profile is such a wrapper: `claude-coord-cap COORD DENY ~/bin/sr2 claude2
 /// --autocompact N` (leo-workspace machines/harnesses/claude.toml), which a
 /// first-word test missed, so sr2 ran in the sandbox and every remote Claude
-/// turn on cosmic-gray died on "subrouter: mkdir /tmp/sr2-claude2-N: operation
+/// turn on a Mac died on "subrouter: mkdir /tmp/sr2-claude2-N: operation
 /// not permitted" (2026-11-28 23:32Z on). A flag's value (`--settings x/sr2`) is
 /// not a launcher.
 pub(super) fn launcher_at(argv: &[String]) -> Option<usize> {

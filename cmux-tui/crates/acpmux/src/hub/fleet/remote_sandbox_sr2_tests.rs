@@ -76,7 +76,7 @@ fn sr2_route_reads_the_profile_first() {
     }
 }
 
-/// 2026-11-28 23:32Z on: every remote Claude turn on cosmic-gray died with "subrouter: mkdir
+/// 2026-11-28 23:32Z on: every remote Claude turn on a Mac died with "subrouter: mkdir
 /// /tmp/sr2-claude2-N: operation not permitted". Its `claude` profile is the fleet's
 /// (leo-workspace machines/harnesses/claude.toml): `claude-coord-cap COORD DENY ~/bin/sr2 claude2
 /// --autocompact N`, sr2 behind a wrapper, which a first-word test missed, so sr2 ran in the
