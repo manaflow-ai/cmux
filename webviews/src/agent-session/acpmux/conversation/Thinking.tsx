@@ -23,7 +23,7 @@ import {
 } from "react";
 import { motionMode } from "../../../ui/motion/motionMode";
 import { experimentArm } from "../../../experiments/experiment";
-import { useT } from "../i18n";
+import { usePaneLanguage, useT } from "../i18n";
 import { agentStartLook } from "./agentStart.experiment";
 import { compactingLine } from "./compactingLine.experiment";
 import { liveLineTimes } from "./liveLineTimes.experiment";
@@ -58,6 +58,9 @@ import { useAgentSignature } from "./agentSignatureModel";
 import { AgentSignature } from "./AgentSignature";
 import { type LiveWait, subagentsLabel, waitingLabel } from "./liveWait";
 import { LiveCount } from "../summary/LiveCount";
+import { useLiveLineTokens } from "./liveLineTokens";
+import { TurnTokens } from "./TurnTokens";
+import { workingTokens } from "./turnTokensModel";
 import "../../../ui/motion/motion.css";
 /// False while `key` changed in the last `ms`, true once it held still that long (or there is none).
 /// `since`, when known, is when the key's text was written: a key that was already that old when the
@@ -841,6 +844,12 @@ function ThinkingLine({
         : (own ?? turnTime);
   // What follows the time (the page a background command serves); the tray counts the running work.
   const counts = useContext(WorkingCountsContext);
+  // The turn's tokens so far after its time, when the look asks for them (liveLineTokens.ts): one
+  // count ("47.4K tokens") or output and input apart. Never on a wait, which is not the turn's work.
+  const tokensLook = useLiveLineTokens();
+  const language = usePaneLanguage();
+  const liveTokens = tokensLook !== "off" && !waiting && counts?.tokens ? counts.tokens : undefined;
+  const liveSplit = tokensLook === "split" && liveTokens !== undefined ? counts?.split : undefined;
   // The chat's dot signature (appearance.agentSignature): undefined, and never asked for, while off.
   const signature = useAgentSignature();
   const parts = counts && !waiting ? workingParts(counts) : [];
@@ -849,6 +858,7 @@ function ThinkingLine({
   const tail = [
     elapsed,
     own && !waiting && timesLook !== "hover" ? turnClock : undefined,
+    liveTokens !== undefined ? workingTokens(t, language, liveTokens) : undefined,
     ...parts.map((part) => part.label),
   ]
     .filter(Boolean)
@@ -880,6 +890,8 @@ function ThinkingLine({
     own,
     turnClock,
     timesLook,
+    liveTokens,
+    liveSplit?.output,
     tail,
     roll.out?.tail,
     command && !done && doing !== undefined ? doingAt : undefined,
@@ -1025,6 +1037,14 @@ function ThinkingLine({
             ·
           </span>
           <span className="cv-worked__time">{turnClock}</span>
+        </span>
+      )}
+      {liveTokens !== undefined && (
+        <span className="cv-worked__count cv-worked__live-tokens">
+          <span className="cv-worked__sep" aria-hidden="true">
+            ·
+          </span>
+          <TurnTokens total={liveTokens} split={liveSplit} />
         </span>
       )}
       {parts.map((part) => (
