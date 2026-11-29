@@ -7235,10 +7235,19 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           return { value: null, detail: `${created.id}: ${authDetail(authReading(r.stdout))}` };
         }).catch(() => undefined);
         await J.step(FIRST_RUN_FORK_STEP, async () => {
-          const forkTeam = api.team ?? scopedTeam ?? install.team;
+          // The team the machine was made in (the create's own), not the account's shared team: a token for another
+          // team answers the fork 404 machine.not_found (staging, 2026-11-29).
+          const forkTeam = api.team ?? install.team;
           const platform = clientPlatformOrigin((await api.raw("GET", "/v1/client-config", undefined, 30_000)).body);
           const token = await teamAccessToken(backend.api, install, install.user ?? user.id ?? user.user?.id, forkTeam, J.secrets);
-          const forked = await http("POST", `${platform}/v1/machines/${encodeURIComponent(created.id)}/fork`, { clientKey: `${tag}-first-run-fork` }, { authorization: `Bearer ${token}`, ...(forkTeam ? { "x-cmux-team": forkTeam } : {}) }, 180_000, true);
+          // A machine the platform has not seen yet answers the fork 404 for a while (cloud-fork-placement.ts retries
+          // the same way): ask again for up to 60 s under the same client key.
+          let forked: Answer;
+          for (const until = Date.now() + 60_000; ;) {
+            forked = await http("POST", `${platform}/v1/machines/${encodeURIComponent(created.id)}/fork`, { clientKey: `${tag}-first-run-fork` }, { authorization: `Bearer ${token}`, ...(forkTeam ? { "x-cmux-team": forkTeam } : {}) }, 180_000, true);
+            if (forked.status !== 404 || Date.now() > until) break;
+            await sleep(3_000);
+          }
           if (forked.status !== 200 || typeof forked.body?.id !== "string") throw new Error(`fork: HTTP ${forked.status} ${short(forked.body)}`);
           const fork = forked.body.id as string;
           try {

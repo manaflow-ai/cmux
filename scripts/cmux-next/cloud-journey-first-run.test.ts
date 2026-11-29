@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { authDetail, authReading, flowCommand, flowDetail, flowProblem, flowReceipts, forkProblem, sections, showsDeviceCode, urlHosts } from "./cloud-journey-first-run.ts";
+import { AGENT_PATH, authDetail, authReading, MACHINE_AUTH, flowCommand, flowDetail, flowProblem, flowReceipts, forkProblem, sections, showsDeviceCode, urlHosts } from "./cloud-journey-first-run.ts";
 
 const out = [
   "@@first-run flow claude",
@@ -72,4 +72,16 @@ test("machine-auth readings: names only, and the fork verdict", () => {
   expect(forkProblem(authReading('{"credential_env":["CLAUDE_CODE_OAUTH_TOKEN"],"login_files":[],"holds_credential":true}'))).toContain("CLAUDE_CODE_OAUTH_TOKEN");
   expect(forkProblem(none)).toBeNull();
   expect(authDetail(none)).toContain("holds a credential: none");
+});
+
+test("machine-auth that exits non-zero is still read once, and no JSON is an error", () => {
+  const r = authReading('{"login_files":[{"path":"~/.codex/auth.json","agent":"codex","kind":"file"}],"credential_env":[],"holds_credential":true,"ok":false}\n\n@@first-run exit machine-auth 1');
+  expect(r.login_files).toEqual(["codex:auth.json"]);
+  expect(() => authReading("acpmux: command not found\n@@first-run exit machine-auth 127")).toThrow("machine-auth printed no JSON");
+  expect(MACHINE_AUTH).not.toContain("||");
+});
+
+test("the flows run with the login profile's PATH and the image's launchers", () => {
+  expect(flowCommand().startsWith(AGENT_PATH)).toBe(true);
+  expect(AGENT_PATH).toContain("/etc/cmux");
 });
