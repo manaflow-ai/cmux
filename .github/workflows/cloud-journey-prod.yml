@@ -220,6 +220,7 @@ jobs:
           esac
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: journey-checkout
         if: env.SELECTED == 'true'
         with:
           persist-credentials: false
@@ -243,7 +244,7 @@ jobs:
             local deepen=()
             if [ "$(git rev-parse --is-shallow-repository)" = true ]; then deepen=(--unshallow); fi
             timeout 150 git -c "http.https://github.com/.extraheader=$auth" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 \
-              fetch --quiet --no-tags --filter=tree:0 ${deepen[@]+"${deepen[@]}"} \
+              fetch --quiet --no-tags --no-recurse-submodules --filter=tree:0 ${deepen[@]+"${deepen[@]}"} \
               origin +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next
           }
           if fetch_tip || { echo "::warning::fetching feat-cmux-next failed or stalled; retrying once"; fetch_tip; }; then
@@ -298,6 +299,9 @@ jobs:
         if: env.SELECTED == 'true' && steps.gate.outputs.skip != 'true'
         working-directory: cmux-tui
         env:
+          # The build identity comes from the checkout, not from git state a later fetch can disturb (run 46208847580:
+          # a failed submodule fetch in the gate dropped the mirror's objects and build.rs could not resolve HEAD).
+          CMUX_TUI_BUILD_COMMIT: ${{ steps.journey-checkout.outputs.commit }}
           CARGO_NET_RETRY: "10"
           CARGO_HTTP_TIMEOUT: "120"
           GHOSTTY_ZIG_SOURCE: ghostty-next
@@ -488,6 +492,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: preclaim-checkout
         with:
           persist-credentials: false
           ref: refs/heads/feat-cmux-next
@@ -511,6 +516,7 @@ jobs:
         id: build-cmux-tui
         working-directory: cmux-tui
         env:
+          CMUX_TUI_BUILD_COMMIT: ${{ steps.preclaim-checkout.outputs.commit }}
           CARGO_NET_RETRY: "10"
           CARGO_HTTP_TIMEOUT: "120"
           GHOSTTY_ZIG_SOURCE: ghostty-next
