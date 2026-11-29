@@ -137,7 +137,7 @@ impl Hub {
         let starter = starter
             .filter(|_| !remote)
             .and_then(|id| self.resolve(&id).ok().filter(|s| s.id == id))
-            .filter(|s| !s.meta().remote_origin)
+            .filter(|s| !s.read_meta(|m| m.remote_origin))
             .map(|s| s.id.clone());
         // An adopted session's harness names the head unless one was given.
         let harness = harness.or_else(|| adopt.as_ref().and_then(|a| a.harness.clone()));
@@ -368,7 +368,8 @@ impl Hub {
             && starter.is_none()
             && (!super::pool::uses_prompt_suggestions(&profile)
                 || super::host_level::made_for_a_person(meta.created_by.as_ref(), person))
-            && meta.session_env.is_empty()
+            // A Cloud chat's Claude auth choice keys its entry (`PrewarmShape::claude_auth`).
+            && crate::claude_cloud_auth::only_auth_choice(&meta.session_env)
             && route.is_none()
             && meta.tools.off.is_empty()
             && meta.additional_directories.is_empty()
@@ -386,7 +387,7 @@ impl Hub {
         };
         // Only a shape with no credential of its own is remembered for a spare or the last-used
         // role: those start with no credential, so they never hold one.
-        let claimable = shaped && credential.is_none();
+        let claimable = shaped && credential.is_none() && meta.session_env.is_empty();
         // Every way out of here (an error, or this future dropped) before
         // `ensure_child` took the entry puts it back or ends it.
         let _claim = pooled.as_ref().map(|id| self.pool_claim_guard(id.clone()));
@@ -537,7 +538,7 @@ impl Hub {
             }
         }
         // No `git` record exists yet; retain that baseline even if the chat grows before attach.
-        self.restore_git_branch(&session, session.meta().git_branch);
+        self.restore_git_branch(&session, session.read_meta(|m| m.git_branch.clone()));
         self.append(&session, "mux", "created", json!({"harness": agent, "preset": preset_name}));
         if let Some(c) = &model_rewrite {
             self.record_model_rewrite(&session, c, "new");
@@ -799,7 +800,7 @@ impl Hub {
         // Harness startup can itself run repository hooks and write files. A harness that gates
         // every tool on the sync itself starts at the repository's head (repo_sync.rs).
         let head_ok = super::repo_sync::gates_its_tools(profile);
-        let cwd = session.meta().cwd;
+        let cwd = session.read_meta(|m| m.cwd.clone());
         let _repo_ready = super::repo_sync::wait_for_start(session, cwd, head_ok, || {
             session.stops.load(Ordering::SeqCst) != stops
         })
@@ -906,10 +907,11 @@ impl Hub {
         // A Codex that went ahead at the head but started without the repository hook gets no
         // prompt before the whole checkout is in (repo_sync.rs).
         if super::repo_sync::start_waits_for_all(head_ok, profile, &child) {
-            let _repo_ready = super::repo_sync::wait(session, session.meta().cwd, || {
-                session.stops.load(Ordering::SeqCst) != stops
-            })
-            .await?;
+            let _repo_ready =
+                super::repo_sync::wait(session, session.read_meta(|m| m.cwd.clone()), || {
+                    session.stops.load(Ordering::SeqCst) != stops
+                })
+                .await?;
         }
         Ok(child)
     }
@@ -943,7 +945,7 @@ impl Hub {
         self.inline_btw
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&session.meta().name)
+            .get(&session.read_meta(|m| m.name.clone()))
             .cloned()
     }
 
@@ -988,7 +990,7 @@ impl Hub {
     /// A stopped session reopens for a request that came after its last stop (`ensure_child`);
     /// one stopped since refuses the start.
     pub(super) fn reopen_to_start(&self, session: &Session, stops: u64) -> Result<(), RpcError> {
-        if let Some(to) = session.meta().moved_to {
+        if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {
             return Err(super::transfer_out::moved_error(&to));
         }
         if session.status() == SessionStatus::Closed && !self.reopen(session, stops) {
@@ -1168,7 +1170,7 @@ impl Hub {
                 // forever on a harness that stays alive but never answers, holding `spawn_lock`.
                 Ok((child, _)) => {
                     // Taken under another name than it started with: its Claude Code takes it.
-                    if pooled_name.is_some_and(|n| n != session.meta().name) {
+                    if pooled_name.is_some_and(|n| n != session.read_meta(|m| m.name.clone())) {
                         self.rename_live_claude(session);
                     }
                     let budget = self.config.read().await.agent_start_timeout();
@@ -1339,13 +1341,13 @@ impl Hub {
                     .is_ok_and(|p| super::repo_sync::gates_its_tools(&p))
             }
         };
-        let cwd = session.meta().cwd;
+        let cwd = session.read_meta(|m| m.cwd.clone());
         let _repo_ready = super::repo_sync::wait_for_start(session, cwd, head_ok, || {
             session.stops.load(Ordering::SeqCst) != stops
         })
         .await?;
         // A watched chat starts no agent until Take Over: every lazy start (warm, model, mode, fork).
-        if session.meta().watching.is_some() {
+        if session.read_meta(|m| m.watching.clone()).is_some() {
             return Err(super::watch::read_only());
         }
         // `ensure_child` publishes the child before `initialize` and

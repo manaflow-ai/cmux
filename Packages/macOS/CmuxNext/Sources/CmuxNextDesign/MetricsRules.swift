@@ -123,21 +123,6 @@ nonisolated struct DefaultRowHeightRule: MetricsRule {
     var space1Base: CGFloat
 }
 
-nonisolated struct TabsFollowRowsRule: MetricsRule {
-    static let op = "metrics_tabs_follow_rows"
-    static var unavailable: Reply { false }
-    typealias Reply = Bool
-    var tabHeightSet, tabStripHeightSet, compactTabs: Bool
-}
-
-nonisolated struct TabRowGrowthRule: MetricsRule {
-    static let op = "metrics_tab_row_growth"
-    static var unavailable: Reply { 0 }
-    typealias Reply = CGFloat
-    var tabsFollowRows: Bool
-    var densityRowHeight, tabHeightValue: CGFloat
-}
-
 nonisolated struct TabBarControlRule: MetricsRule {
     static let op = "metrics_tab_bar_control"
     static var unavailable: Reply { Reply(side: 0, cornerRadius: 0) }

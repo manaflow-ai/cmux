@@ -3,6 +3,7 @@
 //! every platform's Home orders and names its chats alike. Each op reads a JSON request in the
 //! Swift types' own Codable shapes and answers JSON; words stay Swift's (an answer names a kind).
 
+pub mod actions;
 pub mod group;
 pub mod layout;
 pub mod list;
@@ -29,6 +30,11 @@ pub const OPS: &[&str] = &[
     "contacts_connections",
     "contacts_merged",
     "contacts_without_dm",
+    "group_actions_addable",
+    "group_actions_contact",
+    "group_actions_info",
+    "group_actions_member",
+    "group_actions_names",
     "group_info",
     "group_member",
     "group_sheet_new",
@@ -380,6 +386,33 @@ fn ids(rows: &[&Row]) -> Vec<String> {
     rows.iter().map(|row| row.id.clone()).collect()
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ActionsAddableReq {
+    contacts: Vec<Contact>,
+    #[serde(default)]
+    present: Vec<String>,
+    #[serde(default)]
+    people_only: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ActionsNamedReq {
+    text: String,
+    #[serde(default)]
+    contacts: Vec<Contact>,
+    #[serde(default)]
+    participants: Vec<Participant>,
+    #[serde(default)]
+    me: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ActionsNamesReq {
+    list: String,
+}
+
 /// Runs `inbox.NAME`.
 pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
     match name {
@@ -547,6 +580,26 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         "needs_first_workspace" => {
             let r: WorkspaceReq = parse(request)?;
             reply(&layout::needs_first_workspace(&r.workspaces, &r.leftover, r.home.as_deref()))
+        }
+        "group_actions_info" => {
+            let r: actions::InfoFacts = parse(request)?;
+            reply(&actions::info(&r))
+        }
+        "group_actions_addable" => {
+            let r: ActionsAddableReq = parse(request)?;
+            reply(&actions::addable(&r.contacts, &r.present, r.people_only))
+        }
+        "group_actions_names" => {
+            let r: ActionsNamesReq = parse(request)?;
+            reply(&actions::names(&r.list))
+        }
+        "group_actions_member" => {
+            let r: ActionsNamedReq = parse(request)?;
+            reply(&actions::member(&r.text, &r.participants))
+        }
+        "group_actions_contact" => {
+            let r: ActionsNamedReq = parse(request)?;
+            reply(&actions::contact(&r.text, &r.contacts, &r.participants, r.me.as_deref()))
         }
         "group_info" => {
             let r: GroupInfoReq = parse(request)?;
