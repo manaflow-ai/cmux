@@ -42,7 +42,7 @@ import type { CapacityWaitState } from "./capacityWait";
 import type { VideoInfo } from "./composer/videoAttachments";
 import type { AttachmentSource } from "./attachments";
 import type { HarnessIconSpec } from "../shared/harnessIcons";
-import type { ChatUnavailable } from "./chatUnavailable";
+import type { ChatOpenRefusal, ChatUnavailable } from "./chatUnavailable";
 import type { ChatPresence, Participant } from "./multiplayer/participants";
 import { editedPaths } from "./toolPaths";
 import type { PermissionClientState } from "./permissions/protocol";
@@ -280,6 +280,12 @@ export type AcpmuxBackgroundRun = {
   /// ended when they all ended alike: a run of only those reads "N subagents stopped".
   subagents?: number;
   subagentEnd?: "finished" | "stopped" | "disconnected" | "failed";
+  /// How many members are rows the harness wrote into the turn (backgroundRuns.ts `harnessWork`),
+  /// each folded as a tool call is: task notifications, messages from other agents (an inbox relay
+  /// counts its messages) and subagents' "Report from" lines.
+  notifications?: number;
+  messages?: number;
+  reports?: number;
   rows: string[];
 };
 
@@ -511,6 +517,11 @@ export type ClaimCheck = {
 /// The chat a fork came from, on the fork's "Forked from" notice row (direct.ts `forked`): its
 /// session, and its title as the row's text names it (conversation/ForkedFromLine.tsx links it).
 export type ForkedFrom = { parentId: string; chat: string };
+
+/// The person's own prompt (typed here or on another of their devices), not another agent's
+/// message, a task's result or harness bookkeeping: what prompt recall and the scroll rail keep.
+export const sentByPerson = (row: AcpmuxRow) =>
+  row.kind === "user" && !row.incoming && !row.received && !row.untyped && row.from === undefined;
 
 export type AcpmuxRow = {
   id: string;
@@ -835,6 +846,9 @@ export type AcpmuxRow = {
   doingSendSession?: string;
   doingDraft?: boolean;
   untimed?: boolean;
+  /// The live line under a running turn's "Working for" header (turns.ts `shapeLiveTurn`,
+  /// `sentHeader`): that header says what the chat waits on, so the line does not say it again.
+  headed?: boolean;
   /// The live line's turn, by its prompt's row id (conversation/thinkingVerbs.ts): kept from send to
   /// the echo, so the line's verb stays one word for the whole turn.
   verbKey?: string;
@@ -970,6 +984,11 @@ export type AcpmuxRow = {
   subagents?: Subagent[];
   /// A start line's: how many of its `subagents` it names; it counts the rest (runningTray.ts `startedLineModel`).
   startedNamed?: number;
+  /// A start line's: every subagent it names ended, none failed (runningTray.ts `startedLine`).
+  startedAllEnded?: true;
+  /// A start line beside its turn's closed "Worked for", whose done lines that fold hides: it reads
+  /// "{name} finished" (conversation/turns.ts `outside`; SubagentStartedLine.tsx).
+  startedEndedLine?: true;
   /// On a background turn's line: the subagent whose report started the turn, which the line names
   /// (subagents/runningTray.ts `withSubagentLines`; conversation/BackgroundTurnLine.tsx).
   subagentReport?: Subagent;
@@ -1557,6 +1576,10 @@ export type AcpmuxSnapshot = {
   /// Composer only: this new chat's first send starts it on a Cloud machine (Cloud picked as where
   /// it runs, `cloud.startChat`), not on this Mac. That machine decides the chat's start mode.
   startsOnCloud?: true;
+  /// Composer only: Auto is picked as where this new chat runs, and its first send may start it on a
+  /// Cloud machine. Its model picker is Cloud's (cloudAgentPick.ts), as with Cloud picked: one pick for
+  /// Cloud and Auto, apart from This Mac's; where Auto runs it here, it starts on that same pick.
+  cloudPicker?: true;
   /// Composer only, with `startsOnCloud`: the permission mode picked for that Cloud start
   /// (cloudModePick.ts), which the send carries (`CloudStart.mode`).
   cloudStartMode?: string;
@@ -1718,6 +1741,10 @@ export type AcpmuxSnapshot = {
       effort?: string;
       modelSource?: StartSource;
       effortSource?: StartSource;
+      /** New Tab's own start model when it differs from `model`: the same chain without the saved
+       * default a pick in a chat rewrites (Leo 2026-11-27: "it should purely just be new tab").
+       * Empty when nothing below that pick names a model. */
+      newTab?: { model?: string; modelSource?: StartSource };
     };
     /** A profile from the chat's folder (`<folder>/.cmux/harnesses/<id>.toml`), with its state:
      * enabled, waiting for the user's Enable, waiting for the folder's Trust answer, or broken
@@ -1783,6 +1810,7 @@ export type AcpmuxSnapshot = {
   /** A `cmux://session/<id>` link named this session and the daemon has none: the pane says so
    * instead of showing another chat. Unset once a session is selected. */
   missingSession?: string;
+  openRefusal?: ChatOpenRefusal;
   /** Why `missingSession` is not here: deleted, or on a machine that is not connected (or still
    * connecting, which the pane shows as loading). chatUnavailable.ts. */
   unavailable?: ChatUnavailable;
@@ -3157,8 +3185,8 @@ function fallbackRowHeight(
   // WorkflowCard: head, metadata, latest line, progress bar and focus line.
   if (row.kind === WORKFLOW_CARD) return finish(124);
   if (row.kind === SUBAGENT_ROW) return finish(row.status === "last" || row.status === "only" ? 56 : 48);
-  // Empty child copy is measured on mount; start with two body lines.
-  if (row.kind === SUBAGENT_EMPTY) return finish(2 * metrics().lineHeight);
+  // Empty child copy (blank while loading, one line after) is one body line.
+  if (row.kind === SUBAGENT_EMPTY) return finish(metrics().lineHeight);
   // The 27px disclosure line, and the live status lines in its place.
   // The running turn's line as its last row is the footer's slot (footerRow(), conversation.css
   // `.cv-worked.is-below`; transcriptGrid.ts MARK_FOOTER_SLOT), so the end-of-turn swap keeps its place.

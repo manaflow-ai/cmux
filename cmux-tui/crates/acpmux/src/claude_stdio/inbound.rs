@@ -974,6 +974,12 @@ impl Translator {
                 }
                 // The turn's dedupe counts, on its result while the feature is on.
                 let dedupe_counts = Some(self.dedupe.turn_ended()).filter(|_| dedupe::enabled());
+                // The turn's stop-hook continuations (`hub/stop_condition.rs`), likewise.
+                let continue_counts =
+                    Some(self.stop_continue.lock().await.turn_ended()).filter(|_| {
+                        self.stop_condition.load(Ordering::Relaxed)
+                            && crate::hub::stop_condition::continue_enabled()
+                    });
                 // And its path rules' counts, while that feature is on (path_rules.rs).
                 let path_rule_counts =
                     Some(self.path_rules.turn_ended()).filter(|_| path_rules::enabled());
@@ -982,6 +988,8 @@ impl Translator {
                 // The turn's cache misses by cause (RFD 0158 §1); the hub drops them when the
                 // alarm is off (`hub/cache_alarm.rs`).
                 let cache_misses = self.cache.take_turn_misses().to_json();
+                // Its calls' cache rebuilds (`hub/cache_rebuild.rs`).
+                let cache_rebuilds = self.cache.take_turn_rebuilds();
                 // Hitting the turn limit is a normal stop, not a failure.
                 let answer = if (sub.starts_with("error") || is_error)
                     && !cancelled
@@ -1006,6 +1014,7 @@ impl Translator {
                     }
                     if calls > 0 {
                         claude.set("modelCalls", json!(calls));
+                        claude.set("cacheRebuild", cache_rebuilds.to_json());
                     }
                     if let Some(next) = &carried {
                         claude.set("carried", next.clone());
@@ -1023,6 +1032,12 @@ impl Translator {
                     }
                     if let Some(misses) = cache_misses {
                         hm.insert("cacheAlarm".into(), misses);
+                    }
+                    if let Some(counts) = continue_counts {
+                        hm.insert(
+                            crate::hub::stop_condition::CONTINUE_FEATURE.into(),
+                            counts.to_json(),
+                        );
                     }
                     if !hm.is_empty() {
                         meta.set("harnessMagic", Value::Object(hm));

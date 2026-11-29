@@ -1,3 +1,4 @@
+import { chatOpenRefusal } from "../chatUnavailable";
 import { registerViewBridge } from "./viewBridges";
 import { startDevMotionAudit } from "../devMotionAudit";
 import { openFork, openInOwnTab } from "../conversation/openFork";
@@ -72,6 +73,7 @@ import { liveThought, thoughtOnly } from "../liveThought";
 import { changeHidden } from "../drawnRows";
 import { callOnly, liveCallLine, setLiveLine } from "../liveCallLine";
 import { liveSummary, usageOnly } from "../liveSummary";
+import { hiddenReply, hiddenReplyOnly } from "../hiddenReply";
 import { pageLanes } from "../schedule/lanes";
 import type { ComposerHandle, ComposerWake } from "../Composer";
 import { composerReadback, takeExternalInto } from "../composer/externalAttach";
@@ -137,6 +139,7 @@ import {
   wakeSubagentDrafts,
 } from "../subagents/subagentDrafts";
 import { type CloudStartProgress, cloudStartPushed } from "../cloudStartProgress";
+import { cloudStartEndPushed, readCloudStartResume, resumedCloudStart } from "../cloudStartResume";
 import { configureQuickActions } from "../header/quickActions";
 import { configureNativeSidebarPreviewVariant, configureSidebarPreviewVariant } from "../sidebarPreview";
 import { handoffTurns } from "../cloudHandoffTurn";
@@ -154,10 +157,10 @@ import {
   lostRetryDelay,
   nextRetryDelay,
   offersAcpmuxRestart,
-  hostPlannedRestart,
   quickRetry,
   readHostRestoring,
   troubleSinceAfterLoss,
+  hostPlannedRestart,
   hostRetryStep,
   HOST_WAKE_EVENTS,
   hostWakeAsks,
@@ -166,14 +169,14 @@ import {
   RETRY_FIRST_MS,
 } from "../hostRetry";
 import {
+  acpmuxSendsReady,
   heldStartStop,
   sendsHeldForHost,
   untilHostAnswers,
-  acpmuxSendsReady,
   pageClientLink,
   paneSends,
 } from "../sendWhenReady";
-import { revealedSubagent, SUBAGENT_REVEAL } from "../subagents/subagentPanes";
+import { paneReveal } from "../subagents/subagentPanes";
 import { newChatFolder } from "../startFolderModel";
 import { dismissPlanScopeDrift, keepPlanScopeArea } from "../planScopeDriftStore";
 import { setPaneNotices } from "../paneNoticeStore";
@@ -209,7 +212,9 @@ import type { ShownChrome } from "../shownChrome";
 import { applyPaneTheme, applyPaneThemeCSS } from "../paneTheme";
 import { dismissFocusRing } from "../../../ui/focusModality";
 import { focusRoute } from "../../../ui/focusRoute";
-import { currentRegistry, NEW_TAB_CLOSE_EVENT, streamedOnly } from "../App";
+import { NEW_TAB_CLOSE_EVENT } from "../App";
+import { currentRegistry } from "../currentRegistry";
+import { streamedOnly } from "../streamedOnly";
 import {
   failedRowIds,
   heldGoesAfterTrust,
@@ -766,7 +771,12 @@ export function paneSnapshotEffect({
       setShortcuts(readShortcuts(labels));
     },
     cloudStartProgress(push) {
-      setCloudStart((current) => cloudStartPushed(current, push));
+      // A start's end the host pushes ends only a start this page did not send (cloudStartResume.ts); the
+      // sending page ends its start with its own answer.
+      setCloudStart((current) => {
+        const ended = cloudStartEndPushed(current, push);
+        return ended.ended ? ended.next : cloudStartPushed(current, push);
+      });
     },
     applyPreview(on) {
       // The environment picker, Cloud (Move to Cloud, the account's Cloud machines) and Sandboxed
@@ -929,6 +939,7 @@ export function paneSnapshotEffect({
     toolOutputEpoch.current = liveToolOutput.redraw();
     thoughtEpoch.current = liveThought.redraw();
     liveCallLine.redraw(next);
+    hiddenReply.redraw(next);
     const drewBefore = drawnSnapshot.current;
     drawnSnapshot.current = next;
     const draw = () =>
@@ -949,6 +960,11 @@ export function paneSnapshotEffect({
   // A pass drew the running turn from the pane's older rows while its line ran ahead on hidden
   // calls (liveCallLine.ts): the client's newest snapshot, at once.
   const unregisterLineFlush = liveCallLine.onFlush(() => {
+    const next = receivedSnapshot.current;
+    if (!cancelled && next) redrawPane(next, true);
+  });
+  // A pass drew a background reply the pane went around while its line hid it (hiddenReply.ts).
+  const unregisterHiddenFlush = hiddenReply.onFlush(() => {
     const next = receivedSnapshot.current;
     if (!cancelled && next) redrawPane(next, true);
   });
@@ -1048,6 +1064,7 @@ export function paneSnapshotEffect({
     // its identity, without unmounting ComposerContext and losing a pending machine selection.
     reconnectingRef.current = true;
     cloudTypingPrewarm.reset();
+    let requestedSession: string | undefined;
     // A `reconnect` only looks for a daemon; after its definite refusal this ask starts one (`startOnAsk`).
     const asksReconnect = reconnect && !startOnAsk;
     startOnAsk = false;
@@ -1078,6 +1095,8 @@ export function paneSnapshotEffect({
         linkScheme?: unknown;
         sessionMustExist?: boolean;
         revealTurn?: unknown;
+        /// The subagent this tab's last page showed (AgentPaneShownSubagent.swift), for a fresh page.
+        subagentPane?: unknown;
         wake?: unknown;
         chooseFolder?: boolean;
         folderNeeded?: { reason?: unknown };
@@ -1100,6 +1119,8 @@ export function paneSnapshotEffect({
         /// Another chat's `/side --on cloud` or `/cd --on cloud` opened this tab (commandPlace.ts).
         cloudStartHandoff?: unknown;
         autoCloudStartKey?: string;
+        /// A Cloud start an earlier page of this pane sent, running or ended unseen (cloudStartResume.ts).
+        cloudStartResume?: unknown;
         model?: unknown;
         sandboxState?: unknown;
         /// The tab this page is (AgentPaneHandshake `tab`); an older app sends none.
@@ -1111,10 +1132,11 @@ export function paneSnapshotEffect({
       // What another chat handed this new Cloud chat, by its token, read once (commandPlace.ts).
       const received = receiveHandedCloudStart(answered, reconnect, handoffStore(), Date.now());
       const host = received.host;
+      requestedSession = host.sessionId;
       if (received.folder) setHandedFolder(received.folder);
       // A started Cloud chat's pick of another agent: this new Cloud chat's Cloud send starts on it
       // (cloudAgentPick.ts), and this Mac's own remembered pick stays as it was (cmux#51731).
-      if (received.agent) holdCloudAgentPick(received.agent);
+      if (received.agent) holdCloudAgentPick({ ...received.agent, handed: true });
       // Before anything draws the chat: its Session Info is this tab's, not another tab's of the chat.
       if (typeof host.tab === "string" && host.tab) {
         setSessionInfoTab(host.tab);
@@ -1124,16 +1146,21 @@ export function paneSnapshotEffect({
       // are the subagent's from the first frame, not the chat's until the client connects (the 41 px
       // composer drop and 40 to 28 px header of a subagent opening into a split, Leo 2026-11-22:
       // "they need to be able to load faster and without layout shifts"). The reveal after connect
-      // runs again and changes nothing. A page built again after its hidden one let go (the person
-      // left the workspace) gets no reveal: the wake state says which subagent the pane showed, so it
-      // never comes back as the chat's own pane.
-      const wokenPane = !reconnect ? readWake(host.wake)?.subagentPane : undefined;
-      if (typeof host.revealTurn === "string" && revealedSubagent(host.revealTurn) !== undefined)
-        revealRef.current(host.revealTurn);
-      else if (wokenPane !== undefined) revealRef.current(SUBAGENT_REVEAL + wokenPane);
+      // runs again and changes nothing. A page built again (its hidden one let go, a crash, a reload)
+      // gets no reveal: the wake state, else the host (`subagentPane`), says which subagent the pane
+      // showed, so it never comes back as the chat's own pane (subagentPanes.ts `paneReveal`).
+      const subagentReveal = paneReveal(
+        host.revealTurn,
+        !reconnect ? { woken: readWake(host.wake)?.subagentPane, shown: host.subagentPane } : undefined,
+      );
+      if (subagentReveal !== undefined) revealRef.current(subagentReveal);
       acpmuxPerf.markAgent("handshakeReady");
       acpmuxPerf.markLaunch("handshakeReady");
       if (typeof host.autoCloudStartKey === "string") setAutoCloudStartKey(host.autoCloudStartKey);
+      // A page built again while its pane's Cloud start ran shows that start, never an empty New Tab with the
+      // prompt gone (a health reload of a page that stopped answering, a hibernated page shown again).
+      const resume = !reconnect ? readCloudStartResume(host.cloudStartResume) : undefined;
+      if (resume) setCloudStart((current) => resumedCloudStart(current, resume));
       setCloudTeamMachine(host.cloudTeamMachine === true);
       const turnRewind =
         Array.isArray(host.cloudTurnRewind) && host.cloudTurnRewind.every((id) => typeof id === "string")
@@ -1379,6 +1406,14 @@ export function paneSnapshotEffect({
           const at = drawn ? streamedOnly(drawn, next) : -1;
           if (drawn && at >= 0) {
             streamingRow.set(next.rows[at]!, drawn.rows[at]!);
+            liveCallLine.follow(received, next);
+            return;
+          }
+          // Only a background turn's reply grew while its line hides it (hiddenReply.ts): no row
+          // anyone sees changed; the pane, the transcript and the composer keep what they drew.
+          const hidden = drawn ? hiddenReplyOnly(drawn, next) : -1;
+          if (drawn && hidden >= 0) {
+            hiddenReply.set(next, hidden);
             liveCallLine.follow(received, next);
             return;
           }
@@ -3088,6 +3123,21 @@ export function paneSnapshotEffect({
     } catch (error) {
       if (!cancelled) {
         acpWire.lifecycle("handshake failed", { message: String(error) });
+        const refusal = chatOpenRefusal(error);
+        if (requestedSession && refusal) {
+          const refused = {
+            ...emptySnapshot(),
+            connection: "failed",
+            missingSession: requestedSession,
+            openRefusal: refusal,
+          };
+          snapshotRef.current = refused;
+          setSnapshot(refused);
+          setHostError(undefined);
+          setHostErrorShown(false);
+          setAwaitsChat(false);
+          return;
+        }
         setSnapshot((current) => ({ ...current, connection: `connecting: ${String(error)}` }));
         // A chat too large to open says so in plain words; the reply's byte count stays in the log.
         const tooLarge = hostRefusedTooLarge(error);
@@ -3198,6 +3248,7 @@ export function paneSnapshotEffect({
   return () => {
     cancelled = true;
     unregisterLineFlush();
+    unregisterHiddenFlush();
     unregisterViewBridge?.();
     for (const name of HOST_WAKE_EVENTS.document) document.removeEventListener(name, wake);
     for (const name of HOST_WAKE_EVENTS.window) window.removeEventListener(name, wake);
