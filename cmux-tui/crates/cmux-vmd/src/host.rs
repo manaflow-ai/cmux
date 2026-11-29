@@ -102,6 +102,13 @@ pub struct Config {
     /// Only a caller that drives the guest through this API should opt in: work the guest starts
     /// on its own (a background build, a model stream it holds) does not count as activity.
     pub idle_pause_seconds: u64,
+    /// Per-machine abuse limits and egress pool (`net::Limits`); the default limits nothing.
+    pub limits: net::Limits,
+    /// Quarantine a machine whose dropped tcp/25 attempts in one abuse sweep reach this; 0 is off.
+    pub quarantine_smtp: u64,
+    /// Quarantine a machine whose new connections dropped over the rate limit in one abuse
+    /// sweep reach this (a port scan or a flood); 0 is off.
+    pub quarantine_rate: u64,
 }
 
 impl Default for Config {
@@ -120,6 +127,9 @@ impl Default for Config {
             pause_to_disk: false,
             evict_paused: true,
             idle_pause_seconds: 0,
+            limits: net::Limits::default(),
+            quarantine_smtp: 0,
+            quarantine_rate: 0,
         }
     }
 }
@@ -310,6 +320,9 @@ struct State {
 pub const IDLE_PAUSE_LABEL: &str = "cmux.vmd/idle-pause-seconds";
 
 /// How often the idle-pause sweep looks.
+mod abuse;
+pub use abuse::{ABUSE_SWEEP, QUARANTINE_LABEL};
+
 const IDLE_SWEEP: Duration = Duration::from_secs(1);
 
 /// One guest call counted in flight until it drops, then the machine's activity time.
@@ -467,7 +480,7 @@ impl Host {
         for d in ["images", "machines", "snapshots"] {
             tokio::fs::create_dir_all(cfg.root.join(d)).await?;
         }
-        net::init_host(cfg.ipv6).await?;
+        net::init_host(cfg.ipv6, &cfg.limits).await?;
         let host = Arc::new(Self {
             cfg,
             state: Mutex::new(State::default()),
@@ -503,6 +516,7 @@ impl Host {
                 host.pause_idle(Instant::now()).await;
             }
         });
+        abuse::spawn_sweep(&host);
         Ok(host)
     }
 
@@ -551,6 +565,9 @@ impl Host {
             match (meta, found) {
                 (Some(meta), Some(Found::Running)) => {
                     net::apply_egress(&Slot { n: meta.slot }, &meta.egress).await?;
+                    if meta.labels.contains_key(QUARANTINE_LABEL) {
+                        net::quarantine(&Slot { n: meta.slot }).await?;
+                    }
                     let mut st = self.lock_state();
                     st.slots.insert(meta.slot);
                     st.machines.insert(meta.id.clone(), meta);
@@ -563,6 +580,9 @@ impl Host {
                         net::apply_egress(&slot, &meta.egress).await?;
                     } else {
                         net::setup(&slot, &meta.egress).await?;
+                    }
+                    if meta.labels.contains_key(QUARANTINE_LABEL) {
+                        net::quarantine(&slot).await?;
                     }
                     let mut st = self.lock_state();
                     st.slots.insert(meta.slot);

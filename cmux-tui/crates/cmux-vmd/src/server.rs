@@ -11,6 +11,9 @@
 //! PUT    /v1/machines/{id}/files?path=P      raw bytes (&mode=octal)
 //! POST   /v1/machines/{id}/exec       {program, args?, env?, cwd?, stdin? (b64), timeout_ms?}
 //! GET    /v1/machines/{id}/ports
+//! POST   /v1/machines/{id}/quarantine   {reason}: drop all its traffic (it keeps running)
+//! POST   /v1/machines/{id}/release      undo a quarantine
+//! GET    /v1/abuse                    per machine: limits' drop counters, egress IP, quarantine
 //! GET    /v1/snapshots
 //! DELETE /v1/snapshots/{id}
 //! POST   /v1/snapshots/{id}/fork      same body as create (image ignored)
@@ -58,6 +61,9 @@ pub fn router(host: Arc<Host>, own: Arc<OwnHost>, token: String) -> Router {
         .route("/v1/machines/{id}/files", get(read_file).put(write_file))
         .route("/v1/machines/{id}/exec", post(exec))
         .route("/v1/machines/{id}/ports", get(ports))
+        .route("/v1/machines/{id}/quarantine", post(quarantine))
+        .route("/v1/machines/{id}/release", post(release))
+        .route("/v1/abuse", get(abuse))
         .route("/v1/snapshots", get(snapshots))
         .route("/v1/snapshots/{id}", delete(remove_snapshot))
         .route("/v1/snapshots/{id}/fork", post(fork))
@@ -241,6 +247,29 @@ async fn ports(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult 
     st.host.get(&id)?;
     // Inbound is denied by default and no forward API exists yet: nothing is exposed.
     Ok(Json(json!({"ports": []})).into_response())
+}
+
+#[derive(Deserialize)]
+struct QuarantineBody {
+    reason: String,
+}
+
+async fn quarantine(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<QuarantineBody>,
+) -> ApiResult {
+    let m = st.host.quarantine(&id, &body.reason).await?;
+    Ok(Json(m).into_response())
+}
+
+async fn release(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    let m = st.host.release(&id).await?;
+    Ok(Json(m).into_response())
+}
+
+async fn abuse(State(st): State<AppState>) -> ApiResult {
+    Ok(Json(st.host.abuse().await?).into_response())
 }
 
 #[cfg(test)]
