@@ -95,7 +95,7 @@ pub fn normalize(bytes: &[u8], kind: MaskKind) -> Option<Vec<u8>> {
     if peak == 0 {
         return None;
     }
-    if kind == MaskKind::Braille && peak >= 255 {
+    if kind == MaskKind::Braille && peak == u8::MAX {
         return Some(bytes.to_vec());
     }
     let factor = 255.0 / f64::from(peak);

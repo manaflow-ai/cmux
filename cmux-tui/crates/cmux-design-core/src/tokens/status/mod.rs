@@ -100,7 +100,7 @@ impl State {
                 if !value.is_finite() {
                     return None;
                 }
-                Some(value.max(0.0).min(1.0))
+                Some(value.clamp(0.0, 1.0))
             }
             _ => None,
         }
