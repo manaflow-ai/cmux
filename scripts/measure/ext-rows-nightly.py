@@ -1313,6 +1313,26 @@ def row_community(ctx: Ctx) -> dict:
             "add": added, "apps_list_query": cli_query}
 
 
+def row_updates(ctx: Ctx) -> dict:
+    """Extension updates (#44897, the background check): `apps.updates.list {check: true}` runs the update
+    check the daemon runs every few hours with `updates.checkExtensions` on (the Community index when due, and
+    each git app's repository for a newer commit) and answers after it, `checked_at` set; the list it answers
+    is the one `cmux apps update APP` installs from. The copy has no git app installed (an install is the
+    person's consent card), so the list holds no offer, and a plain list (no check) answers no `checked_at`.
+    The offer itself is the daemon test `the_update_check_offers_a_newer_release_and_apps_update_installs_it`."""
+    plain = store_op(ctx, "apps.updates.list")
+    checked = store_op(ctx, "apps.updates.list", {"check": True})
+    data = checked.get("data") or {}
+    plain_data = plain.get("data") or {}
+    refused = store_op(ctx, "apps.update", {"app": CUSTOMIZE_APP, "idempotency_key": f"{ctx.token}-u"})
+    return {"checks": {"plain_list_answers": plain.get("ok") is True and "checked_at" not in plain_data,
+                       "check_ran": checked.get("ok") is True and isinstance(data.get("checked_at"), int),
+                       "registry_answered": bool(data.get("fetched_at")) and not data.get("error"),
+                       "no_offer_without_install": data.get("updates") == [],
+                       "update_needs_the_person": refused.get("ok") is not True},
+            "plain": plain, "checked": checked, "update": refused}
+
+
 def row_share(ctx: Ctx) -> dict:
     """Sharing with a teammate (#42068, #52747): in a clone of a public extension repository, `cmux ext share
     --json` prints the pinned link (`https://github.com/OWNER/REPO/tree/COMMIT`) and the `cmux ext add` line;
@@ -1459,7 +1479,9 @@ def row_typed_sdk(ctx: Ctx) -> dict:
         (folder / "src/main.ts").write_text(source + probe)
     broken = typecheck(folder) if source else {"exit": None, "output": "no scaffold"}
     word = f"{ctx.token} typed"
-    edited = source.replace('"All done"', json.dumps(word))
+    # A drawn text: the scaffold's first task title ("All done" draws only once every task is done; the
+    # scaffold starts at 1 of 3, so editing it changed nothing on screen).
+    edited = source.replace('"Review pull requests"', json.dumps(word), 1)
     if source:
         (folder / "src/main.ts").write_text(edited)
     shot = ctx.ext(["ext", "shot", str(folder), "--json", "--out", str(ctx.work / "typed-sdk.png")])
@@ -1600,14 +1622,25 @@ def row_servers(ctx: Ctx) -> dict:
     not_served = "server_unavailable" in unavailable["stderr"] or "server_unapproved" in unavailable["stderr"]
     checks = {"installed": install["installed"],
               "unavailable_without_server": unavailable["exit"] not in (0, None) and not_served,
-              "no_credential_refused": "apps.server_credential" in refused["none"]["said"],
-              "made_up_credential_refused": "apps.server_credential" in refused["made_up"]["said"],
               "cli_cannot_approve": refused_with(cli_approve, "apps.gesture_required", "origin")}
+    skipped: dict = {}
+    if approved_at_install:
+        checks |= {"no_credential_refused": "apps.server_credential" in refused["none"]["said"],
+                   "made_up_credential_refused": "apps.server_credential" in refused["made_up"]["said"]}
+    else:
+        # Without server:execute (granted only by the person's install card) the gate refuses every server
+        # before its credential is read (cmux-tui-core apps/servers.rs, `apps.server_unapproved`): that refusal
+        # is proven here; the credential refusals are unreachable, so unproven, never failed or passed.
+        checks["unapproved_server_refused"] = all(
+            "refused: apps.server_unapproved" in r["said"] and r["exit"] not in (0, None) for r in refused.values())
+        skipped = {k: "needs server:execute, granted only by the person's install card"
+                   for k in ("no_credential_refused", "made_up_credential_refused")}
     if servers is not None:  # the daemon lists external servers for Settings > Extensions (cmux#63365)
         checks["listed_in_settings"] = bool(entry) and entry.get("kind") == "external"
     result = {"install": install, "approved_at_install": approved_at_install, "settings_entry": entry,
               "settings_lists_servers": servers is not None, "unavailable": unavailable, "refused": refused,
-              "cli_approve": cli_approve, "user_approve": {k: v for k, v in asked_user.items() if k != "data"}}
+              "cli_approve": cli_approve, "user_approve": {k: v for k, v in asked_user.items() if k != "data"},
+              **({"skipped_checks": skipped} if skipped else {})}
     if not credential:
         result["unproven"] = ("served leg needs the person's approval: server:execute granted "
                               f"({approved_at_install}) and a credential approved in the cmux app (origin user, "
@@ -1650,6 +1683,7 @@ ROWS = {
     "toolbar": (row_toolbar, "#47325"),
     "overlay": (row_overlay, "#43014"),
     "community": (row_community, "#44898 #45142 #52659"),
+    "updates": (row_updates, "#44897 lane/ext-update-offer"),
     "share": (row_share, "#42068 #52747"),
     "layout_swap": (row_layout_swap, "#43027"),
     "typed_sdk": (row_typed_sdk, "#42797 #52685"),

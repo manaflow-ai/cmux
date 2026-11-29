@@ -489,6 +489,10 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  "spares": INT, "wanted": INT, "live": INT, "total": INT, "failure": TOKEN, "reason": TOKEN,
                  "mode": TOKEN, "attempt": INT, "total_ms": INT, "path": TOKEN, "fallback": TOKEN, "behind": INT,
                  "paused_for_ms": INT, "why": TOKEN, "exit": INT,
+                 # cloud.machine.mesh_enroll (cmux-platform MeshEnroll.ts): a real join says whether the guest's daemon
+                 # restarted (restarted, deferred, restart_failed) and how many older credentials it revoked; an
+                 # already-joined machine logs the same outcome "joined" with neither, so these two tell them apart.
+                 "restart": TOKEN, "superseded": INT,
                  # cloud.approval.run's split (cmux-platform#2295): queued, re-admission, delivery and the run itself.
                  "queued_ms": INT, "admit_ms": INT, "delivery_ms": INT, "run_ms": INT,
                  # machines.spare.fill's refill timing (cmux-platform lane/spare-fill-log-timing, hq#31487): the create
@@ -1378,6 +1382,10 @@ def public_log(j):
         callers = scan_callers(j.get("at"))
         if callers:
             out["callers"] = callers
+    # cmux-platform lane/reap-carrier-owner-kind: whose machine a carrier delete or a reapOne deleted, ours or a user's
+    # (no id); a word outside the two reads `other`, so nothing the line carries passes through unread.
+    if msg in ("cloud.carrier.delete", "machine.reaped") and "owner_kind" in j:
+        out["owner_kind"] = j["owner_kind"] if j["owner_kind"] in OWNER_KINDS else "other"
     if msg == "cloud.machine.bind_late" and j.get("kicked") in BIND_LATE_KICKED:
         out["kicked"] = j["kicked"]
     if msg in SPARE_COUNT_MSGS:
@@ -1695,14 +1703,27 @@ def window_totals(events, needles):
     return head, rows[:MAX_ROWS]
 
 
+# The shortest piece of one of the reader's own error phrases a window read sends to the query as its needle.
+PHRASE_NEEDLE_MIN = 12
+
+
 def window_needle(needles):
     """A window read asks the query for one msg's events when its only needle is an allowlisted platform msg literal:
     a busy production hour holds more events than PAGES pages, and cloud.idle.kept is a few of them (cmux#54889).
-    The literal is our own constant, never a tenant's word; any other needle filters only the rows, as before."""
-    return needles[0] if len(needles) == 1 and (needles[0] in PLATFORM_MSGS or needles[0] in VM_EVENTS
-                                                    or needles[0] in SNAPSHOT_EVENTS
-                                                    or needles[0] in MACHINE_EVENTS
-                                                    or needles[0] in CENSUS_EVENTS) else None
+    A piece of one of the reader's own error phrases (PROVIDER_ERROR_PHRASES) is asked the same way: matched only
+    after the page cap, staging "tenant read did not answer" read 0 in four 15-minute windows of 20,000 events each,
+    a sampled zero, not a count (cmuxterm-hq#41390-41393, 2026-11-29). The phrase input cannot carry its apostrophe
+    or semicolon, so a piece of at least PHRASE_NEEDLE_MIN characters is enough. The literal is our own constant,
+    never a tenant's word; any other needle filters only the rows, as before."""
+    if len(needles) != 1:
+        return None
+    needle = needles[0]
+    if (needle in PLATFORM_MSGS or needle in VM_EVENTS or needle in SNAPSHOT_EVENTS or needle in MACHINE_EVENTS
+            or needle in CENSUS_EVENTS):
+        return needle
+    if len(needle) >= PHRASE_NEEDLE_MIN and any(needle in phrase for phrase in PROVIDER_ERROR_PHRASES):
+        return needle
+    return None
 
 
 COUNT = "count"
