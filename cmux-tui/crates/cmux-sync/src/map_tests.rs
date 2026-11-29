@@ -66,11 +66,47 @@ fn a_gap_for_an_overwritten_key_can_still_be_filled() {
     assert!(got.gap);
     assert_eq!(b.get(&k("x")), Some(&k("2")));
     let fill = a.delta_since(b.vv());
-    assert_eq!(fill.entries.len(), 2);
+    assert_eq!(fill.entries.len(), 1, "the beaten edit is not needed: {fill:?}");
     assert!(!b.apply(&fill, 4).gap);
     assert_eq!(b.vv(), a.vv());
     assert_eq!(b.get(&k("x")), Some(&k("2")));
     drop(first);
+}
+
+#[test]
+fn a_key_overwritten_a_thousand_times_keeps_one_edit_in_its_snapshot() {
+    let (mut a, mut b, mut c) = (r("a"), r("b"), r("c"));
+    for i in 0..1000 {
+        let d = a.set(k("draft"), format!("v{i}"), i);
+        // b hears every other edit, each with a gap; c hears none until it pulls.
+        if i % 2 == 1 {
+            b.apply(&d, i);
+        }
+    }
+    let d = b.set(k("title"), k("t"), 2_000);
+    a.apply(&d, 2_000);
+    // Before: 1,000 edits of the one draft key in a's history and snapshot; after: 1.
+    assert_eq!(a.snapshot().history.len(), 2);
+    assert_eq!(b.snapshot().history.len(), 2);
+    b.apply(&a.delta_since(b.vv()), 2_001);
+    c.apply(&b.delta_since(c.vv()), 2_002);
+    a.apply(&b.delta_since(a.vv()), 2_003);
+    for x in [&a, &b, &c] {
+        assert_eq!(x.get(&k("draft")), Some(&k("v999")));
+        assert_eq!(x.get(&k("title")), Some(&k("t")));
+        assert_eq!(x.vv(), a.vv());
+    }
+    let old: R = Replica::restore(Snapshot {
+        history: (0..3)
+            .map(|i| {
+                let mut e = a.entry(&k("draft")).unwrap().clone();
+                e.dot.seq = i + 1;
+                (k("draft"), e)
+            })
+            .collect(),
+        ..a.snapshot()
+    });
+    assert_eq!(old.snapshot().history.len(), 2, "a snapshot that kept beaten edits drops them");
 }
 
 #[test]

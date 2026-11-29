@@ -48,3 +48,4 @@ cmux-tui/crates/cmux-home-rules/src/chief_home/migration.rs	1	keep	reads the old
 cmux-tui/crates/cmux-critpath/src/main.rs	1	keep	dev analysis CLI (Leo #55582): reads acpmux session logs under ~/.acpmux/sessions by default, --root overrides; ships in no app, writes nothing there
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/ChiefHome.swift	2	keep	resolver: ChiefHome
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/ChiefMigration.swift	2	keep	reads the old per-tag Chiefs (NIGHTLY only)
+cmux-tui/crates/cmux-tui/src/cli/fs_stranded.rs	1	keep	~/.acpmux of each user on a guest VM, counted as session history no other tier holds (RFD 0218 cmux fs stranded); not this build's state

@@ -63,6 +63,24 @@ fn lists_at_most_listed_rows_and_cuts_long_text() {
 }
 
 #[test]
+fn applied_counts_what_this_run_moved_and_what_is_left() {
+    let plan = plan(3);
+    let mut before = Ledger::new();
+    before.entry_mut("laptop:mac", "/code/p0").stage = Stage::Done;
+    let mut after = before.clone();
+    after.entry_mut("laptop:mac", "/code/p1").stage = Stage::Done;
+    after.entry_mut("laptop:mac", "/code/p2").stage = Stage::Failed;
+    assert_eq!(Applied::of(&plan, &before, &after), Applied { moved: 1, left: 1 });
+    assert_eq!(Applied::of(&plan, &after, &after), Applied { moved: 0, left: 1 });
+}
+
+#[test]
+fn progress_runs_from_zero_to_one() {
+    assert_eq!((progress(0, 4), progress(1, 4), progress(4, 4)), (0.0, 0.25, 1.0));
+    assert_eq!((progress(9, 4), progress(0, 0)), (1.0, 1.0));
+}
+
+#[test]
 fn an_empty_plan_moves_nothing() {
     assert_eq!(Preview::of(&plan(0), &Ledger::new()), Preview::default());
 }

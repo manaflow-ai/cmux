@@ -115,6 +115,13 @@ pub fn whole_clone(body: &[u8], v2: bool) -> bool {
     !partial && sideband_pack(body, v2)
 }
 
+/// Whether this fetch asks a partial clone (`filter ...`, as `git clone --filter=blob:none` does).
+pub fn filtered(body: &[u8]) -> bool {
+    parse(body).is_some_and(|pkts| {
+        pkts.iter().any(|p| matches!(p, Pkt::Data(d) if line(d).starts_with(b"filter ")))
+    })
+}
+
 /// Pulls the pack out of an upload-pack answer as it streams by: the pkt-lines before the
 /// pack (v0 `NAK`/`ACK`, v2 `acknowledgments`/`shallow-info` and the `packfile` header) are
 /// skipped, then band 1 is the pack, band 2 progress and band 3 an error.
