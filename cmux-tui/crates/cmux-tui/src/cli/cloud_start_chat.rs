@@ -93,6 +93,8 @@ const TAKES_VALUE: &[&str] = &[
     "--chat-name",
     "--target",
     "--timeout",
+    "--repo",
+    "--ref",
     "--topic",
 ];
 
@@ -159,6 +161,9 @@ pub(super) struct Request {
     /// window or moves focus in the person's app; the steps and their timings are the same. An agent's
     /// or a probe's start passes it (Leo: "you guys kept fighting focus"). Without it nothing changes.
     pub no_focus: bool,
+    /// `--repo OWNER/NAME [--ref REF]`: the machine clones it for the chat (its Add repository,
+    /// chat_cd.rs) and the chat goes on in the clone before its first prompt is sent.
+    pub repo: Option<(String, Option<String>)>,
     /// `--chat-name NAME [--force]`: the chat's own name on the machine (its row in every list,
     /// `cmux chat send NAME`), apart from `--name`, which names the machine.
     pub chat_name: Option<ChatName>,
@@ -284,6 +289,7 @@ pub(super) fn send_existing(
         allow_large: false,
         timings: false,
         no_focus: false,
+        repo: None,
         chat_name: None,
     };
     let mut runner = SelfRunner::new(global);
@@ -404,6 +410,7 @@ pub(super) fn wait_on(
         allow_large: false,
         timings: false,
         no_focus: false,
+        repo: None,
         chat_name: None,
     };
     let answer = json!({
@@ -640,6 +647,7 @@ pub(super) fn parse(
     let mut timeout = DEFAULT_TIMEOUT;
     let mut timeout_given = false;
     let (mut effort, mut mode, mut no_folder) = (None, None, false);
+    let (mut repo, mut reference) = (None, None);
     // The prompt came after `--`: text, so `-- -` is "-", not stdin.
     let mut literal = false;
     let mut index = 0;
@@ -687,6 +695,8 @@ pub(super) fn parse(
             "--allow-large" => allow_large = true,
             "--timings" => timings = true,
             "--no-focus" => no_focus = true,
+            "--repo" => repo = Some(value()?.trim().to_owned()),
+            "--ref" => reference = Some(value()?.trim().to_owned()),
             "--no-wait" => wait = false,
             // `-- TEXT`: the prompt, read as text even when it starts with `-`.
             "--" if inline.is_none() => match words.get(index.saturating_add(1)..) {
@@ -742,6 +752,7 @@ pub(super) fn parse(
     if no_folder && (cwd.is_some() || from_folder.is_some()) {
         return Err(UsageError::new(NO_FOLDER_WITH_FOLDER));
     }
+    let repo = repo_ask(repo, reference, cwd.is_some() || from_folder.is_some() || no_folder)?;
     let from_folder = from_folder.map(|dir| local_folder(&dir, cwd.is_some())).transpose()?;
     let environment = match environment.map(|word| word.trim().to_owned()) {
         Some(word) if word.is_empty() => return Err(UsageError::new("--environment is empty")),
@@ -810,6 +821,7 @@ pub(super) fn parse(
         allow_large,
         timings,
         no_focus,
+        repo,
         chat_name,
     })))
 }
@@ -1477,82 +1489,6 @@ pub(super) fn run(runner: &mut dyn Runner, request: &Request) -> Outcome {
     super::start_stages::traced(super::account_limit::explain_outcome(outcome, &request.agent))
 }
 
-/// `--make-room` after a cap refusal: free the machine the refusal offers, then start once more. A
-/// delete frees room at once. An archive keeps the machine until its disk is archived, so the run
-/// ends there and says to ask again once it is gone; from the CLI the archive may also need a person
-/// (cloud_retention.rs), which that step's own answer says.
-fn make_room(
-    runner: &mut dyn Runner,
-    request: &Request,
-    began: Instant,
-    outcome: Outcome,
-) -> Outcome {
-    let Outcome::Failed { error, .. } = &outcome else { return outcome };
-    if at(error, "code").as_str() != Some("cloud.machine_cap") {
-        return outcome;
-    }
-    let Some(room) = at(at(error, "details"), "make_room").as_object().and_then(|room| {
-        Some(cap::Room {
-            machine: room.get("machine_id")?.as_str()?.to_owned(),
-            name: room.get("name")?.as_str()?.to_owned(),
-            archive: room.get("how")?.as_str()? == "archive",
-        })
-    }) else {
-        return outcome;
-    };
-    // An archive picks from the Cloud app's own records (keep and last use on every one), never
-    // from the list's rows alone, which have neither.
-    let room = if room.archive {
-        let read = ["apps", "run", "cmux/cloud", "cloud.machine.list", "--args", "{\"limit\":100}"];
-        let records = step_result(&runner.cmux(&read.map(str::to_owned)));
-        match records.ok().and_then(|records| cap::oldest_paused(&cap::machine_rows(&records))) {
-            Some(room) => room,
-            None => {
-                return failed(
-                    "cloud.make_room_failed",
-                    "no paused machine nobody kept could be read to archive; archive one from the \
-                     app's Cloud page, then run this command again",
-                    json!({"make_room": room.json()}),
-                    1,
-                );
-            }
-        }
-    } else {
-        room
-    };
-    // A delete of a machine that is already gone made the room all the same (deleted in the meantime, or the
-    // fault drill's id no machine has, start_fault.rs): the start runs again.
-    if let Err(refused) = step_result(&runner.cmux(&room.command()))
-        && !(!room.archive && machine_gone(&refused))
-    {
-        let message = at(&refused, "message").as_str().unwrap_or("it was refused").to_owned();
-        return failed(
-            "cloud.make_room_failed",
-            format!("could not free {} to make room: {message}", room.name),
-            json!({"make_room": room.json(), "app": refused}),
-            1,
-        );
-    }
-    if room.archive {
-        return failed(
-            "cloud.make_room_archiving",
-            format!(
-                "archiving {}: it is deleted once its archive is ready; then run `{}` again",
-                room.name,
-                again_command(request, &request.machine)
-            ),
-            json!({"make_room": room.json()}),
-            1,
-        );
-    }
-    // The rerun makes a new machine too: one that never comes up is replaced the same way, by the recovery table
-    // that called this (recover.rs). The rerun keeps the run's one deadline: `--timeout` counts from the command's
-    // start, not from here.
-    let until = request.until.or(Deadline::of(request, began).0);
-    let again = Request { make_room: false, until, ..request.clone() };
-    run_once(runner, &again)
-}
-
 /// Whether a machine step was refused because no such machine is left (an app action's `not_found` too).
 fn machine_gone(error: &Value) -> bool {
     matches!(
@@ -1920,6 +1856,19 @@ fn steps(
             }
         }
     }
+    // `--repo`: the clone, and the chat in it, before anything is sent (in_clone).
+    let (session, tab) = match &request.repo {
+        Some(repo) => match in_clone(runner, machine_id, session, repo, &mut answer, deadline) {
+            Ok(moved) => {
+                progress.chat = Some((machine_id.to_owned(), moved.clone(), answer.clone()));
+                super::last_chat::remember(&moved, Some(machine_id));
+                (moved, None)
+            }
+            Err(outcome) => return outcome,
+        },
+        None => (session.to_owned(), internal::chat_tab(&started)),
+    };
+    let session = session.as_str();
     // `--topic`: claimed on the machine before its first prompt goes (chat_start/topic.rs).
     super::chat_start::topic::claim(
         runner,
@@ -2342,6 +2291,7 @@ pub(super) fn send(
         allow_large: false,
         timings: false,
         no_focus: false,
+        repo: None,
         chat_name: None,
     };
     send_to(runner, &request, machine_id, session)
@@ -3548,13 +3498,19 @@ mod folder;
 mod fresh;
 mod internal;
 mod link_send;
+mod make_room;
 use link_send::{link_send_landed, send_over_link};
+use make_room::make_room;
 mod no_connection;
 mod recover;
 use no_connection::app_failure;
 mod refusal;
+mod repo;
 mod setting_words;
 use refusal::{machine_not_running, machine_unknown, unknown_machine_again};
+#[cfg(test)]
+use repo::REPO_WITH_FOLDER;
+use repo::{in_clone, repo_ask};
 mod settings_exec;
 use settings_exec::{apply_settings, link_settings, settings_script};
 mod chat_name;

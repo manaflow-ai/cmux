@@ -713,7 +713,8 @@ claude は `claude setup-token` を実行し、トークンを表示せずに取
 pub(super) const START_CHAT_USAGE: &str = "\
 usage: cmux cloud start-chat [--prompt TEXT] [--agent AGENT] [--model MODEL]
                              [--effort EFFORT] [--mode MODE]
-                             [--cwd DIR | --from-folder PATH [--allow-large] | --no-folder]
+                             [--cwd DIR | --from-folder PATH [--allow-large] | --no-folder
+                              | --repo OWNER/NAME[@REF] [--ref REF]]
                              [--environment ENV]
                              [--account ACCOUNT] [--connection CONNECTION]
                              [--provider gcp|own-host|freestyle]
@@ -743,6 +744,10 @@ older name; both run the same start.
                      sets it; set before the first prompt
   --mode MODE        The permission mode it starts in (plan, acceptEdits, ...)
   --cwd DIR          A folder on the machine (default: a new one under ~/chats)
+  --repo OWNER/NAME  Clone it on the machine (~/chats/<chat>/NAME, with the
+                     machine's GitHub access) and start the chat there, before
+                     the prompt is sent; @REF or --ref REF checks out a branch,
+                     tag or commit
   --no-folder        The composer's No folder: a new folder of the chat's own
                      under ~/chats, nothing copied (also what no folder flag
                      means); not with --cwd or --from-folder
