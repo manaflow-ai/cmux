@@ -46,6 +46,11 @@ pub const APPROVAL_OWNER: &str = "owner";
 pub const DRIVE_ROLE: &str = "drive";
 /// The per-connection identity of a shared chat guest, including a named invitee.
 pub const GUEST_PREFIX: &str = "guest:";
+/// The `hold` value of a person's prompt to a chat that runs on its owner's own sign-in, with
+/// `cloud.autoCloud` on ([`on_owner_login`]).
+pub const OWNER_LOGIN: &str = "owner_login";
+/// What the person whose prompt waits on [`OWNER_LOGIN`] is told (`ownerLogin` on the answer).
+pub const OWNER_LOGIN_HINT: &str = "This chat runs on its owner's own sign-in, so the owner approves each of your messages. To drive a chat yourself, start your own Cloud chat with your own sign-in.";
 
 /// Whether `id` is a link guest's (`GUEST_PREFIX`).
 pub fn is_guest(id: &str) -> bool {
@@ -67,6 +72,9 @@ pub struct Author {
     pub avatar: Option<String>,
     /// `approval: "owner"`: each prompt waits for the owner's approval (`hub/queue_approve.rs`).
     pub awaits_owner: bool,
+    /// `hold: "owner_login"`: it waits because the chat runs on its owner's own sign-in
+    /// ([`on_owner_login`]).
+    pub owner_login: bool,
 }
 
 impl Author {
@@ -84,11 +92,38 @@ impl Author {
         }
         if self.awaits_owner {
             p.set("approval", json!(APPROVAL_OWNER));
+            if self.owner_login {
+                p.set("hold", json!(OWNER_LOGIN));
+            }
         } else if is_guest(&self.id) {
             p.set("role", json!(DRIVE_ROLE));
         }
         p
     }
+}
+
+/// A person's prompt with `cloud.autoCloud` on (cmuxterm-hq
+/// docs/findings/2026-11-29-autocloud-first-run-cases.md G5): a chat runs on its owner's own
+/// Claude or ChatGPT sign-in, which the plans allow for "ordinary, individual usage" only, so
+/// every other person's prompt waits for the owner, a member's and a Drive guest's too. The
+/// person still watches the chat; to drive one they start their own Cloud chat on their own agent
+/// VM with their own sign-in ([`OWNER_LOGIN_HINT`]). The platform's `CLOUD_CHATS_OWNER_ONLY`
+/// is the same rule for the prompts it carries (cmux-platform `Machines.ts`
+/// `machine.chat_owner_login`). `auto_cloud` is read only for a person's prompt; with it off
+/// nothing changes.
+pub fn on_owner_login(author: Option<Author>, auto_cloud: impl FnOnce() -> bool) -> Option<Author> {
+    let mut author = author?;
+    if !author.owner_login && auto_cloud() {
+        author.awaits_owner = true;
+        author.owner_login = true;
+    }
+    Some(author)
+}
+
+/// The author of a `session/prompt` that runs here: [`of_prompt`], held by [`on_owner_login`]
+/// when this machine's `cloud.autoCloud` is on.
+pub fn of_person_prompt(params: &Value) -> Result<Option<Author>, RpcError> {
+    Ok(on_owner_login(of_prompt(params)?, crate::fork_place::enabled))
 }
 
 /// Whether this version of the prompt needs approval, including after restore or a queue edit.
@@ -99,6 +134,13 @@ pub fn awaits_owner(provenance: Option<&Value>) -> bool {
         field("approval") == Some(APPROVAL_OWNER)
             || (is_guest(from) && field("role") != Some(DRIVE_ROLE))
     })
+}
+
+/// Whether a prompt's provenance waits because the chat runs on its owner's own sign-in
+/// ([`on_owner_login`]).
+pub fn owner_login(provenance: Option<&Value>) -> bool {
+    of_provenance(provenance).is_some()
+        && provenance.and_then(|p| p.get("hold")).and_then(Value::as_str) == Some(OWNER_LOGIN)
 }
 
 /// The `initialize` feature of a daemon that holds a prompt for the owner: a peer forwards one,
@@ -173,8 +215,14 @@ pub fn author(params: &Value) -> Result<Option<Author>, RpcError> {
         Some(Value::String(value)) if value == APPROVAL_OWNER => true,
         _ => return Err(value_refused("approval")),
     };
+    // A forwarding daemon's owner-login hold (`on_owner_login`): it waits for the owner too.
+    let owner_login = match raw.get("hold") {
+        None | Some(Value::Null) => false,
+        Some(Value::String(value)) if value == OWNER_LOGIN => true,
+        _ => return Err(value_refused("hold")),
+    };
     // Only the daemon's explicit Drive grant exempts a guest from the default hold.
-    let awaits_owner = awaits_owner || (is_guest(&id) && !drive);
+    let awaits_owner = awaits_owner || owner_login || (is_guest(&id) && !drive);
     Ok(Some(Author {
         id,
         name: required("name")?,
@@ -182,6 +230,7 @@ pub fn author(params: &Value) -> Result<Option<Author>, RpcError> {
         node: field("node")?,
         avatar: field("avatar")?,
         awaits_owner,
+        owner_login,
     }))
 }
 
@@ -202,6 +251,7 @@ fn value_refused(key: &str) -> RpcError {
         "name" => format!("1 to {MAX_NAME_CHARS} characters"),
         "id" => format!("tailnet:<login>, user_<id> or guest:<id>, 1 to {MAX_FIELD_BYTES} bytes"),
         "approval" => format!("\"{APPROVAL_OWNER}\""),
+        "hold" => format!("\"{OWNER_LOGIN}\""),
         "avatar" => format!("an https:// URL, 9 to {MAX_AVATAR_BYTES} bytes"),
         _ => format!("1 to {MAX_FIELD_BYTES} bytes"),
     };
