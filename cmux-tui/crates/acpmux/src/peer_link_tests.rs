@@ -299,16 +299,16 @@ async fn a_late_answering_peer_gets_more_silence_and_gives_it_back_once_calm() {
     assert_eq!(budget.current(), secs(6), "an answer within half the budget changes nothing");
     budget.answered_after(secs(5), start);
     assert_eq!(budget.current(), secs(10), "twice the late gap");
-    budget.dropped(start);
+    budget.dropped(start, 0);
     budget.opened(start + t.connect + secs(1));
     assert_eq!(budget.current(), secs(10), "a peer gone for longer than a connect was gone");
-    budget.dropped(start);
+    budget.dropped(start, 0);
     budget.opened(start + secs(1));
     assert_eq!(budget.current(), secs(20), "one that opens straight back was slow: doubled");
     budget.opened(start + secs(2));
     assert_eq!(budget.current(), secs(20), "once per drop");
     for _ in 0..4 {
-        budget.dropped(start);
+        budget.dropped(start, 0);
         budget.opened(start);
     }
     assert_eq!(budget.current(), SilenceBudget::CAP, "never past the old 80 s");
@@ -393,25 +393,64 @@ async fn a_network_loss_neither_grows_the_budget_nor_keeps_a_grown_one() {
     let secs = Duration::from_secs;
     budget.answered_after(secs(5), start);
     assert_eq!(budget.current(), secs(10));
-    budget.dropped(start);
-    budget.dial_struggled();
+    budget.dropped(start, 0);
+    budget.dial_struggled(0);
     budget.opened(start + secs(1));
     assert_eq!(
         budget.current(),
         secs(6),
         "a redial that failed first: back at the start, not doubled"
     );
-    budget.dropped(start);
-    budget.dial_struggled();
+    budget.dropped(start, 0);
+    budget.dial_struggled(0);
     budget.opened(start + secs(1));
     assert_eq!(
         budget.current(),
         secs(6),
         "a connect started over while the network was down: same"
     );
-    budget.dropped(start);
+    budget.dropped(start, 0);
     budget.opened(start + secs(1));
     assert_eq!(budget.current(), secs(12), "a clean reopen still reads as a slow peer");
+}
+
+/// A coordinator, 2026-11-28 21:33Z: a loaded lane answered 3 to 7 s late, and its first
+/// redial failed too (the lane was slow to take an ssh login) while the coordinator's 100
+/// other links heard frames. Each redial read as a network loss put the budget back at 2 s,
+/// and the lane's link dropped at each next stall, each a new `initialize` and a 1.3 MB
+/// list. Counted over ten 5 s stalls: the drops, which are handshakes.
+#[tokio::test(start_paused = true)]
+async fn a_slow_peer_whose_redial_fails_while_others_answer_keeps_its_budget() {
+    let t = LinkTimings::default();
+    let secs = Duration::from_secs;
+    let drops = |others_heard: bool| {
+        let mut budget = SilenceBudget::new(&t);
+        let mut now = tokio::time::Instant::now();
+        let mut frames = 0u64;
+        let mut drops = 0;
+        for _ in 0..10 {
+            let stall = secs(5);
+            if stall >= budget.current() {
+                drops += 1;
+                now += budget.current();
+                budget.dropped(now, frames);
+                if others_heard {
+                    frames += 40;
+                }
+                budget.dial_struggled(frames);
+                now += secs(9);
+                budget.opened(now);
+            } else {
+                now += stall;
+                budget.answered_after(stall, now);
+            }
+            now += secs(20);
+            budget.settle(now);
+        }
+        drops
+    };
+    assert_eq!(drops(false), 10, "no other link heard a frame: a network loss each time");
+    assert_eq!(drops(true), 1, "the network was up: a slow peer, which drops once");
 }
 
 /// A request probe that dropped a link which opened again at once found a slow peer: the
@@ -423,15 +462,15 @@ async fn a_slow_peer_found_by_a_request_probe_is_not_probed_again() {
     let start = tokio::time::Instant::now();
     let secs = Duration::from_secs;
     assert!(budget.may_probe());
-    budget.probe_dropped();
+    budget.probe_dropped(0);
     budget.opened(start);
     assert_eq!(budget.current(), secs(12));
     assert!(!budget.may_probe(), "slow, not gone");
     budget.settle(start + t.stable_after);
     assert_eq!(budget.current(), secs(6));
     assert!(budget.may_probe(), "calm again: requests may check the link");
-    budget.probe_dropped();
-    budget.dial_struggled();
+    budget.probe_dropped(0);
+    budget.dial_struggled(0);
     budget.opened(start);
     assert!(
         budget.may_probe() && budget.current() == secs(6),
@@ -455,7 +494,7 @@ fn a_set_ping_interval_keeps_the_silence_budget_fixed() {
     let mut budget = SilenceBudget::new(&t);
     let now = tokio::time::Instant::now();
     budget.answered_after(Duration::from_secs(14), now);
-    budget.dropped(now);
+    budget.dropped(now, 0);
     budget.opened(now);
     assert_eq!(budget.current(), Duration::from_secs(15));
     let slow = LinkTimings { ping_every: Duration::from_secs(40), ..six_s() };

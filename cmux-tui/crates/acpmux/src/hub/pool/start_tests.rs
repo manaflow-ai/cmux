@@ -20,7 +20,7 @@ fn the_pooled_kimi_host_spec_carries_expiry_outside_the_harness_environment() {
         remote: false,
     });
     let command = std::process::Command::new("opencode");
-    let spec = pooled_host_spec(&draft.id, &draft, &profile, &command, Vec::new(), None);
+    let spec = pooled_host_spec(&draft.id, &draft, &profile, &command, Vec::new(), None, false);
     assert_eq!(spec.local_kimi_expiry, Some(123456));
     assert!(spec.env.is_empty());
 }

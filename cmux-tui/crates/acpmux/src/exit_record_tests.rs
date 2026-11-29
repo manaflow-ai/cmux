@@ -51,6 +51,22 @@ lane-a`."
     assert_eq!(v["class"], "killed");
     assert_eq!(v["owned"]["goal"], "ship exit records");
     assert_eq!(v["transcript"], "t-1");
+    assert!(v.get("taint").is_none(), "an untainted record has no taint: {v}");
+}
+
+#[test]
+fn a_tainted_session_s_record_says_so() {
+    let mut m = meta(json!({}));
+    m.taint = [("O".to_owned(), 3), ("R".to_owned(), 4)].into();
+    let close = CloseRecord::new(CloseWhy::by("cli", "x").outcome("done"), &m, 9);
+    let r = ExitRecord::new(&m, close, vec![]);
+    assert_eq!(r.taint, "OR");
+    let text = r.text(&[]);
+    assert!(
+        text.contains(" Tainted `OR`: it overrode a guard, it forced a rerun. Folder:"),
+        "{text}"
+    );
+    assert_eq!(serde_json::to_value(&r).unwrap()["taint"], "OR");
 }
 
 #[test]

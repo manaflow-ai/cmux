@@ -350,10 +350,20 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             // (`cli/place.rs` `new_target`); the app's chats never come through here.
             let interactive = crate::cli::place::here_is_interactive();
             let folder_named = args.cwd.is_some() || launch.worktree.is_some();
-            let target =
-                crate::cli::place::new_target(args.host.as_deref(), interactive, folder_named);
-            let placed = matches!(target, crate::cli::place::Target::Place(_));
-            let host = match target {
+            let agent = crate::cli_caller::in_session_env(|key| crate::tool_env::var(key));
+            let target = crate::cli::place::new_target(
+                args.host.as_deref(),
+                interactive,
+                folder_named,
+                agent,
+            );
+            // The work the pick placed, to place again after a refusal (`place::try_next`).
+            let placed_work = match &target {
+                crate::cli::place::Target::Place(work) => Some(*work),
+                _ => None,
+            };
+            let placed = placed_work.is_some();
+            let mut host = match target {
                 crate::cli::place::Target::Place(work) => {
                     before_deadline(
                         deadline,
@@ -365,6 +375,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                             launch.reuse,
                             interactive,
                             args.host.is_none(),
+                            &[],
                             args.host
                                 .as_deref()
                                 .is_some_and(|host| host.eq_ignore_ascii_case("auto")),
@@ -377,6 +388,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 crate::cli::place::Target::HereForFolder => {
                     eprintln!("{}", crate::cli::place::FOLDER_HERE);
                     None
+                }
+                crate::cli::place::Target::FolderRefused => {
+                    return Err(errors::AppError::usage(crate::cli::place::FOLDER_REFUSED).into());
                 }
             };
             let cwd = match &launch.worktree {
@@ -475,10 +489,15 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             // A session of this name already running is the one asked for:
             // found before the create, or after losing the create to another
             // launcher with the same name.
-            let key = launch.name.as_ref().map(|n| match &host {
-                Some(h) => format!("{h}/{n}"),
-                None => n.clone(),
-            });
+            let key_on = |host: &Option<String>| {
+                launch.name.as_ref().map(|n| match host {
+                    Some(h) => format!("{h}/{n}"),
+                    None => n.clone(),
+                })
+            };
+            let mut key = key_on(&host);
+            // The machines whose remote chain refused this automatic start (`place::try_next`).
+            let mut refused_here: Vec<String> = Vec::new();
             // A lane host with no room starts it on the peer its placement picks
             // (`hub/admission_redirect.rs`): asked only of a daemon that lists it, so an
             // older daemon gets the create it always did.
@@ -550,6 +569,80 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                             return Err(error);
                         }
                         client = next;
+                    }
+                    // The pick's own remote chain refused the start, so nothing started there:
+                    // place it again without that machine for the rest of this start, and start on the next one.
+                    Err(error)
+                        if crate::cli::place::try_next(
+                            placed,
+                            host.as_deref(),
+                            refused_here.len() + 1,
+                            &error,
+                        ) =>
+                    {
+                        let refused = host.clone().unwrap_or_default();
+                        refused_here.push(refused.clone());
+                        let said = error.to_string();
+                        eprintln!("{}", said.lines().next().unwrap_or_default());
+                        eprintln!("{}", crate::cli::place::next_line(&refused));
+                        let next = match before_deadline(
+                            deadline,
+                            setup_name,
+                            crate::cli::place::resolve(
+                                &client,
+                                placed_work.unwrap_or("agent"),
+                                launch.name.as_deref(),
+                                launch.reuse,
+                                interactive,
+                                args.host.is_none(),
+                                &refused_here,
+                                args.host
+                                    .as_deref()
+                                    .is_some_and(|host| host.eq_ignore_ascii_case("auto")),
+                            ),
+                        )
+                        .await
+                        {
+                            Ok(next) => next,
+                            Err(none) => {
+                                return Err(error.context(format!(
+                                    "{refused} refused the start, and no next machine took it \
+                                     ({none:#})"
+                                )));
+                            }
+                        };
+                        // A daemon without `skip` may pick it again: that is no next machine.
+                        if next.as_ref().is_some_and(|n| refused_here.contains(n)) {
+                            return Err(error);
+                        }
+                        host = next;
+                        key = key_on(&host);
+                        // `p` was built above as `{"_meta": {"acpmux": {..}}}`: both are objects.
+                        if let Some(m) =
+                            p.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut)
+                        {
+                            match &host {
+                                Some(h) => {
+                                    m.insert("peer".to_owned(), json!(h));
+                                }
+                                None => {
+                                    m.remove("peer");
+                                }
+                            }
+                        }
+                        if launch.worktree.is_none() {
+                            let cwd = new_session_cwd(host.as_deref(), args.cwd.clone())?;
+                            if let Some(o) = p.as_object_mut() {
+                                match cwd {
+                                    Some(cwd) => {
+                                        o.insert("cwd".to_owned(), json!(cwd));
+                                    }
+                                    None => {
+                                        o.remove("cwd");
+                                    }
+                                }
+                            }
+                        }
                     }
                     // A machine this daemon has no peer for may still be reached by the
                     // configured new relay (`new_relay.rs`).
@@ -1368,12 +1461,16 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
         }
         Command::Info { session, fields } => {
             let client = connect(true).await?;
-            let v = match crate::cli::slow_notice::noted(
-                "the session's details",
-                session_info(&client, &session, false),
-            )
-            .await
-            {
+            let read = async {
+                match fields.as_deref() {
+                    Some(text) => {
+                        let paths = crate::cli::select::parse_fields(text)?;
+                        super::session_info_fields(&client, &session, &paths).await
+                    }
+                    None => session_info(&client, &session, false).await,
+                }
+            };
+            let v = match crate::cli::slow_notice::noted("the session's details", read).await {
                 Ok(record) => record,
                 // A row only the send relay lists: its details are the relay's row, `via: relay`.
                 Err(e) => match crate::cli::send_relay::relayed_row(&e) {
