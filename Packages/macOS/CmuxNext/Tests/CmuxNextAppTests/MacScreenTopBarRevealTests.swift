@@ -18,3 +18,14 @@ struct MacScreenTopBarRevealTests {
         #expect(fade.autoHide && !fade.handle && !fade.pin && !fade.releaseReveals && !fade.leaveApart)
     }
 }
+
+extension MacScreenTopBarRevealTests {
+    /// The pinned app FFI answers `viewerLook.topBar` once its re-pin carries the op; until then (and after) its answer
+    /// and Swift's table agree, so a re-pin never changes what the bar does.
+    @Test func rustAnswerMatchesTheTable() {
+        for reveal in MacScreenTopBarReveal.allCases {
+            guard let answer = RdUI.call("viewerLook.topBar", ["reveal": reveal.rawValue]) as? [String: Any] else { continue }
+            #expect(MacScreenTopBarRules(rd: answer) == reveal.pinnedFFIRules, "\(reveal.rawValue)")
+        }
+    }
+}
