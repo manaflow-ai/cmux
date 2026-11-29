@@ -16,9 +16,31 @@ fn acpmux_frame(frames: &[&str]) -> String {
     let own: Vec<String> =
         frames.iter().filter(|f| own_file(f)).take(depth).map(|f| place(f)).collect();
     if own.is_empty() {
-        return frames.get(1).map_or_else(|| "[unknown]".to_owned(), |f| short_frame(f));
+        // No acpmux frame (a library's thread, or a stack inlined into std's files): named by its
+        // first frames past the allocator's, not `alloc (alloc.rs:95)` for all of them. At 1 GB that
+        // one name held 23 MB of the heap's 58 MB peak, from callers it did not say.
+        let lib: Vec<String> = frames
+            .iter()
+            .filter(|f| !allocator_frame(f))
+            .take(depth.max(6))
+            .map(|f| short_frame(f))
+            .collect();
+        if lib.is_empty() {
+            return frames.get(1).map_or_else(|| "[unknown]".to_owned(), |f| short_frame(f));
+        }
+        return lib.join(" < ");
     }
     own.join(" < ")
+}
+
+/// The allocator's own frames: the global allocator, dhat's hook, raw_vec's growth, the root.
+fn allocator_frame(frame: &str) -> bool {
+    frame.contains("[root]")
+        || frame.contains("dhat")
+        || frame.contains("alloc/src/alloc.rs")
+        || frame.contains("raw_vec")
+        || frame.contains("__rust")
+        || frame.contains("acpmux/src/main.rs")
 }
 
 /// A frame in acpmux's own source, not the allocator hook in `main.rs` or the profiler's.
