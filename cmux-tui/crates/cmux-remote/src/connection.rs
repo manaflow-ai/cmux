@@ -26,6 +26,7 @@ mod backoff;
 mod error;
 mod handshake;
 mod heartbeat;
+mod token_bucket;
 
 use backoff::jittered_delay;
 pub use error::ConnectionError;
@@ -34,6 +35,7 @@ use error::{failure_with_cause, reconnectable_session_error, retryable_connectio
 use handshake::{Established, establish_physical_links};
 pub(crate) use handshake::{LinkRejected, send_link_ready, send_link_rejection};
 use heartbeat::run_heartbeat;
+pub(crate) use token_bucket::TokenBucket;
 
 /// Whether `group`'s selected path is `path` (both known).
 async fn on_path(group: &Arc<dyn LinkGroup>, path: Option<&str>) -> bool {
@@ -204,49 +206,6 @@ impl ReconnectPolicy {
     /// Applies this policy's jitter setting to the current backoff ceiling.
     pub fn retry_delay(self, ceiling: Duration) -> Duration {
         jittered_delay(ceiling, self.full_jitter)
-    }
-}
-
-/// The redial budget's state. Tokio's clock, so a paused test clock drives it.
-#[derive(Debug)]
-pub(crate) struct TokenBucket {
-    budget: RedialBudget,
-    tokens: u32,
-    refilled_at: tokio::time::Instant,
-}
-
-impl TokenBucket {
-    pub(crate) fn new(budget: RedialBudget, now: tokio::time::Instant) -> Self {
-        Self { budget, tokens: budget.capacity, refilled_at: now }
-    }
-
-    fn refill(&mut self, now: tokio::time::Instant) {
-        if self.tokens >= self.budget.capacity {
-            self.refilled_at = now;
-            return;
-        }
-        let interval = self.budget.refill_interval.as_nanos().max(1);
-        let earned = now.saturating_duration_since(self.refilled_at).as_nanos() / interval;
-        if earned == 0 {
-            return;
-        }
-        let earned = u32::try_from(earned).unwrap_or(u32::MAX);
-        self.tokens = self.tokens.saturating_add(earned).min(self.budget.capacity);
-        self.refilled_at = if self.tokens >= self.budget.capacity {
-            now
-        } else {
-            self.refilled_at + self.budget.refill_interval * earned
-        };
-    }
-
-    /// Spend a token, or say when the next one arrives.
-    pub(crate) fn take(&mut self, now: tokio::time::Instant) -> Result<(), tokio::time::Instant> {
-        self.refill(now);
-        if self.tokens == 0 {
-            return Err(self.refilled_at + self.budget.refill_interval);
-        }
-        self.tokens -= 1;
-        Ok(())
     }
 }
 
