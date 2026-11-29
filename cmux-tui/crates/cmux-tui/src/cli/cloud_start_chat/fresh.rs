@@ -450,7 +450,7 @@ fn release_once(
         if let Some(reason) = at(&listed, "last_error").as_str().filter(|reason| !reason.is_empty())
         {
             let message =
-                format!("its create may still be on its way: the machine list reports {reason}");
+                format!("its create is maybe still on its way: the machine list reports {reason}");
             return Released {
                 machine_id: None,
                 gone: false,
