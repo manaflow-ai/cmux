@@ -86,6 +86,11 @@ final class TerminalChatFaceRelaunchUITests: XCTestCase {
         if row.waitForNonExistence(timeout: 3) { return }
         attach(app, "menu-still-open-\(title)")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.02)).tap()
+        if row.waitForNonExistence(timeout: 3) { return }
+        // Status-bar taps can leave the menu open (run 9eabb5ef's step-16 screenshot: the menu
+        // still up, the terminal's text probe hidden under it). Last resort: the page's left
+        // gutter beside the menu; a tap that dismisses a menu is not passed to the terminal.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.6)).tap()
         _ = row.waitForNonExistence(timeout: 5)
     }
 
@@ -198,6 +203,11 @@ final class TerminalChatFaceRelaunchUITests: XCTestCase {
         show(app, "terminal")
         expectFace(app, "terminal", "16-terminal-face-shows-the-prompt")
         let screen = app.descendants(matching: .any)["debug.terminal.screenText"].firstMatch
+        if !screen.waitForExistence(timeout: 5),
+           let open = app.descendants(matching: .any)
+               .matching(NSPredicate(format: "label BEGINSWITH 'Show Chat'")).allElementsBoundByIndex.first {
+            closeMenu(app, open)  // the menu hides the page from accessibility while it is up
+        }
         XCTAssertTrue(screen.waitForExistence(timeout: 10), "the terminal's text probe\n\(app.debugDescription)")
         var rows: [String] = []
         for _ in 0..<20 {
