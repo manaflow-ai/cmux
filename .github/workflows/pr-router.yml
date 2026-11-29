@@ -350,7 +350,10 @@ jobs:
               # installation without statuses: write on this repo) never posts here; it does not count as tried, so
               # it cannot keep the others' spent budgets from the wait below (job 140277453358, 2026-11-27 02:34Z:
               # both pool tokens answered that while cmux-bot and the job token were rate limited).
-              if grep -qi "not accessible by integration" "$err" && ! grep -qi "rate limit" "$err"; then
+              # A dead credential ("Bad credentials", HTTP 401) is the same: it never posts, so it is not tried (job
+              # 141205394949, 2026-11-29 02:51Z: both pool tokens answered 401, which kept the near-reset wait off).
+              if { grep -qi "not accessible by integration" "$err" || grep -qi "bad credentials\|HTTP 401" "$err"; } \
+                  && ! grep -qi "rate limit" "$err"; then
                 tried=$((tried - 1))
                 continue
               fi
@@ -388,6 +391,15 @@ jobs:
           if [ "$tried" -gt 0 ] && [ "$limited" = "$tried" ] && [ -n "$reset" ]; then
             after=" after $(date -u -d "@$reset" +%H:%M:%SZ)"
           fi
+          # Past the reset bound with every token rate-limited, the land tier status post job (LAND_STATUS_LIMIT_GREEN)
+          # ends green with a warning: a red here was a false red a rerun turned green (10 of 34 cmux false reds
+          # 2026-11-29 00:45-04:45Z). The gate holds without it: land-judge reads this job having run with no
+          # cmux/land-tier at the head as gated (land_tier.CMUX_POSTER) and labels or pulses so a fresh run posts.
+          # Any other failure (a refused description, a 5xx past its rounds, no token at all) stays red.
+          if [ "${LAND_STATUS_LIMIT_GREEN:-0}" = 1 ] && [ "$tried" -gt 0 ] && [ "$limited" = "$tried" ]; then
+            echo "::warning::cmux/land-tier ($STATE) was not posted at $SHA: every token is rate-limited (last: $last); land-judge holds this head as land-tier pending until a post gets through (rerun${after}: gh run rerun $GITHUB_RUN_ID --failed)"
+            exit 0
+          fi
           echo "::error::cmux/land-tier ($STATE) was not posted at $SHA (last: $last): its land waits on the last state posted there until a post gets through (rerun${after}: gh run rerun $GITHUB_RUN_ID --failed)"
           exit 1
       # `cmux/ios-fast` (pr_router.py ios_status): success at once on a head that touches nothing iOS builds, so a
@@ -424,8 +436,9 @@ jobs:
   land-tier-status:
     # Runs only when the route job's post did not get through (spent budget, a refused description): when every
     # token is rate-limited it waits for the first budget reset only if that is within 10 minutes (read from
-    # GET /rate_limit), else fails at once instead of sleeping on a runner (the route job keeps #60544's 0 s: no wait); one short retry covers 5xx; it fails red when it
-    # still cannot, so the PR shows a red check instead of a `pending` that nothing will move. `gh run rerun --failed`
+    # GET /rate_limit), else stops at once instead of sleeping on a runner (the route job keeps #60544's 0 s: no wait); one short retry covers 5xx.
+    # A rate-limit-only refusal past that bound ends green with a warning (land-judge gates a head where this job ran
+    # with no status); any other failure fails red when it still cannot, so the PR shows a red check instead of a `pending` that nothing will move. `gh run rerun --failed`
     # posts it again. Same script as the route job's step (the land-tier-post anchor).
     name: land tier status post
     needs: [route]
@@ -462,6 +475,9 @@ jobs:
           # a near reset (the hourly cmux-bot refill) is worth 10 minutes of one runner: each one it
           # waits out is a land tier false red that would need a manual rerun (ledger 11-26..11-27).
           LAND_STATUS_MAX_WAIT_S: '600'
+          # past that bound a rate-limit-only refusal ends green with a warning; land-judge gates the head on this
+          # job having run with no status (leo-workspace land_tier.CMUX_POSTER)
+          LAND_STATUS_LIMIT_GREEN: '1'
         run: *land-tier-post
 
   machine-channel-pr-head:

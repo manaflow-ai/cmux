@@ -404,10 +404,13 @@ def test_stall_s(env: dict[str, str]) -> float:
         return TEST_STALL_S
 
 
-def run_cargo(command: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, list[str]]:
-    """Run COMMAND with its output passed on as it comes. Returns its exit code and the lines that name a lock cargo
-    refused to update under --locked: the only lines a failed run's cause needs. Once cargo runs test binaries, a
-    silence of test_stall_s() ends it red, naming the tests still running, instead of waiting out the job."""
+def run_cargo(command: list[str], cwd: Path, env: dict[str, str], write=None,
+              testing: bool = False) -> tuple[int, list[str]]:
+    """Run COMMAND with its output passed on as it comes (to WRITE, else stderr). Returns its exit code and the lines
+    that name a lock cargo refused to update under --locked: the only lines a failed run's cause needs. Once cargo runs
+    test binaries (or at once, TESTING: COMMAND is one), a silence of test_stall_s() ends it red, naming the tests
+    still running, instead of waiting out the job."""
+    write = write or (lambda text: (sys.stderr.write(text), sys.stderr.flush()))
     refusals: list[str] = []
     stall_s = test_stall_s(env)
     lines: queue.Queue[str | None] = queue.Queue()
@@ -419,22 +422,20 @@ def run_cargo(command: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, 
                 lines.put(line)
             lines.put(None)
         threading.Thread(target=pump, daemon=True).start()
-        testing = False
         long_running: dict[str, None] = {}
         while True:
             try:
                 line = lines.get(timeout=stall_s if testing else None)
             except queue.Empty:
                 names = ", ".join(long_running) or "the test binary that was running"
-                print(f"::error title=rust-workspaces test hang::no output for {stall_s:.0f} s while testing; "
-                      f"still running: {names}. Stopped so the job ends red instead of at its timeout.", flush=True)
+                write(f"::error title=rust-workspaces test hang::no output for {stall_s:.0f} s while testing; "
+                      f"still running: {names}. Stopped so the job ends red instead of at its timeout.\n")
                 stop_group(proc)
                 proc.wait()
                 return 124, refusals
             if line is None:
                 break
-            sys.stderr.write(line)
-            sys.stderr.flush()
+            write(line)
             if STALE_LOCK_HINT in line:
                 refusals.append(line)
             if TEST_PHASE.match(line):
@@ -458,6 +459,69 @@ def stop_group(proc: subprocess.Popen) -> None:
             return
         except subprocess.TimeoutExpired:
             continue
+
+
+def test_binaries(command: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, list[str], list[dict]]:
+    """Build COMMAND's test binaries without running them (`--no-run`). Returns cargo's exit code, its lock
+    refusals and one {path, cwd, package} per test executable, from cargo's JSON artifact messages."""
+    found: list[dict] = []
+    def write(line: str) -> None:
+        if not line.startswith("{"):
+            sys.stderr.write(line)
+            sys.stderr.flush()
+            return
+        try:
+            message = json.loads(line)
+        except ValueError:
+            return
+        if message.get("reason") == "compiler-artifact" and message.get("executable") \
+                and message.get("profile", {}).get("test"):
+            found.append({"path": message["executable"], "cwd": str(Path(message["manifest_path"]).parent),
+                          "package": message.get("package_id", "")})
+    rc, refusals = run_cargo([*command, "--no-run", "--message-format=json-render-diagnostics"], cwd, env, write)
+    return rc, refusals, found
+
+
+def run_binaries(binaries: list[dict], env: dict[str, str], jobs: int) -> list[str]:
+    """Run each test binary, JOBS at a time, each with run_cargo's stall check; print each one's whole output as one
+    group when it ends. Returns the binaries that failed. cmux-next-ios/rust's ~90 binaries took ~17 min one after
+    another, most of it a few binaries waiting on timers (answer_latency 262 s, idle_budget and roaming 130 s each;
+    job 141220796362), while the runner sat idle."""
+    import concurrent.futures
+
+    def one(binary: dict) -> tuple[dict, int, str, float]:
+        out: list[str] = []
+        start = time.monotonic()
+        deps = str(Path(binary["path"]).parent)
+        own = {**env, "CARGO_MANIFEST_DIR": binary["cwd"],
+               "LD_LIBRARY_PATH": os.pathsep.join(p for p in (deps, env.get("LD_LIBRARY_PATH", "")) if p)}
+        rc, _ = run_cargo([binary["path"]], Path(binary["cwd"]), own, out.append, testing=True)
+        return binary, rc, "".join(out), time.monotonic() - start
+
+    failed = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+        for future in concurrent.futures.as_completed([pool.submit(one, b) for b in binaries]):
+            binary, rc, text, took = future.result()
+            name = Path(binary["path"]).name
+            print(f"::group::{name} ({binary['cwd']}): {'red' if rc else 'green'} in {took:.0f} s", flush=True)
+            sys.stdout.write(text)
+            print("::endgroup::", flush=True)
+            if rc:
+                failed.append(name)
+                print(f"::error title=rust-workspaces test::{name} failed (exit {rc}); its output is in its group "
+                      "above", flush=True)
+    return failed
+
+
+def parallel_test_jobs(entry: dict, env: dict[str, str]) -> int:
+    """How many test binaries run at once: the entry's `test_jobs`, unless RUST_WORKSPACES_PARALLEL_TESTS=0
+    (vars.CI_RUST_WORKSPACES_PARALLEL_TESTS) turns it off. 0 or 1: plain `cargo test`, one binary after another."""
+    if str(env.get("RUST_WORKSPACES_PARALLEL_TESTS", "")).strip() == "0":
+        return 0
+    try:
+        return int(entry.get("test_jobs", 0))
+    except (TypeError, ValueError):
+        return 0
 
 
 def warnings_soft(command: list[str], repo: Path) -> list[str]:
@@ -574,11 +638,24 @@ def run(repo: Path, root: str) -> int:
                 return f"{b / GIB:.1f}" if b else "none"
             print(f"{root}: CARGO_BUILD_JOBS={jobs} ({cores} cores, memory.max {gib(cgroup_bytes)} GiB, "
                   f"MemAvailable {gib(available_bytes)} GiB, {GIB_PER_JOB} GiB per job)", flush=True)
+        test_jobs = parallel_test_jobs(entry, env)
         for name, command in commands:
             print(f"::group::{root}: {' '.join(command)}", flush=True)
             # From the workspace so rustup uses the nearest rust-toolchain.toml.
-            rc, refusals = run_cargo(warnings_soft(command, repo) if name == "clippy" else command, repo / root, env)
-            print("::endgroup::", flush=True)
+            if name == "test" and test_jobs > 1:
+                rc, refusals, binaries = test_binaries(command, repo / root, env)
+                print("::endgroup::", flush=True)
+                if rc == 0:
+                    print(f"{root}: {len(binaries)} test binaries, {test_jobs} at a time", flush=True)
+                    failed = run_binaries(binaries, env, test_jobs)
+                    print(f"::group::{root}: doc tests", flush=True)
+                    doc_rc, _ = run_cargo([*command, "--doc"], repo / root, env)
+                    print("::endgroup::", flush=True)
+                    rc = 1 if failed or doc_rc else 0
+            else:
+                rc, refusals = run_cargo(warnings_soft(command, repo) if name == "clippy" else command, repo / root,
+                                         env)
+                print("::endgroup::", flush=True)
             if rc:
                 red.append(name)
                 if stale_lock_explained(repo, refusals):
