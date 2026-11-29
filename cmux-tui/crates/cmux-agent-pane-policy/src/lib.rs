@@ -59,6 +59,7 @@
 //! `policy.json` needs that review.
 
 pub mod act_as_me;
+pub mod agent_pane_tunables;
 pub mod answers;
 pub mod build_identity;
 pub mod canonical;
