@@ -168,6 +168,7 @@ public struct CloudStartSessionStrings {
         } else { return nil }
         let code = message.range(of: #" \([a-z_]+\.[a-z_]+: [A-Za-z0-9._-]{1,64}\)$"#, options: .regularExpression)
             .flatMap { $0.lowerBound >= named.upperBound ? String(message[$0]) : nil } ?? ""
+        // retry-prompt-ok: a new chat makes a new Cloud machine, which the plan bills; the person chooses it.
         return kept + " " + String(format: String(localized: "cloud.startSession.newMachineDeleted", defaultValue: "Its new machine `%1$@` was deleted. Start a new chat to try again on a new machine.", table: "CloudSessions", bundle: .localizedModule), name) + code
     }
 
@@ -194,6 +195,8 @@ public struct CloudStartSessionStrings {
     public static let namedRefusals: Set<String> = ["agent_session.sign_in_required", "agent_session.harness_missing", "agent_session.route_unavailable"]
 
     /// A team launch would expose a credential from the machine's Claude settings file.
+    // retry-prompt-ok: nothing changes until the person removes the credential from the file; retrying alone would
+    // refuse again.
     package static var claudeSettingsSecret: String {
         String(localized: "cloud.startSession.claudeSettingsSecret", defaultValue: "Claude couldn't start on the team route: its settings file holds a credential the launch would copy. Remove it from the file and try again.", table: "CloudSessions", bundle: .localizedModule)
     }

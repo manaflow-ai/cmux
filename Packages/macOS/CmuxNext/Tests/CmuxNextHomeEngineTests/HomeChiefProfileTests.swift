@@ -75,7 +75,7 @@ import Testing
     }
 
     /// cmux issue 59902: a plan read that failed showed the upsell. The tab says why the plan could not be read and
-    /// offers Try Again, never Upgrade; once a plan reads, the error goes and the tab follows the plan.
+    /// reads it again on its own (no Try Again, never Upgrade); once a plan reads, the error goes and the tab follows the plan.
     @Test func aPlanThatCannotBeReadSaysSoInsteadOfUpgrade() {
         let panel = HomeChiefProfileView(settings: Self.card())
         var error: String? = "Cloud isn’t answering right now."
@@ -87,14 +87,17 @@ import Testing
         panel.select(.computer)
         #expect(panel.shownGate == .planUnreadable)
         #expect(panel.gateLabel.stringValue.contains("Cloud isn’t answering right now."))
-        #expect(panel.gateButton.title == HomeEngineStrings.computerRetryPlan)
-        #expect(panel.gateButton.title != HomeEngineStrings.computerUpgrade)
-        #expect(panel.gateButton.keyEquivalent.isEmpty, "Return never presses Try Again by accident")
-        panel.gateButton.performClick(nil)
+        #expect(panel.gateButton.isHidden, "nothing to press: the plan reads again on its own")
+        #expect(panel.planRetry.isFailing)
+        // Off screen nothing is armed; in sight, a failing read runs one attempt at once and arms the next.
+        #expect(retries == 0)
+        panel.planRetry.setInSight(true)
         #expect(retries == 1)
+        #expect(panel.planRetry.isScheduled)
         error = nil
         panel.refresh()
         #expect(panel.shownGate == .notSetUp)
+        #expect(!panel.planRetry.isFailing)
     }
 
     /// Every Settings row puts its control in one column, whatever the control: the pickers, Can Wake the

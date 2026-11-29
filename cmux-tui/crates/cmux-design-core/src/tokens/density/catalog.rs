@@ -805,6 +805,7 @@ pub const ALL: &[Entry] = &[
         Group::Other,
         "Toolbar and omnibar",
         "Toolbar icon size",
+        // retry-prompt-ok: names the toolbar's Reload button in a token's description; it asks nothing.
         "Back, forward and reload glyph boxes.",
         8.0,
         32.0,

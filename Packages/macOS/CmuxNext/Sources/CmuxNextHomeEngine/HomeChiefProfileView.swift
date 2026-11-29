@@ -95,6 +95,14 @@ public final class HomeChiefProfileView: NSView {
     public var planError: () -> String? = { nil } { didSet { refresh() } }
     /// Try Again, when the plan could not be read: reads it again.
     public var onRetryPlan: () -> Void = {}
+    /// Reads the plan again on its own while the Computer tab shows it unreadable and the profile is on screen: a
+    /// jittered backoff, no Try Again button (check-retry-prompts; Leo 2026-11-22, "vacuous decisions like that should
+    /// be just done"). Each attempt arms the next until a read answers and the gate goes.
+    private(set) lazy var planRetry = AutoRetry(owner: "HomeChiefProfileView.planRetry") { [weak self] in
+        guard let self else { return }
+        onRetryPlan()
+        if shownGate == .planUnreadable { planRetry.failed() }
+    }
     /// Move to Cloud, for a Chief of this Mac.
     public var onMoveToCloud: () -> Void = {}
     /// Set Up Computer, for a Cloud Chief with none: asks the Cloud service to make it one (made in the
@@ -302,6 +310,12 @@ public final class HomeChiefProfileView: NSView {
                              machine: settings?.attachedMachine.map { !machineGone($0) } ?? false, setsUp: setsUpLocally,
                              planUnreadable: !computer.entitled && planError() != nil)
         shownGate = gate
+        planRetry.setInSight(isOpen)
+        if gate == .planUnreadable {
+            if !planRetry.isFailing { planRetry.failed() }
+        } else if planRetry.isFailing {
+            planRetry.succeeded()
+        }
         gateBox.isHidden = gate == nil
         showGate(gate)
         controlBar.redraw()

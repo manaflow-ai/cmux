@@ -3104,127 +3104,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تعذّر الوصول إلى %@. حاول مرة أخرى بعد قليل."
+            "value": "تعذّر الوصول إلى %@."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nije moguće doći do %@. Pokušajte ponovo za trenutak."
+            "value": "Nije moguće doći do %@."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kunne ikke nå %@. Prøv igen om lidt."
+            "value": "Kunne ikke nå %@."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ ist nicht erreichbar. Versuche es gleich noch einmal."
+            "value": "%@ ist nicht erreichbar."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn't reach %@. Try again in a moment."
+            "value": "Couldn't reach %@."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No se pudo conectar con %@. Inténtalo de nuevo en un momento."
+            "value": "No se pudo conectar con %@."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossible de joindre %@. Réessayez dans un instant."
+            "value": "Impossible de joindre %@."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossibile raggiungere %@. Riprova tra un momento."
+            "value": "Impossibile raggiungere %@."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@に接続できませんでした。しばらくしてからもう一度お試しください。"
+            "value": "%@に接続できませんでした。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "មិនអាចភ្ជាប់ទៅ %@ បានទេ។ សូមសាកល្បងម្ដងទៀតបន្តិចក្រោយ។"
+            "value": "មិនអាចភ្ជាប់ទៅ %@ បានទេ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@에 연결할 수 없습니다. 잠시 후 다시 시도하세요."
+            "value": "%@에 연결할 수 없습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kunne ikke nå %@. Prøv igjen om litt."
+            "value": "Kunne ikke nå %@."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nie można połączyć się z %@. Spróbuj ponownie za chwilę."
+            "value": "Nie można połączyć się z %@."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não foi possível alcançar %@. Tente novamente em instantes."
+            "value": "Não foi possível alcançar %@."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не удалось связаться с %@. Повторите попытку через минуту."
+            "value": "Не удалось связаться с %@."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ไม่สามารถเชื่อมต่อกับ %@ ได้ ลองอีกครั้งในอีกสักครู่"
+            "value": "ไม่สามารถเชื่อมต่อกับ %@ ได้"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ cihazına ulaşılamadı. Birazdan tekrar deneyin."
+            "value": "%@ cihazına ulaşılamadı."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не вдалося зв’язатися з %@. Спробуйте ще раз за мить."
+            "value": "Не вдалося зв’язатися з %@."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không thể kết nối với %@. Hãy thử lại sau giây lát."
+            "value": "Không thể kết nối với %@."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法连接到 %@。请稍后再试。"
+            "value": "无法连接到 %@。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "無法連線到 %@。請稍後再試。"
+            "value": "無法連線到 %@。"
           }
         }
       }
