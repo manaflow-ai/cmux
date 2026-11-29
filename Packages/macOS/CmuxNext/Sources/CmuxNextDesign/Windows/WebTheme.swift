@@ -127,7 +127,7 @@ public nonisolated struct WebTheme: Equatable, Sendable, Decodable {
     public static let bootstrapScript: String = DesignCore.value("theme.webScripts", as: Scripts.self, else: Scripts()).bootstrapScript
 }
 
-extension WebTheme {
+nonisolated extension WebTheme {
     /// The page background (`--cmux-surface-background`) of a page made with these arguments, in the
     /// active scope: the surface's own background (`appearance.surfaces`) when it has one, else the
     /// surface token, opaque in an opaque window and clear over a material. A host asks it for what
