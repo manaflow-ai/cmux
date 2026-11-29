@@ -49,6 +49,45 @@ const REFRESH_EVERY_MS: u64 = 5_000;
 const READ_WAIT: Duration = Duration::from_millis(750);
 /// How many chats' stats are kept: a pass reads the live chats and those of the last day.
 const USAGE_ENTRIES: usize = 16_384;
+/// How long a pass reuses a chat's launch env ([`Hub::launch_env`]) before building it again.
+/// Building it is a whole spawn profile: Settings, preset, vault and sign-in reads, and the hub
+/// host's DNS lookup on a joined machine. Every pass (every 5 s while transcripts change) built it
+/// for every live chat, so a lane host with 50 chats spun its daemon at 50-190% CPU across tokio
+/// workers (cmux#64924 to here, 2026-11-29). A running agent's home is the one it was spawned
+/// with, so a kept env is no less true; the bound only lets a Settings change reach chats that
+/// have not started yet.
+const LAUNCH_ENV_TTL_MS: u64 = 10 * 60_000;
+
+/// A chat's launch env as a pass last built it: what it was built from, when, and the env
+/// (none when its spawn would refuse).
+type LaunchEnv = Option<(bool, BTreeMap<String, String>)>;
+
+/// The parts of a chat's metadata its launch env is built from that change after it is made: a
+/// change to any of them builds it again before [`LAUNCH_ENV_TTL_MS`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LaunchKey {
+    harness: String,
+    cwd: PathBuf,
+    remote_origin: bool,
+    preset: Option<String>,
+    model_request: Option<String>,
+    credential_connection: Option<String>,
+    session_env: BTreeMap<String, String>,
+}
+
+impl LaunchKey {
+    fn of(m: &SessionMeta) -> Self {
+        Self {
+            harness: m.harness.clone(),
+            cwd: m.cwd.clone(),
+            remote_origin: m.remote_origin,
+            preset: m.preset.clone(),
+            model_request: m.model_request.clone(),
+            credential_connection: m.credential_connection.clone(),
+            session_env: m.session_env.clone(),
+        }
+    }
+}
 
 /// What a chat's stats were read from: an invalidation of either leaves them stale.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -139,6 +178,12 @@ pub(crate) struct UsageCache {
     /// its chat's usage, and rebuilding them from the whole catalog each time was 8.5% of a
     /// host's CPU in a 2,000-chat prompt burst (coord-sim fan-in ramp, 2026-11-25).
     models: StdMutex<Option<(Arc<crate::catalog::Catalog>, Arc<Models>)>>,
+    /// Each chat's launch env, kept [`LAUNCH_ENV_TTL_MS`] ([`Hub::usage_launch_env`]); a whole
+    /// pass drops the chats it no longer reads.
+    launch_envs: StdMutex<HashMap<String, (LaunchKey, u64, LaunchEnv)>>,
+    /// How many launch envs were built (a test counts the passes that built none).
+    #[cfg(test)]
+    launch_envs_built: std::sync::atomic::AtomicU64,
     /// How many whole passes ran, and how many chats the last one read: a gate's timed pass is
     /// one that ran, over the sources it says.
     #[cfg(test)]
@@ -162,6 +207,9 @@ impl Default for UsageCache {
             warm: Arc::new(AtomicBool::new(false)),
             behind: AtomicBool::new(false),
             models: StdMutex::new(None),
+            launch_envs: StdMutex::new(HashMap::new()),
+            #[cfg(test)]
+            launch_envs_built: Default::default(),
             #[cfg(test)]
             passes: Default::default(),
             #[cfg(test)]
@@ -471,7 +519,7 @@ impl Hub {
             let sid = m.agent_session_id.clone().unwrap_or_default();
             // Where its agent writes: the env its spawn builds ([`Hub::launch_env`]), else (a
             // spawn that would refuse now) its profile's, preset's and chat's own.
-            let (claude_stdio, mut env) = match self.launch_env(&m).await {
+            let (claude_stdio, mut env) = match self.usage_launch_env(&m, now).await {
                 Some(launch) => launch,
                 None => {
                     let (claude_stdio, mut env) = self.harness_env(&m).await;
@@ -506,6 +554,30 @@ impl Hub {
             sources.push((m.id.clone(), source));
         }
         sources
+    }
+
+    /// `m`'s launch env for a pass: the one kept for it, else [`Hub::launch_env`] built and kept
+    /// ([`LAUNCH_ENV_TTL_MS`]).
+    async fn usage_launch_env(&self, m: &SessionMeta, now: u64) -> LaunchEnv {
+        let key = LaunchKey::of(m);
+        {
+            let kept = self.usage_stats.launch_envs.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((of, at, env)) = kept.get(&m.id)
+                && *of == key
+                && now.saturating_sub(*at) < LAUNCH_ENV_TTL_MS
+            {
+                return env.clone();
+            }
+        }
+        let env = self.launch_env(m).await;
+        #[cfg(test)]
+        self.usage_stats.launch_envs_built.fetch_add(1, Ordering::SeqCst);
+        self.usage_stats
+            .launch_envs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(m.id.clone(), (key, now, env.clone()));
+        env
     }
 
     /// Reads one chat's usage and leaves it to run: its turn ended, so its spend changed. The
@@ -544,6 +616,14 @@ impl Hub {
     async fn read_usage(&self, sessions: Vec<Arc<Session>>, whole: bool) {
         let now = crate::store::now_ms();
         let sources = self.usage_sources(&sessions, now).await;
+        if whole {
+            let listed: HashSet<&str> = sources.iter().map(|(id, _)| id.as_str()).collect();
+            self.usage_stats
+                .launch_envs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|id, _| listed.contains(id.as_str()));
+        }
         #[cfg(test)]
         if whole {
             self.usage_stats.sources_read.store(sources.len(), Ordering::SeqCst);
@@ -715,12 +795,22 @@ impl Hub {
         self.usage_stats.read_delay_ms.store(ms, Ordering::SeqCst);
     }
 
+    /// How many launch envs the passes built, and how many are kept.
+    pub(crate) fn usage_launch_envs_for_test(&self) -> (u64, usize) {
+        let cache = &self.usage_stats;
+        let kept = cache.launch_envs.lock().unwrap_or_else(|e| e.into_inner()).len();
+        (cache.launch_envs_built.load(Ordering::SeqCst), kept)
+    }
+
     /// How many whole passes ran, and how many chats the last one read.
     pub(crate) fn usage_passes_for_test(&self) -> (u64, usize) {
         let cache = &self.usage_stats;
         (cache.passes.load(Ordering::SeqCst), cache.sources_read.load(Ordering::SeqCst))
     }
 }
+
+#[path = "purged_spend.rs"]
+mod purged_spend;
 
 #[cfg(test)]
 #[path = "usage_view_tests.rs"]

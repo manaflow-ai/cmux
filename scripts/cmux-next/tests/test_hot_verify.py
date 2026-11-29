@@ -1322,6 +1322,72 @@ TIP_FEED_XML = """<?xml version="1.0" standalone="yes"?>
 </channel></rss>"""
 
 
+class ZigProvisionTest(unittest.TestCase):
+    # goal team-dev-build-is-swap, probe row 2026-11-29 01:37Z: the head's cmux-tui tree was unpublished, app try
+    # built it here, and the probe Mac had no Zig 0.17: "LookError: cargo build cmux-tui: ... Install it with ...".
+    UNMET = ("error: ghostty-vt-sys@0.1.0: ghostty-next pins Zig 0.17.0 (build.zig.zon minimum_zig_version) and no "
+             "zig of that series was found. Tried:\n  zig: 0.16.0\n Install it with `ZIG_FORCE_LOCAL_INSTALL=1 "
+             "ZIG_INSTALL_ROOT=$HOME/.local/zig-ci GHOSTTY_ZIG_SOURCE=ghostty-next scripts/install-zig-ci.sh`")
+
+    def tree(self):
+        held = tempfile.TemporaryDirectory()
+        self.addCleanup(held.cleanup)
+        root = Path(held.name)
+        (root / "scripts").mkdir()
+        (root / "scripts/install-zig-ci.sh").write_text("#!/bin/bash\n")
+        return root
+
+    def runner(self, answers):
+        calls = []
+
+        def run(argv, **kw):
+            calls.append((argv, kw))
+            code, err = answers.pop(0)
+            return subprocess.CompletedProcess(argv, code, "", err)
+        return run, calls
+
+    def test_a_build_missing_the_pinned_zig_installs_it_and_builds_once_more(self):
+        tree = self.tree()
+        run, calls = self.runner([(101, self.UNMET), (0, "installed"), (0, "")])
+        with unittest.mock.patch.dict(os.environ, {"GITHUB_ENV": "/x", "GITHUB_PATH": "/y"}):
+            binary, zig_s = hv.cargo_build_daemon(tree, run=run)
+        self.assertEqual(binary, tree / "cmux-tui/target/release/cmux-tui")
+        self.assertIsInstance(zig_s, float)
+        self.assertEqual([c[0][0] for c in calls], ["cargo", "bash", "cargo"])
+        env = calls[1][1]["env"]
+        self.assertEqual(env["ZIG_FORCE_LOCAL_INSTALL"], "1")
+        self.assertEqual(env["GHOSTTY_ZIG_SOURCE"], "ghostty-next")
+        self.assertTrue(env["ZIG_INSTALL_ROOT"].endswith(".local/zig-ci"))
+        self.assertNotIn("GITHUB_ENV", env)
+        self.assertNotIn("GITHUB_PATH", env)
+        self.assertEqual(calls[1][1]["timeout"], hv.ZIG_PROVISION_S)
+
+    def test_a_build_that_needs_no_zig_installs_nothing(self):
+        run, calls = self.runner([(0, "")])
+        _, zig_s = hv.cargo_build_daemon(self.tree(), run=run)
+        self.assertIsNone(zig_s)
+        self.assertEqual(len(calls), 1)
+
+    def test_another_build_error_is_not_retried(self):
+        run, calls = self.runner([(101, "error[E0308]: mismatched types")])
+        with self.assertRaisesRegex(hv.LookError, "cargo build cmux-tui"):
+            hv.cargo_build_daemon(self.tree(), run=run)
+        self.assertEqual(len(calls), 1)
+
+    def test_a_failed_or_slow_install_says_so_and_builds_no_more(self):
+        run, calls = self.runner([(101, self.UNMET), (1, "download failed")])
+        with self.assertRaisesRegex(hv.LookError, "install-zig-ci.sh exited 1"):
+            hv.cargo_build_daemon(self.tree(), run=run)
+        self.assertEqual(len(calls), 2)
+
+        def slow(argv, **kw):
+            if argv[0] == "bash":
+                raise subprocess.TimeoutExpired(argv, kw["timeout"])
+            return subprocess.CompletedProcess(argv, 101, "", self.UNMET)
+        with self.assertRaisesRegex(hv.LookError, "ran past"):
+            hv.cargo_build_daemon(self.tree(), run=slow)
+
+
 class KeptWebTest(unittest.TestCase):
     # goal team-dev-build-is-swap, probe run 46182881121 (2026-11-28): a repeat `app try dir:` of the same tree
     # read apply 9.1 s, hashing the tree and copying in the bundles phase A had put into the same copy.
