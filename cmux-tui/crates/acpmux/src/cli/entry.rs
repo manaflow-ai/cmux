@@ -341,16 +341,7 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
         // a command group takes names that command; under --json any other is the envelope.
         Err(e) => {
             // A cmux word (`acpmux identify`, `acpmux pane current …`) is that cmux command.
-            if e.kind() == clap::error::ErrorKind::InvalidSubcommand
-                && let Some(args) = crate::cli::cmux_forward::cmux_args(
-                    &argv,
-                    at,
-                    std::env::var_os(crate::cli::cmux_forward::FORWARDED_ENV).is_some(),
-                )
-            {
-                let error = crate::cli::cmux_forward::run(args);
-                eprintln!("{name}: cannot run cmux for this cmux command: {error}");
-            }
+            crate::cli::cmux_forward::forward_cmux_word(&e, &argv, at, name);
             // Only help and errors need front-door spellings. Normal calls use the
             // unchanged engine grammar, including its canonical variant names.
             grammar = build_grammar(name == "cmux agent");

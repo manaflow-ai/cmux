@@ -8,7 +8,6 @@
 mod account_limit;
 #[cfg(unix)]
 mod action_hint;
-mod engine_verbs;
 #[cfg(unix)]
 mod agent_config;
 mod agent_input_hint;
@@ -66,6 +65,7 @@ mod capability_cache;
 mod cloud_host_call;
 #[cfg(unix)]
 mod device_login;
+mod engine_verbs;
 #[cfg(unix)]
 mod fs_stranded;
 #[cfg(unix)]

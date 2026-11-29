@@ -62,3 +62,7 @@ pub(crate) const TOP_LEVEL_ENGINE_VERBS: &[&str] = &[
     "channel",
     "trigger",
 ];
+
+#[cfg(test)]
+#[path = "engine_verbs_tests.rs"]
+mod tests;

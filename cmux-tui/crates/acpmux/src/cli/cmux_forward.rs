@@ -85,15 +85,51 @@ pub(crate) fn cmux_args(argv: &[OsString], at: usize, forwarded: bool) -> Option
     CMUX_WORDS.contains(&word).then(|| argv.iter().skip(1).cloned().collect())
 }
 
-/// Runs `cmux <args>` with this terminal and exits with its status; returns only when `cmux`
-/// could not start, so the caller refuses the word as before.
-pub(crate) fn run(args: Vec<OsString>) -> std::io::Error {
-    let cmux = crate::login_env::cmux_cli();
-    match cmux_process::Command::new(&cmux).args(&args).env(FORWARDED_ENV, "1").status() {
-        // crash-allow: the caller's shell reads cmux's own exit code, as if it ran `cmux` itself
-        Ok(status) => std::process::exit(status.code().unwrap_or(1)),
-        Err(error) => error,
+/// When `error` is clap refusing an unknown root word that is a cmux word, becomes that cmux
+/// command (exec: cmux gets this terminal and gives the shell its own exit code). Returns only
+/// when it is not one, or `cmux` could not start, so the caller refuses the word as before.
+pub(crate) fn forward_cmux_word(error: &clap::Error, argv: &[OsString], at: usize, name: &str) {
+    if error.kind() != clap::error::ErrorKind::InvalidSubcommand {
+        return;
     }
+    let forwarded = std::env::var_os(FORWARDED_ENV).is_some();
+    let Some(args) = cmux_args(argv, at, forwarded) else { return };
+    #[cfg(not(unix))]
+    eprintln!("{name}: `{}` is a cmux command: run `cmux` for it", args[0].to_string_lossy());
+    #[cfg(unix)]
+    exec_cmux(args, name);
+}
+
+#[cfg(unix)]
+fn exec_cmux(args: Vec<OsString>, name: &str) {
+    let cmux = std::path::PathBuf::from(crate::login_env::cmux_cli());
+    let Some(program) = resolve(&cmux, std::env::var_os("PATH").as_deref()) else {
+        eprintln!(
+            "{name}: `{}` is a cmux command, and no cmux CLI was found",
+            args[0].to_string_lossy()
+        );
+        return;
+    };
+    let env = std::env::vars_os()
+        .filter(|(key, _)| key != FORWARDED_ENV)
+        .chain(std::iter::once((FORWARDED_ENV.into(), "1".into())));
+    let error = cmux_process::exec_replace(&program, &args, env);
+    eprintln!("{name}: cannot run {} for this cmux command: {error}", program.display());
+}
+
+#[cfg(unix)]
+/// `program` itself when it names a path, else its first executable file on `path`.
+fn resolve(
+    program: &std::path::Path,
+    path: Option<&std::ffi::OsStr>,
+) -> Option<std::path::PathBuf> {
+    if program.components().count() > 1 {
+        return program.is_file().then(|| program.to_path_buf());
+    }
+    std::env::split_paths(path?).map(|dir| dir.join(program)).find(|candidate| {
+        use std::os::unix::fs::PermissionsExt as _;
+        candidate.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    })
 }
 
 #[cfg(test)]
