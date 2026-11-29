@@ -8,6 +8,11 @@
 //! [`MuxEvent`]s and read surface state; they never own terminal state
 //! themselves, which is what makes the backend attachable.
 
+// `cmux_tui_core::` paths resolve here too: server/identify_reply.rs compiles a
+// file written for the cmux-tui binary crate into this one.
+extern crate self as cmux_tui_core;
+
+mod access_request_store;
 mod agent_hook_question;
 mod agent_hooks;
 pub mod agent_launch;
@@ -20,6 +25,7 @@ pub mod packed_catalogs;
 pub mod route_table;
 /// Daemon primitives; the cmux-tui-util crate, re-exported at the old paths.
 pub use cmux_tui_util::backoff;
+pub use cmux_tui_util::retry;
 mod browser;
 pub mod browser_host;
 mod browser_host_history;
@@ -30,7 +36,10 @@ pub mod computer_use_host;
 pub mod first_party_dir;
 #[cfg(all(test, unix))]
 mod fork_tests;
+mod forum_owner;
 mod lock_rank;
+#[cfg(unix)]
+pub(crate) mod machine_state_push;
 pub mod remote_host;
 /// The cloud conversations proxy; its own crate, re-exported at the old path.
 pub use cmux_tui_cloud_conversations as cloud_conversations;
@@ -62,7 +71,10 @@ pub mod history_search;
 /// `language_packs.ensure`: the app's languages, downloaded on first use.
 pub(crate) mod language_packs;
 #[cfg(unix)]
+pub mod live_sync;
+#[cfg(unix)]
 pub mod projection;
+#[cfg(unix)]
 pub mod projection_ns;
 /// Tools few people use (`bin/cmux-mobile-host`), downloaded on first use.
 #[cfg(unix)]
@@ -77,6 +89,7 @@ mod journal_kernel;
 mod journal_plugin;
 mod journal_reducers;
 pub mod launch_credential;
+mod launch_snapshot_flush;
 use cmux_tui_util::machine_name;
 mod model;
 mod mux;
@@ -110,6 +123,7 @@ mod resource_router;
 mod resource_screen;
 mod resource_selector;
 mod resource_tab;
+mod restore_progress;
 pub mod safe_mode_flag;
 mod scripts;
 mod serial_lanes;
@@ -146,6 +160,7 @@ mod terminal_tail;
 pub use cmux_tui_util::terminal_respawn_text;
 #[cfg(test)]
 mod walk_counters;
+mod worker_admission;
 mod workspace_registry;
 /// A synthetic registry of a long-lived owner's shape (startup measurements).
 pub use workspace_registry::synth as synth_registry;
@@ -159,8 +174,14 @@ pub use cmux_tui_platform::platform;
 #[cfg(unix)]
 use cmux_tui_platform::process_identity;
 pub use cmux_tui_platform::process_resources;
+mod protocol_key;
 pub mod server;
+mod server_protocol;
 pub mod session_state_import;
+mod socket_path;
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+mod starter;
+mod tree_wire;
 // The terminal host's wire is its own crate (cmux-remote and acpmux build without this one).
 pub use cmux_terminal_host_protocol::{net_keepalive, terminal_host, terminal_host_protocol};
 pub mod terminal_host_runtime;
@@ -175,7 +196,7 @@ pub use agent_hooks::{
     AGENT_HOOK_MANIFEST_VERSION, AGENT_HOOK_PRODUCER_ID, LIVE_MESSAGE_CHARS, LIVE_PROMPT_CHARS,
     agent_hook_event_starts_session, agent_hook_event_starts_turn, agent_hook_journal_ingress,
     agent_hook_live_fields, agent_hook_live_prompt, agent_hook_live_reply,
-    stamp_agent_hook_observed_now,
+    stamp_agent_hook_observed_at, stamp_agent_hook_observed_now,
 };
 pub use agent_status::AgentStatus;
 pub use browser::{BrowserFailure, TRANSPORT_SAFE_CAPTURE_MEGAPIXELS, normalize_url};

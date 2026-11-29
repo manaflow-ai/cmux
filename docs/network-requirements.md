@@ -20,6 +20,8 @@ Allow outbound connections to the hosts below. Where a host's addresses are not 
 | `turn.cloudflare.com` | turn | `udp/3478` TURN over UDP<br>`tcp/3478` TURN over TCP<br>`tcp/80` TURN over TCP<br>`tcp/5349` TURN over TLS<br>`tcp/443` TURN over TLS: the one that passes a firewall allowing only HTTPS | Cloudflare's ranges (below) | Cloudflare Realtime TURN: the phone link and screen sharing relay when no direct path works; named in the ICE answer from mobile-api.cmux.dev /v1/ice, not in client code |
 | `stun.cloudflare.com` | stun | `udp/3478` STUN: learns the device's public address | Cloudflare's ranges (below) | STUN for the phone link and remote desktop; always in the /v1/ice answer |
 | `stun.l.google.com` | stun | `udp/19302` STUN: second fallback for remote desktop | not fixed: allow the host name (2026-11-24 DNS: `74.125.250.129`, `2001:4860:4864:5:8000::1`) | fallback STUN for the remote-desktop link when the ticket names none |
+| `stun.nextcloud.com` | stun | `tcp/443` STUN: the punch port's public address, so a machine behind NAT punches direct (hub_carrier_reflexive.rs); TCP binding over the punch port<br>`tcp/3478` STUN: the punch port's public address, so a machine behind NAT punches direct (hub_carrier_reflexive.rs); TCP binding over the punch port | not fixed: allow the host name | TCP STUN for the agent link's direct punch: learns the punch port's exact public address; off with ACPMUX_PUNCH_REFLEXIVE=0 |
+| `stun1.l.google.com` | stun | `udp/19302` STUN: the punch port's public address, so a machine behind NAT punches direct (hub_carrier_reflexive.rs); UDP fallback when no TCP server answers | not fixed: allow the host name | fallback UDP STUN for the agent link's direct punch: learns the public IP; off with ACPMUX_PUNCH_REFLEXIVE=0 |
 | `cmux-device-hub.debussy.workers.dev` | signaling | `tcp/443` HTTPS and WSS (TLS) | Cloudflare's ranges (below) | device hub: pairing and screen sharing between your devices |
 | `cmux-vnc-signal.debussy.workers.dev` | signaling | `tcp/443` HTTPS and WSS (TLS) | Cloudflare's ranges (below) | screen sharing signaling between your devices |
 | `mobile-api.cmux.dev` | signaling | `tcp/443` HTTPS and WSS (TLS) | Cloudflare's ranges (below) | iPhone pairing API and signaling WebSocket; hands out the ICE (STUN and TURN) list |
@@ -29,6 +31,7 @@ Allow outbound connections to the hosts below. Where a host's addresses are not 
 | `cmux-platform-production.debussy.workers.dev` | backend | `tcp/443` HTTPS and WSS (TLS) | Cloudflare's ranges (below) | cmux Cloud platform API |
 | `cmux.com` | backend | `tcp/443` HTTPS and WSS (TLS) | not fixed: allow the host name (2026-11-24 DNS: `216.150.1.1`) | cmux website and API: sign-in callback, downloads fallback, connectivity reports |
 | `cmux.dev` | backend | `tcp/443` HTTPS and WSS (TLS) | not fixed: allow the host name (2026-11-24 DNS: `216.150.1.1`) | cmux Cloud host name; machine and preview URLs under it |
+| `console.cmux.dev` | backend | `tcp/443` HTTPS (TLS) | not fixed: allow the host name | cmux console: the in-app GitHub connect completion page |
 | `preview.chatmux.dev` | backend | `tcp/443` HTTPS and WSS (TLS) | not fixed: allow the host name | preview pages of a chatmux session (no DNS answer on 2026-11-24) |
 | `share.cmux.dev` | backend | `tcp/443` HTTPS and WSS (TLS) | Cloudflare's ranges (below) | shared workspace links |
 | `vm.cmux.dev` | backend | `tcp/443` HTTPS and WSS (TLS) | Cloudflare's ranges (below) | cmux Cloud machine API |
@@ -53,6 +56,7 @@ Allow outbound connections to the hosts below. Where a host's addresses are not 
 | `cmux-api-staging.debussy.workers.dev` | backend | `tcp/443` HTTPS and WSS (TLS) | Cloudflare's ranges (below) | cmux API on staging |
 | `cmux-platform-development.debussy.workers.dev` | backend | `tcp/443` HTTPS and WSS (TLS) | Cloudflare's ranges (below) | cmux Cloud platform API in development builds |
 | `cmux-platform-staging.debussy.workers.dev` | backend | `tcp/443` HTTPS and WSS (TLS) | Cloudflare's ranges (below) | cmux Cloud platform API on staging |
+| `console-staging.cmux.dev` | backend | `tcp/443` HTTPS (TLS) | not fixed: allow the host name | cmux console (staging): the GitHub connect completion page for staging builds |
 | `share-dev.cmux.dev` | backend | `tcp/443` HTTPS and WSS (TLS) | Cloudflare's ranges (below) | shared workspace links in development builds |
 | `share-staging.cmux.dev` | backend | `tcp/443` HTTPS and WSS (TLS) | Cloudflare's ranges (below) | shared workspace links on staging |
 | `vm-staging.cmux.dev` | backend | `tcp/443` HTTPS and WSS (TLS) | Cloudflare's ranges (below) | cmux Cloud machine API on staging |

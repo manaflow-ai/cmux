@@ -575,9 +575,9 @@ test("a target picked from Move to… still moves the chat there", async () => {
   expect(moves).toEqual(["vm-dev"]);
 });
 
-// cmux#51745: the Environment dropdown resizes as the model menu does, from its edges away from the
-// chip, and keeps its size for every composer.
-test("the Environment dropdown has resize grips on its edges away from the chip and opens at its kept size", async () => {
+// The Environment dropdown lists a fixed set of places, so it keeps its fit: no resize grips, and a
+// size kept under its old name does not apply. Only lists that grow (models, folders) resize.
+test("the Environment dropdown has no resize grips and ignores a kept size", async () => {
   const { setPopupSize } = await import("../../ui/PopupResize");
   setPopupSize("composer.environment", { width: 300, height: 220 });
   try {
@@ -585,13 +585,50 @@ test("the Environment dropdown has resize grips on its edges away from the chip 
     await open(container);
     const popup = document.querySelector<HTMLElement>(".acpmux-env-popover")!;
     expect(popup).not.toBeNull();
-    const side = popup.dataset.side === "bottom" ? "bottom" : "top";
-    expect(popup.querySelector('.ui-popup-resize[data-axis="y"]')?.getAttribute("data-side")).toBe(side);
-    expect(popup.querySelector('.ui-popup-resize[data-axis="x"]')?.getAttribute("data-edge")).toBe("end");
-    expect(popup.querySelector('.ui-popup-resize[data-axis="both"]')).not.toBeNull();
-    expect(popup.style.width).toContain("300px");
-    expect(popup.style.height).toContain("220px");
+    expect(popup.querySelector(".ui-popup-resize")).toBeNull();
+    expect(popup.style.width).not.toContain("300px");
+    expect(popup.style.height).not.toContain("220px");
   } finally {
     setPopupSize("composer.environment", { width: undefined, height: undefined });
   }
+});
+
+// Leo, 2026-11-27: "just bring it back to this mac / autocloud / cloud / remote or whatever it was
+// before". With agent machines listed, the main list stays This Mac, AutoCloud, Cloud, Other devices;
+// Other devices holds the person's own machines, then Agent machines, whose list opens to the side.
+const WITH_AGENTS = [
+  ...DEVICES,
+  { id: "lane-1", label: "lane-1", kind: "ssh" as const, connected: true, group: "agent" as const },
+  { id: "lane-2", label: "lane-2", kind: "ssh" as const, connected: true, group: "agent" as const },
+];
+
+test("AutoCloud keeps its own row and agent machines sit behind Other devices, not inline", async () => {
+  const { container } = await renderDevices(WITH_AGENTS, autoCloudChat(false, []));
+  await open(container);
+  expect(optionRows().map(rowLabel)).toEqual([
+    translate("composer.thisMac"),
+    translate("composer.auto"),
+    translate("composer.cloud"),
+    translate("composer.otherDevices"),
+  ]);
+  expect(document.querySelector('.acpmux-env-popover [data-action="autoPlaces"]')).not.toBeNull();
+  expect(document.querySelector(".acpmux-env-popover [data-indent]")).toBeNull();
+  await choose('[data-action="otherDevices"]');
+  expect(optionRows().map(rowLabel)).toEqual([
+    "gpu-box",
+    "studio",
+    "laptop",
+    translate("composer.agentMachines"),
+    translate("composer.addMachine"),
+  ]);
+  await choose('[data-action="agentMachines"]');
+  await settle();
+  // The main list stays open under it.
+  expect(document.querySelector('.acpmux-env-popover [data-action="agentMachines"][data-expanded]')).not.toBeNull();
+  const side = document.querySelector(".acpmux-env-agents")!;
+  expect(side).not.toBeNull();
+  expect([...side.querySelectorAll(".acpmux-menu-label")].map((label) => label.textContent)).toEqual([
+    "lane-1",
+    "lane-2",
+  ]);
 });

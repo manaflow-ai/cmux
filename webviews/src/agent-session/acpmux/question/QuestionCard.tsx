@@ -1,13 +1,14 @@
 import React, { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Icon } from "../icons/Icon";
+import { NeedsYouLabel } from "../needsYou/NeedsYouMark";
 import { experimentArm } from "../../../experiments/experiment";
 import { COMPOSER_READY_EVENT } from "../composerFocus";
 import { Check, ChevronRight } from "../conversation/icons";
 import { CardDismiss } from "./CardDismiss";
 import { usePaneLanguage, useT, type Translate } from "../i18n";
 import { ANSWER_HOLD_MS, useAnswerHold } from "../answerHold";
-import { Keycap } from "../Keycap";
+import { KeyHint } from "../../../ui/KeyHint";
 import { NativeError } from "../nativeError";
 import { knownRefusalText } from "../transportErrors";
 import {
@@ -111,7 +112,6 @@ type ReplyHandler = (reply: QuestionReply) => void | Promise<unknown>;
 /// Folding keeps the pending card mounted, so choices and custom text survive. A question closes
 /// from its header and reopens from the Needs your input pill; a consent has no close (Deny is its no).
 function PendingAsk({ question, onReply }: { question: AgentQuestion; onReply: ReplyHandler }) {
-  const t = useT();
   const cardId = useId();
   const [open, setOpen] = useState(true);
   const ask = useRef<HTMLDivElement>(null);
@@ -149,8 +149,7 @@ function PendingAsk({ question, onReply }: { question: AgentQuestion; onReply: R
           onClick={() => setOpen(true)}
         >
           <span className="acpmux-question-status-pill">
-            <Icon name="status.question" size={14} />
-            {t("question.needsInput")}
+            <NeedsYouLabel />
             <ChevronRight size={12} className="acpmux-question-status-chevron" />
           </span>
         </button>
@@ -498,6 +497,7 @@ function PendingQuestion({
         </legend>
         {refused && (
           <p className="acpmux-question-error" role="alert">
+            {/* retry-prompt-ok: answering again re-sends the answer to the agent, the person chooses to */}
             {t("question.replyFailed")}
             {refused.reason && " "}
             {refused.reason && <span className="acpmux-question-error-reason">{refused.reason}</span>}
@@ -515,7 +515,7 @@ function PendingQuestion({
                 onClick={skip}
               >
                 {inlineText(reject.label)}
-                <Keycap>esc</Keycap>
+                <KeyHint keys="esc" aria-hidden="true" />
               </button>
             )}
           </WithFacts>
@@ -527,7 +527,7 @@ function PendingQuestion({
             onClick={() => dispatch({ type: "number", value: consent.accept + 1 })}
           >
             {inlineText(accept.label)}
-            <Keycap>↩</Keycap>
+            <KeyHint keys="↩" aria-hidden="true" />
           </button>
         </div>
       </fieldset>
@@ -578,8 +578,7 @@ function PendingQuestion({
       {!hidden && (
         <div className="acpmux-question-bar" ref={bar}>
           <span>
-            <Icon name="status.question" size={14} />
-            {t("question.needsInput")}
+            <NeedsYouLabel />
           </span>
           <div className="acpmux-question-bar-actions">
             {/* The questions Send still waits for: one line beside the pager that steps to them, so
@@ -709,6 +708,7 @@ function PendingQuestion({
         </div>
         {refused && (
           <p className="acpmux-question-error" role="alert">
+            {/* retry-prompt-ok: answering again re-sends the answer to the agent, the person chooses to */}
             {t("question.replyFailed")}
             {refused.reason && " "}
             {refused.reason && <span className="acpmux-question-error-reason">{refused.reason}</span>}
@@ -735,7 +735,7 @@ function PendingQuestion({
               onClick={skip}
             >
               {t("question.skip")}
-              <Keycap>esc</Keycap>
+              <KeyHint keys="esc" aria-hidden="true" />
             </button>
             {/* In an ask of several questions the button is as wide as Next and Send both, so Skip
                 stays put when it turns from one to the other. */}
@@ -760,8 +760,7 @@ function PendingQuestion({
               >
                 <SwapLabel shown={t("composer.send")} other={many ? t("question.next") : undefined} />
                 <span className="acpmux-question-keys">
-                  <Keycap>⌘</Keycap>
-                  <Keycap>↩</Keycap>
+                  <KeyHint keys="⌘↩" aria-hidden="true" />
                 </span>
               </button>
             )}
