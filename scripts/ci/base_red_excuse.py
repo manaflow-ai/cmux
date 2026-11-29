@@ -10192,6 +10192,45 @@ class Head(NamedTuple):
     # Its compiler errors (compile_errors) of its failed sections, or of its whole log when VIEW is UNPLACED:
     # compile_errors_verdict compares them.
     compile: "CompileErrors | None" = None
+    # The base commit its run merged the head into (tested_base_of: actions/checkout's merge-ref line), or None.
+    tested_base: str | None = None
+
+
+# A stale tested base (2026-11-29, a PR in another repo): a pull_request run tests GitHub's merge ref, built when the
+# head was pushed, never rebuilt for a later base. Its 04:32Z run checked out "Merge HEAD into 399b8bfa...", main
+# at 02:40Z, whose own lint was red on a fixture main allowlisted 38 s later. The judge compared
+# that red with main's newest verdict, a pass at a commit after the fix, and refused it as "not red on main ...; fix
+# it on this head": the head had nothing to fix. A green base verdict at a commit after the base the run tested says
+# nothing about the head; the refusal says to test the tree that will land (merge the base and rerun) instead. It is
+# still a refusal: nothing is excused that was not before.
+MERGE_REF_LINE = re.compile(r"HEAD is now at [0-9a-f]{7,40} Merge ([0-9a-f]{40}) into ([0-9a-f]{40})\b")
+
+
+def tested_base_of(log: str | None, sha: str) -> str | None:
+    """The base commit LOG's checkout merged head SHA into (actions/checkout prints "HEAD is now at X Merge HEAD into
+    BASE" for a pull_request merge ref), or None when it names no merge of SHA."""
+    for found in MERGE_REF_LINE.finditer(log or ""):
+        if found.group(1) == sha:
+            return found.group(2)
+    return None
+
+
+def stale_tested_base(repo: str, tested_base: str | None, base_run: dict, github) -> str | None:
+    """Why BASE_RUN's verdict, at a commit after TESTED_BASE (the base the head's run merged it into), does not judge
+    the head's red; None when the head's run tested that commit, its base is unknown, or BASE_RUN is not after it."""
+    tested = tested_sha(base_run)
+    if (tested_base is None or not re.fullmatch(r"[0-9a-f]{40}", tested_base)
+            or not re.fullmatch(r"[0-9a-f]{40}", tested) or tested == tested_base):
+        return None
+    # Wording only: this runs where the red is refused anyway, so a compare that fails or reads as anything but a
+    # dict keeps the old refusal; it never turns that refusal into an error, a quota stop or an excuse.
+    try:
+        compared = github.json(f"repos/{repo}/compare/{tested_base}...{tested}?per_page=1")
+    except Exception:  # noqa: BLE001 (any failure: the old refusal stands)
+        return None
+    if not isinstance(compared, dict) or compared.get("status") != "ahead":
+        return None
+    return f"{tested_base[:12]}, behind {tested[:12]}, the commit base run {base_run['id']} passed it at"
 
 
 def checkout_death(repo: str, base: str, sha: str, job: dict, log: str | None, github) -> str | None:
@@ -10296,7 +10335,8 @@ def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_
     return Head(None, view, chromium_without_diagnostics, per_test,
                 unplaced_signature(job, head_log) if view is UNPLACED or bare else None,
                 compile_errors(test_reds.lines_of(head_log) if view is UNPLACED else list(lines_of(view_text(view))),
-                               job))
+                               job),
+                tested_base_of(head_log, sha))
 
 
 def compile_base_evidence(repo: str, run: dict, found: dict, github, run_reads: dict) -> "CompileErrors":
@@ -11031,6 +11071,10 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                                   f"a pass in run {base_run['id']}, {stale}; re-check once a {base} run at or after "
                                   "the merge-base has a verdict for it" + (f": {dispatch}" if dispatch else "")
                                   ) from None
+                if (behind := stale_tested_base(repo, got.tested_base, base_run, github)) is not None:
+                    raise Refused(f"'{name}' tested a stale base: its run {job.get('run_id')} merged this head into "
+                                  f"{behind}, so that pass does not judge it; merge the {base} base and rerun (the "
+                                  "tree that will land), never fix it on this head") from None
                 raise Refused(f"'{name}' is not red on {base} run {base_run['id']} ({base_job.get('conclusion')}), "
                               f"{workflow_label(base_run, base_workflow)}, the base's run of the head's red in run "
                               f"{job.get('run_id')} ({workflow_label(workflow_info, workflow)}), "
