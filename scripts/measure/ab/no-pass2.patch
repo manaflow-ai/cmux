@@ -1,0 +1,587 @@
+diff --git a/cmux-tui/crates/acpmux/src/hub/mod.rs b/cmux-tui/crates/acpmux/src/hub/mod.rs
+index 7d109b72bdac..25f2a4d2c013 100644
+--- a/cmux-tui/crates/acpmux/src/hub/mod.rs
++++ b/cmux-tui/crates/acpmux/src/hub/mod.rs
+@@ -823,22 +823,12 @@ pub struct HubEvent {
+ 
+ /// A [`HubEvent`]'s cells its receivers share: its row without its tools, with them, and with
+ /// them but no time breakdown (a client that draws none: its `initialize`'s `omitTimeBreakdown`,
+-/// or an attach's, `SubOpts::omit_time_breakdown`), each row's `session_changed` line as a
+-/// connection that reads it raw is sent it (`lines`, same order), a peer's row parsed (`peers`,
+-/// indexed by [`EventRow::peer_cell`]), and the clock of its fan-out to the connections
++/// or an attach's, `SubOpts::omit_time_breakdown`), a peer's row parsed (`peers`, indexed by
++/// [`EventRow::peer_cell`]), and the clock of its fan-out to the connections
+ /// (`gauges::FanoutClock`).
+ #[derive(Debug, Default)]
+ pub struct EventRow {
+     pub cells: [SharedRow; 3],
+-    /// The `_acpmux/session_changed` line of each of `cells`, serialized once per record and
+-    /// shared by every connection that sends it as it is (`server::deliver`): each connection had
+-    /// cloned the row into its notice and serialized it again, 4.5 s of 37 s of daemon CPU at 25
+-    /// live sessions (`delivery::deliver`, `rpc::Line` serialize, `Capped` write; job 22d7cf0c).
+-    pub lines: [SharedLine; 3],
+-    /// The record's `_acpmux/event` line for a watcher without an event stream that reads it
+-    /// raw, serialized once from `HubEvent::event_params` instead of each connection copying
+-    /// the params whole into its own notice (`server::deliver`).
+-    pub event_line: SharedLine,
+     /// A peer's row as `session_changed` carries it, parsed once per record: without and with
+     /// tools, each with and without its time breakdown.
+     pub peers: [SharedRow; 4],
+@@ -858,14 +848,11 @@ impl EventRow {
+         }
+     }
+ 
+-    /// The last receiver took the event: every row and line held for the others goes now.
++    /// The last receiver took the event: every row held for the others goes now.
+     pub fn release(&self) {
+         for cell in self.cells.iter().chain(&self.peers) {
+             cell.release();
+         }
+-        for line in self.lines.iter().chain([&self.event_line]) {
+-            line.release();
+-        }
+     }
+ }
+ 
+@@ -876,43 +863,11 @@ pub(crate) const MAX_HELD_ROWS: usize = 256;
+ 
+ static HELD_ROWS: AtomicUsize = AtomicUsize::new(0);
+ 
+-/// How many serialized rows ([`SharedLine`]), over every event, are held, bounded as rows are.
+-pub(crate) const MAX_HELD_LINES: usize = 256;
+-
+-static HELD_LINES: AtomicUsize = AtomicUsize::new(0);
+-
+ /// Rows held now, over every event (a gauge for the tests).
+ pub(crate) fn held_rows() -> usize {
+     HELD_ROWS.load(Ordering::Acquire)
+ }
+ 
+-/// Serialized lines held now, over every event (a gauge for the tests).
+-#[cfg(test)]
+-pub(crate) fn held_lines() -> usize {
+-    HELD_LINES.load(Ordering::Acquire)
+-}
+-
+-/// What a [`SharedCell`] holds, and the global count and bound of the ones held for later
+-/// receivers.
+-pub trait HeldKind {
+-    fn held() -> &'static AtomicUsize;
+-    const MAX: usize;
+-}
+-
+-impl HeldKind for Value {
+-    fn held() -> &'static AtomicUsize {
+-        &HELD_ROWS
+-    }
+-    const MAX: usize = MAX_HELD_ROWS;
+-}
+-
+-impl HeldKind for String {
+-    fn held() -> &'static AtomicUsize {
+-        &HELD_LINES
+-    }
+-    const MAX: usize = MAX_HELD_LINES;
+-}
+-
+ /// One record's row, shared by the connections sending it. It is held until the event's last
+ /// receiver takes it (`EventRow::release`, called by `server::fanout`), so one build serves all N
+ /// connections, not one per connection that found it let go. The event ring keeps its last
+@@ -923,81 +878,63 @@ impl HeldKind for String {
+ /// event still owed to two or more connections, at most [`MAX_HELD_ROWS`] rows over every event,
+ /// and dropped when the last receiver takes it or the event itself is dropped. A receiver that
+ /// never takes it (a lag, a closed connection) keeps a slot only until the ring lets the event go.
+-pub type SharedRow = SharedCell<Value>;
+-
+-/// One record's `session_changed` line, serialized once and shared as [`SharedRow`] shares the
+-/// row, held under the same three bounds ([`MAX_HELD_LINES`]).
+-pub type SharedLine = SharedCell<String>;
+-
+-/// [`SharedRow`] and [`SharedLine`]: a value built once per record and shared by its receivers.
+-pub struct SharedCell<T: HeldKind>(std::sync::Mutex<Slot<T>>);
+-
+-impl<T: HeldKind> Default for SharedCell<T> {
+-    fn default() -> Self {
+-        Self(std::sync::Mutex::new(Slot { seen: std::sync::Weak::new(), held: None }))
+-    }
+-}
+-
+-impl<T: HeldKind> std::fmt::Debug for SharedCell<T> {
+-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+-        let held = self.0.lock().map(|slot| slot.held.is_some()).unwrap_or(false);
+-        f.debug_struct("SharedCell").field("held", &held).finish()
+-    }
+-}
++#[derive(Debug, Default)]
++pub struct SharedRow(std::sync::Mutex<Slot>);
+ 
+-struct Slot<T: HeldKind> {
+-    /// The value while a receiver still holds it, held or not.
+-    seen: std::sync::Weak<T>,
+-    /// The value kept for the receivers to come (counted in [`HeldKind::held`]).
+-    held: Option<Arc<T>>,
++#[derive(Debug, Default)]
++struct Slot {
++    /// The row while a receiver still holds it, held or not.
++    seen: std::sync::Weak<Value>,
++    /// The row kept for the receivers to come (counted in [`HELD_ROWS`]).
++    held: Option<Arc<Value>>,
+ }
+ 
+-impl<T: HeldKind> Slot<T> {
++impl Slot {
+     fn release(&mut self) {
+         if self.held.take().is_some() {
+-            T::held().fetch_sub(1, Ordering::AcqRel);
++            HELD_ROWS.fetch_sub(1, Ordering::AcqRel);
+         }
+     }
+ }
+ 
+-impl<T: HeldKind> Drop for SharedCell<T> {
++impl Drop for SharedRow {
+     fn drop(&mut self) {
+         self.0.get_mut().unwrap_or_else(|e| e.into_inner()).release();
+     }
+ }
+ 
+-impl<T: HeldKind> SharedCell<T> {
+-    /// The value a receiver is still sending, else `build`'s, which the next one shares. Kept no
++impl SharedRow {
++    /// The row a watcher is still sending, else `build`'s, which the next one shares. Kept no
+     /// longer than a receiver sends it.
+-    pub(crate) fn get_or_build(&self, build: impl FnOnce() -> Option<T>) -> Option<Arc<T>> {
++    pub(crate) fn get_or_build(&self, build: impl FnOnce() -> Option<Value>) -> Option<Arc<Value>> {
+         self.get_or_build_for(0, build)
+     }
+ 
+-    /// As [`SharedCell::get_or_build`], and the value is kept for the `owed` connections yet to
+-    /// take the event (`FanoutClock::owed`) when two or more do and the global bound allows.
++    /// As [`SharedRow::get_or_build`], and the row is kept for the `owed` connections yet to take
++    /// the event (`FanoutClock::owed`) when two or more do and the global bound allows.
+     pub(crate) fn get_or_build_for(
+         &self,
+         owed: usize,
+-        build: impl FnOnce() -> Option<T>,
+-    ) -> Option<Arc<T>> {
++        build: impl FnOnce() -> Option<Value>,
++    ) -> Option<Arc<Value>> {
+         let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+-        if let Some(value) = slot.seen.upgrade() {
+-            return Some(value);
++        if let Some(row) = slot.seen.upgrade() {
++            return Some(row);
+         }
+-        let value = Arc::new(build()?);
+-        slot.seen = Arc::downgrade(&value);
++        let row = Arc::new(build()?);
++        slot.seen = Arc::downgrade(&row);
+         // `seen` upgraded to nothing, so nothing is held: a new hold takes a slot or none.
+         if owed > 1 {
+-            if T::held().fetch_add(1, Ordering::AcqRel) < T::MAX {
+-                slot.held = Some(value.clone());
++            if HELD_ROWS.fetch_add(1, Ordering::AcqRel) < MAX_HELD_ROWS {
++                slot.held = Some(row.clone());
+             } else {
+-                T::held().fetch_sub(1, Ordering::AcqRel);
++                HELD_ROWS.fetch_sub(1, Ordering::AcqRel);
+             }
+         }
+-        Some(value)
++        Some(row)
+     }
+ 
+-    /// Lets go of the value kept for later receivers.
++    /// Lets go of the row kept for later receivers.
+     pub(crate) fn release(&self) {
+         self.0.lock().unwrap_or_else(|e| e.into_inner()).release();
+     }
+diff --git a/cmux-tui/crates/acpmux/src/hub/shared_row_tests.rs b/cmux-tui/crates/acpmux/src/hub/shared_row_tests.rs
+index 2e34c96580ce..4550bb647890 100644
+--- a/cmux-tui/crates/acpmux/src/hub/shared_row_tests.rs
++++ b/cmux-tui/crates/acpmux/src/hub/shared_row_tests.rs
+@@ -153,28 +153,3 @@ fn held_rows_are_bounded_and_dropped_with_their_event() {
+     drop(events);
+     assert!(weaks.iter().all(|w| w.upgrade().is_none()), "a dropped event kept a row");
+ }
+-
+-/// A shared line is held under its own bound, like a row (`MAX_HELD_LINES`), and lets go with
+-/// its event: a ring of events owed to two connections keeps no line past it.
+-#[test]
+-fn held_lines_are_bounded_and_dropped_with_their_event() {
+-    let events: Vec<_> = (0..MAX_HELD_LINES + 50)
+-        .map(|n| {
+-            let event = row_log::row_event(&format!("l{n}"));
+-            event.row.fanout.arm(2);
+-            event
+-        })
+-        .collect();
+-    let weaks: Vec<_> = events
+-        .iter()
+-        .map(|event| {
+-            let line = event.row.lines[0].get_or_build_for(2, || Some("x".repeat(4096))).unwrap();
+-            let again = event.row.lines[0].get_or_build_for(2, || Some(String::new())).unwrap();
+-            assert!(Arc::ptr_eq(&line, &again) || held_lines() >= MAX_HELD_LINES);
+-            Arc::downgrade(&line)
+-        })
+-        .collect();
+-    assert!(held_lines() <= MAX_HELD_LINES);
+-    drop(events);
+-    assert!(weaks.iter().all(|w| w.upgrade().is_none()), "a dropped event kept a line");
+-}
+diff --git a/cmux-tui/crates/acpmux/src/rpc.rs b/cmux-tui/crates/acpmux/src/rpc.rs
+index a4b985503cb9..73a8def80ec0 100644
+--- a/cmux-tui/crates/acpmux/src/rpc.rs
++++ b/cmux-tui/crates/acpmux/src/rpc.rs
+@@ -33,89 +33,6 @@ struct ErrorLine<'a> {
+     message: &'a str,
+ }
+ 
+-/// `value`'s line (with its newline) when it is at most `cap` bytes, Ok(None) past it having
+-/// written no more than `cap` bytes, Err when it does not serialize.
+-fn serialized_within<T: Serialize + ?Sized>(value: &T, cap: usize) -> Result<Option<String>, ()> {
+-    /// A writer that refuses the write that would take it past `cap`.
+-    struct Capped {
+-        buf: Vec<u8>,
+-        cap: usize,
+-    }
+-    impl std::io::Write for Capped {
+-        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+-            if self.buf.len().saturating_add(data.len()) > self.cap {
+-                return Err(std::io::Error::other("past the cap"));
+-            }
+-            self.buf.extend_from_slice(data);
+-            Ok(data.len())
+-        }
+-        fn flush(&mut self) -> std::io::Result<()> {
+-            Ok(())
+-        }
+-    }
+-    // One byte of the cap is the newline.
+-    let mut out = Capped { buf: Vec::new(), cap: cap.saturating_sub(1) };
+-    match serde_json::to_writer(&mut out, value) {
+-        Ok(()) => {
+-            out.buf.push(b'\n');
+-            // serde_json writes UTF-8 only; a failure here would be a serde_json bug.
+-            Ok(String::from_utf8(out.buf).ok())
+-        }
+-        Err(error) if error.is_io() => Ok(None),
+-        Err(_) => Err(()),
+-    }
+-}
+-
+-/// A notification's line from params borrowed in any form that serializes as their `Value`
+-/// would (its keys sorted): the bytes `Message::notification(method, params).to_line()` writes,
+-/// with no `Value` built or copied for it. None past [`MAX_MESSAGE_BYTES`] (having written no
+-/// more than that) or when it does not serialize: the caller sends the `Message`, whose
+-/// [`Message::bounded_line_replying`] reports it. The size watch is the sender's to tell.
+-pub fn notification_line_within<P: Serialize + ?Sized>(method: &str, params: &P) -> Option<String> {
+-    #[derive(Serialize)]
+-    struct NotificationLine<'a, P: ?Sized> {
+-        jsonrpc: &'static str,
+-        method: &'a str,
+-        params: &'a P,
+-    }
+-    serialized_within(&NotificationLine { jsonrpc: "2.0", method, params }, MAX_MESSAGE_BYTES)
+-        .ok()
+-        .flatten()
+-}
+-
+-/// An object's params with one key set, serialized as `params.set(key, value)` would leave them
+-/// (a map's keys sorted): a connection's own field (`prev`, its stream cursor) on params every
+-/// connection shares, written in place instead of copying the whole tree to set it.
+-pub struct WithKey<'a> {
+-    pub params: &'a serde_json::Map<String, Value>,
+-    pub key: &'a str,
+-    pub value: &'a Value,
+-}
+-
+-impl Serialize for WithKey<'_> {
+-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+-        use serde::ser::SerializeMap;
+-        let replaced = self.params.contains_key(self.key);
+-        let len = self.params.len() + usize::from(!replaced);
+-        let mut map = serializer.serialize_map(Some(len))?;
+-        let mut pending = true;
+-        for (k, v) in self.params {
+-            if pending && k.as_str() >= self.key {
+-                map.serialize_entry(self.key, self.value)?;
+-                pending = false;
+-                if k == self.key {
+-                    continue;
+-                }
+-            }
+-            map.serialize_entry(k, v)?;
+-        }
+-        if pending {
+-            map.serialize_entry(self.key, self.value)?;
+-        }
+-        map.end()
+-    }
+-}
+-
+ /// A request id. ACP peers use integers or strings.
+ pub type Id = Value;
+ 
+@@ -350,10 +267,34 @@ impl Message {
+     /// than `cap` bytes of it: a message too large to send is never serialized whole (a 34 MB
+     /// `_acpmux/process/list` reply was, only to be refused, 2026-11-11).
+     pub fn line_within(&self, cap: usize) -> Option<String> {
+-        match serialized_within(&self.line(), cap) {
+-            Ok(line) => line,
++        /// A writer that refuses the write that would take it past `cap`.
++        struct Capped {
++            buf: Vec<u8>,
++            cap: usize,
++        }
++        impl std::io::Write for Capped {
++            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
++                if self.buf.len().saturating_add(data.len()) > self.cap {
++                    return Err(std::io::Error::other("past the cap"));
++                }
++                self.buf.extend_from_slice(data);
++                Ok(data.len())
++            }
++            fn flush(&mut self) -> std::io::Result<()> {
++                Ok(())
++            }
++        }
++        // One byte of the cap is the newline.
++        let mut out = Capped { buf: Vec::new(), cap: cap.saturating_sub(1) };
++        match serde_json::to_writer(&mut out, &self.line()) {
++            Ok(()) => {
++                out.buf.push(b'\n');
++                // serde_json writes UTF-8 only; a failure here would be a serde_json bug.
++                String::from_utf8(out.buf).ok()
++            }
++            Err(error) if error.is_io() => None,
+             // Not an I/O error: the borrowed form failed to serialize; the value's form decides.
+-            Err(()) => Some(self.to_line()).filter(|line| line.len() <= cap),
++            Err(_) => Some(self.to_line()).filter(|line| line.len() <= cap),
+         }
+     }
+ 
+@@ -1469,35 +1410,6 @@ mod bounded_tests {
+     }
+ }
+ 
+-#[cfg(test)]
+-mod borrowed_line_tests {
+-    use super::*;
+-
+-    /// A notification written from borrowed params is the line its `Message` writes, byte for
+-    /// byte, and `WithKey` writes the params `set` would leave, keys sorted wherever it lands.
+-    #[test]
+-    fn a_borrowed_notification_line_is_the_messages_line() {
+-        let params =
+-            json!({"sessionId": "s", "seq": 4, "record": {"z": 1, "a": [1, 2]}, "zz": null});
+-        let line = notification_line_within("_acpmux/event", &params).unwrap();
+-        assert_eq!(line, Message::notification("_acpmux/event", params.clone()).to_line());
+-        let obj = params.as_object().unwrap();
+-        for key in ["a", "prev", "seq", "zzz", "sessionId"] {
+-            let value = json!(9);
+-            let mut set = params.clone();
+-            set[key] = value.clone();
+-            let with = WithKey { params: obj, key, value: &value };
+-            assert_eq!(
+-                notification_line_within("_acpmux/event", &with).unwrap(),
+-                Message::notification("_acpmux/event", set).to_line(),
+-                "{key}"
+-            );
+-        }
+-        let big = json!({"text": "x".repeat(MAX_MESSAGE_BYTES)});
+-        assert_eq!(notification_line_within("_acpmux/event", &big), None);
+-    }
+-}
+-
+ #[cfg(test)]
+ mod line_tests {
+     use super::*;
+diff --git a/cmux-tui/crates/acpmux/src/server/chunk_deltas.rs b/cmux-tui/crates/acpmux/src/server/chunk_deltas.rs
+index 2d029697b3bb..b8a813a11a67 100644
+--- a/cmux-tui/crates/acpmux/src/server/chunk_deltas.rs
++++ b/cmux-tui/crates/acpmux/src/server/chunk_deltas.rs
+@@ -111,13 +111,6 @@ impl ChunkDeltas {
+         self.frame_of(session_id, Cow::Borrowed(params), prev)
+     }
+ 
+-    /// Whether [`Self::frame_shared`] sends `params` whole (with `prev`), as `_acpmux/event`:
+-    /// no compact chunks asked for, or not a text chunk. Such a frame's line may be written from
+-    /// the shared params in place (`rpc::WithKey`), never copying them.
+-    pub(super) fn sends_whole(&self, params: &Value) -> bool {
+-        !self.enabled() || chunk_text(params).is_none()
+-    }
+-
+     fn frame_of(&self, session_id: &str, params: Cow<'_, Value>, prev: u64) -> Message {
+         let whole = |params: Cow<'_, Value>| {
+             let mut params = params.into_owned();
+diff --git a/cmux-tui/crates/acpmux/src/server/delivery.rs b/cmux-tui/crates/acpmux/src/server/delivery.rs
+index 1c4009af4098..46822545a134 100644
+--- a/cmux-tui/crates/acpmux/src/server/delivery.rs
++++ b/cmux-tui/crates/acpmux/src/server/delivery.rs
+@@ -12,18 +12,6 @@ fn shared_event(ev: &HubEvent) -> Option<Arc<Value>> {
+     ev.event_params.get_or_build(|| Some(event_value(&ev.session_id, &ev.record)))
+ }
+ 
+-/// The `_acpmux/event` line of shared params `obj` with this stream's `prev` (none when 0), as
+-/// `ChunkDeltas::frame_shared` would send them whole. None past one frame: the caller's
+-/// `frame_shared` sends it, which reports it.
+-fn stream_event_line(obj: &serde_json::Map<String, Value>, prev: u64) -> Option<String> {
+-    if prev == 0 {
+-        return crate::rpc::notification_line_within(method::MUX_EVENT, obj);
+-    }
+-    let prev = Value::from(prev);
+-    let params = crate::rpc::WithKey { params: obj, key: "prev", value: &prev };
+-    crate::rpc::notification_line_within(method::MUX_EVENT, &params)
+-}
+-
+ /// Turn a hub record into client notifications for one connection. It is called only for the
+ /// records routed to the connection (`interest.rs`): a record a watcher is sent anything for here
+ /// must be one `interest::watch_hears` names.
+@@ -162,27 +150,7 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
+                 match shared_event(&ev) {
+                     // A compact chunk reads the shared params in place; `prev` rides the frame.
+                     Some(params) => {
+-                        // A whole frame to a connection that reads it raw: its line written
+-                        // from the shared params with this stream's `prev` in place. Each
+-                        // connection had copied the params whole to set `prev`, and dropped
+-                        // the copy once sent (`delivery::deliver`, job 22d7cf0c).
+-                        let line = params
+-                            .as_object()
+-                            .filter(|_| {
+-                                conn.reads_raw(method::MUX_EVENT)
+-                                    && conn.chunk_deltas.sends_whole(&params)
+-                            })
+-                            .and_then(|obj| stream_event_line(obj, prev));
+-                        match line {
+-                            Some(line) => {
+-                                conn.send_row_line(method::MUX_EVENT, &line, outbound::Row::None)
+-                            }
+-                            None => conn.send(&conn.chunk_deltas.frame_shared(
+-                                &ev.session_id,
+-                                &params,
+-                                prev,
+-                            )),
+-                        }
++                        conn.send(&conn.chunk_deltas.frame_shared(&ev.session_id, &params, prev))
+                     }
+                     None => {
+                         let mut params = routed(event_value(&ev.session_id, rec));
+@@ -227,26 +195,11 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
+                 sent = true;
+             }
+             if rec.dir == "mux" {
+-                let shared = shared_event(&ev);
+-                // Serialized once per record for every connection that reads it raw
+-                // (`EventRow::event_line`), not copied whole into each one's notice.
+-                let line = shared.as_ref().filter(|_| conn.reads_raw(method::MUX_EVENT)).and_then(
+-                    |params| {
+-                        ev.row.event_line.get_or_build_for(ev.row.fanout.owed(), || {
+-                            crate::rpc::notification_line_within(method::MUX_EVENT, &**params)
+-                        })
+-                    },
+-                );
+-                match line {
+-                    Some(line) => conn.send_row_line(method::MUX_EVENT, &line, outbound::Row::None),
+-                    None => {
+-                        let params = match shared {
+-                            Some(params) => Value::clone(&params),
+-                            None => routed(event_value(&ev.session_id, rec)),
+-                        };
+-                        conn.send(&Message::notification(method::MUX_EVENT, params));
+-                    }
+-                }
++                let params = match shared_event(&ev) {
++                    Some(params) => Value::clone(&params),
++                    None => routed(event_value(&ev.session_id, rec)),
++                };
++                conn.send(&Message::notification(method::MUX_EVENT, params));
+                 sent = true;
+             }
+         }
+@@ -420,12 +373,12 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
+             && (conn.omit_time_breakdown.load(Ordering::SeqCst)
+                 || (attached && omits_time_breakdown(conn, &ev.session_id)));
+         let [list_row, full_row, lean_row] = &ev.row.cells;
+-        let (row, cell) = if lean {
+-            (lean_row, 2)
++        let row = if lean {
++            lean_row
+         } else if full {
+-            (full_row, 1)
++            full_row
+         } else {
+-            (list_row, 0)
++            list_row
+         };
+         let summary = row.get_or_build_for(ev.row.fanout.owed(), || {
+             let s = hub.resolve(&ev.session_id).ok()?;
+@@ -445,8 +398,8 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
+             if !session_patch::send_row(conn, &ev.session_id, full, &summary, notice) {
+                 let row =
+                     if attached { outbound::Row::None } else { outbound::Row::Latest(row_key()) };
+-                let notice = || {
+-                    Message::notification(
++                conn.send_row(
++                    &Message::notification(
+                         method::MUX_SESSION_CHANGED,
+                         held_rows::row_notice(
+                             &ev.session_id,
+@@ -456,20 +409,9 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
+                             rec.seq,
+                             ev.list_seq,
+                         ),
+-                    )
+-                };
+-                // Serialized once per record and cell, for every connection that sends it as
+-                // it is (`EventRow::lines`); None: too large for one frame, which `send_row`
+-                // leaves out and reports.
+-                let shared = conn.reads_raw(method::MUX_SESSION_CHANGED).then(|| {
+-                    ev.row.lines[cell].get_or_build_for(ev.row.fanout.owed(), || {
+-                        notice().line_within(crate::rpc::MAX_MESSAGE_BYTES)
+-                    })
+-                });
+-                match shared.flatten() {
+-                    Some(line) => conn.send_row_line(method::MUX_SESSION_CHANGED, &line, row),
+-                    None => conn.send_row(&notice(), row),
+-                }
++                    ),
++                    row,
++                );
+             }
+         }
+         ask_pending();
+diff --git a/cmux-tui/crates/acpmux/src/server/mod.rs b/cmux-tui/crates/acpmux/src/server/mod.rs
+index 931f8de697e5..256564645e6a 100644
+--- a/cmux-tui/crates/acpmux/src/server/mod.rs
++++ b/cmux-tui/crates/acpmux/src/server/mod.rs
+@@ -1069,29 +1069,6 @@ impl Conn {
+         self.out.push(line.to_owned());
+     }
+ 
+-    /// Whether this connection is sent a `method` notification as it was built: no host redacted
+-    /// (a peer's), no text masked (`raw_text`), no older ABI to write it down to (`abi_down.rs`).
+-    /// Such a connection may take a line serialized once for every connection like it
+-    /// ([`Self::send_row_line`]).
+-    fn reads_raw(&self, method: &str) -> bool {
+-        if self.origin == Origin::Peer || !self.raw_text {
+-            return false;
+-        }
+-        let to = self.abi_down.load(Ordering::Relaxed);
+-        to == 0 || !crate::abi_compat::changes(&format!("event:{method}"), to)
+-    }
+-
+-    /// [`Self::send_row`] of a notification line already serialized for every connection that
+-    /// [`Self::reads_raw`] it (`HubEvent::row`'s `lines`).
+-    fn send_row_line(&self, method: &str, line: &str, row: outbound::Row) {
+-        self.raise_gate();
+-        crate::wire_size::observe(crate::wire_size::What::Method(method), line.len());
+-        if crate::perf_watch::on() {
+-            self.perf_bytes(|| method.to_owned(), line.len());
+-        }
+-        self.out.lock().push_row(line.to_owned(), outbound::Lane::Bulk, row);
+-    }
+-
+     /// The perf watch's meter (`perf_watch.rs`, on only): `what` went to this client.
+     fn perf_bytes(&self, what: impl FnOnce() -> String, bytes: usize) {
+         crate::perf_watch::bytes(
