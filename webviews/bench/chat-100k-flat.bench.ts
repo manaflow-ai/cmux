@@ -1276,6 +1276,8 @@ try {
           await shownCdp.send("Profiler.enable");
           await shownCdp.send("Profiler.start");
         }
+        // BENCH_PROBE_RESET=EXPR: evaluated in the shown page as the first streaming window starts (zeroes a probe's counters).
+        if (process.env.BENCH_PROBE_RESET && round === 0) await pages.at(-1)!.page.evaluate(process.env.BENCH_PROBE_RESET);
         // TRACE_STREAM=DIR: a browser-wide trace of the first streaming window (style, layout, paint by name).
         const streamTraceCdp = process.env.TRACE_STREAM && round === 0 ? await browser.newBrowserCDPSession() : undefined;
         const stopStreamTrace = streamTraceCdp ? await startIdleTrace(streamTraceCdp) : undefined;
