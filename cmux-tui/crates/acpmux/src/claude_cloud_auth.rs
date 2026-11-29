@@ -242,6 +242,33 @@ fn saved_sign_in(
     flag_helper || found.signed_in() || found.endpoint.is_some()
 }
 
+/// Whether a Claude session started on this machine from another one fails at create with
+/// `joined_model_plane::remote_no_sign_in` (`hub/spawn.rs` `claude_remote_joined`): a joined
+/// machine (`joined`) that is no owner Cloud image and not macOS (its keychain sign-in is never
+/// read), with no sign-in of its own in this daemon's env (`var`) or `home`. Host health publishes
+/// it (`signIn.claude.remote`), so the automatic pick leaves the host out of a Claude start
+/// (`placement::claude_signin_refusal`). `root`: the folder `etc/cmux` is read under.
+pub(crate) fn remote_sign_in_missing(
+    root: &Path,
+    home: &Path,
+    var: &(dyn Fn(&str) -> Option<String> + Sync),
+    joined: bool,
+) -> bool {
+    if cfg!(target_os = "macos") || !joined || crate::codex_cloud_auth::owner_cloud_image_at(root) {
+        return false;
+    }
+    let inputs = Inputs { root, home, var, broker: false };
+    let env = BTreeMap::from([("HOME".to_owned(), home.to_string_lossy().into_owned())]);
+    remote_joined_without_sign_in(&inputs, &env, None, home)
+}
+
+/// [`remote_sign_in_missing`] for this machine now: a few stats and the join record's read.
+pub(crate) fn remote_sign_in_missing_here() -> bool {
+    let home = dirs::home_dir().unwrap_or_default();
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    remote_sign_in_missing(Path::new("/"), &home, &var, crate::joined_model_plane::now().is_some())
+}
+
 /// Whether a remote-origin Claude launch (created over the WebSocket listener: a peer's
 /// `acpmux new --machine`, a remote device) on a joined machine has nothing to sign in with.
 /// Its sandbox reaches no loopback proxy, so the hub's route, which needs the egress proxy to
