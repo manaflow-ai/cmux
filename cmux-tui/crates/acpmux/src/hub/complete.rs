@@ -43,6 +43,7 @@ impl ModelFallback {
 static RUNNING: std::sync::LazyLock<tokio::sync::Semaphore> =
     std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(SLOTS));
 
+#[cfg(acpmux_tests_hub)]
 #[test]
 fn surge_triage_never_uses_the_default_large_codex_model() {
     let configured = "gpt-6.2-astra".to_owned();
@@ -53,6 +54,7 @@ fn surge_triage_never_uses_the_default_large_codex_model() {
     assert!(ModelFallback::HarnessDefault.permits(Recipe::Codex, Some(&configured), None));
 }
 
+#[cfg(acpmux_tests_hub)]
 #[test]
 fn surge_triage_on_claude_takes_only_a_small_model() {
     let only = |id: &str, small_fast| {

@@ -971,7 +971,7 @@ impl KeptCircuits {
 #[path = "hub_carrier_resume.rs"]
 mod resume;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod live {
     use super::super::{
         CircuitService, HubCarrier, PlatformTickets, Tickets, Timings, service_hello,

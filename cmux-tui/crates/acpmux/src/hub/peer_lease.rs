@@ -148,7 +148,7 @@ impl Hub {
 #[path = "peer_lease_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[tokio::test]
 async fn a_renewal_reports_only_its_own_cloud_registry() {
     let mut cfg = crate::config::Config::default();

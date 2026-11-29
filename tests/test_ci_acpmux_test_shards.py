@@ -35,15 +35,14 @@ TEST_MOD = re.compile(
 
 
 def is_test_module(name: str, attrs: str) -> bool:
-    path = re.search(r'path\s*=\s*"([^"]+)"', attrs)
-    return (
-        name == "tests"
-        or name.endswith("_tests")
-        or bool(path and re.search(r"(^|/|_)tests?\.rs$", path.group(1)))
-    )
+    # Every module only a test build compiles counts, whatever its name: a `bench`, `stress` or
+    # `gates` module under a plain #[cfg(test)] compiled into every shard (68 tests, 2026-11-29).
+    # A test-only helper with no test fn of its own passes as a seam with nothing to check.
+    return True
 
 
 TEST_ATTR = re.compile(r"^(\s*)#\[(?:test|tokio::test|rstest|test_case)\b", re.M)
+FN_SHARD = re.compile(r"#\[cfg\((?:acpmux_tests_(\w+)|all\(test, acpmux_tests_(\w+)\b[^\n]*)\)\]")
 
 
 def module_file(file: pathlib.Path, name: str, attrs: str) -> pathlib.Path | None:
@@ -92,10 +91,32 @@ def top_module(file: pathlib.Path) -> str:
     return rel.stem
 
 
+def stray_test_fns(file: pathlib.Path, text: str, want: str, test_spans: list[tuple[int, int]]) -> list[str]:
+    """Test fns in a production file, outside every test module, need a shard cfg of their own."""
+    wrong = []
+    for m in TEST_ATTR.finditer(text):
+        if any(lo <= m.start() <= hi for lo, hi in test_spans):
+            continue
+        line_end = text.find("\n", m.start())
+        if "\\n" in text[m.start() : line_end if line_end >= 0 else len(text)]:
+            continue  # a `#[test]` inside a string literal (a fixture crate's source)
+        before = text[: m.start()].rstrip().rsplit("\n", 1)[-1].strip()
+        shard = FN_SHARD.fullmatch(before)
+        where = f"{file.relative_to(ROOT)}:{text.count(chr(10), 0, m.start()) + 1}"
+        if not shard:
+            wrong.append(f"{where}: test fn outside a test module has no shard cfg (write #[cfg(acpmux_tests_{want})])")
+        elif (shard.group(1) or shard.group(2)) != want:
+            wrong.append(f"{where}: test fn in shard {shard.group(1) or shard.group(2)}, its module's is {want}")
+    return wrong
+
+
 def main() -> int:
     failures: list[str] = []
     gated = 0
     seams = 0
+    test_files: set[pathlib.Path] = set()
+    spans: dict[pathlib.Path, list[tuple[int, int]]] = {}
+    tops: dict[pathlib.Path, str] = {}
     for file in sorted(SRC.rglob("*.rs")):
         if file.parts[len(SRC.parts)] == "bin":
             continue
@@ -104,10 +125,17 @@ def main() -> int:
         else:
             top = top_module(file)
         text = file.read_text(encoding="utf-8")
+        tops[file] = (top or "rest") if (top or "rest") in SHARDS else "rest"
         for m in TEST_MOD.finditer(text):
             cond, attrs, name = m.groups()
             if not re.match(r"test\b|all\(test\b", cond) or not is_test_module(name, attrs):
                 continue
+            if text[m.end() - 1] == ";":
+                child = module_file(file, name, attrs)
+                if child:
+                    test_files.add(child.resolve())
+            else:
+                spans.setdefault(file, []).append(inline_body(text, m.end() - 1))
             line = text.count("\n", 0, m.start()) + 1
             where = f"{file.relative_to(ROOT)}:{line}"
             shard = re.match(r"all\(test, acpmux_tests_(\w+)\b", cond)
@@ -129,6 +157,41 @@ def main() -> int:
             gated += 1
             if shard.group(1) != want:
                 failures.append(f"{where}: test module `{name}` is in shard {shard.group(1)}, its top module's is {want}")
+    # Files the crate compiles: lib.rs and every `mod x;` or `include!` reached from another file.
+    # One no module declares (an orphan `summary_tests.rs`) never builds, so it holds no test.
+    declared: set[pathlib.Path] = set()
+    for f in tops:
+        body = f.read_text(encoding="utf-8")
+        for d in re.finditer(r"((?:\s*#\[[^\]]*\]\n)*)\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;", body):
+            child = module_file(f, d.group(2), d.group(1))
+            if child:
+                declared.add(child.resolve())
+        for inc in re.finditer(r'include!\("([^"]+)"\)', body):
+            child = (f.parent / inc.group(1)).resolve()
+            declared.add(child)
+            if any(lo <= inc.start() <= hi for lo, hi in spans.get(f, [])):
+                test_files.add(child)
+    # A module a test module declares (`#[path = "..."] mod gates;` in a tests file) is test code too.
+    todo = list(test_files)
+    while todo:
+        f = todo.pop()
+        if not f.exists():
+            continue
+        body = f.read_text(encoding="utf-8")
+        for d in re.finditer(r"((?:\s*#\[[^\]]*\]\n)*)\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;", body):
+            child = module_file(f, d.group(2), d.group(1))
+            if child and child.resolve() not in test_files:
+                test_files.add(child.resolve())
+                todo.append(child.resolve())
+    # A test file's own directory (`tests.rs` -> `tests/`, `x/mod.rs` -> `x/`) holds test code too.
+    test_dirs = {t.parent if t.name == "mod.rs" else t.with_suffix("") for t in test_files}
+    for file, want in tops.items():
+        real = file.resolve()
+        if real in test_files or any(d in test_dirs for d in real.parents):
+            continue
+        if real not in declared and file.name not in ("lib.rs", "main.rs"):
+            continue
+        failures.extend(stray_test_fns(file, file.read_text(encoding="utf-8"), want, spans.get(file, [])))
     if gated < 1000:
         failures.append(f"only {gated} gated test modules found; the scan no longer reads the crate")
 
