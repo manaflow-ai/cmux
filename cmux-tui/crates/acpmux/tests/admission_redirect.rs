@@ -14,8 +14,8 @@
 mod daemon_env;
 // This process runs stand-in agents (the fake agents under tests/), and its hub reads the
 // registry the test writes.
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in()
-    .with_env(&[("FLEET_REGISTRY", REGISTRY), ("ACPMUX_SATURATED_HOLD", "0")]);
+const HERMETIC: daemon_env::Process =
+    daemon_env::Process::stand_in().with_env(&[("FLEET_REGISTRY", REGISTRY)]);
 const REGISTRY: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/admission-redirect-registry.json");
 
 use acpmux::config::{Config, StoreMode};
