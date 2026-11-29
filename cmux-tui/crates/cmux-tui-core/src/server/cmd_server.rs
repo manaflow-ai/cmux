@@ -253,7 +253,9 @@ pub(super) fn set_client_info(
     let identity =
         ClientIdentityWire { user_id, display_name, device_kind, device_name, device_id };
     let identity_changed = !identity.is_empty();
+    let advertised = capabilities.clone();
     let (name, kind) = mux.control_clients().set_info(client, name, kind, capabilities)?;
+    mux.control_clients().set_join(client, version, install, api_revision, advertised.as_deref());
     if identity_changed {
         mux.control_clients().set_sizing_identity(client, identity);
     }

@@ -4,6 +4,7 @@
 //! view-lease methods are in `client_registry_views`.
 
 mod facts;
+mod join;
 #[cfg(unix)]
 pub(super) mod machine_catalog;
 mod port;
@@ -476,6 +477,7 @@ impl ClientRegistry {
                 identity: ClientIdentityWire::default(),
                 remote_device: false,
                 capabilities: HashSet::new(),
+                join: Default::default(),
                 browser_pointer_owner: None,
                 attached: BTreeMap::new(),
                 view_leases: HashMap::new(),
@@ -779,6 +781,22 @@ impl ClientRegistry {
             record.writer.negotiate_conversation_tabs(record.capabilities.iter());
         }
         Ok((record.name.clone(), record.kind.clone()))
+    }
+
+    /// Keep what `client` said about itself on join (join.rs). Call after
+    /// [`Self::set_info`], so the capabilities it kept are known.
+    pub(super) fn set_join(
+        &self,
+        client: u64,
+        version: Option<String>,
+        install: Option<String>,
+        api_revision: Option<u32>,
+        advertised: Option<&[String]>,
+    ) {
+        let mut state = self.state.lock().recover_poison();
+        let Some(record) = state.clients.get_mut(&client) else { return };
+        let ClientRecord { join, capabilities, .. } = record;
+        join.record(version, install, api_revision, advertised, capabilities);
     }
 
     /// The client's declared API revision (server/api_revision_wire.rs).
@@ -1214,6 +1232,7 @@ impl ClientRegistry {
                         }).collect::<Vec<_>>(),
                         "self": *client == requesting_client,
                         "capabilities": capabilities,
+                        "join": record.join.json(),
                     })
                 })
                 .collect::<Vec<_>>()

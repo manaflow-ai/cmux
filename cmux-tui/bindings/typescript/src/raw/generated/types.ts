@@ -206,11 +206,26 @@ export type ClientInfo = {
   "capabilities"?: Array<string>;
   "client": bigint;
   "connected_seconds": bigint;
+  /** What the connection said about itself on join (compatibility rule 1: the daemon's inventory of connected builds). Absent from daemons older than this field. */
+  "join"?: ClientJoin;
   "kind": (string) | null;
   "name": (string) | null;
   "self": boolean;
   "sizes": Array<ClientSize>;
   "transport": ClientTransport;
+};
+
+export type ClientJoin = {
+  /** The API revision the client declared in set-client-info; null when it declared none (revision 12). */
+  "api_revision": (number) | null;
+  /** How the client was installed (npm, pypi, app, other), from set-client-info install; null when it never said. */
+  "install": (string) | null;
+  /** Capabilities the client advertised that this daemon does not negotiate (a newer client's feature or an older one's retired name), sorted, at most 64. */
+  "unknown_capabilities": Array<string>;
+  /** Unknown capability names past the 64 kept, counted and not kept. */
+  "unknown_capabilities_dropped": bigint;
+  /** The client's release from set-client-info version (cmux --version), cut to 64 characters; null when it never said. */
+  "version": (string) | null;
 };
 
 export type ClientSize = {

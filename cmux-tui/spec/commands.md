@@ -1136,7 +1136,7 @@ Example:
 | status | implemented |
 | since | protocol 6 additive extension |
 
-Labels the requesting control connection and advertises client capabilities. Repeated calls are idempotent. An omitted field preserves its current value; supplied `name` and `kind` values are clamped to 64 Unicode characters by the server. A supplied `capabilities` array adds recognized capabilities to the connection's set; advertised capabilities cannot be withdrawn during that connection, and unknown capabilities are ignored.
+Labels the requesting control connection and advertises client capabilities. Repeated calls are idempotent. An omitted field preserves its current value; supplied `name` and `kind` values are clamped to 64 Unicode characters by the server. A supplied `capabilities` array adds recognized capabilities to the connection's set; advertised capabilities cannot be withdrawn during that connection, and unknown capabilities change no behavior; `list-clients` names them in `join.unknown_capabilities`.
 
 Params:
 
@@ -1200,7 +1200,7 @@ Example:
 | status | implemented |
 | since | protocol 6 additive extension |
 
-Returns all current Unix and WebSocket control connections in ascending client-id order. `self` identifies the requesting connection. `connected_seconds` is elapsed monotonic whole seconds. `attached` contains unique surface ids, and each corresponding `sizes` entry has null dimensions until that connection requests `resize-surface` for the attached surface. Protocol v10 reports `size_participating` on each size entry because one client may participate on one terminal and be excluded on another. `capabilities` lists the capabilities the connection declared in `set-client-info` that the daemon recognized, sorted (for example `agent-cli-hybrid-v1`); older daemons omit it.
+Returns all current Unix and WebSocket control connections in ascending client-id order. `self` identifies the requesting connection. `connected_seconds` is elapsed monotonic whole seconds. `attached` contains unique surface ids, and each corresponding `sizes` entry has null dimensions until that connection requests `resize-surface` for the attached surface. Protocol v10 reports `size_participating` on each size entry because one client may participate on one terminal and be excluded on another. `capabilities` lists the capabilities the connection declared in `set-client-info` that the daemon recognized, sorted (for example `agent-cli-hybrid-v1`); older daemons omit it. `join` is what the connection said about itself in `set-client-info`: its `version` and `install`, its declared `api_revision` (each null until sent), and `unknown_capabilities`, the names it advertised that this daemon does not negotiate (a newer client's feature or an older one's retired name; sorted, at most 64, the rest counted in `unknown_capabilities_dropped`). It is the daemon's inventory of the builds connected to it (compatibility rule 1); older daemons omit it.
 
 Params: none.
 
@@ -1221,7 +1221,14 @@ array<object{
     size_participating:boolean
   }>,
   self:boolean,
-  capabilities?:array<string>
+  capabilities?:array<string>,
+  join?:object{
+    version:string|null,
+    install:string|null,
+    api_revision:uint32|null,
+    unknown_capabilities:array<string>,
+    unknown_capabilities_dropped:uint64
+  }
 }>
 ```
 
