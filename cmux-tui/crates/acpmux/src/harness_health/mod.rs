@@ -744,7 +744,8 @@ where
     let runs = jobs.into_iter().map(|job| {
         let gate = gate.clone();
         async move {
-            let slot = gate.acquire_owned().await.expect("the check's gate is never closed");
+            // The gate is never closed; if it ever were, the job still runs, without a slot.
+            let slot = gate.acquire_owned().await.ok();
             tokio::task::spawn_blocking(move || {
                 let _slot = slot;
                 job()
