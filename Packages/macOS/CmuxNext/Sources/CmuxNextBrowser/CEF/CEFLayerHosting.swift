@@ -353,7 +353,7 @@ final class CEFLayerHosting {
 
     /// The window starts or ends a live resize (`CEFHostView.viewWillStartLiveResize`). Fork API 27 never lets a page
     /// window hold the window's commit unless asked, so for the live resize every page over the view, hosted or not,
-    /// waits up to `liveResizeDeadlineMs` (capped like every deadline, ``CEFResizeSyncDeadline``) for its frame at the
+    /// takes `liveResizeDeadlineMs` (0 by default: none waits; capped, ``CEFResizeSyncDeadline``) for its frame at the
     /// new size (Chromium waited up to 500 ms there); after it a hosted page goes back to its pane deadline and a page
     /// window to none.
     ///
