@@ -24,7 +24,8 @@ jobs:
     name: cmux ios verify requeue
     if: ${{ github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 10
+    # Up to REQUEUE_RESET_WAIT_S waiting for a spent pool's reset, plus the pass.
+    timeout-minutes: 35
     permissions:
       contents: read
       pull-requests: read
@@ -56,9 +57,32 @@ jobs:
         env:
           JOB_TOKEN: ${{ github.token }}
         run: python3 main-floor/scripts/ci/job_token_floor.py cmux-next-ios-verify-requeue/requeue
+      # The request job's own pools (cmux-next-ios-verify-auto.yml), so a head it parked on a spent hour goes out on
+      # whichever pool resets first.
+      - name: Mint the dispatch token
+        id: dispatch-token
+        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: write
+      # A request parked on a spent hour is dispatched at the reset, not up to a tick later (hq
+      # docs/design/spend-for-speed.md: a cut never makes a PR wait longer for its verdict). Every pool spent with
+      # the soonest reset within REQUEUE_RESET_WAIT_S: this one job waits for it, in place of each request job that
+      # slept on cmux-linux (39 of 100 in the 2026-11-29 23-03Z spent hours, 10-23 min each). Leo, 2026-11-29:
+      # "whatever we need to cut, we cut. whatever we can reuse, we reuse." github.token drops out while its floor
+      # holds it (the App's token stands in, so a script without POOL_TOKENS still sends); the App and CI pool tokens
+      # take no floor here, as in the request job.
       - name: Dispatch parked heads still open
-        if: steps.job-floor.outputs.held != 'true'
+        if: steps.job-floor.outputs.held != 'true' || steps.dispatch-token.outputs.token != ''
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.job-floor.outputs.held != 'true' && github.token || steps.dispatch-token.outputs.token }}
+          POOL_TOKENS: ${{ steps.dispatch-token.outputs.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          REQUEUE_RESET_WAIT_S: '1500'
           REPO: ${{ github.repository }}
         run: python3 -I scripts/ci/ios_verify_requeue.py --repo "$REPO"
