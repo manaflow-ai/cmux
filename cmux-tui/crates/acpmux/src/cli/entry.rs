@@ -275,6 +275,17 @@ fn one_shot(command: &Command) -> bool {
     )
 }
 
+/// The bound kind of a one-shot call (`client_deadline.rs`): its replies are bounded only
+/// when it is a read.
+fn one_shot_kind(command: &Command) -> Option<crate::client_deadline::Kind> {
+    use crate::client_deadline::Kind;
+    match command {
+        Command::Send { .. } | Command::Register { .. } => Some(Kind::Write),
+        c if one_shot(c) => Some(Kind::Read),
+        _ => None,
+    }
+}
+
 /// The worker count a parsed command runs with: the word rule (`runtime_workers`) first, then one
 /// worker for a one-shot call, else None (tokio's default, one per core).
 fn workers_for(word_rule: Option<usize>, command: Option<&Command>) -> Option<usize> {
@@ -401,6 +412,10 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
 async fn async_main(parsed: Parsed) -> Result<()> {
     let Parsed { cli, json_out } = parsed;
     let command = cli.command;
+    // A one-shot call never waits unbounded on a daemon that does not answer (`client_deadline.rs`).
+    if let Some(kind) = command.as_ref().and_then(one_shot_kind) {
+        crate::client_deadline::arm(kind);
+    }
     match command {
         Some(Command::Gh { args }) => crate::cli::gh_shim::run(args).await,
         Some(Command::PrWait(args)) => crate::cli::pr_wait::run(args, json_out).await,
