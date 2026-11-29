@@ -972,10 +972,18 @@ jobs:
           jobs="$(bash "$s" 2>/dev/null || true)"
           [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
 
-      - name: Link the pool warm clippy target
-        id: pool-link
+      # The job built cold on every pull request: the pool tree was only read, never recorded, so it never
+      # hit, and the rust-cache entry it fell back to is evicted (the GitHub cache is over its 10 GB cap,
+      # cmux-tui-spec.yml's clippy job): PR 67047's step compiled 201 crates from nothing for 13.9 min
+      # (job 141375121640, 2026-11-29: "pool warm clippy target: miss", "No cache found"), the last check
+      # on its head. The same chain as that clippy job, which runs the same cmux-tui-clippy-changed.py:
+      # probe the slot's tree; on a miss restore rust-cache, else R2's dependency build; seed the tree from
+      # what was restored; record it after the compile, so the slot's next run rebuilds only what changed.
+      # Leo, 2026-11-21: "whatever we need to cut, we cut. whatever we can reuse, we reuse."
+      - name: Locate the pool warm clippy target
+        id: pool-warm
         if: ${{ format('{0}', vars.CI_TUI_CLIPPY_POOL_WARM) != '0' && startsWith(runner.name, 'cmux-runner-pool-') }}
-        timeout-minutes: 4
+        timeout-minutes: 1
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -983,12 +991,11 @@ jobs:
           [[ -n "$disk" ]] || exit 0
           hit="$(bash scripts/ci/machine-channel-warm-target.sh probe "$disk" clippy-x86_64-unknown-linux-gnu)"
           echo "pool warm clippy target: $hit at $disk"
-          [[ "$hit" == hit ]] || exit 0
-          bash scripts/ci/machine-channel-warm-target.sh restore "$disk" clippy-x86_64-unknown-linux-gnu
-          if [[ "$(readlink cmux-tui/target 2>/dev/null || true)" == "$disk/target" ]]; then echo "linked=true" >> "$GITHUB_OUTPUT"; fi
+          { echo "disk=$disk"; echo "hit=$([[ "$hit" == hit ]] && echo true || echo false)"; } >> "$GITHUB_OUTPUT"
 
       - name: Restore the cargo build cache
-        if: ${{ steps.pool-link.outputs.linked != 'true' }}
+        id: rust-cache
+        if: ${{ steps.pool-warm.outputs.hit != 'true' }}
         timeout-minutes: 6
         continue-on-error: true
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
@@ -1000,6 +1007,69 @@ jobs:
           shared-key: cmux-tui-pr-clippy-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           save-if: false
 
+      # cmux-tui-spec.yml's clippy job's R2 keys, which feat-cmux-next pushes save: read only here.
+      - name: Key the cargo build in R2
+        id: r2-cargo-key
+        if: ${{ github.repository == 'manaflow-ai/cmux' && steps.pool-warm.outputs.hit != 'true' && steps.rust-cache.outputs.cache-hit != 'true' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          inputs="$( { git ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' '.cargo/config.toml' \
+            | xargs -0 sha256sum; rustc -Vv; cargo -V; } | sha256sum | cut -c1-16)"
+          workspace="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
+          prefix="cmux-tui-spec-clippy-cargo-v2-$workspace-"
+          {
+            echo "target-prefix=$prefix"
+            echo "target-key=$prefix$inputs"
+            echo "registry-prefix=cmux-tui-spec-cargo-registry-v1-"
+            echo "registry-key=cmux-tui-spec-cargo-registry-v1-$inputs"
+            echo "registry=${CARGO_HOME:-$HOME/.cargo}/registry"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Restore the cargo build from R2
+        if: ${{ steps.r2-cargo-key.outputs.target-key != '' }}
+        timeout-minutes: 4
+        continue-on-error: true
+        uses: ./.github/actions/cache-restore
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+        with:
+          backend: r2
+          path: cmux-tui/target
+          key: ${{ steps.r2-cargo-key.outputs.target-key }}
+          restore-keys: ${{ steps.r2-cargo-key.outputs.target-prefix }}
+
+      - name: Restore the cargo registry from R2
+        if: ${{ steps.r2-cargo-key.outputs.registry-key != '' }}
+        timeout-minutes: 4
+        continue-on-error: true
+        uses: ./.github/actions/cache-restore
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+        with:
+          backend: r2
+          path: ${{ steps.r2-cargo-key.outputs.registry }}
+          key: ${{ steps.r2-cargo-key.outputs.registry-key }}
+          restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
+
+      # After the restores above: a slot's first run moves their cmux-tui/target into its empty tree.
+      - name: Link the pool warm clippy target
+        id: pool-link
+        if: ${{ steps.pool-warm.outputs.disk != '' }}
+        timeout-minutes: 4
+        continue-on-error: true
+        env:
+          POOL_DISK: ${{ steps.pool-warm.outputs.disk }}
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          bash scripts/ci/machine-channel-warm-target.sh restore "$POOL_DISK" clippy-x86_64-unknown-linux-gnu
+          if [[ "$(readlink cmux-tui/target 2>/dev/null || true)" == "$POOL_DISK/target" ]]; then
+            echo "linked=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "pool warm clippy target: restore took $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Compile the changed cmux-tui crates and their dependents
         timeout-minutes: 25
         run: |
@@ -1009,6 +1079,25 @@ jobs:
           python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base"; rc=$?
           echo "- cmux-tui compile (clippy, compile errors only): $((SECONDS - start)) s, exit $rc" >> "$GITHUB_STEP_SUMMARY"
           exit $rc
+
+      # Red or green: the tree is the slot's own, never saved to R2, and restore trusts a recorded
+      # mtime only for a source whose content still matches.
+      - name: Record the pool warm clippy target
+        if: ${{ !cancelled() && steps.pool-link.outputs.linked == 'true' }}
+        timeout-minutes: 6
+        continue-on-error: true
+        env:
+          POOL_DISK: ${{ steps.pool-warm.outputs.disk }}
+        run: bash scripts/ci/machine-channel-warm-target.sh record "$POOL_DISK" clippy-x86_64-unknown-linux-gnu
+
+      # Last: a host short of disk drops the tree (and its link) only after every step that read it.
+      - name: Release the pool warm clippy target
+        if: ${{ always() && steps.pool-warm.outputs.disk != '' }}
+        timeout-minutes: 4
+        continue-on-error: true
+        env:
+          POOL_DISK: ${{ steps.pool-warm.outputs.disk }}
+        run: bash scripts/ci/machine-channel-warm-target.sh release "$POOL_DISK" clippy-x86_64-unknown-linux-gnu
 
   # Only on a dispatch whose prepare found a lowered panic-ratchet row the PR
   # changes (cmux_next_fast_gates.py ratchet_needed). The clippy setup is
