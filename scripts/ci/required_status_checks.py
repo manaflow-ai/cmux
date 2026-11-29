@@ -44,6 +44,7 @@ import dataclasses
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -218,27 +219,92 @@ def _excerpt(payload: Any) -> str:
     return text if len(text) <= 300 else text[:300] + "..."
 
 
+class _RateLimited(Exception):
+    def __init__(self, message: str, headers: Any) -> None:
+        super().__init__(message)
+        self.headers = headers
+
+    def wait_seconds(self, now: float) -> float:
+        """Seconds until GitHub says to ask again (Retry-After, else the reset stamp)."""
+        headers = self.headers or {}
+        retry_after = headers.get("Retry-After")
+        if retry_after and str(retry_after).strip().isdigit():
+            return float(retry_after) + 1
+        reset = headers.get("X-RateLimit-Reset")
+        if reset and str(reset).strip().isdigit():
+            return max(1.0, float(reset) - now + 1)
+        return 60.0
+
+
+def _is_rate_limited(code: int, headers: Any, body: str) -> bool:
+    if code == 429:
+        return True
+    if code != 403:
+        return False
+    remaining = (headers or {}).get("X-RateLimit-Remaining")
+    return str(remaining).strip() == "0" or "rate limit" in body.lower()
+
+
+def _raise_http(path: str, error: urllib.error.HTTPError, body: str) -> None:
+    message = f"GET {path} failed with HTTP {error.code}: {body}"
+    if _is_rate_limited(error.code, error.headers, body):
+        raise _RateLimited(message, error.headers) from error
+    raise DriftCheckError(message) from error
+
+
 class GitHub:
     """Fetch only. A failed request raises rather than returning a default.
 
     `token` is the cmux-bot App's, with its own budget; a refused read (401, 403, 429) is asked once
     more as `fallback_token` (github.token), so the repository's shared GITHUB_TOKEN pool is only the
-    fallback (run 43989794349 failed on "API rate limit exceeded for installation")."""
+    fallback (run 43989794349 failed on "API rate limit exceeded for installation").
+
+    When the last token asked is rate limited too, that's GitHub saying "not yet", not
+    "unreadable": main run 46302705482 (2026-11-29 19:46Z) went red on exactly that. Wait the
+    window GitHub names (bounded, so the job's timeout still holds) and ask again; past the bound
+    it still fails, since a guard that reports success while knowing nothing is the bug this
+    check exists to catch."""
 
     REFUSED = (401, 403, 429)
+    RATE_LIMIT_WAIT_LIMIT_S = 360
+    RATE_LIMIT_RETRIES = 2
 
-    def __init__(self, repo: str, token: str | None, fallback_token: str | None = None) -> None:
+    def __init__(
+        self,
+        repo: str,
+        token: str | None,
+        fallback_token: str | None = None,
+        sleep: Any = time.sleep,
+        now: Any = time.time,
+    ) -> None:
         self.repo = repo
         self.token = token
         self.fallback_token = fallback_token if fallback_token and fallback_token != token else None
+        self._sleep = sleep
+        self._now = now
 
     def get(self, path: str) -> Any:
+        for attempt in range(self.RATE_LIMIT_RETRIES + 1):
+            try:
+                return self._get_once(path)
+            except _RateLimited as limited:
+                wait = limited.wait_seconds(self._now())
+                if attempt >= self.RATE_LIMIT_RETRIES or wait > self.RATE_LIMIT_WAIT_LIMIT_S:
+                    raise DriftCheckError(
+                        f"{limited} (rate limited; reset in {wait:.0f}s, past the "
+                        f"{self.RATE_LIMIT_WAIT_LIMIT_S}s wait bound or out of retries)"
+                    ) from limited
+                print(f"GET {path}: rate limited, waiting {wait:.0f}s for the window to reset", flush=True)
+                self._sleep(wait)
+        raise AssertionError("unreachable")
+
+    def _get_once(self, path: str) -> Any:
         try:
             return self._get(path, self.token)
         except urllib.error.HTTPError as error:
             body = error.read().decode("utf-8", "replace")[:300]
             if error.code not in self.REFUSED or not self.fallback_token:
-                raise DriftCheckError(f"GET {path} failed with HTTP {error.code}: {body}") from error
+                _raise_http(path, error, body)
             print(f"GET {path} refused on the read token (HTTP {error.code}); asking again with the workflow token: {body}")
             if error.code == 401:
                 self.token, self.fallback_token = self.fallback_token, None
@@ -247,8 +313,7 @@ class GitHub:
         try:
             return self._get(path, self.fallback_token or self.token)
         except urllib.error.HTTPError as error:
-            body = error.read().decode("utf-8", "replace")[:300]
-            raise DriftCheckError(f"GET {path} failed with HTTP {error.code}: {body}") from error
+            _raise_http(path, error, error.read().decode("utf-8", "replace")[:300])
         except (urllib.error.URLError, json.JSONDecodeError, TimeoutError) as error:
             raise DriftCheckError(f"GET {path} failed: {error}") from error
 
