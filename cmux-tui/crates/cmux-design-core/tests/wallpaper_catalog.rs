@@ -657,7 +657,10 @@ fn a_side_framed_work_records_the_painting_s_part_of_the_image() {
     let starry = art::by_raw("van-gogh-starry-night").expect("starry night");
     assert_eq!(starry.work, None);
     assert_eq!(starry.work_rect(), [0.0, 0.0, 1.0, 1.0]);
-    assert_eq!(op("art", json!({"id": "van-gogh-starry-night"}))["work"], json!([0.0, 0.0, 1.0, 1.0]));
+    assert_eq!(
+        op("art", json!({"id": "van-gogh-starry-night"}))["work"],
+        json!([0.0, 0.0, 1.0, 1.0])
+    );
 }
 
 /// `render_side`'s geometry: a work half the canvas wide (focal x 0.75) starts at x 0.5, its
