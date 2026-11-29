@@ -114,7 +114,9 @@ CLAIM_READ_SECONDS = 30  # one waiting read of a claim (the controller answers a
 CLAIM_SUFFIX = ".claim"  # <key>.claim beside the exports: the key this step claimed (store releases it if it
 # stores nothing). Not $CI_JOB_DIR itself: a lent worker's job dir is read-only to the step (2026-11-28 probe:
 # "[Errno 13] Permission denied: .../steps/0f623e84.../.ios-ffi-claim"); the worker skips files there.
-WORKSPACE = "cmux-next-ios/rust"
+WORKSPACE = "cmux-next-ios/rust"  # the phone crates and build scripts
+CARGO_ROOT = "cmux-tui"  # the Cargo workspace they are members of: its Cargo.toml and Cargo.lock (RFD 0240)
+FFI_PACKAGE = "cmux-mobile-link-ffi"
 XCFRAMEWORK = "cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework"
 SWIFT = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift"
 OUTPUTS = (XCFRAMEWORK, SWIFT)
@@ -175,16 +177,34 @@ def path_packages(root):
     if seam is not None:
         return sorted({line.strip() for line in seam.splitlines() if line.strip()})
     ws = root / WORKSPACE
+    cargo_root = root / CARGO_ROOT
     # A build-xcframework.sh killed mid-build (a CI step timeout) leaves Cargo.lock patched; --locked below
     # would refuse it ("cannot update the lock file"), so put the checked-in lock back first.
     restore = ws / "scripts" / "restore-ios-patch-lock.sh"
     if restore.is_file():
         cmd(["bash", str(restore)], ws)
-    cmd(["cargo", "fetch", "--locked"], ws)
-    meta = json.loads(cmd(["cargo", "metadata", "--format-version", "1", "--locked", "--offline"], ws))
+    cmd(["cargo", "fetch", "--locked"], cargo_root)
+    meta = json.loads(cmd(["cargo", "metadata", "--format-version", "1", "--locked", "--offline"], cargo_root))
     real = root.resolve()
+    by_id = {pkg["id"]: pkg for pkg in meta.get("packages", [])}
+    nodes = {node["id"]: node for node in (meta.get("resolve") or {}).get("nodes", [])}
+    # The workspace holds the whole Mac too: only what the FFI library builds (normal and build
+    # dependencies, transitively) is an input, not its other members.
+    start = [i for i, pkg in by_id.items() if pkg["name"] == FFI_PACKAGE]
+    if not start:
+        raise ToolFailed("cargo metadata names no package %s" % FFI_PACKAGE)
+    built, todo = set(), list(start)
+    while todo:
+        pid = todo.pop()
+        if pid in built:
+            continue
+        built.add(pid)
+        for dep in (nodes.get(pid) or {}).get("deps", []):
+            if any(k.get("kind") in (None, "build") for k in dep.get("dep_kinds") or [{}]):
+                todo.append(dep["pkg"])
     dirs = set()
-    for pkg in meta.get("packages", []):
+    for pid in built:
+        pkg = by_id[pid]
         if pkg.get("source") is not None:
             continue  # a registry or git dependency: pinned by Cargo.lock's checksum
         d = pathlib.Path(pkg["manifest_path"]).resolve().parent
@@ -198,17 +218,18 @@ def path_packages(root):
 
 def input_paths(root):
     """The workspace, each path package outside it, and any .cargo config above the workspace."""
-    paths = {WORKSPACE}
+    paths = {WORKSPACE, CARGO_ROOT + "/Cargo.toml", CARGO_ROOT + "/Cargo.lock", CARGO_ROOT + "/rust-toolchain.toml"}
     for d in path_packages(root):
         if d != WORKSPACE and not d.startswith(WORKSPACE + "/"):
             paths.add(d)
-    parts = WORKSPACE.split("/")
-    for i in range(len(parts)):
-        base = "/".join(parts[:i])
-        for name in ("config", "config.toml"):
-            rel = (base + "/" if base else "") + ".cargo/" + name
-            if (root / rel).exists():
-                paths.add(rel)
+    for workspace in (WORKSPACE, CARGO_ROOT):
+        parts = workspace.split("/")
+        for i in range(len(parts) + 1):
+            base = "/".join(parts[:i])
+            for name in ("config", "config.toml"):
+                rel = (base + "/" if base else "") + ".cargo/" + name
+                if (root / rel).exists():
+                    paths.add(rel)
     return sorted(paths)
 
 

@@ -174,7 +174,7 @@ jobs:
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
-      # A runner that starts each job in a fresh workspace has no cmux-next-ios/rust/target, so every
+      # A runner that starts each job in a fresh workspace has no cmux-tui/target, so every
       # seed there rebuilt every registry crate for three targets. Without a warm target in the
       # checkout, build in a warm per-host slot under the user's home (ios_ffi_cache.py build: flock'd,
       # toolchain-stamped, trimmed); a reused workspace keeps its own warm target. This workflow runs
@@ -185,7 +185,7 @@ jobs:
         run: |
           set -euo pipefail
           build=(bash cmux-next-ios/rust/scripts/build-xcframework.sh)
-          if [[ -d cmux-next-ios/rust/target ]]; then
+          if [[ -d cmux-tui/target ]]; then
             "${build[@]}"
             exit
           fi

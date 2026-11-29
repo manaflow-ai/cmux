@@ -6776,7 +6776,7 @@ PACKAGE_JOBS = {
     "CmuxMobileKit tests (macOS swift test, iOS simulator)": {
         "steps": ("swift test (macOS)", "xcodebuild test (iOS simulator)"),
         "swift": ("cmux-next-ios/CmuxMobileKit",),
-        "cargo_lock": "cmux-next-ios/rust/Cargo.lock",
+        "cargo_lock": "cmux-tui/Cargo.lock",
         "reads": ("cmux-next-ios/CmuxMobileKit/", "cmux-next-ios/rust/", "cmux-next-ios/.cargo/", ".cargo/",
                   "Packages/Shared/", "Packages/iOS/", "cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock",
                   "cmux-tui/rust-toolchain.toml", "cmux-tui/rust-toolchain", "cmux-tui/.cargo/",

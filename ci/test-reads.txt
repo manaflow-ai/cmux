@@ -484,7 +484,6 @@ cmux-next-ios/project.yml
 cmux-next-ios/reliability-matrix/cells.json
 cmux-next-ios/rust/**
 cmux-next-ios/rust/.gitignore
-cmux-next-ios/rust/Cargo.lock
 cmux-next-ios/rust/Cargo.toml
 cmux-next-ios/rust/crates/**
 cmux-next-ios/rust/crates/cmux-mobile-link-ffi/Cargo.toml

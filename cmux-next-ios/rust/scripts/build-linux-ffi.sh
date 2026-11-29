@@ -7,11 +7,12 @@
 # is for the same binding the app ships.
 #
 # Needs cargo (rust-toolchain.toml's pin) and Swift 6.2 on Linux. Environment: PROFILE (default
-# dev; release for an optimized library), SKIP_TEST=1 builds and checks without running Swift.
+# dev; ios-release for an optimized library), SKIP_TEST=1 builds and checks without running Swift.
 set -euo pipefail
 
 rust_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ios_dir="$(cd "$rust_dir/.." && pwd)"
+tui_dir="$(cd "$rust_dir/../../cmux-tui" && pwd)"
 kit_dir="$ios_dir/CmuxMobileKit"
 module_dir="$kit_dir/Sources/CmuxMobileLinkFFIFFILinux"
 profile="${PROFILE:-dev}"
@@ -19,14 +20,15 @@ case "$profile" in
   dev) out=debug ;;
   *) out="$profile" ;;
 esac
-target_dir="${CARGO_TARGET_DIR:-$rust_dir/target}"
+# The crates are members of the cmux-tui workspace (RFD 0240): its target dir, its Cargo.lock.
+target_dir="${CARGO_TARGET_DIR:-$tui_dir/target}"
 
 if [ "$(uname -s)" != Linux ]; then
   echo "build-linux-ffi.sh: Linux only (Apple platforms use build-xcframework.sh)" >&2
   exit 2
 fi
 
-cd "$rust_dir"
+cd "$tui_dir"
 cargo build --profile "$profile" -p cmux-mobile-link-ffi --lib
 lib_out="$target_dir/$out"
 

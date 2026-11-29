@@ -233,8 +233,7 @@
     "cmux-tui/crates/cmux-window-rules/**"
    ],
    "affects": [
-    "cmux-next-ios/rust/Cargo.lock",
-    "cmux-next-ios/rust/Cargo.toml",
+    "cmux-tui/Cargo.lock",
     "cmux-next-ios/rust/rust-toolchain.toml",
     "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/**",
     "cmux-next-ios/rust/scripts/build-linux-ffi.sh",

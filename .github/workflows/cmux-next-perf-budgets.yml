@@ -157,7 +157,7 @@ jobs:
         if: inputs.parts != 'pane-overflow-fade'
         env:
           TIP_SHA: ${{ inputs.tip_sha }}
-          LOCKS: ${{ hashFiles('Native/OptChat/optchat-chief/Cargo.lock', 'cmux-next-ios/rust/Cargo.lock', 'cmux-tui/Cargo.lock', 'webviews/bun.lock') }}
+          LOCKS: ${{ hashFiles('Native/OptChat/optchat-chief/Cargo.lock', 'cmux-tui/Cargo.lock', 'webviews/bun.lock') }}
         run: |
           set -euo pipefail
           [[ "$TIP_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "tip_sha must be a full lowercase commit SHA" >&2; exit 2; }
