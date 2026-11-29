@@ -8,6 +8,7 @@ pub mod find;
 pub mod glass;
 pub mod pane;
 pub mod popup;
+pub mod popup_model;
 pub mod quit;
 
 use crate::menu::color::ThemeRgb;
