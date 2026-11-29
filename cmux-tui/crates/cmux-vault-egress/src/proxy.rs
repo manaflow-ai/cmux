@@ -1,5 +1,5 @@
 //! The listener: `CONNECT` only. Intercepted hosts get the header rewrite;
-//! every other host a blind tunnel.
+//! every other host a blind tunnel (never the held hub, [`Hold`]).
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -49,12 +49,6 @@ pub struct Config {
     pub resolver: Resolver,
     /// Model requests to these hosts are held through refusals ([`Hold`]).
     pub hold: Option<Hold>,
-    /// Hosts a CONNECT must never reach as a blind tunnel: a joined machine's hub, whose every
-    /// request without the filled credential is refused. Asked only when the policy does not
-    /// intercept the target; the policy is then read once more (the call may have made it serve
-    /// the host), and a target still not intercepted is answered 503 with `Retry-After`, which
-    /// the agent retries, instead of a tunnel that carries the placeholder for its whole life.
-    pub never_blind: Option<Arc<dyn Fn(&str, u16) -> bool + Send + Sync>>,
 }
 
 impl Config {
@@ -170,27 +164,19 @@ async fn connect(
     let Some((host, port)) = target(&req) else {
         return Ok(status(StatusCode::BAD_REQUEST, "invalid CONNECT target\n"));
     };
-    let mut intercept = dns_name(&host) && (config.policy)().intercepts(&host, port);
-    // A blind tunnel to the hub carries the placeholder on every request for as long as the
-    // agent keeps the connection, each answered 503 "sent the call without its machine
-    // credential" (lane VMs 2026-11-29: 23 503s in 4 sessions over 40 min after one restart,
-    // on a daemon whose predecessor left no marker). Never open one.
-    if !intercept && dns_name(&host) && config.never_blind.as_ref().is_some_and(|f| f(&host, port))
-    {
-        intercept = (config.policy)().intercepts(&host, port);
-        if !intercept {
-            tracing::warn!(host = %host, port, code = "vault.egress_hub_not_intercepted", "vault egress: refused a blind tunnel to the hub");
-            let mut answer = status(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "the machine credential is not served yet\n",
-            );
-            answer.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("2"));
-            return Ok(answer);
-        }
-        tracing::info!(host = %host, port, code = "vault.egress_hub_intercepted_late", "vault egress: hub CONNECT intercepted after a re-read");
+    // A held host (the joined hub) is always intercepted, even when the policy does not serve
+    // its credential just now (a daemon restart before the flag is back, a credential that does
+    // not read): its model requests then wait for the fill and are answered 503 with
+    // `Retry-After` when it never comes (`vault.egress_unfilled`). A blind tunnel there carried
+    // the placeholder on every request for the connection's life, each answered 503 "sent the
+    // call without its machine credential" (fs-agent-lane-10, 2026-11-29: 23 503s in 4
+    // sessions, retried every 5-6 min for 40 min, after one daemon restart).
+    let held = dns_name(&host) && config.holds(&host, port);
+    let served = dns_name(&host) && (config.policy)().intercepts(&host, port);
+    if held && !served {
+        tracing::warn!(host = %host, port, code = "vault.egress_hub_not_served", "vault egress: hub CONNECT intercepted before its credential is served");
     }
-    // A held host unreachable now is still accepted: its requests wait for it ([`Hold`]).
-    let held = intercept && config.holds(&host, port);
+    let intercept = served || held;
     let upstream = match open(&config.resolver, &host, port, intercept).await {
         Ok(stream) => Some(stream),
         Err(Refused::Denied) => {

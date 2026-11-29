@@ -181,7 +181,6 @@ async fn proxy_with(
         upstream_tls: cmux_vault_egress::upstream_tls_with_roots(roots(hub_ca)).unwrap(),
         resolver: Resolver::Fixed(fixed),
         hold: Some(Hold { applies: Arc::new(|h, p| h == "hub.test" && p == 443), timings }),
-        never_blind: None,
     });
     let listener = cmux_vault_egress::bind().await.unwrap();
     let addr = listener.local_addr().unwrap();
