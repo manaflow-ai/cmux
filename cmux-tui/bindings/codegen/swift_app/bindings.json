@@ -2653,7 +2653,7 @@
       }
     },
     "TerminalIO": {
-      "$comment": "Hand-written still: the clipboard subscribe and reply, resize-attached-view and snapshot (the schema adds a capability the app lacks); set-size-policy (nested Policy); send (two Swift types share it, and SendInputRequest's public Data field needs public import Foundation); attach-surface (its init does work).",
+      "$comment": "Hand-written still: the clipboard subscribe and reply; set-size-policy (nested Policy); send (two Swift types share it, and SendInputRequest's public Data field needs public import Foundation); attach-surface (its init does work).",
       "enums": {},
       "requests": {
         "send-key": {
@@ -2934,6 +2934,57 @@
             "view"
           ],
           "response": "generate"
+        },
+        "resize-attached-view": {
+          "name": "ResizeAttachedViewRequest",
+          "allow_unadvertised_capability": "view-attachment-lease-v1",
+          "order": [
+            "surface",
+            "lease",
+            "cols",
+            "rows"
+          ],
+          "omit": [
+            "view",
+            "identity"
+          ],
+          "fields": {
+            "surface": {
+              "type": "SurfaceID"
+            },
+            "cols": {
+              "type": "Int"
+            },
+            "rows": {
+              "type": "Int"
+            }
+          },
+          "response": "hand-written"
+        },
+        "snapshot-request": {
+          "name": "SnapshotRequestRequest",
+          "allow_unadvertised_capability": "terminal-snapshot-v1",
+          "doc": [
+            "One READY + history on the caller's snapshot attach of `surface`",
+            "(`terminal-snapshot-v1`). Fire-and-forget from the view."
+          ],
+          "order": [
+            "surface",
+            "reason"
+          ],
+          "omit": [
+            "have",
+            "request_id"
+          ],
+          "fields": {
+            "surface": {
+              "type": "SurfaceID"
+            },
+            "reason": {
+              "type": "SnapshotRequestReason"
+            }
+          },
+          "response": "EmptyResponse"
         }
       },
       "objects": {

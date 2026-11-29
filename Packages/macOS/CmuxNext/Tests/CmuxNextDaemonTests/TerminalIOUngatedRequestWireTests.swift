@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import CmuxNextDaemon
 
-/// The exact request lines `set-attach-visibility`, `cancel-creating-input`, `clear-history` and the lease requests send, and that they stay
+/// The exact request lines `set-attach-visibility`, `cancel-creating-input`, `clear-history`, the lease requests and `snapshot-request` send, and that they stay
 /// ungated (the app sent them before the daemon advertised their capabilities). These bytes are the contract the
 /// generated types (swift_app bindings, family TerminalIO) keep with the hand-written ones they replaced.
 struct TerminalIOUngatedRequestWireTests {
@@ -44,5 +44,14 @@ struct TerminalIOUngatedRequestWireTests {
         #expect(ReleaseAttachedViewSizeRequest.requiredCapability == nil)
         #expect(DetachAttachedViewRequest.requiredCapability == nil)
         #expect(SetSizeCountsRequest.requiredCapability == nil)
+        #expect(try line(ResizeAttachedViewRequest(surface: 4, lease: "l1", cols: 80, rows: 24))
+            == #"{"cmd":"resize-attached-view","cols":80,"id":7,"lease":"l1","rows":24,"surface":4}"#)
+        #expect(ResizeAttachedViewRequest.requiredCapability == nil)
+    }
+
+    @Test func snapshotRequest() throws {
+        #expect(try line(SnapshotRequestRequest(surface: 4, reason: .digestMismatch))
+            == #"{"cmd":"snapshot-request","id":7,"reason":"digest_mismatch","surface":4}"#)
+        #expect(SnapshotRequestRequest.requiredCapability == nil)
     }
 }
