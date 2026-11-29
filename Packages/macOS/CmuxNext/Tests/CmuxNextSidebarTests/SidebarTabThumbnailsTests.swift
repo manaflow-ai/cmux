@@ -26,6 +26,7 @@ import Testing
         let (chatPicture, pagePicture) = (Self.picture(0.2), Self.picture(0.8))
         let store = SidebarTabThumbnails { tab, _ in tab == Self.chat ? chatPicture : pagePicture }
         let view = WorkspacePaneShapeView()
+        view.style = .strip  // every tile pictured, chats too
         view.thumbnails = store
         view.shape = Self.split
         #expect(view.thumbnail(ofTile: 0) == nil) // nothing asked yet: the marks draw
@@ -46,11 +47,39 @@ import Testing
         #expect(await store.refresh(Self.chat, maxPixelSize: .zero) == false)
     }
 
+    /// Leo 2026-11-27 (ask-41ab071a20): "this hover preview is a bit shit". A chat's tile says its title and folder,
+    /// not a picture of a transcript too small to read, and its picture is never asked for.
+    @Test func theChosenMiniatureSaysAChatInWords() async {
+        let picture = Self.picture(0.4)
+        let store = SidebarTabThumbnails { _, _ in picture }
+        let view = WorkspacePaneShapeView()
+        #expect(view.style == .chosen)
+        #expect(view.intrinsicContentSize.height == WorkspacePaneShapeView.Style.chosen.height)
+        view.thumbnails = store
+        view.shape = Self.split
+        #expect(view.pictured(Self.split) == [Self.page])
+        for tab in Self.split.tabs { await store.refresh(tab, maxPixelSize: WorkspacePaneShapeView.pictureSize) }
+        #expect(view.thumbnail(ofTile: 0) == nil)  // the chat: its words draw
+        #expect(view.thumbnail(ofTile: 1) === picture)
+    }
+
+    @Test func aTileKeepsItsPanesNewestEnd() {
+        let tile = CGRect(x: 10, y: 20, width: 100, height: 40)
+        let tall = CGSize(width: 50, height: 100)
+        // A shell's prompt and a chat's latest reply are at the bottom: the picture's bottom on the tile's bottom.
+        #expect(WorkspacePaneShapeView.edge(of: .terminal, .newest) == .bottom)
+        #expect(WorkspacePaneShapeView.edge(of: .harness, .newest) == .bottom)
+        #expect(WorkspacePaneShapeView.edge(of: .browser, .newest) == .top)
+        #expect(WorkspacePaneShapeView.edge(of: .terminal, .top) == .top)
+        #expect(WorkspacePaneShapeView.fillRect(for: tall, in: tile, from: .bottom) == CGRect(x: 10, y: -140, width: 100, height: 200))
+    }
+
     @Test func everyShowOfTheSameWorkspaceAsksForNewerPictures() async {
         let (asked, ask) = AsyncStream.makeStream(of: TabID.self)
         let store = SidebarTabThumbnails { tab, _ in ask.yield(tab); return nil }
         let card = WorkspaceHoverCardView()
         card.paneShape.thumbnails = store
+        card.paneShape.style = .strip  // the chat is pictured, so both tiles ask
         var requests = asked.makeAsyncIterator()
         card.configurePaneShape(Self.split)
         #expect(Set([await requests.next(), await requests.next()]) == Set([Self.chat, Self.page]))

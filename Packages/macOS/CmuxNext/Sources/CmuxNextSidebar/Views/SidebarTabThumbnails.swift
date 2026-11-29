@@ -49,6 +49,11 @@ public final class SidebarTabThumbnails {
         return isNew
     }
 
+    #if DEBUG
+    /// Puts `image` in for `tab` at once, for the gallery's miniature cards (no provider, nothing to wait on).
+    func seed(_ image: CGImage, for tab: TabID) { store(image, for: tab) }
+    #endif
+
     private func store(_ image: CGImage, for tab: TabID) {
         if images.updateValue(image, forKey: tab) != nil { order.removeAll { $0 == tab } }
         order.append(tab)
