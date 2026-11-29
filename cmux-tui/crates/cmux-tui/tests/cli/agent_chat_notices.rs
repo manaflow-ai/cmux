@@ -71,7 +71,12 @@ fn notice(daemon: &Daemon, surface: u64, matches: impl Fn(&Value) -> bool) -> Va
         if let Some(found) = notices(daemon, surface).into_iter().find(|row| matches(row)) {
             return found;
         }
-        assert!(Instant::now() < deadline, "no such notice: {:?}", notices(daemon, surface));
+        assert!(
+            Instant::now() < deadline,
+            "no such notice on surface {surface}: {:?}; every notice: {:?}",
+            notices(daemon, surface),
+            all_notices(daemon)
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -414,7 +419,8 @@ fn a_killed_agent_posts_one_notice_and_dedupes_after_daemon_restart() {
 
     // Let the notices watch observe the target chat before its agent is killed. The marker's
     // later notice drains all preceding session changes from the same watch.
-    marker.prompt(&marker_session, "marker before kill");
+    let answered = marker.prompt(&marker_session, "marker before kill");
+    eprintln!("DEBUG marker {marker_surface} answered: {answered}");
     notice(&daemon, marker_surface, |row| {
         row["body"].as_str().is_some_and(|body| body.contains("marker before kill"))
     });
