@@ -159,25 +159,6 @@ pub(super) struct Request {
     pub chat_name: Option<ChatName>,
 }
 
-/// The name a Cloud chat starts with ([`Request::chat_name`]), set on its machine before its first
-/// prompt ([`name_script`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ChatName {
-    pub name: String,
-    /// `--force`: a name another chat on the machine holds takes the first free `NAME-2` to
-    /// `NAME-9` instead; without it the start is refused and its new chat archived.
-    pub force: bool,
-}
-
-/// The names [`name_script`] tries in order: `name`, and with `force` `name-2` to `name-9`.
-pub(super) fn name_tries(chat: &ChatName) -> Vec<String> {
-    let mut tries = vec![chat.name.clone()];
-    if chat.force {
-        tries.extend((2..=9).map(|n| format!("{}-{n}", chat.name)));
-    }
-    tries
-}
-
 // One `Parsed` is made per command line and taken apart at once, so the size gap between `Help`
 // and `Run` costs nothing; boxing `Run` would only add `*` at its two dozen match sites.
 #[allow(clippy::large_enum_variant)]
@@ -2055,114 +2036,6 @@ fn machine_on_account(
     ))
 }
 
-/// The `acp session set` script for `request`'s effort and mode on `session` (after
-/// [`GUEST_PRELUDE`]), or None when neither is asked. Mode first: a harness may offer other
-/// efforts in another mode. The first refusal stops it, its words under `@@set`.
-pub(super) fn settings_script(request: &Request, session: &str) -> Option<String> {
-    let named = request.chat_name.as_ref().map(|chat| name_script(chat, session));
-    let sets: Vec<String> = [("mode", &request.mode), ("effort", &request.effort)]
-        .into_iter()
-        .filter_map(|(key, value)| {
-            value.as_ref().map(|value| {
-                format!(
-                    "\"$c\" acp session set {} {} 2>&1",
-                    shell_quote(session),
-                    shell_quote(&format!("{key}={value}"))
-                )
-            })
-        })
-        .collect();
-    let set = match sets.as_slice() {
-        [] if named.is_none() => return None,
-        [] => "echo \"@@exit 0\"".to_owned(),
-        sets => format!("echo @@set; {}; x=$?; echo \"@@exit $x\"", sets.join(" && ")),
-    };
-    Some(format!("{GUEST_PRELUDE}{}{set}", named.unwrap_or_default()))
-}
-
-/// The `acp session rename` part of [`settings_script`]: each of [`name_tries`] until one takes,
-/// the refusals' words under `@@name`, the one it took as `@@chat_name`. None taking: the new
-/// chat is archived (it never got a prompt, so nothing is lost; `acp unarchive` brings it back),
-/// `@@exit 3`, and nothing else runs.
-pub(super) fn name_script(chat: &ChatName, session: &str) -> String {
-    let tries: Vec<String> = name_tries(chat).iter().map(|name| shell_quote(name)).collect();
-    let session = shell_quote(session);
-    format!(
-        "echo @@name; n=; for m in {}; do if \"$c\" acp session rename {session} \"$m\" 2>&1; \
-         then n=$m; break; fi; done; if [ -z \"$n\" ]; then \"$c\" acp archive {session} \
-         >/dev/null 2>&1; echo \"@@exit 3\"; exit 0; fi; echo \"@@chat_name $n\"; ",
-        tries.join(" ")
-    )
-}
-
-/// Step 3b, `--effort` and `--mode` on the new session (the composer's picks, applied as its
-/// chip would), in one exec before the first prompt. A refusal fails the start with the chat's
-/// answer so far, so nothing runs at an effort or in a mode that was not asked for.
-fn apply_settings(
-    runner: &mut dyn Runner,
-    request: &Request,
-    machine_id: &str,
-    session: &str,
-    answer: &Value,
-    deadline: Deadline,
-) -> Result<Option<String>, Outcome> {
-    let Some(script) = settings_script(request, session) else { return Ok(None) };
-    if deadline.passed(runner) {
-        return Err(out_of_time(request, &Machine::Target(machine_id.to_owned()), answer.clone()));
-    }
-    let refused = |words: String| {
-        failed(
-            "chat.settings_refused",
-            format!(
-                "the chat started, but its effort or mode was not set: {}; nothing was sent \
-                 (`cmux chat send {session} TEXT` sends it as it is)",
-                words.trim()
-            ),
-            json!({"answer": answer, "effort": request.effort, "mode": request.mode}),
-            1,
-        )
-    };
-    let ran =
-        settings_exec::exec_settings(runner, machine_id, &script, deadline).map_err(refused)?;
-    let reported = sections(&ran);
-    let chat_name = reported.get("chat_name").map(|name| name.trim().to_owned());
-    if reported.get("exit").map(|code| code.trim()) == Some("0") {
-        return Ok(chat_name);
-    }
-    if let Some(chat) = request.chat_name.as_ref().filter(|_| chat_name.is_none()) {
-        return Err(name_refused(
-            chat,
-            session,
-            reported.get("name").map_or("", |w| w.trim()),
-            answer,
-        ));
-    }
-    Err(refused(reported.get("set").cloned().unwrap_or_default()))
-}
-
-/// The start's refusal when no name of [`name_tries`] took on the machine: `chat.name_taken` when
-/// another chat there holds it (the words acpmux says, `session name "N" is taken`), else
-/// `chat.name_refused` with acpmux's words. The new chat was archived and nothing was sent.
-fn name_refused(chat: &ChatName, session: &str, words: &str, answer: &Value) -> Outcome {
-    let taken = words.contains("is taken");
-    let (code, why) = if taken {
-        let next = if chat.force {
-            "give another --chat-name"
-        } else {
-            "give another --chat-name, or --force for the first free NAME-2 to NAME-9"
-        };
-        ("chat.name_taken", format!("another chat on the machine is named {:?}; {next}", chat.name))
-    } else {
-        ("chat.name_refused", format!("the machine did not name it {:?}: {words}", chat.name))
-    };
-    failed(
-        code,
-        format!("{why}. Its new chat {session} was archived and nothing was sent"),
-        json!({"answer": answer, "chat_name": chat.name, "force": chat.force, "said": words}),
-        1,
-    )
-}
-
 /// Step 4, the prompt to `session` on `machine_id`: inside the command when it fits there, else from
 /// a file on the machine; then, with `--wait`, its turn (step 5). `answer` is the answer so far. Each
 /// step starts only before `deadline`, as in [`steps`].
@@ -3616,6 +3489,10 @@ mod recover;
 mod refusal;
 use refusal::{machine_not_running, machine_unknown, unknown_machine_again};
 mod settings_exec;
+use settings_exec::{apply_settings, settings_script};
+mod chat_name;
+pub(super) use chat_name::ChatName;
+use chat_name::{name_refused, name_script, name_tries};
 mod start_fault;
 use folder::local_folder;
 use internal::link_wait;
