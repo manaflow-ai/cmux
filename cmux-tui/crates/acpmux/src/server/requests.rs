@@ -2686,6 +2686,7 @@ async fn dispatch_method(
                         supersede_set,
                         flag("steerOnly") == Some(true),
                         given_provenance,
+                        notice.is_some(),
                     )
                     && !crate::hub::inbox::watch_wake(&params),
             };

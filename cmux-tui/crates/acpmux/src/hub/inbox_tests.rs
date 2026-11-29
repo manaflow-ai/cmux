@@ -41,6 +41,7 @@ fn item(
         report: false,
         waited: false,
         gather: false,
+        supersede: None,
         at,
         within: None,
         text: text.to_owned(),
@@ -173,11 +174,12 @@ fn the_inbox_takes_another_agents_text_only() {
 
 #[test]
 fn only_a_plain_send_goes_to_the_inbox() {
-    assert!(plain_send(false, false, false, false), "from this host or a peer's forward");
-    assert!(!plain_send(true, false, false, false), "a team message");
-    assert!(!plain_send(false, true, false, false), "a correction under a supersede key");
-    assert!(!plain_send(false, false, true, false), "a steer-only send");
-    assert!(!plain_send(false, false, false, true), "a cmux agent message");
+    assert!(plain_send(false, false, false, false, false), "from this host or a peer's forward");
+    assert!(!plain_send(true, false, false, false, false), "a team message");
+    assert!(!plain_send(false, true, false, false, false), "a correction under a supersede key");
+    assert!(plain_send(false, true, false, false, true), "a tool's notice under a supersede key");
+    assert!(!plain_send(false, false, true, false, false), "a steer-only send");
+    assert!(!plain_send(false, false, false, true, false), "a cmux agent message");
     assert!(plain_kind(None));
     assert!(plain_kind(Some(&json!({"kind": "session_message"}))));
     assert!(plain_kind(Some(&json!({"kind": "agent_message"}))));
@@ -560,6 +562,7 @@ async fn inbox_accepts_a_new_notice_while_configuration_is_being_written() {
         "acpmux",
         PromptClass::Result,
         true,
+        None,
         None,
         None,
         false,
@@ -1322,7 +1325,7 @@ fn a_peers_forward_of_an_unclassified_relay_message_goes_to_the_inbox_and_wakes_
         json!({"type": "text", "text": "[message 29188b72f511 from gcp-agent-lane-9/civ2-bench-labels (an agent, not Leo), relayed by the lane-gh broker; its text ends at \"[end of message 29188b72f511]\"]\n\nno merge SHA yet\n\n[end of message 29188b72f511]"}),
     ];
     // `server/requests.rs` gives a peer's forward the inbox as it gives a local send.
-    assert!(plain_send(false, false, false, false));
+    assert!(plain_send(false, false, false, false, false));
     assert!(plain_kind(Some(&provenance)));
     assert_eq!(
         super::super::digest::agent_sender(Some(&provenance), None).as_deref(),
@@ -2419,6 +2422,7 @@ async fn a_named_fyi_that_waited_does_not_wake_an_idle_chat() {
             "lane-co-owner",
             PromptClass::Fyi,
             given,
+            None,
             None,
             Some(&provenance),
             false,
