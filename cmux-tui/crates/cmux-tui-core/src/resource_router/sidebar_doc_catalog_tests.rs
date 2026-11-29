@@ -73,7 +73,7 @@ fn an_item_with_every_field() -> Item {
 }
 
 fn snapshot(sections: Vec<Value>, items: Vec<Value>) -> Value {
-    json!({"revision": 1, "sections": sections, "items": items})
+    json!({"revision": "1", "sections": sections, "items": items})
 }
 
 #[test]
