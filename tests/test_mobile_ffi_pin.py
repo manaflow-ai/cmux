@@ -122,7 +122,10 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("CMUX_FFI_RELEASE_APP", WORKFLOW.read_text())
         release = yaml.safe_load(RELEASE_WORKFLOW.read_text())
         on = release.get("on", release.get(True))
-        self.assertEqual(sorted(on), ["workflow_call", "workflow_dispatch"])
+        self.assertEqual(sorted(on), ["push", "workflow_call", "workflow_dispatch"])
+        # The push of the file itself only registers it for a manual dispatch;
+        # both jobs need inputs.source (asserted below), so a push runs nothing.
+        self.assertEqual(on["push"]["paths"], [".github/workflows/cmux-mobile-ffi-release.yml"])
         self.assertEqual(sorted(on["workflow_call"]["inputs"]), ["checksum", "run_id", "source"])
         self.assertEqual(sorted(on["workflow_dispatch"]["inputs"]), ["checksum", "run_id", "source"])
         jobs = release["jobs"]

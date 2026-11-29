@@ -51,6 +51,14 @@ on:
         required: false
       CMUX_FFI_RELEASE_APP_KEY:
         required: false
+  # Kept for the manual workflow_dispatch below (a republish by hand): GitHub
+  # registers a workflow off the default branch only once an event runs it, and
+  # `gh workflow run` answers 404 for one it never registered (run 46195253810).
+  # Both jobs need inputs.source, so this push runs nothing.
+  push:
+    branches: [feat-cmux-next]
+    paths:
+      - ".github/workflows/cmux-mobile-ffi-release.yml"
   workflow_dispatch:
     inputs:
       run_id:
