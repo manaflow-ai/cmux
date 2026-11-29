@@ -1,3 +1,4 @@
+import type { LocalShareControl } from "../../hybrid/LocalShareSlider";
 /** @jsxImportSource ../../../../kit/closed */
 // A closed file (tsconfig.closed.json): no raw element, `style` or `className` compiles here.
 // Session Info for the App to draw (model.ts): the page's sections as plain rows, sent as
@@ -89,6 +90,7 @@ export type NativeSessionInfoProps = {
   grants?: readonly AccessGrant[];
   cloudRepositoryAvailable?: boolean;
   remoteControl?: { on: boolean; set: (on: boolean) => void };
+  localShare?: LocalShareControl;
   cloud?: SessionInfoCloudControl;
   onCompact?: () => void;
   /// Context's View Prompt (ContextSection.tsx).
@@ -354,6 +356,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
           repository: props.repository,
           grants: props.grants,
           remoteControl: props.remoteControl,
+          localShare: props.localShare,
           cloud: props.cloud,
           cloudRepositoryAvailable: props.cloudRepositoryAvailable,
           onAddCloudRepository: cloud.open,

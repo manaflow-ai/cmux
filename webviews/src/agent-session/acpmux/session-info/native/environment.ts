@@ -1,3 +1,4 @@
+import { localShareShown, type LocalShareControl } from "../../hybrid/LocalShareSlider";
 // Session Info's Environment, drawn by the App (EnvironmentSection.tsx): where the chat runs,
 // its project, repository, branch, Remote Control, and active access grants.
 // It heads the panel bare: rows only, always open.
@@ -32,6 +33,8 @@ export type EnvironmentInput = {
   /// The chat folder's GitHub repository, `owner/name`.
   repository?: string;
   remoteControl?: { on: boolean; set: (on: boolean) => void };
+  /// AutoCloud's share of this Mac (hybrid/LocalShareSlider.tsx): stands in Remote Control's row.
+  localShare?: LocalShareControl;
   /// The chat's cloud controls (RFD 0075); where present they stand in Remote Control's row.
   cloud?: SessionInfoCloudControl;
   grants?: readonly { id: string; label: string; onRemove: () => void }[];
@@ -59,6 +62,7 @@ export function environmentSection(
     summary,
     repository,
     remoteControl,
+    localShare,
     cloud,
     onOpenFolder,
     onOpenUrl,
@@ -179,7 +183,26 @@ export function environmentSection(
           }
         : {}),
     });
-  if (cloud) {
+  if (localShare) {
+    // The native list has no slider row yet: the web slider's value as a menu of steps, the same key.
+    const shown = localShareShown(localShare.value);
+    const steps = [...new Set([10, 25, 50, 75, 90, shown])].sort((a, b) => a - b);
+    rows.push({
+      id: "localShare",
+      symbol: "gauge.with.dots.needle.50percent",
+      title: t("hybrid.localShare"),
+      help: t("hybrid.localShare.help"),
+      trailing: t("hybrid.localShare.percent", { percent: shown }),
+      menu: steps.map((percent) => ({
+        label: t("hybrid.localShare.percent", { percent }),
+        symbol: percent === shown ? "checkmark" : undefined,
+        action: actions.add(`environment.localShare:${percent}`, () =>
+          localShare.locked ? localShare.locked.onClick() : localShare.onCommit(percent),
+        ),
+      })),
+      menuLabel: t("hybrid.localShare"),
+    });
+  } else if (cloud) {
     // The web's Runs On menu: the row shows the choice, its menu the three in the web's order.
     const names = { auto: "composer.auto", cloud: "hybrid.pin.cloud", local: "hybrid.pin.local" } as const;
     rows.push({
