@@ -1516,9 +1516,11 @@ impl Peer {
                     }
                     // Before the frame is marked: a link a wake check drops never had it.
                     check_wake!();
-                    // A request on a resting link: its ping goes out now.
+                    // A request on a resting link: its ping goes out now, and the link is
+                    // silent from here, never from before the rest (the request's 2 s bound).
                     if !resting.is_zero() {
                         ping.reset_immediately();
+                        resting = resting.min(last_frame.elapsed());
                     }
                     // Read before the write: a large frame's write is not the peer's silence.
                     let silent = heard.as_ref().map_or(last_frame.elapsed(), |h| h.silent().min(last_frame.elapsed())).min(reader.reading());

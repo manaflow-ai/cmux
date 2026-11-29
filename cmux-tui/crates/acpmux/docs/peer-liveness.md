@@ -54,3 +54,9 @@ Run it on cmux-ci (`cmux-ci test -- ...`), never on a person's Mac. Values are t
 
 The ssh keepalive (45 s) is a backstop: the link's own ping always notices first. A test
 (`the_ssh_keepalive_stays_a_backstop_behind_the_ping`) keeps it that way.
+
+A quiet link pings each `LinkTimings::quiet_ping_every` (2 s; `ACPMUX_PEER_QUIET_PING_MS`, 0 off). A quiet link
+is ready, has nothing attached, wanted, pending or queued, and has gone unused for 10 s (`Peer::link_quiet`).
+The time it rests past the ping interval is never counted as silence. So a dead quiet link is noticed at most
+1.5 s later than a link in use, and a link in use is noticed at the same instant as above. A request on a resting
+link sends its ping at once, so it is still checked within 2 s. `peer::quiet_ping_tests` holds all three.
