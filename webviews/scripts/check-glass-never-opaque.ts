@@ -42,9 +42,8 @@ const TOOLTIP = /tooltip|\.ui-hint\b|\.ui-card\b|hover-?card|\[role=["']?tooltip
 // The hover previews, suggestion lists, hover action bars, toasts and the thread minimap's card that
 // still drew their own or the solid popup surface a month after that ask (Leo 2026-10-21: "WHERE IS
 // THE GLASS EVERYWHERE ALL THESE STUPID F***ING HOVER TOOLTIPS AND HOVER PREVIEW SHIT") are named
-// here too, so none goes solid again.
-// The model picker's account card (acpmux-cols-card) left this list in #63232: it is a strip in the
-// picker's flow now, inside the popover's own glass, not a surface floating over it (no glass in glass).
+// here too, so none goes solid again. The model picker's account card is not on the list: it is a
+// ui/Popover (#66084), whose popup draws `ui-popup ui-glass` itself, so its own className names no glass.
 const REQUIRED_GLASS_CLASSES = new Set([
   "acpmux-omni",
   "page-menu",
@@ -488,8 +487,8 @@ export function findSolidRoleTooltips(srcDir: string = SRC): string[] {
       const tag = text.slice(open, at + 400);
       const end = tag.search(/\n\s*>|\/>|>\s*\n/);
       const attributes = end < 0 ? tag : tag.slice(0, end);
-      // A class list joined by cx(...) counts by its first literal (ui/Tooltip.tsx: cx("ui-tooltip ui-glass", className)).
-      const classes = /\bclassName\s*=\s*(?:\{\s*)?(?:cx\(\s*)?["`]([^"`]*)["`]/.exec(attributes)?.[1] ?? "";
+      // A literal, or the first literal of a cx(...) join (ui/Tooltip.tsx: cx("ui-tooltip ui-glass", className)).
+      const classes = /\bclassName\s*=\s*(?:\{\s*(?:cx\(\s*)?)?["`]([^"`]*)["`]/.exec(attributes)?.[1] ?? "";
       if (classes.split(/\s+/).includes("ui-glass")) continue;
       const line = text.slice(0, at).split("\n").length;
       found.push(`${where}:${line}: ${JSON.stringify(classes)}`);

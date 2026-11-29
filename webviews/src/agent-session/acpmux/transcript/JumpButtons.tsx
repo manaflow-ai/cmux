@@ -43,14 +43,13 @@ export function JumpToLatest({
 }) {
   const t = useT();
   const [look] = useState(() => experimentArm(jumpPairLook));
-  // A look's working dots (thinkingLook.ts `jumpButton: "dots"`, off by default): drawn over the arrow's
-  // cell while the agent works; the arrow comes back on hover and focus (JumpDots.css).
+  // A look's working dots (thinkingLook.ts `jumpButton: "dots"`, off by default), or its thinking glyph
+  // (`jumpButton: "glyph"`, at `glyphSize` points a dot; #47525): drawn over the arrow's cell while the
+  // agent works; the arrow comes back on hover and focus (JumpDots.css, ThinkingGlyph.css).
   const thinking = useThinkingLook();
-  const dots = thinking.jumpButton === "dots" && working;
-  // A look's thinking glyph (`jumpButton: "glyph"`, #47525) plays the live line's trigger in the same
-  // cell, at `glyphSize`; it was lost when #47525 merged over #50840's move of this button here.
-  const glyph = thinking.jumpButton === "glyph" && working ? thinking.glyph : null;
-  const trigger = useLiveGlyphTrigger();
+  const glyphTrigger = useLiveGlyphTrigger();
+  const glyph = working && thinking.jumpButton === "glyph" ? thinking.glyph : null;
+  const dots = working && (thinking.jumpButton === "dots" || glyph !== null);
   if (needsYou && needsYou.count > 0) return <NeedsYouPill {...needsYou} shown={shown} lift={lift} onJump={onJump} />;
   const label = t(working ? "transcript.jumpLatestWorking" : "transcript.jumpLatest");
   const lens = look === "lens";
@@ -63,7 +62,7 @@ export function JumpToLatest({
         className={lens ? "ui-glass ui-glass-fisheye acpmux-jump-latest" : "ui-glass acpmux-jump-latest"}
         data-look={look}
         data-shown={shown ? "" : undefined}
-        data-working-dots={dots || glyph ? "" : undefined}
+        data-working-dots={dots ? "" : undefined}
         // Its keyboard focus is its own wash over the glass (conversation.css), not the shared one,
         // whose `box-shadow: none` took the glass's rim and shadow away while it was focused.
         data-focus-ring="none"
@@ -79,14 +78,15 @@ export function JumpToLatest({
         {/* The mark is a theme slot (schemas/theme/slots.json `chat.jumpToBottom`): its default variant
             draws exactly the static arrow this button drew before. */}
         <Slot slot={jumpToBottomSlot} props={{ shown, working }} />
-        {dots && <JumpDots />}
-        {glyph && (
+        {glyph ? (
           <ThinkingGlyph
             className="cv-jump-glyph"
             doc={glyph}
-            trigger={trigger}
+            trigger={glyphTrigger}
             size={thinking.glyphSize > 0 ? thinking.glyphSize : undefined}
           />
+        ) : (
+          dots && <JumpDots />
         )}
         {look === "labeled" && <span className="acpmux-jump-latest__label">{t("transcript.jumpLatest")}</span>}
       </button>
