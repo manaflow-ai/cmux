@@ -98,6 +98,13 @@ ALLOWED = {
 
 }
 
+# Workflows whose every job's `if:` rules out a push (synchronize) run with its repository variables unset, so a
+# superseded push run holds no runner: heavy-at-land, the job runs only on the land's labeled event, in a group of its
+# own per pull request. A job that starts on a push again fails here (jobs_on is no longer empty).
+PUSH_STARTS_NO_JOB = {
+    "cmux-next-ios-verify-auto.yml": "request runs only on the ready-to-land or full-ci labeled event (CI_IOS_VERIFY_AT_LAND)",
+}
+
 
 # These gates must finish even when a later push does not request a measurement.
 # Exempt only the named, bounded gate; every other job must cancel per PR.
@@ -528,6 +535,8 @@ def workflow_problem(workflow: dict, name: str = "") -> str | None:
                 return f"{event}: {reason}"
             continue
         jobs = jobs_on(workflow, event)
+        if name in PUSH_STARTS_NO_JOB and not jobs and workflow.get("jobs"):
+            continue
         job_reasons = {job_id: problem(job.get("concurrency"), workflow, event) for job_id, job in jobs.items()}
         if jobs and all(r is None for r in job_reasons.values()):
             continue

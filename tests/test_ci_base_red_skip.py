@@ -89,7 +89,9 @@ class BaseRedSkip(unittest.TestCase):
         for name in ("cmux-next-guards.yml", "cloud-journey-pr.yml", "cmux-next.yml"):
             with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as fh:
                 text = fh.read()
-            self.assertIn("GH_TOKEN_FALLBACK: ${{ steps.base-red-token.outputs.token }}", text, name)
+            # The App token reads first: its own quota keeps the base-red walk off GITHUB_TOKEN.
+            self.assertIn("GH_TOKEN: ${{ steps.base-red-token.outputs.token || github.token }}", text, name)
+            self.assertIn("GH_TOKEN_FALLBACK: ${{ steps.base-red-token.outputs.token && github.token || '' }}", text, name)
 
     def test_cmux_next_reads_the_base_only_when_cargo_is_routed(self):
         """The walk reads up to 61 pages on github.token; a PR run that does not route cargo (its only reader)

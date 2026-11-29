@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import { inlineToken, type ComposerAttachment } from "../attachments";
-import { composerReadback, externalFiles, takeExternalFiles, takeExternalInto } from "./externalAttach";
+import {
+  composerReadback,
+  externalFiles,
+  noteStartRefused,
+  resetStartRefused,
+  takeExternalFiles,
+  takeExternalInto,
+} from "./externalAttach";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
@@ -59,7 +66,21 @@ test("the readback is the contract chat.composer.get answers", () => {
       { name: "a.png", mimeType: "image/png", bytes: 1234, source: "Screenshot" },
       { name: "b.png", mimeType: "image/png", bytes: 1234, source: "" },
     ],
+    start_refused: null,
   });
+});
+
+test("a refused start's reason reads back with the prompt it handed back", () => {
+  resetStartRefused();
+  expect(composerReadback({ text: "", attachments: [] }).start_refused).toBeNull();
+  noteStartRefused(Object.assign(new Error("the folder is not trusted"), { code: "trust_required" }), 1000);
+  expect(composerReadback({ text: "Customize cmux: x", attachments: [] }).start_refused).toEqual({
+    error: "trust_required: the folder is not trusted",
+    at: 1000,
+  });
+  noteStartRefused("unavailable_now", 2000);
+  expect(composerReadback({ text: "", attachments: [] }).start_refused).toEqual({ error: "unavailable_now", at: 2000 });
+  resetStartRefused();
 });
 
 test("only a composer takes the files, with the keyboard; without one the host keeps them", async () => {

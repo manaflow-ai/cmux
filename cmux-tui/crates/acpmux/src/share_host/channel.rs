@@ -129,7 +129,7 @@ async fn serve_at(shared: Arc<Shared>, path: &std::path::Path) -> anyhow::Result
         tokio::select! {
             accepted = listener.accept() => {
                 let (stream, _) = accepted?;
-                if cmux_unix_socket::peer_uid(&stream).ok() != Some(me) {
+                if crate::server::stream_peer_uid(&stream) != Some(me) {
                     continue;
                 }
                 connections.spawn(connection(shared.clone(), stream));
