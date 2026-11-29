@@ -110,8 +110,18 @@ impl Stamp {
 
     /// Changed long enough ago that a second write could not share its times: a file written
     /// within a clock tick of its last write may keep its size and times (git's "racily clean").
+    /// The later of its modification and change times: a time set back (`cp -p`, `touch -r`)
+    /// leaves the change time fresh.
     fn settled(&self) -> bool {
-        self.modified
+        #[cfg(unix)]
+        let changed = u64::try_from(self.changed.0).ok().map(|secs| {
+            std::time::UNIX_EPOCH
+                + std::time::Duration::new(secs, u32::try_from(self.changed.1).unwrap_or(0))
+        });
+        #[cfg(not(unix))]
+        let changed = None;
+        let latest = self.modified.max(changed);
+        latest
             .and_then(|m| std::time::SystemTime::now().duration_since(m).ok())
             .is_some_and(|age| age > std::time::Duration::from_secs(2))
     }

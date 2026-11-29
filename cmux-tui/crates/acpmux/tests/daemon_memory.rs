@@ -1192,12 +1192,18 @@ fn a_hundred_thousand_settled_deliveries_do_not_stay_in_memory() {
 /// Here the real daemon starts over `ACPMUX_SETTLE_CHATS` Claude Code chats (default 600) changed
 /// today, with a 20 KB settings file, on a store whose free floor (`store.minFreePercent` 90) the
 /// test disk is under, and must settle: from its ready line, three 2 s windows in a row under the idle bound,
-/// within `ACPMUX_SETTLE_BUDGET_S` (default 60). Then, alone for 5 s, it stays under
+/// within `ACPMUX_SETTLE_BUDGET_S` (default 60). Then, alone for 15 s, it stays under
 /// `ACPMUX_IDLE_CPU_PERCENT` of one core (default 5); listing every chat with usage once a second,
 /// as the app's list does, and closing four chats a second, as a take-over that ends idle agents
 /// does, each stays under `ACPMUX_LISTING_CPU_PERCENT` (default 40). Prints `acpmux-settle: {...}`
-/// with each number.
+/// with each number. The CI gate for both causes is deterministic: their counts
+/// (`a_pass_parses_the_settings_file_once_not_once_per_chat`,
+/// `wakes_walk_the_store_once_and_a_pass_that_cannot_relieve_it_does_not_repeat`).
+///
+/// `cargo nextest run -p acpmux --test daemon_memory --run-ignored only --no-capture -E
+/// 'test(=a_daemon_over_600_chats_settles_and_then_idles)'`
 #[test]
+#[ignore = "same-host CPU benchmark (about 100 s of windows); run explicitly on fleet"]
 fn a_daemon_over_600_chats_settles_and_then_idles() {
     let chats = env_or("ACPMUX_SETTLE_CHATS", 600) as usize;
     let settle_budget = std::time::Duration::from_secs(env_or("ACPMUX_SETTLE_BUDGET_S", 60));
@@ -1294,7 +1300,7 @@ fn a_daemon_over_600_chats_settles_and_then_idles() {
         }
     };
     let settle_ms = settle_from.elapsed().as_millis();
-    let idle = percent_over(&mut || std::thread::sleep(std::time::Duration::from_secs(5)));
+    let idle = percent_over(&mut || std::thread::sleep(std::time::Duration::from_secs(15)));
     let listing = percent_over(&mut || {
         for _ in 0..10 {
             let tick = std::time::Instant::now();

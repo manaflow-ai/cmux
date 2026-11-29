@@ -20,10 +20,9 @@
 //!    zstd file, rehydrated byte for byte on the next read), with the cold archive's own holds.
 //!
 //! A wake (every chat that closes wakes the worker) costs one `statvfs`, no walk
-//! ([`Hub::relieve_store_pressure`]): the store is part of its disk's used bytes, so a disk whose
-//! used bytes are under the relief line has a store under it too; else the last walk, at most
-//! [`CHECK_EVERY`] old, plus what the disk filled since, bounds the store from above. Only a bound
-//! over the cap walks again. A pass that ends still over (a disk filled by something else: the
+//! ([`Hub::relieve_store_pressure`]): the last walk, at most [`CHECK_EVERY`] old, plus what the
+//! disk filled since, bounds the store from above (and the disk's used bytes, when those are under
+//! the relief line). Only a bound over the cap, or no walk in [`CHECK_EVERY`], walks again. A pass that ends still over (a disk filled by something else: the
 //! store has nothing more to give) is not run again until [`CHECK_EVERY`] passed or the disk filled
 //! by another hundredth. Before (NIGHTLY 4619889819901, 2026-11-28), each wake walked the whole
 //! store: a daemon taking over 646 chats spent most of a core walking 20 000 files at every close,
@@ -173,16 +172,12 @@ impl Hub {
                 let used = space.total.saturating_sub(space.free);
                 let walked =
                     self.store_pressure_memo.lock().unwrap_or_else(|e| e.into_inner()).walk;
-                let bound = if used <= cap / 10 * RELIEF {
-                    used
-                } else {
-                    match walked {
-                        Some((at, bytes, free)) if at.elapsed() < CHECK_EVERY => {
-                            bytes.saturating_add(free.saturating_sub(space.free))
-                        }
-                        _ => return None,
-                    }
-                };
+                // A walk at least every CHECK_EVERY, whatever the bound: on a compressing
+                // filesystem (btrfs zstd, ZFS lz4) or with clones the store's logical bytes can
+                // pass the disk's used bytes.
+                let (_, bytes, free) = walked.filter(|w| w.0.elapsed() < CHECK_EVERY)?;
+                let grown = bytes.saturating_add(free.saturating_sub(space.free));
+                let bound = if used <= cap / 10 * RELIEF { grown.min(used) } else { grown };
                 if bound > cap {
                     return None;
                 }

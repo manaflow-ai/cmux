@@ -604,9 +604,11 @@ async fn a_pass_parses_the_settings_file_once_not_once_per_chat() {
     let dir = tempfile::tempdir().unwrap();
     let settings = dir.path().join("cmux-next.json");
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+    // Written, then left alone past the two seconds a just-written file is read again in.
     let write = |text: &str| {
         std::fs::write(&settings, text).unwrap();
         std::fs::File::options().write(true).open(&settings).unwrap().set_modified(old).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2_100));
     };
     write("// settings\n{\"agents.promptCache\": \"5m\"}\n");
     // SAFETY: nextest runs this test alone in its process; nothing else reads the environment now.

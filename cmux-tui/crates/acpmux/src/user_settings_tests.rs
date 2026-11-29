@@ -75,24 +75,37 @@ fn the_kept_parse_follows_every_change_of_the_file() {
         std::fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
     };
     let stamp = || Stamp::of(&std::fs::metadata(&path).unwrap());
+    // Its change time is now (a time set back does not reach it): a stamp of then, as a file
+    // left alone for a minute has.
+    let aged = |s: Stamp| Stamp { changed: (s.changed.0 - 60, s.changed.1), ..s };
     let mut kept = Parsed(None);
 
     write(r#"{"a": 1}"#);
     kept.put(path.clone(), stamp(), &serde_json::json!({"a": 1}));
-    assert_eq!(kept.get(&path, stamp()), Some(serde_json::json!({"a": 1})), "an unchanged file");
-    assert_eq!(kept.get(&dir.join("other.json"), stamp()), None, "another file");
+    assert_eq!(
+        kept.get(&path, stamp()),
+        None,
+        "a time set back, its change time fresh, is not kept"
+    );
+    kept.put(path.clone(), aged(stamp()), &serde_json::json!({"a": 1}));
+    assert_eq!(
+        kept.get(&path, aged(stamp())),
+        Some(serde_json::json!({"a": 1})),
+        "an unchanged file"
+    );
+    assert_eq!(kept.get(&dir.join("other.json"), aged(stamp())), None, "another file");
 
     // The same length, its modification time put back: its change time still moved.
     std::thread::sleep(std::time::Duration::from_millis(20));
     write(r#"{"a": 2}"#);
-    assert_eq!(kept.get(&path, stamp()), None, "a write in place of the same length");
+    assert_eq!(kept.get(&path, aged(stamp())), None, "a write in place of the same length");
 
-    kept.put(path.clone(), stamp(), &serde_json::json!({"a": 2}));
+    kept.put(path.clone(), aged(stamp()), &serde_json::json!({"a": 2}));
     let replaced = dir.join("next.json");
     std::fs::write(&replaced, r#"{"a": 3}"#).unwrap();
     std::fs::File::options().write(true).open(&replaced).unwrap().set_modified(old).unwrap();
     std::fs::rename(&replaced, &path).unwrap();
-    assert_eq!(kept.get(&path, stamp()), None, "an atomic replace");
+    assert_eq!(kept.get(&path, aged(stamp())), None, "an atomic replace");
 
     std::fs::write(&path, r#"{"a": 4}"#).unwrap();
     kept.put(path.clone(), stamp(), &serde_json::json!({"a": 4}));
