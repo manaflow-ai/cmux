@@ -361,7 +361,7 @@ jobs:
         with:
           name: linux-fallback-${{ matrix.group }}
           path: linux-failed-${{ matrix.group }}.tsv
-          retention-days: 7
+          retention-days: 1
 
       - name: Save .build
         if: success() && steps.handoff.outputs.handed != '1' && steps.fleet-suites.outcome != 'success' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.build_cache.outputs.cache-hit != 'true'
@@ -454,6 +454,13 @@ jobs:
           path: handed
           merge-multiple: true
 
+      - name: Select Xcode
+        if: env.VIA_STEP != '1'
+        run: ./scripts/select-ci-xcode.sh
+
+      # CmuxMobileKit's binary target, Frameworks/CmuxMobileLinkFFI.xcframework, is gitignored; Linux strips it
+      # (CMUX_SWIFTPM_TARGET_LINUX), the Mac manifest needs it, so without it the rerun stopped at "does not contain
+      # a binary artifact" (run 45819272661). It comes from cmux-next-ios-kit.yml's caches (same keys), else is built.
       - name: Rerun the Linux failures on a fleet Mac
         if: env.VIA_STEP == '1'
         env:
@@ -512,13 +519,6 @@ jobs:
           exit "$status"
 
       # The runner path (CI_SWIFT_MAC_FALLBACK_STEP=0): this Mac runs every row itself.
-      - name: Select Xcode
-        if: env.VIA_STEP != '1'
-        run: ./scripts/select-ci-xcode.sh
-
-      # CmuxMobileKit's binary target, Frameworks/CmuxMobileLinkFFI.xcframework, is gitignored; Linux strips it
-      # (CMUX_SWIFTPM_TARGET_LINUX), the Mac manifest needs it, so without it the rerun stopped at "does not contain
-      # a binary artifact" (run 45819272661). It comes from cmux-next-ios-kit.yml's caches (same keys), else is built.
       - name: CmuxMobileLinkFFI.xcframework key
         id: xcf-key
         if: env.VIA_STEP != '1'
