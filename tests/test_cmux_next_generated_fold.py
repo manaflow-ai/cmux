@@ -234,7 +234,10 @@ class GeneratedFoldTest(unittest.TestCase):
         # The Mac job alone also waits on its own deciders (the base-red excuse and the Linux run it falls back from).
         own = {"generated-files-base-red", "generated-files-linux"}
         shared = [job for job in self.generated["needs"] if job not in own]
-        self.assertEqual(self.daemon["needs"], shared)
+        # The Mac daemon test also waits on its own decider: the ledger-admitted fleet step it skips behind on a
+        # pass or fail verdict (daemon-test-fleet, #67655). It folds no generated files, so the rest is the shared list.
+        self.assertEqual([job for job in self.daemon["needs"] if job != "daemon-test-fleet"], shared)
+        self.assertIn("daemon-test-fleet", self.daemon["needs"])
         # The Mac swift test also waits on its own decider: the build-fleet step it skips behind on a pass or fail
         # verdict (swift-test-fleet, #67294). It runs no test build and folds no generated files, so the shared
         # list is still exactly the rest.

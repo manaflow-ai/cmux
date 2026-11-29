@@ -428,6 +428,8 @@ NATIVE_SCRIPT_INPUTS = (
     # The Screen Sharing helper identity check sign-cmux-bundle.sh runs, and the stall bound
     # ensure-cef.sh wraps its CEF download in.
     "scripts/ci/check-screen-share-identity.sh", "scripts/ci/timeout.sh",
+    # pin-cmux-tui.sh (run by the app bundle build) sources the job deadline guard for its rate-limit waits.
+    "scripts/ci/job_deadline.sh",
     # The LAN cache fetch download-prebuilt-ghosttykit.sh tries before GitHub (#57515).
     "scripts/ci/lan_cache_fetch.py",
     # zig-fetch-all.sh seeds the Ghostty build from these locked archives and download helpers.
