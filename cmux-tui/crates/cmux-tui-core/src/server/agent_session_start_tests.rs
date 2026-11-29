@@ -22,6 +22,19 @@ fn an_owner_cloud_start_takes_the_persons_permission_mode() {
     assert_eq!(parsed("bypassPermissions").ok(), Some(false));
 }
 
+/// cmux#66059: a start that names Auto at `session/new` sends no `session/set_mode` (its 5 s wait was the
+/// whole `settle` of a new machine's start); one acpmux refuses is sent again with no mode.
+#[test]
+fn a_named_auto_start_is_sent_again_without_its_mode() {
+    let new = json!({"cwd": "/w", "mcpServers": [], "_meta": {"acpmux": {"mode": "auto", "harness": "claude"}}});
+    assert!(named_auto_mode(&new));
+    let plain = without_named_mode(new);
+    assert!(!named_auto_mode(&plain));
+    assert_eq!(plain.pointer("/_meta/acpmux/harness"), Some(&json!("claude")));
+    assert_eq!(plain.pointer("/_meta/acpmux/mode"), None);
+    assert!(!named_auto_mode(&json!({"_meta": {"acpmux": {"mode": "bypassPermissions"}}})));
+}
+
 /// Lawrence 2026-11-20: "we need to support auto mode for cloud mode for claude harness". A Claude
 /// chat on the caller's own Cloud VM with no pick, under the person's full-access level, moves to
 /// Claude Code's Auto once it started (it keeps Bypass permissions where Claude Code refuses Auto).
@@ -79,12 +92,15 @@ fn timings_name_each_phase_reached() {
         bind: Some(5),
         total: Some(1815),
         agent_home: Some(240),
+        session_new_warm: Some(false),
+        session_new_unshaped: Some("not_person".to_owned()),
         step: Some("bind"),
     };
     assert_eq!(
         all.wire(),
         json!({"keyed_gate": 1, "acpmux_connect": 2, "acpmux_started": true, "checks": 3,
-               "session_new": 1800, "settle": 4, "bind": 5, "total": 1815, "agent_home": 240})
+               "session_new": 1800, "settle": 4, "bind": 5, "total": 1815, "agent_home": 240,
+               "session_new_warm": false, "session_new_unshaped": "not_person"})
     );
     let gated = StartTimings { keyed_gate: Some(7), total: Some(7), ..Default::default() };
     assert_eq!(gated.wire(), json!({"keyed_gate": 7, "total": 7, "acpmux_started": false}));
@@ -245,6 +261,36 @@ fn a_bare_start_refusal_names_its_step() {
     assert_eq!(timings.refusal_data(Refusal::NeedsKeyedStart, Some(keyed.clone())), Some(keyed));
 }
 
+/// A start that lost acpmux (`unavailable`: the link closed, or acpmux was not back within the
+/// reconnect wait) or waited it out (`timeout`) names the phase as `data.step` and as a reason
+/// code the app prints beside the refusal's code, so the 2026-11-28T11:45Z production row, which
+/// read only "refused to start the agent chat (agent_session.unavailable)", says where.
+#[test]
+fn a_start_that_lost_acpmux_names_its_step() {
+    let mut timings = super::StartTimings::default();
+    assert_eq!(timings.refusal_data(Refusal::Unavailable, None), None);
+    timings.at("catalog");
+    assert_eq!(
+        timings.refusal_data(Refusal::Unavailable, None),
+        Some(json!({"step": "catalog", "reason": "acpmux_closed.catalog"}))
+    );
+    timings.at("session_new");
+    assert_eq!(
+        timings.refusal_data(Refusal::Timeout, None),
+        Some(json!({"step": "session_new", "reason": "acpmux_timeout.session_new"}))
+    );
+    let own = json!({"reason": "route.unavailable"});
+    assert_eq!(
+        timings.refusal_data(Refusal::Unavailable, Some(own)),
+        Some(json!({"step": "session_new", "reason": "route.unavailable"}))
+    );
+    let lost = timings.refusal_data(Refusal::Timeout, None).unwrap();
+    assert_eq!(
+        super::super::refusal_text(Refusal::Timeout, &lost),
+        "acpmux did not answer in time at session_new"
+    );
+}
+
 /// An agent the machine's acpmux catalog does not have (pi on a Cloud machine, whose image
 /// ships `pi` but not the `pi-acp` adapter acpmux runs it through) is refused as
 /// `harness_missing` naming it, never `not_asking`, which said the agent cannot ask first
@@ -285,6 +331,19 @@ fn a_start_whose_route_cannot_serve_it_names_the_route() {
         assert_eq!(refusal.code(), "agent_session.route_unavailable", "{reason}");
         assert_eq!(data, Some(json!({"reason": reason, "harness": "cmux"})), "{reason}");
     }
+    // The gate that refused rides along as a code; anything but a code is dropped.
+    let gated = LinkError::Rpc(
+        "x".into(),
+        json!({"reason": "route.unavailable", "gate": "claude.team.no_origin"}),
+    );
+    let StartRefused(_, data) = StartRefused::of_session_new(gated).naming(None);
+    assert_eq!(data, Some(json!({"reason": "route.unavailable", "gate": "claude.team.no_origin"})));
+    let prose = LinkError::Rpc(
+        "x".into(),
+        json!({"reason": "route.unavailable", "gate": "Some Text: /home/x"}),
+    );
+    let StartRefused(_, data) = StartRefused::of_session_new(prose).naming(None);
+    assert_eq!(data, Some(json!({"reason": "route.unavailable"})));
     let down = LinkError::Rpc("x".into(), json!({"reason": "route.unavailable"}));
     let StartRefused(refusal, data) = StartRefused::of_session_new(down).naming(None);
     assert_eq!(refusal, Refusal::RouteUnavailable);
@@ -426,4 +485,240 @@ fn the_agent_home_ask_is_one_line_with_no_fields() {
     assert_eq!(gone["code"], json!("agent_home.unreachable"));
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_dir(&dir);
+}
+
+/// `session_new_warm` reads acpmux's `startPool`: warm or cold, and nothing for any other answer.
+#[test]
+fn session_new_warm_reads_the_pool_answer() {
+    let of = |pool: Value| {
+        super::session_new_warm(
+            &json!({"sessionId": "s", "_meta": {"acpmux": {"startPool": pool}}}),
+        )
+    };
+    assert_eq!(of(json!("warm")), Some(true));
+    assert_eq!(of(json!("cold")), Some(false));
+    assert_eq!(of(json!("unshaped")), None);
+    assert_eq!(super::session_new_warm(&json!({"sessionId": "s"})), None);
+}
+
+/// `session_new_unshaped` names the pool rules an `unshaped` start failed, `unknown` when acpmux
+/// does not say or says something malformed, and nothing for a warm or cold start.
+#[test]
+fn session_new_unshaped_names_the_failed_pool_rule() {
+    let of = |acpmux: Value| {
+        super::session_new_unshaped(&json!({"sessionId": "s", "_meta": {"acpmux": acpmux}}))
+    };
+    let unshaped = |why: Value| of(json!({"startPool": "unshaped", "startPoolWhy": why}));
+    assert_eq!(unshaped(json!("not_person")).as_deref(), Some("not_person"));
+    let both = unshaped(json!("not_person,session_env"));
+    assert_eq!(both.as_deref(), Some("not_person,session_env"));
+    assert_eq!(unshaped(json!("Not Person!")).as_deref(), Some("unknown"));
+    assert_eq!(unshaped(json!(7)).as_deref(), Some("unknown"));
+    assert_eq!(of(json!({"startPool": "unshaped"})).as_deref(), Some("unknown"));
+    assert_eq!(of(json!({"startPool": "warm"})), None);
+    assert_eq!(of(json!({"startPool": "cold"})), None);
+    assert_eq!(super::session_new_unshaped(&json!({"sessionId": "s"})), None);
+}
+
+/// cloud-chat-replies-production, 2026-11-28 02:49Z: a chat started on a Cloud VM ran
+/// `background` (this daemon's unix socket proves no person to acpmux) and the gateway refused its
+/// turns from the interactive reserve with a 429. Every start on a Cloud machine, and a phone's,
+/// asks acpmux for `interactive`; a Mac's start leaves the class to acpmux's own person proof.
+#[test]
+fn a_cloud_start_asks_for_the_interactive_class() {
+    let tags = json!({"priority": "interactive"});
+    assert_eq!(person_priority_tags(true, false), Some(tags.clone()));
+    assert_eq!(person_priority_tags(false, true), Some(tags.clone()));
+    assert_eq!(person_priority_tags(true, true), Some(tags));
+    assert_eq!(person_priority_tags(false, false), None);
+}
+
+/// A fake acpmux on a unix socket: `initialize` lists `features`; the first `closes` calls of a
+/// method in `close_on` end their connection with no reply (a restart under them); every other
+/// call answers `{"sessionId": "s1"}` (or `{}`). Each request's method and createKey is noted.
+fn restarting_acpmux(
+    features: Value,
+    close_on: &'static str,
+    closes: usize,
+) -> (std::path::PathBuf, Arc<Mutex<Vec<(String, Option<String>)>>>) {
+    acpmux_restarting(features, close_on, closes, false)
+}
+
+/// [`restarting_acpmux`]; `typed`: each cut call is first answered with acpmux's stop refusal
+/// (`daemon.restarting`, retryable), as acpmux's own stop does (acpmux `shutdown_drain.rs`).
+fn acpmux_restarting(
+    features: Value,
+    close_on: &'static str,
+    closes: usize,
+    typed: bool,
+) -> (std::path::PathBuf, Arc<Mutex<Vec<(String, Option<String>)>>>) {
+    use std::io::{BufRead, BufReader, Write};
+    let dir = std::env::temp_dir().join(format!(
+        "ras-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("acpmux.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let seen: Arc<Mutex<Vec<(String, Option<String>)>>> = Arc::default();
+    let noted = seen.clone();
+    let closed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { return };
+            let (features, noted, closed) = (features.clone(), noted.clone(), closed.clone());
+            std::thread::spawn(move || {
+                let mut writer = stream.try_clone().unwrap();
+                for line in BufReader::new(stream).lines() {
+                    let Ok(line) = line else { return };
+                    let request: Value = serde_json::from_str(&line).unwrap();
+                    let method = request["method"].as_str().unwrap_or_default().to_owned();
+                    let key = request
+                        .pointer("/params/_meta/acpmux/createKey")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
+                    noted.lock().unwrap().push((method.clone(), key));
+                    if method == close_on
+                        && closed.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < closes
+                    {
+                        if typed {
+                            // acpmux's stop answers the call it cut, then hangs up.
+                            let cut = json!({"jsonrpc": "2.0", "id": request["id"], "error": {
+                                "code": -32000, "message": "acpmux is restarting",
+                                "data": {"reason": "daemon.restarting",
+                                    "errorKind": "daemon.restarting", "retryable": true}}});
+                            let _ = writeln!(writer, "{cut}");
+                        }
+                        let _ = writer.shutdown(std::net::Shutdown::Both);
+                        return;
+                    }
+                    let result = match method.as_str() {
+                        "initialize" => json!({"_meta": {"acpmux": {"features": features}}}),
+                        "session/new" => json!({"sessionId": "s1"}),
+                        _ => json!({"ok": true}),
+                    };
+                    let reply = json!({"jsonrpc": "2.0", "id": request["id"], "result": result});
+                    if writeln!(writer, "{reply}").is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    (path, seen)
+}
+
+fn creates(seen: &Mutex<Vec<(String, Option<String>)>>) -> Vec<Option<String>> {
+    seen.lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, _)| m == "session/new")
+        .map(|(_, k)| k.clone())
+        .collect()
+}
+
+/// cmux run 46175571694 (a Cloud spare's claude start, 2026-11-28 18:17Z): acpmux closed the
+/// start's link after the catalog read and the start refused `agent_session.unavailable` ("this
+/// daemon has no acpmux to attach to") at once. A `session/new` acpmux closed under is sent
+/// again on a new link with the same create key, so the acpmux that comes back answers with the
+/// one session (acpmux `hub/create_key.rs`).
+#[test]
+fn a_create_acpmux_closed_under_is_sent_again_with_its_key() {
+    let (socket, seen) = restarting_acpmux(json!(["createKey"]), "session/new", 1);
+    let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
+    let new = json!({"cwd": "/w", "mcpServers": [], "_meta": {"acpmux": {}}});
+    let until = Instant::now() + std::time::Duration::from_secs(30);
+    let created = super::create_session(&socket, &mut link, new, until).expect("created");
+    assert_eq!(created, json!({"sessionId": "s1"}));
+    let keys = creates(&seen);
+    assert_eq!(keys.len(), 2, "{keys:?}");
+    assert!(keys[0].is_some());
+    assert_eq!(keys[0], keys[1], "the resend names the first create's key");
+    let _ = std::fs::remove_file(&socket);
+}
+
+/// An acpmux that keeps no create keys is never sent a create again (it could make a second
+/// agent): the close stays the start's refusal, as before.
+#[test]
+fn a_create_without_create_keys_is_not_sent_again() {
+    let (socket, seen) = restarting_acpmux(json!([]), "session/new", 1);
+    let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
+    let new = json!({"cwd": "/w", "mcpServers": [], "_meta": {"acpmux": {}}});
+    let until = Instant::now() + std::time::Duration::from_secs(30);
+    let created = super::create_session(&socket, &mut link, new, until);
+    assert_eq!(created, Err(LinkError::Closed));
+    assert_eq!(creates(&seen), vec![None]);
+    let _ = std::fs::remove_file(&socket);
+}
+
+/// The checks before the agent (the mode table, the trust answer) ask again on a new link when
+/// acpmux closed under them, as the catalog read already did.
+#[test]
+fn a_check_acpmux_closed_under_is_asked_again() {
+    let (socket, seen) = restarting_acpmux(json!([]), "_acpmux/web_modes", 1);
+    let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
+    let until = Instant::now() + std::time::Duration::from_secs(30);
+    let table = super::ask_again(&socket, &mut link, until, "_acpmux/web_modes", json!({}));
+    assert_eq!(table, Ok(json!({"ok": true})));
+    let asked = seen.lock().unwrap().iter().filter(|(m, _)| m == "_acpmux/web_modes").count();
+    assert_eq!(asked, 2);
+    let _ = std::fs::remove_file(&socket);
+}
+
+/// The staging Cloud chat proof (cmux run 46167191461, 2026-11-28): acpmux's stop answered the
+/// start's `session/new` `daemon.restarting` (retryable) before it hung up, and the start
+/// refused. The typed answer is a restart like a close: sent again with the same create key.
+#[test]
+fn a_create_acpmux_stop_answered_restarting_is_sent_again_with_its_key() {
+    let (socket, seen) = acpmux_restarting(json!(["createKey"]), "session/new", 1, true);
+    let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
+    let new = json!({"cwd": "/w", "mcpServers": [], "_meta": {"acpmux": {}}});
+    let until = Instant::now() + std::time::Duration::from_secs(30);
+    let created = super::create_session(&socket, &mut link, new, until).expect("created");
+    assert_eq!(created, json!({"sessionId": "s1"}));
+    let keys = creates(&seen);
+    assert_eq!(keys.len(), 2, "{keys:?}");
+    assert!(keys[0].is_some());
+    assert_eq!(keys[0], keys[1], "the resend names the first create's key");
+    let _ = std::fs::remove_file(&socket);
+}
+
+/// Without create keys the typed restart answer stays the refusal: a resend could make two.
+#[test]
+fn a_create_stop_answered_restarting_without_keys_is_not_sent_again() {
+    let (socket, seen) = acpmux_restarting(json!([]), "session/new", 1, true);
+    let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
+    let new = json!({"cwd": "/w", "mcpServers": [], "_meta": {"acpmux": {}}});
+    let until = Instant::now() + std::time::Duration::from_secs(30);
+    let created = super::create_session(&socket, &mut link, new, until);
+    assert!(matches!(created, Err(LinkError::Rpc(..))), "{created:?}");
+    assert_eq!(creates(&seen), vec![None]);
+    let _ = std::fs::remove_file(&socket);
+}
+
+/// A check acpmux's stop answered `daemon.restarting` is asked again on a new link too.
+#[test]
+fn a_check_stop_answered_restarting_is_asked_again() {
+    let (socket, seen) = acpmux_restarting(json!([]), "_acpmux/web_modes", 1, true);
+    let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
+    let until = Instant::now() + std::time::Duration::from_secs(30);
+    let table = super::ask_again(&socket, &mut link, until, "_acpmux/web_modes", json!({}));
+    assert_eq!(table, Ok(json!({"ok": true})));
+    let asked = seen.lock().unwrap().iter().filter(|(m, _)| m == "_acpmux/web_modes").count();
+    assert_eq!(asked, 2);
+    let _ = std::fs::remove_file(&socket);
+}
+
+/// A start acpmux went away in names its phase, so the next such refusal says where.
+#[test]
+fn an_unavailable_start_names_its_step() {
+    let mut timings = super::StartTimings::default();
+    timings.at("trust");
+    let data = timings.refusal_data(Refusal::Unavailable, None).expect("a step");
+    assert_eq!(data, json!({"step": "trust", "reason": "acpmux_closed.trust"}));
+    assert_eq!(
+        super::super::refusal_text(Refusal::Unavailable, &data),
+        "this daemon has no acpmux to attach to at trust"
+    );
 }

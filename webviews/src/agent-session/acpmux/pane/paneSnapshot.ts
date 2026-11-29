@@ -1,3 +1,4 @@
+import { chatOpenRefusal } from "../chatUnavailable";
 import { registerViewBridge } from "./viewBridges";
 import { startDevMotionAudit } from "../devMotionAudit";
 import { openFork, openInOwnTab } from "../conversation/openFork";
@@ -5,6 +6,7 @@ import React from "react";
 import { restoreForkSource } from "../handoff/restoreForkSource";
 import type { QueryClient } from "@tanstack/react-query";
 import type { AcpmuxRow, AcpmuxSnapshot, QueueEdit } from "../model";
+import type { RowsStore } from "./rowsStore";
 import {
   AcpmuxDirectClient,
   type AcpmuxHostConfig,
@@ -32,7 +34,7 @@ import type { CloudStartPick } from "../newtab/draftFolder";
 import { configurationSessionMatches, pickEffort } from "../configurationActions";
 import { rememberRecentFolders } from "../newtab/recentProject";
 import { publishWarmNewTab } from "../newtab/warmSnapshot";
-import { drawPaneSnapshot, type PendingPaneDraw } from "../paneSnapshotLane";
+import { drawPaneSnapshot, drawsAtOnce, type PendingPaneDraw, keepDrawnMembers } from "../paneSnapshotLane";
 import { setBookmarkTransport } from "../threadMinimap/bookmarks";
 import { setSavedPromptsTransport } from "../savedPrompts";
 import { setStashTab, setStashTransport } from "../composer/draftStash";
@@ -67,10 +69,10 @@ import { perfReporter } from "../perfReporter";
 import { frameTally } from "../conversation/frameTally";
 import { reconciledProject } from "../newtab/startHint";
 import { streamingRow, streamingRowBlocked } from "../streamingRow";
-import { liveToolOutput, toolOutputOnly } from "../liveToolOutput";
-import { liveThought, thoughtOnly } from "../liveThought";
+import { liveToolOutput, sameButRows, toolOutputOnly } from "../liveToolOutput";
+import { liveThought, thoughtMiss, thoughtOnly } from "../liveThought";
 import { changeHidden } from "../drawnRows";
-import { callOnly, liveCallLine, setLiveLine } from "../liveCallLine";
+import { callMiss, callOnly, callOnlyMiss, liveCallLine, setLiveLine, setOpenRows } from "../liveCallLine";
 import { liveSummary, usageOnly } from "../liveSummary";
 import { hiddenReply, hiddenReplyOnly } from "../hiddenReply";
 import { pageLanes } from "../schedule/lanes";
@@ -138,6 +140,7 @@ import {
   wakeSubagentDrafts,
 } from "../subagents/subagentDrafts";
 import { type CloudStartProgress, cloudStartPushed } from "../cloudStartProgress";
+import { cloudStartEndPushed, readCloudStartResume, resumedCloudStart } from "../cloudStartResume";
 import { configureQuickActions } from "../header/quickActions";
 import { configureNativeSidebarPreviewVariant, configureSidebarPreviewVariant } from "../sidebarPreview";
 import { handoffTurns } from "../cloudHandoffTurn";
@@ -155,10 +158,10 @@ import {
   lostRetryDelay,
   nextRetryDelay,
   offersAcpmuxRestart,
-  hostPlannedRestart,
   quickRetry,
   readHostRestoring,
   troubleSinceAfterLoss,
+  hostPlannedRestart,
   hostRetryStep,
   HOST_WAKE_EVENTS,
   hostWakeAsks,
@@ -167,14 +170,14 @@ import {
   RETRY_FIRST_MS,
 } from "../hostRetry";
 import {
+  acpmuxSendsReady,
   heldStartStop,
   sendsHeldForHost,
   untilHostAnswers,
-  acpmuxSendsReady,
   pageClientLink,
   paneSends,
 } from "../sendWhenReady";
-import { revealedSubagent, SUBAGENT_REVEAL } from "../subagents/subagentPanes";
+import { paneReveal } from "../subagents/subagentPanes";
 import { newChatFolder } from "../startFolderModel";
 import { dismissPlanScopeDrift, keepPlanScopeArea } from "../planScopeDriftStore";
 import { setPaneNotices } from "../paneNoticeStore";
@@ -210,7 +213,9 @@ import type { ShownChrome } from "../shownChrome";
 import { applyPaneTheme, applyPaneThemeCSS } from "../paneTheme";
 import { dismissFocusRing } from "../../../ui/focusModality";
 import { focusRoute } from "../../../ui/focusRoute";
-import { currentRegistry, NEW_TAB_CLOSE_EVENT, streamedOnly } from "../App";
+import { NEW_TAB_CLOSE_EVENT } from "../App";
+import { currentRegistry } from "../currentRegistry";
+import { streamedOnly } from "../streamedOnly";
 import {
   failedRowIds,
   heldGoesAfterTrust,
@@ -384,7 +389,7 @@ export type PaneSnapshotArgs = {
   }>;
   opensSideSessionsRef: React.RefObject<boolean>;
   promptLanded: React.RefObject<() => void>;
-  rowsRef: React.RefObject<readonly AcpmuxRow[]>;
+  rowsRef: RowsStore;
   drawnSnapshot: React.RefObject<AcpmuxSnapshot | undefined>;
   receivedSnapshot: React.RefObject<AcpmuxSnapshot | undefined>;
   toolOutputEpoch: React.RefObject<number>;
@@ -436,6 +441,9 @@ export type PaneSnapshotArgs = {
   /// When the pane's trouble began (`troubleSince` below): bounds the bare "Reconnecting…".
   setHostTroubleSince: React.Dispatch<React.SetStateAction<number | undefined>>;
   setHostRestoring: React.Dispatch<React.SetStateAction<HostRestoring | undefined>>;
+  /// The chat's Cloud machine is paused (cloudSleep.ts `cloudChatAsleep`), read at each failure: the
+  /// loop rests instead of asking again (hostRetry.ts `rest`), and the machine's wake asks.
+  cloudAsleep: React.RefObject<boolean>;
   runPendingAdoption: React.RefObject<() => void>;
   freshRef: React.RefObject<boolean>;
   inheritedFolderRef: React.MutableRefObject<string | undefined>;
@@ -582,6 +590,7 @@ export function paneSnapshotEffect({
   setLinkDown,
   setHostTroubleSince,
   setHostRestoring,
+  cloudAsleep,
   runPendingAdoption,
   freshRef,
   inheritedFolderRef,
@@ -767,7 +776,12 @@ export function paneSnapshotEffect({
       setShortcuts(readShortcuts(labels));
     },
     cloudStartProgress(push) {
-      setCloudStart((current) => cloudStartPushed(current, push));
+      // A start's end the host pushes ends only a start this page did not send (cloudStartResume.ts); the
+      // sending page ends its start with its own answer.
+      setCloudStart((current) => {
+        const ended = cloudStartEndPushed(current, push);
+        return ended.ended ? ended.next : cloudStartPushed(current, push);
+      });
     },
     applyPreview(on) {
       // The environment picker, Cloud (Move to Cloud, the account's Cloud machines) and Sandboxed
@@ -924,7 +938,12 @@ export function paneSnapshotEffect({
   /// is a transition a key can go before, unless it answers what the person just did or opens
   /// another chat (paneSnapshotLane.ts), or the live line ran ahead of a pass that drew the pane's
   /// older rows (`urgent`, liveCallLine.ts `flush`).
+  /// The client's snapshot the pane's last redraw stood for: while the one before the newest is it,
+  /// no bypass store (the streaming row, the live summary, ...) drew past the pane, so a newest that
+  /// holds the same data as the drawn one has nothing to redraw (paneSnapshotLane.ts `keepDrawnMembers`).
+  let drawnReceived: AcpmuxSnapshot | undefined;
   const redrawPane = (next: AcpmuxSnapshot, urgent: boolean) => {
+    drawnReceived = receivedSnapshot.current;
     streamingRow.clear();
     liveSummary.clear();
     toolOutputEpoch.current = liveToolOutput.redraw();
@@ -947,6 +966,119 @@ export function paneSnapshotEffect({
     if (!urgent) return drawPaneSnapshot(drewBefore, next, pendingPaneDraw, draw);
     pendingPaneDraw.drew(next, true);
     draw();
+  };
+  /// A record the client emitted (`next`), after the pane published its rows: the row, line or
+  /// overlay that draws what moved, else the pane again (`redrawPane`).
+  const drawRecord = (next: AcpmuxSnapshot) => {
+    // Only the streaming reply's text grew: its row draws it (streamingRow.ts); the pane,
+    // the composer and Session Info keep the snapshot they drew.
+    const drawn = drawnSnapshot.current;
+    const received = receivedSnapshot.current;
+    receivedSnapshot.current = next;
+    // The replay bench's per-kind table: records whose one changed row is hidden under the
+    // running turn's closed fold, and those that still redraw the pane (drawnRows.ts).
+    const hiddenChange = acpmuxPerf.enabled && received !== undefined && changeHidden(received, next);
+    if (hiddenChange) acpmuxPerf.render("record:row-hidden");
+    const at = drawn ? streamedOnly(drawn, next) : -1;
+    if (drawn && at >= 0) {
+      streamingRow.set(next.rows[at]!, drawn.rows[at]!);
+      liveCallLine.follow(received, next);
+      return;
+    }
+    // Only a background turn's reply grew while its line hides it (hiddenReply.ts): no row
+    // anyone sees changed; the pane, the transcript and the composer keep what they drew.
+    const hidden = drawn ? hiddenReplyOnly(drawn, next) : -1;
+    if (drawn && hidden >= 0) {
+      hiddenReply.set(next, hidden);
+      liveCallLine.follow(received, next);
+      return;
+    }
+    // Only a running command's output grew: the row that draws it reads it
+    // (liveToolOutput.ts); the pane, its header and Session Info keep what they drew.
+    // Not while the pane's own draw is pending (paneSnapshotLane.ts `PendingPaneDraw`).
+    const call =
+      drawn && received && !streamingRowBlocked() && !pendingPaneDraw.pending
+        ? toolOutputOnly(received, next)
+        : undefined;
+    if (call) {
+      liveToolOutput.set(call.id, call.output, call.before);
+      liveCallLine.follow(received, next);
+      return;
+    }
+    // Only a thought grew: the row that draws it reads it (liveThought.ts).
+    const thought =
+      drawn && received && !streamingRowBlocked()
+        ? thoughtOnly(received, next, pendingPaneDraw.pending ? drawn.rows : undefined)
+        : undefined;
+    if (thought) {
+      liveThought.set(thought.id, thought.before, thought.after);
+      liveCallLine.follow(received, next);
+      return;
+    }
+    // Only a quiet call under the running turn's closed fold started or ended: the live line
+    // reads it (liveCallLine.ts); the pane, the transcript and the composer keep what they drew.
+    const line =
+      drawn && received && !streamingRowBlocked() && !pendingPaneDraw.pending
+        ? callOnly(received, next, rowsRef.readersFollow)
+        : undefined;
+    if (line) {
+      setOpenRows(line.rows);
+      setLiveLine(line.line);
+      return;
+    }
+    // Only the usage numbers moved (the context count, usage, time breakdown): the parts that
+    // draw them read them (liveSummary.ts); the pane, transcript and header keep what they drew.
+    if (drawn && !pendingPaneDraw.pending && usageOnly(drawn, next)) {
+      liveSummary.set(drawn.summary!, next.summary!);
+      liveCallLine.follow(received, next);
+      return;
+    }
+    // Nothing the pane draws moved: the same rows, and every other value the same or only the
+    // streamed record kind the client emitted for (liveToolOutput.ts `sameButRows`). Before,
+    // each such record redrew the whole pane: 35 a replay window under load (bench
+    // replay-under-load RENDERS=1, `redraw:none` and `redraw:connection`; goal renderer-main-busy).
+    if (received && !pendingPaneDraw.pending && next.rows === received.rows && sameButRows(received, next)) {
+      if (acpmuxPerf.enabled) acpmuxPerf.render("record:no-change");
+      liveCallLine.follow(received, next);
+      return;
+    }
+    // A draw still pending, and this one need not draw at once: the newest owed draws once it
+    // commits, through the bypasses above from what it drew (paneSnapshotLane.ts `PendingPaneDraw`).
+    const pendingBase = drawnSnapshot.current;
+    if (pendingPaneDraw.pending && pendingBase && !drawsAtOnce(pendingBase, next)) {
+      if (acpmuxPerf.enabled) acpmuxPerf.render("record:owed");
+      pendingPaneDraw.owe(replayOwed);
+      return;
+    }
+    if (hiddenChange) acpmuxPerf.render("pane:row-hidden");
+    if (acpmuxPerf.enabled && received) {
+      const cause = redrawCause(received, next);
+      acpmuxPerf.render(`redraw:${cause}`);
+      if (cause.includes("rows(+0,1:activity)")) {
+        const miss = `${callMiss(received, next)}|follow=${rowsRef.readersFollow}|${streamingRowBlocked() ? "blocked" : pendingPaneDraw.pending ? "pending" : callOnlyMiss()}`;
+        acpmuxPerf.render(`miss:${miss}`);
+        if (miss.includes("thought/")) acpmuxPerf.render(`thought:${thoughtMiss(received, next)}`);
+      }
+    }
+    // Nothing the pane draws changed: no redraw, and the members that hold the same data keep
+    // the drawn objects, so a redraw rebuilds only what changed.
+    // While a bypass store drew past the pane, it redraws even so: the redraw clears that store.
+    const steady = drawn ? keepDrawnMembers(drawn, next) : next;
+    if (steady === drawn && received === drawnReceived) {
+      drawnReceived = next;
+      acpmuxPerf.render("pane:same-snapshot");
+      return;
+    }
+    redrawPane(steady === drawn ? next : steady, false);
+  };
+  /// The pending draw committed: the newest record since, told from what that draw drew.
+  const replayOwed = () => {
+    const newest = receivedSnapshot.current;
+    const base = drawnSnapshot.current;
+    if (cancelled || !newest || !base || newest === base) return;
+    if (acpmuxPerf.enabled) acpmuxPerf.render("record:replayed");
+    receivedSnapshot.current = base;
+    drawRecord(newest);
   };
   // A pass drew the running turn from the pane's older rows while its line ran ahead on hidden
   // calls (liveCallLine.ts): the client's newest snapshot, at once.
@@ -994,6 +1126,20 @@ export function paneSnapshotEffect({
   let stopped = false;
   /// The host's `acpmux-daemon-answered` already asked once in this slow spell (hostRetry.ts `hostWakeAsks`).
   let answerSpent = false;
+  /// The chat's Cloud machine is paused (hostRetry.ts `rest`, cloudSleep.ts): no timer asks again and
+  /// nothing is said. The chat keeps the rows it shows; the machine's wake asks again (`retryHost`).
+  const restAsleep = () => {
+    stopped = true;
+    // A rest is no trouble: the machine's wake starts a fresh recovery, with its own quick asks and
+    // deadlines, not one already past its bound from before the pause (else its first failed ask
+    // would stop the loop for good and say the failure at once).
+    failingSince = undefined;
+    troubleSince = undefined;
+    retryDelay = RETRY_FIRST_MS;
+    setHostTroubleSince(undefined);
+    setLinkDown(false);
+    setHostErrorShown(false);
+  };
   /// The user asked to retry while an attempt was in flight; run a full one when it ends.
   let retryPending = false;
   // A seeded first prompt (onboarding's first task). Swift hands it out once, so it is kept
@@ -1055,6 +1201,7 @@ export function paneSnapshotEffect({
     // its identity, without unmounting ComposerContext and losing a pending machine selection.
     reconnectingRef.current = true;
     cloudTypingPrewarm.reset();
+    let requestedSession: string | undefined;
     // A `reconnect` only looks for a daemon; after its definite refusal this ask starts one (`startOnAsk`).
     const asksReconnect = reconnect && !startOnAsk;
     startOnAsk = false;
@@ -1085,6 +1232,8 @@ export function paneSnapshotEffect({
         linkScheme?: unknown;
         sessionMustExist?: boolean;
         revealTurn?: unknown;
+        /// The subagent this tab's last page showed (AgentPaneShownSubagent.swift), for a fresh page.
+        subagentPane?: unknown;
         wake?: unknown;
         chooseFolder?: boolean;
         folderNeeded?: { reason?: unknown };
@@ -1107,6 +1256,8 @@ export function paneSnapshotEffect({
         /// Another chat's `/side --on cloud` or `/cd --on cloud` opened this tab (commandPlace.ts).
         cloudStartHandoff?: unknown;
         autoCloudStartKey?: string;
+        /// A Cloud start an earlier page of this pane sent, running or ended unseen (cloudStartResume.ts).
+        cloudStartResume?: unknown;
         model?: unknown;
         sandboxState?: unknown;
         /// The tab this page is (AgentPaneHandshake `tab`); an older app sends none.
@@ -1118,10 +1269,11 @@ export function paneSnapshotEffect({
       // What another chat handed this new Cloud chat, by its token, read once (commandPlace.ts).
       const received = receiveHandedCloudStart(answered, reconnect, handoffStore(), Date.now());
       const host = received.host;
+      requestedSession = host.sessionId;
       if (received.folder) setHandedFolder(received.folder);
       // A started Cloud chat's pick of another agent: this new Cloud chat's Cloud send starts on it
       // (cloudAgentPick.ts), and this Mac's own remembered pick stays as it was (cmux#51731).
-      if (received.agent) holdCloudAgentPick(received.agent);
+      if (received.agent) holdCloudAgentPick({ ...received.agent, handed: true });
       // Before anything draws the chat: its Session Info is this tab's, not another tab's of the chat.
       if (typeof host.tab === "string" && host.tab) {
         setSessionInfoTab(host.tab);
@@ -1131,16 +1283,21 @@ export function paneSnapshotEffect({
       // are the subagent's from the first frame, not the chat's until the client connects (the 41 px
       // composer drop and 40 to 28 px header of a subagent opening into a split, Leo 2026-11-22:
       // "they need to be able to load faster and without layout shifts"). The reveal after connect
-      // runs again and changes nothing. A page built again after its hidden one let go (the person
-      // left the workspace) gets no reveal: the wake state says which subagent the pane showed, so it
-      // never comes back as the chat's own pane.
-      const wokenPane = !reconnect ? readWake(host.wake)?.subagentPane : undefined;
-      if (typeof host.revealTurn === "string" && revealedSubagent(host.revealTurn) !== undefined)
-        revealRef.current(host.revealTurn);
-      else if (wokenPane !== undefined) revealRef.current(SUBAGENT_REVEAL + wokenPane);
+      // runs again and changes nothing. A page built again (its hidden one let go, a crash, a reload)
+      // gets no reveal: the wake state, else the host (`subagentPane`), says which subagent the pane
+      // showed, so it never comes back as the chat's own pane (subagentPanes.ts `paneReveal`).
+      const subagentReveal = paneReveal(
+        host.revealTurn,
+        !reconnect ? { woken: readWake(host.wake)?.subagentPane, shown: host.subagentPane } : undefined,
+      );
+      if (subagentReveal !== undefined) revealRef.current(subagentReveal);
       acpmuxPerf.markAgent("handshakeReady");
       acpmuxPerf.markLaunch("handshakeReady");
       if (typeof host.autoCloudStartKey === "string") setAutoCloudStartKey(host.autoCloudStartKey);
+      // A page built again while its pane's Cloud start ran shows that start, never an empty New Tab with the
+      // prompt gone (a health reload of a page that stopped answering, a hibernated page shown again).
+      const resume = !reconnect ? readCloudStartResume(host.cloudStartResume) : undefined;
+      if (resume) setCloudStart((current) => resumedCloudStart(current, resume));
       setCloudTeamMachine(host.cloudTeamMachine === true);
       const turnRewind =
         Array.isArray(host.cloudTurnRewind) && host.cloudTurnRewind.every((id) => typeof id === "string")
@@ -1374,70 +1531,7 @@ export function paneSnapshotEffect({
               { durable: true },
             );
           }
-          // Only the streaming reply's text grew: its row draws it (streamingRow.ts); the pane,
-          // the composer and Session Info keep the snapshot they drew.
-          const drawn = drawnSnapshot.current;
-          const received = receivedSnapshot.current;
-          receivedSnapshot.current = next;
-          // The replay bench's per-kind table: records whose one changed row is hidden under the
-          // running turn's closed fold, and those that still redraw the pane (drawnRows.ts).
-          const hiddenChange = acpmuxPerf.enabled && received !== undefined && changeHidden(received, next);
-          if (hiddenChange) acpmuxPerf.render("record:row-hidden");
-          const at = drawn ? streamedOnly(drawn, next) : -1;
-          if (drawn && at >= 0) {
-            streamingRow.set(next.rows[at]!, drawn.rows[at]!);
-            liveCallLine.follow(received, next);
-            return;
-          }
-          // Only a background turn's reply grew while its line hides it (hiddenReply.ts): no row
-          // anyone sees changed; the pane, the transcript and the composer keep what they drew.
-          const hidden = drawn ? hiddenReplyOnly(drawn, next) : -1;
-          if (drawn && hidden >= 0) {
-            hiddenReply.set(next, hidden);
-            liveCallLine.follow(received, next);
-            return;
-          }
-          // Only a running command's output grew: the row that draws it reads it
-          // (liveToolOutput.ts); the pane, its header and Session Info keep what they drew.
-          // Not while the pane's own draw is pending (paneSnapshotLane.ts `PendingPaneDraw`).
-          const call =
-            drawn && received && !streamingRowBlocked() && !pendingPaneDraw.pending
-              ? toolOutputOnly(received, next)
-              : undefined;
-          if (call) {
-            liveToolOutput.set(call.id, call.output, call.before);
-            liveCallLine.follow(received, next);
-            return;
-          }
-          // Only a thought grew: the row that draws it reads it (liveThought.ts).
-          const thought =
-            drawn && received && !streamingRowBlocked() && !pendingPaneDraw.pending
-              ? thoughtOnly(received, next)
-              : undefined;
-          if (thought) {
-            liveThought.set(thought.id, thought.before, thought.after);
-            liveCallLine.follow(received, next);
-            return;
-          }
-          // Only a quiet call under the running turn's closed fold started or ended: the live line
-          // reads it (liveCallLine.ts); the pane, the transcript and the composer keep what they drew.
-          const line =
-            drawn && received && !streamingRowBlocked() && !pendingPaneDraw.pending
-              ? callOnly(received, next)
-              : undefined;
-          if (line) {
-            setLiveLine(line.line);
-            return;
-          }
-          // Only the usage numbers moved (the context count, usage, time breakdown): the parts that
-          // draw them read them (liveSummary.ts); the pane, transcript and header keep what they drew.
-          if (drawn && !pendingPaneDraw.pending && usageOnly(drawn, next)) {
-            liveSummary.set(drawn.summary!, next.summary!);
-            liveCallLine.follow(received, next);
-            return;
-          }
-          if (hiddenChange) acpmuxPerf.render("pane:row-hidden");
-          redrawPane(next, false);
+          drawRecord(next);
         },
         () => {
           // The daemon went away. Ask Swift again: a restarted daemon has a new port and token.
@@ -1471,7 +1565,12 @@ export function paneSnapshotEffect({
             troubleForMs: failingSince - troubleSince,
             upForMs: failingSince - connectedAt,
             waitMs: lost.wait,
+            asleep: cloudAsleep.current === true,
           });
+          if (step.kind === "rest") {
+            restAsleep();
+            return;
+          }
           stopped = step.kind === "retry" && step.slow === true;
           if (step.kind === "stop") return;
           retryTimer = window.setTimeout(() => void connectHost(), jitteredDelay(step.waitMs));
@@ -3103,6 +3202,21 @@ export function paneSnapshotEffect({
     } catch (error) {
       if (!cancelled) {
         acpWire.lifecycle("handshake failed", { message: String(error) });
+        const refusal = chatOpenRefusal(error);
+        if (requestedSession && refusal) {
+          const refused = {
+            ...emptySnapshot(),
+            connection: "failed",
+            missingSession: requestedSession,
+            openRefusal: refusal,
+          };
+          snapshotRef.current = refused;
+          setSnapshot(refused);
+          setHostError(undefined);
+          setHostErrorShown(false);
+          setAwaitsChat(false);
+          return;
+        }
         setSnapshot((current) => ({ ...current, connection: `connecting: ${String(error)}` }));
         // A chat too large to open says so in plain words; the reply's byte count stays in the log.
         const tooLarge = hostRefusedTooLarge(error);
@@ -3143,8 +3257,15 @@ export function paneSnapshotEffect({
         // is asked to start at once. Only a chat too large to open waits for the line's Retry.
         const step = startsNext
           ? { kind: "retry" as const, waitMs: RETRY_FIRST_MS }
-          : hostRetryStep({ error, troubleForMs: Date.now() - troubleSince, waitMs: retryDelay });
+          : hostRetryStep({
+              error,
+              troubleForMs: Date.now() - troubleSince,
+              waitMs: retryDelay,
+              asleep: cloudAsleep.current === true,
+            });
         stopped = step.kind === "retry" && step.slow === true;
+        // A paused Cloud machine's chat rests (cmux#57136): no timer, nothing said.
+        if (step.kind === "rest") restAsleep();
         if (step.kind === "retry" && restartGate.mayAsk()) {
           retryTimer = window.setTimeout(() => void connectHost(), jitteredDelay(step.waitMs));
           retryDelay = nextRetryDelay(
@@ -3201,7 +3322,8 @@ export function paneSnapshotEffect({
   const wake = (event: Event) => {
     if (cancelled || !restartGate.mayAsk() || directClient.current) return;
     const hidden = document.visibilityState === "hidden";
-    if (!hostWakeAsks({ event: event.type, stopped, connecting, hidden, answerSpent })) return;
+    const asleep = cloudAsleep.current === true;
+    if (!hostWakeAsks({ event: event.type, stopped, connecting, hidden, answerSpent, asleep })) return;
     answerSpent = event.type === "acpmux-daemon-answered";
     if (retryTimer !== undefined) window.clearTimeout(retryTimer);
     retryTimer = undefined;
@@ -3213,6 +3335,7 @@ export function paneSnapshotEffect({
   return () => {
     cancelled = true;
     unregisterLineFlush();
+    pendingPaneDraw.forget();
     unregisterHiddenFlush();
     unregisterViewBridge?.();
     for (const name of HOST_WAKE_EVENTS.document) document.removeEventListener(name, wake);
@@ -3234,4 +3357,30 @@ export function paneSnapshotEffect({
     pageClientLink.ended();
     notifyDraftActionsChanged();
   };
+}
+
+/// Why a record redrew the pane, for the replay bench's RENDERS table (perf on only): the snapshot's
+/// fields that changed by identity, and for the rows how many rows and of which kinds.
+function redrawCause(before: AcpmuxSnapshot, after: AcpmuxSnapshot): string {
+  const a = before as unknown as Record<string, unknown>;
+  const b = after as unknown as Record<string, unknown>;
+  const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((key) => !Object.is(a[key], b[key]));
+  const parts = keys
+    .filter((key) => key !== "rows")
+    .sort()
+    .map((key) => (key === "connection" ? `connection(${String(a[key])}>${String(b[key])})` : key));
+  if (keys.includes("rows")) {
+    const kinds = new Set<string>();
+    let changed = 0;
+    const n = Math.max(before.rows.length, after.rows.length);
+    for (let i = 0; i < n; i++) {
+      if (before.rows[i] === after.rows[i]) continue;
+      changed++;
+      kinds.add(after.rows[i]?.kind ?? "gone");
+    }
+    parts.push(
+      `rows(${after.rows.length - before.rows.length >= 0 ? "+" : ""}${after.rows.length - before.rows.length},${changed > 3 ? "4+" : changed}:${[...kinds].sort().join("|")})`,
+    );
+  }
+  return parts.join(",") || "none";
 }

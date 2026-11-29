@@ -11,6 +11,25 @@ Design: plans/cmux-next/ios-testflight-builder-DESIGN.md.
   ios_internal_builder.py status [--json]                print the last tick
 """
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 
 import argparse
 import dataclasses
@@ -282,7 +301,7 @@ def _gh_api(args: list[str], runner=subprocess.run, sleep=time.sleep, attempts: 
             wait = 10 * 2 ** attempt  # 10 s, 20 s, 40 s: inside a secondary limit's usual window
             print(f"::warning::gh api {args[0]}: {detail}; retry {attempt + 1}/{attempts - 1} in {wait}s",
                   file=sys.stderr)
-            sleep(wait)
+            job_deadline.sleep(wait, "gh api (rate limit)", sleep=sleep)
     raise GitHubUnavailable(detail)
 
 
@@ -325,7 +344,7 @@ def with_api_wait(read, budget: dt.timedelta, what: str, runner=subprocess.run, 
             wait = min(left, API_WAIT_STEP_S if reset is None else reset + 5)
             print(f"::warning::GitHub API unavailable for {what}: {str(error)[:200]}; trying again in {int(wait)}s "
                   f"({int(left)}s of {int(budget.total_seconds())}s left)")
-            sleep(wait)
+            job_deadline.sleep(wait, "GitHub read (rate limit)", sleep=sleep)
     raise GitHubUnavailable(f"{what}: gave up after 10000 tries")
 
 
@@ -518,12 +537,13 @@ def _dispatch_once(args: list[str], runner, sleep):
 
 
 def cmd_dispatch(sha: str, base: str, runner=subprocess.run, sleep=time.sleep, clock=time.time,
-                 api_wait: dt.timedelta = DISPATCH_API_WAIT) -> int:
+                 api_wait: dt.timedelta = DISPATCH_API_WAIT, submittable: bool = False) -> int:
     """Dispatch BUILD_WORKFLOW on BUILDER_REF for `sha`, waiting out a spent or failing API like the plan does
-    (a bare `gh workflow run` meets the same limit and loses the head the plan just picked)."""
+    (a bare `gh workflow run` meets the same limit and loses the head the plan just picked). `submittable`: the
+    build App Review may take, gated as an internal-submission (the builder's own input; nightlies leave it off)."""
     args = ["-X", "POST", f"repos/{REPO}/actions/workflows/{Path(BUILD_WORKFLOW).name}/dispatches",
             "-f", f"ref={BUILDER_REF.removeprefix('refs/heads/')}", "-f", f"inputs[sha]={sha}",
-            "-f", f"inputs[base]={base}"]
+            "-f", f"inputs[base]={base}"] + (["-f", "inputs[submittable]=true"] if submittable else [])
     try:
         with_api_wait(lambda: _dispatch_once(args, runner, sleep), api_wait, f"the dispatch of {sha[:12]}",
                       runner=runner, sleep=sleep, clock=clock)
@@ -531,7 +551,7 @@ def cmd_dispatch(sha: str, base: str, runner=subprocess.run, sleep=time.sleep, c
         print(f"::error title=cmux INTERNAL dispatch lost::{sha[:12]}: GitHub API unavailable for {api_wait}: "
               f"{str(error)[:200]}; the next push plans again")
         return 1
-    line = f"dispatched cmux-next-ios INTERNAL {sha} (base {base or 'none'})"
+    line = f"dispatched cmux-next-ios INTERNAL {sha} (base {base or 'none'}){' (submittable)' if submittable else ''}"
     print(line)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
@@ -745,6 +765,7 @@ def main(argv: list[str]) -> int:
     d = sub.add_parser("dispatch")
     d.add_argument("--sha", required=True)
     d.add_argument("--base", default="")
+    d.add_argument("--submittable", action="store_true", help="the App Review candidate build (gated internal-submission)")
     s = sub.add_parser("stamp")
     s.add_argument("--project-yml", type=Path, default=Path(PROJECT_YML))
     s.add_argument("--last", default=None)
@@ -758,7 +779,7 @@ def main(argv: list[str]) -> int:
     if args.cmd == "plan":
         return cmd_plan(args.head, args.repo, force=args.force)
     if args.cmd == "dispatch":
-        return cmd_dispatch(args.sha, args.base)
+        return cmd_dispatch(args.sha, args.base, submittable=args.submittable)
     if args.cmd == "stamp":
         return cmd_stamp(args.project_yml, args.last)
     if args.cmd == "admit":

@@ -149,7 +149,7 @@ jobs:
           scope=(--pr-scope)
           [ "${CI_TOOLING_TESTS_PR_SCOPE:-1}" = 0 ] && scope=()
           if ! python3 scripts/ci/tooling_steps.py route --workflow .github/workflows/cmux-next-guards.yml \
-              --job tooling-tests --changed-files "$RUNNER_TEMP/changed.txt" "${added[@]}" --event pull_request "${scope[@]}" \
+              --job tooling-tests --changed-files "$RUNNER_TEMP/changed.txt" ${added[@]+"${added[@]}"} --event pull_request ${scope[@]+"${scope[@]}"} \
               --github-output "$RUNNER_TEMP/tooling.out" --summary "$GITHUB_STEP_SUMMARY"; then
             echo "::warning title=tooling-tests selection::tooling_steps.py failed; tooling-tests runs every step."
             printf 'tooling_all=true\ntooling_steps=\n' > "$RUNNER_TEMP/tooling.out"
@@ -299,6 +299,7 @@ jobs:
           python3 tests/test_cmux_next_fast_gates.py
           python3 tests/test_ci_entry_logs.py
           python3 tests/test_ci_check_huge_files.py
+          python3 tests/test_ci_palette_coverage_gate.py
 
       - name: A scheduled dispatch runs the whole Swift suite on the feat-cmux-next tip
         id: tt-tip-swift-suite
@@ -393,6 +394,14 @@ jobs:
         if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-swift-test-coverage-tests ')) }}
         run: python3 -I tests/test_swift_test_coverage.py
 
+      # A Swift file under CmuxNext/Sources that builds a Cloud HTTP or WebSocket request and is not in
+      # scripts/cmux-next/swift-cloud-http-allow.txt fails, and so does a listed file that no longer builds one:
+      # the Mac app's Cloud calls go through the Rust app server (cmuxterm-hq goals/cloud-client-swift-to-rust.md).
+      - name: No new Swift Cloud networking in CmuxNext (swift-cloud-http.py --check)
+        id: tt-swift-cloud-http
+        if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-swift-cloud-http ')) }}
+        run: python3 -I scripts/cmux-next/swift-cloud-http.py --check
+
       - name: The Swift Cloud networking count's own tests (swift-cloud-http.py)
         id: tt-swift-cloud-http-tests
         if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-swift-cloud-http-tests ')) }}
@@ -441,6 +450,11 @@ jobs:
         id: tt-ios-sim-create
         if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-sim-create ')) }}
         run: python3 -I tests/test_ios_sim_create.py
+
+      - name: test ui= with no kit tests builds the app once, the UI tests' build-for-testing (ios_sim_one_build)
+        id: tt-ios-sim-one-build
+        if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-sim-one-build ')) }}
+        run: python3 -I tests/test_ios_sim_one_build.py
 
       - name: Fast gates run side by side; only the two bun gates share a lane (cmux_next_fast_gates.py)
         id: tt-fast-gates-lanes
@@ -647,5 +661,5 @@ jobs:
         with:
           name: tooling-tests-passed-${{ github.run_attempt }}
           path: ${{ runner.temp }}/tooling-reuse/tooling-passed.json
-          retention-days: 7
+          retention-days: 3
           if-no-files-found: ignore

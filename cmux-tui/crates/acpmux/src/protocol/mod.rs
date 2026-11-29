@@ -362,6 +362,8 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_BG_LIST, Request),
         untyped(method::MUX_BG_OUTPUT, Request),
         untyped(method::MUX_BG_STOP, Request),
+        untyped(method::MUX_WAIT_PARK, Request),
+        untyped(method::MUX_WAIT_UNPARK, Request),
         untyped(method::MUX_BG_REARM, Request),
         untyped(method::MUX_RUN_ELSEWHERE_PLAN, Request),
         untyped(method::MUX_RUN_ELSEWHERE_START, Request),
@@ -380,6 +382,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_GITHUB_PR_STATE, Request),
         untyped(method::MUX_GITHUB_PR_WAIT, Request),
         untyped(method::MUX_GITHUB_READ, Request),
+        untyped(method::MUX_GITHUB_WRITE, Request),
         untyped(method::MUX_WORKTREE_REPORT, Request),
         untyped(method::MUX_WORKTREE_CLEAN, Request),
         untyped(method::MUX_WORKTREE_RESTORE, Request),
@@ -418,6 +421,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_SCORECARD, Request),
         untyped(method::MUX_SCORECARD_REPLAY, Request),
         untyped(method::MUX_SESSION_FILES, Request),
+        untyped(method::MUX_LAST_REPLIES, Request),
         untyped(method::MUX_PAUSED_FILES, Request),
         request::<events::EventsParams, events::EventsResult>(method::MUX_EVENTS),
         keyed::<params::AttachmentParams>(method::MUX_ATTACHMENT, Request),
@@ -436,6 +440,9 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_TEAM_NAVIGATOR, Request),
         untyped(method::MUX_TEAM_PICK, Request),
         untyped(method::MUX_TEAM_SESSION_INFO, Request),
+        untyped(method::MUX_TEAM_CUSTOMIZATION, Request),
+        untyped(method::MUX_TEAM_CUSTOMIZE, Request),
+        untyped(method::MUX_TEAM_HANDOFF, Request),
         untyped(method::MUX_HISTORY, Request),
         untyped(method::MUX_LAST, Request),
         untyped(method::MUX_SESSION_SEARCH, Request),
@@ -508,6 +515,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_COMPUTER_USE_MACHINES, Request),
         untyped(method::MUX_COMPUTER_USE_STATE, Request),
         untyped(method::MUX_MACHINE_FILES_CALL, Request),
+        untyped(method::MUX_MACHINE_PORTS_CALL, Request),
         untyped(method::MUX_KEYS_MINT, Request),
         untyped(method::MUX_PERSON_PROVE, Request),
         untyped(method::MUX_PERSON_HOLDS, Request),
@@ -542,6 +550,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped("_acpmux/chat_transcript", Request),
         untyped(method::MUX_CHAT_TRANSCRIPT_PAGE, Request),
         untyped(method::MUX_CHAT_TRANSCRIPT_FIND, Request),
+        untyped("_acpmux/chat_export", Request),
         untyped("_acpmux/chats_search", Request),
         untyped("_acpmux/chats_warm", Request),
         untyped("_acpmux/chat_fork", Request),
@@ -754,6 +763,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_START_MODE_CHANGED, Notification),
         untyped(method::MUX_FILL, Notification),
         untyped(method::MUX_PROMPT_ACCEPTED, Notification),
+        untyped(method::MUX_PROMPT_HELD, Notification),
         untyped(method::MUX_CANCEL_REFUSED, Notification),
         untyped(method::MUX_UNSENT, Notification),
         untyped("_acpmux/lagged", Notification),
@@ -837,7 +847,8 @@ pub(crate) fn merge_mux_meta(v: &mut Value, fields: Value) {
     if !meta.is_object() {
         *meta = json!({});
     }
-    let mux = meta.as_object_mut().unwrap().entry("acpmux").or_insert_with(|| json!({}));
+    let Some(meta) = meta.as_object_mut() else { return };
+    let mux = meta.entry("acpmux").or_insert_with(|| json!({}));
     if !mux.is_object() {
         *mux = json!({});
     }

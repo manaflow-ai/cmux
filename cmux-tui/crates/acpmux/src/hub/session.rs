@@ -62,13 +62,13 @@ pub struct Session {
     pub(super) child: Mutex<Option<Arc<ChildAgent>>>,
     /// Held while a child is spawned and initialized, so concurrent
     /// requests for a stopped session start one agent, not several.
-    pub(super) spawn_lock: Mutex<()>,
+    pub(super) spawn_lock: Arc<Mutex<()>>,
     pub(super) fork_lock: Mutex<()>,
     /// Serializes close/purge with transfer retirement before an ID can be reused.
     pub(super) close_lock: Mutex<()>,
     /// Held shared by a request that reaches the harness outside a turn (a start, a mode
     /// change); the idle pass takes it exclusively while it lists and ends the harness.
-    pub(super) harness_use: tokio::sync::RwLock<()>,
+    pub(super) harness_use: Arc<tokio::sync::RwLock<()>>,
     /// The hub clock's time of the last log of why the idle harness stays up (`idle_census.rs`).
     pub(super) idle_refusal_logged: AtomicU64,
     pub(super) seq: AtomicU64,
@@ -87,6 +87,8 @@ pub struct Session {
     /// Tool output snapshots held back from the log while a newer one may replace them
     /// (`store/deferred.rs`); taken only under `append_lock`.
     pub(super) log_deferral: StdMutex<crate::store::Deferral>,
+    /// Its last agent replies, folded on append once a read seeded them (`reply_slot.rs`).
+    pub(super) reply_slot: StdMutex<super::reply_slot::ReplySlot>,
     pub(super) loading: AtomicBool,
     /// The generations of the agents whose `session/load` (or Claude fork prime) replays
     /// history: from the load's start until the inbound loop reaches that agent's
@@ -318,6 +320,10 @@ pub struct Session {
     /// period instead of the idle one; its next prompt starts it on what is installed then.
     /// Cleared with `profile_respawn`, when its agent ends or starts.
     pub(super) respawn_when_quiet: AtomicBool,
+    /// Whether a retry must wait for the replacement environment before sending. Stale binary
+    /// and profile refreshes are opportunistic; credential, route and proxy changes are required
+    /// so a continuation must not reuse the old child for them.
+    pub(super) respawn_required: AtomicBool,
     /// The chat's inbound channel, made at its first use ([`Session::inbound_channel`]): a chat
     /// loaded from the store that no agent ever started holds none (goals/infinite-items-flat).
     pub(super) inbound: std::sync::OnceLock<InboundChannel>,
@@ -431,6 +437,9 @@ pub struct Session {
     pub(super) stop_respawn: AtomicU64,
     /// How many taps `Hub::session_tap` made for it; each tap knows its number.
     pub(super) taps: AtomicU64,
+    /// The number of the last tap that logged a line the agent wrote (a `claude.*` line):
+    /// a sandboxed agent that writes none fails its start (`remote_start_bound.rs`).
+    pub(super) raw_line_tap: AtomicU64,
     /// Taps numbered up to this one belong to an agent a Stop ended (`cancel.rs`): what they
     /// still log is no sign of work (no `heard`, no unstick, no tool state).
     pub(super) muted_taps: AtomicU64,
@@ -557,8 +566,8 @@ pub struct Session {
     /// Bumps on every sign of the model and every new or held count (`stalled_turn.rs`): a
     /// stalled end decided at one value is not carried out at another.
     pub(super) stalled_gen: AtomicU64,
-    /// The turn a refused sign-in's end is scheduled for (`turn_retry.rs`): its later retries
-    /// schedule no second end.
+    /// The turn a forced retry end is scheduled for (`turn_retry.rs`: a refused sign-in, a route
+    /// that never answered): its later retries schedule no second end.
     pub(super) sign_in_refused_turn: StdMutex<Option<String>>,
     /// The running turn's prompt line until Claude Code starts it (`queued_turn.rs`).
     pub(super) queued_prompt: StdMutex<super::queued_turn::QueuedPrompt>,
@@ -569,6 +578,9 @@ pub struct Session {
     pub(super) silent_turn: StdMutex<Option<String>>,
     /// The turn cap's timer for the running turn (`turn_cap.rs`); the next turn aborts it.
     pub(super) turn_cap_timer: StdMutex<Option<tokio::task::AbortHandle>>,
+    /// The tool call its last turn ended with still in flight (RFD 0179 idea 18), kept for its
+    /// death record (`exit_record.rs`); None after a turn that ended with none in flight.
+    pub(super) last_wchan: StdMutex<Option<crate::protocol::session::Wchan>>,
     /// Other agents' messages to this chat, in threads (`inbox.rs`). Read through
     /// [`Session::inbox`], which restores it from the log on first use: a chat's log load no
     /// longer reads its whole inbox history ahead of its first prompt (`restore_point.rs`).
@@ -682,6 +694,53 @@ impl<T: Default> std::ops::Deref for OnFirstUse<T> {
     }
 }
 
+thread_local! {
+    /// The chats whose inbox this thread restores now ([`Session::inbox`]), by address.
+    static RESTORING: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Whether this thread is inside `session`'s own inbox restore. A read of its inbox from there
+/// (`restore_inbox` calling something that calls `Session::inbox`) waited on `inbox_load`, which
+/// this same thread holds: a std Mutex never returns to its own holder. That wedged the daemon
+/// at start (cmux#64241: `archive_aged_inbox`; every runtime worker then queued behind the chat's
+/// inbox, Leo, 2026-11-28: "anyways it mostly just doesnt load"). Such a read now takes the inbox
+/// as the restore left it so far; a debug build fails it, so a test finds the caller.
+fn restoring_here(session: &Session) -> bool {
+    let key = session as *const Session as usize;
+    let here = RESTORING.with(|r| r.borrow().contains(&key));
+    if here {
+        tracing::error!(session = %session.id, "the inbox was read from inside its own restore");
+        debug_assert!(
+            false,
+            "Session::inbox re-entered from its own restore_inbox ({})",
+            session.id
+        );
+    }
+    here
+}
+
+/// Marks this thread as restoring a chat's inbox until dropped ([`restoring_here`]).
+struct RestoringHere(usize);
+
+impl RestoringHere {
+    fn enter(session: &Session) -> Self {
+        let key = session as *const Session as usize;
+        RESTORING.with(|r| r.borrow_mut().push(key));
+        Self(key)
+    }
+}
+
+impl Drop for RestoringHere {
+    fn drop(&mut self) {
+        RESTORING.with(|r| {
+            let mut r = r.borrow_mut();
+            if let Some(at) = r.iter().rposition(|k| *k == self.0) {
+                r.remove(at);
+            }
+        });
+    }
+}
+
 impl Session {
     /// The pid whose process tree is this chat's agent (`_acpmux/session_resources`): its host's,
     /// which runs the harness and what it starts, or the agent this daemon runs as its own child.
@@ -717,11 +776,15 @@ impl Session {
     /// first reads it here, once. Before its log is read a chat's inbox holds what came since, as
     /// before: a reader of many chats (`turn_coming`) never reads their logs.
     pub(super) fn inbox(&self) -> std::sync::MutexGuard<'_, super::inbox::Inbox> {
-        if !self.inbox_loaded.load(Ordering::Acquire) && self.log_loaded.load(Ordering::SeqCst) {
+        if !self.inbox_loaded.load(Ordering::Acquire)
+            && self.log_loaded.load(Ordering::SeqCst)
+            && !restoring_here(self)
+        {
             let _loading = self.inbox_load.lock().unwrap_or_else(|e| e.into_inner());
             if !self.inbox_loaded.load(Ordering::Acquire) {
                 // No hub to read it with: its log load restored it (`Hub::load_session_log`).
                 if let Some(hub) = self.hub_ref.get().and_then(std::sync::Weak::upgrade) {
+                    let _restoring = RestoringHere::enter(self);
                     hub.restore_inbox(self);
                     self.inbox_loaded.store(true, Ordering::Release);
                 }
@@ -818,6 +881,18 @@ impl Session {
     }
     pub fn turn(&self) -> Option<TurnInfo> {
         self.turn.lock().unwrap().clone()
+    }
+    /// Ends its turn's row: the call it sleeps on, if any, is kept as [`Session::last_wchan`].
+    pub(super) fn clear_turn(&self) {
+        let ended = self.turn.lock().unwrap().take();
+        if let Some(t) = ended {
+            *self.last_wchan.lock().unwrap_or_else(|e| e.into_inner()) = t.doing.wchan_row();
+        }
+    }
+    /// What it sleeps on, or slept on when its last turn ended (idea 18's `wchan`).
+    pub(super) fn death_wchan(&self) -> Option<crate::protocol::session::Wchan> {
+        let live = self.turn.lock().unwrap().as_ref().and_then(|t| t.doing.wchan_row());
+        live.or_else(|| self.last_wchan.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
     /// Whether a prompt holds the turn lock for its turn (`turn_claimed`).
     pub(super) fn turn_claimed(&self) -> bool {
@@ -1378,65 +1453,5 @@ impl Hub {
 }
 
 #[cfg(test)]
-mod preview_tests {
-    use super::*;
-
-    fn token() -> String {
-        // Assembled at run time, as in `secret_scan_tests.rs`.
-        let body: String = "aZ3kQ9mX7pL2vB8nR4tW6yC1dF5gH0jS".chars().cycle().take(36).collect();
-        format!("gh{}_{}", "p", body)
-    }
-
-    /// The old fold: every word joined, then cut.
-    fn folded(s: &str, max: usize) -> String {
-        let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
-        if s.chars().count() <= max {
-            s
-        } else {
-            let mut out: String = s.chars().take(max).collect();
-            out.push('…');
-            out
-        }
-    }
-
-    #[test]
-    fn short_text_reads_as_the_full_fold_did() {
-        for s in ["", " ", "a", "ab cd", "  ab \n\t cd  ", "ééé ééé", "one two three four"] {
-            for max in 0..12 {
-                assert_eq!(short_text(s, max), folded(s, max), "{s:?} at {max}");
-            }
-        }
-    }
-
-    /// A Chief compactor prompt (about 3.1 MB): its preview reads the same as masking all of it,
-    /// a secret at its head is masked, and only a head is scanned.
-    #[test]
-    fn a_long_prompts_preview_masks_its_head_only() {
-        let secret = token();
-        let long = format!("Compaction: use {secret} now\n{}", "view line\n".repeat(320_000));
-        assert!(long.len() > 3_000_000);
-        let preview = masked_preview(&long, 200);
-        assert_eq!(preview, short_text(&crate::secret_scan::mask(&long), 200));
-        assert!(!preview.contains(&secret), "{preview}");
-        assert!(preview_head(&long, 200).len() < 200 * 1024);
-        let started = std::time::Instant::now();
-        for _ in 0..10 {
-            masked_preview(&long, 200);
-        }
-        let head = started.elapsed() / 10;
-        let started = std::time::Instant::now();
-        short_text(&crate::secret_scan::mask(&long), 200);
-        let whole = started.elapsed();
-        eprintln!("masked_preview of {} bytes: head {head:?}, whole {whole:?}", long.len());
-    }
-
-    /// Whitespace the preview folds away cannot hide a secret past the head: the whole text is
-    /// scanned then.
-    #[test]
-    fn a_head_of_whitespace_scans_the_whole_text() {
-        let secret = token();
-        let long = format!("a{}{secret} b", " ".repeat(400_000));
-        assert_eq!(preview_head(&long, 200).len(), long.len());
-        assert!(!masked_preview(&long, 200).contains(&secret));
-    }
-}
+#[path = "session_preview_tests.rs"]
+mod preview_tests;

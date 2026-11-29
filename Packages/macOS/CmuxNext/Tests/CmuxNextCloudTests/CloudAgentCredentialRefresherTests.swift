@@ -128,6 +128,38 @@ struct CloudAgentCredentialRefresherTests {
         #expect(refresher.trackedCount == 0 && clock.sleeperCount == 0)
     }
 
+    /// cmux#57418: a Claude chat on a Cloud machine whose acpmux restarted while its agent slept (a VM
+    /// resumed, a machine update) lost its token ("Not logged in"). The machine's next handshake sends every
+    /// chat on it its bound connection's credential again, read now; the same handshake again, none, a refused
+    /// daemon or a machine with no chat sends nothing, and another machine's chats are left alone.
+    @Test func aNewLinkToTheMachineSendsItsChatsTheirCredentialsAgain() async throws {
+        let instance = UUID().uuidString
+        var reads = 0
+        let credentials = CloudAgentCredentials(machineIdentity: "mac") { _ in
+            reads += 1
+            return try keyReply(kind: "api-key", instance: instance, key: "fixture-\(reads)")
+        }
+        credentials.readCredentialConnections = {
+            .init(connections: [.init(id: "anthropic-key", families: ["claude"], credentialInstance: instance)])
+        }
+        let launch = try await credentials.credential(forConnection: "anthropic-key")
+        let here = Machine(), there = Machine()
+        credentials.started(chat: "tab-1", machine: "m1", on: launch, push: here.push)
+        credentials.started(chat: "tab-2", machine: "m2", on: launch, push: there.push)
+        await credentials.keySync?.value
+        let (startedHere, startedThere) = (here.pushes.count, there.pushes.count)
+
+        #expect(credentials.linked(machine: "m1", handshake: "a"), "the first handshake seen")
+        #expect(!credentials.linked(machine: "m1", handshake: "a"))
+        #expect(!credentials.linked(machine: "m1", handshake: nil))
+        #expect(!credentials.linked(machine: "m1", handshake: "refused"))
+        #expect(!credentials.linked(machine: "m3", handshake: "x"), "no chat there")
+        #expect(credentials.linked(machine: "m1", handshake: "b"))
+        #expect(await credentials.resend(machine: "m1") == 1)
+        #expect(here.pushes.count == startedHere + 1 && there.pushes.count == startedThere)
+        #expect(here.pushes.last?.keys.sorted() == ["ANTHROPIC_API_KEY"])
+    }
+
     @Test func aFailedReadOrPushIsTriedAgainAMinuteLater() async throws {
         let clock = ManualClock(), acpmux = Acpmux(clock: clock), machine = Machine()
         let refresher = make(clock, acpmux)
@@ -299,6 +331,74 @@ struct CloudAgentCredentialRefresherTests {
         credentials.use(choice: .connection(id: "route-claude", family: "claude"), chat: "cli-tab", machine: "m1")
         _ = try await credentials.launchCredential(chat: "cli-tab", machine: "m1", harness: "claude")
         #expect(asked.last == "route-claude")
+    }
+
+    /// cloud-chat-999 (cmuxterm-hq run 46117963202): the pick of a Claude token saved with an instance
+    /// (Settings > Models, #54956) that cannot be read refused every Cloud start with "The connection is
+    /// temporarily unavailable." A failed read is read again within the bound, then the chat starts on the
+    /// machine's own route as any other unreadable pick does. Gemini and Grok have no other route: they refuse.
+    @Test func anUnreadableInstancePickRetriesThenStartsOnTheMachinesRoute() async throws {
+        let instance = "c0ffee00-0000-4000-8000-000000000001"
+        var failures = 0, reads = 0
+        let credentials = CloudAgentCredentials { _ in
+            reads += 1
+            if reads <= failures { return Data(#"{"error":"nope"}"#.utf8) }
+            return Data(#"{"family":"claude","kind":"claude-token","env":{"ANTHROPIC_AUTH_TOKEN":"sk-ant-oat-fixture"},"credential_instance":"\#(instance)"}"#.utf8)
+        }
+        credentials.setup = CloudSetup(read: {
+            .init(personal: [.init(id: "claude-token", families: ["claude"], servesCloud: true, kind: "claude-token", credentialInstance: instance),
+                             .init(id: "gemini-key", families: ["gemini"], servesCloud: true, kind: "api-key", credentialInstance: instance)],
+                  organization: nil)
+        })
+        failures = 2
+        let launch = try #require(try await credentials.launchCredential(chat: "tab", machine: "m", harness: "claude"))
+        #expect(launch.connectionID == "claude-token" && reads == 3, "two unavailable reads, then the credential")
+
+        reads = 0
+        failures = .max
+        #expect(try await credentials.launchCredential(chat: "tab", machine: "m", harness: "claude") == nil)
+        #expect(reads == CloudAgentCredentials.unavailableRetries + 1, "bounded: then the machine's own route")
+
+        reads = 0
+        await #expect(throws: CloudAgentCredentials.Failure.unavailable(connection: "gemini-key")) {
+            try await credentials.launchCredential(chat: "tab", machine: "m", harness: "gemini")
+        }
+        #expect(reads == 1, "a native harness's pick is not retried here: its start says so")
+    }
+
+    /// Production probe, 2026-11-28 06Z to 21Z: `cmux cloud start-session` and a chat's first send record Cloud first
+    /// use's pick for the chat (``CloudAgentCredentials/use(choice:chat:machine:harness:claudeAuth:)``), and their
+    /// prewarm reads it directly, so #64262's fallback never reached them: an unreadable Claude token saved with an
+    /// instance still failed "The connection is temporarily unavailable". Both now retry, then take the machine's route.
+    @Test func aStartsRecordedInstancePickRetriesThenStartsOnTheMachinesRoute() async throws {
+        let instance = "c0ffee00-0000-4000-8000-000000000002"
+        var failures = 0, reads = 0
+        let credentials = CloudAgentCredentials { _ in
+            reads += 1
+            if reads <= failures { return Data(#"{"error":"nope"}"#.utf8) }
+            return Data(#"{"family":"claude","kind":"claude-token","env":{"ANTHROPIC_AUTH_TOKEN":"sk-ant-oat-fixture"},"credential_instance":"\#(instance)"}"#.utf8)
+        }
+        let pick = CloudSetup.Choice.connection(id: "claude-token", family: "claude", credentialInstance: instance)
+        credentials.use(choice: pick, chat: "tab", machine: "m", harness: "claude")
+        failures = 2
+        let launch = try #require(try await credentials.launchCredential(chat: "tab", machine: "m", harness: "claude"))
+        #expect(launch.connectionID == "claude-token" && reads == 3, "the start's read: two unavailable reads, then the credential")
+
+        reads = 0
+        failures = .max
+        #expect(try await credentials.launchCredential(chat: "tab", machine: "m", harness: "claude") == nil, "the start: the machine's own route")
+        #expect(reads == CloudAgentCredentials.unavailableRetries + 1)
+        reads = 0
+        #expect(try await credentials.launchCredentialOrMachineRoute(for: pick, harness: "claude", model: nil) == nil, "the prewarm: the same")
+        #expect(reads == CloudAgentCredentials.unavailableRetries + 1)
+
+        reads = 0
+        let gemini = CloudSetup.Choice.connection(id: "gemini-key", family: "gemini", credentialInstance: instance)
+        credentials.use(choice: gemini, chat: "g", machine: "m", harness: "gemini")
+        await #expect(throws: CloudAgentCredentials.Failure.unavailable(connection: "gemini-key")) {
+            try await credentials.launchCredential(chat: "g", machine: "m", harness: "gemini")
+        }
+        #expect(reads == 1, "Gemini has no other route: its start says so")
     }
 
     @Test func anotherMacCannotDeliverOrWithdrawTheSameNamedConnection() async throws {
