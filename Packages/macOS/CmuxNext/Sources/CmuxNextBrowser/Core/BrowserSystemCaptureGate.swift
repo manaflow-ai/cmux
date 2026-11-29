@@ -63,18 +63,25 @@ enum BrowserSystemCaptureStatus: Equatable, Sendable {
                         notify: @escaping Notify, proceed: @escaping @MainActor () -> Void) {
         let captures = BrowserSystemCapture.needed(by: kind).filter { $0 != .screenRecording }
         guard captures.contains(where: { access.status($0) != .granted }) else { return proceed() }
-        let access = access
+        let gate = self
         // task-owner: one wait on macOS's own camera/microphone alert; the page's request waits on it, nothing to cancel
+        // The loop lives in askDevices, not in this closure: the Release compile's SendNonSendable pass crashed (signal 6)
+        // on the loop's awaits over the captured `any BrowserSystemCaptureAccess` (every head after #66744, 2026-11-29).
         Task {
-            for capture in captures {
-                switch access.status(capture) {
-                case .granted: continue
-                case .notDetermined: if await access.requestDevice(capture) { continue }
-                case .denied: break
-                }
-                Self(access: access).tell(capture, pending: prompts(), notify: notify)
-            }
+            await gate.askDevices(captures, pending: prompts, notify: notify)
             proceed()
+        }
+    }
+
+    private func askDevices(_ captures: [BrowserSystemCapture], pending prompts: @MainActor () -> [BrowserPrompt],
+                            notify: Notify) async {
+        for capture in captures {
+            switch access.status(capture) {
+            case .granted: continue
+            case .notDetermined: if await access.requestDevice(capture) { continue }
+            case .denied: break
+            }
+            tell(capture, pending: prompts(), notify: notify)
         }
     }
 
