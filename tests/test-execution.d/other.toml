@@ -1431,3 +1431,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_zsh_git_head_watch_no_fork.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_python_tests_reading_changes.py"
+lane = "linux-guard"

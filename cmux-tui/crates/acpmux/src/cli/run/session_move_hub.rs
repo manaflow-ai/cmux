@@ -151,6 +151,7 @@ pub(crate) async fn move_out(
         from_snapshot: false,
         // A move asked for through the hub keeps the chat's harness.
         as_harness: None,
+        send_env: Vec::new(),
     };
     let result = async {
         // Resolve here before the CLI sees the key. A remote name must not expand against
@@ -252,8 +253,15 @@ async fn steps(
     let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
     let home_text = home.to_string_lossy().into_owned();
     let leave_dirty = args.leave_dirty;
-    let checkout = checkout_unless_named(&cwd, args, &Source::Here).await?;
-    let checkout_ms = prep.ms();
+    // The history's pre-copy to the target (a hub round trip and the log's pages) runs while
+    // this machine reads the folder's checkout, not after it: neither needs the other.
+    let read = async {
+        let checkout = checkout_unless_named(&cwd, args, &Source::Here).await;
+        (checkout, prep.ms())
+    };
+    let ((checkout, checkout_ms), staged) =
+        read_while_staging(read, precopy(src, &id, daemon), args.dry_run).await;
+    let checkout = checkout?;
     // Planned with this machine's home standing for the target's: a plain folder goes as its
     // path under the home folder, which the target joins to its own.
     let planned = plan::plan_folder(
@@ -279,9 +287,9 @@ async fn steps(
         });
         return Ok(());
     }
-    // Pre-copied when the target takes a stage over the hub: the freeze then carries only the
-    // log's tail. A target that lost the stage refuses the move as unstaged: made again in full.
-    let staged = precopy(src, &id, daemon).await;
+    // Pre-copied (above) when the target takes a stage over the hub: the freeze then carries
+    // only the log's tail. A target that lost the stage refuses the move as unstaged: made
+    // again in full.
     let precopy_ms = prep.ms();
     let lane = super::lane_of(&o.name);
     let lane = lane.as_deref();
@@ -294,6 +302,7 @@ async fn steps(
         home: &home,
         home_text: &home_text,
         cwd: &cwd,
+        checkout: checkout.as_ref(),
         env_ask: env_ask.as_ref(),
     };
     let (sent, answer, timing) = match moving.run(daemon, host, staged.as_ref()).await {
@@ -361,6 +370,9 @@ struct Moving<'a> {
     home: &'a Path,
     home_text: &'a str,
     cwd: &'a Path,
+    /// The folder's checkout as read before the freeze; the freeze reads again only what can
+    /// change in those seconds ([`frozen_checkout`]).
+    checkout: Option<&'a Checkout>,
     /// The env names the target is asked about ([`env_ask`]).
     env_ask: Option<&'a Value>,
 }
@@ -488,7 +500,7 @@ impl Moving<'_> {
         host: &str,
         staged: Option<&Staged>,
     ) -> Result<(Value, Value, Timing)> {
-        let Moving { src, id, lane, args, home, home_text, cwd, env_ask } = *self;
+        let Moving { src, id, lane, args, home, home_text, cwd, checkout: before, env_ask } = *self;
         let (id, leave_dirty) = (id.to_owned(), args.leave_dirty);
         let started = std::time::Instant::now();
         let started_at = crate::store::now_ms();
@@ -508,8 +520,9 @@ impl Moving<'_> {
         let carried = begun.begin.get("continues").is_some_and(|c| !c.is_null());
         let begun_ms = elapsed_ms(started);
         let made = async {
-            // Read again now that the chat is frozen: it may have changed before the freeze.
-            let checkout = checkout_unless_named(cwd, args, &Source::Here).await?;
+            // Read again now that the chat is frozen: its branch and changes may have moved
+            // before the freeze (two git calls, not the whole read).
+            let checkout = frozen_checkout(before).await?;
             let mut folder = plan::plan_folder(
                 cwd,
                 home,
@@ -620,6 +633,27 @@ impl Moving<'_> {
     }
 }
 
+/// `read` and `stage` run together, both answers kept; a dry run stages nothing (`stage` is
+/// never polled, so it sends nothing).
+async fn read_while_staging<R, S>(
+    read: impl std::future::Future<Output = R>,
+    stage: impl std::future::Future<Output = Option<S>>,
+    dry_run: bool,
+) -> (R, Option<S>) {
+    if dry_run { (read.await, None) } else { tokio::join!(read, stage) }
+}
+
+/// The checkout `before` (read before the freeze) read again inside it: only its branch and
+/// whether it has uncommitted changes ([`checkout_refreshed`]); its top folder, origin and
+/// default branch stay as read. A folder that was no checkout (or a named `--cwd`) is not read
+/// again.
+async fn frozen_checkout(before: Option<&Checkout>) -> Result<Option<Checkout>> {
+    let Some(before) = before.cloned() else {
+        return Ok(None);
+    };
+    Ok(Some(tokio::task::spawn_blocking(move || checkout_refreshed(before)).await??))
+}
+
 /// Whether a hub move takes a running turn along: always for a real move (the begin stops it
 /// between tool calls, `--after-turn` waits for it, `--interrupt` stops it now), as the ssh
 /// route does; a dry run only reports it.
@@ -653,6 +687,7 @@ mod tests {
             slow_ok: false,
             from_snapshot: false,
             as_harness: None,
+            send_env: Vec::new(),
         }
     }
 
@@ -748,5 +783,79 @@ mod tests {
         assert_eq!(timings["staged"], json!(true));
         assert_eq!(timings["freezeMs"], json!(807));
         assert!(timings["totalMs"].as_u64().is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_hub_move_stages_its_history_while_it_reads_the_folder() {
+        let wait = std::time::Duration::from_millis(1500);
+        let started = tokio::time::Instant::now();
+        let read = async {
+            tokio::time::sleep(wait).await;
+            "read"
+        };
+        let stage = async {
+            tokio::time::sleep(wait).await;
+            Some("staged")
+        };
+        assert_eq!(read_while_staging(read, stage, false).await, ("read", Some("staged")));
+        // Together, not one after the other (3000 ms).
+        assert_eq!(started.elapsed(), wait);
+
+        let staged = std::sync::atomic::AtomicBool::new(false);
+        let stage = async {
+            staged.store(true, std::sync::atomic::Ordering::SeqCst);
+            Some(())
+        };
+        assert_eq!(read_while_staging(async { 1 }, stage, true).await, (1, None));
+        assert!(!staged.load(std::sync::atomic::Ordering::SeqCst), "a dry run stages nothing");
+    }
+
+    #[tokio::test]
+    async fn the_freeze_rereads_only_a_checkouts_branch_and_changes() {
+        // A folder that was no checkout (or a named --cwd) runs no git inside the freeze.
+        assert_eq!(frozen_checkout(None).await.unwrap(), None);
+
+        let dir = tempfile::tempdir().unwrap();
+        let top = dir.path().canonicalize().unwrap();
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&top)
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "a",
+        ]);
+        let before = Checkout {
+            top: top.clone(),
+            branch: Some("main".into()),
+            origin: Some("https://example.com/o/r.git".into()),
+            dirty: false,
+            default_branch: Some("main".into()),
+        };
+        // The chat switched branch and wrote a file between the first read and the freeze.
+        git(&["checkout", "-q", "-b", "work"]);
+        std::fs::write(top.join("new.txt"), "x").unwrap();
+        let after = frozen_checkout(Some(&before)).await.unwrap().unwrap();
+        assert_eq!(after.branch.as_deref(), Some("work"));
+        assert!(after.dirty);
+        // What cannot change in those seconds is kept, not read again.
+        assert_eq!(after.origin, before.origin);
+        assert_eq!(after.default_branch, before.default_branch);
+        assert_eq!(after.top, top);
     }
 }
