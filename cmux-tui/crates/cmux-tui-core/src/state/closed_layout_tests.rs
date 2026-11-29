@@ -389,6 +389,7 @@ fn named_browser(mux: &Arc<Mux>, pane: PaneId, name: &str) -> SurfaceId {
         favicon_url: None,
         profile_id: None,
         owner: None,
+        machine: None,
     };
     let surface = mux.new_frontend_browser_tab(Some(pane), record, None).unwrap().id;
     assert!(mux.rename_surface(surface, name.to_string()));

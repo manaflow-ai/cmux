@@ -186,6 +186,7 @@ pub(super) fn create(mux: &Arc<Mux>, client: u64, params: NewTabParams) -> anyho
         favicon_url,
         profile_id,
         owner,
+        machine: None,
     };
     let size = paired_surface_size("new-frontend-browser-tab", cols, rows)?;
     let actor = origin_gate::connection_actor(mux, client);

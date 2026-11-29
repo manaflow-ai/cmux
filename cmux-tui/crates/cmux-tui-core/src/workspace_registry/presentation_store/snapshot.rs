@@ -88,6 +88,7 @@ impl WorkspaceRegistry {
                         favicon_url: row.get(4)?,
                         profile_id: row.get(5)?,
                         owner: row.get(6)?,
+                        machine: None,
                     },
                 ))
             })?;

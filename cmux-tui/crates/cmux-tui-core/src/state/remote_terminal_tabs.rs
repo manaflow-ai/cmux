@@ -83,6 +83,7 @@ impl Mux {
                 favicon_url: None,
                 profile_id: None,
                 owner: None,
+                machine: None,
             };
             let id = browser_id.as_str().to_string();
             let write = |tx: &rusqlite::Transaction<'_>| write_remote_terminal(tx, &id, &record);

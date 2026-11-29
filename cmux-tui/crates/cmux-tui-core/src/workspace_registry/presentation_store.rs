@@ -678,6 +678,7 @@ fn read_frontend_browser(
                     favicon_url: row.get(3)?,
                     profile_id: row.get(4)?,
                     owner: row.get(5)?,
+                    machine: None,
                 })
             },
         )
