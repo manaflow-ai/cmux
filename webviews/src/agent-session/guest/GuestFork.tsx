@@ -3,15 +3,9 @@
 // `fork_pending` carries the claim the guest's own cmux reads the bundle with, so "Open in cmux" is
 // offered from then on: the app's daemon (`_acpmux/share_fork_land`) waits out the upload itself.
 import { useT } from "../acpmux/i18n";
-import { appScheme, DEFAULT_APP_SCHEME, forkAppUrl } from "./appLink";
+import { Button } from "../../ui/Button";
+import { appScheme, DEFAULT_APP_SCHEME, forkAppUrl, roomOrigin } from "./appLink";
 import type { GuestFork } from "./shareSocket";
-
-/** The room's HTTP origin from its socket URL (`wss://host/...` is `https://host`). */
-export function roomOrigin(socketUrl: string, base: string): string {
-  const url = new URL(socketUrl, base);
-  const protocol = url.protocol === "wss:" ? "https:" : url.protocol === "ws:" ? "http:" : url.protocol;
-  return `${protocol}//${url.host}`;
-}
 
 export function GuestForkControl({
   fork,
@@ -55,13 +49,13 @@ export function GuestForkControl({
   return (
     <div className="guest-fork" data-fork-state={fork?.state ?? "idle"}>
       {fork?.state === "refused" && (
-        <output className="guest-fork__state" title={fork.reason}>
+        <output className="guest-fork__state" data-reason={fork.reason}>
           {t("guest.fork.refused")}
         </output>
       )}
-      <button type="button" className="guest-app__browser guest-fork__button" disabled={!canAsk} onClick={onFork}>
+      <Button bare type="button" className="guest-app__browser guest-fork__button" disabled={!canAsk} onClick={onFork}>
         {t("guest.fork.button")}
-      </button>
+      </Button>
     </div>
   );
 }
