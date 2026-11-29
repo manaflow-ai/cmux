@@ -205,14 +205,7 @@ import { useChatDisplay, useChatRenderPipeline, sendPopEnabled, useSendScrollsTo
 import { useComposerSettings } from "./composerSettings";
 import { type Folds } from "./conversation/viewFolds";
 import { noteSendFromLatest } from "./conversation/sendMorph";
-import {
-  readUnread,
-  subscribeUnread,
-  unreadPending,
-  sinceDone,
-  noteUnreadNews,
-  noteUnreadCount,
-} from "./conversation/unreadState";
+import { sinceDone, noteUnreadNews, noteUnreadCount } from "./conversation/unreadState";
 import { readThroughOf, subscribeReadThrough } from "./conversation/readThroughState";
 import { pageAttention } from "./attention";
 import { sinceNews, sinceCount, type HeldSpan, SinceTurnHold } from "./conversation/sinceNews";
@@ -4575,6 +4568,8 @@ function TranscriptView({
   );
   // The run of mounted rows the reader sees.
   const view = visibleLayoutRange(layout, shownTop, height);
+  // The rows the reader sees, without the overscan rows mounted for smooth scrolling (#65320's clip below starts here).
+  const onScreen = visibleLayoutRange(layout, shownTop, height, 0);
   const range = ahead.find((each) => each.first <= view.first && view.first < each.last) ?? view;
   // The rows a viewport either side of where the reader was also mount, in a deferred render
   // between frames: a scroll then finds the rows it brings in already drawn and measured instead

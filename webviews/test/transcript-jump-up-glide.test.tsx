@@ -51,7 +51,6 @@ for (const key of Object.getOwnPropertyNames(dom.window))
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
 const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
-const { JUMP_LATEST } = await import("../src/agent-session/acpmux/transcriptSelectors");
 
 const VIEWPORT = 600;
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 760 });
