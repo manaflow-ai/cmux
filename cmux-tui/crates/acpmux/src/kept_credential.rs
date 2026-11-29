@@ -53,9 +53,15 @@ pub(crate) fn keep(session: &str, credential: &AgentCredential) -> bool {
     let kept = sys::add(&description(session), &bytes);
     bytes.fill(0);
     let names: Vec<&str> = credential.names().collect();
-    match kept {
-        Ok(()) => tracing::info!(session, ?names, "a hibernated chat's launch credential is kept in the user keyring"),
-        Err(e) => tracing::info!(session, ?names, error = %e, "the user keyring took no launch credential: a daemon crash while it sleeps loses it"),
+    match &kept {
+        Ok(()) => tracing::info!(
+            session,
+            ?names,
+            "a hibernated chat's launch credential is kept in the user keyring"
+        ),
+        Err(e) => {
+            tracing::info!(session, ?names, error = %e, "the user keyring took no launch credential: a daemon crash while it sleeps loses it")
+        }
     }
     kept.is_ok()
 }
@@ -148,7 +154,12 @@ mod sys {
         let desc = CString::new(desc).map_err(io::Error::other)?;
         let key = match search(&desc) {
             Ok(key) => key,
-            Err(e) if matches!(e.raw_os_error(), Some(libc::ENOKEY | libc::EKEYEXPIRED | libc::EKEYREVOKED)) => {
+            Err(e)
+                if matches!(
+                    e.raw_os_error(),
+                    Some(libc::ENOKEY | libc::EKEYEXPIRED | libc::EKEYREVOKED)
+                ) =>
+            {
                 return Ok(None);
             }
             Err(e) => return Err(e),
