@@ -107,6 +107,9 @@ const replyEvidence = (exec: Exec) =>
         "echo '== cmux-chief.service'; journalctl -u cmux-chief.service --no-pager -o short-iso -n 120 | tail -c 6000",
         "echo '== daemon on the Chief socket'; s=$(head -n 1 /etc/cmux/daemon-socket 2>/dev/null); echo \"socket $s\"; ps -eo pid,etimes,args | grep '[c]mux-tui' | head -5",
         "echo '== journal since 8 min, cloud and daemon lines'; journalctl --no-pager -o short-iso --since '-8 min' | grep -iE 'cmux-tui|cloud|conversation|websocket|subscri|wake|turn|acpmux|claude|error|warn' | grep -v ' sudo' | tail -n 120 | tail -c 9000",
+        // The turn runs as a claude session on the Chief's own acpmux (its own home), not the machine's: a turn that
+        // starts and never ends leaves its reason there, in the session list and that daemon's log.
+        "echo '== the Chief acpmux: sessions, daemon log, panics'; H=/home/cmux/.cmux/chief/acpmux; timeout 20 runuser -u cmux -- env ACPMUX_HOME=$H /opt/cmux/current/bin/acpmux ls -a -w --machine local 2>&1 | tail -c 2500; tail -n 100 $H/daemon.log 2>/dev/null | tail -c 7000; tail -n 5 $H/panics.jsonl 2>/dev/null | tail -c 1500",
         "echo '== traces'; d=/home/cmux/.cmux/mux/optchat/traces; ls -lt $d 2>/dev/null | head -5; f=$(ls -t $d 2>/dev/null | head -n 1); [ -n \"$f\" ] && tail -c 3000 \"$d/$f\"",
       ].join("; "),
     ),
