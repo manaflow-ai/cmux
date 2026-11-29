@@ -8,6 +8,10 @@
 //! and `--convert-threads N` the converter's (both default to the shipped choice for this
 //! machine's cores); `--openh264-options` takes the bench's `key=value` list. The output is
 //! checked for Annex-B structure: SPS and PPS before the first IDR, then non-IDR slices.
+//! `--split 2` (a measurement probe, off by default) cuts each picture into top and bottom
+//! halves and encodes them at once on two threads, each through its own encoder session at
+//! half the rate; `encode_ms` is then the wall time of both (the later half), the per-frame
+//! latency a split stream would add.
 
 use crate::args::Opts;
 use crate::clock::{now_ns, Rng};
@@ -101,6 +105,12 @@ pub fn run(opts: &Opts) -> Res<()> {
     if width < 640 || height < 64 || width % 2 == 1 || height % 2 == 1 {
         return Err("encode-selftest needs an even size of at least 640x64".into());
     }
+    let split: usize = opts.num_or("split", 1)?;
+    if split > 1 {
+        return run_split(
+            opts, split, width, height, frames, &codec, &workload, kbps, &profile, gap_ms, threads,
+        );
+    }
     let cfg = EncCfg {
         width,
         height,
@@ -125,6 +135,11 @@ pub fn run(opts: &Opts) -> Res<()> {
     let (mut encode_ms, mut convert_ms, mut sizes) = (Vec::new(), Vec::new(), Vec::new());
     let (mut idrs, mut empty) = (0usize, 0usize);
     let mut structure_ok = true;
+    let rewarm_ms: Option<u64> = std::env::var("CMUX_RD_VT_REWARM_IDLE_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0);
+    let (mut scratch, mut rewarm_frames, mut rewarm_encode_ms) = (Vec::new(), 0usize, Vec::new());
     for i in 0..frames {
         let (dx, dy, dw, dh) = match workload.as_str() {
             "text" => {
@@ -138,7 +153,29 @@ pub fn run(opts: &Opts) -> Res<()> {
             }
         };
         if gap_ms > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(gap_ms));
+            // With CMUX_RD_VT_REWARM_IDLE_MS, the gap is slept in slices of the threshold and the
+            // encoder asked to re-warm after each, as a media loop would while the screen is
+            // still; the repeats are timed apart from the presses.
+            let gap = std::time::Duration::from_millis(gap_ms);
+            let start = std::time::Instant::now();
+            match rewarm_ms {
+                Some(slice) if i > 0 => loop {
+                    let left = gap.saturating_sub(start.elapsed());
+                    if left.is_zero() {
+                        break;
+                    }
+                    std::thread::sleep(left.min(std::time::Duration::from_millis(slice)));
+                    if start.elapsed() >= gap {
+                        break;
+                    }
+                    let t0 = now_ns();
+                    if enc.rewarm_if_idle(&mut scratch)? {
+                        rewarm_frames += 1;
+                        rewarm_encode_ms.push((now_ns() - t0) as f64 / 1e6);
+                    }
+                },
+                _ => std::thread::sleep(gap),
+            }
         }
         let t0 = now_ns();
         bgrx_rect_to_i420(&bgrx[..dw * dh * 4], &mut converted, dx, dy, dw, dh, convert_threads);
@@ -173,6 +210,10 @@ pub fn run(opts: &Opts) -> Res<()> {
             "frames": frames,
             "gap_ms": gap_ms,
             "power_efficient": std::env::var("CMUX_RD_VT_POWER_EFFICIENT").ok(),
+            "keepwarm": std::env::var("CMUX_RD_VT_KEEPWARM").ok(),
+            "rewarm_idle_ms": std::env::var("CMUX_RD_VT_REWARM_IDLE_MS").ok(),
+            "rewarm_frames": rewarm_frames,
+            "rewarm_encode_ms": pct(&mut rewarm_encode_ms),
             "cores": std::thread::available_parallelism().map_or(1, |n| n.get()),
             "threads": threads,
             "convert_threads": convert_threads,
@@ -187,6 +228,149 @@ pub fn run(opts: &Opts) -> Res<()> {
     );
     if !structure_ok {
         return Err("encoder output failed the Annex-B structure check".into());
+    }
+    Ok(())
+}
+
+/// Rows `[top, top + rows)` of `pic` as a picture of their own (`top` and `rows` even).
+fn copy_band(pic: &I420, top: usize, rows: usize, out: &mut I420) {
+    let w = pic.width;
+    out.y.copy_from_slice(&pic.y[top * w..(top + rows) * w]);
+    let (cw, ct, cr) = (w / 2, top / 2, rows / 2);
+    out.u.copy_from_slice(&pic.u[ct * cw..(ct + cr) * cw]);
+    out.v.copy_from_slice(&pic.v[ct * cw..(ct + cr) * cw]);
+}
+
+/// `--split N`: N horizontal bands, N encoder sessions, encoded concurrently (one thread
+/// each); a measurement of whether splitting the picture cuts the per-frame encode latency.
+#[allow(clippy::too_many_arguments)]
+fn run_split(
+    opts: &Opts,
+    split: usize,
+    width: u32,
+    height: u32,
+    frames: usize,
+    codec: &str,
+    workload: &str,
+    kbps: u32,
+    profile: &str,
+    gap_ms: u64,
+    threads: u16,
+) -> Res<()> {
+    let band = (height as usize / split) & !1;
+    if split > 8 || band < 64 || band * split != height as usize {
+        return Err(
+            "encode-selftest --split needs 2-8 even bands of at least 64 rows that tile the height"
+                .into(),
+        );
+    }
+    let cfg = EncCfg {
+        width,
+        height: band as u32,
+        fps: 60,
+        kbps: (kbps / split as u32).max(1),
+        threads,
+        codec,
+        screen_content: true,
+        preset: "ultrafast",
+        profile,
+        openh264_lib: opts.get("openh264-lib"),
+        sharp_text: false,
+    };
+    let mut encs = (0..split)
+        .map(|_| encoder::open_with(&cfg, opts.get("openh264-options")))
+        .collect::<Res<Vec<_>>>()?;
+    let (w, h) = (width as usize, height as usize);
+    let mut pic = I420::new(w, h);
+    draw_text(&mut pic, 0, 7);
+    let mut parts: Vec<I420> = (0..split).map(|_| I420::new(w, band)).collect();
+    let mut aus: Vec<Vec<u8>> = vec![Vec::new(); split];
+    let (mut encode_ms, mut slowest_band_ms, mut copy_ms, mut sizes) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut structure_ok = true;
+    for i in 0..frames {
+        match workload {
+            "text" => draw_text(&mut pic, i * 13, 7),
+            "type" => {
+                draw_typed(&mut pic, i);
+            }
+            _ => {
+                draw_marker(&mut pic, i as u32);
+            }
+        }
+        if gap_ms > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(gap_ms));
+        }
+        let t0 = now_ns();
+        for (k, part) in parts.iter_mut().enumerate() {
+            copy_band(&pic, k * band, band, part);
+        }
+        copy_ms.push((now_ns() - t0) as f64 / 1e6);
+        let t0 = now_ns();
+        let results: Vec<Res<(bool, f64)>> = std::thread::scope(|s| {
+            let handles: Vec<_> = encs
+                .iter_mut()
+                .zip(parts.iter())
+                .zip(aus.iter_mut())
+                .map(|((enc, part), au)| {
+                    s.spawn(move || {
+                        let t = now_ns();
+                        let idr = enc.encode(part, i == 0, i as i64 * 16_667, au)?;
+                        Ok((idr, (now_ns() - t) as f64 / 1e6))
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap_or_else(|_| Err("split encode thread panicked".into())))
+                .collect()
+        });
+        encode_ms.push((now_ns() - t0) as f64 / 1e6);
+        let mut slowest = 0f64;
+        let mut bytes = 0usize;
+        for (r, au) in results.into_iter().zip(aus.iter()) {
+            let (idr, ms) = r?;
+            slowest = slowest.max(ms);
+            bytes += au.len();
+            if !au.is_empty() {
+                let types = nal_types(au);
+                structure_ok &= if idr {
+                    types.contains(&7) && types.contains(&8) && types.contains(&5)
+                } else {
+                    types.contains(&1) || types.contains(&5)
+                };
+                if i == 0 {
+                    structure_ok &= idr;
+                }
+            }
+        }
+        slowest_band_ms.push(slowest);
+        sizes.push(bytes as f64);
+    }
+    println!(
+        "{}",
+        json!({
+            "encoder": encs[0].name(),
+            "workload": workload,
+            "size": format!("{width}x{height}"),
+            "frames": frames,
+            "gap_ms": gap_ms,
+            "split": split,
+            "power_efficient": std::env::var("CMUX_RD_VT_POWER_EFFICIENT").ok(),
+            "keepwarm": std::env::var("CMUX_RD_VT_KEEPWARM").ok(),
+            "rewarm_idle_ms": null,
+            "rewarm_frames": 0,
+            "cores": std::thread::available_parallelism().map_or(1, |n| n.get()),
+            "threads": threads,
+            "split_copy_ms": pct(&mut copy_ms),
+            "slowest_band_ms": pct(&mut slowest_band_ms),
+            "encode_ms": pct(&mut encode_ms),
+            "bytes_per_frame": pct(&mut sizes),
+            "annexb_structure_ok": structure_ok,
+        })
+    );
+    if !structure_ok {
+        return Err("split encoder output failed the Annex-B structure check".into());
     }
     Ok(())
 }
