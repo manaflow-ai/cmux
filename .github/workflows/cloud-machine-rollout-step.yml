@@ -38,7 +38,6 @@ jobs:
     environment:
       name: artifacts
       deployment: false
-    # The step reads the R2 and signing secrets: the secret JIT pool, the same labels as main's twin.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
     timeout-minutes: 5
     permissions:
