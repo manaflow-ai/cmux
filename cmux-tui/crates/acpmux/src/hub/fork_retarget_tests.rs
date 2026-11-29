@@ -24,10 +24,12 @@ fn hub() -> Arc<Hub> {
                         "listing": {"argv": ["python3", fake], "family": "listing",
                                     "env": {"FAKE_MODEL_ARG": "${model}", "FAKE_NEW_MODE": "strict"},
                                     "models": ["haiku", "opus"]},
-                        // Cloud credential families (cmux#57418), asking as the others do, so a
-                        // fork across them holds the chat's level.
+                        // Cloud credential families (cmux#57418). The chat runs in full access:
+                        // a Codex chat has no mode a Claude chat's asking level holds (Codex is
+                        // a refused Web family, `web_modes::REFUSED_FAMILIES`), so only a chat
+                        // that asks for nothing starts one (`subsession_guard`).
                         "claude-like": {"argv": ["python3", fake], "family": "claude",
-                                        "env": {"FAKE_NEW_MODE": "strict"}},
+                                        "env": {"FAKE_NEW_MODE": "bypassPermissions"}},
                         "claude-other": {"argv": ["python3", fake], "family": "claude",
                                          "env": {"FAKE_NEW_MODE": "strict"}},
                         "codex-like": {"argv": ["python3", fake], "family": "codex",

@@ -281,11 +281,13 @@ fn a_target_keeps_the_home_its_profile_pins() {
 fn a_route_is_taken_as_a_spawn_takes_it() {
     let chosen = |id: &str, scope: &'static str| Some((id.to_owned(), scope));
     assert!(spawn_route_for(None, chosen("gone", "family"), "claude").is_err());
-    assert!(spawn_route_for(None, chosen("cmux", "chat"), "codex").is_err());
-    assert!(spawn_route_for(None, chosen("cmux", "profile"), "codex").is_err());
-    assert!(matches!(spawn_route_for(None, chosen("cmux", "global"), "codex"), Ok(None)));
-    let served = spawn_route_for(None, chosen("cmux", "global"), "claude").unwrap();
-    assert_eq!(served.map(|(r, scope)| (r.id, scope)), Some(("cmux".into(), "global")));
+    // The built-in Codex login route serves codex only (the `cmux` one left with #57348).
+    let login = routes::CODEX_LOGIN_ROUTE_ID;
+    assert!(spawn_route_for(None, chosen(login, "chat"), "claude").is_err());
+    assert!(spawn_route_for(None, chosen(login, "profile"), "claude").is_err());
+    assert!(matches!(spawn_route_for(None, chosen(login, "global"), "claude"), Ok(None)));
+    let served = spawn_route_for(None, chosen(login, "global"), "codex").unwrap();
+    assert_eq!(served.map(|(r, scope)| (r.id, scope)), Some((login.into(), "global")));
     assert!(matches!(spawn_route_for(None, None, "claude"), Ok(None)));
 }
 
