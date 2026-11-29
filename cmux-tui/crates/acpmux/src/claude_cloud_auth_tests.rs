@@ -180,16 +180,10 @@ async fn a_required_team_start_names_which_precondition_is_missing() {
         "export CMUX_CODEROUTER_URL='http://coderouter.cmux.internal'\n",
     )
     .unwrap();
-    assert_eq!(
-        required_team_pair(&inputs, |_| async { true }).await,
-        Err("team.origin_not_https")
-    );
+    assert_eq!(required_team_pair(&inputs, |_| async { true }).await, Err("team.origin_not_https"));
     // No origin at all.
     std::fs::write(m.root.join("etc/cmux/model-plane.env"), "").unwrap();
-    assert_eq!(
-        required_team_pair(&inputs, |_| async { true }).await,
-        Err("team.origin_missing")
-    );
+    assert_eq!(required_team_pair(&inputs, |_| async { true }).await, Err("team.origin_missing"));
     // Managed settings that choose the provider.
     let m = machine("team");
     let inputs = Inputs { root: &m.root, home: &m.home, var: &no_env, broker: false };
