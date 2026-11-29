@@ -1,0 +1,132 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46216395374",
+  "recorded_at": "2026-11-29T03:00:29Z",
+  "reason": "cmux-tui 16a11ea44036 changes the image's cmux-tui (pinned 688cfab15796)",
+  "dry_run": false,
+  "cmux_tui": "16a11ea44036f2c89b9061df66c981b53e1bb352",
+  "fixes": [
+    {
+      "sha": "8f22aa3da3c3ca4093f7eb322c6209ec8f68e3fe",
+      "mergedAt": "2026-11-29T02:10:35Z",
+      "subject": "swift-out sidebar: SidebarModel rules in Rust (sidebar_model, step A) (#66000)"
+    },
+    {
+      "sha": "32256f06c70c385dd21eace4dfdea1c852fe2233",
+      "mergedAt": "2026-11-28T18:06:19-08:00",
+      "subject": "Cloud chats: carry own-place cmux CLI calls to the Mac behind a Cloud allowlist (cmux#66086) (#66169)"
+    },
+    {
+      "sha": "917da3483a8a585901435be76371410fc27d10a2",
+      "mergedAt": "2026-11-28T18:04:23-08:00",
+      "subject": "cmux mcp serve: answer a new chat's first tools/list from the last one (#66218)"
+    },
+    {
+      "sha": "7b133c4b0d9e2db402d5189ca23bebe470c993ac",
+      "mergedAt": "2026-11-29T02:04:00Z",
+      "subject": "cmux-host: re-ask a session host without subscribe-activity instead of latching blind (#65868)"
+    },
+    {
+      "sha": "c548df24bdd1bc29b6e70773caab3e77dc058b29",
+      "mergedAt": "2026-11-29T02:00:23Z",
+      "subject": "acpmux: an FYI its sender named never wakes on a wait (#65427)"
+    },
+    {
+      "sha": "c503b5d48a517b9591e5bfa776df906db23d30d7",
+      "mergedAt": "2026-11-29T01:57:55Z",
+      "subject": "cmux carrier connect-stats: first_byte, the Mac's end-to-end cold connect (RFD 0223 row 2) (#65746)"
+    },
+    {
+      "sha": "7b1e31548f61db1742576a0359c3ebed9c4389ff",
+      "mergedAt": "2026-11-29T01:56:52Z",
+      "subject": "screen-share-drop-gate: run on a netem-capable pool runner; a setup failure says so (#66063)"
+    },
+    {
+      "sha": "9379a1ac7061a5f05076913e185f3ed65ebca78e",
+      "mergedAt": "2026-11-28T17:56:42-08:00",
+      "subject": "acpmux: spawn_route_tests calls owner_only from private_file (#66156)"
+    },
+    {
+      "sha": "7ad4cbec555d8da79b195dbe6c5b0a27fcc3be04",
+      "mergedAt": "2026-11-29T01:56:21Z",
+      "subject": "tab-snapshots: reorder is linear and an observation finds its row in one lookup (RFD 0189) (#65983)"
+    },
+    {
+      "sha": "baffa534e20d8b0c42a7e4deece74b3f7b791d70",
+      "mergedAt": "2026-11-28T17:51:45-08:00",
+      "subject": "acpmux: a Codex background wait that ends after its turn wakes the chat (#66011) (#66093)"
+    },
+    {
+      "sha": "636b44836cb3f310047fbc18d9ad17c6de058c3c",
+      "mergedAt": "2026-11-28T17:51:12-08:00",
+      "subject": "NEXT workspace row: Mark as Read / Mark as Unread after Pin, with classic's ⌥⌘U (https://github.com/manaflow-ai/cmux/issues/44931) (#66177)"
+    },
+    {
+      "sha": "ace7bc77a64d1f8a6881b437b0d693226dab5304",
+      "mergedAt": "2026-11-29T01:50:50Z",
+      "subject": "acpmux: a cmux live build's frame reaches every chat working in its tree (RFD 0152) (#61008)"
+    },
+    {
+      "sha": "f39723bda471ee0f47f3b538ef23b99558d5cd84",
+      "mergedAt": "2026-11-29T01:47:49Z",
+      "subject": "agent pane contract tests: read the policy.json tables, list the page's refused sends (#65257)"
+    },
+    {
+      "sha": "309c2b0f7f37520999cfc8c714d7691c771e261b",
+      "mergedAt": "2026-11-29T01:40:52Z",
+      "subject": "cmux-history: trigram index drives rare-word page search (RFD 0189 step 3) (#65953)"
+    },
+    {
+      "sha": "7099cd0fe862e628bf2934c830769c0f35d5a40e",
+      "mergedAt": "2026-11-29T01:36:43Z",
+      "subject": "Start chat: a create acpmux's stop answered daemon.restarting is sent again (#65491)"
+    },
+    {
+      "sha": "0be071d3540fd4c5220f66944d1c129c5034799f",
+      "mergedAt": "2026-11-29T01:36:04Z",
+      "subject": "remote-browser-host: a CEF callback finds its slot in one lookup, not a scan of every tab (RFD 0189 step 4) (#65917)"
+    },
+    {
+      "sha": "2fd740acaadf342a12a4bf2d56f4489eeba6f322",
+      "mergedAt": "2026-11-29T01:24:51Z",
+      "subject": "cmux.rd/1 host: a repair the path did not need is not path loss (#65661)"
+    },
+    {
+      "sha": "a0c03f6e91516997cdd172e01081d26892e5bcdf",
+      "mergedAt": "2026-11-29T01:23:30Z",
+      "subject": "acpmux: fold the process log a window at a time; reindex into fresh maps (#65142)"
+    },
+    {
+      "sha": "171e50a79e35e3f5501f865028d975f277a9589a",
+      "mergedAt": "2026-11-29T01:22:08Z",
+      "subject": "acpmux: a call in flight past its declared bound stalls the turn (RFD 0179 idea 15) (#65284)"
+    },
+    {
+      "sha": "6140f449a3a85bd5f610e2cd5e7eb0aa0d3a6cb7",
+      "mergedAt": "2026-11-29T01:19:37Z",
+      "subject": "acpmux github_pool: floor is the merge reserve; per-pool ledger (gh_quota PR4) (#65506)"
+    },
+    {
+      "sha": "271fa9ca4bb4d1f55557969f0a00a4cecb2b2aa9",
+      "mergedAt": "2026-11-28T17:19:06-08:00",
+      "subject": "registry: test Cloud machines save and restore across an update handoff (#66015) (#66098)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-29T03:00:29Z",
+    "snapshot_id": "sh-2c5d4f912e6d4e1ba9dc7c1a36a74262",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46216395374): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "01da41c6fd140391e1721a07a7585a236d905cda",
+    "image": "cloud-native-auto-16a11ea4-46216395374-1",
+    "revision": "ci-46216395374-1",
+    "at": "2026-11-29T03:00:29Z"
+  },
+  "rolled_back": false
+}
