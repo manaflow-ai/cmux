@@ -53,9 +53,11 @@ jobs:
   tag:
     name: release tag
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
-    # A dry REST hour can take up to an hour to refill, then ~15 min of
-    # retries (see the tag step).
-    timeout-minutes: 90
+    # The tag step bounds its own waits by TAG_DEADLINE_MIN (below) and fails
+    # with a named error past it; this is that plus slack for the first steps.
+    # Run 46227490170 slept 2989s, then 2688s, for REST resets and was cut at
+    # 90 min with nothing said.
+    timeout-minutes: 35
     permissions:
       contents: write
     outputs:
@@ -91,8 +93,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           APP_TOKEN: ${{ steps.tag-token.outputs.token }}
           INPUT_TAG: ${{ inputs.tag }}
+          TAG_DEADLINE_MIN: "25"
         run: |
           set -euo pipefail
+          # Every wait below ends before this; past it the step fails fast and names
+          # when the REST budget refills, so a re-run of the failed job after that makes it.
+          deadline=$(( $(date +%s) + TAG_DEADLINE_MIN * 60 ))
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             echo "tag=$INPUT_TAG" >> "$GITHUB_OUTPUT"; exit 0
           fi
@@ -120,16 +126,31 @@ jobs:
             echo "$tag exists; nothing to release"
             echo "tag=" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          # Seconds until the core REST budget refills when it is nearly dry, else 0.
+          # Waits for the core REST budget's reset when it is nearly dry and the reset
+          # comes before the deadline. A later reset is not waited for: the create
+          # loop still tries REST, then GraphQL createRef (its own budget).
+          rest_reset=0
           wait_for_budget() {
             local left reset now
             left="$(gh api rate_limit --jq .resources.core.remaining 2>/dev/null || echo 0)"
             reset="$(gh api rate_limit --jq .resources.core.reset 2>/dev/null || echo 0)"
             now="$(date +%s)"
             if [[ "$left" -lt 20 && "$reset" -gt "$now" ]]; then
+              rest_reset="$reset"
+              if (( reset + 5 > deadline )); then
+                echo "REST budget at $left; its reset at $(date -u -d "@$reset" +%H:%MZ) is past this step's ${TAG_DEADLINE_MIN} min, so not waiting"
+                return 0
+              fi
               echo "REST budget at $left; waiting $((reset - now + 5))s for its reset"
               sleep "$((reset - now + 5))"
             fi
+          }
+          out_of_time() {
+            local why="out of time (${TAG_DEADLINE_MIN} min) creating $tag"
+            if (( rest_reset > 0 )); then
+              why="$why; the REST budget refills at $(date -u -d "@$rest_reset" +%H:%MZ), re-run this job after that"
+            fi
+            echo "::error::$why"; exit 1
           }
           # github.token is refused a ref on a commit that changes a workflow file
           # (the 5xx above); the App token (workflows: write) makes every create
@@ -161,11 +182,15 @@ jobs:
             if ! grep -qiE 'rate limit|HTTP 429|secondary|HTTP 5[0-9][0-9]|Server Error' <<<"$out" || [[ "$wait" == 0 ]]; then
               break
             fi
+            if (( $(date +%s) + wait > deadline )); then out_of_time; fi
             echo "rate limited or server error; retrying in at least ${wait}s"
             sleep "$wait"
             wait_for_budget
           done
           if [[ -z "$made" ]]; then
+            if (( rest_reset > 0 )); then
+              echo "::error::could not create $tag; the REST budget refills at $(date -u -d "@$rest_reset" +%H:%MZ), re-run this job after that"; exit 1
+            fi
             echo "::error::could not create $tag"; exit 1
           fi
           echo "made $tag at $GITHUB_SHA"
