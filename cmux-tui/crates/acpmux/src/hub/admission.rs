@@ -745,15 +745,11 @@ impl Hub {
                 kind,
                 route: ask.route.unwrap_or(crate::router_ledger::Route::Unrouted),
                 who: ask.who,
-                caller: ask.caller,
                 origin: ask.origin,
                 created_by: ask.created_by.as_ref(),
                 name: ask.name.as_deref(),
                 live,
-                max: registry
-                    .as_deref()
-                    .zip(machine.as_deref())
-                    .and_then(|(r, m)| max_lanes(r, m)),
+                max: registry.as_deref().zip(machine.as_deref()).and_then(|(r, m)| max_lanes(r, m)),
                 why: ask.route_why.clone(),
             });
         }
