@@ -26,7 +26,7 @@
  *   host supervisor and the Cloud agent role (bind, status reports, events) in
  *   the Rust binary from the store. /etc/cmux/host.json selects the Freestyle
  *   edge carrier; it holds no secret.
- * - Model-plane env and the coderouter CLI point at the VM edge alias; no
+ * - Model-plane env points at the VM edge alias; no
  *   login and no token in the image.
  * - The resolver is systemd-resolved with /etc/resolv.conf its stub (dns.ts), checked by
  *   /usr/local/sbin/cmux-dns-check, so Tailscale on a machine runs in resolved mode. cmux-dns-scope.path
@@ -242,11 +242,12 @@ export function tmpWritersCommand(dirs: readonly string[] = ["/tmp", "/var/tmp"]
     'printf \'%s\\n\' "$left" | while IFS= read -r p; do',
     '  echo "written after clean: $p $(stat -c \'owner=%U:%G mtime=%y\' -- "$p" 2>&1)"',
     '  if command -v fuser >/dev/null 2>&1; then fuser -v "$p" 2>&1 | sed \'s/^/  fuser: /\'; fi',
-    '  for fd in /proc/[0-9]*/fd/*; do',
-    '    t="$(readlink "$fd" 2>/dev/null)" || continue',
-    '    case "$t" in "$p"|"$p"/*) pid="${fd#/proc/}"; pid="${pid%%/*}"; [ "$pid" = "$$" ] || echo "  open by pid $pid: $(tr \'\\0\' \' \' < "/proc/$pid/cmdline" 2>/dev/null)";; esac',
+    // One find lists every fd's target and one grep picks the command lines that name the file:
+    // a readlink per fd and a tr per process took 12.7 s on a 2,100-process host (web batch 46202220997).
+    "  find /proc/[0-9]*/fd -mindepth 1 -maxdepth 1 -printf '%h %l\\n' 2>/dev/null | while IFS=' ' read -r d t; do",
+    '    case "$t" in "$p"|"$p"/*) pid="${d#/proc/}"; pid="${pid%%/*}"; [ "$pid" = "$$" ] || echo "  open by pid $pid: $(tr \'\\0\' \' \' < "/proc/$pid/cmdline" 2>/dev/null)";; esac',
     "  done | sort -u",
-    '  for c in /proc/[0-9]*/cmdline; do',
+    '  for c in $(grep -lF -- "$p" /proc/[0-9]*/cmdline 2>/dev/null); do',
     '    pid="${c#/proc/}"; pid="${pid%%/*}"; [ "$pid" = "$$" ] && continue',
     '    cmd="$(tr \'\\0\' \' \' < "$c" 2>/dev/null)" || continue',
     '    case "$cmd" in *"$p"*) echo "  named by pid $pid: $cmd";; esac',
@@ -619,11 +620,6 @@ export function agyUserEnvironment(): string {
   return `# cmux: the store pins agy (images/cmux-vm/inputs.lock.json); its own updater stays off. Managed, do not edit.\n${AGY_NO_SELF_UPDATE_ENV}=1\n`;
 }
 
-function coderouterProfileScript(): string {
-  // The CLI dials the same edge alias as the agents; the edge injects the route token.
-  return `# cmux: the coderouter CLI uses the VM edge alias; no login and no token on disk. Managed, do not edit.\nexport CODEROUTER_API_URL=${sq(`https://${vmEdgeAliasDomain()}`)}\n`;
-}
-
 /** The boot unit (`cmux host run`); `extraEnv` (agent tools) reaches every terminal it creates. */
 export function daemonUnit(extraEnv: Readonly<Record<string, string>> = {}): string {
   return hostUnit(daemonEnvLines(extraEnv), STORE_PATH);
@@ -887,7 +883,6 @@ async function installStore(ctx: Ctx): Promise<void> {
   await parallelSteps(bakedPrograms(lock).map((p) => () => installStoreProgram(L, vm, `store-${p.name}`, programInstallCommand(p))));
   await L.step(vm, "store-profile", `${profileCommand(lock)} && chown -R root:root /opt/cmux`);
   await writeGuestFile(vm, "/etc/profile.d/00-cmux-store.sh", storeProfileScript(), 0o644);
-  await writeGuestFile(vm, "/etc/profile.d/cmux-coderouter.sh", coderouterProfileScript(), 0o644);
   if (ctx.options.labsNpmHostCache) {
     await writeGuestFile(vm, NPM_HOST_CACHE_PROFILE, readFileSync(path.join(GUEST_DIR, "npm-host-cache.sh")), 0o644);
   }
