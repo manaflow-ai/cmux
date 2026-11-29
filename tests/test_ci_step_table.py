@@ -1511,7 +1511,7 @@ class SetupTest(unittest.TestCase):
     def test_the_tables_tool_steps_are_push_tier_and_the_workflow_runs_the_pr_tier(self) -> None:
         # web-tests-affected (cmux#63314) is the one pull request tier step with a tool: it runs only the web tests a
         # change reaches, so it exists for the pull request tier; a push runs every web test in the push-tier shards.
-        pr_tier_tool_steps = {"web-tests-affected", "memory-per-item", "vm-image-pins"}  # #62594: the per-PR memory A/B; vm-image-pins: a land_gate (cmux#65143)
+        pr_tier_tool_steps = {"web-tests-affected", "memory-per-item", "vm-image-pins", "api-compat-surface"}  # #66085: api-compat-surface runs on the PR that changes the schema; #62594: the per-PR memory A/B; vm-image-pins: a land_gate (cmux#65143)
         for step in ci_steps.load().steps.values():
             if step.job == "linux" and step.needs:
                 self.assertEqual(step.tier, "pr" if step.name in pr_tier_tool_steps else "push", step.name)
@@ -2128,8 +2128,10 @@ class PipelineTest(unittest.TestCase):
             fake.chmod(0o755)
 
             def ran(red: str, route: str) -> str:
-                env = dict(os.environ, TOOLING_TESTS_BASE_RED=red, ROUTE=route, TIER="pr")
-                env.pop("PATHS_FILE", None)
+                # Only PATH and HOME from the caller: inside pr-pipeline.yml the job's own ROUTER_ONLY and PATHS_FILE
+                # would steer the script under test (ci-step-table-land, run 46222764638).
+                env = {"PATH": os.environ["PATH"], "HOME": os.environ.get("HOME", tmp),
+                       "TOOLING_TESTS_BASE_RED": red, "ROUTE": route, "TIER": "pr"}
                 return subprocess.run(["bash", "-e", "-c", run["run"]], cwd=tmp, env=env, capture_output=True,
                                       text=True, check=True).stdout
 
