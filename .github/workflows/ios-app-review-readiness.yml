@@ -210,18 +210,46 @@ jobs:
       # rerun or a newer run. If none comes, this run reached no verdict: it
       # cancels itself rather than fail, because a cancelled gate is no
       # blocker found (tests/test_ios_readiness_gate_wait.py).
+      #
+      # A gate run can also sit queued and never start: gate run 46244977974
+      # stayed queued with no job from 08:56Z, and every later readiness run
+      # found it again (the lookup reuses the newest not-cancelled run for the
+      # SHA), polled it, and was cancelled at timeout-minutes after 6 h. So a
+      # run that stays queued for QUEUE_GRACE_S is cancelled, which takes it out
+      # of the lookup, and this run is a named red. WAIT_BOUND_S ends the wait
+      # before timeout-minutes, so the runner never cuts it off with no verdict.
       - name: Wait for the gate's verdict
         env:
           RUN_ID: ${{ steps.dispatch.outputs.run_id }}
           CANCEL_GRACE_S: "1800"
+          QUEUE_GRACE_S: "3600"
+          WAIT_BOUND_S: "20400"
         run: |
           set -uo pipefail
           run_id="$RUN_ID"
           cancelled_since=""
+          queued_since=""
+          wait_end=$(( $(date +%s) + ${WAIT_BOUND_S:-20400} ))
           while :; do
             url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id"
+            if (( $(date +%s) >= wait_end )); then
+              echo "::error::the App Review gate run $url gave no verdict in ${WAIT_BOUND_S:-20400} s; this run stops before the job's timeout-minutes instead of being cancelled at it"
+              exit 1
+            fi
             state="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '.status + " " + (.conclusion // "")')" \
               || { echo "::warning::could not read $url; retrying in 2 min"; sleep 120; continue; }
+            case "$state" in
+              queued* | waiting* | pending* | requested*)
+                now="$(date +%s)"
+                [[ -n "$queued_since" ]] || queued_since="$now"
+                if (( now - queued_since >= ${QUEUE_GRACE_S:-3600} )); then
+                  gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/cancel" >/dev/null \
+                    || echo "::warning::could not cancel the stuck gate run $run_id"
+                  echo "::error::the App Review gate run $url stayed ${state% } for ${QUEUE_GRACE_S:-3600} s without starting; cancelled it so the next readiness run dispatches a new gate run"
+                  exit 1
+                fi ;;
+              *) queued_since="" ;;
+            esac
             if [[ "$state" == "completed cancelled" ]]; then
               next="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=workflow_dispatch&branch=feat-cmux-next&per_page=50" \
                 --jq "[.workflow_runs[] | select(.path == \".github/workflows/ios-review-gate.yml\" and .actor.type == \"Bot\" and .conclusion != \"cancelled\" and .id > $run_id)][0].id // empty")" \
