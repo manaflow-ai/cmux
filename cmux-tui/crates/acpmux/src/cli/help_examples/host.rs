@@ -577,4 +577,24 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         "machine approvals grant",
         &[("Record a standing pre-grant on this machine", "acpmux machine approvals grant")],
     ),
+    (
+        "machine working-set",
+        &[
+            (
+                "Measure this machine's session working set, on an idle machine",
+                "acpmux machine working-set",
+            ),
+            (
+                "Measure one cgroup in finer steps",
+                "acpmux machine working-set --cgroup user.slice --step-permille 10",
+            ),
+        ],
+    ),
+    (
+        "machine pipe",
+        &[
+            ("Carry stdin and stdout to ssh on a machine, held", "acpmux machine pipe build-1"),
+            ("The same to another loopback port there", "acpmux machine pipe build-1 --port 2222"),
+        ],
+    ),
 ];

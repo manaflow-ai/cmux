@@ -70,6 +70,29 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "daemon expect-relaunch",
+        &[
+            (
+                "Before an update quits the app: wait up to 60 s for it",
+                "acpmux daemon expect-relaunch",
+            ),
+            (
+                "Wait up to two minutes, with a reason for the log",
+                "acpmux daemon expect-relaunch --within 120 --reason 'nightly update'",
+            ),
+        ],
+    ),
+    (
+        "daemon lifecycle",
+        &[
+            ("Run one lifecycle pass now", "acpmux daemon lifecycle"),
+            (
+                "List the chats a pass would take, and why the rest stay",
+                "acpmux daemon lifecycle --dry-run",
+            ),
+        ],
+    ),
+    (
         "daemon restart",
         &[("Restart the daemon; hosted sessions resume after", "acpmux daemon restart")],
     ),
