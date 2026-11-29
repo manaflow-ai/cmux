@@ -155,7 +155,7 @@ class HotApplyRust(unittest.TestCase):
         """cmux-tui-team-signed.yml's set for the tree: FILES (bin file -> bytes) signed by TEAM, each under its
         sha256, and the completion.json naming them; every other companion the build has none of."""
         signed = self.tmp / "tree" / self.key / "team-signed"
-        entries = {file: None for file in ("cmux", "cmux-app-host", "cmux-cloud", "cmux-browser-host",
+        entries = {file: None for file in ("cmux", "cmux-app-host", "cmux-cloud-plugin", "cmux-browser-host",
                                            "cmux-tui-host", "cmux-holder", "cmux-agent-screen-detection")}
         for file, body in files.items():
             digest = hashlib.sha256(body).hexdigest()
@@ -174,7 +174,7 @@ class HotApplyRust(unittest.TestCase):
         adhoc = macho("cmux_tui-8cc59fe5f00f9770", adhoc=True, pad=4096)
         self.publish(adhoc, hashlib.sha256(adhoc).hexdigest())
         (self.app / "Contents/Resources/bin/cmux-holder").write_bytes(b"the app's holder")
-        signed = self.publish_team_signed({"cmux": macho("cmux", TEAM), "cmux-cloud": macho("cmux-cloud", TEAM)})
+        signed = self.publish_team_signed({"cmux": macho("cmux", TEAM), "cmux-cloud-plugin": macho("cmux-cloud-plugin", TEAM)})
         done = subprocess.run([sys.executable, str(SCRIPT), "plan", FIX, "--app", str(self.app)],
                               capture_output=True, text=True, env=self.env)
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -188,7 +188,7 @@ class HotApplyRust(unittest.TestCase):
         self.assertEqual(receipt["steps"]["build"], f"team-signed ({TEAM})")
         self.assertEqual(self.sha(), signed["cmux"])
         bin_ = self.app / "Contents/Resources/bin"
-        self.assertEqual(hashlib.sha256((bin_ / "cmux-cloud").read_bytes()).hexdigest(), signed["cmux-cloud"])
+        self.assertEqual(hashlib.sha256((bin_ / "cmux-cloud-plugin").read_bytes()).hexdigest(), signed["cmux-cloud-plugin"])
         self.assertFalse((bin_ / "cmux-holder").exists())  # the signed build has none, as the tree's has none
         code, receipt, err = self.hot("rollback", "--app", str(self.app))
         self.assertEqual(code, 0, err)
@@ -237,7 +237,7 @@ class HotApplyRust(unittest.TestCase):
         built = self.tmp / "commits" / FIX
         built.mkdir(parents=True, exist_ok=True)
         triple = self.name.removeprefix("cmux-tui-")
-        artifacts = {"cmux-app-host": "app-host", "cmux-cloud": "cloud-server", "cmux-holder": "holder"}
+        artifacts = {"cmux-app-host": "app-host", "cmux-cloud-plugin": "cloud-server", "cmux-holder": "holder"}
         binaries = {}
         for file, body in bodies.items():
             asset = f"cmux-tui-{artifacts[file]}-{triple}"
@@ -428,18 +428,18 @@ class HotApplyRust(unittest.TestCase):
         holder = self.app / "Contents/Resources/bin/cmux-holder"
         app_host.write_bytes(b"old host")
         holder.write_bytes(b"old holder")
-        self.publish_companions({"cmux-app-host": b"new host", "cmux-cloud": b"new cloud"})
+        self.publish_companions({"cmux-app-host": b"new host", "cmux-cloud-plugin": b"new cloud"})
         code, receipt, err = self.hot("apply", FIX, "--app", str(self.app))
         self.assertEqual(code, 0, err)
         self.assertEqual(app_host.read_bytes(), b"new host")
         self.assertFalse(holder.exists())
-        self.assertEqual((self.app / "Contents/Resources/bin/cmux-cloud").read_bytes(), b"new cloud")
+        self.assertEqual((self.app / "Contents/Resources/bin/cmux-cloud-plugin").read_bytes(), b"new cloud")
         self.assertTrue((self.app / "Contents/Resources/bin/cmux-tui").is_symlink(), "a link is left alone")
         code, receipt, err = self.hot("rollback")
         self.assertEqual(code, 0, err)
         self.assertEqual(app_host.read_bytes(), b"old host")
         self.assertEqual(holder.read_bytes(), b"old holder")
-        self.assertFalse((self.app / "Contents/Resources/bin/cmux-cloud").exists())
+        self.assertFalse((self.app / "Contents/Resources/bin/cmux-cloud-plugin").exists())
         self.assertEqual(self.sha(), self.old)
 
     def test_a_binary_brings_the_companions_beside_it(self):
@@ -548,7 +548,7 @@ class HotApplyRust(unittest.TestCase):
 
     def test_a_companion_that_does_not_hash_leaves_nothing_kept(self):
         # The build's files download at once: one that is not its sha256 fails the run, and no copy of it stays.
-        self.publish_companions({"cmux-app-host": b"new host", "cmux-cloud": b"new cloud"})
+        self.publish_companions({"cmux-app-host": b"new host", "cmux-cloud-plugin": b"new cloud"})
         built = self.tmp / "commits" / FIX
         next(built.glob("cmux-tui-cloud-server-*")).write_bytes(b"tampered")
         code, receipt, _ = self.hot("apply", FIX, "--app", str(self.app))
