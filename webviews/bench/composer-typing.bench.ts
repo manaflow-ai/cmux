@@ -100,6 +100,9 @@ const FRAMES = argv.includes("--frames");
 const PHASES = argv.includes("--phases");
 /// --layout-watch: keep the layout watcher on, as perf alone would (off by default: it ships off).
 const LAYOUT_WATCH = argv.includes("--layout-watch");
+/// --tail-ms N: with --frames, keep the trace N ms past the last key, so the commit a stream's end lands (its turn end,
+/// which falls just after the keys in stream mode) is traced, named and, with --profile, sliced too. Default 0.
+const TAIL_MS = Number(flag("--tail-ms") ?? 0);
 /// With --probe FILE: a script the page runs before its own code, for a question no flag answers yet; after the keys,
 /// whatever its `window.__probe()` returns prints as one `PROBE` JSON line. The pane builds unminified, so the
 /// probe's stacks and function names read as source.
@@ -511,7 +514,11 @@ async function measure(
     const typedEvents = TRACE
       ? await traceWindow(browser, page, typeKeys)
       : FRAMES
-        ? ((frameEvents = await traceFrames(browser, page, typeKeys)), undefined)
+        ? ((frameEvents = await traceFrames(browser, page, async () => {
+            await typeKeys();
+            if (TAIL_MS > 0) await page.waitForTimeout(TAIL_MS);
+          })),
+          undefined)
         : (await typeKeys(), undefined);
     const typedMs = performance.now() - typedAt;
     const frameWork = (await page.evaluate(() => (window as any).__frameWork.stop())) as number[];
