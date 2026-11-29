@@ -865,6 +865,7 @@ impl Hub {
                     Some(Some((proxy, headers))) => {
                         p.env.extend(proxy.iter().cloned());
                         tracing::info!(session = %meta.id, "claude on this joined machine uses the team's model plane through the hub");
+                        session.joined_route.store(true, Ordering::SeqCst);
                         headers.as_str()
                     }
                     _ => {

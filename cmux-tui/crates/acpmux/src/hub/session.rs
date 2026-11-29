@@ -567,6 +567,10 @@ pub struct Session {
     /// The turn a refused sign-in's end is scheduled for (`turn_retry.rs`): its later retries
     /// schedule no second end.
     pub(super) sign_in_refused_turn: StdMutex<Option<String>>,
+    /// Its agent reaches its model through the team's model plane on this joined machine, with
+    /// the machine credential the egress proxy fills (`spawn.rs`): a refused sign-in is the
+    /// route's, waited out and continued, never the person's (`turn_retry.rs`, `route_refused`).
+    pub(super) joined_route: AtomicBool,
     /// The running turn's prompt line until Claude Code starts it (`queued_turn.rs`).
     pub(super) queued_prompt: StdMutex<super::queued_turn::QueuedPrompt>,
     /// Unix ms of the agent's last sign of its model at work (as `heard`); 0: none since load.
