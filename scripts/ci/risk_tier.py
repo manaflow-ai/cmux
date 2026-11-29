@@ -1364,8 +1364,10 @@ def git_entries(repo_dir: str | None, merge_base: str, head_sha: str, timeout: f
         if remote and oids:
             have = subprocess.run(["git", "-C", repo_dir, "cat-file", "--batch-check=%(objectname)"],
                                   input="\n".join(sorted(oids)) + "\n", capture_output=True, text=True, env=env,
-                                  timeout=timeout).stdout.split("\n")
-            missing = [oid for oid, line in zip(sorted(oids), have) if line.strip() != oid]
+                                  timeout=timeout).stdout.split()
+            # With lazy fetch off, cat-file stops at the first blob it lacks (exit 128), so every blob it did not
+            # echo back is missing, not just the ones it answered for (zip stopped there and left the rest out).
+            missing = sorted(oids - set(have))
             if missing:
                 subprocess.run(["git", "-C", repo_dir, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q",
                                 "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none",
