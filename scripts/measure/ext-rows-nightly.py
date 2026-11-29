@@ -336,9 +336,12 @@ def row_chat_widget(ctx: Ctx) -> dict:
     routing = row_chat_widget_routes(ctx)
     fixture = load("ext_rows_chat_widget", ROOT / "scripts/measure/ext-rows-chat-widget.py")
     drawing = fixture.row_chat_widget_drawn(ctx, sys.modules[__name__])
+    # The drawing is unproven (not missing) only when its fixture says so: a gesture it cannot make unattended.
+    unproven = drawing.get("unproven")
     return {"checks": {**{f"route_{key}": value for key, value in routing["checks"].items()},
-                       **drawing["checks"], "drawing_checks_present": bool(drawing["checks"])},
-            "routing": routing, "drawing": drawing}
+                       **drawing["checks"], **({} if unproven else {"drawing_checks_present": bool(drawing["checks"])})},
+            "routing": routing, "drawing": drawing,
+            **({"unproven": unproven, "skipped_checks": drawing.get("skipped_checks") or {}} if unproven else {})}
 
 
 row_chat_widget.needs_app = True
@@ -596,7 +599,7 @@ def side_relaunch(ctx: Ctx, between=None) -> dict:
         if not survivors:
             break
     done = between() if between else None
-    launch = subprocess.run([str(SIDE), "launch", name], capture_output=True, text=True, env=env, timeout=180)
+    launch = subprocess.run([str(SIDE), "launch", name, "--", "--skip-onboarding"], capture_output=True, text=True, env=env, timeout=180)
     ctx.control, ctx.daemon = attach_copy(ctx.app, ctx.cli, ctx.pid_file, ctx.control)
     after = daemon_pids(ctx.daemon) if ctx.daemon else []
     return {"stop": stops[-1]["exit"], "stops": stops, "daemon_before": before, "daemon_after": after,
@@ -1349,12 +1352,16 @@ def row_layout_swap(ctx: Ctx) -> dict:
     `cmux.sidebar/1` installs, the window draws it in place of the stock workspace list (`apps.views` holds a
     cmux.sidebar/1 view with its words, or its render export logged), a saved manifest redraws it with no
     relaunch, and with the sample gone no extension sidebar is left (the native list is the fallback). Fails
-    while the NIGHTLY has no `cmux.sidebar/1` (the install answers `interface.unknown`)."""
+    while the NIGHTLY has no `cmux.sidebar/1` (the install answers `interface.unknown`). The window draws an
+    extension list only for the app `sidebar.workspaceListApp` names (#43027, as row_sidebar_list sets it), so
+    the row names the sample there and clears it at the end; with no setting every 11-28 NIGHTLY read-back
+    (4216d281, abeec0d3, 76a640f3, fcc9fda4, a687e1d5) mounted no cmux.sidebar/1 view at all."""
     def sample(word: str, sidebar: bool = True) -> dict:
         implements = {"implements": {"cmux.sidebar/1": {"export": "renderSidebar", "title": "Rows sidebar",
                                                          "symbol": "sidebar.left"}}} if sidebar else {}
         return install_customize(ctx, {"name": "Rows sidebar", "description": "A whole-sidebar swap.",
-                                       "runtime": {"main": "main.js"}, **implements},
+                                       "runtime": {"main": "main.js"}, **implements,
+                                       **({"activation": ["onInterface:cmux.sidebar/1"]} if sidebar else {})},
                                  {"main.js": ("function renderSidebar() {\n"
                                               f"  console.log({json.dumps(word)} + ' rendered')\n"
                                               f"  return VStack([Text({json.dumps(word)})])\n}}\n"
@@ -1367,17 +1374,22 @@ def row_layout_swap(ctx: Ctx) -> dict:
 
     first_word, second_word = f"{ctx.token} sidebar", f"{ctx.token} resaved"
     first = sample(first_word)
-    first_drawn = drawn(first_word)
-    second = sample(second_word)
-    second_drawn = drawn(second_word)
-    gone = sample(f"{ctx.token} gone", sidebar=False)
-    left = wait_for(lambda: not views(ctx, "cmux.sidebar/1"), wait=10)
+    setting = ctx.ext(["settings", "set", "sidebar.workspaceListApp", CUSTOMIZE_APP], timeout=30)
+    try:
+        first_drawn = drawn(first_word)
+        second = sample(second_word)
+        second_drawn = drawn(second_word)
+        gone = sample(f"{ctx.token} gone", sidebar=False)
+        left = wait_for(lambda: not views(ctx, "cmux.sidebar/1"), wait=10)
+    finally:
+        cleared = ctx.ext(["settings", "set", "sidebar.workspaceListApp", ""], timeout=30)
     return {"checks": {"installed": first["installed"] and second["installed"],
+                       "setting_set": setting.get("exit") == 0 and cleared.get("exit") == 0,
                        "sidebar_drawn": bool(first_drawn["views"] or first_drawn["log_lines"]),
                        "save_redraws": bool(second_drawn["views"] or second_drawn["log_lines"]),
                        "stock_sidebar_back": gone["installed"] and bool(left)},
             "install": [first, second, gone], "drawn": [first_drawn, second_drawn],
-            "views": views(ctx)}
+            "settings_set": setting, "settings_cleared": cleared, "views": views(ctx)}
 
 
 row_layout_swap.needs_app = True
@@ -1396,6 +1408,17 @@ def npm_version(package: str) -> dict:
         return {"version": None, "error": f"HTTP {error.code}"}
     except (OSError, ValueError) as error:
         return {"version": None, "error": f"{type(error).__name__}: {error}"}
+
+
+def npm_checks(npm: dict, package: dict) -> tuple[dict, dict]:
+    """typed_sdk's npm check and, when it cannot run, the row's unproven note. Not on npm at all (HTTP 404)
+    waits on publishing the SDK, an outward step no unattended run takes, so it reads unproven. Published at
+    another version, or an unreadable registry, still fails."""
+    if npm.get("error") == "HTTP 404":
+        return {}, {"unproven": f"{SDK_PACKAGE} is not on npm (HTTP 404): publishing it is the person's step",
+                    "skipped_checks": {"on_npm_at_shipped_version": "not published to npm yet"}}
+    return {"on_npm_at_shipped_version": bool(npm.get("version"))
+            and npm.get("version") == package.get("version")}, {}
 
 
 def typecheck(folder: Path) -> dict:
@@ -1419,8 +1442,8 @@ def row_typed_sdk(ctx: Ctx) -> dict:
     writes `src/main.ts` on `cmux-extension-sdk` with the SDK this NIGHTLY ships in `./sdk`; the folder
     typechecks against it and a wrong type is refused (`tsc --noEmit`); an edit to the TypeScript source is
     rebuilt and drawn by `ext shot --json` with no install (hot reload from the user's own build); and the
-    package is on npm at the shipped version (`npm view cmux-extension-sdk version`). The npm check fails
-    until the SDK is published (an outward step, the matrix's open proof)."""
+    package is on npm at the shipped version (`npm view cmux-extension-sdk version`). Until the SDK is
+    published (an outward step, the matrix's open proof) the npm check is skipped and the row reads unproven."""
     # bun (the rebuild on `ext shot`) and bunx/npx (tsc) where a fleet Mac installs them (rows after this one keep the PATH).
     extra = [str(Path.home() / ".bun/bin"), "/opt/homebrew/bin", "/usr/local/bin"]
     os.environ["PATH"] = os.pathsep.join([d for d in extra if Path(d).is_dir()] + [os.environ.get("PATH", "")])
@@ -1445,6 +1468,7 @@ def row_typed_sdk(ctx: Ctx) -> dict:
     scene = scene_of(shot)
     built = read("dist/main.js")
     npm = npm_version(SDK_PACKAGE)
+    npm_check, npm_unproven = npm_checks(npm, package)
     return {"checks": {"scaffolded": made.get("exit") == 0 and bool(source),
                        "imports_sdk": f'from "{SDK_PACKAGE}"' in source,
                        "sdk_ships_in_folder": package.get("name") == SDK_PACKAGE and bool(package.get("version"))
@@ -1455,8 +1479,8 @@ def row_typed_sdk(ctx: Ctx) -> dict:
                        # With no Mac app nothing is drawn: the edit must load, the drawn check is left out.
                        **({"edit_drawn": loaded and word in json.dumps(scene)} if ctx.control
                           else {"edit_loaded": loaded}),
-                       "on_npm_at_shipped_version": bool(npm.get("version"))
-                       and npm.get("version") == package.get("version")},
+                       **npm_check},
+            **npm_unproven,
             "new": {k: made.get(k) for k in ("exit", "json", "stderr")}, "sdk_version": package.get("version"),
             "tsconfig_paths": paths, "typecheck": clean, "typecheck_wrong_type": broken,
             "bun": shutil.which("bun"), "npm": npm,

@@ -62,6 +62,7 @@ pub(crate) struct Evicted {
 
 /// What a whole-set read or a create's check matches an evicted chat by: the fields of its
 /// metadata they read, nothing else.
+#[derive(Clone)]
 pub(crate) struct EvictedKeys {
     pub(super) id: String,
     pub(super) name: String,
@@ -604,6 +605,52 @@ impl Hub {
         Ok(())
     }
 
+    /// Evicted chat `id`'s rows with `stats` as their `usageStats` (none: without it), packed
+    /// again and placed where its row was; whether it was replaced. A pass that reads an evicted
+    /// chat's usage tells its row here (`usage_view.rs`): a chat that left memory before any pass
+    /// read it kept a row with no `usageStats` for good, and one that left with stats kept them
+    /// as of that hour. Its row's other fields stay as it left: nothing else of it changed.
+    pub(super) fn set_evicted_usage(
+        &self,
+        id: &str,
+        stats: Option<&crate::protocol::session::UsageStats>,
+    ) -> bool {
+        let Some(old) = self.evicted.lock().get(id).cloned() else { return false };
+        let value = match stats.map(serde_json::to_string) {
+            Some(Ok(text)) => Some(text),
+            Some(Err(_)) => return false,
+            None => None,
+        };
+        let (Some(list), Some(full)) = (
+            with_usage_field(&old.list.text(), value.as_deref()),
+            with_usage_field(&old.full.text(), value.as_deref()),
+        ) else {
+            return false;
+        };
+        let dict = self.evicted.row_dict(&list);
+        let row = Arc::new(Evicted {
+            keys: old.keys.clone(),
+            list: PackedRow::pack(list.into(), &dict),
+            full: PackedRow::pack(full.into(), &dict),
+        });
+        // Lock order as an eviction takes them: the order, then the tier.
+        let mut order = self.list_order_lock();
+        let mut rows = self.evicted.lock();
+        // A rehydrate or another eviction since leaves this row as it is.
+        if !rows.get(id).is_some_and(|now| Arc::ptr_eq(now, &old)) {
+            return false;
+        }
+        Self::order_evict(&mut order, id, &row);
+        rows.insert(id.to_owned(), row);
+        true
+    }
+
+    /// Evicted chat `id`'s row, as the tier holds it.
+    #[cfg(test)]
+    pub(crate) fn evicted_row_for_test(&self, id: &str) -> Option<Arc<Evicted>> {
+        self.evicted.lock().get(id).cloned()
+    }
+
     /// Why chat `id` would not leave memory now (None when it would, and then it has left): what
     /// a test reads when an eviction it expects does not happen.
     #[cfg(test)]
@@ -621,6 +668,61 @@ impl Hub {
             self.evicted.rehydrations.load(Ordering::Relaxed),
         )
     }
+}
+
+/// Row `text` (a JSON object) with `usageStats` set to `stats` (JSON text), or taken out when
+/// `stats` is none; its other fields kept as written, in their order. None when it is no object.
+pub(super) fn with_usage_field(text: &str, stats: Option<&str>) -> Option<String> {
+    use serde::de::{Deserializer, MapAccess, Visitor};
+    use serde_json::value::RawValue;
+    struct Fields<'a>(Vec<(String, &'a RawValue)>);
+    impl<'de> serde::Deserialize<'de> for Fields<'de> {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            struct Each;
+            impl<'de> Visitor<'de> for Each {
+                type Value = Fields<'de>;
+                fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                    f.write_str("a row object")
+                }
+                fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                    let mut fields = Vec::new();
+                    while let Some(entry) = map.next_entry::<String, &'de RawValue>()? {
+                        fields.push(entry);
+                    }
+                    Ok(Fields(fields))
+                }
+            }
+            d.deserialize_map(Each)
+        }
+    }
+    const KEY: &str = "usageStats";
+    let Fields(fields) = serde_json::from_str(text).ok()?;
+    let mut out = String::with_capacity(text.len() + stats.map_or(0, str::len) + 16);
+    out.push('{');
+    let mut put = |key: &str, value: &str| {
+        if out.len() > 1 {
+            out.push(',');
+        }
+        out.push_str(&serde_json::to_string(key).unwrap_or_default());
+        out.push(':');
+        out.push_str(value);
+    };
+    let mut placed = false;
+    for (key, value) in &fields {
+        if key == KEY {
+            if let Some(stats) = stats {
+                put(key, stats);
+            }
+            placed = true;
+        } else {
+            put(key, value.get());
+        }
+    }
+    if let (false, Some(stats)) = (placed, stats) {
+        put(KEY, stats);
+    }
+    out.push('}');
+    Some(out)
 }
 
 #[cfg(test)]
