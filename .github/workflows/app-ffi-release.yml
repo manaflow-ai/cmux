@@ -56,6 +56,8 @@ on:
       - "cmux-tui/crates/acpmux-client/**"
       - "cmux-tui/crates/acpmux-list-types/**"
       - "cmux-tui/crates/cmux-app-ffi/**"
+      - "cmux-tui/crates/cmux-app-feed/**"
+      - "cmux-tui/crates/cmux-feed-push-core/**"
       - "cmux-tui/crates/cmux-action-catalog/**"
       - "cmux-tui/crates/cmux-agent-pane-policy/**"
       - "cmux-tui/crates/cmux-background-ready/**"
