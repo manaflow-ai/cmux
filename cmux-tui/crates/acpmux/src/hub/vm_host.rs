@@ -66,9 +66,7 @@ impl Hub {
             return Err(RpcError::invalid_params(
                 "this chat uses a provider route; sign in to that route",
             )
-            .with_data(
-                json!({"reason": "route.unavailable", "gate": "route.switch.delivered_credential"}),
-            ));
+            .with_data(json!({"reason": "route.unavailable", "gate": "claude.route_change.delivered_credential"})));
         }
         Ok(())
     }
