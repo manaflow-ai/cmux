@@ -636,6 +636,7 @@ class Matrix:
             print("claude login: " + ("; ".join(self.claude_rotation) or "no candidate"), flush=True)
         self.env.pop(claude_login_cache.TOKEN_ENV, None)
         self.env.pop(claude_login_cache.POOL_ENV, None)
+        self.env.pop(claude_login_cache.JOURNEY_TOKEN_ENV, None)
         self.cached_logins: list[str] = []
         # The Claude connections this run added (claude_login_cache.connect), removed with the logins.
         self.added_connections: list[dict] = []
