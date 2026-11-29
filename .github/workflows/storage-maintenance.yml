@@ -156,11 +156,21 @@ jobs:
           # Every commit a pin file ever named on either branch, not only the tips: a Release build of
           # an older commit installs its pin's prefix, and some pins were PR heads squashed away.
           # Tag commits (cmux-tui-v*, cmux-app-ffi-*) and the cmux-next-dev release target join them.
+          # A release lookup right after a rate-limit wait can answer a transient "release not found" (run
+          # 46240257631); retry before failing, and still fail: a pruner must never guess at missing windows.
+          release_assets_retry() {
+            local n
+            for n in 1 2 3 4; do
+              gh release view "$1" --repo "$REPOSITORY" --json "$2" --jq "$3" && return 0
+              sleep $((n * 15))
+            done
+            return 1
+          }
           {
             git log -p --format= origin/main origin/feat-cmux-next -- \
               scripts/cmux-next/cmux-tui.pin images/cmux-vm/inputs.lock.json web/services/vms/images/manifest.json
             git for-each-ref refs/tags --format='%(objectname) %(*objectname)'
-            gh release view cmux-next-dev --repo "$REPOSITORY" --json targetCommitish --jq .targetCommitish
+            release_assets_retry cmux-next-dev targetCommitish .targetCommitish
           } > "$RUNNER_TEMP/pins.txt"
           # One window per tip (what the app resolvers pick) and per nightly or nightly-next build
           # still on its release: the build number is the run id and attempt, and the resolver searched 50 commits.
@@ -178,7 +188,7 @@ jobs:
             for release in nightly-next nightly; do
               depth=64
               if [ "$release" = nightly ]; then depth=500; fi
-              gh release view "$release" --repo "$REPOSITORY" --json assets --jq '.assets[].name' |
+              release_assets_retry "$release" assets '.assets[].name' |
                 sed -nE 's/^cmux-nightly(-next)?-macos-[a-z0-9_]+-([0-9]{3,})\.dmg$/\2/p' | sort -u |
                 while read -r build; do
                   head_sha="$(gh api "repos/$REPOSITORY/actions/runs/$((build / 100))" --jq .head_sha)"
