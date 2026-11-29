@@ -6,7 +6,6 @@
 import { expect, test } from "bun:test";
 import { AutoResumeNotice } from "./AutoResumeNotice";
 import { CloudEnvironmentEditor } from "./CloudEnvironmentEditor";
-import { OverloadNotice } from "./OverloadNotice";
 import { PlanScopeDriftNotice } from "./PlanScopeDriftNotice";
 import { RulesNotice } from "./RulesNotice";
 import { ToastLayer } from "./ToastLayer";
@@ -22,7 +21,6 @@ import { HatQuestions } from "./question/HatQuestions";
 const chrome = {
   AutoResumeNotice,
   CloudEnvironmentEditor,
-  OverloadNotice,
   PlanScopeDriftNotice,
   RulesNotice,
   ToastLayer,

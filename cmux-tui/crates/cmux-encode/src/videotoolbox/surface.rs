@@ -154,12 +154,7 @@ impl SurfaceEncoder for VideoToolbox {
         let mut pixel_buffer: CVPixelBufferRef = null_mut();
         // SAFETY: wraps the live surface in a new pixel buffer (no copy); released below.
         let status = unsafe {
-            CVPixelBufferCreateWithIOSurface(
-                std::ptr::null(),
-                frame.io_surface,
-                std::ptr::null(),
-                &mut pixel_buffer,
-            )
+            CVPixelBufferCreateWithIOSurface(null(), frame.io_surface, null(), &mut pixel_buffer)
         };
         if status != 0 || pixel_buffer.is_null() {
             return Err(format!("CVPixelBufferCreateWithIOSurface failed: {status}").into());
@@ -171,6 +166,7 @@ impl SurfaceEncoder for VideoToolbox {
         };
         let result = source.and_then(|buffer| {
             let r = self.encode_buffer(buffer, force_idr || resized, pts_us, out);
+            self.last_from_pixel_buffer = false;
             if buffer != pixel_buffer {
                 // SAFETY: releasing the scaled buffer `scale` returned (back to its pool);
                 // the encode has completed.
