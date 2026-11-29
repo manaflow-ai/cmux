@@ -41,9 +41,6 @@ import SwiftUI
 /// - `keybar`: the terminal key row's layouts, A (the default), B and C (`TerminalKeyBarGallery`).
 /// - `favicons`: browser tab cards with no picture: today's globe, then the site monogram (A, Settings
 ///   → Advanced → Site Monograms on Tab Cards) and the variants it was picked from, B and C.
-/// - `quiet-before`, `quiet-a`, `quiet-b`, `quiet-c`: the places that said "Updating…" over rows
-///   the phone had, before and in three variants (Leo 2026-11-24: "they dont need to know that
-///   it's updating before they KNOW it's updating"); A is the one the app shows (`QuietUpdatingGallery`).
 /// - `skeleton`: the Workspaces list's placeholder rows with nothing cached (Leo 2026-11-24: "i noticed
 ///   the skeleton for this was a bit off on ios"; 2026-11-12: "just show the cache"): A, the rows at the
 ///   list's text column and row height with the caption spoken only (the one the list shows); B, the
@@ -76,7 +73,7 @@ public struct RecoveryGalleryRoot: View {
             ?? ProcessInfo.processInfo.environment["CMUX_MOBILE_RECOVERY_GALLERY"].flatMap { $0.isEmpty ? nil : $0 }
             ?? "states"
         let parts = named.split(separator: "-", maxSplits: 1).map(String.init)
-        if ["chip", "chiplist", "quiet", "stills", "skeleton", "agentmark", "terminal"].contains(parts[0]), parts.count == 2 {
+        if ["chip", "chiplist", "stills", "skeleton", "agentmark", "terminal"].contains(parts[0]), parts.count == 2 {
             scene = parts[0]
             variant = parts[1]
         } else {
@@ -114,8 +111,6 @@ public struct RecoveryGalleryRoot: View {
                 connectionChips
             case "chiplist":
                 listChips
-            case "quiet":
-                QuietUpdatingGallery(variant: variant ?? "a")
             case "vault-off", "vault-pending", "vault-on":
                 // Settings → Cloud → Vault, off, waiting for an approve, and on (`VaultModel.gallery`).
                 NavigationStack { VaultScreen(model: .gallery(state: String(scene.dropFirst(6)))) }
@@ -309,8 +304,8 @@ public struct RecoveryGalleryRoot: View {
         .background(CmuxMobileTheme.standard.colors.bg.color)
     }
 
-    /// A (picked): a quiet line at the top of the list, the same place and type the list's old
-    /// "Updating…" line used, so a blip does not read as a problem; rows stay tappable.
+    /// A (picked): a quiet line at the top of the list, the same place and type as "Updating…",
+    /// so a blip reads as the list refreshing, not as a problem; rows stay tappable.
     /// B: a floating glass pill over the bottom of the list (motion over content; covers the
     /// last row and competes with the tab bar).
     /// C: a thin indeterminate bar under the title with the rows dimmed (reads as blocked, and
