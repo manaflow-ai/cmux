@@ -350,7 +350,12 @@ extension AgentPaneModel {
             return AgentPaneReply.success(["opened": header.openSubagent(sessionId, agent, focus)])
         case .subagentShown(let agent, let title, let tone, let facts, let mark):
             // A subagent pane's own page: its tab's name follows what it shows. Not from a New Tab page.
-            guard newTab == nil, let header else {
+            guard newTab == nil else {
+                return AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: chat.subagentShown")
+            }
+            // A page built again opens on what this one shows (``shownSubagent``), or on the chat.
+            shownSubagent = agent.flatMap { AgentPaneShownSubagent(subagent: $0, session: sessionId) }
+            guard let header else {
                 return AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: chat.subagentShown")
             }
             header.showsSubagent(agent == nil ? nil : title, agent == nil ? nil : tone, agent != nil && title == nil, agent == nil ? nil : mark)
