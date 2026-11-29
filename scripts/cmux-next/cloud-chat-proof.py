@@ -142,6 +142,7 @@ ENV = {
 }
 # The token goes to `cloud secret set` on stdin only; no CLI call inherits it.
 ENV.pop(claude_login_cache.TOKEN_ENV, None)
+ENV.pop(claude_login_cache.POOL_ENV, None)
 # The Codex login goes only to the import's 0600 file (codex_chatgpt_import.py); no CLI call inherits it.
 CODEX_AUTH = os.environ.get("CODEX_AUTH_JSON", "")
 ENV.pop("CODEX_AUTH_JSON", None)
@@ -1098,6 +1099,13 @@ if args.paused_capture:
     paused_capture(args.paused_capture)
 
 if args.cache_claude_login:
+    # The first login of the pool whose account still has quota (claude_login_cache.pick), before any machine.
+    CLAUDE_TOKEN, rotation = claude_login_cache.pick(os.environ)
+    evidence["claude_login"]["rotation"] = rotation
+    if not CLAUDE_TOKEN:
+        record("pick claude login", 1, "", "infra: claude login spent: every slot is spent or refused: " + "; ".join(rotation))
+        finish("fail: pick claude login")
+    record("pick claude login", 0, "; ".join(rotation), "")
     # The entries the start reads for this account (CloudCredentialLogin.loadAny): its team's, then its personal one.
     entries = claude_login_cache.names(actual)
     if not entries:

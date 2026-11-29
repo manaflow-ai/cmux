@@ -259,6 +259,16 @@ def git(repo: Path, *args: str, check: bool = True, env: dict | None = None, tim
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
+PUBLIC_URL = os.environ.get("CMUX_MEASURE_FETCH_URL") or "https://github.com/manaflow-ai/cmux.git"
+
+
+def upstream(repo: Path) -> str:
+    """The remote a fetch of the upstream repository goes to: origin, else the public repository. A fleet step's
+    source is a shallow clone of a bundle with no origin, so `git fetch origin` there dies ("'origin' does not
+    appear to be a git repository", step 1ffb1b8f, 2026-11-29); measure/fetch-commit.sh falls back the same way."""
+    return "origin" if git(repo, "remote", "get-url", "origin", check=False) else PUBLIC_URL
+
+
 def has_commit(repo: Path, sha: str) -> bool:
     return subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True,
                           env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}).returncode == 0
@@ -295,7 +305,7 @@ def base_tip(repo: Path) -> str:
     ref = f"refs/remotes/origin/{BASE_BRANCH}"
     tip = git(repo, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}", check=False)
     if not SHA.fullmatch(tip):
-        git(repo, "fetch", "-q", "--no-tags", "origin", f"+refs/heads/{BASE_BRANCH}:{ref}")
+        git(repo, "fetch", "-q", "--no-tags", upstream(repo), f"+refs/heads/{BASE_BRANCH}:{ref}")
         tip = git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}")
     return tip
 
@@ -479,7 +489,7 @@ def resolve_source(repo: Path, spec: str) -> dict:
         if not value.isdigit() or int(value) <= 0:
             raise Usage(f"--source pr:N takes a pull request number, not {value!r}")
         ref = f"refs/hot-verify/pr-{int(value)}"
-        git(repo, "fetch", "-q", "--no-tags", "origin", f"+refs/pull/{int(value)}/head:{ref}")
+        git(repo, "fetch", "-q", "--no-tags", upstream(repo), f"+refs/pull/{int(value)}/head:{ref}")
         return {"kind": "pr", "pr": int(value), "head": git(repo, "rev-parse", f"{ref}^{{commit}}"),
                 "marker_source": "pr", "tree": None, "notes": notes}
     if kind == "sha":
@@ -488,7 +498,7 @@ def resolve_source(repo: Path, spec: str) -> dict:
         if not has_commit(repo, value):
             if not SHA.fullmatch(value):
                 raise Usage(f"{value} is not in {repo}: give the full 40-hex commit so it can be fetched")
-            git(repo, "fetch", "-q", "--no-tags", "origin", value)
+            git(repo, "fetch", "-q", "--no-tags", upstream(repo), value)
         return {"kind": "sha", "head": git(repo, "rev-parse", f"{value}^{{commit}}"), "marker_source": "pr",
                 "tree": None, "notes": notes}
     if kind == "dir":
@@ -936,20 +946,23 @@ class Side:
         data = {**self.state(), **fields}
         (self.dir() / STATE_FILE).write_text(json.dumps(data, indent=2) + "\n")
 
-    def stop(self) -> list[str]:
+    def stop(self, keep_dev_server_of: Path | None = None) -> list[str]:
         """Stops the copy and what the look started for it (its dev server, the head's checkout, the recorder);
-        the errors, if any."""
+        the errors, if any. KEEP_DEV_SERVER_OF (a run reusing its copy for the same checkout): the dev server a
+        last run started for that checkout and that still answers stays up, so the next apply points the copy at
+        it again instead of starting a cold one (apply_web)."""
         errors = []
         if not self.exists():
             return errors
         state = self.state()
+        keep_server = kept_dev_server(state, keep_dev_server_of) is not None
         # A dev server still starting behind a run (start_dev_server_behind) would point the copy at it after the
         # `server off` below: its starting script, in its own process group, goes first.
         starter = state.get("dev_server_starter_pid")
-        if isinstance(starter, int) and starting_dev_server(starter):
+        if isinstance(starter, int) and starting_dev_server(starter) and not keep_server:
             with contextlib.suppress(OSError):
                 os.killpg(starter, 15)
-        if state.get("dev_server"):
+        if state.get("dev_server") and not keep_server:
             with contextlib.suppress(LookError, OSError, subprocess.SubprocessError):
                 env = {**os.environ, **self.env()}
                 subprocess.run([str(HERE / "web-overlay.sh"), "server", "off"], env=env, capture_output=True,
@@ -974,9 +987,31 @@ class Side:
         if tree and repo:
             git(Path(repo), "worktree", "remove", "--force", tree, check=False)
         with contextlib.suppress(LookError):
-            self.remember(dev_server=False, dev_server_starter_pid=None, recorder_pid=None, recorder_name=None,
-                          worktree=None)
+            self.remember(recorder_pid=None, recorder_name=None, worktree=None,
+                          **({} if keep_server else {"dev_server": False, "dev_server_starter_pid": None,
+                                                     "dev_server_tree": None, "dev_server_port": None}))
         return errors
+
+
+def dev_server_answers(port: int) -> bool:
+    """Whether a webviews dev server answers the agent pane on 127.0.0.1:PORT."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/agent-pane/index.html", timeout=2) as answer:
+            return answer.status == 200
+    except (urllib.error.URLError, OSError, ValueError):
+        return False
+
+
+def kept_dev_server(state: dict, tree: Path | None) -> int | None:
+    """The port of the dev server a last run started for checkout TREE (side state `dev_server_tree`, `dev_server_port`)
+    when it still answers, else None. It serves the checkout's files as they are, so a repeat try of the same
+    checkout, edited or not, needs no new server (goal team-dev-build-is-swap, probe run 46229652160: the first
+    run after a Nightly update has no published bundles for its head, its web went in by a dev server, and the
+    repeat try started that server again: apply 9.3 s of 19.3 s)."""
+    port = state.get("dev_server_port")
+    if tree is None or not isinstance(port, int) or state.get("dev_server_tree") != str(tree):
+        return None
+    return port if dev_server_answers(port) else None
 
 
 def starting_dev_server(pid: int) -> bool:
@@ -1989,13 +2024,20 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
             raise LookError(f"{head[:12]} is on no branch of origin (a fork?): its dev server would run its code here")
         tree = web_checkout(repo, head, scratch)
         side.remember(worktree=str(tree), repo=str(repo))
-    port = free_port()
+    # A run's reused copy: the dev server the last run started for this checkout is still up (Side.stop kept it),
+    # so web-overlay.sh finds it already running and only points the copy at it again.
+    port = None if settle or src_tree is None else kept_dev_server(side.state(), tree)
+    reused = port is not None
+    if port is None:
+        port = free_port()
     side.remember(dev_server=True)
     done = subprocess.run([str(HERE / "web-overlay.sh"), "server", "--local", "--worktree", str(tree), "--port",
                            str(port)], env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
     if done.returncode != 0:
         raise LookError(f"web-overlay.sh server --local: {why_exited(done)}")
-    return {"how": "dev server", "port": port}
+    if not settle and src_tree is not None:
+        side.remember(dev_server_tree=str(tree), dev_server_port=port)
+    return {"how": "dev server", "port": port, **({"reused": "the last run's dev server of this checkout"} if reused else {})}
 
 
 def apply_ffi_baseline(rules: Path, planned: dict, side: Side) -> dict:
@@ -2615,7 +2657,7 @@ def golden_candidates(repo: Path, anchor: str, installed: str | None, notes: lis
     if any(not has_commit(repo, build["commit"]) for build in found):
         # A build of a commit this clone has not fetched yet: feat-cmux-next once, then whatever is still missing
         # is not a candidate.
-        git(repo, "fetch", "-q", "--no-tags", "origin", f"+refs/heads/{BASE_BRANCH}:refs/remotes/origin/{BASE_BRANCH}",
+        git(repo, "fetch", "-q", "--no-tags", upstream(repo), f"+refs/heads/{BASE_BRANCH}:refs/remotes/origin/{BASE_BRANCH}",
             check=False)
     ranked, seen = [], {installed} if installed else set()
     for build in found:
@@ -3108,7 +3150,7 @@ def command_run(args) -> int:
             if side.exists():
                 remake = "an app was built" if built_app is not None else \
                     reusable_copy(side.state(), the_app, label, layers)
-                side.stop()
+                side.stop(keep_dev_server_of=src_tree if remake is None and "web" in layers else None)
             if remake is None:
                 golden_held.close()
                 result["copy_reused"] = True

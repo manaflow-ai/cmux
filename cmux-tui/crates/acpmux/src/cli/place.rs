@@ -94,7 +94,8 @@ pub fn here_is_interactive() -> bool {
 /// only warn, unless the registry holds this machine. An explicit Auto choice also falls back
 /// here so admission can wait for a provider-created machine.
 /// `skip`: the machines whose remote chain refused this start already (`try_next`), which the
-/// pick leaves out for the rest of it.
+/// pick leaves out for the rest of it. `harness` (`--model`'s harness; the daemon's default when
+/// `None`): the pick leaves out the hosts that cannot sign it in (`placement::signed_in`).
 pub async fn resolve(
     client: &Client,
     work: &str,
@@ -103,6 +104,7 @@ pub async fn resolve(
     off_interactive: bool,
     here_if_none: bool,
     skip: &[String],
+    harness: Option<&str>,
     auto_requested: bool,
 ) -> Result<Option<String>> {
     if let Some(name) = name {
@@ -126,6 +128,9 @@ pub async fn resolve(
     }
     if !skip.is_empty() {
         params.set("skip", json!(skip));
+    }
+    if let Some(harness) = harness {
+        params.set("harness", json!(harness));
     }
     let v = client.request("_acpmux/place", params).await?;
     let (Some(pick), Some(placed)) =
