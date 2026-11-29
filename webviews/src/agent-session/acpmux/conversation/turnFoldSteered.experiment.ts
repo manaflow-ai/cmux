@@ -35,7 +35,8 @@ export const turnFoldSteered = defineExperiment({
     },
     umbrella: {
       label: "One umbrella",
-      description: "A steer the agent said nothing before stays under the turn's one Working for; after a reply it splits.",
+      description:
+        "A steer the agent said nothing before stays under the turn's one Working for; after a reply it splits.",
     },
     "nested-open": {
       label: "Nested, open",

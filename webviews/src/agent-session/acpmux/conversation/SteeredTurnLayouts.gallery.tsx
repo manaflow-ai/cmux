@@ -72,14 +72,25 @@ function turnRows(steers: 1 | 2, ended: boolean, silent = false): AcpmuxRow[] {
       command("Listed the open lanes", "acpmux ls --json"),
       command("Read the fuzzer's axes", "rg -n 'axes' webviews/scripts/fold-fuzz.ts"),
     ]),
-    ...(silent ? [] : [{
-      id: "steer-reply-1",
-      kind: "assistant",
+    ...(silent
+      ? []
+      : [
+          {
+            id: "steer-reply-1",
+            kind: "assistant",
+            version: 1,
+            at: at(20),
+            text: "The layout-shift fuzzer already drives scrolling and resizing, so I'm adding fast-input flicks to its axes.",
+          } satisfies AcpmuxRow,
+        ]),
+    {
+      id: "steer-1",
+      kind: "user",
       version: 1,
-      at: at(20),
-      text: "The layout-shift fuzzer already drives scrolling and resizing, so I'm adding fast-input flicks to its axes.",
-    } satisfies AcpmuxRow]),
-    { id: "steer-1", kind: "user", version: 1, at: at(23), text: STEER_1, steer: "landed" },
+      at: at(23),
+      text: STEER_1,
+      steer: "landed",
+    },
     run("steer-run-2", 25, [
       command("Found the Make cmux yours page", "rg -ln 'Make cmux yours' webviews/src"),
       command("Started the input stress helper", "acpmux run power-input --prompt-file /tmp/brief.md"),
@@ -87,7 +98,14 @@ function turnRows(steers: 1 | 2, ended: boolean, silent = false): AcpmuxRow[] {
   ];
   if (steers === 2)
     rows.push(
-      { id: "steer-2", kind: "user", version: 1, at: at(40), text: STEER_2, steer: "landed" },
+      {
+        id: "steer-2",
+        kind: "user",
+        version: 1,
+        at: at(40),
+        text: STEER_2,
+        steer: "landed",
+      },
       run("steer-run-3", 42, [
         command("Listed the nightly runs", "gh run list --workflow nightly-next.yml --limit 3"),
         command("Read the latest nightly", "gh run view --log-failed", ended ? "completed" : "in_progress"),
@@ -206,7 +224,10 @@ export default componentEntry<Props>({
     "agent-session/acpmux/conversation/turns.ts#stackSteers",
     "agent-session/acpmux/conversation/turnFoldSteered.experiment.ts",
   ],
-  experiment: { definition: turnFoldSteered, script: [{ name: "Open the turn's Worked for", run: openWorked }] },
+  experiment: {
+    definition: turnFoldSteered,
+    script: [{ name: "Open the turn's Worked for", run: openWorked }],
+  },
   load: async () => SteeredTurnLayouts,
   pane: true,
   styles: () =>
@@ -216,25 +237,44 @@ export default componentEntry<Props>({
       import("../composerControls.css"),
     ]),
   variants: {
-    "one-steer-live": { props: { steers: 1, phase: "live" }, note: "One steer, live: a call in flight after it." },
+    "one-steer-live": {
+      props: { steers: 1, phase: "live" },
+      note: "One steer, live: a call in flight after it.",
+    },
     "one-steer-ended": { props: { steers: 1, phase: "ended" } },
     "one-steer-open": { props: { steers: 1, phase: "open" }, play: openWorked },
-    "one-steer-run": { props: { steers: 1, phase: "run" }, note: "Live; End the turn lands the answer and folds it." },
+    "one-steer-run": {
+      props: { steers: 1, phase: "run" },
+      note: "Live; End the turn lands the answer and folds it.",
+    },
     "two-steers-live": { props: { steers: 2, phase: "live" } },
     "two-steers-ended": { props: { steers: 2, phase: "ended" } },
-    "two-steers-open": { props: { steers: 2, phase: "open" }, play: openWorked },
-    "two-steers-run": { props: { steers: 2, phase: "run" }, note: "Live; End the turn lands the answer and folds it." },
+    "two-steers-open": {
+      props: { steers: 2, phase: "open" },
+      play: openWorked,
+    },
+    "two-steers-run": {
+      props: { steers: 2, phase: "run" },
+      note: "Live; End the turn lands the answer and folds it.",
+    },
     "silent-one-steer-live": {
       props: { steers: 1, phase: "live", silent: true },
       note: "No reply before the steer: under `umbrella`, one Working for over the whole turn.",
     },
-    "silent-one-steer-ended": { props: { steers: 1, phase: "ended", silent: true } },
+    "silent-one-steer-ended": {
+      props: { steers: 1, phase: "ended", silent: true },
+    },
     "silent-two-steers-live": {
       props: { steers: 2, phase: "live", silent: true },
       note: "Leo's case (2026-11-29): two steers, nothing said between them.",
     },
-    "silent-two-steers-ended": { props: { steers: 2, phase: "ended", silent: true } },
-    "silent-two-steers-open": { props: { steers: 2, phase: "open", silent: true }, play: openWorked },
+    "silent-two-steers-ended": {
+      props: { steers: 2, phase: "ended", silent: true },
+    },
+    "silent-two-steers-open": {
+      props: { steers: 2, phase: "open", silent: true },
+      play: openWorked,
+    },
     "silent-two-steers-run": {
       props: { steers: 2, phase: "run", silent: true },
       note: "Live; End the turn lands the answer and folds it.",

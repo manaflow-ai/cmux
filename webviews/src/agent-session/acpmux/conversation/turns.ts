@@ -1841,10 +1841,19 @@ function sentHeader(sent: AcpmuxRow, line: AcpmuxRow, expanded: Folds): AcpmuxRo
   if (experimentArm(liveTurnClock) !== "top" || !headsOwnTurn(sent)) return [];
   line.untimed = true;
   line.headed = true;
-  const header: AcpmuxRow = { id: turnHeaderId(sent.id), version: 1, at: sent.at, kind: WORKED, turnPhase: "running" };
+  const header: AcpmuxRow = {
+    id: turnHeaderId(sent.id),
+    version: 1,
+    at: sent.at,
+    kind: WORKED,
+    turnPhase: "running",
+  };
   // No turn yet, so no work under it to open.
   if (experimentArm(liveTurnWork) === "folded")
-    Object.assign(header, { foldOpen: expanded.has(turnHeaderId(sent.id)), foldEmpty: true });
+    Object.assign(header, {
+      foldOpen: expanded.has(turnHeaderId(sent.id)),
+      foldEmpty: true,
+    });
   return [header];
 }
 
@@ -1987,9 +1996,7 @@ const isOwnSteer = (row: AcpmuxRow) => !row.incoming && !row.received;
 /// Under the `umbrella` arm the person's steer splits only after such a reply too (`umbrellaSteers`).
 const startsFold = (row: AcpmuxRow, replied: boolean) =>
   splitsFold(row) &&
-  (isOwnSteer(row)
-    ? replied || !umbrellaSteers()
-    : replied && experimentArm(turnFoldReplies) !== "answer");
+  (isOwnSteer(row) ? replied || !umbrellaSteers() : replied && experimentArm(turnFoldReplies) !== "answer");
 /// A reply that lets another agent's message start a fold (`startsFold`), read the same way off the
 /// drawn body (foldSegments) and the raw rows (`foldStarts`): one the turn draws (a bare "." only
 /// where it answers the person, `answeringPerson`), and not a background turn's.
@@ -2898,7 +2905,13 @@ function shapeTurn(
             // weird"). Open or closed alike: opening the fold changed its words to "started working"
             // and its faces' spacing, and closing it changed them back (Lucas, 2026-11-28).
             !unlabeled && row.kind === SUBAGENT_STARTED && row.startedAllEnded
-            ? [{ ...row, startedEndedLine: true as const, version: row.version * 2 + 1 }]
+            ? [
+                {
+                  ...row,
+                  startedEndedLine: true as const,
+                  version: row.version * 2 + 1,
+                },
+              ]
             : [row]
           : dialogue
             ? [row]
@@ -3882,12 +3895,17 @@ export function withRetry(turn: readonly AcpmuxRow[], shaped: AcpmuxRow[], clock
   const answeredAt = retryRow.at + retried + clockOffset;
   const next: AcpmuxRow = {
     ...line,
-    ...(retryRow.retry && { retry: retryRow.retry, retryAt: retryRow.at + clockOffset }),
+    ...(retryRow.retry && {
+      retry: retryRow.retry,
+      retryAt: retryRow.at + clockOffset,
+    }),
     ...(retried > 0 && { at: line.at + retried }),
     ...(retried > 0 &&
       fresh && {
         ...(line.phaseAt !== undefined && { phaseAt: line.phaseAt + retried }),
-        ...(line.heardAt !== undefined && { heardAt: Math.max(line.heardAt, answeredAt) }),
+        ...(line.heardAt !== undefined && {
+          heardAt: Math.max(line.heardAt, answeredAt),
+        }),
       }),
   };
   return [...shaped.slice(0, at), next];
@@ -4282,7 +4300,10 @@ function steeredLiveTurn(
     // read longer while the turn ran than at its end (24s, then 35s, then 24s again).
     const header = ended.findIndex((row) => row.id === turnHeaderId(user.id) && row.durationMs !== undefined);
     if (header >= 0 && user.kind === "user")
-      ended[header] = { ...ended[header]!, durationMs: Math.max(0, steer.at - user.at) };
+      ended[header] = {
+        ...ended[header]!,
+        durationMs: Math.max(0, steer.at - user.at),
+      };
   }
   // A copy: the shape `liveTurnShapes` notes stays as the live pass drew it.
   const going = [
@@ -4300,7 +4321,10 @@ function steeredLiveTurn(
   const answer = takeaway?.takeaway;
   const under = card >= 0 && answer && takeaway.anchor !== steer ? ended.findIndex((row) => row.id === answer.id) : -1;
   if (under >= 0) {
-    ended.splice(under + 1, 0, { ...going[card]!, id: `${NEXT_STEP}-${takeaway!.anchor.id}` });
+    ended.splice(under + 1, 0, {
+      ...going[card]!,
+      id: `${NEXT_STEP}-${takeaway!.anchor.id}`,
+    });
     going.splice(card, 1);
   }
   return [...ended, steer, ...rows.slice(at + 1, resumes), ...going];
