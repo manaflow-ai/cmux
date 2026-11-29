@@ -1744,11 +1744,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     /// The key row rides the soft keyboard (`TerminalDockVisibility.showsKeyRow`):
     /// when a keyboard notification changed whether it shows, its slot opens
-    /// or closes with the keyboard's movement and the row fades in once its slot is open
-    /// (the fade #53325 dropped).
+    /// or closes with the keyboard's movement, with no extra fade.
     private func keyRowFollowsKeyboard(showedKeyRow: Bool) {
         guard dock.showsKeyRow != showedKeyRow else { return }
-        dockChanged(fadesInKeyRow: true)
+        dockChanged(fadesInKeyRow: false)
     }
 
     /// The model's composer or Hide Toolbar state changed: fold or unfold the
