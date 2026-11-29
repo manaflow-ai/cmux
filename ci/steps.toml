@@ -5089,7 +5089,8 @@ esac
 job = "linux"
 land_gate = true
 timeout = 1800
-# `remote`, as the canary: it waits on the fleet beside the other steps, outside their CPU slots and waves.
+# `remote`: it submits the fleet's compile and waits, holding no core here, so it starts beside the job's first steps
+# (as `alone` it began only after them, and ended the job 10 to 25 min after the rest).
 remote = true
 title = "Swift test targets compile (build fleet)"
 about = "the build fleet's test-target compile (swift build --build-tests) of the macOS packages and CmuxNext test targets the change reaches (compile_test_plan.py, fleet_compile_result.py --phase test-compile), red only when the base compiles them"
