@@ -13,6 +13,7 @@
 extern crate self as cmux_tui_core;
 
 mod activity_stream;
+mod access_request_store;
 mod agent_hook_question;
 mod agent_hooks;
 pub mod agent_launch;
@@ -36,6 +37,7 @@ pub mod computer_use_host;
 pub mod first_party_dir;
 #[cfg(all(test, unix))]
 mod fork_tests;
+mod forum_owner;
 mod lock_rank;
 #[cfg(unix)]
 pub(crate) mod machine_state_push;
@@ -69,6 +71,8 @@ mod history_ops;
 pub mod history_search;
 /// `language_packs.ensure`: the app's languages, downloaded on first use.
 pub(crate) mod language_packs;
+#[cfg(unix)]
+pub mod live_sync;
 #[cfg(unix)]
 pub mod projection;
 #[cfg(unix)]
