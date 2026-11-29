@@ -192,17 +192,15 @@ pub fn harness_name(agent: &str) -> String {
 
 /// Reads [`NoConnection`] from the app's refusal `message`; `None` when the words are not that refusal.
 pub fn no_connection(message: &str) -> Option<NoConnection> {
-    let start = message.find(NO_CONNECTION_WORDS)?;
-    let rest = &message[start + NO_CONNECTION_WORDS.len()..];
+    let (before, rest) = message.split_once(NO_CONNECTION_WORDS)?;
     let agent: String =
         rest.chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect();
     if agent.is_empty() {
         return None;
     }
     let between = |open: &str, close: &str| -> Option<String> {
-        let from = message.find(open)? + open.len();
-        let len = message[from..].find(close)?;
-        Some(message[from..from + len].trim().to_owned()).filter(|s| !s.is_empty())
+        let (said, _) = message.split_once(open)?.1.split_once(close)?;
+        Some(said.trim().to_owned()).filter(|s| !s.is_empty())
     };
     let gateway = between("Inference gateway of team ", ".").and_then(|said| {
         let (team, code) = said.rsplit_once(": ")?;
@@ -213,7 +211,7 @@ pub fn no_connection(message: &str) -> Option<NoConnection> {
         connect_url: between("`cmux link open --url ", "`"),
         gateway_team: gateway.as_ref().map(|g| g.0.clone()).filter(|team| team != "-"),
         gateway_code: gateway.map(|g| g.1),
-        local_login: message[..start].contains("login on this Mac"),
+        local_login: before.contains("login on this Mac"),
         again: between("then run `", "` again"),
         agent,
     })
