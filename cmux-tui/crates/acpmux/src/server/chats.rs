@@ -234,6 +234,10 @@ pub(super) async fn route(
     if let Some(reply) = super::github_prs::dispatch(conn, m, &params).await {
         return reply;
     }
+    // A local caller's GitHub write with its own token (`github_write.rs`).
+    if let Some(reply) = super::github_write::dispatch(hub, conn, m, &params).await {
+        return reply;
+    }
     if let Some(reply) = heap(|| super::surgery::dispatch(hub, conn, m, &params)).await {
         return reply;
     }
@@ -277,7 +281,10 @@ pub(super) async fn route(
         }
         // A move's finish may carry the owner's login for the chat's agent (`transfer_in.rs`),
         // taken as `session/new` takes one: never from an agent's own connection.
-        if params.get(crate::agent_credentials::FIELD).is_some() {
+        // So may values its person offers as the chat's secrets there (`chat_secrets.rs`).
+        if params.get(crate::agent_credentials::FIELD).is_some()
+            || params.get(crate::chat_secrets::MOVE_FIELD).is_some()
+        {
             crate::agent_credentials::admit(true, conn.caller())?;
         }
         let reply = heap(|| hub.transfer_request(m, &params)).await;
