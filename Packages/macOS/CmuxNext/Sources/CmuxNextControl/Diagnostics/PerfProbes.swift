@@ -14,7 +14,9 @@ import Foundation
 ///
 /// Cost while off: no display link and no run-loop observer exist (the frame probe makes them at
 /// its `start` only), the tab and workspace switch timers keep their one `isRecording` check per
-/// switch, and the layout counters are one integer add per layout change (as
+/// switch, the input-latency recorder nothing (`PerfInputLatencyProbe`: its key monitor, display link and
+/// run-loop observer exist only between its `start` and `stop`), the scroll driver nothing (a measurement driver:
+/// `perf.drive.scroll` makes in-process scroll events only while a run asked for one is on), and the layout counters are one integer add per layout change (as
 /// `LayoutRootView.layoutPasses` always was). The gate is one relaxed atomic load per `perf.*`
 /// request; nothing reads it per frame.
 ///
@@ -29,14 +31,15 @@ public final class PerfProbes {
 
     nonisolated public static let enableMethod = "perf.probes.enable"
     /// The methods the gate holds, in registration order after ``enableMethod``.
-    nonisolated public static let gatedMethods = ["perf.frames", "perf.hangs", "perf.layout_counters", "perf.tab_switch", "perf.workspace_switch"]
+    nonisolated public static let gatedMethods = ["perf.frames", "perf.hangs", "perf.layout_counters", "perf.tab_switch", "perf.workspace_switch",
+                                                  "perf.input_latency", "perf.drive.scroll"]
     nonisolated public static let disabledCode = "perf.probes_disabled"
     nonisolated static let defaultTTL = 600
     nonisolated static let maximumTTL = 3_600
 
     public let gate = PerfProbeGate()
     private let watchdog: MainThreadWatchdog
-    /// `perf.frames`, `perf.tab_switch`, `perf.workspace_switch`.
+    /// `perf.frames`, `perf.tab_switch`, `perf.workspace_switch`, `perf.input_latency`, `perf.drive.scroll`.
     private let recorders: [String: Probe]
     private let layoutCounters: Probe
     /// The recorders a `start` reached through this gate: turning it off stops those only, never a `debug.*` bench's.
@@ -45,11 +48,25 @@ public final class PerfProbes {
     private var expiresAt: ContinuousClock.Instant?
 
     public init(watchdog: MainThreadWatchdog, frames: @escaping Probe, layoutCounters: @escaping Probe,
-                tabSwitch: @escaping Probe, workspaceSwitch: @escaping Probe) {
+                tabSwitch: @escaping Probe, workspaceSwitch: @escaping Probe,
+                inputLatency: @escaping Probe = PerfProbes.unbuilt, driveScroll: @escaping Probe = PerfProbes.unbuilt) {
         self.watchdog = watchdog
         self.layoutCounters = layoutCounters
-        recorders = ["perf.frames": frames, "perf.tab_switch": tabSwitch, "perf.workspace_switch": workspaceSwitch]
+        recorders = ["perf.frames": frames, "perf.tab_switch": tabSwitch, "perf.workspace_switch": workspaceSwitch,
+                     "perf.input_latency": inputLatency, "perf.drive.scroll": driveScroll]
     }
+
+    /// A probe whose params and reply are Foundation values (`NSNumber`, `String`, arrays, dictionaries), as the
+    /// probes in packages without `JSONValue` (CmuxNextDesign's) take and give.
+    public static func foundation(_ probe: @escaping @MainActor ([String: Any]) -> [String: Any]) -> Probe {
+        { params in
+            let plain = (JSONValue.object(params).foundationObject as? [String: Any]) ?? [:]
+            return JSONValue(foundation: probe(plain)) ?? .null
+        }
+    }
+
+    /// A probe this host does not build: answers `null`.
+    public static func unbuilt(_: [String: JSONValue]) -> JSONValue { .null }
 
     public func methods() -> [ControlMethod] {
         var methods: [ControlMethod] = [.mainActor(Self.enableMethod) { [self] call in .value(try enable(call.params)) }]
