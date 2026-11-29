@@ -2343,6 +2343,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'app-host-cache' }}
         run: python3 tests/test_ci_reload_build_cache_keys.py
 
+      - name: Validate web bundle jobs restore the React Compiler cache
+        if: ${{ !cancelled() && matrix.group == 'app-host-cache' }}
+        run: python3 tests/test_ci_web_bundles_compiler_cache.py
+
       - name: Validate local build cache preflight
         if: ${{ !cancelled() && matrix.group == 'app-host-cache' }}
         run: |

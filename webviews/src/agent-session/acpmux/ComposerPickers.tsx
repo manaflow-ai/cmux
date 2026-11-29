@@ -69,11 +69,11 @@ import { postNative } from "./native";
 import { rememberPick } from "./lastPick";
 import {
   cloudPickerEntries,
-  cloudServedEntries,
   cloudSignedOut,
   openCloudSettings,
   pickerOnCloud,
   useCloudFamilies,
+  cloudServedEntries,
 } from "./cloudPickerEntries";
 import { dropHandedCloudStart, handCloudStart, handoffStore } from "./commandPlace";
 import { defaultModel } from "./harnessSwitch";
@@ -1436,10 +1436,47 @@ export function ComposerPickers({
   // Studio's look (composerLook.ts) draws the effort as its own chip after the model's, as the
   // reference composer does, so the model chip names only the model there.
   const studioEffort = studio && !held ? quickEffort : undefined;
+  // The person's own level (Settings row, else saved pick) that the model this chat starts on does not
+  // offer (acpmux `start.effortUnfit`, hub/start_defaults.rs): the chip keeps naming their level,
+  // marked, its title naming the level the chat starts on, until they pick one or the chat reports
+  // (Leo 2026-11-28: "Never silently change the model when reasoning effort is unsupported; show the
+  // incompatibility and keep the human's choice."). Cloud's chip names Cloud's own level, never this Mac's.
+  const startUnfit =
+    awaiting && !opensListed && !effortLabel && !cloudStartChip && !studioEffort
+      ? snapshot.catalog.find((entry) => entry.id === chipHarness)?.start?.effortUnfit
+      : undefined;
+  const unfitShown =
+    startUnfit &&
+    named.id === startUnfit.model &&
+    !(heldPick && heldPick.harness === chipHarness) &&
+    !(startLevel && startLevel.harness === chipHarness)
+      ? startUnfit
+      : undefined;
+  const unfitKey = unfitShown ? LEVEL_KEYS[unfitShown.effort] : undefined;
+  const unfitName = unfitShown ? (unfitKey ? t(unfitKey) : unfitShown.effort) : undefined;
+  const unfitShortKey = unfitShown ? SHORT_LEVEL_KEYS[unfitShown.effort] : undefined;
+  const unfitNote =
+    unfitShown && unfitName
+      ? t("effort.unfit", {
+          model: modelName ?? unfitShown.model,
+          level: unfitName,
+          start: heldChoice?.name ?? pendingEffort ?? startEffort ?? "",
+        })
+      : undefined;
   const quickDetail = studioEffort
     ? undefined
-    : (effortLabel ?? (awaiting ? (heldChoice?.name ?? pendingEffort) : undefined));
-  const quickShort = studioEffort ? undefined : effortLabel ? effortShort : awaiting ? heldShort : undefined;
+    : (unfitName ?? effortLabel ?? (awaiting ? (heldChoice?.name ?? pendingEffort) : undefined));
+  const quickShort = studioEffort
+    ? undefined
+    : unfitName
+      ? unfitShortKey
+        ? t(unfitShortKey)
+        : undefined
+      : effortLabel
+        ? effortShort
+        : awaiting
+          ? heldShort
+          : undefined;
   const usageNote =
     showContextUsage && contextPercent !== undefined
       ? t(PICKER_LABELS.context, { percent: contextPercent })
@@ -1487,6 +1524,7 @@ export function ComposerPickers({
     : faceFor(named.id, modelName ?? t(PICKER_LABELS.model), chipMark, {
         ...(quickDetail ? { detail: quickDetail } : {}),
         ...(quickShort ? { detailShort: quickShort } : {}),
+        ...(unfitNote ? { detailUnfit: unfitNote } : {}),
       });
   // A New Tab on a Mac whose acpmux names no default (only the built-in Chief and UniiChat) starts
   // on no agent (newTabStart): its chip is Add harness, as with none installed.
