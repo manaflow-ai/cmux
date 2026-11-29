@@ -157,7 +157,9 @@ async fn a_renamed_name_reaches_the_session_that_took_it_over() {
     // The session restarted under a new name on another host and recorded the old one.
     let book = live(&["near"], vec![session("near", "goal-ci-240936", &["far/goal-ci-a-2"])]);
     let (hub, stub) = setup(book, &["far"]);
-    call(&hub, send("far/goal-ci-a-2")).await.unwrap();
+    let sent = call(&hub, send("far/goal-ci-a-2")).await.unwrap();
+    // Taken by the hub at once, the answer still says it went to another session.
+    assert_eq!(sent["redirectedFrom"], "far/goal-ci-a-2", "{sent}");
     let posts = stub.posts.lock().unwrap();
     assert_eq!(posts.len(), 1, "posted to the heir through the hub");
     assert_eq!(posts[0].to.name.as_deref(), Some("goal-ci-240936"));
