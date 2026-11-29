@@ -520,6 +520,9 @@ pub enum ProviderEvent {
     ConnectionClosed(ConnectionClosedEvent),
     ConnectionProgress(ConnectionProgressEvent),
     Notice(ProviderNotice),
+    /// An event a newer provider sends that this client doesn't know: skipped, never a parse failure.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

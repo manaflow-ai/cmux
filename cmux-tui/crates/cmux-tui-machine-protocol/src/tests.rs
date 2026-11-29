@@ -1018,3 +1018,14 @@ fn transport_handshake_is_strict_and_redacts_credentials_in_debug_output() {
     });
     assert!(serde_json::from_value::<TransportHandshake>(invalid).is_err());
 }
+
+#[test]
+fn a_newer_providers_event_reads_as_unknown() {
+    let event: ProviderEvent =
+        serde_json::from_value(json!({"event": "future_thing", "params": {"x": 1}})).unwrap();
+    assert_eq!(event, ProviderEvent::Unknown);
+    let event: ProviderEvent =
+        serde_json::from_value(json!({"event": "snapshot_changed", "params": {"revision": 3}}))
+            .unwrap();
+    assert_eq!(event, ProviderEvent::SnapshotChanged(SnapshotChangedEvent { revision: 3 }));
+}
