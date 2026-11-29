@@ -80,6 +80,8 @@
 #                       the keychain that the profile authorizes)
 #   CMUX_MOBILE_BUILDS_ROOT     output root (default ~/cmux-mobile-builds)
 #   CMUX_MOBILE_SPM_CACHE       Swift package clones, kept between builds (default <root>/.cache/spm)
+#   CMUX_MOBILE_COMPILATION_CACHE=1  Xcode's compilation cache for the archive: the managed fleet CAS on a
+#                       fleet Mac (scripts/ci/fleet-compilation-cache.sh), else <root>/.cache/compilation-cache
 #   CMUX_MOBILE_XCFRAMEWORK     use this CmuxMobileLinkFFI.xcframework instead of the cache or a build
 #
 #   CMUX_MOBILE_CI_ASC=1        CI only (.github/workflows/ios-internal-nightly.yml): App Store
@@ -648,16 +650,68 @@ for i in "${!resolve_waits[@]}"; do
        -clonedSourcePackagesDirPath "$spm_cache" > "$out/logs/resolve.log" 2>&1; then
     break
   fi
-  if ! grep -Eq "returned error: (403|429|5[0-9][0-9])|badResponseStatusCode\((403|429|5[0-9][0-9])\)|Could not resolve host|Connection (reset|refused|timed out)|early EOF|RPC failed|Operation too slow|curl 92" "$out/logs/resolve.log" \
+  # A dead loopback git proxy (a fleet Mac's 127.0.0.1:18434, http.https://github.com/.proxy in its global
+  # git config) refuses every SwiftPM clone at once: run 46063492254 (2026-11-27) failed here with "Failed to
+  # connect to 127.0.0.1 port 18434" after its xcframework build. The job's git shim goes direct for its own
+  # calls, but SwiftPM's clones read the global config. Every later try goes direct, with no wait
+  # (hq docs/handbook/proxy-accepts-connect-never-answers.md).
+  if [[ ${resolve_direct:-0} == 0 ]] && grep -Eq "Failed to connect to (127\.0\.0\.1|localhost)|Proxy CONNECT|CONNECT tunnel failed|Received HTTP code [0-9]+ from proxy" "$out/logs/resolve.log"; then
+    echo "swift packages: the git proxy is down; resolving direct"
+    resolve_direct=1
+    export GIT_CONFIG_COUNT=4 GIT_CONFIG_KEY_2=http.proxy GIT_CONFIG_VALUE_2= \
+      GIT_CONFIG_KEY_3=http.https://github.com/.proxy GIT_CONFIG_VALUE_3=
+    unset HTTPS_PROXY https_proxy HTTP_PROXY http_proxy ALL_PROXY all_proxy
+    if xcodebuild -resolvePackageDependencies -project CmuxMobileApp.xcodeproj -scheme CmuxMobileApp \
+         -clonedSourcePackagesDirPath "$spm_cache" > "$out/logs/resolve.log" 2>&1; then
+      break
+    fi
+  fi
+  if ! grep -Eq "returned error: (403|429|5[0-9][0-9])|badResponseStatusCode\((403|429|5[0-9][0-9])\)|Could not resolve host|Connection (reset|refused|timed out)|Failed to connect|early EOF|RPC failed|Operation too slow|curl 92" "$out/logs/resolve.log" \
      || (( i == ${#resolve_waits[@]} - 1 )); then
     grep -E "error:|fatal:" "$out/logs/resolve.log" | sort -u | head -20
     die "swift package resolve failed (logs/resolve.log)"
   fi
 done
 args+=(-disableAutomaticPackageResolution)
+# Xcode's compilation cache (2026-11-29, Leo: "speaking of. can we do faster iphone builds?"). Every INTERNAL
+# archive compiled every module cold: DerivedData lives in this build's own $work, and on a fleet Mac the whole root
+# is the job's temp. The compile was ~150 s of a ~12 min build (28 runs, 11-28 to 11-29). CMUX_MOBILE_COMPILATION_CACHE=1
+# turns the cache on: content-addressed, so a hit is the output of the same inputs, never a stale incremental state.
+# On a fleet Mac scripts/ci/fleet-compilation-cache.sh hands out the managed fleet CAS (the macOS nightly's Release
+# build reads the same one), with prefix mapping so another checkout root still hits; elsewhere the cache is
+# $cache/compilation-cache. A build that fails on the fleet cache runs once more on the local one
+# (lib/fleet-cache-fallback.sh, the nightly's rule).
+fleet_cache_lib="$repo/scripts/ci/lib/fleet-cache-fallback.sh"
+compilation_cache=0
+if [[ ${CMUX_MOBILE_COMPILATION_CACHE:-0} == 1 && -f "$fleet_cache_lib" && -f "$repo/scripts/ci/fleet-compilation-cache.sh" ]]; then
+  compilation_cache=1
+  # shellcheck disable=SC1091
+  source "$fleet_cache_lib"
+fi
+archive_build() {
+  local settings=() setting
+  if [[ $compilation_cache == 1 ]]; then
+    settings=(COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=3221225472)
+    while IFS= read -r setting; do settings+=("$setting"); done < <(bash "$repo/scripts/ci/fleet-compilation-cache.sh")
+    [[ " ${settings[*]} " == *" COMPILATION_CACHE_CAS_PATH="* ]] || settings+=(COMPILATION_CACHE_CAS_PATH="$cache/compilation-cache")
+  fi
+  xcodebuild archive "${args[@]}" ${settings[@]+"${settings[@]}"}
+}
 log "xcodebuild archive"
-xcodebuild archive "${args[@]}" > "$out/logs/archive.log" 2>&1 \
-  || { grep -E "error:|ARCHIVE FAILED" "$out/logs/archive.log" | sort -u | head -20; die "archive failed (logs/archive.log)"; }
+archive_started=$SECONDS
+if [[ $compilation_cache == 1 ]]; then
+  cmux_fleet_cache_in_use "$repo/scripts/ci" && echo "compilation cache: managed fleet CAS" || echo "compilation cache: local ($cache/compilation-cache)"
+  cmux_fleet_cache_build "$repo/scripts/ci" "$out/logs/archive.log" archive_build > /dev/null \
+    || { grep -hE "error:|ARCHIVE FAILED" "$out/logs/archive.log"* | sort -u | head -20; die "archive failed (logs/archive.log)"; }
+  # Xcode's own tally ("N hits / M cacheable tasks"; release-build-summary.sh reads the same line).
+  last_log="$out/logs/archive.log"; [[ ! -f "$last_log.retry" ]] || last_log="$last_log.retry"
+  tally=$(grep -oE '[0-9]+ *(hits? *)?/ *[0-9]+ +cacheable tasks?' "$last_log" | tail -n 1 || true)
+  echo "compilation cache: ${tally:-no hits line}; archive $((SECONDS - archive_started)) s"
+else
+  archive_build > "$out/logs/archive.log" 2>&1 \
+    || { grep -E "error:|ARCHIVE FAILED" "$out/logs/archive.log" | sort -u | head -20; die "archive failed (logs/archive.log)"; }
+  echo "compilation cache: off; archive $((SECONDS - archive_started)) s"
+fi
 fi
 archived_app="$archive/Products/Applications/CmuxMobileApp.app"
 if [[ -z "$from_archive" && -n "${CMUX_MOBILE_SIMULATOR_APP:-}" ]]; then
