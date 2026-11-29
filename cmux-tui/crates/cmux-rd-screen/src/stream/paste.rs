@@ -5,7 +5,7 @@
 //!
 //! One message: `{"t":"paste-image","id":"...","i":0,"n":12,"f":"public.png","s":"<base64>"}`.
 
-use crate::wire::{
+use crate::stream::wire::{
     PASTE_IMAGE_CAPABILITY, PASTE_IMAGE_TYPE, PasteImageOutcome, ScreenHostMessage, ScreenInput,
 };
 use base64::Engine;
@@ -138,8 +138,8 @@ impl Assembler {
 pub enum ChunkAnswer {
     /// Nothing to send yet.
     Wait,
-    /// Send this answer.
-    Answer(ScreenHostMessage),
+    /// Send this answer (boxed: a host message can carry a whole cursor shape).
+    Answer(Box<ScreenHostMessage>),
     /// The whole image: paste it, then answer `pasted` or `refused` about `id`.
     Paste { data: Vec<u8>, image_type: String, id: String },
 }
@@ -154,10 +154,10 @@ pub fn take_chunk(
 ) -> ChunkAnswer {
     if view_only || !backend_capabilities.iter().any(|c| c == PASTE_IMAGE_CAPABILITY) {
         return if input.i == Some(0) {
-            ChunkAnswer::Answer(ScreenHostMessage::paste_image(
+            ChunkAnswer::Answer(Box::new(ScreenHostMessage::paste_image(
                 PasteImageOutcome::Refused,
                 input.id.clone(),
-            ))
+            )))
         } else {
             ChunkAnswer::Wait
         };
@@ -165,7 +165,7 @@ pub fn take_chunk(
     match assembler.take(input) {
         Step::Partial | Step::Ignored => ChunkAnswer::Wait,
         Step::Failed { outcome, id } => {
-            ChunkAnswer::Answer(ScreenHostMessage::paste_image(outcome, id))
+            ChunkAnswer::Answer(Box::new(ScreenHostMessage::paste_image(outcome, id)))
         }
         Step::Complete { data, image_type, id } => ChunkAnswer::Paste { data, image_type, id },
     }
@@ -240,10 +240,10 @@ mod tests {
         let messages = chunks(&vec![1; CHUNK_BYTES + 1], "public.png", "z");
         let mut a = Assembler::new();
         let caps = vec![PASTE_IMAGE_CAPABILITY.to_owned()];
-        let refused = ChunkAnswer::Answer(ScreenHostMessage::paste_image(
+        let refused = ChunkAnswer::Answer(Box::new(ScreenHostMessage::paste_image(
             PasteImageOutcome::Refused,
             Some("z".into()),
-        ));
+        )));
         assert_eq!(take_chunk(&mut a, &messages[0], true, &caps), refused);
         assert_eq!(take_chunk(&mut a, &messages[1], true, &caps), ChunkAnswer::Wait);
         assert_eq!(take_chunk(&mut a, &messages[0], false, &[]), refused);
