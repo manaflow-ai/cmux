@@ -3739,7 +3739,14 @@ export type FailureFacts = {
  * timings.entered_at/answered_at (cmux-platform#2665) and the probe knows its own send and answer times; they span two
  * clocks, so a few ms of skew either way is expected (rfd0135: run 46216273857 waited 35814 ms on a 1632 ms claim).
  */
-export type CreateServerMs = { path: string | null; total_ms: number | null; steps: Record<string, number>; before_entry_ms?: number | null; after_answer_ms?: number | null };
+export type CreateServerMs = { path: string | null; total_ms: number | null; steps: Record<string, number>; before_entry_ms?: number | null; after_answer_ms?: number | null; pre_entry?: PreEntrySplit | null };
+
+/**
+ * The before-entry wait in its pieces (cmux-platform#2700): route = the client's send to the Worker handler's start
+ * (network, route, auth); worker = the handler's own reads before it calls the object; call = that call to the object's
+ * entry (input gate, a cold start); cold_start_ms = the object's construction after the Worker's call, else 0.
+ */
+export type PreEntrySplit = { route_ms: number | null; worker_ms: number | null; call_ms: number | null; cold_start_ms: number | null };
 
 /** The create answer's server split, step names as tokens only (probe.json is public); null when none answered. */
 export function createServerMs(answer: unknown, sentAt?: number | null, answeredAt?: number | null): CreateServerMs | null {
@@ -3754,6 +3761,18 @@ export function createServerMs(answer: unknown, sentAt?: number | null, answered
   const answered = epoch(raw.answered_at);
   split.before_entry_ms = entered !== null && typeof sentAt === "number" ? Math.round(entered - sentAt) : null;
   split.after_answer_ms = answered !== null && typeof answeredAt === "number" ? Math.round(answeredAt - answered) : null;
+  const received = epoch(raw.received_at);
+  const workerSent = epoch(raw.sent_at);
+  const started = epoch(raw.object_started_at);
+  if (received !== null || workerSent !== null || started !== null) {
+    const gap = (a: number | null, b: number | null) => (a !== null && b !== null ? Math.round(b - a) : null);
+    split.pre_entry = {
+      route_ms: gap(typeof sentAt === "number" ? sentAt : null, received),
+      worker_ms: gap(received, workerSent),
+      call_ms: gap(workerSent, entered),
+      cold_start_ms: started !== null && workerSent !== null ? Math.max(0, Math.round(started - workerSent)) : null,
+    };
+  }
   return split;
 }
 
@@ -3769,7 +3788,9 @@ export function createServerLine(split: CreateServerMs | null): string {
       return `${k} ${d}`;
     });
   const around = split.before_entry_ms != null || split.after_answer_ms != null ? `; before entry ${split.before_entry_ms ?? "?"} ms, after answer ${split.after_answer_ms ?? "?"} ms` : "";
-  return `server ${split.path ?? "?"} ${split.total_ms === null ? "?" : Math.round(split.total_ms)} ms${parts.length ? `: ${parts.join(", ")}` : ""}${around}`;
+  const pe = split.pre_entry;
+  const pre = pe ? ` (route ${pe.route_ms ?? "?"}, worker ${pe.worker_ms ?? "?"}, call ${pe.call_ms ?? "?"}, cold start ${pe.cold_start_ms ?? "?"} ms)` : "";
+  return `server ${split.path ?? "?"} ${split.total_ms === null ? "?" : Math.round(split.total_ms)} ms${parts.length ? `: ${parts.join(", ")}` : ""}${around}${pre}`;
 }
 
 /** A reason or state as a bare token, or null: no id, address, path or free text gets through. */
@@ -7673,6 +7694,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         await firstTextObserver;
         await recordReservedMarker();
       }
+      // As every other start path: the post-first-text checks, then the journey-only cells (listed, first exec, repo
+      // seed, exec conformance, cold create, GitHub). Prod run 46220735571's reserved stub leg ran none of them.
+      await afterFirstText?.();
+      await journeyOnly();
     } else if (startVia === "app") {
       // The Cloud picker's start, as the app sends it: a chat tab on the machine, then agent-session-start with the
       // harness and the owner word. A started session passes; a refusal fails the step with its code and data.harness.
@@ -8004,6 +8029,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       }).catch(() => undefined);
     }
 
+    // Every start path above runs the journey-only cells after its chat; a path that did not (the reserved home chat
+    // before run 46220735571) runs them here, once (journeyOnlyStarted).
+    await journeyOnly();
     // After the chat, while its processes still run: where a provider key sits on the chat machine.
     if (only.has("keys")) {
       J.skip(KEY_PROBE_STEP, "--skip keys");
