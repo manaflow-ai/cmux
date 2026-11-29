@@ -1123,33 +1123,38 @@ test "$daemon_pid" = fixture
   });
 
   test("agent config exports the platform CA to Node only when the file exists", async () => {
+    // The edge's CA is Freestyle's freestyle-tls.crt or, on an own host,
+    // cmux-vmd-edge.crt (cmux-vmd --edge). Node trusts neither from the system
+    // store, so the generator points NODE_EXTRA_CA_CERTS at whichever exists,
+    // Freestyle's first, and never overrides a user's own setting.
+    const caDir = "/usr/local/share/ca-certificates/";
     const agentConfig = read("agent-config.sh");
-    expect(agentConfig).toContain(
-      "NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/freestyle-tls.crt",
-    );
-    // The export is guarded by the file's existence and does not override a
-    // user's own setting; on this host the file is absent, so nothing leaks.
-    const home = mkdtempSync(path.join(tmpdir(), "cmux-devbox-ca-"));
-    try {
+    expect(agentConfig).toContain(`${caDir}freestyle-tls.crt ${caDir}cmux-vmd-edge.crt`);
+    const root = mkdtempSync(path.join(tmpdir(), "cmux-devbox-ca-"));
+    const home = path.join(root, "home");
+    const fakeCaDir = path.join(root, "ca") + "/";
+    mkdirSync(home);
+    mkdirSync(fakeCaDir);
+    const script = path.join(root, "agent-config.sh");
+    writeFileSync(script, readFileSync(ownerAgentConfig, "utf8").replaceAll(caDir, fakeCaDir));
+    const exported = async (userValue?: string) => {
       const result = await runChild(
         "sh",
-        ["-c", `. ${ownerAgentConfig}; printf '%s' "\${NODE_EXTRA_CA_CERTS-unset}"`],
-        { env: { ...process.env, HOME: home, NODE_EXTRA_CA_CERTS: undefined } },
+        ["-c", `. ${script}; printf '%s' "\${NODE_EXTRA_CA_CERTS-unset}"`],
+        { env: { ...process.env, HOME: home, NODE_EXTRA_CA_CERTS: userValue } },
       );
       expect(result.status).toBe(0);
-      expect(result.stdout.toString()).toBe(
-        existsSync("/usr/local/share/ca-certificates/freestyle-tls.crt")
-          ? "/usr/local/share/ca-certificates/freestyle-tls.crt"
-          : "unset",
-      );
-      const kept = await runChild(
-        "sh",
-        ["-c", `. ${ownerAgentConfig}; printf '%s' "$NODE_EXTRA_CA_CERTS"`],
-        { env: { ...process.env, HOME: home, NODE_EXTRA_CA_CERTS: "/tmp/mine.crt" } },
-      );
-      expect(kept.stdout.toString()).toBe("/tmp/mine.crt");
+      return result.stdout.toString();
+    };
+    try {
+      expect(await exported()).toBe("unset");
+      writeFileSync(path.join(fakeCaDir, "cmux-vmd-edge.crt"), "edge\n");
+      expect(await exported()).toBe(`${fakeCaDir}cmux-vmd-edge.crt`);
+      writeFileSync(path.join(fakeCaDir, "freestyle-tls.crt"), "freestyle\n");
+      expect(await exported()).toBe(`${fakeCaDir}freestyle-tls.crt`);
+      expect(await exported("/tmp/mine.crt")).toBe("/tmp/mine.crt");
     } finally {
-      rmSync(home, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
     }
   });
 
