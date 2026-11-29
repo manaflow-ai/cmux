@@ -21,20 +21,14 @@ use tokio::sync::{Semaphore, oneshot, watch};
 use tokio::task::JoinSet;
 
 use crate::daemon::RemoteDaemon;
-use crate::identity::{BoundDevice, EnrollmentRelayAccess, IdentityError};
-use crate::unix_socket::{OwnedUnixListener, UnixSocketCleanup, UnixSocketError};
+use crate::identity::{EnrollmentRelayAccess, IdentityError};
+use crate::unix_socket::{
+    OwnedUnixListener, UnixAcceptBackoff, UnixSocketCleanup, UnixSocketError,
+};
 
 const MAX_ADMIN_MESSAGE_BYTES: usize = 64 * 1024;
 const MAX_ADMIN_CONNECTIONS: usize = 32;
 const ADMIN_IO_TIMEOUT: Duration = Duration::from_secs(5);
-
-mod link;
-mod mux_binding;
-pub use link::{
-    LINK_AWAIT_LIMIT, LinkStatus, link_admin_socket, serve_link_admin, serve_link_cell_admin,
-    serve_link_cell_admin_with_ports,
-};
-pub use mux_binding::{MuxBinding, verify_mux_binding};
 
 /// Failure to authenticate the process on the other end of a Unix socket.
 #[derive(Debug)]
@@ -70,7 +64,7 @@ pub(crate) fn verify_unix_peer_uid(
     stream: &UnixStream,
     expected_uid: u32,
 ) -> Result<(), UnixPeerAuthError> {
-    let peer_uid = cmux_unix_socket::peer_uid(stream).map_err(UnixPeerAuthError::Credentials)?;
+    let peer_uid = stream.peer_cred().map_err(UnixPeerAuthError::Credentials)?.uid();
     if peer_uid != expected_uid {
         return Err(UnixPeerAuthError::WrongUid { peer_uid, expected_uid });
     }
@@ -86,8 +80,6 @@ fn effective_uid() -> u32 {
 #[serde(tag = "method", rename_all = "kebab-case")]
 pub enum AdminRequest {
     Status,
-    /// Read the running service's immutable mux destination, never a state-file claim.
-    MuxBinding,
     CreateInvitation {
         #[serde(default = "default_invitation_ttl")]
         ttl_seconds: u64,
@@ -95,14 +87,6 @@ pub enum AdminRequest {
         route_hints: Vec<String>,
         #[serde(default)]
         relay_access: Vec<EnrollmentRelayAccess>,
-        /// Bind the invitation to this device public key (as `cmux remote
-        /// device-key` prints it): only that key can claim it, and it enrolls
-        /// with no approval step. Absent from older admin clients.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        device_public_key: Option<String>,
-        /// The bound device's name in the device list; only with a key.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        device_name: Option<String>,
     },
     Pending,
     Approve {
@@ -123,32 +107,6 @@ pub enum AdminRequest {
     Shutdown,
     ShutdownLifecycle {
         lifecycle_id: String,
-    },
-    /// The link's state. Served only by a link's own socket ([`serve_link_admin`]).
-    LinkState,
-    /// Wait until the link is connected or `within_ms` passes; the answer is the state, `down`
-    /// with the reason past the deadline. Served only by a link's own socket.
-    AwaitReady {
-        within_ms: u64,
-    },
-    /// Forward the machine's loopback `host:port` (host default 127.0.0.1) to 127.0.0.1 and a
-    /// port this computer picks ([`crate::link_ports::LinkPorts`]). Served only by a link's own
-    /// socket; the answer is a [`crate::link_ports::LinkForward`].
-    PortForward {
-        port: u16,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        host: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        workspace_root: Option<String>,
-    },
-    /// The link's forwards ([`crate::link_ports::LinkForwards`]). Served only by a link's socket.
-    PortList,
-    /// Stop forwarding the machine's `host:port` ([`crate::link_ports::LinkForwardClosed`]).
-    /// Served only by a link's own socket.
-    PortClose {
-        port: u16,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        host: Option<String>,
     },
 }
 
@@ -243,25 +201,6 @@ pub async fn serve_admin_with_shutdown(
     lifecycle_id: Option<String>,
     owner_shutdown: Option<watch::Sender<bool>>,
 ) -> Result<AdminServer, AdminError> {
-    serve_admin_with_mux_binding(
-        daemon,
-        path,
-        default_route_hints,
-        lifecycle_id,
-        owner_shutdown,
-        None,
-    )
-    .await
-}
-
-pub async fn serve_admin_with_mux_binding(
-    daemon: Arc<RemoteDaemon>,
-    path: impl Into<PathBuf>,
-    default_route_hints: Vec<String>,
-    lifecycle_id: Option<String>,
-    owner_shutdown: Option<watch::Sender<bool>>,
-    mux_binding: Option<MuxBinding>,
-) -> Result<AdminServer, AdminError> {
     let path = path.into();
     let listener = OwnedUnixListener::bind(path.clone()).await.map_err(|error| match error {
         UnixSocketError::Io(error) => AdminError::Io(error),
@@ -273,7 +212,7 @@ pub async fn serve_admin_with_mux_binding(
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
     let permits = Arc::new(Semaphore::new(MAX_ADMIN_CONNECTIONS));
     let task = tokio::spawn(async move {
-        let mut accept_backoff = crate::unix_socket::accept_backoff();
+        let mut accept_backoff = UnixAcceptBackoff::new();
         let mut connections = JoinSet::new();
         loop {
             tokio::select! {
@@ -289,7 +228,7 @@ pub async fn serve_admin_with_mux_binding(
                             accepted
                         }
                         Err(error) => {
-                            let Some(delay) = cmux_tui_util::backoff::accept_retry_delay(&mut accept_backoff, &error) else {
+                            let Some(delay) = accept_backoff.retry_delay(&error) else {
                                 if let Some(owner_shutdown) = &owner_shutdown {
                                     let _ = owner_shutdown.send(true);
                                 }
@@ -318,7 +257,6 @@ pub async fn serve_admin_with_mux_binding(
                     let default_route_hints = default_route_hints.clone();
                     let lifecycle_id = lifecycle_id.clone();
                     let owner_shutdown = owner_shutdown.clone();
-                    let mux_binding = mux_binding.clone();
                     connections.spawn(async move {
                         let _permit = permit;
                         let _ = serve_connection(
@@ -326,7 +264,6 @@ pub async fn serve_admin_with_mux_binding(
                             default_route_hints,
                             lifecycle_id,
                             owner_shutdown,
-                            mux_binding,
                             stream,
                         )
                         .await;
@@ -407,6 +344,13 @@ impl LinuxProcStat {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+std::thread_local! {
+    static FORCE_PIDFD_UNAVAILABLE: std::cell::Cell<bool> = const {
+        std::cell::Cell::new(false)
+    };
+}
+
 impl UnixPeerProcessExit {
     #[cfg(target_os = "linux")]
     fn observe(pid: libc::pid_t) -> io::Result<Self> {
@@ -424,6 +368,10 @@ impl UnixPeerProcessExit {
 
     #[cfg(target_os = "linux")]
     fn open_pidfd(pid: libc::pid_t) -> io::Result<OwnedFd> {
+        #[cfg(test)]
+        if FORCE_PIDFD_UNAVAILABLE.with(std::cell::Cell::get) {
+            return Err(io::Error::from_raw_os_error(libc::ENOSYS));
+        }
         let descriptor = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
         if descriptor < 0 {
             return Err(io::Error::last_os_error());
@@ -636,6 +584,17 @@ fn parse_linux_proc_stat(contents: &[u8]) -> io::Result<LinuxProcStat> {
     Ok(LinuxProcStat { state, start_time })
 }
 
+#[cfg(test)]
+async fn call_admin_with_expected_uid(
+    path: impl AsRef<Path>,
+    request: &AdminRequest,
+    expected_uid: u32,
+) -> Result<AdminResponse, AdminError> {
+    let stream = UnixStream::connect(path).await?;
+    verify_unix_peer_uid(&stream, expected_uid)?;
+    call_admin_over_stream(stream, request).await
+}
+
 async fn call_admin_over_stream(
     mut stream: UnixStream,
     request: &AdminRequest,
@@ -650,14 +609,11 @@ async fn call_admin_over_stream(
     // daemon's one-response close and return ENOTCONN on macOS.
     let mut reader = BufReader::new(stream);
     let mut response = Vec::new();
-    let size = tokio::time::timeout(
-        link::response_timeout(request),
+    let size = timeout_admin_io(
+        "reading admin response",
         read_bounded_admin_message(&mut reader, &mut response),
     )
-    .await
-    .map_err(|_| {
-        AdminError::Io(io::Error::new(io::ErrorKind::TimedOut, "timed out reading admin response"))
-    })??;
+    .await?;
     if size == 0 {
         return Err(AdminError::Protocol("daemon closed the admin connection".into()));
     }
@@ -672,7 +628,6 @@ async fn serve_connection(
     default_route_hints: Vec<String>,
     lifecycle_id: Option<String>,
     owner_shutdown: Option<watch::Sender<bool>>,
-    mux_binding: Option<MuxBinding>,
     stream: UnixStream,
 ) -> Result<(), AdminError> {
     let (reader, mut writer) = stream.into_split();
@@ -695,7 +650,6 @@ async fn serve_connection(
                     &default_route_hints,
                     lifecycle_id.as_deref(),
                     owner_shutdown.as_ref(),
-                    mux_binding.as_ref(),
                     request,
                 )
                 .await
@@ -750,74 +704,40 @@ async fn dispatch(
     default_route_hints: &[String],
     lifecycle_id: Option<&str>,
     owner_shutdown: Option<&watch::Sender<bool>>,
-    mux_binding: Option<&MuxBinding>,
     request: AdminRequest,
 ) -> AdminResponse {
     let auth = daemon.auth();
     let result: Result<Value, IdentityError> = match request {
-        AdminRequest::MuxBinding => mux_binding
-            .ok_or_else(|| IdentityError::Invalid("mux binding is unavailable".into()))
-            .and_then(|binding| serde_json::to_value(binding).map_err(IdentityError::Json)),
-        AdminRequest::Status => serde_json::to_value(DaemonStatus {
+        AdminRequest::Status => Ok(serde_json::to_value(DaemonStatus {
             daemon_name: auth.daemon_name().to_string(),
             daemon_fingerprint: auth.identity().fingerprint(),
             connected_clients: daemon.connections().await.len(),
         })
-        .map_err(IdentityError::Json),
-        AdminRequest::CreateInvitation {
-            ttl_seconds,
-            route_hints,
-            relay_access,
-            device_public_key,
-            device_name,
-        } => {
-            let bound_device = match (device_public_key, device_name) {
-                (Some(key), name) => BoundDevice::parse(&key, name).map(Some),
-                (None, Some(_)) => Err(IdentityError::Invalid(
-                    "a device name needs the device public key it names".into(),
-                )),
-                (None, None) => Ok(None),
-            };
-            match bound_device {
-                Ok(bound_device) => auth
-                    .create_invitation_for_device(
-                        Duration::from_secs(ttl_seconds),
-                        if route_hints.is_empty() {
-                            default_route_hints.to_vec()
-                        } else {
-                            route_hints
-                        },
-                        relay_access,
-                        bound_device,
-                    )
-                    .await
-                    .and_then(|invitation| invitation.to_uri())
-                    .map(|uri| serde_json::json!({ "uri": uri })),
-                Err(error) => Err(error),
-            }
-        }
-        AdminRequest::Pending => {
-            serde_json::to_value(auth.pending_enrollments().await).map_err(IdentityError::Json)
-        }
+        .expect("daemon status is serializable")),
+        AdminRequest::CreateInvitation { ttl_seconds, route_hints, relay_access } => auth
+            .create_invitation_with_relay_access(
+                Duration::from_secs(ttl_seconds),
+                if route_hints.is_empty() { default_route_hints.to_vec() } else { route_hints },
+                relay_access,
+            )
+            .await
+            .and_then(|invitation| invitation.to_uri())
+            .map(|uri| serde_json::json!({ "uri": uri })),
+        AdminRequest::Pending => Ok(serde_json::to_value(auth.pending_enrollments().await)
+            .expect("pending enrollments are serializable")),
         AdminRequest::Approve { invitation_id } => auth
             .approve(&invitation_id)
             .await
-            .and_then(|record| serde_json::to_value(record).map_err(IdentityError::Json)),
+            .map(|record| serde_json::to_value(record).expect("device record is serializable")),
         AdminRequest::Deny { invitation_id } => {
             auth.deny(&invitation_id).await.map(|()| serde_json::json!({}))
         }
-        AdminRequest::Devices => {
-            serde_json::to_value(auth.list_devices().await).map_err(IdentityError::Json)
-        }
-        AdminRequest::Connections => {
-            serde_json::to_value(daemon.connection_snapshots().await).map_err(IdentityError::Json)
-        }
+        AdminRequest::Devices => Ok(serde_json::to_value(auth.list_devices().await)
+            .expect("device records are serializable")),
+        AdminRequest::Connections => Ok(serde_json::to_value(daemon.connection_snapshots().await)
+            .expect("connection snapshots are serializable")),
         AdminRequest::Revoke { device_id } => {
-            // The revoked device's record (name, fingerprint, revoked_at_unix):
-            // an older client printed the reply as is, and `{}` said nothing.
-            auth.revoke(&device_id)
-                .await
-                .and_then(|record| serde_json::to_value(record).map_err(IdentityError::Json))
+            auth.revoke(&device_id).await.map(|()| serde_json::json!({}))
         }
         AdminRequest::Disconnect { device_id, session_id } => {
             match SessionId::from_hex(&session_id) {
@@ -836,13 +756,6 @@ async fn dispatch(
         AdminRequest::Shutdown => request_shutdown(lifecycle_id, None, owner_shutdown),
         AdminRequest::ShutdownLifecycle { lifecycle_id: requested_lifecycle_id } => {
             request_shutdown(lifecycle_id, Some(&requested_lifecycle_id), owner_shutdown)
-        }
-        AdminRequest::LinkState
-        | AdminRequest::AwaitReady { .. }
-        | AdminRequest::PortForward { .. }
-        | AdminRequest::PortList
-        | AdminRequest::PortClose { .. } => {
-            Err(IdentityError::Invalid("link requests are served by a link's own socket".into()))
         }
     };
     match result {
@@ -902,18 +815,7 @@ pub enum AdminError {
 impl fmt::Display for AdminError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Io(error) => {
-                write!(formatter, "admin socket failed: {error}")?;
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-                ) {
-                    formatter.write_str(
-                        "; no remote daemon answers there. Start one with `cmux daemon start --remote-ws 127.0.0.1:PORT`, or name the one that runs with `--session NAME` or `--state-dir PATH`",
-                    )?;
-                }
-                Ok(())
-            }
+            Self::Io(error) => write!(formatter, "admin socket failed: {error}"),
             Self::Json(error) => write!(formatter, "admin JSON failed: {error}"),
             Self::Protocol(message) => write!(formatter, "admin protocol failed: {message}"),
             Self::MessageTooLarge(size) => write!(formatter, "admin message is too large: {size}"),
@@ -946,5 +848,391 @@ impl From<UnixPeerAuthError> for AdminError {
 }
 
 #[cfg(test)]
-#[path = "admin_tests.rs"]
-mod tests;
+mod tests {
+    use tempfile::tempdir;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::UnixListener;
+    use tokio::time::{Duration as TokioDuration, timeout};
+
+    use super::*;
+    use crate::identity::AuthDatabase;
+    use crate::session::SessionLimits;
+    use crate::unix_socket::TestFileDescriptorExhaustion;
+
+    #[test]
+    fn admin_listener_retries_recoverable_accept_errors() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "admin::tests::admin_listener_accept_exhaustion_fixture",
+                "--nocapture",
+            ])
+            .env("CMUX_TEST_ADMIN_ACCEPT_EXHAUSTION", "1")
+            .status()
+            .unwrap();
+
+        assert!(status.success(), "admin listener stopped after a recoverable accept error");
+    }
+
+    #[tokio::test]
+    async fn admin_listener_accept_exhaustion_fixture() {
+        if std::env::var_os("CMUX_TEST_ADMIN_ACCEPT_EXHAUSTION").is_none() {
+            return;
+        }
+
+        let directory = tempdir().unwrap();
+        let auth = AuthDatabase::load_or_create(
+            directory.path().join("state"),
+            "accept-retry-admin",
+            true,
+        )
+        .unwrap();
+        let (daemon, _accepted) = RemoteDaemon::new(auth, SessionLimits::default());
+        let socket = directory.path().join("admin.sock");
+        let server = serve_admin(daemon, &socket, Vec::new()).await.unwrap();
+        let _queued = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+        let mut exhaustion = TestFileDescriptorExhaustion::exhaust();
+
+        tokio::time::sleep(TokioDuration::from_millis(75)).await;
+        exhaustion.restore();
+
+        let response =
+            timeout(TokioDuration::from_secs(2), call_admin(&socket, &AdminRequest::Status))
+                .await
+                .expect("admin listener never retried after file-descriptor exhaustion")
+                .unwrap();
+        assert!(response.ok);
+        server.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn admin_server_shutdown_reports_listener_task_failure() {
+        let directory = tempdir().unwrap();
+        let auth =
+            AuthDatabase::load_or_create(directory.path().join("state"), "failed-admin-task", true)
+                .unwrap();
+        let (daemon, _accepted) = RemoteDaemon::new(auth, SessionLimits::default());
+        let socket = directory.path().join("admin.sock");
+        let server = serve_admin(daemon, &socket, Vec::new()).await.unwrap();
+        server.task.as_ref().unwrap().abort();
+
+        let error = server.shutdown().await.unwrap_err();
+
+        assert!(error.to_string().contains("admin listener task failed"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn owner_can_create_invitation_and_read_status() {
+        let directory = tempdir().unwrap();
+        let auth =
+            AuthDatabase::load_or_create(directory.path().join("state"), "test", true).unwrap();
+        let (daemon, _accepted) = RemoteDaemon::new(auth, SessionLimits::default());
+        let socket = directory.path().join("admin.sock");
+        let server =
+            serve_admin(daemon, &socket, vec!["ws://127.0.0.1:1/v1/link".into()]).await.unwrap();
+
+        let status = call_admin(&socket, &AdminRequest::Status).await.unwrap();
+        assert!(status.ok);
+        assert_eq!(status.result.unwrap()["daemon_name"], "test");
+
+        let invitation = call_admin(
+            &socket,
+            &AdminRequest::CreateInvitation {
+                ttl_seconds: 60,
+                route_hints: vec![],
+                relay_access: vec![],
+            },
+        )
+        .await
+        .unwrap();
+        assert!(invitation.ok);
+        assert!(invitation.result.unwrap()["uri"].as_str().unwrap().starts_with("cmux://enroll/"));
+        server.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn legacy_owner_can_request_runtime_shutdown() {
+        let directory = tempdir().unwrap();
+        let auth =
+            AuthDatabase::load_or_create(directory.path().join("state"), "shutdown-test", true)
+                .unwrap();
+        let (daemon, _accepted) = RemoteDaemon::new(auth, SessionLimits::default());
+        let socket = directory.path().join("admin.sock");
+        let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+        let server =
+            serve_admin_with_shutdown(daemon, &socket, Vec::new(), None, Some(shutdown_tx))
+                .await
+                .unwrap();
+
+        let response = call_admin(&socket, &AdminRequest::Shutdown).await.unwrap();
+        assert!(response.ok);
+        shutdown_rx.changed().await.unwrap();
+        assert!(*shutdown_rx.borrow());
+        server.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn lifecycle_shutdown_requires_the_matching_daemon_instance() {
+        let directory = tempdir().unwrap();
+        let auth =
+            AuthDatabase::load_or_create(directory.path().join("state"), "shutdown-test", true)
+                .unwrap();
+        let (daemon, _accepted) = RemoteDaemon::new(auth, SessionLimits::default());
+        let socket = directory.path().join("admin.sock");
+        let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+        let server = serve_admin_with_shutdown(
+            daemon,
+            &socket,
+            Vec::new(),
+            Some("current-lifecycle".into()),
+            Some(shutdown_tx),
+        )
+        .await
+        .unwrap();
+
+        let mismatch = call_admin(
+            &socket,
+            &AdminRequest::ShutdownLifecycle { lifecycle_id: "stale-lifecycle".into() },
+        )
+        .await
+        .unwrap();
+        assert!(!mismatch.ok);
+        assert!(!*shutdown_rx.borrow());
+        assert!(!shutdown_rx.has_changed().unwrap());
+
+        let legacy = call_admin(&socket, &AdminRequest::Shutdown).await.unwrap();
+        assert!(!legacy.ok);
+        assert!(!*shutdown_rx.borrow());
+        assert!(!shutdown_rx.has_changed().unwrap());
+
+        let matching = call_admin(
+            &socket,
+            &AdminRequest::ShutdownLifecycle { lifecycle_id: "current-lifecycle".into() },
+        )
+        .await
+        .unwrap();
+        assert!(matching.ok);
+        shutdown_rx.changed().await.unwrap();
+        assert!(*shutdown_rx.borrow());
+        server.shutdown().await.unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn admin_socket_rejects_an_intermediate_symlink_before_creating_the_parent() {
+        use std::os::unix::fs::symlink;
+
+        let directory = tempdir().unwrap();
+        let target = directory.path().join("target");
+        let alias = directory.path().join("alias");
+        std::fs::create_dir(&target).unwrap();
+        symlink(&target, &alias).unwrap();
+
+        let result = OwnedUnixListener::bind(alias.join("missing/admin.sock")).await;
+
+        assert!(result.is_err(), "intermediate symlink was accepted");
+        assert!(!target.join("missing").exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn admin_server_respects_the_socket_path_lock() {
+        use std::fs::OpenOptions;
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let directory = tempdir().unwrap();
+        let socket = directory.path().join("admin.sock");
+        let stale = UnixListener::bind(&socket).unwrap();
+        drop(stale);
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(directory.path().join("admin.sock.lock"))
+            .unwrap();
+        assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
+        let auth =
+            AuthDatabase::load_or_create(directory.path().join("state"), "locked-admin", true)
+                .unwrap();
+        let (daemon, _accepted) = RemoteDaemon::new(auth, SessionLimits::default());
+
+        let result = serve_admin(daemon, &socket, Vec::new()).await;
+        let ignored_lock = result.is_ok();
+        if let Ok(server) = result {
+            server.shutdown().await.unwrap();
+        }
+        assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_UN) }, 0);
+
+        assert!(!ignored_lock, "admin socket ignored its ownership lock");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn admin_server_shutdown_never_unlinks_a_bound_successor() {
+        let directory = tempdir().unwrap();
+        let socket = directory.path().join("admin.sock");
+        let auth =
+            AuthDatabase::load_or_create(directory.path().join("state"), "admin-successor", true)
+                .unwrap();
+        let (daemon, _accepted) = RemoteDaemon::new(auth, SessionLimits::default());
+        let server = serve_admin(daemon, &socket, Vec::new()).await.unwrap();
+
+        std::fs::remove_file(&socket).unwrap();
+        let successor = UnixListener::bind(&socket).unwrap();
+        server.shutdown().await.unwrap();
+        let successor_preserved = socket.exists();
+        let reachable = timeout(TokioDuration::from_secs(1), UnixStream::connect(&socket))
+            .await
+            .is_ok_and(|result| result.is_ok());
+        drop(successor);
+        let _ = std::fs::remove_file(&socket);
+
+        assert!(successor_preserved, "old admin server unlinked its successor socket");
+        assert!(reachable, "successor admin socket was unreachable after old-server shutdown");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn repeated_admin_requests_do_not_fail_spuriously() {
+        let directory = tempdir().unwrap();
+        let auth =
+            AuthDatabase::load_or_create(directory.path().join("state"), "stress-test", true)
+                .unwrap();
+        let (daemon, _accepted) = RemoteDaemon::new(auth, SessionLimits::default());
+        let socket = directory.path().join("admin.sock");
+        let server = serve_admin(daemon, &socket, Vec::new()).await.unwrap();
+
+        for iteration in 0..1_000 {
+            let response =
+                call_admin(&socket, &AdminRequest::Connections).await.unwrap_or_else(|error| {
+                    panic!("admin request {iteration} failed spuriously: {error}")
+                });
+            assert!(response.ok);
+        }
+
+        server.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn oversized_unterminated_request_is_rejected_without_waiting_for_eof() {
+        let directory = tempdir().unwrap();
+        let auth =
+            AuthDatabase::load_or_create(directory.path().join("state"), "bounded-test", true)
+                .unwrap();
+        let (daemon, _accepted) = RemoteDaemon::new(auth, SessionLimits::default());
+        let socket = directory.path().join("admin.sock");
+        let server = serve_admin(daemon, &socket, Vec::new()).await.unwrap();
+        let mut stream = UnixStream::connect(&socket).await.unwrap();
+        verify_unix_peer_owner(&stream).unwrap();
+        stream.write_all(&vec![b'x'; MAX_ADMIN_MESSAGE_BYTES + 1]).await.unwrap();
+
+        let mut reader = BufReader::new(stream);
+        let mut encoded = Vec::new();
+        timeout(TokioDuration::from_secs(1), reader.read_until(b'\n', &mut encoded))
+            .await
+            .expect("oversized request remained buffered until EOF")
+            .unwrap();
+        let response: AdminResponse = serde_json::from_slice(&encoded).unwrap();
+        assert!(!response.ok);
+        assert_eq!(response.error.as_deref(), Some("admin request is too large"));
+
+        server.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn exact_maximum_request_payload_is_accepted_before_dispatch() {
+        let directory = tempdir().unwrap();
+        let auth =
+            AuthDatabase::load_or_create(directory.path().join("state"), "boundary-test", true)
+                .unwrap();
+        let (daemon, _accepted) = RemoteDaemon::new(auth, SessionLimits::default());
+        let socket = directory.path().join("admin.sock");
+        let server = serve_admin(daemon, &socket, Vec::new()).await.unwrap();
+        let empty = AdminRequest::Deny { invitation_id: String::new() };
+        let fixed_bytes = serde_json::to_vec(&empty).unwrap().len();
+        let request = AdminRequest::Deny {
+            invitation_id: "x".repeat(MAX_ADMIN_MESSAGE_BYTES - fixed_bytes - 1),
+        };
+        assert_eq!(serde_json::to_vec(&request).unwrap().len() + 1, MAX_ADMIN_MESSAGE_BYTES);
+
+        let response = call_admin(&socket, &request).await.unwrap();
+
+        assert_eq!(response.error.as_deref(), Some("admin response is too large"));
+        server.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn exact_maximum_response_payload_is_accepted_before_decode() {
+        let empty = AdminResponse::failure("");
+        let fixed_bytes = serde_json::to_vec(&empty).unwrap().len();
+        let expected =
+            AdminResponse::failure("x".repeat(MAX_ADMIN_MESSAGE_BYTES - fixed_bytes - 1));
+        let mut encoded = serde_json::to_vec(&expected).unwrap();
+        assert_eq!(encoded.len() + 1, MAX_ADMIN_MESSAGE_BYTES);
+        encoded.push(b'\n');
+        let (client, server) = UnixStream::pair().unwrap();
+        let responder = tokio::spawn(async move {
+            let (reader, mut writer) = server.into_split();
+            let mut reader = BufReader::new(reader);
+            let mut request = Vec::new();
+            reader.read_until(b'\n', &mut request).await.unwrap();
+            writer.write_all(&encoded).await.unwrap();
+        });
+
+        let actual = call_admin_over_stream(client, &AdminRequest::Status).await.unwrap();
+
+        assert_eq!(actual, expected);
+        responder.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn client_rejects_wrong_uid_responder_before_writing_request() {
+        let directory = tempdir().unwrap();
+        let socket = directory.path().join("impostor-admin.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let responder = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut byte = [0_u8; 1];
+            timeout(TokioDuration::from_secs(1), stream.read(&mut byte))
+                .await
+                .expect("admin client kept the rejected connection open")
+                .unwrap()
+        });
+        let wrong_uid = unsafe { libc::geteuid() }.wrapping_add(1);
+
+        let error = call_admin_with_expected_uid(&socket, &AdminRequest::Status, wrong_uid)
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, AdminError::UnauthorizedPeer(_)));
+        assert_eq!(responder.await.unwrap(), 0, "admin request leaked to the wrong-uid responder");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn peer_exit_observer_falls_back_when_pidfd_is_unavailable() {
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "sleep 30"])
+            .spawn()
+            .expect("could not start fallback process fixture");
+        FORCE_PIDFD_UNAVAILABLE.with(|forced| forced.set(true));
+        let observer = UnixPeerProcessExit::observe(child.id() as libc::pid_t);
+        FORCE_PIDFD_UNAVAILABLE.with(|forced| forced.set(false));
+
+        let mut observer =
+            observer.expect("pidfd unavailability disabled remote daemon process fencing");
+        assert!(!observer.has_exited().unwrap());
+        child.kill().unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !observer.has_exited().unwrap() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "procfs fallback did not observe process exit"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        child.wait().unwrap();
+    }
+}

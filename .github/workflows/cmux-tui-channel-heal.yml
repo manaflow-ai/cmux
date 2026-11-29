@@ -34,20 +34,46 @@ jobs:
   heal:
     name: heal the feat-cmux-next acpmux channel
     if: github.repository == 'manaflow-ai/cmux' && (vars.CMUX_TUI_CHANNEL_HEAL || '1') != '0'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: holds an actions-write token to rerun or dispatch the artifacts workflow; the repair pool, as cmux-next-package-deps-heal.yml
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-repair-jit-x64' }} # ephemeral-required: holds an actions-write token to rerun or dispatch the artifacts workflow; the repair pool, as cmux-next-package-deps-heal.yml
     timeout-minutes: 8
     permissions:
       actions: write
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: feat-cmux-next
+          ref: refs/heads/feat-cmux-next
           # The lag is measured in first-parent history; 1500 commits covers more than a day of landings.
           fetch-depth: 1500
           persist-credentials: false
 
+      # The floor script lives on this branch (main), not in the feat-cmux-next checkout above, as
+      # ui-proof-stale-sweep.yml. Run from that tree it was missing ("can't open file", exit 2), the floor never held,
+      # and the steps below spent the shared hour and failed "API rate limit exceeded for installation" for 18 h on
+      # 2026-11-28.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          path: .job-floor
+          sparse-checkout: |
+            /.gitmodules
+            scripts/ci/job_token_floor.py
+            scripts/ci/app_spend_mark.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # The repository GITHUB_TOKEN hour is shared by every workflow; under its floor this tick sends nothing on it
+      # and the next tick looks again (scripts/ci/job_token_floor.py; GET /rate_limit is free).
+      - name: Read the GITHUB_TOKEN floor
+        id: job-floor
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          JOB_TOKEN: ${{ github.token }}
+        run: python3 -I .job-floor/scripts/ci/job_token_floor.py cmux-tui-channel-heal/heal
+
       - name: Read the channel and act once
+        if: steps.job-floor.outputs.held != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: feat-cmux-next
@@ -63,12 +89,17 @@ jobs:
       # reruns the newest built run's failed build jobs once; it runs after the step above even when that one's alarm
       # is red.
       - name: Heal the Cloud machine channel
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.job-floor.outputs.held != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: feat-cmux-next
           DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
         run: |
           set -euo pipefail
+          # Until feat-cmux-next's script has the mode, the old one would ignore the flag and heal the acpmux channel twice.
+          if ! grep -q -- '--cloud-machine' scripts/ci/cmux_tui_channel_heal.py; then
+            echo "cloud-channel-heal: feat-cmux-next's heal script has no --cloud-machine mode yet; nothing done"
+            exit 0
+          fi
           git update-ref refs/remotes/origin/feat-cmux-next HEAD
           python3 scripts/ci/cmux_tui_channel_heal.py --cloud-machine $DRY | tee -a "$GITHUB_STEP_SUMMARY"

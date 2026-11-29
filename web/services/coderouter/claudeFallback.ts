@@ -45,7 +45,8 @@
 // classic VM code branches on it). The router reads the calling machine's
 // creator (`cloud_vms.user_id`, a primary-key read) and then that user's
 // record, like resolveProPlanStatus. A missing plan or end, an unreadable end,
-// or an end that has passed is no plan (cap 0, today's answer); a read that
+// or an end that has passed is no plan (cap 0, today's answer, or the no-card
+// taste where NO_PLAN_TASTE_ENV is on); a read that
 // fails refuses (fail closed). The answer is cached per team and machine for
 // PLAN_TTL_MS, and never past the pass's own end, so a request costs one Map
 // lookup while cached and at most one Postgres read plus one Stack read per
@@ -63,6 +64,8 @@ import { defaultClickHouseDependencies, query, type ClickHouseDependencies } fro
 export const FALLBACK_ACCOUNT_ENV = "CODEROUTER_CLAUDE_FALLBACK_ACCOUNT_ID";
 
 const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** routeTokenAuth.ts authenticateChatmuxMachine: a platform (cmux-platform) machine's id. */
+const PLATFORM_MACHINE_PREFIX = "chatmux:";
 const SPEND_TTL_MS = 60_000;
 const PLAN_TTL_MS = 60_000;
 const MAX_CACHED_TEAMS = 10_000;
@@ -142,9 +145,9 @@ export function createFallbackPlanReader(options: {
   const cache = new Map<string, PlanEntry>();
   const inflight = new Map<string, Promise<NextPlan | null>>();
 
-  const read = async (teamId: string, vmId: string, signal?: AbortSignal): Promise<NextPlan | null> => {
+  const read = async (teamId: string, vmId: string, ownerId: string | null, signal?: AbortSignal): Promise<NextPlan | null> => {
     try {
-      const userId = await readVmUser({ teamId, vmId }, signal);
+      const userId = ownerId ?? await readVmUser({ teamId, vmId }, signal);
       if (!userId) return { planId: null, endsAtMs: null };
       return nextPlanFromMetadata(await readUserMetadata(userId), now());
     } catch {
@@ -153,8 +156,12 @@ export function createFallbackPlanReader(options: {
   };
 
   return async (caller, signal) => {
-    if (!caller.vmId || !ACCOUNT_ID.test(caller.vmId)) return { kind: "plan", planId: null };
-    const key = `${caller.teamId}\x00${caller.vmId}`;
+    if (!caller.vmId) return { kind: "plan", planId: null };
+    // A classic VM is a cloud_vms row (a UUID); a platform machine is
+    // `chatmux:<id>` and carries its signed owner instead.
+    const platformOwner = caller.vmId.startsWith(PLATFORM_MACHINE_PREFIX) ? caller.ownerId?.trim() || null : null;
+    if (!platformOwner && !ACCOUNT_ID.test(caller.vmId)) return { kind: "plan", planId: null };
+    const key = `${caller.teamId}\x00${caller.vmId}\x00${platformOwner ?? ""}`;
     const at = now();
     const entry = cache.get(key);
     if (entry && at - entry.readAt < ttlMs) {
@@ -163,7 +170,7 @@ export function createFallbackPlanReader(options: {
     }
     let pending = inflight.get(key);
     if (!pending) {
-      pending = read(caller.teamId, caller.vmId, signal).finally(() => inflight.delete(key));
+      pending = read(caller.teamId, caller.vmId, platformOwner, signal).finally(() => inflight.delete(key));
       inflight.set(key, pending);
     }
     const plan = await pending;
@@ -189,15 +196,28 @@ export function fallbackModelAllowed(model: string | null): boolean {
     /^claude-3(?:[.-][57])?-(?:sonnet|haiku)-[a-z0-9.-]+$/.test(normalized);
 }
 
+/**
+ * RFD 0052's no-card taste for a team with no plan at all: with this set to
+ * 1 (and the house route on), a team the router reads no plan for is capped
+ * as `next_taste` ($0.50 once, Sonnet tier and below, the shared daily
+ * budget) instead of refused. Nothing writes the taste onto a sign-in record
+ * yet, so without this a fresh account's first reply is always refused (RFD
+ * 0129 1a). Unset, the answer is today's: no plan, cap 0.
+ */
+export const NO_PLAN_TASTE_ENV = "CODEROUTER_CLAUDE_FALLBACK_NO_PLAN_TASTE";
+/** The plan a team with no plan is capped as when NO_PLAN_TASTE_ENV is on. */
+export const NO_PLAN_TASTE_PLAN = "next_taste";
+
 export type ClaudeFallbackConfig =
   | { readonly kind: "off" }
-  | { readonly kind: "on"; readonly accountId: string };
+  | { readonly kind: "on"; readonly accountId: string; readonly noPlanTaste?: true };
 
 /** An unset or malformed id is off: nothing can reach another team's account. */
 export function claudeFallbackConfig(env: Readonly<Record<string, string | undefined>> = process.env): ClaudeFallbackConfig {
   const id = env[FALLBACK_ACCOUNT_ENV]?.trim();
   if (!id || !ACCOUNT_ID.test(id)) return { kind: "off" };
-  return { kind: "on", accountId: id.toLowerCase() };
+  const on = { kind: "on" as const, accountId: id.toLowerCase() };
+  return env[NO_PLAN_TASTE_ENV]?.trim() === "1" ? { ...on, noPlanTaste: true } : on;
 }
 
 export type FallbackRefusal = "included_usage_used_up" | "model_not_included" | "included_daily_budget_reached";
@@ -432,7 +452,16 @@ export type ClaudeFallbackDependencies<Row> = {
   readonly spend: ClaudeFallbackSpend;
 };
 
-export type FallbackCaller = { readonly teamId: string; readonly vmId: string | null };
+export type FallbackCaller = {
+  readonly teamId: string;
+  readonly vmId: string | null;
+  /**
+   * A platform machine's owner (`chatmux:` ids), from the same signed token as
+   * its team: its pass is read from this user's record, as it has no
+   * `cloud_vms` row.
+   */
+  readonly ownerId?: string | null;
+};
 
 export type FallbackDecision<Row> =
   | { readonly kind: "none" }
@@ -474,7 +503,7 @@ export async function decideClaudeFallback<Row extends { readonly id: string }>(
   if (await dependencies.teamHasAnyAccount(caller.teamId, signal)) return { kind: "none" };
   const plan = await dependencies.planId(caller, signal);
   if (plan.kind === "unavailable") return { kind: "unavailable" };
-  const planId = plan.planId;
+  const planId = plan.planId ?? (config.noPlanTaste ? NO_PLAN_TASTE_PLAN : null);
   const capCents = fallbackCapCents(planId);
   if (capCents <= 0) return { kind: "none" };
   if (model && !fallbackModelAllowed(model())) return { kind: "refused", reason: "model_not_included" };

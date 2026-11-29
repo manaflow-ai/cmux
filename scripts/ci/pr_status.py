@@ -36,25 +36,6 @@ Comment reads go over GraphQL (its own hourly pool) and fall back to REST; write
 REST quota is infrastructure: `set` and `field` warn and exit 0, never a red check.
 """
 from __future__ import annotations
-import os as _jd_os, sys as _jd_sys  # noqa: E402
-_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
-try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
-    import job_deadline  # noqa: E402
-except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
-    class job_deadline:  # noqa: N801
-        _real = __import__("time").sleep
-
-        @staticmethod
-        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
-            import time as t
-            fn = sleep or t.sleep
-            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
-            if fn is job_deadline._real and end and t.time() + want > end - 90:
-                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
-                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
-                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
-                raise SystemExit(1)
-            fn(want)
 
 import argparse
 import base64
@@ -75,8 +56,7 @@ BOT = "github-actions[bot]"
 # The attribution workflows post with the cmux-bot App's token once vars.CMUX_BOT_APP_ID is set
 # (#20858); its comments are this comment too.
 BOTS = (BOT, "cmux-bot[bot]")
-SECTIONS = ("bead", "review", "gallery", "preview", "attribution", "ran", "checks", "guards", "swift-logic", "tour",
-            "receipt")
+SECTIONS = ("bead", "review", "preview", "attribution", "checks", "guards", "tour", "receipt")
 TITLE = "**cmux status** <sub>(one comment, edited in place; each line is updated by the job that owns it)</sub>"
 SECTION = re.compile(r"<!-- cmux-pr-status:(?P<key>[a-z-]+) -->\n(?P<text>.*?)\n<!-- /cmux-pr-status:(?P=key) -->",
                      re.S)
@@ -107,28 +87,12 @@ def render(sections: Mapping[str, str]) -> str:
         parts.append(f"<!-- cmux-pr-status:{key} -->\n{inert(sections[key])}\n<!-- /cmux-pr-status:{key} -->")
     body = "\n\n".join(parts) + "\n"
     if len(body) > LIMIT:
-        # Publication history is retained after migration; trim another section
-        # first when one exists. If it is the only section, the normal cap still
-        # applies because no comment can exceed GitHub's limit.
-        cut_marker = "(cut to fit GitHub's comment limit"
-        candidates = [key for key in known + extra if key != "published"]
-        # A prior cut section remains eligible, so successive status updates
-        # keep trimming the large section instead of cutting each newly added
-        # field. A marker-only section is removed before published becomes the
-        # terminating option; publication callers still detect omitted lines
-        # and retain their fallback.
-        candidates = candidates or known + extra
-        longest = max(candidates, key=lambda k: len(sections[k]))
+        # Trim the longest section (the tour's step table, in practice), never the others.
+        longest = max(known + extra, key=lambda k: len(sections[k]))
         cut = dict(sections)
         over = len(body) - LIMIT + 200
-        value = sections[longest]
-        if cut_marker in value and not value.split(cut_marker, 1)[0].strip():
-            # The marker itself is expendable. Removing it gives a later
-            # status field room without sacrificing publication history.
-            cut.pop(longest)
-        else:
-            cut[longest] = value[: max(0, len(value) - over)].rstrip() + \
-                "\n\n(cut to fit GitHub's comment limit; the run that wrote this has the rest)"
+        cut[longest] = sections[longest][: max(0, len(sections[longest]) - over)].rstrip() + \
+            "\n\n(cut to fit GitHub's comment limit; the run that wrote this has the rest)"
         return render(cut)
     return body
 
@@ -214,7 +178,7 @@ def http_api(method: str, path: str, payload: dict | None = None, *,
                 waited_reset = True
                 print(f"{method} {path}: HTTP {error.code}: the API quota resets in {reset:.0f}s; waiting once",
                       file=sys.stderr)
-                job_deadline.sleep(reset + 1, "GitHub call (rate limit)", sleep=sleep)
+                sleep(reset + 1)
                 attempt -= 1
                 continue
             if not (limited or (error.code >= 500 and method != "POST")) or attempt == len(RETRY_WAITS):
@@ -222,7 +186,7 @@ def http_api(method: str, path: str, payload: dict | None = None, *,
             wait = min(float(after), 120.0) if after.isdigit() else RETRY_WAITS[attempt]
             print(f"{method} {path}: HTTP {error.code} (try {attempt + 1}); retrying in {wait:g}s: {said}",
                   file=sys.stderr)
-            job_deadline.sleep(wait, "GitHub call (rate limit)", sleep=sleep)
+            sleep(wait)
 
 
 # The client list_comments reads over GraphQL for: the original, so a test that patches http_api with a fake keeps

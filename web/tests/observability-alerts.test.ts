@@ -17,7 +17,7 @@ function fakeAlertDb(): ReturnType<typeof cloudDb> {
   return {
     select: () => ({
       from: () => ({
-        // recentHungEvidence reads the newest health snapshot without a where.
+        // recentHungEvidence: no health snapshot, so no VM is hung.
         orderBy: () => ({ limit: async () => [] }),
         where: () => {
           queryNumber += 1;

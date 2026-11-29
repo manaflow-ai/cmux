@@ -21,7 +21,7 @@ import {
 } from "./repository";
 import { listTeamMemberIdsWithTimeout, type VmTeamDirectory } from "./teamDirectory";
 import { isProviderTunnelNetworkOverlap } from "./providerErrors";
-import type { ProviderNetwork, ProviderTunnel, ProviderCredential } from "./drivers";
+import type { ProviderNetwork, ProviderTunnel } from "./drivers";
 
 /**
  * Private networking: one provider network per cmux account, and one WireGuard
@@ -239,15 +239,13 @@ type PrivateAccessRepo = PrivateNetworkingRepo & {
  * here means "this composition has no private networking", not an error.
  */
 function privateNetworkGateway(gateway: VmProviderGatewayShape, provider: ProviderId): PrivateNetworkGateway | null {
-  const supportsProvisioning = gateway.supportsNetworkProvisioning ?? gateway.supportsPrivateNetworking;
-  if (!supportsProvisioning?.(provider)) return null;
+  if (!gateway.supportsPrivateNetworking?.(provider)) return null;
   const { ensureNetwork, getNetwork } = gateway;
   if (!ensureNetwork) return null;
   return { ensureNetwork, getNetwork };
 }
 
 function privateNetworkingGateway(gateway: VmProviderGatewayShape, provider: ProviderId): PrivateNetworkingGateway | null {
-  if (!gateway.supportsPrivateNetworking?.(provider)) return null;
   const network = privateNetworkGateway(gateway, provider);
   const { createTunnel, getTunnel, rotateTunnelKey, deleteTunnel } = gateway;
   if (!network || !createTunnel || !getTunnel || !rotateTunnelKey || !deleteTunnel) return null;
@@ -364,8 +362,6 @@ function resolveTeamNetwork(input: {
   readonly teamDirectory?: VmTeamDirectory;
   readonly directoryTimeoutMs?: number;
   readonly provider: ProviderId;
-  readonly providerCredential?: ProviderCredential;
-  readonly providerMetadata?: Record<string, unknown>;
   readonly providers: PrivateNetworkGateway;
 }): Effect.Effect<TeamNetworkResolution, import("./errors").VmProviderOperationError> {
   return Effect.gen(function* () {
@@ -391,16 +387,10 @@ function resolveTeamNetwork(input: {
     if (result.memberIds.length <= 1) return { network: null, fallbackReason: "solo_team" as const };
     // No members-reach-each-other rule: each team VM admits the team network
     // itself, so tunnels reach team VMs but not each other's Macs.
-    // Team networks keep the platform's derived /24 until a collision-safe
-    // allocator exists (review on #63710): a hashed /20 pool can hand two
-    // teams one CIDR, and a member enrolled in both would route both.
     const network = yield* input.providers.ensureNetwork(input.provider, {
       slug,
       displayName: slug,
       membersRule: false,
-      providerCredential: input.providerCredential,
-      providerProject: providerProject(input.providerMetadata),
-      providerRegion: providerRegion(input.providerMetadata),
     });
     return { network: teamNetworkFromProvider(network, slug), fallbackReason: null };
   });
@@ -420,8 +410,6 @@ export function resolveOwnerNetwork(input: {
   readonly billingTeamId?: string | null;
   readonly teamDirectory?: VmTeamDirectory;
   readonly directoryTimeoutMs?: number;
-  readonly providerCredential?: ProviderCredential;
-  readonly providerMetadata?: Record<string, unknown>;
 }): Effect.Effect<
   (CloudVmNetworkRow | TeamNetwork) & { readonly memberIngress: boolean; readonly scope: "user" | "team" },
   VmDatabaseError | VmPrivateNetworkUnavailableError | import("./errors").VmProviderOperationError,
@@ -477,7 +465,7 @@ function requireOwnerNetworkComposition(provider: ProviderId) {
 }
 
 function resolveUserNetwork(
-  input: { readonly userId: string; readonly provider: ProviderId; readonly providerCredential?: ProviderCredential; readonly providerMetadata?: Record<string, unknown> },
+  input: { readonly userId: string; readonly provider: ProviderId },
   providers: PrivateNetworkGateway,
   repo: PrivateNetworkRepo,
   preloaded?: CloudVmNetworkRow | null,
@@ -489,11 +477,7 @@ function resolveUserNetwork(
     // dev database created before namespaces holds a row for the user's
     // production network. The upsert below replaces that row. Production
     // reuses its row whatever slug it stores.
-    // A provider whose network lives in the user's own project (its calls
-    // carry the user's credential) is revalidated on every resolve: the
-    // project, region, VPC, firewall and NAT can change outside cmux, and only
-    // a credentialed call can see or repair them.
-    if (existing && (vmNetworkNamespace() === null || existing.slug === slug) && !input.providerCredential) return existing;
+    if (existing && (vmNetworkNamespace() === null || existing.slug === slug)) return existing;
 
     // Production networks get a /20 (see userNetworkCidr). A namespaced
     // deployment keeps the platform's derived /24, which is unique within the
@@ -506,9 +490,6 @@ function resolveUserNetwork(
       slug,
       displayName: "cmux machines",
       ...(cidr ? { cidr } : {}),
-      providerCredential: input.providerCredential,
-      providerProject: providerProject(input.providerMetadata),
-      providerRegion: providerRegion(input.providerMetadata),
     });
     // The provider call is idempotent by slug and the upsert is idempotent by
     // (user, provider), so two machines created at once converge on one row
@@ -522,18 +503,6 @@ function resolveUserNetwork(
       cidrV6: network.cidrV6,
     });
   });
-}
-
-function providerProject(metadata: Record<string, unknown> | undefined): string | undefined {
-  const value = metadata?.project ?? metadata?.gcpProject;
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
-}
-
-function providerRegion(metadata: Record<string, unknown> | undefined): string | undefined {
-  const zone = metadata?.zone ?? metadata?.gcpZone;
-  if (typeof zone !== "string") return undefined;
-  const parts = zone.trim().split("-");
-  return parts.length > 1 ? parts.slice(0, -1).join("-") : undefined;
 }
 
 /**
@@ -943,146 +912,6 @@ function reapStaleTunnel(
       tunnelId: row.id,
       errorDescription: privateNetworkErrorDescription(error),
     }).pipe(Effect.as("failed" as const))));
-}
-
-/** A personal network with no machine or tunnel is reaped after this many idle days. */
-export const DEFAULT_VM_NETWORK_IDLE_AFTER_DAYS = 14;
-const NETWORK_REAP_BATCH_LIMIT = 100;
-// Runs inside the hourly vm-reaper cron (300 s) after the report-only pass.
-const NETWORK_REAP_BUDGET_MS = 120_000;
-const NETWORK_REAP_DELETE_TIMEOUT_MS = 10_000;
-
-export type VmNetworkReapMode = "off" | "dry-run" | "on";
-
-/**
- * `CMUX_VM_NETWORK_REAP`: "on" deletes, "off" skips the pass, anything else
- * (including unset) is a dry run that only counts and logs candidates.
- */
-export function vmNetworkReapMode(env: Readonly<Record<string, string | undefined>> = process.env): VmNetworkReapMode {
-  const value = env.CMUX_VM_NETWORK_REAP?.trim().toLowerCase();
-  if (value === "on") return "on";
-  if (value === "off") return "off";
-  return "dry-run";
-}
-
-/** The idle window, from `CMUX_VM_NETWORK_IDLE_AFTER_DAYS` when it is a positive number. */
-export function vmNetworkIdleAfterMs(env: Readonly<Record<string, string | undefined>> = process.env): number {
-  const days = Number(env.CMUX_VM_NETWORK_IDLE_AFTER_DAYS);
-  return (Number.isFinite(days) && days > 0 ? days : DEFAULT_VM_NETWORK_IDLE_AFTER_DAYS) * DAY_MS;
-}
-
-/** Per-pass cap, from `CMUX_VM_NETWORK_REAP_LIMIT` when it is a positive integer. */
-export function vmNetworkReapLimit(env: Readonly<Record<string, string | undefined>> = process.env): number {
-  const limit = Number(env.CMUX_VM_NETWORK_REAP_LIMIT);
-  return Number.isInteger(limit) && limit > 0 ? limit : NETWORK_REAP_BATCH_LIMIT;
-}
-
-export type VmNetworkReapResult = {
-  readonly mode: VmNetworkReapMode;
-  /** Every idle candidate right now, uncapped (null when the count is unavailable). */
-  readonly idleTotal: number | null;
-  /** Candidates this pass looked at (at most the per-pass cap). */
-  readonly candidates: number;
-  readonly deleted: number;
-  readonly skipped: number;
-  readonly failed: number;
-  readonly budgetExhausted: boolean;
-};
-
-/**
- * Deletes personal private networks nothing uses. Every owner gets one
- * Freestyle network on their first machine and, before this pass, it was
- * deleted only with the account, so networks piled up for every owner who
- * ever made a machine. A network outlives each single machine on purpose
- * (the owner's Macs keep their tunnels and the next machine reuses it), so
- * it is removed only once its owner has had no live machine, no machine
- * change and no live tunnel for the idle window. The row is deleted first
- * under the owner's network lock with the candidate check repeated, then the
- * provider network; if the provider refuses (a member joined) or fails, the
- * row is restored, and a later create also recovers it by slug. Never fails.
- */
-export function reapIdleVmNetworks(input: {
-  readonly now?: () => number;
-  readonly mode?: VmNetworkReapMode;
-  readonly idleAfterMs?: number;
-  readonly limit?: number;
-  readonly budgetMs?: number;
-} = {}): Effect.Effect<VmNetworkReapResult, never, VmRepository | VmProviderGateway> {
-  const mode = input.mode ?? vmNetworkReapMode();
-  const empty: VmNetworkReapResult = {
-    mode, idleTotal: null, candidates: 0, deleted: 0, skipped: 0, failed: 0, budgetExhausted: false,
-  };
-  return Effect.gen(function* () {
-    if (mode === "off") return empty;
-    const repo = yield* VmRepository;
-    const gateway = yield* VmProviderGateway;
-    const listCandidates = repo.listIdleNetworkCandidates;
-    const deleteRow = repo.deleteIdleNetwork;
-    if (!listCandidates || !deleteRow || !gateway.deleteNetwork) return empty;
-    const now = input.now ?? Date.now;
-    const startedAt = now();
-    const idleBefore = new Date(startedAt - (input.idleAfterMs ?? vmNetworkIdleAfterMs()));
-    const idleTotal = repo.countIdleNetworkCandidates
-      ? yield* repo.countIdleNetworkCandidates({ idleBefore })
-      : null;
-    const candidates = yield* listCandidates({ idleBefore, limit: input.limit ?? vmNetworkReapLimit() });
-    const counts = { deleted: 0, skipped: 0, failed: 0 };
-    let budgetExhausted = false;
-    if (mode === "on") {
-      for (const row of candidates) {
-        if (now() - startedAt >= (input.budgetMs ?? NETWORK_REAP_BUDGET_MS)) {
-          budgetExhausted = true;
-          break;
-        }
-        const outcome = yield* reapIdleNetwork(repo, gateway, row, idleBefore);
-        counts[outcome] += 1;
-      }
-    }
-    const result: VmNetworkReapResult = { mode, idleTotal, candidates: candidates.length, ...counts, budgetExhausted };
-    yield* Effect.logInfo("Cloud idle network reap finished", result);
-    return result;
-  }).pipe(Effect.catchAllCause((cause) =>
-    Effect.logWarning("Cloud idle network reap failed", { cause }).pipe(Effect.as(empty))));
-}
-
-function reapIdleNetwork(
-  repo: VmRepositoryShape,
-  gateway: VmProviderGatewayShape,
-  row: CloudVmNetworkRow,
-  idleBefore: Date,
-): Effect.Effect<"deleted" | "skipped" | "failed", never> {
-  return Effect.gen(function* () {
-    // A machine or tunnel can arrive between the query and here.
-    const removed = yield* repo.deleteIdleNetwork!({ id: row.id, idleBefore });
-    if (!removed) return "skipped" as const;
-    const providerDelete = yield* gateway.deleteNetwork!(row.provider, row.providerNetworkId).pipe(
-      Effect.timeoutFail({
-        duration: NETWORK_REAP_DELETE_TIMEOUT_MS,
-        onTimeout: () => new Error("idle network delete deadline"),
-      }),
-      Effect.either,
-    );
-    if (providerDelete._tag === "Right") return "deleted" as const;
-    // Keep the row pointing at the network the provider still has. The upsert
-    // is idempotent by (owner, provider), so a create that re-provisioned the
-    // row meanwhile converges on the same network.
-    if (repo.upsertNetwork) yield* repo.upsertNetwork({
-      userId: row.userId,
-      provider: row.provider,
-      providerNetworkId: row.providerNetworkId,
-      slug: row.slug,
-      cidr: row.cidr,
-      cidrV6: row.cidrV6,
-    });
-    yield* Effect.logWarning("Cloud idle network reap kept a network", {
-      networkId: row.id,
-      errorDescription: privateNetworkErrorDescription(providerDelete.left),
-    });
-    return "failed" as const;
-  }).pipe(Effect.catchAll((error) => Effect.logWarning("Cloud idle network reap skipped a network", {
-    networkId: row.id,
-    errorDescription: privateNetworkErrorDescription(error),
-  }).pipe(Effect.as("failed" as const))));
 }
 
 /** Revoke one Mac and every Freestyle peer owned by its Cloud access grant. */

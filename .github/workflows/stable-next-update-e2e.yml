@@ -50,7 +50,7 @@ jobs:
     # No secrets and no environment: it runs the published app.
     # An ephemeral Mac (tests/test_ci_paid_queue_pin.py PAID_ONLY_JOBS): the run installs a Stable into /Applications
     # and has Sparkle replace and relaunch it.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 || 'blacksmith-6vcpu-macos-26' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -75,6 +75,13 @@ jobs:
           FROM_BUILD: ${{ inputs.from_build }}
         run: |
           set -euo pipefail
+          # A pull request to main takes feat-cmux-next's harness, which may not have --channel yet (cmux#64600 adds
+          # it). There the PR has nothing to run, so it warns and passes; the schedule and a dispatch still fail red.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && ! grep -q -- '"--channel"' scripts/cmux-next/update-e2e.py; then
+            echo "::warning::feat-cmux-next's update-e2e.py has no --channel yet (cmux#64600); nothing to run on this pull request"
+            echo "feed skipped: harness has no --channel (cmux#64600)" > "$RUNNER_TEMP/update-e2e.log"
+            exit 0
+          fi
           source scripts/ci/lib/signing-runtime-guard.sh
           cmux_signing_runtime_guard
           from=()
@@ -99,4 +106,4 @@ jobs:
           name: stable-update-e2e-${{ github.run_id }}
           path: ${{ runner.temp }}/update-e2e.log
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report

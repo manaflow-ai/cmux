@@ -3,8 +3,8 @@
 
 The same contract as pr_media_ocr.swift, so scripts/ci/pr_media_privacy.py
 takes either as its OCR tool ($PR_MEDIA_PRIVACY_OCR): `pr_media_ocr_tesseract.py
-FILE` prints the text recognized in one image, or in one frame per second (plus
-the last) of a GIF or video, with an `@@frame N` line before each frame's text.
+FILE` prints the text recognized in one image, or in every frame of a GIF or one frame per
+second (plus the last) of a video, with an `@@frame N` line before each frame's text.
 Identical frames are read once. Exit 2 when nothing could be read, which the
 gate holds like a hit.
 
@@ -29,11 +29,7 @@ import tempfile
 STILLS = frozenset({".png", ".jpg", ".jpeg", ".webp"})
 MOVING = frozenset({".gif", ".mp4", ".mov"})
 MODES = ("3", "11")
-TIMEOUT = float(os.environ.get("PR_MEDIA_OCR_TIMEOUT_SECONDS", "120"))
-# A frame that runs past TIMEOUT is read once more with this much longer bound before the whole file is held as
-# unreadable: one dense frame of a 13-clip nightly reel on a shared runner outlasted 120 s and failed the reel after
-# 31 min of reading (Finish run 46154524454, 2026-11-28: "nightly-next/4614691423701/reel.mp4: read failed").
-RETRY_TIMEOUT = float(os.environ.get("PR_MEDIA_OCR_RETRY_TIMEOUT_SECONDS", "600"))
+TIMEOUT = 120
 # The tools parse media from a pull request's run, so they get no secret or token
 # from the publishing step; one thread each, since frames already run in parallel.
 TOOL_ENV = {key: value for key, value in os.environ.items() if key in {"PATH", "HOME", "LANG", "TMPDIR"}}
@@ -51,14 +47,8 @@ def read_picture(path: Path) -> list[str]:
     data = path.read_bytes()
     lines: list[str] = []
     for mode in MODES:
-        try:
-            done = subprocess.run(["tesseract", "stdin", "stdout", "--psm", mode], input=data,
-                                  capture_output=True, timeout=TIMEOUT, env=TOOL_ENV)
-        except subprocess.TimeoutExpired:
-            print(f"pr-media-ocr: {path.name} --psm {mode} ran past {TIMEOUT:g} s; reading it again with "
-                  f"{RETRY_TIMEOUT:g} s", file=sys.stderr, flush=True)
-            done = subprocess.run(["tesseract", "stdin", "stdout", "--psm", mode], input=data,
-                                  capture_output=True, timeout=RETRY_TIMEOUT, env=TOOL_ENV)
+        done = subprocess.run(["tesseract", "stdin", "stdout", "--psm", mode], input=data,
+                              capture_output=True, timeout=TIMEOUT, env=TOOL_ENV)
         if done.returncode != 0:
             raise RuntimeError(f"tesseract exited {done.returncode}")
         text = done.stdout.decode("utf-8", errors="replace")
@@ -67,9 +57,12 @@ def read_picture(path: Path) -> list[str]:
 
 
 def frames(media: Path, into: Path) -> list[Path]:
-    """One PNG per second plus the last frame, identical frames dropped."""
+    """Every frame of a GIF, one PNG per second of a video, plus the last frame; identical frames dropped.
+
+    A GIF frame can show for 100 ms, so sampling one a second would skip it."""
     run = ["ffmpeg", "-nostdin", "-v", "error", "-y"]
-    subprocess.run([*run, "-i", str(media), "-vf", "fps=1", str(into / "%05d.png")],
+    sample = ["-fps_mode", "passthrough"] if media.suffix.lower() == ".gif" else ["-vf", "fps=1"]
+    subprocess.run([*run, "-i", str(media), *sample, str(into / "%05d.png")],
                    check=True, capture_output=True, timeout=600, env=TOOL_ENV)
     # The last frame: -update keeps overwriting one file, so it ends as the final frame.
     subprocess.run([*run, "-i", str(media), "-update", "1", str(into / "last.png")],

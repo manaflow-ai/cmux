@@ -23,7 +23,7 @@ jobs:
   requeue:
     name: cmux ios verify requeue
     if: ${{ github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -35,6 +35,7 @@ jobs:
           persist-credentials: false
           ref: feat-cmux-next
           sparse-checkout: |
+            /.gitmodules
             scripts/ci/ios_verify_requeue.py
           sparse-checkout-cone-mode: false
       # The repository GITHUB_TOKEN hour is shared by every workflow; under its floor this recurring pass sends
@@ -46,6 +47,7 @@ jobs:
           ref: main
           path: main-floor
           sparse-checkout: |
+            /.gitmodules
             scripts/ci/job_token_floor.py
             scripts/ci/app_spend_mark.py
           sparse-checkout-cone-mode: false

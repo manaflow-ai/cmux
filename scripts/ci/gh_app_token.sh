@@ -25,6 +25,14 @@
 # gh_budget_wait.sh's per-job ledger and total (GH_BUDGET_WAIT_MAX_SECONDS, default 3600), so
 # the two wrappers together wait at most that long; gh_budget_wait.sh, installed after this,
 # wraps this one and still waits for a core reset. Runs on macOS's bash 3.2.
+#
+#   gh_app_token.sh --install --reads-only
+#                               The same, except that only a call that reads goes out as the App
+#                               (a `gh api` GET, a GraphQL query, `gh run|workflow|pr|issue|release
+#                               list|view`, or `gh run|release download`); every other call, writes and anything this cannot tell,
+#                               runs once with github.token as before, untouched by this wrapper. For a
+#                               job whose writes must stay github.token's and whose reads should
+#                               spend another actor's budget (nightly-next-tick.yml's unstick job).
 
 REAL_GH=gh # --install writes the real gh's path here
 
@@ -52,6 +60,8 @@ note() {
 }
 
 if [ "${1:-}" = "--install" ]; then
+  reads_only=""
+  [ "${2:-}" != "--reads-only" ] || reads_only=1
   real="$(command -v gh 2>/dev/null || true)"
   if [ -z "${GH_APP_TOKEN:-}" ] || [ -z "${GH_FALLBACK_TOKEN:-}" ]; then
     echo "::warning title=GitHub API token::no release App token (the mint failed or the job has no App credentials); gh calls in this job use github.token"
@@ -64,16 +74,62 @@ if [ "${1:-}" = "--install" ]; then
   mkdir -p "$dir/bin"
   (umask 077 && printf '%s' "$GH_APP_TOKEN" >"$dir/token")
   printf '%s' "$GH_FALLBACK_TOKEN" | digest >"$dir/fallback.sha256"
+  if [ -n "$reads_only" ]; then : >"$dir/reads-only"; else rm -f "$dir/reads-only"; fi
   sed "s|^REAL_GH=gh |REAL_GH='$real' |" "$0" >"$dir/bin/gh"
   chmod +x "$dir/bin/gh"
   echo "$dir/bin" >>"$GITHUB_PATH"
-  echo "gh calls made with github.token in this job go out as the release App first (real gh: $real)"
+  if [ -n "$reads_only" ]; then
+    echo "gh reads made with github.token in this job go out as the App first; writes stay github.token's (real gh: $real)"
+  else
+    echo "gh calls made with github.token in this job go out as the release App first (real gh: $real)"
+  fi
   exit 0
 fi
 
 caller="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
 if [ ! -s "$dir/token" ] || [ -z "$caller" ] ||
   [ "$(printf '%s' "$caller" | digest)" != "$(cat "$dir/fallback.sha256" 2>/dev/null)" ]; then
+  exec "$REAL_GH" "$@"
+fi
+
+# Whether a call only reads (--reads-only): `gh api` with no method but GET and no request
+# fields (gh sends a call with fields as POST), a GraphQL request whose query is on the command
+# line with no mutation (one read from a file or stdin, `@file` or `--input`, counts as a write),
+# or a list or view subcommand (and `gh run download` / `gh release download`, which only read
+# artifacts and assets). Anything else counts as a write.
+reads_only_call() {
+  local method="" fields="" graphql="" mutation="" next=""
+  case "${1:-}" in
+    api) ;;
+    run) case "${2:-}" in list | view | download) return 0 ;; esac; return 1 ;;
+    workflow) case "${2:-}" in list | view) return 0 ;; esac; return 1 ;;
+    release) case "${2:-}" in list | view | download) return 0 ;; esac; return 1 ;;
+    pr | issue) case "${2:-}" in list | view) return 0 ;; esac; return 1 ;;
+    *) return 1 ;;
+  esac
+  shift
+  for arg in "$@"; do
+    case "$arg" in *mutation* | *=@* | --input | --input=*) mutation=1 ;; esac
+    if [ "$next" = method ]; then method="$arg"; next=""; continue; fi
+    if [ "$next" = value ]; then next=""; continue; fi
+    case "$arg" in
+      -X | --method) next=method ;;
+      --method=*) method="${arg#--method=}" ;;
+      -X*) method="${arg#-X}" ;;
+      -f | -F | --field | --raw-field | --input) fields=1; next=value ;;
+      --field=* | --raw-field=* | --input=* | -f?* | -F?*) fields=1 ;;
+      -H | --header | -q | --jq | -t | --template | --hostname | --cache | -p | --preview) next=value ;;
+      graphql | /graphql) graphql=1 ;;
+    esac
+  done
+  if [ -n "$graphql" ]; then [ -z "$mutation" ]; return; fi
+  case "$method" in
+    "") [ -z "$fields" ] ;;
+    GET | get) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+if [ -e "$dir/reads-only" ] && ! reads_only_call "$@"; then
   exec "$REAL_GH" "$@"
 fi
 
@@ -156,20 +212,6 @@ while :; do
   left=$((max_total - spent))
   [ "$left" -gt 0 ] || break
   [ "$want" -le "$left" ] || want="$left"
-  # The job's deadline (JOB_END_EPOCH, gh_http's GH_HTTP_DEADLINE_AT, gh_budget_wait's recorded one; see
-  # scripts/ci/job_deadline.sh, inlined since --install runs a copy of this file): a back-off the runner
-  # would cut off mid-sleep is not taken; the call fails now, naming when to rerun.
-  end=""
-  for at in "${JOB_END_EPOCH:-}" "$(h="${GH_HTTP_DEADLINE_AT:-}"; echo "${h%%.*}")" "$(cat "$ledger_dir/deadline" 2>/dev/null)"; do
-    case "$at" in '' | *[!0-9]*) continue ;; esac
-    if [ -z "$end" ] || [ "$at" -lt "$end" ]; then end="$at"; fi
-  done
-  if [ -n "$end" ] && [ "$want" -gt $((end - ${GH_BUDGET_WAIT_LEAVE_SECONDS:-90} - $(date +%s))) ]; then
-    until="$(date -u -d "@$(($(date +%s) + want))" +%H:%MZ 2>/dev/null || date -u -r "$(($(date +%s) + want))" +%H:%MZ)"
-    note "gh ${1:-} ${2:-} was refused with the App token and with github.token; rate-limited until $until; not backing off ${want}s: the job ends before then (JOB_END_EPOCH). Rerun after $until."
-    [ /dev/fd/1 -ef /dev/fd/2 ] || echo "::error title=GitHub rate limit::gh ${1:-} ${2:-}: rate-limited until $until; the job's deadline leaves no room to wait. Rerun after $until." >&2
-    break
-  fi
   # Reserve the wait before sleeping, written whole and renamed into place; a wait that
   # cannot be recorded is not taken (later steps could not see it).
   if ! { mkdir -p "$ledger_dir" 2>/dev/null &&

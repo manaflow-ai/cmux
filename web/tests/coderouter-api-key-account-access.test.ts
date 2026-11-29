@@ -37,7 +37,7 @@ describe("API-key account access", () => {
     expect(accountAccessForIdentity({ teamId: "org-1", stackUserId: "admin-1", vmId: "vm-1", poolId: "pool-1" }))
       .toEqual({ kind: "vm", vmId: "vm-1", poolId: "pool-1" });
     expect(accountAccessForIdentity({ teamId: "org-1", stackUserId: "admin-1", vmId: "chatmux:m", machine: "chatmux" }))
-      .toEqual({ kind: "team-machine", teamId: "org-1", machineId: "chatmux:m" });
+      .toEqual({ kind: "team-machine", teamId: "org-1", machineId: "chatmux:m", ownerId: "admin-1" });
   });
 
   test("an organization key matches only accounts its team shares, for both families", () => {
@@ -80,15 +80,13 @@ describe("data-plane proxies pass the API-key scope to account selection", () =>
       },
       credential: async () => { throw new Error("no account should be selected"); },
       cooldown: async () => {},
-      hasRefreshingAccount: async () => false,
     }, { fetch: async () => { throw new Error("no upstream call expected"); } });
     const response = await proxy(new Request("https://coderouter.test/v1/responses", {
       method: "POST",
       headers: { authorization: `Bearer crk_${"a".repeat(43)}`, "content-type": "application/json" },
       body: JSON.stringify({ model: "gpt-test", input: [] }),
     }));
-    // No usable account is terminal for Codex (a 429 usage_limit_reached), not a retried 503.
-    expect(response.status).toBe(429);
+    expect(response.status).toBe(503);
     expect(seen).toEqual([{ kind: "api-key", apiKeyId: "key-1", teamId: "org-1", personal: false }]);
   });
 

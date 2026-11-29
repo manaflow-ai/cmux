@@ -29,11 +29,9 @@ CONFIG = ROOT / ".github" / "actionlint.yaml"
 
 # Files actionlint is allowed to skip a rule in. An entry here is a deferred
 # defect, not an exemption: the reason belongs beside it in actionlint.yaml.
-# nightly.yml: only the constant `if: false` of the two retired release-surface
-# ack jobs, kept in main's shape (see actionlint.yaml).
-# backend.yml: only `concurrency.queue`, which GitHub accepts and the pinned
-# actionlint's schema predates.
-SUPPRESSED = {".github/workflows/backend.yml", ".github/workflows/nightly.yml", ".github/workflows/test-ios.yml"}
+# nightly.yml: only `if: false` on the two retired release-surface ack jobs, kept in main's shape.
+# screen-stream-eval.yml: only `if: false` on main's never-run stub (the eval runs from feat-cmux-next).
+SUPPRESSED = {".github/workflows/nightly.yml", ".github/workflows/screen-stream-eval.yml", ".github/workflows/test-ios.yml"}
 
 failures: list[str] = []
 
@@ -62,8 +60,7 @@ def main() -> int:
     invocation = [
         line.strip()
         for line in step.splitlines()
-        # Lines that run the linter; `ACTIONLINT="$RUNNER_TEMP/actionlint" python3 ...` hands its path to a test.
-        if line.strip().startswith('"$RUNNER_TEMP/actionlint"')
+        if '"$RUNNER_TEMP/actionlint"' in line
     ]
     check(
         invocation == ['"$RUNNER_TEMP/actionlint"'],

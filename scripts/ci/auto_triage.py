@@ -20,25 +20,6 @@ overrides the rules: change the labels and the bot stays out.
 """
 
 from __future__ import annotations
-import os as _jd_os, sys as _jd_sys  # noqa: E402
-_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
-try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
-    import job_deadline  # noqa: E402
-except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
-    class job_deadline:  # noqa: N801
-        _real = __import__("time").sleep
-
-        @staticmethod
-        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
-            import time as t
-            fn = sleep or t.sleep
-            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
-            if fn is job_deadline._real and end and t.time() + want > end - 90:
-                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
-                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
-                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
-                raise SystemExit(1)
-            fn(want)
 
 import argparse
 import datetime as dt
@@ -119,7 +100,7 @@ def request(method: str, url: str, token: str, payload: dict[str, Any] | None = 
             delay = rate_limit_delay(error.headers, attempt) if error.code in (403, 429) else None
             if delay is not None and attempt < 3:
                 print(f"  rate limited, sleeping {delay}s", flush=True)
-                job_deadline.sleep(delay, "GitHub read (rate limit)")
+                time.sleep(delay)
                 continue
             raise ApiError(method, url, error.code, detail) from error
         except urllib.error.URLError as error:
@@ -332,6 +313,22 @@ def revert(repo: str, token: str, receipt: Path, *, dry_run: bool) -> int:
     return 0
 
 
+def issue_from_event(path: Path, number: int) -> dict[str, Any] | None:
+    """The issue an `issues` event carries, or None when the payload is not for this issue.
+
+    The payload already has the state, labels, title and body this run needs, so the
+    workflow spends no GET of the issue on the repository token's shared REST budget.
+    """
+    try:
+        event = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    issue = event.get("issue") if isinstance(event, dict) else None
+    if not isinstance(issue, dict) or issue.get("number") != number:
+        return None
+    return issue
+
+
 def positive(value: str) -> int:
     """A limit of 0 used to mean "no limit", which is a bad thing to typo."""
     try:
@@ -354,6 +351,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--limit", type=positive, help="stop after this many issues changed")
     parser.add_argument("--receipt", type=Path, help="append a JSONL record of every label added")
     parser.add_argument("--no-comment", action="store_true", help="with --issue, skip the comment")
+    parser.add_argument(
+        "--event",
+        type=Path,
+        help="with --issue, the issues event payload (GITHUB_EVENT_PATH): its issue is used without a read",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
 
@@ -366,7 +368,9 @@ def main(argv: list[str]) -> int:
         return revert(args.repo, token, args.revert, dry_run=args.dry_run)
 
     if args.issue:
-        item = request("GET", f"{API}/repos/{args.repo}/issues/{args.issue}", token)
+        item = issue_from_event(args.event, args.issue) if args.event else None
+        if item is None:
+            item = request("GET", f"{API}/repos/{args.repo}/issues/{args.issue}", token)
         if "pull_request" in item:
             print(f"#{args.issue} is a pull request; auto-triage only labels issues")
             return 0
