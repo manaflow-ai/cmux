@@ -20,18 +20,7 @@ final class CloudMachineSession {
     @ObservationIgnored var answeredAt: ContinuousClock.Instant? // when a create's or spare claim's answer gave ``machine``; nil for a list's
     let daemon: DaemonService
     func credentialHarnesses(subscription: Bool) -> Set<String>? {
-        Self.confirmedCredentialHarnesses(identity: daemon.liveIdentity, subscription: subscription)
-    }
-
-    nonisolated static func confirmedCredentialHarnesses(identity: DaemonIdentity?, subscription: Bool) -> Set<String>? {
-        let capability = AgentSessionAttachClient.credentialsCapability(harness: nil, nativeKey: true, subscription: subscription)
-        guard let identity, identity.supports(capability) else { return nil }
-        let prefix = "agent-session-start-endpoint-harness:"
-        return Set(identity.capabilities.compactMap { value in
-            guard value.hasPrefix(prefix) else { return nil }
-            let harness = String(value.dropFirst(prefix.count))
-            return subscription || ["gemini", "grok"].contains(harness) ? harness : nil
-        })
+        CloudMachine.confirmedCredentialHarnesses(identity: daemon.liveIdentity, subscription: subscription)
     }
 
     @ObservationIgnored let appLink: CloudLinkSession
@@ -101,8 +90,7 @@ final class CloudMachineSession {
     @ObservationIgnored var refresher: (@MainActor (_ force: Bool) async -> Void)?
     /// A resume an attach started is in flight.
     private(set) var resuming = false
-    /// A person's resume is out and the platform's record does not read it started yet (``attach(origin:)``,
-    /// cmux#66354): the first record that reads starting or running dials, before the start answers.
+    /// A person's resume waits to dial on the first record that reads it started (`resume_dial`, cmux#66354).
     @ObservationIgnored private var dialOnceStarting = false
     /// Why the last attach's resume failed (localized), until the next attach.
     /// For an app link, a click's connect on a paused machine is its resume.
@@ -138,10 +126,7 @@ final class CloudMachineSession {
         case .retry: if appConnecting { retryIfHopFails = true } else { retryNow() }
         case nil: break
         }
-        if dialOnceStarting, record.status == .starting || record.status == .running || !record.shownStatus.isChanging {
-            dialOnceStarting = false
-            if record.status == .starting || record.status == .running { connect(origin: .user) }
-        }
+        if dialOnceStarting { dialIfStarted(record) }
         recoverInterruptedMutation()
     }
 
@@ -180,30 +165,14 @@ final class CloudMachineSession {
     /// is live (`CloudService.reconcile`). A live machine's link connects (its connect starts a paused
     /// machine for a click when nothing resumes). A paused machine resumes the same way for any origin: the
     /// platform refuses a link to a paused machine (`cloud.machine.paused`), so a connect there, a person's too, failed at once.
-    ///
-    /// A person's attach dials as soon as the platform took the resume, not once a later record reads
-    /// running (cmux#66354): the relay parks a device's connect until the machine registers again
-    /// (design/cloud-carrier.md), so the serve child, the tickets and the Noise handshake run while the
-    /// guest restores instead of after it. A resume already in flight (a typing prewarm, a wake on focus)
-    /// dials the same way (``dialOnceStarting``).
+    /// A person's resume (or attach during one in flight) dials on the first started record (``dialOnceStarting``).
     func attach(origin: CloudLinkOrigin = .user) {
-        if origin == .user, machine.shownStatus == .starting {
-            // The start is out already: dial once the platform's record reads it started (a dial to a
-            // machine it still reads paused is refused, `cloud.machine.paused`).
-            if machine.status == .starting || machine.status == .running { return connect(origin: .user) }
-            dialOnceStarting = true
-            return
-        }
+        if origin == .user, machine.shownStatus == .starting { return dialIfStarted(machine) }
         guard !machine.shownStatus.isChanging else { return }
         if machine.shownStatus != .paused || resumer == nil { return connect(origin: origin) }
         guard !resuming, !disconnected, let resumer else { return }
         resuming = true
         resumeFailure = nil
-        // The start's answer comes after the provider call (vmapi), often after the guest already runs
-        // (resume matrix, 30 s pauses: answered p50 4.8 s and up to 23 s, running 3.1 s, while a dial held
-        // through the pause had the reply's first byte at 1.2 s). So a person's resume does not wait for
-        // it: the first record that reads starting or running (the machine's state push) dials, and the
-        // relay parks that connect until the guest registers.
         if origin == .user { dialOnceStarting = true }
         // task-owner: one resume per attach; a second attach while it runs waits on it
         Task {
@@ -221,11 +190,16 @@ final class CloudMachineSession {
             // Keep the raw record paused until reconciliation supplies the live record. The
             // resume mutation may still be pending, and connect() must not be blocked by a
             // synthetic running status that makes the later paused -> running edge disappear.
-            // A person's attach dials now: the platform took the resume (`starting`), and the relay
-            // parks the connect until the guest registers.
-            if origin == .user { dialOnceStarting = false }
-            if !disconnected, origin == .user { connect(origin: .user) } else if !disconnected, !machine.status.isLive { connect() }
+            if origin == .user { dialOnceStarting = false } // the start answered: a person's resume dials now
+            if !disconnected, origin == .user || !machine.status.isLive { connect(origin: origin) }
         }
+    }
+
+    /// ``dialOnceStarting``: a person's dial on a record that reads the machine started, else it waits on.
+    private func dialIfStarted(_ record: CloudMachine) {
+        let next = record.resumeDial(waiting: true)
+        dialOnceStarting = next.waiting
+        if next.dial { connect(origin: .user) }
     }
 
     /// One app-link connect: a fresh connection on the carrier socket. The
@@ -266,9 +240,7 @@ final class CloudMachineSession {
             }
             // An ended link on a paused machine reads as the pause; a failed
             // connect that was to start it says why (`CloudMachineStageInput`).
-            // A dial that went out while a resume is still starting the machine (``attach(origin:)``) is
-            // not the resume's failure: the record's running edge dials again.
-            if machine.status == .paused, machine.shownStatus != .starting, !resuming, origin == .user { resumeFailure = CloudAppLinks.endedMessage(error) }
+            if machine.status == .paused, origin == .user { resumeFailure = CloudAppLinks.endedMessage(error) }
             showEnded(error)
             return
         }
@@ -407,15 +379,10 @@ final class CloudMachineSession {
     /// Where the machine is on its way to a usable daemon.
     var stage: CloudMachineStage { stageInput.stage }
 
-    /// The machine's status as the person sees it: the API record, except
-    /// that a connected daemon is a running machine. A create response has
-    /// no status (decoded as provisioning) and the list is not polled, so the
-    /// record alone said "provisioning" after the terminal worked.
+    /// The machine's status as the person sees it (``CloudMachine/effectiveStatus(daemonConnected:)``).
     var effectiveStatus: CloudMachine.Status {
-        guard machine.shownStatus == .provisioning || machine.shownStatus == .unknown, case .connected = daemon.store.connectionState else {
-            return machine.shownStatus
-        }
-        return .running
+        if case .connected = daemon.store.connectionState { return machine.effectiveStatus(daemonConnected: true) }
+        return machine.effectiveStatus(daemonConnected: false)
     }
 
     /// Retry after a failure (the progress view's Retry or Resume, a user gesture): the record is read first (the idle
