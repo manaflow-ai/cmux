@@ -127,7 +127,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_cef_shim_compile_route.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_cef_shim_compile_route.py"
 
 [[test]]
 path = "tests/test_ci_change_areas.py"
