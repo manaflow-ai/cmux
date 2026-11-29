@@ -175,7 +175,16 @@ final class CEFPaneHost {
         // this turn's frame is committed: building or joining a Chromium window holds the main
         // thread (`create_window`, `tab_add`), and the tab's toolbar and themed page area must be
         // on screen in the frame of the key that asked for it (PL-cef-tab: < 10 ms).
-        if tab.browserID == nil, !tab.awaitsWindowMove { return createAfterCommit(tab) }
+        if tab.browserID == nil, !tab.awaitsWindowMove {
+            // trace knob (side ref, never merged): an agent's command on this page landing in the turn its view appeared,
+            // before that turn's frame commits (`AppBrowserPage.ensureBrowser` -> `CEFAgentRelay.createBrowser`), as a
+            // rebuilt page's next agent command does. The creation after the commit then finds the browser made.
+            if CEFTraceKnob.agentCreatesInAppearanceTurn, isLive {
+                lifecycleTrace.record(tab.id, "trace agent-create in the appearance turn")
+                endOfTurn { [weak tab] in tab?.agentRelay.createBrowser() }
+            }
+            return createAfterCommit(tab)
+        }
         ensureCreated(tab)
         if tab.awaitsWindowMove {
             // Still in its opener's window: activating it there would show
@@ -228,6 +237,7 @@ final class CEFPaneHost {
             // Joined a live window while still shown (`tab_add` activated it and returned the browser):
             // present's page-shown and geometry steps, which it skipped for a tab with no browser.
             // A window still being built shows its shown tab in `windowCreated`.
+            if tab.browserID != nil { lifecycleTrace.record(tab.id, "trace create-deferred: browser \(tab.browserID ?? -1) made meanwhile, no show") }
             if ensureCreated(tab), visibleTab === tab, !tab.awaitsWindowMove { showBrowser(of: tab, activate: false) }
         }
     }
@@ -466,4 +476,11 @@ final class CEFPaneHost {
 struct WeakCEFTab {
     weak var tab: CEFTab?
     init(_ tab: CEFTab) { self.tab = tab }
+}
+
+/// trace knob (side ref, never merged): `CMUX_TRACE_AGENT_CREATE_IN_APPEARANCE=1` makes every page shown before its
+/// browser exists, in a pane whose Chromium window is live, get its browser from the agent relay at the end of the turn
+/// its view appeared, before that turn's frame commits: the state a rebuilt page's next agent command produces.
+enum CEFTraceKnob {
+    static let agentCreatesInAppearanceTurn = ProcessInfo.processInfo.environment["CMUX_TRACE_AGENT_CREATE_IN_APPEARANCE"] == "1"
 }
