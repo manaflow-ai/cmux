@@ -169,6 +169,8 @@ struct TestGroup {
     daemon: Arc<RemoteDaemon>,
     evidence: CarrierEvidence,
     delay: Duration,
+    /// Frozen: every link, the ones dialed meanwhile too, carries nothing until thawed.
+    frozen: AtomicBool,
     links: Mutex<Vec<(Arc<Pipe>, Arc<Pipe>)>>,
 }
 
@@ -179,11 +181,13 @@ impl TestGroup {
             daemon,
             evidence: CarrierEvidence::Relay { provider: "test".into() },
             delay,
+            frozen: AtomicBool::new(false),
             links: Mutex::new(Vec::new()),
         })
     }
 
     fn freeze(&self, held: bool) {
+        self.frozen.store(held, Ordering::Release);
         for (up, down) in lock(&self.links).iter() {
             up.hold(held);
             down.hold(held);
@@ -212,7 +216,14 @@ impl LinkGroup for TestGroup {
     async fn open(&self, _request: LinkRequest) -> Result<Box<dyn FrameLink>, ProviderError> {
         let up = Arc::new(Pipe::default());
         let down = Arc::new(Pipe::default());
-        lock(&self.links).push((up.clone(), down.clone()));
+        {
+            let mut links = lock(&self.links);
+            if self.frozen.load(Ordering::Acquire) {
+                up.hold(true);
+                down.hold(true);
+            }
+            links.push((up.clone(), down.clone()));
+        }
         let client = MemLink { out: up.clone(), inc: down.clone(), delay: self.delay };
         let server = MemLink { out: down, inc: up, delay: self.delay };
         let daemon = self.daemon.clone();
