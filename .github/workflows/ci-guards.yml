@@ -3047,6 +3047,12 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_ci_signing_owned_mac.py
 
+      # PR-time twin of glaeda's runner-hook admission (Leo: "if it stops the nightly it should've stoped the merge"):
+      # a job routed to the signer Macs that glaeda main would refuse at Set up runner fails here (cmux#63757's hedge).
+      - name: Validate every signer-routed job is admitted by glaeda's runner hook
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_signer_admission_twin.py
+
       - name: Validate every nightly job runs on our own Mac minis and the publishers hold the whole Mac
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_owned_minis_only.py
