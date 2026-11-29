@@ -15,6 +15,9 @@ use super::*;
 use cmux_json::JsonSet as _;
 use std::sync::atomic::Ordering;
 
+#[path = "fork_plan.rs"]
+mod fork_plan;
+
 /// Why a chat with no turn cannot fork: its agent holds no conversation to copy yet.
 const NOTHING_TO_FORK: &str =
     "the chat has no turn yet, so there is nothing to fork; send a message first";
@@ -1007,6 +1010,7 @@ impl Hub {
             title_asking: false,
             title_failures: 0,
             title_thin: false,
+            start_pool: None,
             last_prompt: if before.is_some() || subagent {
                 None
             } else {
@@ -1016,6 +1020,7 @@ impl Hub {
             event_count: 0,
             turn_count,
             usage: None,
+            cold_batch_due: None,
             context_breakdown: None,
             cmux_context,
             cmux_preset_prompt: parent_meta.cmux_preset_prompt.clone(),
@@ -1062,6 +1067,8 @@ impl Hub {
             // onto another harness is that device's new chat ([`Retarget::remote`]).
             remote_origin: parent_meta.remote_origin || target.as_ref().is_some_and(|t| t.remote),
             vm_boundary: parent_meta.vm_boundary,
+            // Set below, with the credential the fork carries.
+            owner_credential: false,
             session_env,
             workspace_id,
             // The fork resumes the parent from its store, and its conversation lands there.
@@ -1096,12 +1103,14 @@ impl Hub {
             pull_request_times: Default::default(),
             closed_pull_requests: vec![],
             touched_files: vec![],
+            taint: Default::default(),
             harness_cost_usd: if matches!(made, Made::ClaudeResume) {
                 parent_meta.harness_cost_usd
             } else {
                 None
             },
             task_cost_usd: None,
+            cache_rebuild: Default::default(),
             // A fork is the person's new chat, never a sub-session of the parent's parent; one
             // an agent started of its own chat is that chat's sub-session (`sub`).
             subsession,
@@ -1176,7 +1185,18 @@ impl Hub {
             meta.cmux_preset_prompt = crate::context_inventory::preset_override(&meta, &cfg);
             meta.cmux_context = Some(crate::context_inventory::snapshot_session(&meta, &cfg));
         }
+        // A Cloud chat's launch credential lives in this daemon's memory only (`agent_credentials.rs`):
+        // a fork of it onto the same family carries it, or the fork's agent started on the machine's own
+        // route and said "Claude Code is signed out" (cmux#57418). Another family's fork goes without.
+        let carried =
+            session.credential.lock().unwrap_or_else(|e| e.into_inner()).clone().filter(|c| {
+                target.as_ref().is_none_or(|t| {
+                    crate::agent_credentials::Family::of_harness(&t.family) == Some(c.family())
+                })
+            });
+        meta.owner_credential = carried.is_some();
         let new = self.make_session(meta);
+        *new.credential.lock().unwrap_or_else(|e| e.into_inner()) = carried;
         match made {
             Made::ClaudeResume => *new.fork_from.lock().unwrap() = Some(sid.clone()),
             Made::AgentInFork => {
@@ -1545,6 +1565,8 @@ impl Hub {
             let mode = if let Some(mode) = requested_mode {
                 super::fork_subagent::check_mode(&fork.meta(), mode)?;
                 Some(mode.to_owned())
+            } else if self.parent_plans(parent.as_deref()) {
+                Some(fork_plan::PLAN.to_owned())
             } else {
                 Box::pin(self.start_mode_for(fork, parent.as_deref())).await
             };
@@ -1626,6 +1648,7 @@ impl Hub {
         // settles.
         if inherits_mode
             && requested_mode.is_none()
+            && !(self.parent_plans(parent.as_deref()) && fork_plan::offers_plan_mode(&fork.meta()))
             && let Some(mode) = Box::pin(self.start_mode_for(fork, parent.as_deref())).await
             && let Err(e) = Box::pin(self.set_mode(fork, &mode)).await
         {
@@ -1636,6 +1659,10 @@ impl Hub {
                 "start_default_skipped",
                 json!({"modeId": mode, "error": e.message}),
             );
+        }
+        // A chat in plan stays in plan on the new harness, where it has plan (`fork_plan.rs`).
+        if requested_mode.is_none() && self.parent_plans(parent.as_deref()) {
+            Box::pin(self.carry_plan(fork)).await;
         }
         // A refused or unavailable asking mode must refuse the fork, rather than leave
         // it running at a broader level after recording a skipped setting.
