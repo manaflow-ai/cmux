@@ -1012,7 +1012,7 @@ struct DemoDriver {
         model.send()
         let ms = (ContinuousClock.now - t0).components.attoseconds / 1_000_000_000_000_000
         guard await until(15, {
-            model.rowsForSaving()?.split(separator: "\n").contains {
+            model.demoScreenText()?.split(separator: "\n").contains {
                 $0.trimmingCharacters(in: .whitespaces) == marker
             } == true
         }) else { return step("live-attach no terminal-readback") }
@@ -1074,7 +1074,7 @@ struct DemoDriver {
                                                        notSent: { inputFailed = true },
                                                        maybeSent: { inputFailed = true })
         guard defined, await until(15, {
-            model.rowsForSaving()?.split(separator: "\n").contains {
+            model.demoScreenText()?.split(separator: "\n").contains {
                 $0.trimmingCharacters(in: .whitespaces) == "defined-" + nonce
             } == true
         }), !inputFailed else { step("live-attach no image-check-command"); return false }
@@ -1087,7 +1087,7 @@ struct DemoDriver {
         }
         model.session.send(Data([13]))
         guard await until(15, {
-            model.rowsForSaving()?.split(separator: "\n").contains {
+            model.demoScreenText()?.split(separator: "\n").contains {
                 $0.trimmingCharacters(in: .whitespaces) == marker
             } == true
         }) else { step("live-attach no image-readback"); return false }
