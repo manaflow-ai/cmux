@@ -4,6 +4,7 @@ import type { Domain, OutboxItem, Principal, ReduceResult } from "@cmux/ownershi
 import { InstallRegister, InstallRename, InstallRevoke, type CloudOpDef, type Grant, type Install, type UserProfile as UserProfileSchema } from "@cmux/protocol"
 import { admit, decodeParams, InstallRegisterServerParams, reject } from "./common.ts"
 import { ROLES } from "./team-roles.ts"
+import { KRL_GRACE_MS, MAX_CERT_MS } from "./team-ssh.ts"
 import { reducePushTarget, type PushTargetsState } from "./user-push.ts"
 import { user as homeUser } from "@cmux/home-core"
 import { confirmEnv, PREVIOUS_EMAIL_WINDOW_MS, reduceConfirm, revokePresenceKey, USER_CONFIRM_OPS } from "./user-confirm.ts"
@@ -216,6 +217,32 @@ export const pruneRevokedInstalls = (input: UserState, keep: number = MAX_REVOKE
 }
 
 /**
+ * How long a KRL notice for a revoked install is worth delivering. A team SSH certificate lives at most
+ * MAX_CERT_MS, and TeamDO revokes only those still within KRL_GRACE_MS of their end (team-ssh-ca.ts
+ * revokeInstallCerts): past `at` + both, every certificate the install held has expired, and the
+ * install's token is already refused by this UserDO, so the notice can change nothing.
+ */
+export const KRL_NOTICE_TTL_MS = MAX_CERT_MS + KRL_GRACE_MS
+
+/**
+ * Drops KRL notices past KRL_NOTICE_TTL_MS. A notice a team never confirms used to stay for good: the
+ * probe account's head held 6304 of them (1.4 MB of 1.5 MB) and install.register answered
+ * owner.state_full (cmux run 46253012731, 11-29). Called in every commit that adds a notice or
+ * registers an install, and by install.ssh_revoke_done, so the map stays bounded by the revokes of the
+ * last KRL_NOTICE_TTL_MS even when no team ever answers.
+ */
+export const dropExpiredKrlNotices = (state: UserState, now: number): UserState => {
+  const pending = state.ssh_revoke_pending
+  if (!pending) return state
+  const cutoff = now - KRL_NOTICE_TTL_MS
+  const expired = Object.entries(pending).filter(([, n]) => n.at < cutoff)
+  if (expired.length === 0) return state
+  const next = { ...pending }
+  for (const [install] of expired) delete next[install]
+  return { ...state, ssh_revoke_pending: next }
+}
+
+/**
  * Drops revoked presence keys whose install is gone from the head. evictStaleInstalls used to revoke
  * a victim's key and then delete the install, leaving the revoked key (a JWK and its audit fields)
  * behind for good: the probe account's head refilled with them after cmux-platform#1843's eviction
@@ -268,8 +295,8 @@ export const evictStaleInstalls = (state: UserState, now: number, incoming = 1, 
   const keyed = new Set<string>()
   const installs = { ...state.installs }
   const grants = { ...state.grants }
-  const pending = { ...state.ssh_revoke_pending }
-  let pendingChanged = false
+  const pending = { ...dropExpiredKrlNotices(state, now).ssh_revoke_pending }
+  let pendingChanged = state.ssh_revoke_pending !== undefined && Object.keys(pending).length !== Object.keys(state.ssh_revoke_pending).length
   const confirm = state.confirm
   const keys = confirm ? { ...confirm.presence_keys } : undefined
   const audit: Array<NonNullable<UserState["confirm"]>["audit"][number]> = []
@@ -324,7 +351,8 @@ const revokeOne = (state: UserState, cur: typeof Install.Type, now: number): Red
   // Every team whose CA may have signed for it (cx-44j.50): the personal team, the bound team, the team whose SSO
   // authorized it, and every team the user belongs to (any member may get a team certificate from any install).
   const teams = state.user ? [...new Set([state.user.personal_team, ...(cur.bound_team ? [cur.bound_team] : []), ...(cur.sso_team ? [cur.sso_team] : []), ...Object.keys(state.team_index ?? {})])] : []
-  const pending = teams.length > 0 && state.user ? { ...state.ssh_revoke_pending, [cur.id]: { user: state.user.id, teams, at: now } } : state.ssh_revoke_pending
+  const kept = dropExpiredKrlNotices(state, now).ssh_revoke_pending
+  const pending = teams.length > 0 && state.user ? { ...kept, [cur.id]: { user: state.user.id, teams, at: now } } : kept
   return {
     ok: true,
     state: {
@@ -449,7 +477,7 @@ export const makeUserDomain = (appIdHash: string): Domain<UserState> => withInst
       case "install.register":
       case "install.register_server": {
         // Prune first, in this commit: a head already past the size limit heals on its next register.
-        const base = pruneRevokedInstalls(state)
+        const base = dropExpiredKrlNotices(pruneRevokedInstalls(state), ctx.now)
         if (!base.user) return reject("validation.invalid", "call user.ensure first")
         const d = op === "install.register_server" ? decodeParams<typeof InstallRegisterServerParams.Type>({ params: InstallRegisterServerParams } as unknown as CloudOpDef, params) : decodeParams<typeof InstallRegister.params.Type>(InstallRegister, params)
         if (!d.ok) return d
@@ -609,13 +637,17 @@ export const makeUserDomain = (appIdHash: string): Domain<UserState> => withInst
         // UserDO's own alarm, after the listed teams of the notice confirmed the KRL entries.
         if (p.kind !== "system" || p.identity !== "system:user") return reject("auth.forbidden", "internal op of this UserDO")
         const { install, teams } = params as { install: string; teams?: ReadonlyArray<string> }
-        const cur = state.ssh_revoke_pending?.[install]
-        if (!cur) return { ok: true, state, value: { install }, changed: false }
+        // Expired notices leave in the same commit (dropExpiredKrlNotices): the alarm sends this op for one of them
+        // (user-krl.ts) to drain them all at once, without asking any team.
+        const live = dropExpiredKrlNotices(state, ctx.now)
+        const expired = live !== state
+        const cur = live.ssh_revoke_pending?.[install]
+        if (!cur) return expired ? { ok: true, state: live, value: { install } } : { ok: true, state, value: { install }, changed: false }
         // The teams that confirmed leave the notice (cx-44j.51); without a list (older callers) every team did.
         const left = teams ? cur.teams.filter((t) => !teams.includes(t)) : []
-        if (left.length === cur.teams.length) return { ok: true, state, value: { install, left }, changed: false }
-        const { [install]: _done, ...rest } = state.ssh_revoke_pending!
-        return { ok: true, state: { ...state, ssh_revoke_pending: left.length === 0 ? rest : { ...rest, [install]: { ...cur, teams: left } } }, value: { install, left } }
+        if (left.length === cur.teams.length) return expired ? { ok: true, state: live, value: { install, left } } : { ok: true, state, value: { install, left }, changed: false }
+        const { [install]: _done, ...rest } = live.ssh_revoke_pending!
+        return { ok: true, state: { ...live, ssh_revoke_pending: left.length === 0 ? rest : { ...rest, [install]: { ...cur, teams: left } } }, value: { install, left } }
       }
       case "install.revoke": {
         const d = decodeParams<typeof InstallRevoke.params.Type>(InstallRevoke, params)

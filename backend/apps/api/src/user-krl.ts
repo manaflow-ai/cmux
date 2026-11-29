@@ -1,5 +1,5 @@
 import type { Env } from "./env.ts"
-import type { UserState } from "./domains/user.ts"
+import { KRL_NOTICE_TTL_MS, type UserState } from "./domains/user.ts"
 
 /** Backoff after a failed KRL notice (in memory: a restart retries at once). */
 export interface KrlRetry {
@@ -21,7 +21,13 @@ export const krlDueAt = (state: UserState | undefined, retry: KrlRetry, now: num
  * holds back the others.
  */
 export const deliverKrlNotices = async (env: Env, state: UserState | undefined, retry: KrlRetry, now: number, done: (install: string, at: number, teams: ReadonlyArray<string>) => void): Promise<void> => {
-  const pending = Object.entries(state?.ssh_revoke_pending ?? {})
+  const all = Object.entries(state?.ssh_revoke_pending ?? {})
+  // An expired notice is never sent (KRL_NOTICE_TTL_MS: every certificate it names has expired). One
+  // done for any of them drops them all in one commit (install.ssh_revoke_done), before and regardless
+  // of the backoff: thousands of them used to be asked one by one on every wake.
+  const expiredOne = all.find(([, n]) => n.at < now - KRL_NOTICE_TTL_MS)
+  if (expiredOne) done(expiredOne[0], expiredOne[1].at, expiredOne[1].teams)
+  const pending = all.filter(([, n]) => n.at >= now - KRL_NOTICE_TTL_MS)
   if (pending.length === 0 || (retry.at !== null && now < retry.at)) return
   let failed = false
   for (const [install, n] of pending) {
