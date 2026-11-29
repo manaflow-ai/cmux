@@ -172,6 +172,38 @@ const wordsWin = async (ctx: PlayContext) => {
     throw new Error(`the words truncate while ${shown.length} mark(s) still show`);
 };
 
+/// The open hat's right column (cmux#65782: "the header's panel-toggle icon, the rows' chevrons and the
+/// composer mic each sit at a different x"): the panel button, every line's chevron and the composer's
+/// mic share one centre, and every line's stop square shares the composer's send or stop button's.
+/// Throws on a difference over half a pixel; the browser test reads the play's report.
+export const rightColumn = async (ctx: PlayContext) => {
+  await folded(ctx);
+  const doc = ctx.document;
+  if (doc.querySelector(".acpmux-running-tray__head")?.getAttribute("aria-expanded") !== "true")
+    await ctx.click({ selector: ".acpmux-running-tray__head" });
+  await ctx.waitFor(() => doc.querySelectorAll(".acpmux-running-tray li").length >= 3);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  const centre = (node: Element | null | undefined) => {
+    const box = (node?.querySelector("svg") ?? node)?.getBoundingClientRect();
+    return box ? box.left + box.width / 2 : Number.NaN;
+  };
+  const mic = centre(doc.querySelector(".acpmux-mic"));
+  const panel = centre(doc.querySelector(".acpmux-running-tray__open"));
+  const chevrons = [...doc.querySelectorAll(".acpmux-running-tray li")].map((line) =>
+    centre(line.querySelector(".acpmux-agent-line__chevron, .acpmux-agent-line__chevron-track")),
+  );
+  const off = (name: string, x: number, at: number) => {
+    if (!(Math.abs(x - at) <= 0.5))
+      throw new Error(`${name} centre ${x.toFixed(1)} is not the column's ${at.toFixed(1)}`);
+  };
+  if (Number.isNaN(mic)) throw new Error("no composer mic to line up with");
+  off("the panel button", panel, mic);
+  chevrons.forEach((x, index) => off(`line ${index + 1}'s chevron`, x, mic));
+  const send = centre(doc.querySelector(".acpmux-send"));
+  for (const stop of doc.querySelectorAll(".acpmux-running-tray li .acpmux-session-info-stop"))
+    off("a line's stop", centre(stop), send);
+};
+
 const arms: [HatLineArm, string][] = [
   ["trail", "Sentence, then marks (the pick)"],
   ["lead", "Marks, then sentence"],
@@ -231,11 +263,7 @@ export default agentPaneEntry({
     },
     "trail-commands-open": {
       note: 'Opened, with a subagent that just finished (cmux#65782): the header reads "2 background commands running, 1 subagent finished", one part per kind of line it lists; its words start where the lines\' marks do, and no marks follow them.',
-      play: async (ctx: PlayContext) => {
-        await folded(ctx);
-        await ctx.click({ selector: ".acpmux-running-tray__head" });
-        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-running-tray[data-open]"));
-      },
+      play: rightColumn,
       snapshot: COMMANDS_DONE,
       experiments: pins("trail"),
     },
