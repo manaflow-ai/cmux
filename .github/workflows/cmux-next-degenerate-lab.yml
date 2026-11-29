@@ -28,6 +28,12 @@ on:
       - scripts/cmux-next/degenerate-lab/**
       - .github/workflows/cmux-next-degenerate-lab.yml
       - webviews/bench/degenerate-chat-frames.bench.ts
+      # The daemon's store and journal and the god test: their restart, attach and shutdown
+      # budgets (god_daemon.rs) regressed on base unmeasured once (#65644's replay at the next
+      # open, 3.6-4.1 s to attach), since no PR that changed them ran this lab.
+      - cmux-tui/crates/acpmux/src/store/**
+      - cmux-tui/crates/cmux-journal/**
+      - cmux-tui/crates/acpmux/tests/god_daemon.rs
   workflow_dispatch:
     inputs:
       preset:
