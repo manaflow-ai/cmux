@@ -934,7 +934,7 @@ pub struct Mux {
     #[cfg(unix)]
     pub(crate) access_requests: crate::access_request_store::AccessRequests,
     /// VM activity facts for `subscribe-activity` (server/activity.rs).
-    pub(crate) activity: crate::server::activity::ActivityStream,
+    pub(crate) activity: crate::activity_stream::ActivityStream,
     idle_close: Mutex<idle_close::IdleCloseTracker>,
     /// Wakes the idle-close reaper when a policy changes.
     idle_close_waker: Mutex<Option<std::sync::mpsc::Sender<idle_close::ReaperMessage>>>,
