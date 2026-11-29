@@ -1050,11 +1050,6 @@ class PushTokenTest(unittest.TestCase):
         self.assertIn("steps.workflows-token.outputs.token", run["env"]["WORKFLOWS_TOKEN"])
         self.assertIn("{token}", run["run"])
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
 class DispatchProbeRetryTests(unittest.TestCase):
     probe = pmb.Probe("web", "web / Web tests (2/4)", "web-tests", "f" * 40, "a" * 40, "b" * 40, "1")
     title = f"probe web web-tests at {'f' * 40}"
@@ -2115,3 +2110,7 @@ class PerTestRedTest(unittest.TestCase):
             self.assertIsNone(pmb.job_log("o/r", 7, run=failed))
             ok = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "test result: ok".encode(), b"")
             self.assertEqual(pmb.job_log("o/r", 7, run=ok), "test result: ok")
+
+
+if __name__ == "__main__":
+    unittest.main()
