@@ -118,8 +118,8 @@ def entry_problem(entry):
         return "plumbing must be true"
     if "pr" in entry and not re.fullmatch(r"[^:]+:[^:]+:.+", str(entry["pr"] or "")):
         return f"pr must be <workflow>:<job>:<step>, got {entry['pr']!r}"
-    if "table" in entry and not (isinstance(entry["table"], str) and entry["table"].strip()):
-        return f"table must name a ci/steps.toml step, got {entry['table']!r}"
+    if "table" in entry and not table_names(entry):
+        return f"table must name a ci/steps.toml step (or a list of them), got {entry['table']!r}"
     if "nightly_only" in entry and (not isinstance(entry["nightly_only"], str)
                                     or len(entry["nightly_only"].strip()) < MIN_REASON):
         return "nightly_only needs a reason a reviewer can check"
@@ -417,27 +417,39 @@ def gate_problems(workflows: dict, registry: dict, entries: dict) -> list:
     return problems
 
 
+def table_names(entry) -> list:
+    """An entry's step-table steps: one name, or a list when several ci/steps.toml steps cover the one nightly
+    step (check-nightly-webviews' "Webview checks on the build commit": webviews-typecheck and web-lint-hook-tests,
+    #65253). Empty when the value is neither a non-empty name nor a non-empty list of distinct ones."""
+    value = entry.get("table") if isinstance(entry, dict) else None
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if (isinstance(value, list) and value and len(set(map(str, value))) == len(value)
+            and all(isinstance(name, str) and name.strip() for name in value)):
+        return list(value)
+    return []
+
+
 def table_problems(steps: dict, entries: dict, table) -> list:
     """{"table": NAME} entries against ci/steps.toml's `nightly` back-pointers, both directions."""
     if table is None:
         return []
     problems = []
     for key, entry in entries.items():
-        if not isinstance(entry, dict) or not isinstance(entry.get("table"), str):
-            continue
-        step = table.get(entry["table"])
         pointer = ":".join(key)
-        if step is None:
-            problems.append(f"{label(key)}: table names {entry['table']!r}, which ci/steps.toml has no step of")
-        elif pointer not in step.nightly:
-            problems.append(f"{label(key)}: ci/steps.toml step {entry['table']!r} does not list {pointer!r} in "
-                            "`nightly`")
+        for name in table_names(entry):
+            step = table.get(name)
+            if step is None:
+                problems.append(f"{label(key)}: table names {name!r}, which ci/steps.toml has no step of")
+            elif pointer not in step.nightly:
+                problems.append(f"{label(key)}: ci/steps.toml step {name!r} does not list {pointer!r} in "
+                                "`nightly`")
     for name, step in table.items():
         for pointer in step.nightly:
             key = tuple(pointer.split(":", 2))
             if key not in steps:
                 problems.append(f"ci/steps.toml step {name!r}: `nightly` names {pointer!r}, which is no nightly step")
-            elif (entries.get(key) or {}).get("table") != name:
+            elif name not in table_names(entries.get(key) or {}):
                 problems.append(f"ci/steps.toml step {name!r}: {label(key)} is not {{\"table\": \"{name}\"}} in "
                                 ".github/nightly-step-coverage.json")
     return problems
@@ -665,6 +677,18 @@ class CoverageFixtureTests(unittest.TestCase):
         pointing = ci_steps.Step(name="other", job="linux", run="true", nightly=("nightly.yml:publish:Gate",))
         self.assert_rejected("is not {\"table\": \"other\"}", self.gate_fixture(
             {"nightly_only": "needs the release keys, which a pull request lacks"}, table={"other": pointing}))
+
+    def test_one_nightly_step_may_name_several_table_steps(self) -> None:
+        listed = ("nightly.yml:publish:Gate",)
+        both = {"gate": ci_steps.Step(name="gate", job="linux", run="true", nightly=listed),
+                "hooks": ci_steps.Step(name="hooks", job="linux", run="true", nightly=listed)}
+        self.assertEqual(self.gate_fixture({"table": ["gate", "hooks"]}, table=both), [])
+        self.assert_rejected("is not {\"table\": \"hooks\"}", self.gate_fixture({"table": "gate"}, table=both))
+        self.assert_rejected("does not list 'nightly.yml:publish:Gate'", self.gate_fixture(
+            {"table": ["gate", "hooks"]}, table={"gate": both["gate"],
+                                                 "hooks": ci_steps.Step(name="hooks", job="linux", run="true")}))
+        for bad in ([], ["gate", "gate"], ["gate", ""]):
+            self.assert_rejected("table must name", self.gate_fixture({"table": bad}, table=both))
 
     def test_local_actions_are_never_derived_plumbing(self) -> None:
         problems = self.problems({"pr.yml": counterpart()}, nightly_steps_=[
