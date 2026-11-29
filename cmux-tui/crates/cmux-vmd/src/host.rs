@@ -185,6 +185,8 @@ fn eviction_candidate<'a>(machines: impl IntoIterator<Item = &'a MachineMeta>) -
 const PAUSE_DIR: &str = "pause";
 const PAUSE_NEXT_DIR: &str = "pause.next";
 
+mod drain;
+
 /// How long a machine restored from disk has for its guest agent to answer.
 const DISK_RESUME_READY: Duration = Duration::from_secs(10);
 
