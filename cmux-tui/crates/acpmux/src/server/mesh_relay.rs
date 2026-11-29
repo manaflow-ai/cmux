@@ -324,8 +324,23 @@ async fn read_book(
     let Some(own_user) = crate::cli::cloud_join::machine_user_id() else {
         return;
     };
-    let Ok(Ok(book)) = tokio::time::timeout(budget, client.sessions()).await else {
-        return;
+    let book = match tokio::time::timeout(budget, client.sessions()).await {
+        Ok(Ok(book)) => book,
+        failed => {
+            // The list stays as it was; say it is stale, so a lookup that misses in it is not
+            // taken for "the hub does not list this machine" (`Hub::resolve_hub_machine`).
+            #[cfg(feature = "hub-carrier")]
+            if let Some(hub) = hub.upgrade() {
+                let why = match failed {
+                    Ok(Err(e)) => e.to_string(),
+                    _ => "the hub did not answer the machine list in time".to_owned(),
+                };
+                hub.set_mesh_hub_failure(Some(why));
+            }
+            #[cfg(not(feature = "hub-carrier"))]
+            drop(failed);
+            return;
+        }
     };
     if let Some(hub) = hub.upgrade() {
         // RFD 0170: the same read feeds the team directory; an unchanged book keeps its snapshot.
@@ -506,6 +521,10 @@ async fn heartbeats(
                 Err(e) => {
                     if !std::mem::replace(&mut failing, true) {
                         tracing::warn!("mesh relay: heartbeat failed ({e}); retrying with backoff");
+                    }
+                    #[cfg(feature = "hub-carrier")]
+                    if let Some(hub) = hub.upgrade() {
+                        hub.set_mesh_hub_failure(Some(e.to_string()));
                     }
                     after_failure(&mut backoff, &e)
                 }

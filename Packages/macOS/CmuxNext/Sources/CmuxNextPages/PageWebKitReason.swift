@@ -24,6 +24,12 @@ public nonisolated enum PageWebKitReason: String, Sendable, Hashable, CaseIterab
     /// Quote in Reply and Search the Web) or file drops it opens itself (the editor). A Chromium
     /// page has neither hook yet.
     case nativeHooks = "native-hooks"
+    /// The host needs the first click in a window that is not key to reach the page
+    /// (``PageEngineOptions/acceptsFirstMouse``): the onboarding window's Continue. A Chromium page's
+    /// own window refuses click-through, as Chrome does on macOS, so that click only made the window
+    /// key and the person had to click again (the onboarding-new-person probe, 2026-11-29: "Continue
+    /// click did not move it, so I pressed Return"). It stays on WebKit until Chromium can take it.
+    case firstClick = "first-click"
     /// Chromium is not available in this build or failed to start (``CEFUnavailableReason``).
     case chromiumUnavailable = "chromium-unavailable"
     /// The Chromium page did not start or never reached the host; the page reopened in WebKit.
