@@ -30,7 +30,7 @@ fn run_beating(
             }
         }
         while let Some(at) = h.next_tick_ms().filter(|&at| at <= t) {
-            out.extend(tick_hung(h, at).into_iter().map(|a| (at, a.id, a.action, a.attempt)));
+            out.extend(h.tick(at).into_iter().map(|a| (at, a.id, a.action, a.attempt)));
         }
     }
     out

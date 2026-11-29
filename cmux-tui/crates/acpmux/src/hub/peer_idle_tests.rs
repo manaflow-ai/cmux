@@ -97,7 +97,6 @@ fn delivery() -> crate::hub::outbox::Delivery {
         relay_post: None,
         relay_unreached: false,
         direct_maybe: false,
-        broker_maybe: false,
         open_on_peer: false,
         pin: Some(crate::hub::outbox::Pin {
             peer: "box".into(),

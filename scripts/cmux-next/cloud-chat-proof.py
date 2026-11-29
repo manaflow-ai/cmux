@@ -101,21 +101,8 @@ parser.add_argument("--cache-claude-login", action="store_true",
                     help="store CLAUDE_CODE_OAUTH_TOKEN (environment only) as the signed-in account's cached Claude "
                          "login for this run, the one a start copies to the account's own machine; removed at the end")
 args = parser.parse_args()
-
-
-def claude_chat(agent: str) -> bool:
-    """Whether AGENT is a Claude harness by the start's own rule (harness_login.rs `login_provider`): the last `/`
-    segment, up to its first `-`, `_` or space, any case; none named is Claude."""
-    name = (agent or "").rsplit("/", 1)[-1]
-    family = next((part for part in re.split(r"[-_\s]", name) if part), "")
-    return not agent or family.lower() == "claude"
-
-
-# A Claude login serves only a Claude chat: a Codex proof (its login is CODEX_AUTH_JSON) neither checks nor picks one, so
-# a spent Claude pool never fails it (run 46278387862: the codex prod proof stopped at "pick claude login", HTTP 429).
-CACHE_CLAUDE_LOGIN = args.cache_claude_login and claude_chat(args.agent)
-CLAUDE_TOKEN = claude_login_cache.token_from(os.environ) if CACHE_CLAUDE_LOGIN else ""
-if CACHE_CLAUDE_LOGIN and not claude_login_cache.valid(CLAUDE_TOKEN):
+CLAUDE_TOKEN = claude_login_cache.token_from(os.environ) if args.cache_claude_login else ""
+if args.cache_claude_login and not claude_login_cache.valid(CLAUDE_TOKEN):
     parser.error(f"--cache-claude-login needs {claude_login_cache.TOKEN_ENV} set to a `claude setup-token` login")
 if args.empty_folder and args.from_folder:
     parser.error("--empty-folder and --from-folder are two different folders: pick one")
@@ -171,6 +158,14 @@ CACHED_LOGINS: list[str] = []
 ADDED_CONNECTIONS: list[dict] = []
 # The VM token this proof created, removed in finish(). A pre-existing token is never touched.
 VM_TOKEN_CREATED = False
+
+
+def claude_chat(agent: str) -> bool:
+    """Whether AGENT is a Claude harness by the start's own rule (harness_login.rs `login_provider`): the last `/`
+    segment, up to its first `-`, `_` or space, any case; none named is Claude."""
+    name = (agent or "").rsplit("/", 1)[-1]
+    family = next((part for part in re.split(r"[-_\s]", name) if part), "")
+    return not agent or family.lower() == "claude"
 
 
 # A Claude chat's `--login` only: Codex never takes it (`none` would leave it signed out; its login is the Mac's broker).
@@ -1139,7 +1134,7 @@ for each in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
 if args.paused_capture:
     paused_capture(args.paused_capture)
 
-if CACHE_CLAUDE_LOGIN:
+if args.cache_claude_login:
     # The first login of the pool whose account still has quota (claude_login_cache.pick), before any machine.
     CLAUDE_TOKEN, rotation = claude_login_cache.pick(os.environ)
     evidence["claude_login"]["rotation"] = rotation

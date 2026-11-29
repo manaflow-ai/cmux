@@ -461,7 +461,7 @@ impl Hub {
                     })?;
                     let mut accepted = json!({"sessionId": session.id, "promptId": p.prompt_id, "turnId": turn_id, "queued": true, "state": "queued", "position": position});
                     if awaiting_owner {
-                        crate::author::mark_awaiting(&mut accepted, p.provenance);
+                        accepted.set("awaitingOwner", json!(true));
                     }
                     accept(accepted);
                     // A small model reads each of the person's prompts that holds or joins a

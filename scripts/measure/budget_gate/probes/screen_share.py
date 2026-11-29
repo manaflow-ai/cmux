@@ -120,34 +120,12 @@ def stages_from_budget(record):
     return out
 
 
-# Screen is the shared Mac's own app and WindowServer: the key until the display showed the change. An AppKit window's
-# commit lands one vsync late, so its p50 is about draw + 1.5 frames and its p95 about 2 frames (cmuxterm-hq goal
-# screen-share-input ## Ceiling, re-derived 2026-11-29: commit to display 26.6 ms p50 at 60 Hz, runs 46180501019,
-# 46180773625). No cmux change shortens it, so a budget under 2 frames at the measured rate fails every run on
-# physics, not on a regression (screen-stream-eval runs 46180501019, 46180773625, 46254659134: 27.3-28.3 ms against
-# 12). The Screen cell carries that floor; the gate judges Screen against max(budget, floor).
-SCREEN_FLOOR_FRAMES = 2
-
-
-def _screen_hz(parts):
-    return next((v for v in (parts.get("mode_hz"), parts.get("refresh_hz"))
-                 if isinstance(v, int) and not isinstance(v, bool) and v > 0), None)
-
-
 def _screen_source(parts):
     """"render", with the display's rate when the marker logged it ("render @ 60 Hz"): Screen
     waits for a vsync, so its floor is set by the Hz and the row says which."""
-    hz = _screen_hz(parts)
+    hz = next((v for v in (parts.get("mode_hz"), parts.get("refresh_hz"))
+               if isinstance(v, int) and not isinstance(v, bool) and v > 0), None)
     return f"render @ {hz} Hz" if hz else "render"
-
-
-def _screen_cell(parts):
-    """Screen's cell, with floor_ms (SCREEN_FLOOR_FRAMES vsyncs at the measured rate) when the marker logged it."""
-    cell = _cell(_p50(parts.get("render_ms")), _screen_source(parts))
-    hz = _screen_hz(parts)
-    if cell and hz:
-        cell["floor_ms"] = round(SCREEN_FLOOR_FRAMES * 1000 / hz, 1)
-    return cell
 
 
 def stages_from_results(results, target_name="rd"):
@@ -168,7 +146,7 @@ def stages_from_results(results, target_name="rd"):
     not_split = {"null": "not split out of the key press's time until the stage ledger"}
     return [
         (("Input",), not_split),
-        (("Screen",), _screen_cell(parts)),
+        (("Screen",), _cell(_p50(parts.get("render_ms")), _screen_source(parts))),
         (("Capture",), _cell(sum(capture), "sck + pickup + gate") if None not in capture else None),
         (("Encode",), _cell(encode, "encode")),
         (TRANSPORT, _cell(_p50(split.get("transport_ms")), "transport")),

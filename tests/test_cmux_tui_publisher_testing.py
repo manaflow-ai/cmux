@@ -116,12 +116,11 @@ class WiringTests(unittest.TestCase):
         self.assertFalse(publisher.is_daemon_job(None))
 
     def test_the_pool_matches_the_daemon_test_job(self):
-        # The nightly path takes the one-job JIT label; anything else takes cmux-linux. #66718 dropped the
-        # overflow variable from this job's runs-on, so the pool the deferral reads names the same labels.
+        # The nightly path takes the one-job JIT label; anything else follows the overflow switch.
         runs_on = gate_runs_on(self.WORKFLOW)
-        self.assertTrue(runs_on.endswith("&& 'cmux-gcp-nightly-jit-x64' || 'cmux-linux' }}"), runs_on)
+        self.assertTrue(runs_on.endswith("&& 'cmux-gcp-nightly-jit-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"), runs_on)
         pool = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-                "format('{0},cmux-gcp-nightly-jit-x64', 'cmux-linux') }}")
+                "format('{0},cmux-gcp-nightly-jit-x64', vars.CI_OVERFLOW_LINUX || 'cmux-linux') }}")
         pools = [line.strip() for line in self.WORKFLOW.splitlines() if line.lstrip().startswith("DAEMON_POOL: ")]
         self.assertEqual(pools, [f"DAEMON_POOL: {pool}"] * 2)
 

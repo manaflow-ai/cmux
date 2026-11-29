@@ -190,12 +190,8 @@ public nonisolated enum PageChromiumEvent: Sendable, Equatable {
     /// was cancelled). Page script cannot make one; only a drop backs the page's drop message.
     case dragEnded(dropped: Bool)
     /// A real key or mouse event reached the page (its `systemUptime`): what backs a page call as the
-    /// person's gesture (``PageWebView/lastUserEventUptime``). Page script cannot make one. `press`:
-    /// a mouse down or a key down the page itself receives, the only input its health listener
-    /// answers (`pageHealth.ts` counts keydown and pointerdown), so the only one App health may time:
-    /// a release, drag, menu pick, drop or a key the host kept, timed, left a resting page silent,
-    /// and health reloaded it 10 s later, blank for a moment (#66860).
-    case userInput(TimeInterval, press: Bool)
+    /// person's gesture (``PageWebView/lastUserEventUptime``). Page script cannot make one.
+    case userInput(TimeInterval)
     /// The person right-clicked in the page: the host shows its own menu (``PageChromiumContextMenu``).
     case contextMenu(PageChromiumContextMenu)
     /// The person pressed Cmd-V in the page, before Chromium pastes (an AppKit key event is in

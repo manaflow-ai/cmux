@@ -94,7 +94,7 @@ import Testing
         }
         let tracker = CEFLinkClickTracker()
         var gestures: [Int32] = []
-        tracker.onGesture = { browser, _ in gestures.append(browser) }
+        tracker.onGesture = { gestures.append($0) }
         tracker.startRecordingClicks {
             [CEFClickTarget(browser: 7, hostWindow: ObjectIdentifier(host), frame: CGRect(x: 100, y: 100, width: 400, height: 300))]
         }

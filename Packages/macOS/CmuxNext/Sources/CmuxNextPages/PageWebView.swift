@@ -464,7 +464,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         webView.navigationDelegate = self
         fileChooser = Self.openPanel.map { PageOpenPanel(openPanel: $0) }
         webView.uiDelegate = fileChooser
-        webView.onUserEvent = { [weak self] press in self?.noteTouch(press: press) }
+        webView.onUserEvent = { [weak self] in self?.noteTouch() }
         webView.pageAcceptsFirstMouse = { [weak self] in
             guard let self else { return false }
             return descriptor.acceptsFirstMouse || engineOptions.acceptsFirstMouse
@@ -594,10 +594,10 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         onZoomChange?()
     }
 
-    /// Marks a claimed pooled host as used by real input; health times only a `press` (#66860, ``PageChromiumEvent/userInput(_:press:)``).
-    func noteTouch(press: Bool = false) {
+    /// Marks a claimed pooled host as used by real input.
+    func noteTouch() {
         if countsTouches { touched = true }
-        if press { healthFeed?.pageInput(self) }
+        healthFeed?.pageInput(self)
     }
 
     /// The window's title bar double-click action (System Settings > Desktop & Dock: zoom by

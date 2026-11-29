@@ -178,8 +178,7 @@ class BranchInputsWiringTest(unittest.TestCase):
         self.assertIn("steps.stale.outputs.stale != 'true'", step["if"])
         self.assertIn("vars.CMUX_TUI_BRANCH_INPUT_GATE", step["if"])
         self.assertEqual(step["env"]["CMUX_TUI_BRANCH_BASE_MOVED_GATE"], "${{ vars.CMUX_TUI_BRANCH_BASE_MOVED_GATE }}")
-        # The github.com checkout (a host-mirror serve may run first: .github/actions/mirror-checkout).
-        checkout = next(s for s in gate["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))["with"]
+        checkout = gate["steps"][0]["with"]
         self.assertEqual(checkout["filter"], "blob:none")
         for name in SCRIPTS:
             self.assertIn(f"scripts/ci/{name}", checkout["sparse-checkout"])

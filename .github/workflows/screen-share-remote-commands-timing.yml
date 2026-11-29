@@ -103,11 +103,9 @@ jobs:
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
-    # An ephemeral macOS 26 VM, never a laptop: the AX driver needs an Accessibility grant, which takes root
-    # (a system TCC row). The owned mac-gui runners have no passwordless sudo, so run 46308821592 on glaeda-12
-    # stopped at "the driver has no Accessibility grant"; the VMs have it (machine-vault-e2e's macOS job adds
-    # a user as root there).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }} # ephemeral-required: grants Accessibility as root
+    # The owned GUI pool's per-job user while vars.CI_PR_POOL_OWNED is 1 (cloud-chat-proof.yml's first term),
+    # else the declared macos_26 pool; never a laptop.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && 'mac-gui' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 150
     permissions:
       contents: read

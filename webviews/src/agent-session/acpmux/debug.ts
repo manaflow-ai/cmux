@@ -8,13 +8,7 @@ import { chatSnapshotTimes } from "./chatSnapshot/live";
 import { openPicker, pickerLabels } from "./pickerOpeners";
 import { takeNativePosts } from "./native";
 import type { StreamOptions } from "./streamDebug";
-import type {
-  LoadRunOptions,
-  LoadTickOptions,
-  LoadToolsOptions,
-  SessionChurnOptions,
-  LoadStreamStartOptions,
-} from "./loadDebug";
+import type { LoadRunOptions, LoadTickOptions, LoadToolsOptions, SessionChurnOptions } from "./loadDebug";
 import { shownPresence } from "./multiplayer/livePresenceModel";
 import { acpWire, type AcpWireLog } from "./wire";
 import { tickWatch } from "./tickWatch";
@@ -114,10 +108,6 @@ export type AcpmuxDebug = {
   loadSeed(turns?: number, options?: { light?: boolean; queued?: number }): Promise<Record<string, unknown>>;
   /** Streams a turn at full speed into it while scrolling, and reports every frame (loadDebug.ts). */
   loadRun(options?: LoadRunOptions): Promise<Record<string, unknown>>;
-  /** Starts a reply streaming into the open load session and returns at once, leaving the scroll to the caller
-   * (transcript-scroll-roundtrip.bench.ts STREAM=1); `loadStreamDone` resolves with its counts (loadDebug.ts). */
-  loadStreamStart(options?: LoadStreamStartOptions): Promise<Record<string, unknown>>;
-  loadStreamDone(): Promise<Record<string, unknown>>;
   typingLoad(options?: TypingLoadOptions): Promise<Record<string, unknown>>;
   /** Scrolls it while a tool call runs and another chat changes, and counts row renders (loadDebug.ts). */
   loadTick(options?: LoadTickOptions): Promise<Record<string, unknown>>;
@@ -614,14 +604,6 @@ export function createAcpmuxDebug(
     async loadRun(options = {}) {
       const { loadRun } = await import("./loadDebug");
       return loadRun({ sessionId: () => host.sessionId?.(), rowCount: host.rowCount }, options);
-    },
-    async loadStreamStart(options = {}) {
-      const { startLoadStream } = await import("./loadDebug");
-      return startLoadStream(host.sessionId?.(), options);
-    },
-    async loadStreamDone() {
-      const { loadStreamDone } = await import("./loadDebug");
-      return loadStreamDone();
     },
     async typingLoad(options = {}) {
       const { typingLoad } = await import("./typingLoadDebug");

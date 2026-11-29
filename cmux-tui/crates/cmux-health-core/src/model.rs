@@ -143,8 +143,6 @@ struct Repair {
     failed: bool,
     /// `holdReplace` was sent for the current daemon process.
     held: bool,
-    /// This episode's probe ([`RepairAction::ProbePage`]) was sent; the ladder waits until then.
-    probe_until: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -539,7 +537,6 @@ impl Health {
             part.visible = visible;
             let r = &mut part.repair;
             (r.attempt, r.next_at, r.failed, r.action) = (0, None, false, RepairAction::None);
-            r.probe_until = None;
             if visible {
                 let s = &mut part.signals;
                 s.last_beat = Some(now);
@@ -664,28 +661,6 @@ impl Health {
         let Some(slot) = self.slot(id) else { return };
         let Some(part) = self.part(slot) else { return };
         let stale = token.is_some_and(|token| token != part.repair.sent);
-        if action == RepairAction::ProbePage {
-            // An answered probe is the page's beat, and the input it was sent is handled: the page
-            // is not stuck, so nothing reloads. An unanswered one makes the ladder's first step due
-            // now. A probe is a question, not a repair: no receipt either way.
-            let r = &mut part.repair;
-            let waiting = r.probe_until.is_some_and(|until| until > now);
-            if stale || r.attempt != 0 || r.action != action || !waiting {
-                return;
-            }
-            if ok {
-                r.probe_until = None;
-                let s = &mut part.signals;
-                s.last_beat = Some(now);
-                (s.resting, s.crashed, s.disconnected) = (false, false, false);
-                s.handled = s.handled.max(s.sent);
-                s.input_since = None;
-            } else {
-                r.probe_until = Some(now);
-            }
-            self.refresh(slot, now, None);
-            return;
-        }
         if part.repair.attempt == 0 || part.repair.action != action || stale {
             return;
         }
@@ -709,13 +684,8 @@ impl Health {
         if repairable {
             let shared = part.mode == Mode::Shared;
             // `sent` never resets: a result for the action still out cannot match the click's.
-            // The person asked for the repair: no probe first.
-            part.repair = Repair {
-                held: part.repair.held,
-                sent: part.repair.sent,
-                probe_until: Some(now),
-                ..Repair::default()
-            };
+            part.repair =
+                Repair { held: part.repair.held, sent: part.repair.sent, ..Repair::default() };
             // The click on a stall clears its renderer restarts' cap too.
             if shared {
                 self.renderer_restarts.clear();
@@ -897,26 +867,9 @@ impl Health {
                         (r.failed, r.attempt, r.next_at) = (false, 0, None);
                     }
                 }
-                // A page stuck by silence or unhandled input is asked first (`probePage`): one that
-                // answers is slow, not hung, and its answer is the beat that ends the episode.
-                let probes = kind == Kind::Page
-                    && matches!(cond.cause, Cause::PageSilent { .. } | Cause::PageInput { .. });
-                let probing = r.probe_until.is_some_and(|at| now < at);
-                let due = (r.attempt == 0 && !probing) || r.next_at.is_some_and(|at| at <= now);
+                let due = r.attempt == 0 || r.next_at.is_some_and(|at| at <= now);
                 if r.failed {
                     State::Failed
-                } else if probes && r.attempt == 0 && r.probe_until.is_none() {
-                    if let Some(out) = actions.as_deref_mut() {
-                        r.probe_until = Some(now.saturating_add(policy::PAGE_PROBE_MS));
-                        r.action = RepairAction::ProbePage;
-                        r.sent += 1;
-                        let (action, token, id) = (r.action, r.sent, part.id.clone());
-                        out.push(Action { id, kind, action, attempt: 0, token, label, cause });
-                        State::Repairing
-                    } else {
-                        deadline = Some(now);
-                        State::Stuck
-                    }
                 } else if !due {
                     State::Repairing
                 } else if let Some(out) = actions.as_deref_mut() {
@@ -996,7 +949,6 @@ impl Health {
             (level, _) => {
                 // Not a stuck the model repairs: any episode is over.
                 r.started_at = None;
-                r.probe_until = None;
                 if r.attempt > 0 || r.failed {
                     if level == State::Healthy {
                         receipts.push((r.action, Outcome::Ok, detail::receipt_recovered(kind)));
@@ -1018,7 +970,6 @@ impl Health {
         }
         if state == State::Repairing {
             deadline = earliest(deadline, r.next_at);
-            deadline = earliest(deadline, r.probe_until.filter(|&at| at > now));
         }
         if state == State::Failed {
             // One deadline: when the oldest attempt leaves the cap's window, it tries again by itself.
