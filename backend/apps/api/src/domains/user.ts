@@ -10,6 +10,7 @@ import { confirmEnv, PREVIOUS_EMAIL_WINDOW_MS, reduceConfirm, revokePresenceKey,
 import { chiefActive, CHIEF_OPS, reduceChief, type ChiefsState } from "./user-chief.ts"
 import { withInstallAuthority, type InstallAuthorityState } from "./user-authority.ts"
 import { DEFAULT_CHIEF_OPS, defaultChiefAllowed, reduceDefaultChief, signupChiefOutbox } from "./user-chief-default.ts"
+import { KRL_GRACE_MS, MAX_CERT_MS } from "./team-ssh.ts"
 
 type UserProfile = typeof UserProfileSchema.Type
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
@@ -216,6 +217,33 @@ export const pruneRevokedInstalls = (input: UserState, keep: number = MAX_REVOKE
 }
 
 /**
+ * How long a KRL notice in ssh_revoke_pending still matters (cmux-platform#2785). A revoked install gets no new
+ * team SSH certificate, so every certificate it holds was issued before the revoke and expires within
+ * MAX_CERT_MS of it; TeamDO's revokeInstallCerts looks only at certificates valid past now - KRL_GRACE_MS. Past
+ * this age a notice can revoke nothing, so it is dropped (the margin covers clock skew between the DOs).
+ */
+export const SSH_REVOKE_PENDING_TTL_MS = MAX_CERT_MS + KRL_GRACE_MS + 10 * 60_000
+
+/**
+ * Drops KRL notices older than SSH_REVOKE_PENDING_TTL_MS. A notice whose delivery kept failing used to stay for
+ * good: the production probe account's head held 6,296 of them (1.4 MB of its 1.5 MB, cmux-platform#2785) and
+ * every install.register answered owner.state_full. A notice for a server install still in the head stays: its
+ * delivery also signs the server host out of the team (TeamDO server.signed_out), which no expiry stands for.
+ * Callers run it in the same commit as a register, a revoke, an eviction and a confirmed notice, so a full
+ * head heals on its next write.
+ */
+export const pruneSshRevokePending = (state: UserState, now: number): UserState => {
+  const pending = state.ssh_revoke_pending
+  if (!pending) return state
+  const cutoff = now - SSH_REVOKE_PENDING_TTL_MS
+  const stale = Object.entries(pending).filter(([install, n]) => n.at < cutoff && !SERVER_INSTALL_KINDS.has(state.installs[install]?.kind ?? ""))
+  if (stale.length === 0) return state
+  const rest = { ...pending }
+  for (const [install] of stale) delete rest[install]
+  return { ...state, ssh_revoke_pending: rest }
+}
+
+/**
  * Drops revoked presence keys whose install is gone from the head. evictStaleInstalls used to revoke
  * a victim's key and then delete the install, leaving the revoked key (a JWK and its audit fields)
  * behind for good: the probe account's head refilled with them after cmux-platform#1843's eviction
@@ -313,7 +341,7 @@ export const evictStaleInstalls = (state: UserState, now: number, incoming = 1, 
  */
 const revokeInstall = (state: UserState, cur: typeof Install.Type, now: number): ReduceResult<UserState> => {
   const r = revokeOne(state, cur, now)
-  return r.ok && r.changed !== false ? { ...r, state: pruneRevokedInstalls(r.state) } : r
+  return r.ok && r.changed !== false ? { ...r, state: pruneSshRevokePending(pruneRevokedInstalls(r.state), now) } : r
 }
 
 // evictStaleInstalls applies these same effects in one batch: change both together.
@@ -449,7 +477,7 @@ export const makeUserDomain = (appIdHash: string): Domain<UserState> => withInst
       case "install.register":
       case "install.register_server": {
         // Prune first, in this commit: a head already past the size limit heals on its next register.
-        const base = pruneRevokedInstalls(state)
+        const base = pruneSshRevokePending(pruneRevokedInstalls(state), ctx.now)
         if (!base.user) return reject("validation.invalid", "call user.ensure first")
         const d = op === "install.register_server" ? decodeParams<typeof InstallRegisterServerParams.Type>({ params: InstallRegisterServerParams } as unknown as CloudOpDef, params) : decodeParams<typeof InstallRegister.params.Type>(InstallRegister, params)
         if (!d.ok) return d
@@ -615,7 +643,8 @@ export const makeUserDomain = (appIdHash: string): Domain<UserState> => withInst
         const left = teams ? cur.teams.filter((t) => !teams.includes(t)) : []
         if (left.length === cur.teams.length) return { ok: true, state, value: { install, left }, changed: false }
         const { [install]: _done, ...rest } = state.ssh_revoke_pending!
-        return { ok: true, state: { ...state, ssh_revoke_pending: left.length === 0 ? rest : { ...rest, [install]: { ...cur, teams: left } } }, value: { install, left } }
+        // The same commit drops every notice past SSH_REVOKE_PENDING_TTL_MS (cmux-platform#2785).
+        return { ok: true, state: pruneSshRevokePending({ ...state, ssh_revoke_pending: left.length === 0 ? rest : { ...rest, [install]: { ...cur, teams: left } } }, ctx.now), value: { install, left } }
       }
       case "install.revoke": {
         const d = decodeParams<typeof InstallRevoke.params.Type>(InstallRevoke, params)
