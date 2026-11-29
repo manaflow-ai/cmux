@@ -48,6 +48,7 @@ Nothing here reads the credentials file; the app does.
 import argparse
 import atexit
 import collections
+import datetime
 import hashlib
 import json
 import os
@@ -948,11 +949,45 @@ def poll(seconds: float, step: float, probe):
         time.sleep(step)
 
 
+def titled_rows(machines: list, title: str) -> list[dict]:
+    """The rows of MACHINES titled TITLE that have an id, the agent machine first (the one made first).
+    A chat's work machine (cmux-platform CloudDO.startWorkMachine) is made after its agent machine with
+    the same create params, so it has the same title; only the agent machine's delete takes the other
+    with it (CloudDO.afterOp). Rows with no creation time keep their order, after the dated ones."""
+    def made(row: dict) -> float:
+        value = row.get("createdAt", row.get("created_at"))
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return value * 1000 if value < 1e11 else value
+        if isinstance(value, str):
+            try:
+                return datetime.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp() * 1000
+            except ValueError:
+                pass
+        return float("inf")
+    rows = [row for row in machines or [] if isinstance(row, dict) and row.get("title") == title and row.get("machine_id")]
+    return sorted(rows, key=made)
+
+
 def machine_by_title(title: str) -> dict:
-    for row in listed()[3].get("machines") or []:
-        if isinstance(row, dict) and row.get("title") == title and row.get("machine_id"):
-            return row
-    return {}
+    """The agent machine titled TITLE (titled_rows), never its work machine."""
+    return next(iter(titled_rows(listed()[3].get("machines") or [], title)), {})
+
+
+def kill_titled(machine: str, title: str) -> bool:
+    """Kill MACHINE, then every other machine still titled TITLE and not already being deleted: a chat's
+    work machine has its agent machine's title. Killing only the first row with the title left the agent
+    machine running whenever the work machine was listed first; the agent machine's delete takes its work
+    machine (CloudDO.afterOp), so one it already took is no longer listed, or listed as deleting."""
+    killed = kill_machine(machine, inspect_status=False)
+    if not killed:
+        return False
+    def left() -> list[str]:
+        return [row["machine_id"] for row in titled_rows(listed()[3].get("machines") or [], title)
+                if row["machine_id"] != machine and row.get("status") not in ("deleting", "deleted")]
+    for other in left():
+        if not kill_machine(other, inspect_status=False) and other in left():
+            killed = False
+    return killed
 
 
 def paused_capture(out_dir: str) -> None:
@@ -983,7 +1018,7 @@ def paused_capture(out_dir: str) -> None:
         return str(machine_status(machine)[1].get("status") or "")
 
     def done(result: str) -> None:
-        killed = kill_machine(machine, inspect_status=False)
+        killed = kill_titled(machine, args.tag)
         evidence["machine_cleanup"] = "killed" if killed else "failed"
         finish(result if killed or result != "pass" else "fail: the capture passed but its machine was not killed")
 
@@ -1198,9 +1233,7 @@ failure = error_object(err, out).get("details") or {}
 machine = answer.get("machine_id") or failure.get("machine_id") or (failure.get("answer") or {}).get("machine_id")
 session = answer.get("session_id") or failure.get("session_id") or (failure.get("answer") or {}).get("session_id")
 if not machine:
-    for row in listed()[3].get("machines") or []:
-        if isinstance(row, dict) and row.get("title") == args.tag and row.get("machine_id"):
-            machine = row["machine_id"]
+    machine = machine_by_title(args.tag).get("machine_id")
 
 # 4. Aggregate toolCalls is not browser evidence: inspect the guest's raw ACP events and require a
 # browser tool call containing the URL plus a completed browser update containing the page text.
@@ -1241,7 +1274,7 @@ if args.empty_folder and FOLDER_PROOF_DIR:
            "", "", empty_folder_proof=empty_proof)
 
 # 5. The machine the chat made goes, pass or fail.
-killed = kill_machine(machine, inspect_status=False) if machine else False
+killed = kill_titled(machine, args.tag) if machine else False
 evidence["machine_cleanup"] = ("killed" if killed else "failed") if machine else "none"
 
 if not (code == 0 and reply_text):
