@@ -61,8 +61,13 @@ def main() -> int:
             boot = next((k for k, s in enumerate(steps) if s.get("id") == "mirror-action"), None)
             if boot is None:
                 failures.append(f"{where}: no 'mirror-action' step brings the mirror-checkout action"); continue
+            gated = set()
             for k in checkouts:
                 gate = str(steps[k].get("if", ""))
+                # A retry of an earlier gated checkout runs only when that checkout ran and failed, so never after a serve.
+                if any(re.search(rf"steps\.{re.escape(str(steps[j].get('id')))}\.(outcome|conclusion) == 'failure'", gate)
+                       for j in gated if steps[j].get("id")):
+                    continue
                 m = re.search(r"steps\.([A-Za-z0-9_-]+)\.outputs\.served != 'true'", gate)
                 if not m or m.group(1) not in ids or not (boot < ids[m.group(1)] < k):
                     failures.append(f"{where}: step {k} ({steps[k].get('name', 'checkout')}) is not gated on an earlier mirror-checkout step")
@@ -73,6 +78,7 @@ def main() -> int:
                 if (str(got.get("ref", "")) != str(want.get("ref", "")) or norm(got.get("path") or ".") != norm(want.get("path") or ".")
                         or norm(got.get("sparse")) != norm(want.get("sparse-checkout"))):
                     failures.append(f"{where}: step {k}'s mirror step serves other ref, path or sparse paths than the checkout")
+                gated.add(k)
             if not any(s.get("name") == "Drop the mirror-borrowing git store" and "always()" in str(s.get("if", ""))
                        for s in steps) and any(not (steps[k].get("with") or {}).get("sparse-checkout") for k in checkouts):
                 failures.append(f"{where}: no always() step drops the mirror-borrowing .git")
