@@ -76,10 +76,18 @@ pub fn is_transport_error(message: &str) -> bool {
 /// also says about a sign-in: such an error is never evidence of a sign-in state.
 pub fn says_unreachable(message: &str) -> bool {
     let m = message.to_lowercase();
-    is_capacity_error(message)
+    is_hub_route_refusal(message)
+        || is_capacity_error(message)
         || has_status(&m, "502")
         || has_status(&m, "504")
         || says_connection_dropped(message)
+}
+
+/// The detector for a joined machine's hub refusing its credential: the turn's error is
+/// `joined_model_plane::refused_text` (its marker). Not a sign-in failure ([`says_unreachable`],
+/// so `recovery::auth_kind` is None), and [`resume_cause`] continues it as `transport`.
+pub fn is_hub_route_refusal(message: &str) -> bool {
+    message.contains(crate::joined_model_plane::REFUSED_MARKER)
 }
 
 /// Whether an agent error's words say the connection to the model dropped, whatever else it
@@ -239,6 +247,11 @@ pub(crate) fn continuation_error<'a>(raw: Option<&'a str>, shown: &'a str) -> &'
 /// refused request ([`is_refused_request`]) in either: an agent that died of one would be
 /// refused the same way again.
 pub fn resume_cause(raw: &str, shown: &str) -> Option<&'static str> {
+    // Before the sign-in early return: `raw` is Claude's 401, `shown` says the hub refused a
+    // credential this machine holds; the attempts themselves probe the route.
+    if is_hub_route_refusal(shown) || is_hub_route_refusal(raw) {
+        return Some("transport");
+    }
     if (is_limit_error(raw) && !is_usage_limit_error(raw) && !is_gateway_error(raw))
         || (is_limit_error(shown) && !is_usage_limit_error(shown) && !is_gateway_error(shown))
         || crate::recovery::auth_kind(raw).is_some()

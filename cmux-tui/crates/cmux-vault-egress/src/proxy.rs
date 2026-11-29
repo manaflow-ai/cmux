@@ -454,6 +454,46 @@ fn same_authority(text: &str, host: &str, port: u16) -> bool {
     authority.host().eq_ignore_ascii_case(host) && authority.port_u16().unwrap_or(443) == port
 }
 
+/// Put each vault value its placeholder names into `headers` (not Host), for
+/// `host:port`; the names of the secrets used, or None when a value is not a
+/// valid header value.
+fn substitute(
+    headers: &mut http::HeaderMap,
+    policy: &crate::substitute::Policy,
+    host: &str,
+    port: u16,
+) -> Option<Vec<String>> {
+    let mut used: Vec<String> = Vec::new();
+    let mut rewritten = Vec::new();
+    for (name, value) in headers.iter() {
+        if name == header::HOST {
+            continue;
+        }
+        let Ok(text) = value.to_str() else { continue };
+        if let Some((new, names)) = policy.substitute_header(text, host, port) {
+            let mut new = HeaderValue::from_str(&new).ok()?;
+            new.set_sensitive(true);
+            rewritten.push((name.clone(), value.clone(), new));
+            for n in names {
+                if !used.contains(&n) {
+                    used.push(n);
+                }
+            }
+        }
+    }
+    // Headers can repeat: replace each rewritten value in place.
+    for (name, old, new) in rewritten {
+        if let header::Entry::Occupied(mut entry) = headers.entry(&name) {
+            for value in entry.iter_mut() {
+                if *value == old {
+                    *value = new.clone();
+                }
+            }
+        }
+    }
+    Some(used)
+}
+
 async fn forward(
     mut req: Request<Incoming>,
     upstream: Arc<Mutex<Upstream>>,
@@ -475,46 +515,18 @@ async fn forward(
             "Host does not match the CONNECT target\n",
         ));
     }
-    let policy = (config.policy)();
-    let mut used: Vec<String> = Vec::new();
-    let mut rewritten = Vec::new();
-    for (name, value) in req.headers().iter() {
-        if name == header::HOST {
-            continue;
-        }
-        let Ok(text) = value.to_str() else { continue };
-        if let Some((new, names)) = policy.substitute_header(text, &host, port) {
-            let Ok(mut new) = HeaderValue::from_str(&new) else {
-                return Ok(status(
-                    StatusCode::BAD_GATEWAY,
-                    "a vault value is not a valid header value\n",
-                ));
-            };
-            new.set_sensitive(true);
-            rewritten.push((name.clone(), value.clone(), new));
-            for n in names {
-                if !used.contains(&n) {
-                    used.push(n);
-                }
-            }
-        }
-    }
-    drop(policy);
-    // Headers can repeat: replace each rewritten value in place.
-    for (name, old, new) in rewritten {
-        if let header::Entry::Occupied(mut entry) = req.headers_mut().entry(&name) {
-            for value in entry.iter_mut() {
-                if *value == old {
-                    *value = new.clone();
-                }
-            }
-        }
-    }
+    // A held request keeps its placeholders, so a retry after a 401 can put
+    // in the credential as it is then (a rotated or re-read machine key).
+    let held = config.hold.as_ref().is_some_and(|h| h.wants(req.method(), req.uri().path(), &host, port));
+    let placeholders = held.then(|| req.headers().clone());
+    let Some(used) = substitute(req.headers_mut(), &(config.policy)(), &host, port) else {
+        return Ok(status(StatusCode::BAD_GATEWAY, "a vault value is not a valid header value\n"));
+    };
     for secret in &used {
         tracing::info!(secret = %secret, host = %host, port, "vault.egress_substituted");
     }
-    if let Some(hold) = config.hold.as_ref()
-        && hold.wants(req.method(), req.uri().path(), &host, port)
+    if held
+        && let Some(hold) = config.hold.as_ref()
         && let Some(length) = req
             .headers()
             .get(header::CONTENT_LENGTH)
@@ -528,9 +540,16 @@ async fn forward(
             return Ok(status(StatusCode::BAD_REQUEST, "request body failed\n"));
         };
         let (head, answer) = oneshot::channel();
+        let fresh: Option<crate::hold::Fresh> = placeholders.map(|placeholders| {
+            let (config, host) = (config.clone(), host.clone());
+            Box::new(move || {
+                let mut headers = placeholders.clone();
+                substitute(&mut headers, &(config.policy)(), &host, port).map(|_| headers)
+            }) as crate::hold::Fresh
+        });
         scope.spawn_until_cancelled(
             "vault-egress hold",
-            crate::hold::run(upstream, parts, body, timings, head, host),
+            crate::hold::run(upstream, parts, body, timings, head, host, fresh),
         );
         return Ok(answer
             .await

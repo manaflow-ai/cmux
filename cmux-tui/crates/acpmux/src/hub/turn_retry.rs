@@ -125,6 +125,22 @@ fn http_status(info: &Value) -> Option<u64> {
 /// The retry at which a model request refused for its sign-in ends the turn (module docs).
 const SIGN_IN_REFUSED_END_ATTEMPT: u64 = 2;
 
+/// The same for a Claude on a joined machine's hub route (`claude_auth::on_hub_route`): the
+/// machine's credential is valid, the egress proxy already held each 401 for its auth budget
+/// (`cmux_vault_egress::Timings::auth_budget`) with the credential re-read, and the turn that
+/// still ends is continued by itself (`turn_errors::is_hub_route_refusal`). On 2026-11-29 02:08Z
+/// four lanes on fs-agent-lane-28 ended at the 2nd retry while 25 others on the machine went on.
+const HUB_ROUTE_END_ATTEMPT: u64 = 4;
+
+/// The retry at which `session_id`'s refused turn ends.
+fn end_attempt(session_id: &str) -> u64 {
+    if crate::claude_auth::on_hub_route(session_id) {
+        HUB_ROUTE_END_ATTEMPT
+    } else {
+        SIGN_IN_REFUSED_END_ATTEMPT
+    }
+}
+
 /// Whether `retry` ([`claude_retry`]'s fields) is Claude Code retrying a request the model API
 /// refused for its sign-in: a 401, or Claude's `authentication_failed`.
 fn sign_in_refused(retry: &Value) -> bool {
@@ -137,7 +153,7 @@ impl Hub {
     /// [`SIGN_IN_REFUSED_END_ATTEMPT`]th retry, `session`'s turn ends failed with that refusal.
     pub(super) fn end_sign_in_refused(&self, session: &Arc<Session>, retry: &Value) {
         let attempt = retry["attempt"].as_u64().unwrap_or(0);
-        if !sign_in_refused(retry) || attempt < SIGN_IN_REFUSED_END_ATTEMPT {
+        if !sign_in_refused(retry) || attempt < end_attempt(&session.id) {
             return;
         }
         // Read first, after the tap counted this retry's line (`heard_now`) and before the turn

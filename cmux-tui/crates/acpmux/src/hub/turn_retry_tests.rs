@@ -138,3 +138,29 @@ fn attempt_is_the_last_count() {
     assert_eq!(attempt_of("see /v1/responses"), None);
     assert_eq!(attempt_of("6/5"), None);
 }
+
+/// A joined machine's Claude on the hub's route (2026-11-29 02:08Z, fs-agent-lane-28): the
+/// second refused retry ends nothing; the fourth ends the turn.
+#[tokio::test]
+async fn a_hub_routed_refusal_ends_its_turn_only_at_the_fourth_retry() {
+    let (hub, session) = running_turn().await;
+    let headers = crate::joined_model_plane::claude_headers("");
+    crate::claude_auth::remember(
+        &session.id,
+        &[("ANTHROPIC_CUSTOM_HEADERS".to_owned(), headers)],
+        false,
+        None,
+        true,
+    );
+    assert!(crate::claude_auth::on_hub_route(&session.id));
+    for attempt in 1..HUB_ROUTE_END_ATTEMPT {
+        hub.end_sign_in_refused(&session, &refused(attempt));
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(session.steer_end.borrow().is_none(), "retries 1 to 3 end nothing on the hub route");
+    hub.end_sign_in_refused(&session, &refused(HUB_ROUTE_END_ATTEMPT));
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let (_, answer) = session.steer_end.borrow().clone().expect("the fourth ends the turn");
+    assert_eq!(answer.pointer("/_meta/acpmux/signInRefused/attempt"), Some(&json!(4)));
+    crate::claude_auth::forget(&session.id);
+}

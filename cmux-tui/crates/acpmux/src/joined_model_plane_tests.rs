@@ -297,3 +297,30 @@ fn an_opted_in_launch_keeps_own_only_on_purpose() {
 add again."
     );
 }
+
+#[test]
+fn a_claude_launch_on_the_hub_route_is_told_from_one_with_other_headers() {
+    assert!(routes_claude(&claude_headers("x-other: 1")));
+    assert!(routes_claude(&format!("X-Cmux-Inference-Authorization:  {}", header_value())));
+    assert!(!routes_claude("x-other: 1"));
+    assert!(!routes_claude(&format!("{HEADER}: Bearer cmm_real_value")));
+    assert!(!routes_claude(""));
+}
+
+#[test]
+fn a_hub_refusal_reads_as_the_hubs_and_is_continued_not_signed_out() {
+    let claude = "Failed to authenticate. API Error: 401 {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid machine credential\"}}";
+    assert!(crate::recovery::auth_kind(claude).is_some(), "Claude's own text reads as a sign-in");
+    let shown = refused_text(claude);
+    assert!(crate::turn_errors::is_hub_route_refusal(&shown));
+    assert_eq!(crate::recovery::auth_kind(&shown), None);
+    assert_eq!(crate::turn_errors::resume_cause(claude, &shown), Some("transport"));
+    assert_eq!(crate::hub::pause_state::cause(&shown), "transport");
+    assert!(!shown.to_lowercase().contains("new key"), "{shown}");
+    assert!(shown.ends_with(&format!("(Claude said: {claude})")), "{shown}");
+    let mut e = crate::rpc::RpcError::new(-32000, shown);
+    crate::recovery::annotate_as(&mut e, None, false);
+    let data = e.data.expect("typed");
+    assert_eq!(data["errorKind"], "hub_route.refused");
+    assert!(!data["recovery"].as_str().unwrap().contains("Create a new key"));
+}

@@ -185,6 +185,32 @@ pub(crate) fn header_value() -> String {
     format!("Bearer {}", placeholder(CREDENTIAL_NAME))
 }
 
+/// Whether a Claude launch's `ANTHROPIC_CUSTOM_HEADERS` carries this machine's credential
+/// placeholder for the hub ([`claude_headers`]): the agent talks to the team's model plane through
+/// the hub, and a 401 there is the hub refusing a credential this machine still holds, not a
+/// sign-in the person can renew (`turn_errors::is_hub_route_refusal`).
+pub(crate) fn routes_claude(custom_headers: &str) -> bool {
+    let ours = header_value();
+    custom_headers.lines().any(|line| {
+        line.split_once(':').is_some_and(|(name, value)| {
+            name.trim().eq_ignore_ascii_case(HEADER) && value.trim() == ours
+        })
+    })
+}
+
+/// The marker [`refused_text`] puts in a turn's error; `turn_errors::is_hub_route_refusal` reads it.
+pub(crate) const REFUSED_MARKER: &str = "the team's model route refused this machine's credential";
+
+/// A joined route's 401 as the turn's error: the hub refused this machine's credential, which it
+/// still holds, and acpmux continues the turn once the route answers (`hub/auto_resume.rs`, cause
+/// `transport`). Never "create a new key" or "sign in": neither is the person's to do here.
+pub(crate) fn refused_text(original: &str) -> String {
+    format!(
+        "Claude's model calls go through your team's hub on this joined machine, and {REFUSED_MARKER}          for a while (a refusal on the hub's side: the credential on this machine is unchanged).          acpmux continues this turn by itself once the route answers again. (Claude said: {})",
+        original.trim()
+    )
+}
+
 /// Claude's `ANTHROPIC_CUSTOM_HEADERS` for a joined launch: `existing` without any line of
 /// [`HEADER`], then that header. `claude_cloud_auth::apply_team` keeps it (an `x-cmux-` line).
 pub(crate) fn claude_headers(existing: &str) -> String {
