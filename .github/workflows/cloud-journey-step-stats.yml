@@ -38,8 +38,21 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci/cloud_journey_step_stats.py
+            scripts/ci/job_token_floor.py
           sparse-checkout-cone-mode: false
+      # The repository GITHUB_TOKEN hour is shared by every workflow; under its floor this hourly pass sends nothing
+      # on it and the next tick looks again (scripts/ci/job_token_floor.py; GET /rate_limit is free).
+      - name: Read the GITHUB_TOKEN floor
+        id: job-floor
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          JOB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/job_token_floor.py cloud-journey-step-stats/stats
+      # Incremental: the previous successful pass's step tables (cloud-start-step-tables) are restored and only runs
+      # it did not read are fetched, so an hour costs about 5 calls per new journey run, not 5 per run of the day.
       - name: Download the last 24 h of journey step tables
+        if: steps.job-floor.outputs.held != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -47,14 +60,30 @@ jobs:
           set -euo pipefail
           root="$RUNNER_TEMP/journeys"
           mkdir -p "$root"
+          prev="$(gh api "repos/$GH_REPO/actions/workflows/cloud-journey-step-stats.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')"
+          if [ -n "$prev" ]; then
+            art="$(gh api "repos/$GH_REPO/actions/runs/$prev/artifacts" --jq '.artifacts[] | select(.expired == false and .name == "cloud-start-step-tables") | .id' | head -1)"
+            if [ -n "$art" ] && gh api "repos/$GH_REPO/actions/artifacts/$art/zip" > "$RUNNER_TEMP/prev.zip"; then
+              unzip -o -q "$RUNNER_TEMP/prev.zip" -d "$root" || true
+            fi
+          fi
           since="$(date -u -d '-24 hours' +%Y-%m-%dT%H:%M:%SZ)"
-          # Main's own completed runs only (the production account runs only there); about 7 an hour.
+          # Main's own completed runs only (the production account runs only there).
           gh api --paginate "repos/$GH_REPO/actions/workflows/cloud-journey-prod.yml/runs?branch=main&status=completed&created=>=$since&per_page=100" \
             --jq '.workflow_runs[] | select(.event == "schedule" or .event == "workflow_dispatch") | select(.conclusion == "success" or .conclusion == "failure") | [.id, .created_at] | @tsv' \
             > "$RUNNER_TEMP/runs.tsv"
           jq -Rn '[inputs | split("\t") | {(.[0]): .[1]}] | add // {}' < "$RUNNER_TEMP/runs.tsv" > "$RUNNER_TEMP/runs.json"
-          echo "$(wc -l < "$RUNNER_TEMP/runs.tsv") runs since $since"
+          # Drop restored runs older than the day (their ids are no longer listed).
+          for d in "$root"/*/; do
+            [ -d "$d" ] || continue
+            id="$(basename "$d")"
+            cut -f1 "$RUNNER_TEMP/runs.tsv" | grep -qx "$id" || rm -r -- "$d"
+          done
+          new=0
           while IFS=$'\t' read -r id _; do
+            [ -e "$root/$id/.read" ] && continue
+            new=$((new + 1))
+            mkdir -p "$root/$id"
             gh api "repos/$GH_REPO/actions/runs/$id/artifacts" \
               --jq '.artifacts[] | select(.expired == false) | select(.name | startswith("cloud-journey-prod-")) | [.id, .name] | @tsv' |
             while IFS=$'\t' read -r art name; do
@@ -62,15 +91,26 @@ jobs:
               gh api "repos/$GH_REPO/actions/artifacts/$art/zip" > "$RUNNER_TEMP/a.zip" || continue
               unzip -o -q "$RUNNER_TEMP/a.zip" summary.md -d "$root/$id/$name" 2>/dev/null || rmdir "$root/$id/$name"
             done
+            : > "$root/$id/.read"
           done < "$RUNNER_TEMP/runs.tsv"
+          echo "$(wc -l < "$RUNNER_TEMP/runs.tsv") runs since $since; $new fetched, the rest restored from run ${prev:-none}"
       - name: Per-step success and the chat start rate
+        if: steps.job-floor.outputs.held != 'true'
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/out"
           python3 scripts/ci/cloud_journey_step_stats.py "$RUNNER_TEMP/journeys" --runs "$RUNNER_TEMP/runs.json" \
             --json "$RUNNER_TEMP/out/stats.json" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.job-floor.outputs.held != 'true'
         with:
           name: cloud-start-step-stats
           path: ${{ runner.temp }}/out/stats.json
           retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.job-floor.outputs.held != 'true'
+        with:
+          name: cloud-start-step-tables
+          path: ${{ runner.temp }}/journeys/
+          include-hidden-files: true
+          retention-days: 2
