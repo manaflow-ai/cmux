@@ -581,6 +581,18 @@ async fn a_manifest_chat_moves_over_the_hub_with_its_checkout_env_ask_and_offere
     // The manifest travelled and holds for the folder there (`rebind`): the same env names.
     assert_eq!(info["manifestEnv"]["names"], recorded, "{info}");
 
+    // The move put the value nowhere but the agent's env: not the hub's messages, not the
+    // relay's bytes, no file of either machine (both homes are this process's HOME; the stores
+    // and the CLI's home are in the scratch), and not either hub's log. Checked before the echo
+    // below, whose reply is the chat's own words and so lands in its transcript like any other.
+    assert!(!carried.is_empty() && !carried.holds(SECRET), "a hub message carried the value");
+    assert!(!wire.is_empty() && !wire.holds(SECRET), "the relay carried the value in the clear");
+    for dir in [home.as_path(), scratch.path()] {
+        let held = files_holding(dir, SECRET.as_bytes());
+        assert!(held.is_empty(), "the offered value reached disk: {held:?}");
+    }
+    assert!(!log.is_empty() && !log.holds(SECRET), "a hub logged the value");
+
     // The answer came after the chat landed: its agent there has the offered value, not the
     // source's own.
     cb.call(method::SESSION_PROMPT, prompt(&id, "p-env", &format!("env: {NAME}"))).await;
@@ -595,16 +607,6 @@ async fn a_manifest_chat_moves_over_the_hub_with_its_checkout_env_ask_and_offere
     assert_eq!(left["movedTo"]["host"], b.name, "{kept}");
     assert_eq!(left["movedTo"]["cwd"], there.to_string_lossy().as_ref(), "{kept}");
 
-    // Nowhere else: not the hub's messages, not the relay's bytes, no file of either machine
-    // (both homes are this process's HOME; the stores and the CLI's home are in the scratch),
-    // and not either hub's log.
-    assert!(!carried.is_empty() && !carried.holds(SECRET), "a hub message carried the value");
-    assert!(!wire.is_empty() && !wire.holds(SECRET), "the relay carried the value in the clear");
-    for dir in [home.as_path(), scratch.path()] {
-        let held = files_holding(dir, SECRET.as_bytes());
-        assert!(held.is_empty(), "the offered value reached disk: {held:?}");
-    }
-    assert!(!log.is_empty() && !log.holds(SECRET), "a hub logged the value");
     for m in [&a, &b] {
         eprintln!("{} done", m.name);
     }
