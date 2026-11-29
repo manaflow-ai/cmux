@@ -28,11 +28,8 @@ public struct KeyBarClipping: Sendable {
     }
 }
 
-/// What the bottom dock shows. The key row is on demand: it rides the soft
-/// keyboard, as an iOS input accessory row does (Blink, Termius, the system
-/// keyboard's own bars), and is gone while the keyboard is down or a hardware
-/// keyboard replaced it. It used to show keyboard up or down (classic's dock;
-/// Leo, 2026-11-23: "why are those things always showing?"). The composer is
+/// What the bottom dock shows. The key row shows keyboard up or down (classic's
+/// dock; #53325 made it ride the soft keyboard only, taken back 2026-11-29). The composer is
 /// open by default and can be closed with the compose key; Hide Toolbar takes
 /// both away (and the keyboard) until the next terminal tap.
 public struct TerminalDockVisibility: Equatable, Sendable {
@@ -49,33 +46,16 @@ public struct TerminalDockVisibility: Equatable, Sendable {
     public var chromeHidden = false
     public var composerPresented = true
     public var softKeyboard: SoftKeyboard = .none
-    /// The composer is in use (`ComposerTuck`): it has focus, or holds a draft while the
-    /// terminal does not.
-    public var composerInUse = false
-    /// The harness on screen asks a question the person must answer (`harness_tuck`'s
-    /// `prompt`): nothing tucks, its arrows and Return stay at hand.
-    public var harnessPrompt = false
-    public var tuck: ComposerTuck = .both
 
-    public init(chromeHidden: Bool = false, composerPresented: Bool = true, softKeyboard: SoftKeyboard = .none,
-                composerInUse: Bool = false, harnessPrompt: Bool = false, tuck: ComposerTuck = .both) {
+    public init(chromeHidden: Bool = false, composerPresented: Bool = true, softKeyboard: SoftKeyboard = .none) {
         self.chromeHidden = chromeHidden
         self.composerPresented = composerPresented
         self.softKeyboard = softKeyboard
-        self.composerInUse = composerInUse
-        self.harnessPrompt = harnessPrompt
-        self.tuck = tuck
     }
 
-    /// Only over a docked soft keyboard: tapping the terminal raises the
-    /// keyboard and the row with it. While the composer is in use the row
-    /// tucks away (`ComposerTuck`), unless the harness asks a question.
-    public var showsKeyRow: Bool {
-        !chromeHidden && softKeyboard == .shown && !(tuck.tucksKeys && composerInUse && !harnessPrompt)
-    }
-
-    /// Whether the harness's status rows tuck under the composer.
-    public var tucksHarnessRows: Bool { tuck.tucksChrome && composerInUse && !harnessPrompt && !chromeHidden && composerPresented }
+    /// Always, keyboard up or down, until Hide Toolbar (classic's dock, as before #53325;
+    /// Leo, 2026-11-29: "the old version showed it when teh keyboard was down").
+    public var showsKeyRow: Bool { !chromeHidden }
     public var showsComposer: Bool { !chromeHidden && composerPresented }
 
     /// A will-show or will-change-frame notification's end frame height (pt
@@ -161,7 +141,13 @@ public struct TerminalDockMetrics: Sendable {
     /// rest the PTY's rows are measured against; counting it would resize the
     /// PTY each time the keyboard came or went.
     public func restingStackHeight(lineHeight: CGFloat, visibility: TerminalDockVisibility) -> CGFloat {
-        visibility.showsComposer ? restingComposerHeight(lineHeight: lineHeight) : 0
+        var height: CGFloat = 0
+        if visibility.showsKeyRow { height += Self.keyRowHeight }
+        if visibility.showsComposer {
+            height += restingComposerHeight(lineHeight: lineHeight)
+            if visibility.showsKeyRow { height += Self.keyRowGap }
+        }
+        return height
     }
 }
 

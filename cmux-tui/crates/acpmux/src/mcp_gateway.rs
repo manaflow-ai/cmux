@@ -1152,9 +1152,10 @@ impl Chat {
                 chat.forget_list();
             }
         });
-        let server = Arc::new(Server::spawn(&kept.launch, &self.scope, on_list_changed).with_context(|| {
-            format!("starting {} for {}", kept.launch.command.display(), self.id)
-        })?);
+        let server =
+            Arc::new(Server::spawn(&kept.launch, &self.scope, on_list_changed).with_context(
+                || format!("starting {} for {}", kept.launch.command.display(), self.id),
+            )?);
         if !for_initialize {
             let params = kept.initialize.unwrap_or_else(|| {
                 json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "acpmux", "version": env!("CARGO_PKG_VERSION")}})

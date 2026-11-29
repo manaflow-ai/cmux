@@ -2,8 +2,8 @@
   "files": [
     {
       "path": "commands.rs",
-      "sha256": "8349fb5c9876c0c6e0ed75ce88795a2475980727c22dfce24c4fe7173a42847f",
-      "size": 247811
+      "sha256": "5437621bac85f3466e6fe5a8befb7ccfeabfaa6e10d3fb2cd8dc89f06dabb321",
+      "size": 248246
     },
     {
       "path": "events.rs",
@@ -12,8 +12,8 @@
     },
     {
       "path": "metadata.rs",
-      "sha256": "db55b3909a5e6a395cb36e006af7e3a4bdeb80c60d639fda19a1a8e7a9f188ba",
-      "size": 110081
+      "sha256": "d703445c249829743f1881a2405ea0d3eec894eb1f0701ec076cd4a65cb4accb",
+      "size": 110312
     },
     {
       "path": "mod.rs",
@@ -27,7 +27,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "8d0ca9c6b5be2f6d87167ae8db85ff9ce8fc2f6abbf06c1242c22d3be03a73ef",
+  "ir_sha256": "9a22d96028a31329d21f4ce8e3db7d0d22bb4746ace85b4cbf108bb731b01f07",
   "language": "rust",
   "mux_protocol": 12,
   "schema_version": 2
