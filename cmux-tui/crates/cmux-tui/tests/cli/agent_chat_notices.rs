@@ -414,11 +414,14 @@ fn a_killed_agent_posts_one_notice_and_dedupes_after_daemon_restart() {
 
     // Let the notices watch observe the target chat before its agent is killed. The marker's
     // later notice drains all preceding session changes from the same watch.
+    eprintln!("DIAG step: marker before kill");
     marker.prompt(&marker_session, "marker before kill");
+    eprintln!("DIAG prompted: marker before kill");
     notice(&daemon, marker_surface, |row| {
         row["body"].as_str().is_some_and(|body| body.contains("marker before kill"))
     });
 
+    eprintln!("DIAG kill");
     let killed = acpmux.prompt_then_kill_agent(&session);
     assert!(killed.get("error").is_some(), "the killed turn unexpectedly answered: {killed}");
     let first = {
@@ -450,7 +453,9 @@ fn a_killed_agent_posts_one_notice_and_dedupes_after_daemon_restart() {
 
     // A later chat change drains the watch, so a second dead-agent notice cannot hide behind the
     // first one before the count is checked.
+    eprintln!("DIAG step: marker before restart");
     marker.prompt(&marker_session, "marker before restart");
+    eprintln!("DIAG prompted: marker before restart");
     notice(&daemon, marker_surface, |row| {
         row["body"].as_str().is_some_and(|body| body.contains("marker before restart"))
     });
@@ -461,8 +466,11 @@ fn a_killed_agent_posts_one_notice_and_dedupes_after_daemon_restart() {
         target_errors(&daemon)
     );
 
+    eprintln!("DIAG restart: {:?}", all_notices(&daemon));
     restart(&daemon);
+    eprintln!("DIAG step: marker after restart");
     marker.prompt(&marker_session, "marker after restart");
+    eprintln!("DIAG prompted: marker after restart");
     notice(&daemon, marker_surface, |row| {
         row["body"].as_str().is_some_and(|body| body.contains("marker after restart"))
     });
