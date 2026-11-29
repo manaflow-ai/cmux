@@ -109,8 +109,6 @@ public final class LiveCoordinator {
     /// The focused Mac's theme and wallpaper for the chrome (ask-87d30da8e5).
     @ObservationIgnored let appearance = MacAppearanceFeed()
     #if canImport(CmuxMobileLinkFFI)
-    /// Other devices waiting for a linked Mac's Allow, answered from this phone (ask-45c37458ea).
-    public let pairRequests = MacPairRequests()
     /// Each Mac's one-request catch-up cursors (`LiveCoordinator+CatchUp.swift`, off by default).
     @ObservationIgnored let catchUps = MacCatchUps()
     #endif
@@ -1444,9 +1442,6 @@ public final class LiveCoordinator {
         updateNetworkReturnWatch()
         discovery.pause()
         presence?.backgrounded = true
-        #if canImport(CmuxMobileLinkFFI)
-        pairRequests.background()
-        #endif
         // The cache's writes are spaced out (`LiveSnapshotStore.minimumWriteInterval`); the
         // app may be suspended or killed from here, so what the phone shows now goes to disk now.
         if snapshotSavePending {
@@ -1556,7 +1551,6 @@ public final class LiveCoordinator {
         // How long iOS kept the app away decides whether the links are kept (LinkMachine.shortSuspend).
         for session in sessions.values { session.link.send(away.map { .resumed(after: $0) } ?? .resume) }
         #if canImport(CmuxMobileLinkFFI)
-        pairRequests.foreground()
         catchUpOnForeground()
         #endif
     }

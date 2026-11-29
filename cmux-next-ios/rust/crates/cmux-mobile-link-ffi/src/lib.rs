@@ -39,7 +39,6 @@ pub mod local_link;
 mod mac_reachability;
 mod mac_screen;
 mod mailbox_client;
-mod pair_requests;
 mod read_store;
 mod relay_hold;
 mod row_layout;
