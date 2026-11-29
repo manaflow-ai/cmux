@@ -484,6 +484,14 @@ jobs:
       - name: Check the signed set
         run: python3 scripts/ci/cmux_tui_team_sign.py verify team-signed
 
+      # A zstd copy of each signed file beside it (cmux about 211 MB to 73 MB), named in
+      # completion.json; `cmux app try` reads it and falls back to the plain file.
+      - name: Pack the signed set (zstd copies)
+        run: |
+          set -euo pipefail
+          command -v zstd >/dev/null || bash scripts/ci/apt-retry.sh -y -qq zstd >/dev/null || true
+          python3 scripts/ci/cmux_tui_team_sign.py pack team-signed
+
       # Write-once: the signed files by their own sha256, then completion.json. A completion.json
       # another run of the same key wrote first (exit 3) stands; that run's files are its own.
       - name: Upload the signed set, completion.json last

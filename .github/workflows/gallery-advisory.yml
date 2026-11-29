@@ -561,6 +561,7 @@ jobs:
         working-directory: cmux-tui
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           timeout 900 cargo build --locked --release -p cmux-shotdiff --bin cmux-shotdiff
           mkdir -p "$RUNNER_TEMP/baseline"
           python3 ../scripts/ci/visual_baseline.py measure --review "$RUNNER_TEMP/receipt/gallery-review.json" \

@@ -83,3 +83,13 @@ actor MacTeamAuthOwner: InstallAuthTransport {
         return Data(base64Encoded: base)
     }
 }
+
+/// The decoder CmuxInstallAuthCore lent this owner until the Mac stopped linking it (#57047); CmuxNextCloud's
+/// InstallSigners.swift brought only the encoder (`Data.base64URLEncoded`).
+fileprivate extension Data {
+    init?(base64URLEncoded text: String) {
+        var base = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while base.count % 4 != 0 { base += "=" }
+        self.init(base64Encoded: base)
+    }
+}

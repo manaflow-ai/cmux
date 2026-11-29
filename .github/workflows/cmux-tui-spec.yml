@@ -601,19 +601,25 @@ jobs:
 
       - name: Protocol changes need compat rules
         working-directory: cmux-tui
-        run: cargo run --locked -p cmux-api-compat --bin api-compat-check
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo run --locked -p cmux-api-compat --bin api-compat-check
 
       # acpmux's wire is an ABI too (hq RFD 0178): breaks need a rule in
       # crates/acpmux/spec/acpmux-abi.compat.json. Reads the committed IR, no acpmux build.
       - name: acpmux protocol changes need compat rules
         working-directory: cmux-tui
-        run: cargo run --locked -p cmux-api-compat --bin api-compat-check -- --acpmux
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo run --locked -p cmux-api-compat --bin api-compat-check -- --acpmux
 
       # spec/api-registry.json: one row per daemon surface (hq RFD versioned-method-registry).
       # Fails when a spec's methods drift from its row or a method-list spec has no row.
       - name: Every daemon surface is in the API registry
         working-directory: cmux-tui
-        run: cargo run --locked -p cmux-api-compat --bin api-compat-check -- --registry
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo run --locked -p cmux-api-compat --bin api-compat-check -- --registry
 
   # spec/acpmux-protocol.json is generated from acpmux's protocol registry, and
   # webviews' build generates its TS types from that committed IR. Only
@@ -760,6 +766,7 @@ jobs:
         run: |
           set -o pipefail
           log="$RUNNER_TEMP/acpmux-protocol-tests.log"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           if ! cargo test --locked -p acpmux --lib -- protocol:: 2>&1 | tee "$log"; then
             # A stale Cargo.lock is named as such, not as a failed test (cargo-locks.py explain).
             if python3 ../scripts/cmux-next/cargo-locks.py explain "$log"; then exit 1; fi
@@ -1200,6 +1207,7 @@ jobs:
           # With no --measures the home only lists its rows and times nothing, so optimizing it
           # bought nothing, and the release build was a second full build of acpmux and every
           # dependency beside the test step's; under the test profile it reuses the test step's build.
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo bench -q --profile test --locked -p acpmux -p acpmux-book -p acpmux-build-id -p acpmux-client \
             -p acpmux-core -p acpmux-list-types --bench v2 -- --output "$output"
           python3 - "$output" <<'PY'
@@ -1474,6 +1482,7 @@ jobs:
           SIM_SEED_BASE: "0"
         run: |
           set -o pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test --locked -p acpmux --features sim --test sim -- --nocapture 2>&1 | tee "$RUNNER_TEMP/sim.log"
           grep -E '^sim: ' "$RUNNER_TEMP/sim.log" >> "$GITHUB_STEP_SUMMARY" || true
 
@@ -1483,7 +1492,9 @@ jobs:
       - name: cargo clippy -p acpmux --features sim --test sim
         if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui
-        run: cargo clippy --locked -p acpmux --features sim --test sim -- --cap-lints warn
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo clippy --locked -p acpmux --features sim --test sim -- --cap-lints warn
 
       - name: Record this green result for its input tree
         if: ${{ success() && steps.tree.outputs.hit != 'true' }}
@@ -1589,6 +1600,7 @@ jobs:
           CARRIER_SIM_SEED_BASE: "0"
         run: |
           set -o pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test --locked -p cmux-remote --test carrier_sim -- --nocapture 2>&1 | tee "$RUNNER_TEMP/sim.log"
           grep -E '^sim: ' "$RUNNER_TEMP/sim.log" >> "$GITHUB_STEP_SUMMARY" || true
 
@@ -1740,13 +1752,16 @@ jobs:
       - name: Build cmux-remote-web for wasm32
         if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui
-        run: cargo build --locked --target wasm32-unknown-unknown -p cmux-remote-web
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo build --locked --target wasm32-unknown-unknown -p cmux-remote-web
 
       # The measurement RFD 0083 slice 1 tracks: what a browser tab downloads for the T2 client.
       - name: Report the release wasm size
         if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui
         run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --locked --release --target wasm32-unknown-unknown -p cmux-remote-web
           w=target/wasm32-unknown-unknown/release/cmux_remote_web.wasm
           echo "cmux-remote-web release wasm: $(stat -c %s "$w") bytes, $(gzip -9c "$w" | wc -c) gzip -9" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -1827,7 +1842,9 @@ jobs:
       - name: cargo test -p cmux-remote-web
         if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui
-        run: cargo test --locked -p cmux-remote-web
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test --locked -p cmux-remote-web
 
       # The same handshake from a real browser: the release wasm, bound by wasm-bindgen at the
       # Cargo.lock version, loads in Playwright's Chromium and talks to examples/ws_daemon.rs.
@@ -1835,6 +1852,7 @@ jobs:
         if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui
         run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           rustup target add wasm32-unknown-unknown
           v="$(awk '/^name = "wasm-bindgen"$/{getline; sub(/version = /,""); gsub(/"/,""); print; exit}' Cargo.lock)"
           cargo install --locked wasm-bindgen-cli --version "$v"
@@ -2250,7 +2268,9 @@ jobs:
       - name: visible-only draw ratchet
         if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' }}
         working-directory: cmux-tui
-        run: cargo run -q --locked -p cmux-source-scan -- visible-only "$GITHUB_WORKSPACE"
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo run -q --locked -p cmux-source-scan -- visible-only "$GITHUB_WORKSPACE"
 
       # The panic ratchet (plans/cmux-next/rust-panic-free.md) on the same packages:
       # their production targets with the ratchet's lints, judged against the baseline
@@ -2363,6 +2383,7 @@ jobs:
           fi
           cd cmux-tui
           log="$RUNNER_TEMP/cmux-host-identity-tests.log"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test --locked -p cmux-host --lib identity 2>&1 | tee "$log"
           if ! grep -qE 'test result: ok\. [1-9][0-9]* passed' "$log"; then
             echo "::error title=Cloud host identity tests::identity selected no test"

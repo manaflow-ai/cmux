@@ -61,7 +61,9 @@ env:
 jobs:
   pair-e2e:
     if: github.repository == 'manaflow-ai/cmux'
-    environment: cmux-next-vm-image-dev
+    environment:
+      name: cmux-next-vm-image-dev
+      deployment: false
     # An ephemeral Blacksmith macOS 26 VM from the declared pool, as cloud-rd-link-readback.yml.
     runs-on: ${{ fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 150

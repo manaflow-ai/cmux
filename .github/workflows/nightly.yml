@@ -7453,7 +7453,7 @@ jobs:
     # The split builder's environment: no signing secret (the store key below is not passed).
     environment:
       name: ${{ github.ref == 'refs/heads/nightly-next' && 'artifacts' || '' }}
-      deployment: false
+      deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || startsWith(needs.pick-nightly-next-signer.outputs.hedge_pin, '["glaeda-trusted-next-signing",') && fromJSON(needs.pick-nightly-next-signer.outputs.hedge_pin) || 'glaeda-trusted-next-signing' }}
     timeout-minutes: 90
     permissions:

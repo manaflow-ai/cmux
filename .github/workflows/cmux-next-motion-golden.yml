@@ -121,6 +121,7 @@ jobs:
             exit 0
           fi
           [[ "$rc" == 0 ]] || { echo "::error::could not start the golden interactions: $(tail -n 1 "$err")"; exit 1; }
+          echo "started the golden interactions as $used"
           query="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote("branch:" + sys.argv[1]))' "$BRANCH")"
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/cmux-next-frame-pacing.yml?query=$query"
           echo "::notice title=Golden interactions::Started on $BRANCH (warning only): $url"

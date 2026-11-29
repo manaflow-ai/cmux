@@ -143,7 +143,9 @@ jobs:
 
       - name: Rust tests (fixtures included)
         working-directory: cmux-tui
-        run: cargo test --locked -p cmux-terminal-sizing -p cmux-mobile-core -p cmux-mobile-ffi -p cmux-cloud-wire
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test --locked -p cmux-terminal-sizing -p cmux-mobile-core -p cmux-mobile-ffi -p cmux-cloud-wire
 
   apple:
     name: apple (xcframework, Swift tests)
@@ -496,6 +498,7 @@ jobs:
       - name: Install cargo-ndk and Gradle
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
           zip="$RUNNER_TEMP/gradle-$GRADLE_VERSION-bin.zip"
           curl --proto '=https' --tlsv1.2 -fsSL -o "$zip" \
@@ -508,6 +511,7 @@ jobs:
         working-directory: cmux-tui
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --locked -p "$CMUX_MOBILE_FFI_CRATE" --lib
           out="$RUNNER_TEMP/uniffi-kotlin"
           rm -rf "$out"
@@ -522,6 +526,7 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo ndk -t arm64-v8a -t x86_64 --platform "$ANDROID_PLATFORM" -o "$RUNNER_TEMP/jniLibs" \
             build --locked --release -p "$CMUX_MOBILE_FFI_CRATE" --lib
           find "$RUNNER_TEMP/jniLibs" -type f -name '*.so' -print
