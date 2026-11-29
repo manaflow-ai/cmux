@@ -154,7 +154,16 @@ jobs:
       # (SEED_POOL_1..3, SEED_TRUSTED_POOL and its extra roots there), in
       # that order: {"include": [{"pool": ...}, {"pool": ..., "root": "2"}]}.
       matrix: ${{ fromJSON(needs.decide.outputs.matrix) }}
-    runs-on: ${{ matrix.pool }}
+    # Leo, 2026-11-29: single-label runners must not take over whole machines
+    # (mac-runner-forward). With CI_SEED_TRUSTED_SLOT set, the trusted pool's
+    # seed (mostly waiting: 0.3 cores p50) runs on a runner slot on a Linux
+    # controller host (cmuxterm-hq build-fleet/runner-slots, RFD 0030), whose
+    # slots grant its steps only to Macs carrying their --job-label (say
+    # trusted-main), booked by cores beside the Mac's other steps. The
+    # container line marks the job for the slot's hook; no image is pulled.
+    # Unset (the default), every pool runs exactly as before.
+    container: ${{ matrix.pool == vars.CI_SEED_TRUSTED_POOL && vars.CI_SEED_TRUSTED_SLOT != '' && 'ubuntu:24.04' || '' }}
+    runs-on: ${{ matrix.pool == vars.CI_SEED_TRUSTED_POOL && vars.CI_SEED_TRUSTED_SLOT || matrix.pool }}
     # Two lanes per pool, one seed at a time in each, and never
     # cancel-in-progress. main takes several merges an hour and a cold seed
     # takes 15-20 minutes on Blacksmith (about an hour on the trusted pool), so
@@ -276,7 +285,9 @@ jobs:
       # seed and any a job used lately (seed_derived_data.LOCAL_KEEP,
       # LOCAL_USED_SECONDS), whatever the disk holds.
       - name: Keep seeds on a trusted Mac
-        if: matrix.pool == vars.CI_SEED_TRUSTED_POOL && contains(format(' {0} ', vars.CI_SEED_KEEP_LOCAL_RUNNERS), format(' {0} ', runner.name))
+        # Not on a runner slot: runner.name there is the slot's, and the Mac
+        # the slot grants also runs other steps beside the seed.
+        if: matrix.pool == vars.CI_SEED_TRUSTED_POOL && vars.CI_SEED_TRUSTED_SLOT == '' && contains(format(' {0} ', vars.CI_SEED_KEEP_LOCAL_RUNNERS), format(' {0} ', runner.name))
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -329,13 +340,22 @@ jobs:
         id: product-key
         run: python3 scripts/ci/reuse_app_host_products.py key "$CMUX_COMPILE_ADMISSION_DERIVED_DATA"
 
+      # On a runner slot hashFiles reads the slot host's workspace, which has no
+      # checkout (the steps run on the Mac), so this step hashes the same two
+      # files the way hashFiles does (sha256 over each file's sha256) and the
+      # key stays the one compile admission reads.
+      - name: Hash Swift package inputs (runner slot)
+        id: spm-key
+        if: matrix.pool == vars.CI_SEED_TRUSTED_POOL && vars.CI_SEED_TRUSTED_SLOT != ''
+        run: python3 scripts/ci/hash_files.py cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved scripts/ci/swiftpm-cache-layout --github-output "$GITHUB_OUTPUT"
+
       - name: Cache Swift packages
         id: swift-package-cache
         uses: ./.github/actions/cache-restore
         with:
           backend: ${{ vars.CI_CACHE_BACKEND || 'r2' }}
           path: .ci-source-packages
-          key: spm-${{ hashFiles('cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'scripts/ci/swiftpm-cache-layout') }}
+          key: spm-${{ steps.spm-key.outputs.hash || hashFiles('cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'scripts/ci/swiftpm-cache-layout') }}
           restore-keys: spm-
 
       - name: Sanitize Swift package cache
@@ -411,7 +431,7 @@ jobs:
         with:
           backend: ${{ vars.CI_CACHE_BACKEND || 'r2' }}
           path: .ci-source-packages
-          key: spm-${{ hashFiles('cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'scripts/ci/swiftpm-cache-layout') }}
+          key: spm-${{ steps.spm-key.outputs.hash || hashFiles('cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'scripts/ci/swiftpm-cache-layout') }}
 
       - name: Stage SwiftPM manifest cache
         id: swiftpm-manifest-stage

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Compile admission may start from the nightly seed's DerivedData, never be judged by it."""
+import hashlib
 import json
 import os
 import re
@@ -977,7 +978,9 @@ class Wiring(unittest.TestCase):
         # arriving faster than a seed builds; see the comment beside it.
         self.assertIs(workflow["jobs"]["seed"]["concurrency"]["cancel-in-progress"], False)
         # One group per pool: a seed is only useful to admission on that pool.
-        self.assertIn(workflow["jobs"]["seed"]["runs-on"].strip("${} "), workflow["jobs"]["seed"]["concurrency"]["group"])
+        # The trusted pool's runner slot (CI_SEED_TRUSTED_SLOT) keeps its pool's group.
+        self.assertTrue(workflow["jobs"]["seed"]["runs-on"].endswith("|| matrix.pool }}"))
+        self.assertIn("matrix.pool", workflow["jobs"]["seed"]["concurrency"]["group"])
 
         seeder = steps("seed-derived-data.yml", "seed")
         resolve_at, _ = named(seeder, "Resolve Swift packages")
@@ -1025,13 +1028,14 @@ class Wiring(unittest.TestCase):
         # a layout change invalidates both keys together.
         _, seed_spm = named(seeder, "Cache Swift packages")
         _, admission_spm = named(steps("ci-macos.yml", "macos-compile-admission"), "Cache Swift packages")
-        self.assertEqual(seed_spm["with"]["key"], admission_spm["with"]["key"])
+        # The slot route hashes the same files in a step (hashFiles sees no checkout there).
+        self.assertEqual(seed_spm["with"]["key"], admission_spm["with"]["key"].replace("${{ hashFiles(", "${{ steps.spm-key.outputs.hash || hashFiles(", 1))
 
     def test_every_pool_admission_compiles_on_gets_a_seed_of_its_width(self):
         """Pull-request admission runs on the 6 or 12 vCPU macOS 26 pool, and a
         seed only serves the width it was built at, so both pools seed."""
         job = load("seed-derived-data.yml")["jobs"]["seed"]
-        self.assertEqual(job["runs-on"], "${{ matrix.pool }}")
+        self.assertEqual(job["runs-on"], "${{ matrix.pool == vars.CI_SEED_TRUSTED_POOL && vars.CI_SEED_TRUSTED_SLOT || matrix.pool }}")
         self.assertIs(job["strategy"]["fail-fast"], False)
         context = github_context("push", MACOS_RUNNER_PR="blacksmith-6vcpu-macos-26")
         pools = {evaluate(pool, context) for pool in seed_pools()}
@@ -1798,6 +1802,38 @@ class PruneLocal(unittest.TestCase):
         self.assertEqual(self.left(), ["s0"])
         self.assertEqual(list((self.cache / seed.USED_MARKS).iterdir()), [])
 
+
+
+class SeedOnRunnerSlotTest(unittest.TestCase):
+    """Leo, 2026-11-29: single-label runners must not take over whole machines (mac-runner-forward,
+    Leo-Ask-Trace ask-ec6d939bba). CI_SEED_TRUSTED_SLOT moves only the trusted pool's seed onto a runner slot."""
+
+    def test_only_the_trusted_pool_moves_and_only_when_the_slot_is_set(self):
+        job = load("seed-derived-data.yml")["jobs"]["seed"]
+        slot = "matrix.pool == vars.CI_SEED_TRUSTED_POOL && vars.CI_SEED_TRUSTED_SLOT"
+        self.assertEqual(job["runs-on"], "${{ " + slot + " || matrix.pool }}")
+        self.assertEqual(job["container"], "${{ " + slot + " != '' && 'ubuntu:24.04' || '' }}")
+        self.assertNotIn("hashFiles", json.dumps(job, sort_keys=True).replace("steps.spm-key.outputs.hash || hashFiles", ""))
+        seeder = steps("seed-derived-data.yml", "seed")
+        _, keep = named(seeder, "Keep seeds on a trusted Mac")
+        self.assertIn("vars.CI_SEED_TRUSTED_SLOT == ''", keep["if"])  # runner.name there is the slot's
+        hash_at, hash_step = named(seeder, "Hash Swift package inputs (runner slot)")
+        cache_at, _ = named(seeder, "Cache Swift packages")
+        self.assertLess(hash_at, cache_at)
+        self.assertEqual(hash_step["if"], slot + " != ''")
+
+    def test_hash_files_matches_github_hash_files(self):
+        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import hash_files
+
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = Path(tmp, "a"), Path(tmp, "b")
+            a.write_bytes(b"one\n")
+            b.write_bytes(b"two\n")
+            want = hashlib.sha256(hashlib.sha256(b"one\n").digest() + hashlib.sha256(b"two\n").digest()).hexdigest()
+            self.assertEqual(hash_files.hash_files([str(a), str(b), str(Path(tmp, "missing")), tmp]), want)
+            self.assertEqual(hash_files.hash_files([str(Path(tmp, "missing"))]), "")
+        # main's trusted seed (job 141256436114, 2026-11-29) restored spm-45eabf25...: the same files, the same digest.
 
 if __name__ == "__main__":
     unittest.main()
