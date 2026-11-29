@@ -65,13 +65,10 @@ const summary: AcpmuxRow = {
 
 const arm = (name: string | undefined) => {
   if (name)
-    (
-      globalThis as { cmuxExperiments?: Record<string, string> }
-    ).cmuxExperiments = { "turn-fold-steered": name };
+    (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "turn-fold-steered": name };
 };
 afterEach(() => {
-  delete (globalThis as { cmuxExperiments?: Record<string, string> })
-    .cmuxExperiments;
+  delete (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments;
 });
 
 const live = (rows: AcpmuxRow[]) =>
@@ -80,10 +77,8 @@ const live = (rows: AcpmuxRow[]) =>
     working: true,
     turnStartedAtMs: T,
   });
-const ended = (rows: AcpmuxRow[]) =>
-  turnView([...rows, summary], new Set(), { now: T + 101_000, working: false });
-const headers = (rows: AcpmuxRow[]) =>
-  rows.filter((row) => row.kind === "worked");
+const ended = (rows: AcpmuxRow[]) => turnView([...rows, summary], new Set(), { now: T + 101_000, working: false });
+const headers = (rows: AcpmuxRow[]) => rows.filter((row) => row.kind === "worked");
 
 /// Leo's case: two steers into silence, the agent working on.
 const silent = (done: boolean): AcpmuxRow[] => [
@@ -93,18 +88,14 @@ const silent = (done: boolean): AcpmuxRow[] => [
   call("docs", T + 50_000),
   steer("s2", T + 81_000, "and check the nightly"),
   call("gh", T + 85_000, done ? "completed" : "in_progress"),
-  ...(done
-    ? [reply("a1", T + 98_000, "Done: grid, docs, nightly green.")]
-    : []),
+  ...(done ? [reply("a1", T + 98_000, "Done: grid, docs, nightly green.")] : []),
 ];
 
 test("umbrella: two steers into silence draw one Working for over the whole turn, each steer in place", () => {
   arm("umbrella");
   const rows = live(silent(false));
   const ids = rows.map((row) => row.id);
-  expect(headers(rows).map((row) => [row.id, row.turnPhase])).toEqual([
-    ["worked-p1", "running"],
-  ]);
+  expect(headers(rows).map((row) => [row.id, row.turnPhase])).toEqual([["worked-p1", "running"]]);
   expect(ids).toContain("s1");
   expect(ids).toContain("s2");
   expect(ids.indexOf("s1")).toBeLessThan(ids.indexOf("s2"));
@@ -142,10 +133,7 @@ test("umbrella: a steer after a reply still splits, the reply in sight above it"
   ]);
   const ids = rows.map((row) => row.id);
   // s1 follows a reply: a fold of its own; s2 came into silence after it: no third.
-  expect(headers(rows).map((row) => row.id)).toEqual([
-    "worked-p1",
-    "worked-s1",
-  ]);
+  expect(headers(rows).map((row) => row.id)).toEqual(["worked-p1", "worked-s1"]);
   expect(ids.indexOf("r1")).toBeLessThan(ids.indexOf("s1"));
   expect(ids).toContain("s2");
 });
