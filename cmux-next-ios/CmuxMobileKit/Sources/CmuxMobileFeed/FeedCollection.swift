@@ -120,8 +120,24 @@ final class FeedCollectionView: UITableView {
                 MainActor.assumeIsolated { self?.onWidthChange?(width) }
             }
         }
+        #if DEBUG
+        // The shift probe tells the table's own offset moves (estimate swaps) from the scroll's.
+        FeedShiftProbe.shared.tableLayout { super.layoutSubviews() }
+        #else
         super.layoutSubviews()
+        #endif
     }
+
+    #if DEBUG
+    // The shift probe's stacks (FEED-15 red: the probe only, no change to the list).
+    override var contentSize: CGSize {
+        didSet { FeedShiftProbe.shared.sizeSet(from: oldValue.height, to: contentSize.height, in: self) }
+    }
+
+    override var contentOffset: CGPoint {
+        didSet { FeedShiftProbe.shared.offsetSet(from: oldValue.y, to: contentOffset.y, in: self) }
+    }
+    #endif
 }
 
 @MainActor
@@ -190,6 +206,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private var everShown: Set<String> = []
     /// Snapshots applied (tests and the rig read it).
     private(set) var applyCount = 0
+    /// FEED-15 red: the kit tests' seam, with no behind it here (the list before FEED-15).
+    var keepsReaderInLayout = true
     /// Event rows whose height the table asked for (`heightForRowAt`).
     private(set) var heightQueries = 0
     /// Event rows whose estimate the table asked for (`estimatedHeightForRowAt`).
@@ -584,6 +602,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // jump's animation short wherever it was (the pill then left the person mid-list).
         // A fold line's toggle keeps no anchor either: its rows come and go below it, under the table's animation.
         let anchor = syncAtTop() || jumpingToTop || animated ? nil : visibleAnchor()
+        #if DEBUG
+        FeedShiftProbe.shared.did("apply +\(plan.inserted.count) re\(plan.reconfigure.count)\(plan.orderChanged ? " order" : "")\(anchor == nil ? " no anchor" : "")\(animated ? " animated" : "")\(mounted != nil ? " relayout" : "")")
+        #endif
         let previousOrder = shownOrder
         let previousSet = shownSet
         shownOrder = next.map(\.id)
@@ -1233,7 +1254,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         #if DEBUG
         jumpTrace.append(String(format: "%.2f ", CACurrentMediaTime()) + line())
         if jumpTrace.count > 40 { jumpTrace.removeFirst(jumpTrace.count - 40) }
-        collectionView?.accessibilityValue = jumpTrace.joined(separator: "\n")
+        collectionView?.accessibilityValue = jumpTrace.joined(separator: "\n") + FeedShiftProbe.shared.stackText
         #endif
     }
 
