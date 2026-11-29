@@ -740,6 +740,28 @@
   --glass-rim-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--glass-edge) !important;
 }
 
+/* GLASS SCRIM: what sits between a modal dialog and the page it covers. It belongs to the glass
+   material and is not a second one: no fill, no rim, no shadow, only the page behind the dialog
+   blurred at the lens radius. The dialog itself stays on .ui-glass. The Models dialog uses it
+   (#54956's blurred backdrop, which #57226 moved to ui/). */
+/* A dialog backdrop that blurs the page behind it (Dialog backdropClassName="ui-glass-scrim"), clear under Reduce transparency. */
+.ui-glass-scrim {
+  -webkit-backdrop-filter: var(--ds-glass-lens-blur);
+  backdrop-filter: var(--ds-glass-lens-blur);
+}
+
+:root[data-reduce-transparency] .ui-glass-scrim {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .ui-glass-scrim {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
 /* GLASS ENGINE (ui/glass/engine/, opt-in: the Debug choice Liquid Glass > Glass Engine, or the
    glass-engine experiment). While it draws (data-glass-engine-draws, set with data-glass-lens), the
    canvas adds the theme surface under each glass only where the wallpaper under it would fight the
