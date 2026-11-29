@@ -15,9 +15,17 @@ name: cmux ios verify (auto)
 #   (quota-goblin-N[bot], which the gate trusts; github-actions[bot] it does not), and ios_verify.py reruns
 #   `ios fast verdict status`, which reads it. A head ios_verify.py's flows do not reach exits at the plan.
 #
-# One run per head: only opened and synchronize request one (a label, an edit, ready_for_review or reopened never
-# do), a ready-to-land head gets one too, and a newer head's run cancels the older one's (the fleet
-# steps keep their own per-head keys, ios-verify-PR-HEAD12-..., so a rerun reuses them). The gate is unchanged:
+# One run per landing attempt (heavy-at-land, scripts/ci/head_tier.py CI_HEAVY_AT_LAND): only the `labeled` event that
+# hands the pull request to land, adding ready-to-land (land-judge pulses it at the head it lands) or full-ci (a lane
+# VM's handoff), requests one, at that head; a push, an edit, ready_for_review, reopened or any other label never
+# does. That is the event pr-pipeline.yml's ios fast verdict runs on, so the proof and the verdict it gates start
+# together and nothing waits longer. Every opened and synchronize head requested one before: in 6 h to 11-29 03Z,
+# 682 heads requested a verify while 130 heads ran the ios fast verdict, and the workflow spent about 50k runner-min
+# a day (12% of all), most of it on heads a newer push replaced before land read a record there. Leo, 2026-11-21:
+# "de facto, im asking for 99% fewer minutes of ci time, period." vars.CI_IOS_VERIFY_AT_LAND=0 (or
+# CI_HEAVY_AT_LAND=0) requests one on every opened and synchronize head again, and no label event does.
+# A newer request's run cancels the older one's (the fleet steps keep their own per-head keys,
+# ios-verify-PR-HEAD12-..., so a rerun reuses them). The gate is unchanged:
 # vars.CI_IOS_VERIFY_PROOF=0 still turns the requirement off, and vars.CI_IOS_VERIFY_AUTO=0 turns this off.
 # The push on this file's own path registers it, so the first dispatch does not 404
 # (tests/test_ci_workflows_registered.py).
@@ -35,7 +43,7 @@ run-name: ${{ github.event_name == 'workflow_dispatch' && format('cmux ios verif
 on:
   pull_request:
     branches: [feat-cmux-next]
-    types: [opened, synchronize]
+    types: [opened, synchronize, labeled]
     # A superset of cmux-next-ios/FlowSuite/flows.json's compile paths and flow paths (the Rust crates it builds
     # through the FFI closure); ios_verify.py's own selection decides, and a head it does not reach stops at the plan.
     paths:
@@ -70,14 +78,16 @@ permissions: {}
 jobs:
   request:
     name: request cmux ios verify
-    if: ${{ github.event_name == 'pull_request' && github.repository == 'manaflow-ai/cmux' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' && format('{0}', vars.CI_IOS_VERIFY_PROOF) != '0' }}
+    # Heavy-at-land (the header): with CI_HEAVY_AT_LAND and CI_IOS_VERIFY_AT_LAND on (unset is on), only a non-draft
+    # head's ready-to-land or full-ci labeled event requests; with either 0, opened and synchronize do, as before.
+    if: ${{ github.event_name == 'pull_request' && github.repository == 'manaflow-ai/cmux' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' && format('{0}', vars.CI_IOS_VERIFY_PROOF) != '0' && ((github.event.action == 'labeled' && github.event.pull_request.draft != true && (vars.CI_HEAVY_AT_LAND || '1') != '0' && (vars.CI_IOS_VERIFY_AT_LAND || '1') != '0') || (github.event.action != 'labeled' && ((vars.CI_HEAVY_AT_LAND || '1') == '0' || (vars.CI_IOS_VERIFY_AT_LAND || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: cmux-linux
     # The dispatch may wait out a whole hour's quota window (IOS_VERIFY_RESET_WAIT_S), so 70.
     timeout-minutes: 70
     permissions:
       actions: write
     concurrency:
-      group: cmux-ios-verify-auto-request-${{ github.event.pull_request.number }}
+      group: cmux-ios-verify-auto-request-${{ github.event.pull_request.number }}${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id)) || '' }}
       cancel-in-progress: true
     steps:
       # The dispatch goes out on the job's GITHUB_TOKEN first (Leo, 2026-11-29: in-repo steps such as this one use
