@@ -28,6 +28,7 @@ from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # run with -I: the script's folder is not on the path
 import deadline_http  # noqa: E402
+import gh_http  # noqa: E402
 
 ARCHIVE_JOB = "Archive (unsigned, no secrets)"
 ARCHIVE_HANDOFF_STEP = "Hand the archive to the signer"
@@ -52,7 +53,8 @@ def fetch_jobs(api: str, repo: str, run_id: str, token: str) -> list[dict]:
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     })
-    status, body, _headers = deadline_http.request(req, 20, max_bytes=8 << 20)
+    # gh_http asks again on a passing refusal (rate limit, 5xx) inside a minute; wait() retries past that.
+    status, body, _headers = gh_http.request(req, 20, max_bytes=8 << 20, budget_s=60)
     if status != 200:
         raise ValueError(f"jobs list answered HTTP {status}")
     return json.loads(body).get("jobs", [])
