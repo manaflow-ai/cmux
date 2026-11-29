@@ -511,7 +511,7 @@ pub(super) fn prepare_session_journal_stream(
     } else {
         None
     };
-    let remote_redacted = !mux.control_clients.is_unix(client);
+    let remote_redacted = !mux.control_clients().is_unix(client);
     let mut filter = JournalStreamFilter::parse(request.fields.get("filter"))?;
     if remote_redacted {
         let requested_sensitivity = request
@@ -612,7 +612,7 @@ pub(super) fn start_session_journal_stream(
         .stack_size(super::RESOURCE_WORKER_STACK_BYTES)
         .spawn(move || run_session_journal_stream(&worker_mux, client, &worker_writer, start));
     if spawn.is_err() {
-        let _ = mux.control_clients.take_resource_stream(client, &stream_id);
+        let _ = mux.control_clients().take_resource_stream(client, &stream_id);
         let end = resource_stream_end(
             &stream_id,
             "error",
@@ -757,7 +757,7 @@ pub(super) fn run_session_journal_stream(
                             },
                         )
                     {
-                        mux.control_clients.finish_resource_stream(
+                        mux.control_clients().finish_resource_stream(
                             client,
                             &stream.stream_id,
                             stream.outbound.id,
@@ -818,7 +818,7 @@ pub(super) fn run_session_journal_stream(
             }
         }
     }
-    mux.control_clients.finish_resource_stream(client, &stream.stream_id, stream.outbound.id);
+    mux.control_clients().finish_resource_stream(client, &stream.stream_id, stream.outbound.id);
 }
 
 /// A stream that caught up on its database reader reads the shared ring
