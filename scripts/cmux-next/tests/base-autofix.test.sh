@@ -217,6 +217,18 @@ echo old > "$ir/$spec/acpmux-protocol.json"; echo old > "$ir/$spec/acpmux-abi.su
 cat > "$tmp/cargobin/cargo" <<'SH'
 #!/bin/sh
 printf '%s\n' "$PWD $ACPMUX_PROTOCOL_BLESS $*" > "$CARGO_ARGS"
+if [ -n "$BUILD_KILLED" ]; then
+  echo "error: could not compile \`acpmux\` (lib test)"
+  echo "Caused by: process didn't exit successfully: rustc (signal: 9, SIGKILL: kill)"
+  exit 101
+fi
+if [ -n "$BUILD_ERROR" ]; then
+  echo "error[E0425]: cannot find function \`unix_socket_path_fits\` in this scope"
+  echo "  --> crates/acpmux/src/lib.rs:1:1"
+  echo
+  echo "error: could not compile \`acpmux\` (lib test) due to 1 previous error"
+  exit 101
+fi
 echo new > crates/acpmux/spec/acpmux-protocol.json
 if [ -n "$ABI_BREAK" ]; then
   echo "thread 'protocol::tests::protocol_abi_breaks_have_rules' panicked at crates/acpmux/src/protocol/tests.rs:266:5:"
@@ -231,6 +243,16 @@ CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt "$i
 ABI_BREAK=1 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed when the bless fails"
 [[ -z "$(git -C "$ir" status --porcelain)" ]] || fail "an uncovered ABI break must leave both files as they were"
 grep -q '^left: acpmux protocol tests fail with ACPMUX_PROTOCOL_BLESS=1 .*panicked at' "$tmp/out" || fail "an uncovered ABI break must be reported"
+# A lib test that never built is not an ABI break (run 46301641807: a killed rustc on a runner that lost GitHub
+# read as one): the report names the build, and rustc's errors reach the log.
+BUILD_KILLED=1 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed when the lib test build is killed"
+[[ -z "$(git -C "$ir" status --porcelain)" ]] || fail "a killed build must leave both files as they were"
+grep -q '^left: acpmux lib test build stopped with no compile error.*SIGKILL' "$tmp/out" || fail "a killed build must be reported as one: $(cat "$tmp/out")"
+! grep -q 'ABI break' "$tmp/out" || fail "a killed build must not be reported as an ABI break"
+BUILD_ERROR=1 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed when the lib test does not build"
+grep -q '^left: acpmux lib test does not build.*E0425' "$tmp/out" || fail "a compile error must be reported as one: $(cat "$tmp/out")"
+grep -q -- '--> crates/acpmux/src/lib.rs:1:1' "$tmp/out" || fail "the compile error's text must reach the log"
+! grep -q 'ABI break' "$tmp/out" || fail "a compile error must not be reported as an ABI break"
 CARGO_ARGS="$tmp/cargo-args" PATH="$tmp/cargobin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "the fixer must succeed blessing the IR"
 grep -qx "$ir/cmux-tui 1 test --locked -p acpmux --lib -- protocol::" "$tmp/cargo-args" || fail "the bless must be acpmux's protocol tests in cmux-tui: $(cat "$tmp/cargo-args")"
 for f in acpmux-protocol.json acpmux-abi.surface.json; do
