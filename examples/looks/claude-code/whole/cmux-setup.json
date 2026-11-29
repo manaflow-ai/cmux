@@ -32,6 +32,8 @@
     "agentPane.display.thinking.jumpButton": "glyph",
     // The live line rotates through short -ing verbs, as the reference app does, instead of staying on Thinking.
     "agentPane.display.statusVerbs.mode": "rotate",
+    // After its time, the live line says the tokens the turn has written so far as one count ("3m 2s · 47.4K tokens"), as the reference app does.
+    "agentPane.display.liveLineTokens": "total",
     "agentPane.display.transcriptView": "normal",
     "agentPane.display.font.size": 14,
     "agentPane.display.width": 800,

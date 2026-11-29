@@ -379,7 +379,7 @@ fn access_check_will_only_send_saved_keys_to_their_configured_provider() {
 fn secret_file(d: &Dirs, name: &str, value: &str) -> String {
     let path = d._root.path().join(name);
     std::fs::write(&path, format!("{value}\n")).unwrap();
-    crate::router_socket::owner_only(&path);
+    crate::private_file::owner_only(&path);
     format!("file:{}", path.display())
 }
 
@@ -469,10 +469,12 @@ fn saved_claude_token_route_can_serve_cloud_and_can_be_removed() {
     let settings = state(dir, &d.home, &ProfileSources::none());
     assert_eq!(find(&settings, id)["can_serve_cloud"], true);
     let route = routes::find(dir, id).unwrap();
-    assert!(matches!(
-        routes::env_for(&route, "claude", &d.home),
-        Err(routes::RouteError::Unavailable(_))
-    ));
+    // cmux#59852: a chat on this Mac runs on it too.
+    let env = routes::env_for(&route, "claude", &d.home).unwrap();
+    assert_eq!(
+        env.set["CLAUDE_CODE_OAUTH_TOKEN"],
+        "${keychain:cmux-model-key/claude-token-1234abcd}"
+    );
     let (family, kind, var, reference, _) =
         credential_plan(dir, &d.home, id, &ProfileSources::none()).unwrap();
     assert_eq!((family.as_str(), kind, var), ("claude", "claude-token", "ANTHROPIC_AUTH_TOKEN"));
@@ -981,6 +983,19 @@ fn a_claude_token_is_added_as_a_reference_and_delivered_as_anthropic_auth() {
     assert_eq!(connection["signed_in"], true);
     assert_eq!(connection["serves_cloud"], true);
     assert!(!settings.to_string().contains(token));
+    // cmux#59852: a chat on this Mac runs on it too, signed in by the token's reference alone.
+    let env = routes::env_for(&route, "claude", &d.home).unwrap();
+    assert_eq!(
+        env.set,
+        [("CLAUDE_CODE_OAUTH_TOKEN".to_owned(), format!("${{{reference}}}"))].into()
+    );
+    for scrubbed in ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"] {
+        assert!(env.unset.iter().any(|k| k == scrubbed), "{scrubbed} would win over the token");
+    }
+    assert!(
+        routes::env_for(&route, "codex", &d.home).is_err(),
+        "a Claude token serves Claude only"
+    );
 
     let (family, kind, var, secret, _) =
         credential_plan(dir, &d.home, &route.id, &ProfileSources::none()).unwrap();
@@ -1022,6 +1037,19 @@ fn an_openrouter_key_is_local_even_with_cloud_enabled() {
     );
 }
 
+/// cmux#57418: Settings said Connected for Cloud on any pasted token; one Anthropic refuses
+/// is now refused at the paste, and only an unreachable Anthropic saves unasked.
+#[test]
+fn a_claude_token_anthropic_refuses_is_not_saved() {
+    use key_check::Verdict;
+    let refused = claude_token_refusal(&Verdict::BadKey(401)).unwrap_err();
+    assert_eq!(refused.data.as_ref().unwrap()["reason"], "claude_token.rejected");
+    assert!(refused.message.contains("claude setup-token"), "{}", refused.message);
+    assert!(claude_token_refusal(&Verdict::BadShape).is_err());
+    assert!(claude_token_refusal(&Verdict::Ok).is_ok());
+    assert!(claude_token_refusal(&Verdict::Unreachable("HTTP 503".into())).is_ok());
+}
+
 #[test]
 fn a_claude_token_with_whitespace_inside_is_delivered_without_it() {
     let d = dirs();
@@ -1035,6 +1063,11 @@ fn a_claude_token_with_whitespace_inside_is_delivered_without_it() {
     let env = json!({"env": {"CLAUDE_CODE_OAUTH_TOKEN": value}});
     assert!(crate::agent_credentials::AgentCredential::parse(&env).is_ok());
     assert_eq!(delivered("api-key", "a b".into()), "a b", "only a Claude token is reshaped");
+    // cmux#57418: the invisible spaces a copy adds go too (zero-width space, joiners, BOM).
+    assert_eq!(
+        delivered("claude-token", "\u{FEFF}sk-ant-oat01-ab\u{200B}c\u{2060}d".into()),
+        "sk-ant-oat01-abcd"
+    );
 }
 
 #[test]

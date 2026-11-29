@@ -11,6 +11,22 @@ set -euo pipefail
 # nightly-next compiles arm64 only (NIGHTLY_COMPILE_ARCHS); thin-app-bundle.sh drops any x86_64 slice
 # before signing, so fetch only the slices the variants ship. Run 42675465011 failed on an x86_64 slice
 # files.cmux.com trickled at 6 KB/s, a slice that build would have thrown away.
+# nightly-next-prebuild already bundled the client into the app (nightly_prebuild.py take sets CMUX_PREBUILT_APP=1):
+# re-emit what the later steps read from the app's own version file.
+if [[ "${CMUX_PREBUILT_APP:-}" == 1 ]]; then
+  version="build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/cmux-tui.version"
+  [[ -f "$version" ]] || { echo "::error::the prebuilt app has no $version" >&2; exit 1; }
+  prebuilt_commit="$(sed -n 's/^commit=//p' "$version" | head -n 1)"
+  prebuilt_key="$(sed -n 's/^key=//p' "$version" | head -n 1)"
+  [[ -n "$prebuilt_commit" ]] || { echo "::error::$version names no commit" >&2; exit 1; }
+  echo "cmux-tui client: kept the prebuilt app's tree ${prebuilt_key:-none} from $prebuilt_commit"
+  {
+    echo "commit=$prebuilt_commit"
+    echo "key=$prebuilt_key"
+    echo "tree=exact"
+  } >> "$GITHUB_OUTPUT"
+  exit 0
+fi
 client_arch=universal
 [[ "${NIGHTLY_COMPILE_ARCHS:-}" == arm64 ]] && client_arch=arm64
 app="build-universal/Build/Products/Release/cmux.app"
@@ -18,7 +34,7 @@ cmux_tui_commit="$CMUX_TUI_CLIENT_COMMIT"
 client_key="$CMUX_TUI_CLIENT_KEY"
 tree_used=exact
 # While the tip's tree publishes (TREE_PENDING), the app installs that tree's client when it is
-# published within CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS (default 1500). Otherwise it installs
+# published within CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS (default 240). Otherwise it installs
 # the newest published tree's client (TREE_FALLBACK, from resolve-tree-pending.sh), and never fails:
 # waiting up to 45 min for the tip's tree, failing, and waiting again on the retry cost 23.8 h
 # of 48.6 h (RFD 0021 row 1, 2026-11-19 to 21). The bounded wait only lasts while a same-key
@@ -30,25 +46,133 @@ tree_used=exact
 # artifacts run 45825165044, which the same push had started. So every nightly whose tip changed
 # the tree shipped the previous tree, and a merged Rust change missed that NIGHTLY. With no
 # fallback tree, or CMUX_TUI_TREE_CLIENT_FALLBACK=off, it waits for the tip's tree as before.
-fallback_wait="${CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS:-1500}"
+# 240 s, not 25 min (#58743): this wait holds the one signing Mac after its compile, and a tree run takes
+# 27 to 109 min (cmux-tui artifacts on feat-cmux-next, 2026-11-27), so 25 min rarely caught the tree and
+# cost each nightly 19 to 26 min of its 45 (runs 46065369073, 46057516701, 46081075392; 46065369073 waited
+# the full 25 min on a tree run still compiling, then shipped the fallback). Leo, 2026-11-25: "Just keep the train going like 24/7,
+# constantly." The next nightly, about 15 to 20 min later, ships the tree once it publishes; 240 s still
+# catches a tree whose builds are done and whose manifest is uploading (publish to R2 takes about 2 min).
+fallback_wait="${CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS:-240}"
 [[ "$fallback_wait" =~ ^[0-9]+$ ]] || { echo "error: CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS must be whole seconds" >&2; exit 2; }
+# The bound counts from the prefetch's start (app-prefetch-pending-cmux-tui.sh writes started_epoch), not from
+# here: this step runs after the compile on the one signing Mac, inside the nightly-next-one-push slot, and
+# the prefetch has polled for the same tree the whole compile. NIGHTLY 46210843601 (2026-11-29) compiled for
+# 560 s, then this step waited 230 s more for tree 0ab4ebe2 and still bundled the fallback tree, so the slot
+# held 4 min for nothing. Leo, 2026-11-25: "the publishing notarizing step, like that doesn't need to take
+# over the entire machine ... Just keep the train going like 24/7". After a compile longer than the bound
+# this is one look (wait 0), which still takes a tree published during the compile; the next nightly
+# ships a later one. Patch for the slot time; the root fix is a tree published before the compile ends.
+wait_now="$fallback_wait"
+started_file="$RUNNER_TEMP/cmux-tui-prefetch/started_epoch"
+if [[ -f "$RUNNER_TEMP/nightly-helper-builds/cmux-tui-client.pid" && -f "$started_file" ]]; then
+  started="$(head -c 20 "$started_file" | tr -dc 0-9)"
+  if [[ -n "$started" ]]; then
+    elapsed=$(( $(date +%s) - started ))
+    (( elapsed < 0 )) && elapsed=0
+    wait_now=$(( fallback_wait > elapsed ? fallback_wait - elapsed : 0 ))
+    echo "the prefetch has waited ${elapsed} s for the tree beside the compile; ${wait_now} s of the ${fallback_wait} s bound remain"
+  fi
+fi
 # This step runs on the signing Mac: with a fallback tree in hand, two unreadable runs answers in a row
 # (about 5 min) bundle it rather than hold that Mac for the whole bound (await-tree-client.sh's notes).
 unreadable_checks="${CMUX_TUI_TREE_CLIENT_UNREADABLE_CHECKS:-2}"
+# Likewise a publisher rebuilding its failed primary macOS leg lands the tree about 30 min late: with a
+# fallback tree in hand, the first such answer bundles it (NIGHTLY 46123570780 held that Mac 1869 s for one).
+rebuild_ends="${CMUX_TUI_TREE_CLIENT_REBUILD_ENDS:-1}"
+# And a publisher that failed (on any attempt) ends it at the first check, not a second one 5 min later
+# for a retry that lands the tree long after this Mac moves on (NIGHTLY 46146914237: 254 s).
+failed_ends="${CMUX_TUI_TREE_CLIENT_FAILED_ENDS:-1}"
+# And a publisher still compiling (a preflight or build job unfinished) ends it at the first check: the
+# tree is a build plus a publish away, past this bound, so the 240 s only waits on a publishing run
+# (NIGHTLY 46207768934: 256 s on artifacts run 46207769022, compiling, later failed).
+compiling_ends="${CMUX_TUI_TREE_CLIENT_COMPILING_ENDS:-1}"
+# One budget for every tree wait in this step. The wait with no fallback tree and the wait after a refused
+# fallback tree ran on await-tree-client.sh's own bound (2700 s plus a 1200 s rebuild grace, unreadable
+# answers unbounded): NIGHTLY 46157002388 held the signing Mac in this step for 47 min (2026-11-28 15:11Z
+# to 15:58Z) and failed. Every wait now goes through await_tree, which passes the smaller of its own bound
+# and what is left of CMUX_TUI_TREE_BUNDLE_WAIT_BUDGET_SECONDS (default 1800, the nightly's 30 min), no
+# rebuild grace and the two-unreadable-checks bound. Past the budget a wait takes one look.
+wait_budget="${CMUX_TUI_TREE_BUNDLE_WAIT_BUDGET_SECONDS:-1800}"
+[[ "$wait_budget" =~ ^[0-9]+$ ]] || { echo "error: CMUX_TUI_TREE_BUNDLE_WAIT_BUDGET_SECONDS must be whole seconds" >&2; exit 2; }
+wait_budget=$((10#$wait_budget))
+wait_started=$SECONDS
+# await_tree [MAX_SECONDS]: await-tree-client.sh for the build commit's tree inside the step budget.
+await_tree() {
+  local left=$(( wait_budget - (SECONDS - wait_started) ))
+  (( left > 0 )) || left=0
+  [[ -n "${1:-}" ]] && (( $1 < left )) && left=$1
+  CMUX_TUI_TREE_CLIENT_WAIT_SECONDS="$left" CMUX_TUI_TREE_CLIENT_REBUILD_GRACE_SECONDS=0 \
+    CMUX_TUI_TREE_CLIENT_UNREADABLE_CHECKS="$unreadable_checks" \
+    scripts/cmux-next/await-tree-client.sh "$CMUX_TUI_CLIENT_KEY" "${c[@]}"
+}
+# Leo, 2026-11-26: "cant we just accept the nightly using an older tui version". TREE_FALLBACK is
+# searched once, in resolve-nightly-cmux-tui-client, about an hour before this step. A tree published
+# in between never reached the bundle: nightlies 46114171177, 46116717235 and 46119598955
+# (2026-11-28) read "TREE_FALLBACK: " (the newest trees within 24 h were still publishing at
+# resolve time), the tip's own artifacts run then failed build-linux, and each failed here,
+# though by now tree 0a91e0f1 (32 commits, 0 h behind) was published. So with no fallback in
+# hand this step searches again, the same search (pin-cmux-tui.sh resolve-newest-published,
+# 24 h bound), before waiting, and once more if the wait fails.
+fallback_search_seconds="${CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS:-300}"
+[[ "$fallback_search_seconds" =~ ^[0-9]+$ ]] || { echo "error: CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS must be whole seconds" >&2; exit 2; }
+search_fallback_now() {
+  local out commit key source
+  [[ "${CMUX_TUI_TREE_CLIENT_FALLBACK:-on}" != off ]] && (( fallback_search_seconds > 0 )) || return 1
+  echo "searching the newest published cmux-tui tree within 24 h now ($1)" >&2
+  out="$(CMUX_TUI_TREE_PROBE_CACHE="" CMUX_TUI_TREE_CHANNEL_LOOK=1 CMUX_TUI_TREE_TIP_WAIT_SECONDS=0 CMUX_TUI_TREE_SAME_PATHS="" CMUX_TUI_TREE_DISPATCH="" GITHUB_STEP_SUMMARY="" \
+    CMUX_TUI_TREE_SEARCH_COMMITS="${CMUX_TUI_TREE_FALLBACK_SEARCH_COMMITS:-300}" \
+    bash scripts/ci/timeout.sh "$fallback_search_seconds" bash scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published </dev/null)" || return 1
+  commit="$(sed -n 's/^commit=//p' <<<"$out" | head -1)"
+  key="$(sed -n 's/^key=//p' <<<"$out" | head -1)"
+  source="$(sed -n 's/^source_commit=//p' <<<"$out" | head -1)"
+  [[ "$commit" =~ ^[0-9a-f]{40}$ && "$key" =~ ^[0-9a-f]{40}$ && "$key" != "$CMUX_TUI_CLIENT_KEY" ]] || return 1
+  fallback_commit="$commit" fallback_key="$key"
+  echo "::notice title=cmux-tui client::resolve had no fallback tree; found tree $key of ${source:-?} (published by $commit) now"
+}
+# Nothing is published or building the tree, and the search found no older one: request the tree
+# (request-tree-publish.sh: cmux-tui-tree-request.yml, then cmux-tui-artifacts.yml on the branch), wait up to
+# CMUX_TUI_TREE_SELF_REQUEST_WAIT_SECONDS (default 1500, inside the nightly's 30 min bound) for the build
+# commit's tree, and search for an older one again. Sets cmux_tui_commit, client_key and tree_used.
+request_own_tree() {
+  local wait_s="${CMUX_TUI_TREE_SELF_REQUEST_WAIT_SECONDS:-1500}"
+  [[ "$wait_s" =~ ^[0-9]+$ ]] && (( wait_s > 0 )) || return 1
+  (( ${#c[@]} > 0 )) || return 1
+  scripts/cmux-next/request-tree-publish.sh "$CMUX_TUI_CLIENT_KEY" "${c[${#c[@]}-1]}" || return 1
+  if cmux_tui_commit="$(await_tree "$wait_s")"; then
+    echo "::warning title=cmux-tui client::tree $CMUX_TUI_CLIENT_KEY was not published and had no publisher; this nightly requested one and bundles it"
+    tree_used=exact
+    return 0
+  fi
+  search_fallback_now "the requested publisher of tree $CMUX_TUI_CLIENT_KEY ended" || return 1
+  cmux_tui_commit="$fallback_commit" client_key="$fallback_key" tree_used=fallback
+}
 if [[ "$TREE_PENDING" == true ]]; then
   read -r -a c <<<"$TREE_CANDIDATES"
   fallback_commit="" fallback_key=""
   read -r fallback_commit fallback_key _ <<<"${TREE_FALLBACK:-}" || true
+  if ! [[ "$fallback_commit" =~ ^[0-9a-f]{40}$ && "$fallback_key" =~ ^[0-9a-f]{40}$ ]]; then
+    fallback_commit="" fallback_key=""
+    search_fallback_now "TREE_FALLBACK='${TREE_FALLBACK:-}'" || true
+  fi
   if [[ "${CMUX_TUI_TREE_CLIENT_FALLBACK:-on}" != off && "$fallback_commit" =~ ^[0-9a-f]{40}$ && "$fallback_key" =~ ^[0-9a-f]{40}$ ]]; then
-    if cmux_tui_commit="$(CMUX_TUI_TREE_CLIENT_WAIT_SECONDS="$fallback_wait" CMUX_TUI_TREE_CLIENT_UNREADABLE_CHECKS="$unreadable_checks" scripts/cmux-next/await-tree-client.sh "$CMUX_TUI_CLIENT_KEY" "${c[@]}")"; then
+    if cmux_tui_commit="$(CMUX_TUI_TREE_CLIENT_REBUILD_ENDS="$rebuild_ends" CMUX_TUI_TREE_CLIENT_FAILED_ENDS="$failed_ends" CMUX_TUI_TREE_CLIENT_COMPILING_ENDS="$compiling_ends" await_tree "$wait_now")"; then
       echo "::notice title=cmux-tui client::exact tree $CMUX_TUI_CLIENT_KEY of the build commit, from ${cmux_tui_commit:0:12}"
     else
       cmux_tui_commit="$fallback_commit" client_key="$fallback_key" tree_used=fallback
-      echo "::warning title=cmux-tui client::the build commit's tree $CMUX_TUI_CLIENT_KEY is not published after a ${fallback_wait} s bounded wait; bundling the newest published tree $fallback_key (published by $fallback_commit) instead"
+      echo "::warning title=cmux-tui client::the build commit's tree $CMUX_TUI_CLIENT_KEY is not published within the ${fallback_wait} s bound (${wait_now} s of it here, the rest beside the compile) (or its publisher is rebuilding a failed macOS leg); bundling the newest published tree $fallback_key (published by $fallback_commit) instead"
     fi
   else
     echo "no fallback tree (TREE_FALLBACK='${TREE_FALLBACK:-}', CMUX_TUI_TREE_CLIENT_FALLBACK=${CMUX_TUI_TREE_CLIENT_FALLBACK:-on}); waiting for tree $CMUX_TUI_CLIENT_KEY" >&2
-    cmux_tui_commit="$(scripts/cmux-next/await-tree-client.sh "$CMUX_TUI_CLIENT_KEY" "${c[@]}")"
+    if ! cmux_tui_commit="$(await_tree)"; then
+      if search_fallback_now "the wait for tree $CMUX_TUI_CLIENT_KEY failed"; then
+        cmux_tui_commit="$fallback_commit" client_key="$fallback_key" tree_used=fallback
+        echo "::warning title=cmux-tui client::the build commit's tree $CMUX_TUI_CLIENT_KEY will not be published; bundling the newest published tree $fallback_key (published by $fallback_commit) instead"
+      else
+        # No tree, no fallback and no publisher: ask for one and wait for it inside the nightly's bound
+        # (NIGHTLY 46157002388 and every nightly after it failed here for 100+ min until a person dispatched).
+        request_own_tree || exit 1
+      fi
+    fi
   fi
 fi
 [[ "$cmux_tui_commit" =~ ^[0-9a-f]{40}$ ]] || { echo "resolve-nightly-cmux-tui-client produced no commit" >&2; exit 1; }
@@ -96,7 +220,7 @@ if [[ "$tree_used" == fallback ]] && ! { install_client && static_capabilities; 
   # A fallback tree the installer refuses (an older tree without a required capability), or one
   # missing a capability this app needs: the tip's own tree after all, with the bounded wait.
   echo "::warning title=cmux-tui client::the fallback tree $client_key did not install or lacks a needed capability; waiting for the build commit's tree $CMUX_TUI_CLIENT_KEY"
-  cmux_tui_commit="$(scripts/cmux-next/await-tree-client.sh "$CMUX_TUI_CLIENT_KEY" "${c[@]}")"
+  cmux_tui_commit="$(await_tree)"
   client_key="$CMUX_TUI_CLIENT_KEY" tree_used=exact
   [[ "$cmux_tui_commit" =~ ^[0-9a-f]{40}$ ]] || { echo "await-tree-client.sh produced no commit" >&2; exit 1; }
   install_client

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { bakeOptionsFromArgv } from "../scripts/cmux-vm-image/bake";
@@ -18,6 +18,9 @@ type Workflow = {
 const workflowText = readFileSync(new URL("../../.github/workflows/cloud-vm-image-bake.yml", import.meta.url), "utf8");
 // Bun's YAML parser; web/tests are typed by tests/bun-test.d.ts, which has no Bun global.
 const { YAML } = (globalThis as unknown as { Bun: { YAML: { parse(text: string): unknown } } }).Bun;
+const { spawnSync } = (globalThis as unknown as {
+  Bun: { spawnSync(cmd: string[], opts: { cwd: string }): { exitCode: number; stdout: { toString(): string }; stderr: { toString(): string } } };
+}).Bun;
 const workflow = YAML.parse(workflowText) as Workflow;
 const job = workflow.jobs.bake;
 const step = (name: string) => {
@@ -140,10 +143,104 @@ describe("cloud-vm-image-bake.yml", () => {
     expect(devTreeSmoke.argv.some((a) => a.startsWith("../images/cmux-vm/smoke.ts") && a.includes("--idle-seconds 120 "))).toBe(true);
   });
 
-  test("a first-session probe and an image roll's bake queue apart from the bakes; bakes keep one queue per ref", () => {
+  test("a first-session probe, an image roll's bake and a PR's canary queue apart from the bakes; bakes keep one queue per ref", () => {
     const group = String((workflow as unknown as { concurrency: { group: string } }).concurrency.group);
-    expect(group).toBe("cloud-vm-image-bake-${{ github.ref }}${{ inputs.mode == 'first-session' && '-probe' || '' }}${{ inputs.roll && '-roll' || '' }}");
+    // A canary runs on pull_request_target, whose ref is feat-cmux-next: without its own suffix it would take a dispatched bake's pending slot.
+    expect(group).toBe("cloud-vm-image-bake-${{ github.ref }}${{ inputs.mode == 'first-session' && '-probe' || '' }}${{ inputs.roll && '-roll' || '' }}${{ inputs.canary_pr && format('-canary-{0}', inputs.canary_pr) || '' }}");
     expect((workflow as unknown as { concurrency: { "cancel-in-progress": boolean } }).concurrency["cancel-in-progress"]).toBe(false);
+  });
+
+  // The pre-merge canary (cloud-vm-image-canary.yml) runs this trusted base checkout and takes from the PR head
+  // only the lock and the guest payload, regular files only; runner code stays the base's.
+  describe("Take the PR's guest payload (pre-merge canary)", () => {
+    const git = (cwd: string, ...args: string[]) => {
+      const r = spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "init.defaultBranch=main", ...args], { cwd });
+      if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+      return r.stdout.toString().trim();
+    };
+    /** A base checkout with origin holding refs/pull/7/head; `change` edits the PR head's tree. */
+    function setup(change: (head: string) => void) {
+      const dir = mkdtempSync(path.join(tmpdir(), "cmux-canary-"));
+      dirs.push(dir);
+      const work = path.join(dir, "work");
+      mkdirSync(path.join(work, "images/cmux-vm/guest"), { recursive: true });
+      mkdirSync(path.join(work, "web/scripts/cmux-vm-image"), { recursive: true });
+      writeFileSync(path.join(work, "images/cmux-vm/inputs.lock.json"), '{"v":1}\n');
+      writeFileSync(path.join(work, "images/cmux-vm/guest/clean.py"), "base\n");
+      writeFileSync(path.join(work, "images/cmux-vm/guest/gone.py"), "base\n");
+      writeFileSync(path.join(work, "web/scripts/cmux-vm-image/bake.ts"), "base\n");
+      git(dir, "init", "-q", "work");
+      git(work, "add", "-A");
+      git(work, "commit", "-q", "-m", "base");
+      const base = git(work, "rev-parse", "HEAD");
+      git(dir, "clone", "-q", "--bare", "work", "origin.git");
+      git(dir, "clone", "-q", "origin.git", "head");
+      const head = path.join(dir, "head");
+      change(head);
+      git(head, "add", "-A");
+      git(head, "commit", "-q", "-m", "pr");
+      const sha = git(head, "rev-parse", "HEAD");
+      git(head, "push", "-q", "origin", "HEAD:refs/pull/7/head");
+      git(work, "remote", "add", "origin", path.join(dir, "origin.git"));
+      return { dir, work, base, sha };
+    }
+    async function run(work: string, env: Record<string, string>) {
+      const s = job.steps.find((x) => x.name === "Take the PR's guest payload (pre-merge canary)")!;
+      const summary = path.join(work, "..", "summary.md");
+      return runChild("bash", ["-e", "-c", s.run!], {
+        cwd: work,
+        env: { HOME: path.dirname(work), PATH: process.env.PATH!, GITHUB_STEP_SUMMARY: summary, GITHUB_SHA: "0".repeat(40), MODE: "bake", ROLL: "", KEEP: "", PR: "7", ...env },
+      });
+    }
+
+    test("is gated on canary_head_sha, and its inputs default empty", () => {
+      const s = job.steps.find((x) => x.name === "Take the PR's guest payload (pre-merge canary)")!;
+      expect(s.if).toBe("inputs.canary_head_sha != ''");
+      const call = (workflow.on as unknown as { workflow_call: { inputs: Record<string, { default: unknown }> } }).workflow_call.inputs;
+      expect(call.canary_pr).toMatchObject({ default: "" });
+      expect(call.canary_head_sha).toMatchObject({ default: "" });
+      expect(workflow.on.workflow_dispatch.inputs).not.toHaveProperty("canary_head_sha");
+    });
+
+    test("takes the PR's lock and guest files, deletions included, and keeps the base's runner code", async () => {
+      const { work, base, sha } = setup((head) => {
+        writeFileSync(path.join(head, "images/cmux-vm/inputs.lock.json"), '{"v":2}\n');
+        writeFileSync(path.join(head, "images/cmux-vm/guest/clean.py"), "pr\n");
+        rmSync(path.join(head, "images/cmux-vm/guest/gone.py"));
+        writeFileSync(path.join(head, "web/scripts/cmux-vm-image/bake.ts"), "pr code\n");
+        writeFileSync(path.join(head, "images/cmux-vm/chief-not-payload"), "outside\n");
+        mkdirSync(path.join(head, "images/cmux-vm/net-baseline"), { recursive: true });
+        writeFileSync(path.join(head, "images/cmux-vm/net-baseline/new.sh"), "added\n");
+      });
+      const r = await run(work, { HEAD_SHA: sha });
+      expect(r.status).toBe(0);
+      expect(git(work, "rev-parse", "HEAD~1")).toBe(base);
+      expect(readFileSync(path.join(work, "images/cmux-vm/inputs.lock.json"), "utf8")).toBe('{"v":2}\n');
+      expect(readFileSync(path.join(work, "images/cmux-vm/guest/clean.py"), "utf8")).toBe("pr\n");
+      expect(git(work, "ls-files", "images/cmux-vm/guest")).toBe("images/cmux-vm/guest/clean.py");
+      expect(readFileSync(path.join(work, "web/scripts/cmux-vm-image/bake.ts"), "utf8")).toBe("base\n");
+      expect(readFileSync(path.join(work, "images/cmux-vm/net-baseline/new.sh"), "utf8")).toBe("added\n");
+      expect(existsSync(path.join(work, "images/cmux-vm/chief-not-payload"))).toBe(false);
+      expect(git(work, "status", "--porcelain")).toBe("");
+    });
+
+    test("refuses a symlink in the payload", async () => {
+      const { work, sha } = setup((head) => {
+        rmSync(path.join(head, "images/cmux-vm/guest/clean.py"));
+        spawnSync(["ln", "-s", "/proc/self/environ", path.join(head, "images/cmux-vm/guest/clean.py")], { cwd: head });
+      });
+      const r = await run(work, { HEAD_SHA: sha });
+      expect(r.status).not.toBe(0);
+      expect(r.stdout + r.stderr).toContain("not regular files");
+    });
+
+    test("refuses a head the PR moved past, a kept or rolled image, and a bad sha", async () => {
+      const { work, sha } = setup((head) => writeFileSync(path.join(head, "images/cmux-vm/guest/clean.py"), "pr\n"));
+      expect((await run(work, { HEAD_SHA: "f".repeat(40) })).status).not.toBe(0);
+      expect((await run(work, { HEAD_SHA: sha, KEEP: "true" })).status).not.toBe(0);
+      expect((await run(work, { HEAD_SHA: sha, ROLL: "true" })).status).not.toBe(0);
+      expect((await run(work, { HEAD_SHA: "main" })).status).not.toBe(0);
+    });
   });
 
   test("team_vm is a boolean input that defaults to off", () => {

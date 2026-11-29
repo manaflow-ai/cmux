@@ -4,7 +4,7 @@
 use super::Message;
 use super::outbound::{
     BULK_WINDOW, COALESCE_FROM, Lane, Limits, OUTBOUND_BYTE_BOUND, OVERRUNS, ROW_BYTE_BOUND, Row,
-    TOTAL_OVERRUNS, start_bounded, start_limited, start_rows_bounded,
+    STALLED_SHARE, TOTAL_OVERRUNS, start_bounded, start_limited, start_rows_bounded,
 };
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -208,6 +208,42 @@ async fn past_the_daemon_wide_bound_a_reader_over_its_fair_share_is_disconnected
         assert!(small.push(note(i)), "a reader under its fair share is served");
     }
     assert!(!small.is_closed());
+}
+
+/// Duress bigchat leg, 2026-11-29: a hundred never-read readers each under the fair share held
+/// 214 MB together, and the daemon waited in its memory.high throttle. Past the total bound a
+/// stalled reader keeps only `STALLED_SHARE`; under it, the same reader keeps its fair share.
+#[tokio::test]
+async fn past_the_total_bound_a_stalled_reader_keeps_only_the_stalled_share() {
+    const OWN: usize = 4 << 20;
+    let scope = cmux_scope::Scope::new("outbound-test");
+    let pool = own_pool();
+    let limits = |total_bound| Limits {
+        pool,
+        total_bound,
+        fair_share: 2 << 20,
+        reader_stall: Duration::ZERO,
+    };
+    let fill = |q: &std::sync::Arc<super::outbound::Outbound>, upto: usize| {
+        let mut n = 0;
+        while n * 200 < upto && q.push(note(n)) {
+            n += 1;
+        }
+        n * 200
+    };
+    // Under the total bound: a stalled reader past the stalled share is still served.
+    let (t1, _rx1) = mpsc::channel(1);
+    let (calm, _) = start_limited(&scope, None, t1, OWN, limits(1 << 40));
+    assert!(fill(&calm, 2 * STALLED_SHARE) >= 2 * STALLED_SHARE);
+    assert!(!calm.is_closed(), "under the total bound the fair share holds");
+    // Past it (the calm reader's bytes alone are past this one's bound): cut at the stalled share.
+    let (t2, _rx2) = mpsc::channel(1);
+    let (stuck, _) = start_limited(&scope, None, t2, OWN, limits(STALLED_SHARE));
+    let cuts = TOTAL_OVERRUNS.load(Ordering::Relaxed);
+    let held = fill(&stuck, 2 * STALLED_SHARE);
+    assert!(stuck.is_closed(), "a stalled reader past the total bound is cut");
+    assert!(held <= STALLED_SHARE + 400, "cut at the stalled share, held {held}");
+    assert!(TOTAL_OVERRUNS.load(Ordering::Relaxed) > cuts);
 }
 
 /// cosmic-gray, 2026-11-21 (ask-0e0d5a479b): past the daemon-wide bound, the cut fell on the app's
