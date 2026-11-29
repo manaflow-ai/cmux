@@ -947,6 +947,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_gh_budget_wait.py
 
+      - name: Validate no rate-limit wait sleeps past the job's deadline (JOB_END_EPOCH)
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ratelimit_waits_honor_deadline.py
+
       - name: Validate one pace for every GITHUB_TOKEN spender
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_github_token_pace.py
