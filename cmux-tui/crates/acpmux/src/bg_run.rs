@@ -5,6 +5,12 @@
 //! that must outlive a hibernated agent runs here instead: the daemon starts this runner in a
 //! session of its own, never under the harness, and it outlives the harness and the daemon.
 //!
+//! Where it runs: a daemon that can reach its build's `__bg-supervisor` starts the task there
+//! (`bg_supervisor.rs`): one process and one event loop for every task of that build, so a task
+//! costs no process of its own. `__bg-run` is the fallback (no socket, `ACPMUX_BG_SUPERVISOR=0`,
+//! an older daemon) and runs the same engine for its one task. Everything below holds for both;
+//! "the runner" is whichever holds the task.
+//!
 //! The runner reads its [`Spec`] as one JSON line on stdin. Before the task starts it holds
 //! `<id>.lock` (the lock, not a pid, says it runs), opens its stop FIFO `<id>.ctl` and creates the
 //! task's first output segment. Then it starts `bash -c COMMAND` (`/bin/sh` where there is no
