@@ -34,6 +34,14 @@ pub(crate) const HEADER: &str = "x-cmux-inference-authorization";
 /// Codex's provider id for the hub's gateway route.
 pub(crate) const CODEX_PROVIDER: &str = "cmux_hub";
 
+/// Whether a launch `env` reaches its model through the hub with this machine's credential: a
+/// value carries [`CREDENTIAL_NAME`]'s placeholder, which only the egress proxy fills. Such an
+/// agent's refused sign-in is the route's, never the person's (`turn_retry.rs`).
+pub(crate) fn routes(env: &BTreeMap<String, String>) -> bool {
+    let held = placeholder(CREDENTIAL_NAME);
+    env.values().any(|v| v.contains(&held))
+}
+
 /// The hub this machine joined, as the model plane uses it: an `https://` origin with a DNS host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Join {
