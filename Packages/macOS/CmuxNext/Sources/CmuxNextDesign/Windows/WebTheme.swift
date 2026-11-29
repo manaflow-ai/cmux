@@ -212,6 +212,11 @@ nonisolated extension WebTheme {
                 "\(design.titleAreaContrast)", "\(Metrics.mainPaneChromeShade(isDark: false))", "\(Metrics.mainPaneChromeShade(isDark: true))"]
     }
 
+    /// The glass secondary ink's share of the text as a color-mix percentage (``GlassMenuMaterial/webSecondaryInk(for:)``).
+    static func glassInkSecondary(_ tokens: ThemeTokens) -> String {
+        "\(Int((GlassMenuMaterial.webSecondaryInk(for: tokens) * 100).rounded()))%"
+    }
+
     // MARK: - Color strings
     //
     // Swift-kept: the per-color formatters other types call in loops (TooltipSurface's 1% alpha
@@ -384,7 +389,10 @@ private nonisolated struct WebResolved: Encodable {
         drawsInkFrame = Metrics.drawsInkFrame
         buttonCornerRadius = Double(Metrics.buttonCornerRadius)
         uiScale = Double(scale)
+        // Swift-kept: `--cmux-glass-ink-secondary` (#66644) is newer than the pinned core's variable set, so it
+        // rides in with the app's variables, which the core merges under its own names.
         appVariables = (app ?? ThemeScope.app.store.appTheme ?? tokens.app).cssVariables
+            .merging(["--cmux-glass-ink-secondary": WebTheme.glassInkSecondary(tokens)]) { own, _ in own }
         sidebarCardVariables = SidebarRowTokens.current.card.cssVariables(pageZoom: scale)
         sidebarRowVariables = SidebarRowTokens.current.rowCSSVariables(pageZoom: scale)
         menuLookVariables = DesignSettings.shared.menuLook.webVariables

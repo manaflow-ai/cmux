@@ -55,7 +55,7 @@ const INTERVAL: Duration = Duration::from_secs(15);
 /// again this soon, so it goes within about 20 s of the machine going idle,
 /// not up to a minute after. The busy look is local (acpmux and the session
 /// host's admin channel) and runs only while an update waits.
-pub(super) const BUSY_RETRY: Duration = Duration::from_secs(15);
+pub(crate) const BUSY_RETRY: Duration = Duration::from_secs(15);
 /// At most this much is added to each wait, a fresh draw each time
 /// ([`next_look`]), so machines that started together (spares restored from
 /// one snapshot, a fleet that restarted into one update) do not look in step.
