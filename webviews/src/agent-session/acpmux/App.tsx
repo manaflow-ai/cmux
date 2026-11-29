@@ -199,7 +199,7 @@ import { liveToolOutput } from "./liveToolOutput";
 import { liveThought } from "./liveThought";
 import { remoteComposer } from "./remoteEditing";
 import { type ComposerHandle, type ComposerRelay, type ComposerWake } from "./Composer";
-import { takeExternalInto } from "./composer/externalAttach";
+import { noteStartRefused, takeExternalInto } from "./composer/externalAttach";
 import {
   FolderContinuation,
   folderContinuationRequest,
@@ -310,6 +310,7 @@ import { FILE_SEARCH_LIMIT, type FileSearchSource } from "./fileSearchModel";
 import { SummaryCard } from "./summary/SummaryCard";
 import { transcriptBackground } from "./summary/sessionSummary";
 import { openSourceFile } from "./session-info/sourcesSectionModel";
+import { openSessionInfoUrl } from "./session-info/sessionInfoLinks";
 import { useSessionInfo } from "./session-info/useSessionInfo";
 import { toggleRemoteControl, useRemoteControl } from "./remoteControl";
 import { HybridChip, NewTabHybridChip } from "./hybrid/HybridMounts";
@@ -550,7 +551,12 @@ import {
   pickOnlyNewChat,
 } from "./cloudRun";
 import { promptBeforeTyped, type CloudStartDraft } from "./cloudStartCarry";
-import { cloudStartOpenedSettled, cloudStartWaitsForFirstPage } from "./cloudStartOpened";
+import {
+  cloudChatNotShown,
+  cloudStartOpenedSettled,
+  cloudStartWaitsForFirstPage,
+  watchCloudChatShow,
+} from "./cloudStartOpened";
 import { folderRunLocation, newChatRunLocation, defaultFolderFor } from "./runLocationDefault";
 import {
   lastNewChatPlace,
@@ -585,7 +591,7 @@ import { environmentCardFits, useCardBranch, usePaneWidth } from "./session-info
 import { useChangeCounts } from "./session-info/changeCounts";
 import { usePullRequestAction } from "../../diff-viewer/PullRequestAction";
 import { useChatDetail } from "./conversation/chatDetailChoice";
-import { presentationOfDetail, transcriptViewOfDetail } from "./chatDetail";
+import { presentationOfDetail, showsThoughts, transcriptViewOfDetail } from "./chatDetail";
 import { PresentationContext } from "./conversation/presentationContextModel";
 import { thinkingVerbsFor, ThinkingVerbsContext } from "./conversation/thinkingVerbs";
 import { useStatusVerbConfig } from "./statusVerbs";
@@ -695,7 +701,7 @@ import { useCheckpoints } from "./checkpoints/controller";
 import { PermissionPanel } from "./permissions/Panel";
 import { groupAskedCalls, groupsHoldStack } from "./permissions/askRows";
 import { usePermissionUpkeep } from "./permissions/upkeep";
-import { withoutQuietThoughts } from "./conversation/thoughts";
+import { shapeThoughts } from "./conversation/thoughts";
 import { checkpointStrings } from "./checkpoints/strings";
 import { QUICK_MESSAGES, useEscapeToDismiss, type PaneSurface } from "./paneSurface";
 import { QuickSurface } from "./QuickSurface";
@@ -781,6 +787,7 @@ import { ReadOnlyPromptCoachRow } from "./rows/PromptCoachRow";
 import { PROMPT_COACH } from "./conversation/promptCoach";
 import { PRESET_APPROVAL } from "./conversation/presetApproval";
 import { type ScrollAnchor, VirtualTranscript } from "./VirtualTranscript";
+import { layoutAhead } from "./transcriptKeptLayouts";
 import { NO_ROWS, rowKind } from "./virtualTranscriptModel";
 import { turnEndedBetween, cachedSnapshot } from "./snapshotCache";
 import { shownChrome } from "./shownChrome";
@@ -2479,6 +2486,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Normal, Thinking and Verbose draw the transcript and open more of it.
   const chatDetail = useChatDetail(shownSessionId);
   const chatPresentation = presentationOfDetail(chatDetail);
+  // Normal (the default) draws no thoughts; Thinking and Verbose do (thoughts.ts `withoutThoughts`).
+  const chatThoughts = showsThoughts(chatDetail);
   // Leo's alternate -ing verbs stay behind the explicit Rotate setting. The normal path leaves
   // this context empty so the live line remains the bare translated Thinking label.
   const statusVerbConfig = useStatusVerbConfig();
@@ -2684,10 +2693,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       : individualPermission
         ? snapshot.rows.filter((row) => row.permission?.permissionId !== individualPermission.permissionId)
         : snapshot.rows;
-    // Each step's consecutive thoughts as one, and none that says nothing (conversation/thoughts.ts);
+    // Each step's consecutive thoughts as one, and none that says nothing; at a level that draws no
+    // thoughts (Normal, the default), none but the one still streaming (conversation/thoughts.ts);
     // one "While you were away" card, the newest (conversation/oneRecap.ts).
-    return withoutQuietThoughts(oneRecap(rows), rowsWorking);
-  }, [snapshot.rows, snapshot.permissionGroups, individualPermission, rowsWorking]);
+    return shapeThoughts(oneRecap(rows), rowsWorking, chatThoughts);
+  }, [snapshot.rows, snapshot.permissionGroups, individualPermission, rowsWorking, chatThoughts]);
   // A call the permission panel asks about is drawn by the panel's row while it waits
   // (withoutAskedCalls).
   const panelAsks = useMemo(() => groupAskedCalls(snapshot.permissionGroups), [snapshot.permissionGroups]);
@@ -2861,6 +2871,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       pastTurns: leftChatTurns.current,
     });
     aheadFolds.current.set(warmed.sessionId, expanded);
+    // Its rows as the transcript draws them (`turnRowsShownFrom`: no shell run or ask is known yet), measured
+    // ahead in an idle slot (transcriptKeptLayouts.ts `layoutAhead`).
+    const shaped = leftChatTurns.current.get(warmed.sessionId);
+    if (shaped) layoutAhead(warmed.sessionId, shaped.subagents.rows);
     // ends: each pass deletes the oldest key, so the map holds no more chats than turns kept ahead
     while (aheadFolds.current.size > 8) aheadFolds.current.delete(aheadFolds.current.keys().next().value!);
   };
@@ -2874,6 +2888,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     () =>
       turnRowsShownFrom({
         chatPresentation,
+        chatThoughts,
         childRows,
         sourceRows,
         panelAsks,
@@ -2908,6 +2923,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       }),
     [
       chatPresentation,
+      chatThoughts,
       childRows,
       sourceRows,
       started,
@@ -4980,6 +4996,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     () => watchCloudStartStall(cloudStart, (key) => setCloudStart((current) => cloudStartStalled(current, key))),
     [cloudStart],
   );
+  // An opened start whose Cloud chat has not drawn in a minute: the card names it, with Retry (ask-17e4ae3662).
+  useEffect(
+    () => watchCloudChatShow(cloudStart, (key) => setCloudStart((current) => cloudChatNotShown(current, key))),
+    [cloudStart],
+  );
   /// The same, for dictation's recording (below), whose callbacks are made once.
   const cloudStartingNow = useRef(false);
   cloudStartingNow.current = cloudStarting;
@@ -6051,7 +6072,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       quick || !sessionInfoLocal || readOnlySubagent || sessionInfoSubagent ? undefined : removeSessionFolder,
     onOpenUrl: quick
       ? undefined
-      : (url) => ignoreFailure(callNative("pane.action", { id: HEADER_ACTIONS.preview, url, mode: "open" })),
+      : (url) =>
+          ignoreFailure(
+            openSessionInfoUrl(url, (page) =>
+              callNative("pane.action", { id: HEADER_ACTIONS.preview, url: page, mode: "open" }),
+            ),
+          ),
     onOpenImage: quick ? undefined : openImage,
     readPromptImage: quick ? undefined : readQueuedImage,
     processes: processRegistry,
@@ -6955,6 +6981,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           // A prompt kept as its own failed row or in the transcript stays there; one a harness switch
           // handed back is in the composer already.
           if (keptInChat(error) || (error as { handedBack?: unknown } | null)?.handedBack === true) return;
+          noteStartRefused(error);
           if (composerHandle.current) composerHandle.current.restore(text, attachments);
           else heldBack.current = [...(heldBack.current ?? []), { text, attachments }];
         },
@@ -9700,6 +9727,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           if (!isCurrent()) return;
           if (!asks) return;
           if (folder) setProjectDraft(folder);
+          noteStartRefused(error);
           // Back in the chat composer ahead of anything typed there while the start was out, never
           // in its place (Composer `restore`); a composer not mounted yet gets it when it mounts.
           if (composerHandle.current) composerHandle.current.restore(text, attachments);
