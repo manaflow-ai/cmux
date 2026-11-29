@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46227523819",
+  "recorded_at": "2026-11-29T05:08:55Z",
+  "reason": "cmux-tui 4a93177ff0a2 changes the image's cmux-tui (pinned c84b5e14b976)",
+  "dry_run": false,
+  "cmux_tui": "4a93177ff0a2cb8d782b914c4cbb6f0f852e4801",
+  "fixes": [
+    {
+      "sha": "4a93177ff0a2cb8d782b914c4cbb6f0f852e4801",
+      "mergedAt": "2026-11-29T03:59:03Z",
+      "subject": "egress: a seeded canary walks every hosts.txt row through the gate (#65801)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-11-29T05:08:55Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
