@@ -74,6 +74,27 @@ export function pointInside(zone: Element | null | undefined, x: number, y: numb
   return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
 }
 
+/// Whether `box` (the composer's box a drop lands in) is one the person can see and drop on: in the
+/// page, under no `inert`, and drawn (no `display: none`, no `visibility: hidden` on it or above it).
+/// A drag highlights only the box that will take the drop: New Tab keeps the chat view built and
+/// parked under it (`visibility: hidden`, `inert`; App.tsx `parked`), and that parked composer's
+/// intake hears the same document drag, so without this its ring drew over the empty, unseen chat
+/// area beside New Tab's own box (cmux#66531). No box: nothing here takes a drop.
+export function shownForDrop(box: Element | null | undefined): boolean {
+  if (!box?.isConnected) return false;
+  if (box.closest("[inert]")) return false;
+  const check = (box as Element & { checkVisibility?(options?: { visibilityProperty?: boolean }): boolean })
+    .checkVisibility;
+  if (typeof check === "function") return check.call(box, { visibilityProperty: true });
+  const view = box.ownerDocument.defaultView;
+  if (!view) return true;
+  for (let node: Element | null = box; node; node = node.parentElement) {
+    const style = view.getComputedStyle(node);
+    if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse") return false;
+  }
+  return true;
+}
+
 /// The overlay's step for one drag event (the drop contract's `onActiveChange`): the next state,
 /// and the event's `dropEffect`: `copy` for a drag the chat takes, so the pointer carries the system's
 /// copy + (Leo 2026-10-23: "claude has blue ring and the apple +"), `none` for a refused one, so the
@@ -112,4 +133,24 @@ function summarizeFiles(files: readonly File[]): DragSummary {
         ? "pdfs"
         : "files";
   return { count: files.length, kind, refused: false };
+}
+
+/// How long a landing may wait for its fade's animationend before it ends anyway: the fade's
+/// `animation-duration` and a margin. A fade that never ends (cancelled, or held by a webview too
+/// busy or hidden to run it) would hold the ring up until the next drag (Leo, 2026-11-29: "due to
+/// lag this composer light bar thing with attachments or whatever got super fucked it's just
+/// staying now"). `null`: no animation runs, so the landing ends now.
+export function landingDeadlineMs(animationName: string, animationDuration: string): number | null {
+  if (!animationName || animationName === "none") return null;
+  const longest = Math.max(0, ...animationDuration.split(",").map(durationMs));
+  return Math.min(LANDING_DEADLINE_CAP_MS, longest + LANDING_DEADLINE_MARGIN_MS);
+}
+const LANDING_DEADLINE_MARGIN_MS = 250;
+const LANDING_DEADLINE_CAP_MS = 2000;
+
+function durationMs(value: string): number {
+  const text = value.trim();
+  const amount = Number.parseFloat(text);
+  if (!Number.isFinite(amount)) return 0;
+  return text.endsWith("ms") ? amount : amount * 1000;
 }

@@ -827,7 +827,7 @@ async fn a_task_end_is_sent_once_across_a_restart() {
     })
     .await;
     // The second ends while no daemon runs. It fails: an exit-0 end in a chat that is idle
-    // after a turn waits 5 min in its inbox (`bg_notify.rs` `OWN_END_HOLD_MS`, #59782), while a
+    // after a turn waits a short while in its inbox (`bg_notify.rs` `end_hold`, #59782), while a
     // failure is sent at once, so the restart's send is what this reads.
     let second =
         c.request(method::MUX_BG_START, start("sleep 1; echo second; exit 3")).await.unwrap();
@@ -906,12 +906,11 @@ async fn a_chat_runs_past_the_old_cap_of_32_tasks_and_every_end_is_sent() {
     }
 }
 
-/// The task ends chat `id` took: as a turn's message, or held by the surge rate in its inbox.
+/// The task ends chat `id` took: as a turn's message, or held in its inbox, by the surge rate or,
+/// once the chat ran a turn, as its own exit-0 end (`bg_notify.rs` `OWN_END_HOLD_MS`, #59782).
 fn reached(hub: &Hub, id: &str) -> Vec<String> {
     let events = hub.events(id, 0, 10_000).unwrap();
-    let held = |e: &&acpmux::store::EventRecord| {
-        e.kind == "inbox" && e.msg["surgeHeld"].as_bool() == Some(true)
-    };
+    let held = |e: &&acpmux::store::EventRecord| e.kind == "inbox";
     events
         .iter()
         .filter(|e| e.kind == "user_message" || held(e))

@@ -2624,6 +2624,43 @@ def test_helper_named_by_product_source_or_a_native_test_fails_open() -> None:
     assert helper_areas({}, references=native) is None
 
 
+def test_the_helper_walk_searches_each_token_once_and_ends_by_its_budget() -> None:
+    """cmux#62625 changed 110 scripts; the walk ran ~165 whole-tree `git grep`s, many of the same token,
+    past the `changes` job's 5-minute timeout, and every CI run ended cancelled. One classification
+    searches each token once, and a walk past its budget answers every area instead of running on."""
+    head = _helper_repo({**ROUTED_TREE, "scripts/ci/wrapper.sh": "python3 scripts/ci/helper.py\n"})
+    real_run = subprocess.run
+    searched: list[str] = []
+
+    def counting_run(cmd, *args, **kwargs):
+        if isinstance(cmd, list) and "grep" in cmd and "-F" in cmd:
+            searched.append(cmd[-1])
+        return real_run(cmd, *args, **kwargs)
+
+    expected = module.ci_helper_areas("scripts/ci/helper.py", head, GUARD_ONLY_REFERENCES)
+    with patch.object(module.subprocess, "run", counting_run), module._helper_walk_scope():
+        first = module.ci_helper_areas("scripts/ci/helper.py", head, GUARD_ONLY_REFERENCES)
+        once = len(searched)
+        again = module.ci_helper_areas("scripts/ci/helper.py", head, GUARD_ONLY_REFERENCES)
+    assert first == again == expected
+    assert once > 0 and len(searched) == once, searched
+    assert len(set(searched)) == len(searched), searched
+    # Outside a scope nothing is kept, as before.
+    assert module._naming_cache is None and module._walk_deadline is None
+
+    previous = os.environ.get(module.HELPER_WALK_BUDGET_ENV)
+    os.environ[module.HELPER_WALK_BUDGET_ENV] = "0"
+    try:
+        with module._helper_walk_scope():
+            module._walk_deadline -= 1
+            assert module.ci_helper_areas("scripts/ci/helper.py", head, GUARD_ONLY_REFERENCES) is None
+    finally:
+        if previous is None:
+            os.environ.pop(module.HELPER_WALK_BUDGET_ENV, None)
+        else:
+            os.environ[module.HELPER_WALK_BUDGET_ENV] = previous
+
+
 def test_helper_a_test_only_unrouted_workflows_run_names_reaches_no_lane() -> None:
     """feat-cmux-next's cmux-next.yml and nightly.yml, outside ci.yml's call tree, run tests (the
     checks-workflow test, the nightly strip test) that name ci.yml helpers. Such a test is a dead end
@@ -3313,7 +3350,7 @@ def test_ci_status_job_accepts_skipped_routed_jobs() -> None:
 
 
 # ci.yml's legacy lanes skip PRs into feat-cmux-next, which cmux-next.yml covers.
-FEAT_CMUX_NEXT_PR_SKIP = "(github.event_name != 'pull_request' || !startsWith(github.event.pull_request.base.ref, 'feat-cmux-next'))"
+FEAT_CMUX_NEXT_PR_SKIP = "(github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')))"
 
 
 def test_feat_next_route_keeps_one_compile_for_webview_resources() -> None:
@@ -4443,7 +4480,7 @@ def test_unchanged_build_inputs_skip_mac_compile_before_runner_allocation() -> N
         in changes
     )
     assert (
-        "ghosttykit_release: ${{ (steps.unchanged_inputs.outputs.compile_admitted == 'true' || (github.event_name == 'pull_request' && startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') && "
+        "ghosttykit_release: ${{ (steps.unchanged_inputs.outputs.compile_admitted == 'true' || (github.event_name == 'pull_request' && (startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) && "
         "!(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && steps.ghosttykit_provenance.outputs.changed == 'false')) && 'false' || steps.linux_guards.outputs.ghosttykit_release }}"
         in changes
     )
