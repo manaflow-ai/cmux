@@ -117,7 +117,8 @@ class HeadFailFastTest(unittest.TestCase):
                 m = re.search(rf"\n  {re.escape(job)}-fail-fast:\n(.*?)(?=\n  \S|\Z)", text, re.S)
                 self.assertIsNotNone(m, f"{wf}: {job}-fail-fast")
                 body = m.group(1)
-                self.assertIn(f"needs: {job}\n", body)
+                # A job with a -fleet twin (the same check run as a fleet step) watches both.
+                self.assertTrue(f"needs: {job}\n" in body or f"needs: [{job}, {job}-fleet]\n" in body, body[:200])
                 self.assertIn(f"needs.{job}.result == 'failure'", body)
                 self.assertIn("vars.CI_HEAD_FAIL_FAST", body)
                 self.assertIn("head.repo.full_name == github.repository", body)

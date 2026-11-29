@@ -231,8 +231,9 @@ class GeneratedFoldTest(unittest.TestCase):
                              "${{ needs.path_route.outputs.generated_host == '%s' }}" % job_id)
             self.assertIn("steps.generated-files-verdict.outputs.verdict", self.jobs[job_id]["outputs"]["generated_files"])
         self.assertIn("needs.path_route.outputs.generated_host == 'generated-files'", self.generated["if"])
-        # The Mac job alone also waits on its own deciders (the base-red excuse and the Linux run it falls back from).
-        own = {"generated-files-base-red", "generated-files-linux"}
+        # The Mac job alone also waits on its own deciders (the base-red excuse, the Linux run it falls back from and
+        # the fleet step that runs it as a cmux-ci step first).
+        own = {"generated-files-base-red", "generated-files-linux", "generated-files-fleet"}
         shared = [job for job in self.generated["needs"] if job not in own]
         self.assertEqual(self.daemon["needs"], shared)
         self.assertEqual(self.swift["needs"], shared)
@@ -471,7 +472,8 @@ class GeneratedFoldTest(unittest.TestCase):
     def test_the_exports_cache_accepts_a_folded_push(self):
         cache = self.jobs["swift-exports-cache"]
         self.assertIn("generated-verdict", cache["needs"])
-        self.assertIn("(needs.generated-files.result == 'success' || needs.generated-files.result == 'skipped' "
+        self.assertIn("(needs.generated-files.result == 'success' || needs.generated-files-fleet.result == 'success' "
+                      "&& needs.generated-files-fleet.outputs.ran == 'true' || needs.generated-files.result == 'skipped' "
                       "&& needs.generated-verdict.result == 'success')", cache["if"])
         self.assertIn("needs.daemon-test.result == 'success'", cache["if"])
 
