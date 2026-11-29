@@ -50,7 +50,8 @@ export type AcpmuxDebug = {
   /// "waiting-steers", or with the worked turn under a running goal, the Goal banner over the composer
   /// (goalFixture.ts), when it is "goal", or with two finished subagents whose report cards a capture opens
   /// (subagentReportFixture.ts) when it is "subagent-report", or with a reply holding the user's ```mermaid
-  /// chart (mermaidFixture.ts) when it is "mermaid".
+  /// chart (mermaidFixture.ts) when it is "mermaid", or with `count` synthetic rows whose prompts each carry a
+  /// screenshot (imagesFixture.ts) when it is "images".
   seedRows(count?: number, fixture?: string, agents?: number): Promise<Record<string, unknown>>;
   startFling(seconds?: number, options?: FlingOptions): Promise<Record<string, unknown>>;
   flingStats(): Record<string, unknown>;
@@ -218,6 +219,7 @@ export function createAcpmuxDebug(
         subagentReportLog,
         CAPPED_ID,
         goalSnapshot,
+        imageRows,
       } = await import("./debugFixtures");
       const trayStep = (count: number) =>
         Number.isInteger(count) && count > 0 && count < SUBAGENT_TRAY_STEPS ? count : 0;
@@ -253,10 +255,12 @@ export function createAcpmuxDebug(
                                 ? waitingSteersRows(Date.now() - 90_000)
                                 : fixture === "subagent-report"
                                   ? subagentReportRows(Date.now() - 5_000_000)
-                                  : syntheticRows(
-                                      Math.max(3, Math.floor(count)),
-                                      fixture === "short" ? "short" : "mixed",
-                                    );
+                                  : fixture === "images"
+                                    ? imageRows(Math.max(3, Math.floor(count)))
+                                    : syntheticRows(
+                                        Math.max(3, Math.floor(count)),
+                                        fixture === "short" ? "short" : "mixed",
+                                      );
       const start = performance.now();
       const committed = acpmuxPerf.nextCommit();
       host.replaceRows(
