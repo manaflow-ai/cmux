@@ -79,7 +79,7 @@ public final class WorkspaceSync {
     /// `identify`): a list then answers `unchanged` when the held tree is current. An older
     /// daemon (and the Mac lane in front of it, which refuses a field it does not know) never gets it.
     @ObservationIgnored private var listsKnown = false
-    @ObservationIgnored private var agents = AgentStates()
+    @ObservationIgnored private(set) var agents = AgentStates()
     /// When each surface's agent last started a turn the person prompted (Jump to Last
     /// Prompt), kept across reconnects as the Mac's `AgentRoster.lastPromptBySurface` is.
     @ObservationIgnored public private(set) var lastPromptAt: [Int: Date] = [:]

@@ -1,3 +1,4 @@
+import CmuxMobileAgentChat
 @testable import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileTransport
@@ -248,6 +249,55 @@ import Testing
         #expect(session.pendingSyncs == 1)
         session.schedulePendingSync()
         #expect(frames.count == 2, "the next frame's events schedule again")
+    }
+
+    /// One chat's watch events map only the chats they named, at the frame: the union of a frame's
+    /// chats, a chat that went clears its entry, and every other chat's entry stands until a whole
+    /// list (nil) maps every chat again, even when per-chat events come after it in that frame.
+    @Test func perChatWatchEventsMapOnlyTheirChats() throws {
+        let link = LinkController(transport: .wireGuard, dialer: MockDialer(fail: false), accessToken: { _ in "t" })
+        let session = MacSession(macID: "m", name: "Mac", link: link, deviceID: "d", deviceName: "iPhone",
+                                 feedStore: FeedStore(items: []))
+        var frames: [@MainActor () -> Void] = []
+        session.nextFrame = { frames.append($0) }
+        func runFrames() { let next = frames; frames = []; for frame in next { frame() } }
+        func chat(_ id: String, asks: Int, title: String) throws -> AcpmuxSession {
+            let line = #"{"sessionId":"\#(id)","name":"","title":"\#(title)","harness":"cmux","cwd":"/tmp","status":"ready","pendingPermissions":\#(asks),"lastSeq":1}"#
+            return try #require(AcpmuxSession(JSONDecoder().decode(JSONValue.self, from: Data(line.utf8))))
+        }
+        var agents: AgentStates { session.workspaces.agents }
+
+        session.acpmux.sessions = ["a": try chat("a", asks: 0, title: "A"), "b": try chat("b", asks: 1, title: "B"),
+                                   "c": try chat("c", asks: 0, title: "C")]
+        session.schedulePendingSync()
+        runFrames()
+        #expect(agents.pending == ["a": false, "b": true, "c": false])
+        #expect(agents.chatTitles == ["a": "A", "b": "B", "c": "C"])
+
+        // a asks, b changes with no event naming it, c goes: events for a and c in one frame.
+        session.acpmux.sessions = ["a": try chat("a", asks: 2, title: "A2"), "b": try chat("b", asks: 0, title: "B2")]
+        session.schedulePendingSync(chats: ["a"])
+        session.schedulePendingSync(chats: ["c"])
+        #expect(frames.count == 1, "one frame for the two chats' events")
+        runFrames()
+        #expect(agents.pending == ["a": true, "b": true], "a mapped, c cleared, b's entry stands")
+        #expect(agents.chatTitles == ["a": "A2", "b": "B"])
+
+        // A whole list in the frame maps every chat, the per-chat events around it too.
+        session.schedulePendingSync(chats: ["a"])
+        session.schedulePendingSync()
+        session.schedulePendingSync(chats: ["a"])
+        runFrames()
+        #expect(agents.pending == ["a": true, "b": false])
+        #expect(agents.chatTitles == ["a": "A2", "b": "B2"])
+
+        // The next frame is per-chat again.
+        session.acpmux.sessions["b"] = try chat("b", asks: 1, title: "B3")
+        session.acpmux.sessions["a"] = try chat("a", asks: 0, title: "A3")
+        session.schedulePendingSync(chats: ["b"])
+        runFrames()
+        #expect(agents.pending == ["a": true, "b": true])
+        #expect(agents.chatTitles == ["a": "A2", "b": "B3"])
     }
     #endif
 }
