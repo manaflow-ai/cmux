@@ -300,21 +300,119 @@ def base_tip(repo: Path) -> str:
     return tip
 
 
+def index_stamp(index: Path, head: str) -> str:
+    """What the kept copy of INDEX was made from: the real index's identity and HEAD. Any change (a commit, a
+    checkout, a stage, git rewriting its stat data) gives a new stamp, and the copy is made again."""
+    if not index.is_file():
+        return f"none {head}"
+    st = index.stat()
+    return f"{st.st_ino} {st.st_size} {st.st_mtime_ns} {head}"
+
+
+@contextlib.contextmanager
+def kept_index(index: Path, head: str):
+    """A copy of INDEX to snapshot through, kept between runs (cache_dir()/index/<path hash>/index) while the real
+    index and HEAD stay as they were, so it carries what the last snapshot learned: the files' refreshed stat data
+    (nothing unchanged is hashed again), git's untracked cache, and a whole cache-tree (write-tree reuses every
+    unchanged tree). A throwaway copy lost all three: `cmux app try` of an unchanged tree spent its plan phase
+    re-hashing and rebuilding every tree (team-dev-build-swap's 18:50Z 2026-11-28 row: plan 4.0 s of a 7.6 s swap
+    past its 5 s bound). Yields (path, fresh). A held lock (another snapshot of this checkout) falls back to a
+    throwaway copy, as does CMUX_HOT_VERIFY_KEEP_INDEX=0 (the before arm of scripts/measure/app-try-plan.sh)."""
+    slot = cache_dir() / "index" / hashlib.sha256(str(index).encode()).hexdigest()[:16]
+    lock = None
+    if os.environ.get("CMUX_HOT_VERIFY_KEEP_INDEX", "1") != "0":
+        try:
+            slot.mkdir(parents=True, exist_ok=True)
+            lock = open(slot / "lock", "w")
+        except OSError:
+            lock = None
+    if lock is not None:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            lock.close()
+            lock = None
+    if lock is None:
+        with tempfile.TemporaryDirectory(prefix="hot-verify-index-") as scratch:
+            yield Path(scratch) / "index", True
+        return
+    try:
+        copy, stamp_file = slot / "index", slot / "stamp"
+        stamp = index_stamp(index, head)
+        try:
+            kept = copy.is_file() and stamp_file.read_text() == stamp
+        except OSError:
+            kept = False
+        if not kept:
+            copy.unlink(missing_ok=True)
+            stamp_file.unlink(missing_ok=True)
+        try:
+            yield copy, not kept
+        except BaseException:
+            copy.unlink(missing_ok=True)
+            stamp_file.unlink(missing_ok=True)
+            raise
+        # The real index may have moved while this ran: its stamp now names a copy made from an older one.
+        if index_stamp(index, head) == stamp:
+            stamp_file.write_text(stamp)
+        else:
+            copy.unlink(missing_ok=True)
+            stamp_file.unlink(missing_ok=True)
+    finally:
+        lock.close()
+
+
+def drop_ignored_additions(top: Path, copy: Path, added: Path) -> None:
+    """Takes out of the kept COPY each path an earlier snapshot added beyond HEAD (ADDED, NUL-separated) that TOP's
+    ignore rules now ignore and the real index does not track: `add -A` never removes a tracked path for being
+    ignored, so a fresh copy would lack it and the kept one would not. Only those paths are checked, not the
+    tree (`ls-files -ci` over the whole index took 48 s on a lane VM's checkout)."""
+    try:
+        paths = [p for p in added.read_text().split("\0") if p]
+    except OSError:
+        paths = []
+    if not paths:
+        return
+    done = subprocess.run(["git", "-C", str(top), "check-ignore", "--no-index", "-z", "--stdin"],
+                          input="\0".join(paths) + "\0", capture_output=True, text=True, errors="replace")
+    ignored = [p for p in done.stdout.split("\0") if p]
+    if not ignored:
+        return
+    tracked = subprocess.run(["git", "--literal-pathspecs", "-C", str(top), "ls-files", "-z", "--", *ignored],
+                             capture_output=True, text=True, errors="replace").stdout.split("\0")
+    gone = [p for p in ignored if p not in tracked]
+    if gone:
+        git(top, "--literal-pathspecs", "rm", "-q", "--cached", "--ignore-unmatch", "--", *gone,
+            env={"GIT_INDEX_FILE": str(copy)})
+
+
 def snapshot(top: Path) -> str:
     """A commit of TOP's working tree (tracked changes and new files, not ignored ones) on its HEAD, through a
-    copy of its index, so a sparse checkout's absent files stay as they are. Nothing in TOP changes."""
+    copy of its index (kept_index), so a sparse checkout's absent files stay as they are. Nothing in TOP changes."""
     head = git(top, "rev-parse", "HEAD")
     index = Path(git(top, "rev-parse", "--path-format=absolute", "--git-path", "index"))
-    with tempfile.TemporaryDirectory(prefix="hot-verify-index-") as scratch:
-        copy = Path(scratch) / "index"
-        if index.is_file():
-            shutil.copyfile(index, copy)
+    head_tree = git(top, "rev-parse", "HEAD^{tree}")
+    with kept_index(index, head) as (copy, fresh):
         env = {"GIT_INDEX_FILE": str(copy)}
-        if not index.is_file():
-            git(top, "read-tree", "HEAD", env=env)
-        git(top, "add", "-A", env=env)
+        added = copy.with_name("added")
+        if fresh:
+            added.unlink(missing_ok=True)
+            if index.is_file():
+                shutil.copyfile(index, copy)
+            else:
+                git(top, "read-tree", "HEAD", env=env)
+        else:
+            drop_ignored_additions(top, copy, added)
+        # `add -A` on a kept copy brings it to the working tree as on a fresh one: the copy differs from the real
+        # index only by earlier `add -A`s of this same HEAD and index. Those cover every path but one case, a file
+        # an earlier run added that a .gitignore now ignores, which drop_ignored_additions took out.
+        git(top, "-c", "core.untrackedCache=true", "add", "-A", env=env)
         tree = git(top, "write-tree", env=env)
-    if tree == git(top, "rev-parse", "HEAD^{tree}"):
+        new = git(top, "diff-tree", "-r", "-z", "--no-renames", "--name-only", "--diff-filter=A", head_tree, tree,
+                  check=False) if tree != head_tree else ""
+        if not fresh or new:
+            added.write_text(new)
+    if tree == head_tree:
         return head
     who = {"GIT_AUTHOR_NAME": "hot-verify", "GIT_AUTHOR_EMAIL": "hot-verify@localhost",
            "GIT_COMMITTER_NAME": "hot-verify", "GIT_COMMITTER_EMAIL": "hot-verify@localhost"}
@@ -1644,12 +1742,40 @@ def widen_sparse(tree: Path) -> None:
         git(tree, "sparse-checkout", "add", *missing)
 
 
-def tree_web_key(tree: Path) -> str | None:
-    """TREE's web source key as it is on disk, edits and untracked files included (web-bundle-key.py hashes
-    every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None."""
-    script = tree / "scripts/cmux-next/web-bundle-key.py"
-    if not script.is_file():
+def clean_tree_identity(tree: Path) -> str | None:
+    """A name for what TREE's web source key reads when TREE is a git checkout with no edit and no untracked file:
+    its HEAD, its sparse patterns (a file outside them is not on disk, so not hashed) and the toolchain the key
+    names. Two trees with one identity have one key. None when anything is edited or git cannot say."""
+    if not (tree / ".git").exists():
         return None
+    try:
+        head = git(tree, "rev-parse", "--verify", "HEAD^{commit}")
+        dirty = git(tree, "status", "--porcelain", "-z", "--untracked-files=normal", "--ignore-submodules=all")
+    except (Usage, OSError, subprocess.SubprocessError):
+        return None
+    if not SHA.fullmatch(head) or dirty:
+        return None
+    sparse = git(tree, "sparse-checkout", "list", check=False) if git(
+        tree, "config", "--bool", "core.sparseCheckout", check=False) == "true" else ""
+    named = "\0".join([head, sparse, os.environ.get("CMUX_WEB_BUN_VERSION", ""),
+                       os.environ.get("CMUX_WEB_NODE_VERSION", "")])
+    return hashlib.sha256(named.encode()).hexdigest()
+
+
+def tree_source_key(tree: Path, script: Path) -> str | None:
+    """TREE's web source key, kept by clean_tree_identity: web-bundle-key.py reads every webviews file to find
+    its inputs and hashes them all (about 7-9 s on a loaded fleet Mac, 26 s warm on a lane VM's disk), and a
+    repeat `cmux app try dir:` of an unchanged checkout paid that again in its plan and again in its apply
+    (team-dev-build-swap 2026-11-28 22:01Z: retry plan 7.3 s, apply 9.1 s against a 5 s budget)."""
+    identity = clean_tree_identity(tree)
+    kept = cache_dir() / "web-tree-keys" / identity if identity else None
+    if kept is not None:
+        try:
+            value = kept.read_text().strip()
+            if re.fullmatch(r"[0-9a-f]{64}", value):
+                return value
+        except OSError:
+            pass
     try:
         done = subprocess.run([sys.executable, str(script), str(tree), "--source"], capture_output=True, text=True,
                               timeout=120)
@@ -1658,6 +1784,27 @@ def tree_web_key(tree: Path) -> str | None:
         return None
     key = (done.stdout or "").strip()
     if done.returncode != 0 or not re.fullmatch(r"[0-9a-f]{64}", key):
+        return None
+    if kept is not None:
+        try:
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(dir=kept.parent, prefix=".key.")
+            with os.fdopen(fd, "w") as out:
+                out.write(key + "\n")
+            os.replace(tmp, kept)
+        except OSError as error:
+            log(f"web source key of {tree} not kept: {error}")
+    return key
+
+
+def tree_web_key(tree: Path) -> str | None:
+    """TREE's web source key as it is on disk, edits and untracked files included (web-bundle-key.py hashes
+    every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None."""
+    script = tree / "scripts/cmux-next/web-bundle-key.py"
+    if not script.is_file():
+        return None
+    key = tree_source_key(tree, script)
+    if key is None:
         return None
     return key if fetch_json(f"{WEB_BASE}/{key}/manifest.json") else None
 
