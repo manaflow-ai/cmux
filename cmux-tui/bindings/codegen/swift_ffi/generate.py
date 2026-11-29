@@ -30,8 +30,10 @@ from typing import Any
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from codegen.swift_ffi.emit import HEADER_MARK, BindingError, Emitter  # noqa: E402
-from codegen.swift_ffi.rust_types import RustReadError, read_crate  # noqa: E402
+from codegen.swift_ffi.emit import HEADER_MARK, BindingError, Emitter, MethodEmitter, MethodSource  # noqa: E402
+from codegen.swift_ffi.rust_types import (  # noqa: E402
+    RustReadError, read_crate, read_file, read_function, read_ops,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 HERE = Path(__file__).resolve().parent
@@ -69,9 +71,36 @@ def repo_path(repo_root: Path, raw: str) -> Path:
 
 
 def render(bindings: dict[str, Any], repo_root: Path) -> str:
-    items = read_crate(repo_path(repo_root, bindings["rust_src"]))
+    src = repo_path(repo_root, bindings["rust_src"])
+    items = read_crate(src)
     emitter = Emitter(items, bindings)
-    return emitter.render(list(bindings["types"]))
+    methods = MethodEmitter(emitter, bindings.get("methods", {}), method_sources(bindings, repo_root, src, items))
+    return emitter.render(list(bindings["types"]), methods.render())
+
+
+def method_sources(bindings: dict[str, Any], repo_root: Path, src: Path, items: dict) -> dict[str, MethodSource]:
+    """Each bound method's op as the FFI's dispatch (`ffi_src` globs) matches it, and what Rust says it reads."""
+    methods = bindings.get("methods", {})
+    if not methods:
+        return {}
+    paths = sorted({path for pattern in bindings.get("ffi_src", []) for path in repo_root.glob(pattern)})
+    ops = read_ops(paths)
+    local = {path: {item.name: item for item in read_file(path, path.parent)} for path in paths}
+    by_name: dict[str, list] = {}
+    for item in items.values():
+        by_name.setdefault(item.name, []).append(item)
+    sources: dict[str, MethodSource] = {}
+    for name, spec in methods.items():
+        op = ops.get(spec.get("op", ""))
+        if op is None:
+            raise BindingError(f"method {name}: the FFI dispatch ({bindings.get('ffi_src')}) matches no op {spec.get('op')!r}")
+        function = read_function(src, *op.function) if op.function else None
+        request = None
+        if op.request:
+            bare = op.request.split("::")[-1]
+            request = local[op.path].get(bare) or (by_name.get(bare, [None])[0] if len(by_name.get(bare, [])) == 1 else None)
+        sources[name] = MethodSource(op, function, request)
+    return sources
 
 
 def check_out_folder(out: Path, repo_root: Path) -> None:
@@ -124,6 +153,37 @@ def hand_written_declarations(root: Path) -> dict[str, str]:
     return found
 
 
+_FUNC = re.compile(r"^\s*(?:@\w+\s+)*(?:(?:public|package|internal|fileprivate|private|nonisolated)\s+)*func\s+(\w+)", re.M)
+
+
+def hand_written_functions(root: Path) -> dict[str, str]:
+    """{method name: file} of the methods hand-written `extension WindowRules` blocks under ROOT declare."""
+    found: dict[str, str] = {}
+    for path in sorted(root.rglob("*.swift")):
+        if path.name.endswith(SUFFIX):
+            continue
+        text = re.sub(r"//[^\n]*", "", path.read_text(encoding="utf-8"))
+        for block in re.finditer(r"^(?:(?:public|nonisolated)\s+)*extension\s+WindowRules\s*\{", text, re.M):
+            depth = 0
+            body_start = block.end()
+            for index in range(block.end() - 1, len(text)):
+                if text[index] == "{":
+                    depth += 1
+                elif text[index] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+            body = text[body_start:index]
+            level = 0
+            cursor = 0
+            for match in _FUNC.finditer(body):
+                level += body.count("{", cursor, match.start()) - body.count("}", cursor, match.start())
+                cursor = match.start()
+                if level == 0:
+                    found.setdefault(match.group(1), path.as_posix())
+    return found
+
+
 def run(*, mode: str, repo_root: Path, files: list[Path], out: Path | None = None) -> list[str]:
     problems: list[str] = []
     for path in files:
@@ -138,6 +198,10 @@ def run(*, mode: str, repo_root: Path, files: list[Path], out: Path | None = Non
         with tempfile.TemporaryDirectory(prefix="cmux-swift-ffi-") as temporary:
             write(bindings["output"], content, Path(temporary))
         declared = hand_written_declarations(repo_path(repo_root, bindings["sources_root"]))
+        functions = hand_written_functions(repo_path(repo_root, bindings["sources_root"]))
+        for name, spec in bindings.get("methods", {}).items():
+            if name in functions:
+                problems.append(f"WindowRules.{name} is generated from {spec['op']} and still declared by hand in {functions[name]}")
         for key, options in bindings["types"].items():
             if options["swift"] in declared:
                 problems.append(f"{options['swift']} is generated from {key} and still declared by hand in {declared[options['swift']]}")

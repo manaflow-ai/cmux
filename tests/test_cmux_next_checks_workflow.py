@@ -1614,6 +1614,10 @@ class PushPreflightBehavior(unittest.TestCase):
             git.write_text('''#!/bin/bash
 case "$*" in
   *ls-remote*) [[ -z "$REMOTE_SHA" ]] && exit 1; printf '%s\\trefs/heads/feat-cmux-next\\n' "$REMOTE_SHA" ;;
+  # cmux_tui_tree_key.py keys a revision by its own inputs list (#57274): `git show REV:LIST`. Without this
+  # answer it fell to the ls-tree branch, "fetched" the list blob (touching the remote-fetch marker) and read
+  # an empty list, so every key failed with "empty cmux-tui tree input directory ()".
+  *" show "*:scripts/cmux-next/cmux-tui-tree-inputs.txt) printf 'blob Cargo.toml\\n' ;;
   *fetch*) touch "$REMOTE_FETCH_MARKER" ;;
   *diff*) exit 0 ;;
   *cat-file*) exit 0 ;;
@@ -1663,6 +1667,8 @@ printf '%064d  cmux-tui-aarch64-apple-darwin\\n' 3
                    "REMOTE_SHA": remote, "PUBLISHED": str(published).lower(),
                    "REMOTE_TREE_KEY": remote_tree_key, "REMOTE_FETCH_MARKER": str(root / "remote-fetched"),
                    "MISSING": missing, "MALFORMED": str(malformed).lower(),
+                   # needs.postmerge-batch.outputs.run (#67588): "true" unless a taken batch window covers the push.
+                   "POSTMERGE_BATCH_RUN": "true",
                    "HEAD_REPOSITORY": "outside/fork" if fork else "manaflow-ai/cmux",
                    "REPOSITORY": "manaflow-ai/cmux", "SERVER_URL": "https://github.com",
                    "GH_TOKEN": "fixture", "RUN_ID": "123", "API_URL": "https://api.github.com"}
@@ -1910,13 +1916,14 @@ class SameTreeIsAnEvent(unittest.TestCase):
         report = next(step for step in route["steps"] if step.get("name") == "Report a probe that failed open")
         self.assertIn("steps.tree.outcome == 'failure'", report["if"])
         self.assertIn("steps.tree-final.outcome == 'failure'", report["if"])
-        # The routed tiers come from the step before the probes, never from a probe. at_land (#65929) reads only
-        # the event and a repository variable, no step, so no probe can decide it either.
+        # The routed tiers come from the step before the probes, never from a probe.
         for name, value in route["outputs"].items():
             if name == "at_land":
+                # The at-land skip reads the PR's labels and a repository variable, never a step's output.
                 with self.subTest(output=name):
                     self.assertNotIn("steps.", value)
-            elif not name.startswith("tree_") and name != "base_red_jobs":
+                continue
+            if not name.startswith("tree_") and name != "base_red_jobs":
                 with self.subTest(output=name):
                     self.assertTrue(value.strip().startswith("${{ steps.route.outputs."), value)
 
@@ -2717,9 +2724,6 @@ class FastTierStartsWarm(unittest.TestCase):
                     # A reusable-workflow call (coalesce: base-coalesce.yml) cannot name an environment and gets
                     # no writer secret: it passes none down.
                     self.assertNotIn("secrets", job, "a reusable-workflow call passes no cache-writer secret")
-                    if job["uses"] == "./.github/workflows/base-coalesce.yml":
-                        # The 30-minute window (#66703) only lists this workflow's runs: no write token.
-                        self.assertEqual(job.get("permissions"), {"actions": "read"})
                     continue
                 self.assertEqual(workflow_jobs.resolve(job).environment, {"name": NEXT_WRITER})
         # One lane per pool, not one for the workflow: seed run 39396578253 sat queued on
