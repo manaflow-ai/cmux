@@ -110,3 +110,28 @@ fn a_relay_row_with_no_qualified_id_counts_for_its_peer() {
     assert_eq!(host(&r, "lane-c")["live"], 1);
     assert_eq!(host(&r, "lane-a")["live"], 0);
 }
+
+#[test]
+fn a_ready_session_holds_its_lane_only_while_recently_active() {
+    let now: u64 = 1_795_941_000_000;
+    let hour: u64 = 3_600_000;
+    let mk = |id: &str, extra: Value| {
+        let mut r = row("lane-a", id, "ready");
+        r.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        r
+    };
+    let s = vec![
+        mk("fresh", json!({"createdAt": now - 3 * hour, "lastTurn": {"endedAt": now - 600_000}})),
+        mk("stale", json!({"createdAt": now - 3 * hour, "lastTurn": {"endedAt": now - 2 * hour}})),
+        // updatedAt is a heartbeat, not activity
+        mk("never-ran", json!({"createdAt": now - 2 * hour, "updatedAt": now - 5})),
+        mk("bg", json!({"createdAt": now - 3 * hour, "bgTasksRunning": 1})),
+        mk("failed", json!({"createdAt": now, "lane": {"state": "failed"}})),
+        mk("no-stamp", json!({})),
+        row("lane-a", "old-turn", "running"),
+        row("lane-a", "asleep", "idle"),
+    ];
+    let r = report(Some(&registry()), &s, now, "lane-z");
+    // fresh, bg, no-stamp, old-turn
+    assert_eq!(host(&r, "lane-a")["live"], 4);
+}
