@@ -33,6 +33,48 @@ export function softBreaks(text: string, key: string): ReactNode[] {
   return out;
 }
 
+/// Where a long code token may end a line: as `BREAK_AFTER`, but never at a hyphen.
+const CODE_BREAK_AFTER = /\.\.\.?|[/\\_.:=&?#@,]/g;
+/// A hyphenated piece of code longer than this may still break at its hyphens, so it never runs out of
+/// the column; a name, a branch or a host (`cloud-chats-7`, `feat-cmux-next`) is far shorter.
+const NOBR_MAX = 40;
+
+/// A code span's text, as `softBreaks` gives a long token break points, except that no line ends at a
+/// hyphen: each hyphenated piece is one `.cv-nobr` run (cmux#65928: `cloud-` above, `chats-7` below,
+/// the browser's own break after a hyphen). Invisible: Copy and Find read the same text.
+export function codeBreaks(text: string, key: string): ReactNode[] {
+  if (!text.includes("-")) return softBreaks(text, key);
+  const out: ReactNode[] = [];
+  let index = 0;
+  const piece = (part: string) => {
+    if (!part) return;
+    if (part.includes("-") && part.length <= NOBR_MAX)
+      out.push(
+        <span key={`${key}-nobr${index++}`} className="cv-nobr">
+          {part}
+        </span>,
+      );
+    else out.push(part);
+  };
+  for (const word of text.split(SPACE)) {
+    if (!word.includes("-") || SPACE.test(word)) {
+      out.push(...softBreaks(word, `${key}-w${index++}`));
+      continue;
+    }
+    let at = 0;
+    if (word.length >= LONG_TOKEN)
+      for (const m of word.matchAll(CODE_BREAK_AFTER)) {
+        const end = m.index! + m[0].length;
+        if (end >= word.length) break;
+        piece(word.slice(at, end));
+        out.push(<wbr key={`${key}-wbr${index++}`} />);
+        at = end;
+      }
+    piece(word.slice(at));
+  }
+  return out.filter((node) => node !== "");
+}
+
 /// `nodes` with each string's long tokens given break points (softBreaks).
 export function softBreakNodes(nodes: ReactNode[], key: string): ReactNode[] {
   return nodes.flatMap((node, index) => (typeof node === "string" ? softBreaks(node, `${key}-${index}`) : [node]));
