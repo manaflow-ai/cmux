@@ -510,10 +510,10 @@ class MethodEmitter:
                 prop = self.request_prop(source.request, swift_name, context)
                 swift_type = retyped or prop.type
                 parameters.append(f"{label + ' ' if label else ''}{ident(swift_name)}: {swift_type}")
-                members.append(f"var {ident(prop.wire)}: {swift_type}")
+                members.append(f"{ident(prop.wire)}: {swift_type}")
                 values.append(f"{prop.wire}: {ident(swift_name)}")
             params = ", ".join(parameters)
-            body.append(f"        struct Request: Encodable {{ {', '.join(members)} }}" if members
+            body.append(f"        struct Request: Encodable {{ var {', '.join(members)} }}" if members
                         else "        struct Request: Encodable {}")
             request = f"Request({', '.join(values)})"
         reply = spec.get("reply")

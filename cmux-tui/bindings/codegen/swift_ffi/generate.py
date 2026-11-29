@@ -85,7 +85,7 @@ def method_sources(bindings: dict[str, Any], repo_root: Path, src: Path, items: 
         return {}
     paths = sorted({path for pattern in bindings.get("ffi_src", []) for path in repo_root.glob(pattern)})
     ops = read_ops(paths)
-    local = {item.name: item for path in paths for item in read_file(path, path.parent)}
+    local = {path: {item.name: item for item in read_file(path, path.parent)} for path in paths}
     by_name: dict[str, list] = {}
     for item in items.values():
         by_name.setdefault(item.name, []).append(item)
@@ -98,7 +98,7 @@ def method_sources(bindings: dict[str, Any], repo_root: Path, src: Path, items: 
         request = None
         if op.request:
             bare = op.request.split("::")[-1]
-            request = local.get(bare) or (by_name.get(bare, [None])[0] if len(by_name.get(bare, [])) == 1 else None)
+            request = local[op.path].get(bare) or (by_name.get(bare, [None])[0] if len(by_name.get(bare, [])) == 1 else None)
         sources[name] = MethodSource(op, function, request)
     return sources
 
