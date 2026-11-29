@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "build": "4630842482301",
+  "notes": "notes/4630842482301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 68548,
+      "title": "ci: base linux records a lone green leg's tip; a test's fake 403 leaves the job log",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68320,
+      "title": "acpmux: one gate for the agent CLIs the daemon starts unasked",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 67758,
+      "title": "daemon sends min_protocol; TUI remote accepts the conn-core protocol window",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 67525,
+      "title": "acpmux: a hub start refusal names what was asked and what would take it",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68203,
+      "title": "cmux vm usage: your Cloud usage from the one meter, in Rust",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 67905,
+      "title": "cmux NEXT: perf.input_latency and a perf.drive.scroll measurement driver in Release, behind perf.probes",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 67959,
+      "title": "acpmux: every in-tree client hello carries the ABI (RFD 0178 build 3)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68561,
+      "title": "cmux-next fast gates: title each dispatch with its pr=N",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68131,
+      "title": "Agent chat: a steered turn the agent said nothing in draws under one Working for (umbrella arm, default off)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/68131/hv-c6f1f757d49e-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 68552,
+      "title": "cmux-window-rules: Run and hand-off banner words in Rust (swift-out step A)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68054,
+      "title": "newtab: a new tab takes no agent-chat state; the chat view is opt-in (ask-acaf57cddd)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66002,
+      "title": "webviews: Reports tab draws only visible rows; ratchet whole-list JSX maps",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/66002/hv-f4f7f0329714-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 68107,
+      "title": "CI: fast gates compile the Swift test targets a PR reaches (a test that doesn't compile is red before land)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68456,
+      "title": "cmux-source-scan: name the #[path] map type so clippy's type_complexity passes",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
