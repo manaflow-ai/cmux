@@ -64,6 +64,8 @@ async fn a_chats_harness_runs_in_its_own_cgroup_scope() {
         "scope",
         &[
             ("ACPMUX_SESSION_MEMORY_MB", "512"),
+            // Set: the default throttle depends on this machine's swap (none without).
+            ("ACPMUX_SESSION_MEMORY_HIGH_MB", "460"),
             ("ACPMUX_SESSION_SWAP_MB", "0"),
             ("ACPMUX_SESSIONS_SWAP_MAX", "0"),
             ("ACPMUX_SESSION_CPU_WEIGHT", "40"),
@@ -78,7 +80,7 @@ async fn a_chats_harness_runs_in_its_own_cgroup_scope() {
         "--scope",
         "--slice=acpmuxsessions.slice",
         "-p MemoryMax=536870912",
-        "-p MemoryHigh=483183819",
+        "-p MemoryHigh=482344960",
         "-p TasksMax=4096",
         "-p CPUWeight=40",
         "-p OOMPolicy=continue",
