@@ -19,10 +19,7 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
     private var crashWatch: Task<Void, Never>?
     private var closed = false
 
-    init(tab: CEFTab, pageID: String) {
-        self.tab = tab
-        self.pageID = pageID
-    }
+    init(tab: CEFTab, pageID: String) { self.tab = tab; self.pageID = pageID }
 
     var contentView: NSView { tab.contentView }
 
