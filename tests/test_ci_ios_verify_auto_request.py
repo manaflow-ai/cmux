@@ -160,10 +160,16 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
 CATCH_UP = yaml.safe_load(WORKFLOW.read_text())["jobs"]["catch-up"]
 CATCH_UP_STEP = next(step for step in CATCH_UP["steps"] if step.get("name") == "Rerun the requests a spent rate limit refused")
 
-# `api rate_limit` prints $FAKE_DIR/left; `api ... runs` prints $FAKE_DIR/runs (the --jq output); `run rerun ID`
-# appends ID to $FAKE_DIR/reran.
+# `api rate_limit` prints $FAKE_DIR/left; `api .../runs/ID/jobs` prints $FAKE_DIR/jobs, or fails when
+# $FAKE_DIR/jobs_fail exists; the dispatch-run list prints $FAKE_DIR/vruns; any other `api` call prints
+# $FAKE_DIR/runs (the --jq output); `run rerun ID` appends ID to $FAKE_DIR/reran.
 FAKE_GH_CATCH_UP = """#!/usr/bin/env bash
 if [ "$1" = "api" ] && [ "$2" = "rate_limit" ]; then cat "$FAKE_DIR/left"; exit 0; fi
+if [ "$1" = "api" ] && [[ "$2" == */jobs ]]; then
+  [ -e "$FAKE_DIR/jobs_fail" ] && { echo "HTTP 502" >&2; exit 1; }
+  cat "$FAKE_DIR/jobs" 2>/dev/null; exit 0
+fi
+if [ "$1" = "api" ] && [[ "$*" == *event=workflow_dispatch* ]]; then cat "$FAKE_DIR/vruns" 2>/dev/null; exit 0; fi
 if [ "$1" = "api" ]; then echo "$*" > "$FAKE_DIR/list_args"; cat "$FAKE_DIR/runs"; exit 0; fi
 if [ "$1" = "run" ] && [ "$2" = "rerun" ]; then echo "$3" >> "$FAKE_DIR/reran"; exit 0; fi
 exit 2
@@ -174,7 +180,7 @@ class IosVerifyAutoCatchUpTest(unittest.TestCase):
     """2026-11-29 01:5xZ: the installation pool reset 3576 s out, every iOS PR's request failed, and nothing reran
     them, so they stayed red (NOW: "request cmux ios verify, red on 4 PRs")."""
 
-    def run_step(self, runs, left=900):
+    def run_step(self, runs, left=900, vruns=(), jobs=None):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             bin_dir = tmp / "bin"
@@ -184,14 +190,20 @@ class IosVerifyAutoCatchUpTest(unittest.TestCase):
             gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
             (tmp / "left").write_text(f"{left}\n")
             (tmp / "runs").write_text("".join("\t".join(map(str, r)) + "\n" for r in runs))
+            (tmp / "vruns").write_text("".join("\t".join(map(str, r)) + "\n" for r in vruns))
+            if jobs is None:
+                (tmp / "jobs_fail").write_text("")
+            else:
+                (tmp / "jobs").write_text("".join(f"{j}\n" for j in jobs))
             summary = tmp / "summary.md"
             summary.write_text("")
             output = tmp / "output"
             output.write_text("")
             env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", FAKE_DIR=str(tmp),
-                       GITHUB_STEP_SUMMARY=str(summary), GITHUB_OUTPUT=str(output), RUNNER_TEMP=str(tmp), REPO="manaflow-ai/cmux", GH_TOKEN="app", JOB_TOKEN="job",
+                       GITHUB_STEP_SUMMARY=str(summary), GITHUB_OUTPUT=str(output), RUNNER_TEMP=str(tmp), REPO="manaflow-ai/cmux", GH_TOKEN="app", JOB_TOKEN="job", GITHUB_RUN_ID="1",
                        **{k: v for k, v in CATCH_UP_STEP["env"].items() if k.startswith("CATCH_UP_")})
-            proc = subprocess.run(["bash", "-c", CATCH_UP_STEP["run"]], env=env, capture_output=True, text=True)
+            # The runner's shell for a `run:` step is `bash -e {0}`.
+            proc = subprocess.run(["bash", "-e", "-c", CATCH_UP_STEP["run"]], env=env, capture_output=True, text=True)
             reran = (tmp / "reran").read_text().split() if (tmp / "reran").exists() else []
             return proc, summary.read_text(), reran
 
@@ -216,6 +228,23 @@ class IosVerifyAutoCatchUpTest(unittest.TestCase):
         runs = [(i, f"b{i}", "failure", 1) for i in range(30)]
         proc, _, reran = self.run_step(runs)
         self.assertEqual((proc.returncode, len(reran)), (0, int(CATCH_UP_STEP["env"]["CATCH_UP_MAX"])))
+
+    def test_reruns_the_failed_verify_job_of_a_red_dispatch(self):
+        vruns = [(46298000001, "cmux ios verify #68001 at abc", "failure", 1)]
+        proc, summary, reran = self.run_step([], vruns=vruns, jobs=[141456450399])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(reran, ["46298000001"])
+        self.assertIn("reran 1 red verify run(s)", summary)
+
+    def test_an_unreadable_jobs_list_skips_the_run_instead_of_failing_the_step(self):
+        # Run 46298059257 (job 141456450312, 11-29 18:56Z): a failed jobs read ended the step with exit 1 and no
+        # output under `bash -e` with pipefail, and the base went red.
+        vruns = [(46298000001, "cmux ios verify #68001 at abc", "failure", 1)]
+        proc, summary, reran = self.run_step([], vruns=vruns, jobs=None)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(reran, [])
+        self.assertIn("could not read the jobs of run 46298000001", proc.stdout)
+        self.assertIn("reran 0 red verify run(s)", summary)
 
     def test_the_catch_up_reruns_on_the_bot_app_token(self):
         # The rerun spends the cmux bot App's own hour, not the job token's spent pool.
