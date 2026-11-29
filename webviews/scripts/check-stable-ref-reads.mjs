@@ -76,7 +76,8 @@ function stableBindings(fnPath) {
     const id = declarator.node.id;
     if (hook === "useState" && id.type === "ArrayPattern") {
       const [value, setter] = id.elements;
-      if (value?.type === "Identifier" && value.name === name && !setter) stable.set(binding, "useState with no setter");
+      if (value?.type === "Identifier" && value.name === name && !setter)
+        stable.set(binding, "useState with no setter");
     } else if (hook === "useMemo" && id.type === "Identifier") {
       const deps = init.arguments[1];
       if (deps?.type === "ArrayExpression" && deps.elements.length === 0) stable.set(binding, "useMemo(..., [])");
@@ -216,7 +217,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     }
   }
   const only = process.argv.slice(2).filter((arg) => !arg.startsWith("-"));
-  if (only.length) for (const file of only) existsSync(file) && found.push(...findStableRefReads(path.resolve(file), readFileSync(file, "utf8")));
+  if (only.length)
+    for (const file of only)
+      existsSync(file) && found.push(...findStableRefReads(path.resolve(file), readFileSync(file, "utf8")));
   else scan(scope);
   if (found.length) {
     console.error(
