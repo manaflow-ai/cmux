@@ -7491,13 +7491,22 @@ function TranscriptView({
   /// Tells the client the oldest row in view while the view follows (null once it does not): a chat streaming under
   /// load sheds its oldest records only below it, so what it keeps still fills the view and no older page is read
   /// back at the latest row. Runs where `checkOlder` does (each scroll event and commit); says only a change.
+  /// Where the view stands while it follows, from the placement rather than the scroller: a following view is held at
+  /// the rows' end (`settleFollowBottomAt`, the anchor pass). Read from the scroller after each commit of a stream, its
+  /// offset and height made the page lay out again mid-task, before the frame would have: 29 forced layouts and 190 ms
+  /// while typing under a streaming reply (bench/composer-typing.bench.ts --trace, stream mode). Undefined when the view
+  /// does not follow, or no box height has been measured yet: the scroller is read then.
+  const followTop = () => (followingRef.current && height > 0 ? Math.max(0, layout.totalHeight - height) : undefined);
   const keepFromInView = (node: HTMLElement | null) => {
     if (!onKeepFrom) return;
     // With when it begins: a fold, date line or header is a row the client holds under no id of its own.
+    const top = node ? followTop() : undefined;
     const row =
-      node && followingRef.current && node.clientHeight > 0
-        ? rows[visibleLayoutRange(layout, layoutScrollTop(node), 0, 0).first]
-        : undefined;
+      top !== undefined
+        ? rows[visibleLayoutRange(layout, top, 0, 0).first]
+        : node && followingRef.current && node.clientHeight > 0
+          ? rows[visibleLayoutRange(layout, layoutScrollTop(node), 0, 0).first]
+          : undefined;
     const id = row?.id ?? null;
     if (id === keptFrom.current) return;
     keptFrom.current = id;
@@ -7521,7 +7530,8 @@ function TranscriptView({
   const checkOlder = () => {
     const node = ref.current;
     keepFromInView(node);
-    if (!canLoadOlder || !onLoadOlder || !node || node.clientHeight === 0) {
+    const top = followTop();
+    if (!canLoadOlder || !onLoadOlder || !node || (top === undefined && node.clientHeight === 0)) {
       clearTimeout(olderRecheck.current);
       olderRecheck.current = undefined;
       olderAsk.current++;
@@ -7535,10 +7545,12 @@ function TranscriptView({
     // do not reach the view's top still ask at once, so the band above them is not left blank.
     if (olderPaintedFor.current !== sessionKey && node.scrollHeight - (layout.origin ?? 0) > node.clientHeight) return;
     // Measured from the loaded rows' top, under the room held for the history above them.
-    const ahead = olderAhead.ahead(node.clientHeight * OLDER_AHEAD_VIEWPORTS, node.clientHeight, performance.now());
+    // A following view stands where it was placed (`followTop`), so it reads no layout here either.
+    const box = top === undefined ? node.clientHeight : height;
+    const ahead = olderAhead.ahead(box * OLDER_AHEAD_VIEWPORTS, box, performance.now());
     // A chat that shed older records while the view follows declines the read (direct.ts `loadOlder`); a chat opened
     // at its latest row still reads ahead here until its history fills `OLDER_AHEAD_VIEWPORTS` above the view.
-    if (node.scrollTop - (layout.origin ?? 0) >= ahead) {
+    if ((top ?? node.scrollTop - (layout.origin ?? 0)) >= ahead) {
       // Allow the next visit to the threshold to request the next page, even when the first row
       // did not change while the reader was away from the top.
       setOlderRequested(undefined);
