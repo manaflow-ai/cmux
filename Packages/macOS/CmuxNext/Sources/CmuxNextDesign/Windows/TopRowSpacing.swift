@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesignTokens
 
 /// The top row's horizontal rhythm: the traffic lights, the toolbar band (sidebar toggle, Back,
 /// Forward) and the sidebar's +, with one rule set at every density (Lucas 2026-11-10: "make sure
@@ -22,7 +23,7 @@ public struct TopRowSpacing {
 
     /// Classic's 6 pt between its 20 pt buttons, three tenths of a button on the half-point grid.
     /// A look's `appearance.metrics.toolbarButtonGap` sets it.
-    public static var groupGap: CGFloat { Metrics.lookOverride(.toolbarButtonGap) ?? (buttonSide * 0.3 * 2).rounded() / 2 }
+    public static var groupGap: CGFloat { Metrics.lookOverride(.toolbarButtonGap) ?? spacing.groupGap }
 
     /// The one ink gap between the lights and the toggle's glyph and between consecutive glyphs: classic's
     /// button gap plus two margins of an arrow (``glyphExtent``) in its button.
@@ -32,12 +33,20 @@ public struct TopRowSpacing {
     /// them proportional/same size, especially the arrows"): the +'s extent, so every glyph's ink is this tall.
     public static var glyphExtent: CGFloat { Metrics.addGlyphExtent }
     /// The box Chrome's arrows draw in: their ink is 0.6 of it (design/icons/chromium manifest, 14.4 of the 24 grid).
-    public static var arrowIconSize: CGFloat { (glyphExtent / 0.6 * 2).rounded() / 2 }
+    public static var arrowIconSize: CGFloat { spacing.arrowIconSize }
     /// The panel toggle's point size: its ink stands about 0.95 of it tall (SidebarToggleGlyph).
-    public static var toggleGlyphPointSize: CGFloat { (glyphExtent / 0.95 * 2).rounded() / 2 }
+    public static var toggleGlyphPointSize: CGFloat { spacing.toggleGlyphPointSize }
+
+    /// The replies of `window.topRowSpacing` and `window.topRowSlots` (cmux-design-core `window/top_row.rs`).
+    private static let core = DesignCore.Cache(limit: 256)
+    private nonisolated struct Spacing: Decodable, Sendable { let groupGap, arrowIconSize, toggleGlyphPointSize: CGFloat }
+    private static var spacing: Spacing {
+        core.value("window.topRowSpacing", ["buttonSide": buttonSide, "glyphExtent": glyphExtent],
+                   else: Spacing(groupGap: 0, arrowIconSize: glyphExtent, toggleGlyphPointSize: glyphExtent))
+    }
 
     /// Where one glyph's ink sits in its image (``GlyphInkMeasure``).
-    public struct Glyph: Equatable, Sendable {
+    public nonisolated struct Glyph: Equatable, Sendable, Encodable {
         /// The image's width.
         public var imageWidth: CGFloat
         /// The ink's leading and trailing x in the image.
@@ -49,11 +58,6 @@ public struct TopRowSpacing {
             self.imageWidth = imageWidth
             self.ink = ink
         }
-
-        /// The ink's width.
-        var width: CGFloat { ink.upperBound - ink.lowerBound }
-        /// The ink's center from the image's center (a button centers the image, not the ink).
-        var centerOffset: CGFloat { (ink.lowerBound + ink.upperBound - imageWidth) / 2 }
     }
 
     /// The band's buttons at full width: each button's x and width (the first starts at 0), the
@@ -74,41 +78,30 @@ public struct TopRowSpacing {
 
     /// Lays the band's buttons out so consecutive glyphs sit `gap` apart, ink to ink, each button
     /// centered on its image and at most `side` wide, bounded by the midpoints between its glyph and
-    /// its neighbors'.
+    /// its neighbors' (`window.topRowSlots`).
     /// - Parameter side: The buttons' largest width (``buttonSide``).
     /// - Parameter gap: The ink gap between consecutive glyphs (``glyphGap``).
     /// - Parameter glyphs: Each button's glyph, in band order.
     /// - Returns: The buttons' frames, the band's width and its first glyph's ink inset.
     public static func slots(side: CGFloat, gap: CGFloat, glyphs: [Glyph]) -> Slots {
-        guard let first = glyphs.first else { return Slots(frames: [], width: 0, leadingInk: 0) }
-        // Ink centers, from the first button's image center at side / 2.
-        var centers = [side / 2 + first.centerOffset]
-        for (previous, next) in zip(glyphs, glyphs.dropFirst()) {
-            centers.append(centers[centers.count - 1] + previous.width / 2 + gap + next.width / 2)
-        }
-        // The tile edges between neighbors: halfway across each gap.
-        let edges = zip(centers, glyphs).map { $0 + $1.width / 2 + gap / 2 }
-        var frames: [(x: CGFloat, width: CGFloat)] = []
-        for index in glyphs.indices {
-            let middle = centers[index] - glyphs[index].centerOffset // the button centers its image here
-            var half = side / 2
-            if index > 0 { half = min(half, middle - edges[index - 1]) }
-            if index < glyphs.count - 1 { half = min(half, edges[index] - middle) }
-            half = max(0, half)
-            frames.append((middle - half, half * 2))
-        }
-        let shift = frames[0].x // the band starts at its first button
-        frames = frames.map { ($0.x - shift, $0.width) }
-        let leadingInk = centers[0] - first.width / 2 - shift
-        return Slots(frames: frames, width: (frames.last.map { $0.x + $0.width } ?? 0), leadingInk: leadingInk)
+        let reply = core.value("window.topRowSlots", SlotsRequest(side: side, gap: gap, glyphs: glyphs),
+                               else: SlotsReply(frames: [], width: 0, leadingInk: 0))
+        return Slots(frames: reply.frames.map { ($0.x, $0.width) }, width: reply.width, leadingInk: reply.leadingInk)
+    }
+
+    private nonisolated struct SlotsRequest: Encodable { let side, gap: CGFloat; let glyphs: [Glyph] }
+    private nonisolated struct SlotsReply: Decodable, Sendable {
+        nonisolated struct Frame: Decodable, Sendable { let x, width: CGFloat }
+        let frames: [Frame]
+        let width, leadingInk: CGFloat
     }
 
     /// The gap from the lights' trailing edge to the band: `gap` less the toggle glyph's ink inset in
     /// the band, so the glyph sits `gap` right of the lights. Never under `space1`, so the button
-    /// stays clear of the lights.
+    /// stays clear of the lights (`window.topRowLeadingGap`).
     /// - Parameter gap: The ink gap after the lights (``glyphGap``).
     /// - Parameter leadingInk: The toggle glyph's ink inset from the band's origin (``Slots/leadingInk``).
     public static func leadingGap(gap: CGFloat, leadingInk: CGFloat) -> CGFloat {
-        max(Metrics.space1, gap - leadingInk)
+        core.value("window.topRowLeadingGap", ["gap": gap, "leadingInk": leadingInk, "space1": Metrics.space1], else: gap)
     }
 }
