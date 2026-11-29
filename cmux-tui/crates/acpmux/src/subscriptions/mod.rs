@@ -440,8 +440,8 @@ impl Service {
         attempt.cancel.send_replace(true);
         let mut state = attempt.state.clone();
         let _ = state.wait_for(|status| !matches!(status, Status::Pending)).await;
-        
-        state.borrow().clone()
+        let result = state.borrow().clone();
+        result
     }
 
     pub async fn cancel(&self, id: &str) -> Result<Status, Failure> {

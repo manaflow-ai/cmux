@@ -1379,6 +1379,7 @@ fn projected_message(d: &Delivery) -> Option<&Value> {
 
 #[path = "outbox_cap.rs"]
 mod cap;
+pub use cap::{MAX_SETTLED, MAX_SETTLED_RECEIPTS};
 
 #[cfg(test)]
 #[path = "outbox_model_tests.rs"]

@@ -23,7 +23,7 @@ fn row(session: usize, updated: usize) -> Value {
     json!({
         "sessionId": format!("s{session}"),
         "name": format!("lane-{session}"),
-        "status": if updated.is_multiple_of(3) { "idle" } else { "running" },
+        "status": if updated % 3 == 0 { "idle" } else { "running" },
         "createdAt": 1,
         "updatedAt": updated,
         "cwd": "/home/agent/Projects/checkouts/repo/lane--some-branch-name",

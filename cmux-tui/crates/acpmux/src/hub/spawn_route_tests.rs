@@ -728,7 +728,7 @@ async fn a_local_claude_chat_cannot_switch_to_a_cloud_token() {
     assert!(routes::bindings(root.path()).chats.get(&session.id).is_none());
     assert_eq!(hub.child_for(&session).await.unwrap().generation, before);
 
-    let start = hub.new_session(NewRequest { route: Some(id), ..req() }).await;
+    let start = hub.new_session(NewRequest { route: Some(id.into()), ..req() }).await;
     assert_eq!(start.err().unwrap().data.unwrap()["reason"], "route.unavailable");
     hub.shutdown_all().await;
 }

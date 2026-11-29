@@ -272,10 +272,11 @@ impl Hub {
             SessionStatus::Idle => !cold,
             _ => true,
         };
-        if used && deleted_at(&meta).is_some()
-            && let Err(e) = self.history_restore(session) {
+        if used && deleted_at(&meta).is_some() {
+            if let Err(e) = self.history_restore(session) {
                 tracing::warn!(session = %session.id, "history delete: restore: {}", e.message);
             }
+        }
     }
 
     /// The automatic pass, on the retention worker (`hub/retention.rs`): nothing when the
