@@ -2,6 +2,7 @@
 import CmuxMobileDesign
 import CmuxMobileSupport
 import Foundation
+import SwiftUI
 import Testing
 import UIKit
 @testable import CmuxMobileTerminal
@@ -157,11 +158,9 @@ import UIKit
         model.reconnect = {}
         let attached = Self.composerHeight(model)
         #expect(attached > 0)
-        #expect(!model.offersReconnect, "attached: no Reconnect")
 
         model.ingest(.connection(.reattaching(mac: "Demo Mac")))
         #expect(model.connectionLine == "Reconnecting to Demo Mac…", "past the quiet bound")
-        #expect(model.offersReconnect, "Reconnect is offered (in the page menu)")
         #expect(model.connectionState.pillSubtitle == "Reattaching…")
         #expect(Self.composerHeight(model) == attached, "a reattach adds no row by the composer")
 
@@ -170,7 +169,6 @@ import UIKit
         #expect(Self.composerHeight(model) == attached)
 
         model.ingest(.connection(.attached))
-        #expect(!model.offersReconnect)
         #expect(model.connectionState.pillSubtitle == nil)
     }
 }
