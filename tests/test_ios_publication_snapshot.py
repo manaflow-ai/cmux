@@ -227,6 +227,34 @@ class ReaderTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 reader.source("a" * 12)
 
+    def test_source_lookup_survives_exhausted_rest_budget(self):
+        # 2026-11-29: the repository's GITHUB_TOKEN REST budget hit 0 of 5000 and every
+        # publication-snapshot run died on GET commits/PREFIX with HTTP 403. GraphQL has its
+        # own budget and resolves the same abbreviated SHA.
+        import urllib.error
+        reader = publication.Reader("asc", "github")
+        limited = urllib.error.HTTPError(publication.GITHUB + "commits/" + "a" * 12, 403, "Forbidden",
+                                         {"x-ratelimit-remaining": "0"}, io.BytesIO(b"{}"))
+        with patch.object(reader, "read", side_effect=limited), \
+             patch.object(reader, "graphql", return_value={"data": {"repository": {"object": {"oid": "a" * 40}}}}) as graphql:
+            self.assertEqual(reader.source("a" * 12), "a" * 40)
+        self.assertEqual(graphql.call_args.args[1], {"expression": "a" * 12})
+        forbidden = urllib.error.HTTPError(publication.GITHUB + "commits/x", 403, "Forbidden",
+                                           {"x-ratelimit-remaining": "17"}, io.BytesIO(b"{}"))
+        with patch.object(reader, "read", side_effect=forbidden), patch.object(reader, "graphql") as graphql:
+            with self.assertRaises(urllib.error.HTTPError):
+                reader.source("a" * 12)
+            graphql.assert_not_called()
+
+    def test_graphql_fallback_requires_full_matching_sha(self):
+        import urllib.error
+        reader = publication.Reader("asc", "github")
+        limited = urllib.error.HTTPError("u", 429, "Too Many", {}, io.BytesIO(b"{}"))
+        with patch.object(reader, "read", side_effect=limited), \
+             patch.object(reader, "graphql", return_value={"data": {"repository": {"object": {"oid": "b" * 40}}}}):
+            with self.assertRaises(ValueError):
+                reader.source("a" * 12)
+
 
 if __name__ == "__main__":
     unittest.main()
