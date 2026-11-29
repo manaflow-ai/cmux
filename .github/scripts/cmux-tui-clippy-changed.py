@@ -196,13 +196,44 @@ def stale_lock_error(title: str, lock: str) -> str:
             f"root and commit the Cargo.lock files it changed; rerunning the job does not help")
 
 
+def borrowed_sources(packages: list[dict], top: Path) -> dict[str, set[str]]:
+    """Directories (repository-relative) holding a member's target sources outside its own manifest directory, with
+    the members that build them. cmux-tui-lib's [lib] and [[bin]] are `path = "../cmux-tui/src/main.rs"` (#60340), so
+    a file under crates/cmux-tui/src is cmux-tui-lib's too, and its `#[cfg(test)]` modules compile only there: mapping
+    a changed file to the nearest Cargo.toml alone linted cmux-tui and never cmux-tui-lib, so cmux#67177's changed
+    fresh_tests.rs was never compiled by this required check. Build scripts are left out (their own rule)."""
+    found: dict[str, set[str]] = defaultdict(set)
+    for package in packages:
+        home = Path(package["manifest_path"]).resolve().parent
+        for target in package.get("targets", []):
+            # A metadata without src_path (the self-test's fake cargo) has no target to borrow from.
+            if "custom-build" in target.get("kind", []) or not target.get("src_path"):
+                continue
+            where = Path(target["src_path"]).resolve().parent
+            if where.is_relative_to(home) or not where.is_relative_to(top):
+                continue
+            found[where.relative_to(top).as_posix()].add(package["name"])
+    return dict(found)
+
+
+def borrowers(paths: list[str], borrowed: dict[str, set[str]]) -> set[str]:
+    """The members that build a changed Rust source from another member's directory (borrowed_sources)."""
+    return {name for path in paths if path.endswith(".rs")
+            for directory, names in borrowed.items() if _under(path, directory) for name in names}
+
+
+def _under(path: str, directory: str) -> bool:
+    return path == directory or path.startswith(directory.rstrip("/") + "/")
+
+
 def workspace_of(repo: Path) -> tuple[dict[str, str], dict[str, set[str]], set[str], dict[str, set[str]],
-                                     dict[str, set[str]]]:
+                                     dict[str, set[str]], dict[str, set[str]]]:
     """The members' directories (repository-relative) with their package names, each
     member's dependents (the members naming it as a path dependency of any kind),
     the members with a library target, the members using each dependency key
-    (its `rename` or name, as `[workspace.dependencies]` keys it), and each member's
-    path dependencies' directories (repository-relative, members or not)."""
+    (its `rename` or name, as `[workspace.dependencies]` keys it), each member's
+    path dependencies' directories (repository-relative, members or not), and the
+    directories members build target sources from outside their own (borrowed_sources)."""
     meta = json.loads(subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--no-deps"],
         cwd=repo / ROOT, check=True, stdout=subprocess.PIPE, text=True,
@@ -228,7 +259,7 @@ def workspace_of(repo: Path) -> tuple[dict[str, str], dict[str, set[str]], set[s
                 dependents[target].add(package["name"])
     libs = {package["name"] for package in packages
             if any(LIB_KINDS & set(target.get("kind", [])) for target in package.get("targets", []))}
-    return names, dependents, libs, uses, requires
+    return names, dependents, libs, uses, requires, borrowed_sources(packages, top)
 
 
 def at(repo: Path, rev: str, path: str) -> str:
@@ -382,7 +413,7 @@ def main(argv: list[str] | None = None) -> int:
     flags = ratchet_flags(repo)
     args_for_lint, hidden = lint_args(flags), flag_lints(flags)
     try:
-        workspace, dependents, libs, uses, requires = workspace_of(repo)
+        workspace, dependents, libs, uses, requires, borrowed = workspace_of(repo)
     except subprocess.CalledProcessError:
         print("::error title=cmux-tui clippy::`cargo metadata --no-deps` failed in cmux-tui (its error is above); "
               "fix the manifest it names")
@@ -415,6 +446,10 @@ def main(argv: list[str] | None = None) -> int:
         for path in sorted(touched - workspace.keys()):
             print(f"cmux-tui-clippy-changed: {path} is not a cmux-tui workspace member (cmux-tui.yml lints it)")
         changed = {workspace[path] for path in touched if path in workspace}
+        if via_sources := sorted(borrowers(own, borrowed) - changed):
+            print(f"cmux-tui-clippy-changed: {', '.join(via_sources)} build(s) the changed sources from another "
+                  f"member's directory")
+            changed |= set(via_sources)
         if via_manifest := sorted(reached - changed):
             print(f"cmux-tui-clippy-changed: the workspace manifest or Cargo.lock change reaches {', '.join(via_manifest)}")
         changed |= reached

@@ -6,6 +6,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -48,6 +49,25 @@ def git(workspace: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(workspace), *args], check=True, capture_output=True,
                    env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
                         "GIT_COMMITTER_EMAIL": "t@t"})
+
+
+class OwnedRunner(unittest.TestCase):
+    def test_a_scheduler_runner_is_owned_and_a_hosted_one_is_not(self):
+        # Runs 46228845392 / 46233165323: a scheduler job built CmuxNext from nothing for want of this.
+        self.assertTrue(scratch.owned_runner("cmuxs-mac-mini-6-cv2-261129062600-0275"))
+        self.assertTrue(scratch.owned_runner(RUNNER))
+        for hosted in ("", "GitHub Actions 12", "blacksmith-6vcpu-macos-26-abc", "mini-cv2-x"):
+            self.assertFalse(scratch.owned_runner(hosted), hosted)
+
+    def test_the_swift_link_steps_take_scheduler_runners(self):
+        lines = NEXT_WORKFLOW.read_text().splitlines()
+        link_ifs = []
+        for i, line in enumerate(lines):
+            if "owned_spm_scratch.py link " in line:
+                link_ifs.append(next(l for l in reversed(lines[max(0, i - 12):i]) if l.strip().startswith("if:")))
+        self.assertGreaterEqual(len(link_ifs), 2)
+        for cond in link_ifs:
+            self.assertIn("contains(runner.name, '-cv2-')", cond)
 
 
 class Scratch(unittest.TestCase):
