@@ -11,8 +11,8 @@
   "dependencies": {
     "@base-ui-components/react": "^1.0.0-rc.0",
     "cmdk": "^1.1.1",
-    "react": "19.2.3",
-    "react-dom": "19.2.3",
+    "react": "19.2.9",
+    "react-dom": "19.2.9",
     "react-markdown": "^10.1.0",
     "rehype-sanitize": "^6.0.0",
     "remark-breaks": "^4.0.0",
@@ -24,7 +24,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/react-test-renderer": "19.1.0",
-    "react-test-renderer": "19.2.3",
+    "react-test-renderer": "19.2.9",
     "typescript": "7.0.2"
   }
 }
