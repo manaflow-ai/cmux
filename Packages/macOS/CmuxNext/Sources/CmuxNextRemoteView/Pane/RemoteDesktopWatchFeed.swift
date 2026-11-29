@@ -65,7 +65,7 @@ public final class RemoteDesktopWatchFeed {
     }
 
     public var debugStatus: String {
-        "\(String(describing: pane.state.status?.state ?? .connecting)) hasFrame=\(pane.state.hasFrame) overlay=\(String(describing: pane.state.overlay)) holds=\(holdsHost) drops=\(drops)"
+        "\(String(describing: pane.state.sessionState)) hasFrame=\(pane.state.hasFrame) overlay=\(String(describing: pane.state.overlay)) holds=\(holdsHost) drops=\(drops)"
     }
     public var view: NSView { pane.view }
     /// Frames show now, from a session that holds the host (a let-go session's last frame is not live).
