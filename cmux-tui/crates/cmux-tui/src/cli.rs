@@ -61,6 +61,7 @@ mod billing;
 #[cfg(unix)]
 mod caller_browser;
 mod caller_scope;
+mod cloud_host_call;
 mod capability_cache;
 #[cfg(unix)]
 mod device_login;
