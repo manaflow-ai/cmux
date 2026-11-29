@@ -31,6 +31,7 @@ import { WithFacts } from "../chips/FactsHoverCard";
 import {
   SessionInfoCloudRows,
   type SessionInfoCloudControl,
+  type SessionInfoCloudGateLook,
   type SessionInfoCloudLook,
 } from "../hybrid/SessionInfoCloud";
 import type { HybridLook } from "../hybrid/hybridModel";
@@ -111,6 +112,7 @@ export function EnvironmentSection({
   cloud,
   cloudLook = "where",
   cloudToggleLook = "rainbow",
+  cloudGateLook,
   onSave,
   onOpenFolder,
   edits,
@@ -137,6 +139,8 @@ export function EnvironmentSection({
   cloud?: SessionInfoCloudControl;
   cloudLook?: SessionInfoCloudLook;
   cloudToggleLook?: HybridLook;
+  /// The subscription gate's upsell look (SessionInfoCloud `gateLook`); the gallery picks, the app takes the default.
+  cloudGateLook?: SessionInfoCloudGateLook;
   /// Saves this machine and folder as a reusable environment, when the App offers it.
   onSave?: () => Promise<unknown> | void;
   /// Opens a folder in the Files tree beside the chat (a chat on this Mac).
@@ -356,7 +360,7 @@ export function EnvironmentSection({
       )}
       {screenSharingLook === "grouped" && screenSharingRows}
       {!inRemoteControl && cloud && (
-        <SessionInfoCloudRows control={cloud} look={cloudLook} toggleLook={cloudToggleLook} />
+        <SessionInfoCloudRows control={cloud} look={cloudLook} toggleLook={cloudToggleLook} gateLook={cloudGateLook} />
       )}
       {inRemoteControl}
       {!inRemoteControl && !cloud && remoteControl && (

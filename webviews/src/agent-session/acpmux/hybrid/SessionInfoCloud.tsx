@@ -7,10 +7,12 @@ import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { rowIconSize } from "../icons/iconSize";
 import { Switch } from "../../../ui/Switch";
-import { Menu, MenuButton, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../../../ui/Menu";
+import { Button } from "../../../ui/Button";
+import { Menu, MenuButton, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../../../ui/Menu";
 import { WithFacts } from "../chips/FactsHoverCard";
 import { CloudToggle } from "./CloudToggle";
-import type { HybridLook, HybridPin, HybridView } from "./hybridModel";
+import { blockedAction } from "./blockedAction";
+import type { HybridBlocked, HybridLook, HybridPin, HybridView } from "./hybridModel";
 import "./cloudToggle.css";
 
 const ROW_ICON = rowIconSize(12);
@@ -19,12 +21,29 @@ const ROW_ICON = rowIconSize(12);
 /// picks where the chat may run. `button`: one row whose control is the composer's cloud button.
 export type SessionInfoCloudLook = "switch" | "where" | "button";
 
+/// How the subscription gate's one-line upsell draws (gallery variants). `row`: its own Environment row under Runs On,
+/// the reason with Upgrade (or Sign In) at the row's end. `note`: a muted line under Runs On, the whole line a link.
+/// `menu`: nothing outside; inside Runs On, AutoCloud and Cloud name the reason and a last item upgrades.
+export type SessionInfoCloudGateLook = "row" | "note" | "menu";
+
 export type SessionInfoCloudControl = {
   view: HybridView;
   /// Absent while high priority has no wire: the Keep Running row is not drawn.
   setLit?(on: boolean): void;
   setPin(pin: HybridPin): void;
+  /// The account-wide subscription gate (Rust `priority::Control::gate`, `place.gate`): AutoCloud, Cloud and Keep
+  /// Running are off and a one-line upsell shows; Local stays open so a chat in Cloud can come back.
+  gate?: HybridBlocked;
 };
+
+const GATE_KEYS = { "signed-out": "hybrid.gate.signed-out", "no-plan": "hybrid.gate.no-plan" } as const;
+const GATE_ACTION_KEYS = { "signed-out": "harnesses.signIn", "no-plan": "computer.action.upgrade" } as const;
+
+/// The gate's line and its action's name, or none for a reason the gate does not take.
+function gateWords(gate: HybridBlocked | undefined) {
+  if (gate?.why !== "signed-out" && gate?.why !== "no-plan") return undefined;
+  return { line: GATE_KEYS[gate.why], action: GATE_ACTION_KEYS[gate.why] };
+}
 
 const PINS = ["local", "auto", "cloud"] as const;
 const PIN_KEYS = { auto: "composer.auto", cloud: "hybrid.pin.cloud", local: "hybrid.pin.local" } as const;
@@ -39,18 +58,22 @@ export function SessionInfoCloudRows({
   control,
   look = "where",
   toggleLook = "rainbow",
+  gateLook = "row",
 }: {
   control: SessionInfoCloudControl;
   look?: SessionInfoCloudLook;
   toggleLook?: HybridLook;
+  gateLook?: SessionInfoCloudGateLook;
 }) {
   const t = useT();
-  const { view } = control;
+  const { view, gate } = control;
+  const gated = gateWords(gate);
+  const upsell = gated && gate ? () => blockedAction(gate.why) : undefined;
   const on = view.lit || view.waiting === true;
   const name = t("hybrid.keepRunning");
   const help = view.waiting ? t("hybrid.waiting") : t(view.lit ? "hybrid.keepRunning.help" : "hybrid.auto.help");
   const count = t("hybrid.slots", { used: view.used, total: view.total });
-  const setLit = control.setLit;
+  const setLit = gated ? undefined : control.setLit;
   return (
     <>
       {setLit && (
@@ -106,7 +129,13 @@ export function SessionInfoCloudRows({
             >
               <MenuRadioGroup value={view.pin} onValueChange={(next) => control.setPin(next as HybridPin)}>
                 {PINS.map((pin) => (
-                  <MenuRadioItem key={pin} value={pin} closeOnClick>
+                  <MenuRadioItem
+                    key={pin}
+                    value={pin}
+                    closeOnClick
+                    disabled={gated !== undefined && pin !== "local"}
+                    reason={gated && gateLook === "menu" ? t(gated.line) : undefined}
+                  >
                     <span className="ui-menu-text">
                       <span className="ui-menu-label">{t(PIN_KEYS[pin])}</span>
                       {/* data-popup-detail: the native popup host draws a dash before it, not "AutoMoves". */}
@@ -117,8 +146,34 @@ export function SessionInfoCloudRows({
                   </MenuRadioItem>
                 ))}
               </MenuRadioGroup>
+              {gated && upsell && gateLook === "menu" && (
+                <MenuItem onSelect={upsell} data-testid="session-info-gate-menu">
+                  {t(gated.action)}
+                </MenuItem>
+              )}
             </MenuPopup>
           </Menu>
+        </li>
+      )}
+      {gated && upsell && gateLook !== "menu" && (
+        // The subscription gate's one line (Leo, 2026-11-29: "these features can only be enabled if you have a
+        // subscription with us"). A whole-row button as its neighbors: the click upgrades or signs in.
+        <li data-testid="session-info-gate" data-why={gate?.why}>
+          <Button
+            bare
+            className={
+              gateLook === "note"
+                ? "acpmux-session-info-row acpmux-session-info-row--button acpmux-hybrid-gate acpmux-hybrid-gate--note"
+                : "acpmux-session-info-row acpmux-session-info-row--button acpmux-hybrid-gate"
+            }
+            onClick={upsell}
+          >
+            {gateLook === "row" && <Icon name="cloud" size={ROW_ICON} row fit />}
+            <span className="acpmux-session-info-row__name acpmux-hybrid-gate__line">{t(gated.line)}</span>
+            {gateLook === "row" && (
+              <span className="acpmux-session-info-row__end acpmux-hybrid-gate__action">{t(gated.action)}</span>
+            )}
+          </Button>
         </li>
       )}
     </>
