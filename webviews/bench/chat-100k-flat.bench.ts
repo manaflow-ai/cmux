@@ -447,6 +447,20 @@ try {
       args: ["--process-per-site", "--js-flags=--expose-gc"],
     });
     const root = server.process().pid!;
+    // MB_PROBE=1: the renderers' peak PSS over the launch (sampled every 2 s), printed with the probe below.
+    let peakMb = 0;
+    const peakSampler =
+      process.env.MB_PROBE === "1"
+        ? setInterval(() => {
+            try {
+              peakMb = Math.max(
+                peakMb,
+                renderers(root).reduce((sum, pid) => sum + pssMB(pid), 0),
+              );
+            } catch {}
+          }, 2000)
+        : undefined;
+    releases.push(() => clearInterval(peakSampler));
     const browser = await chromium.connect(server.wsEndpoint());
     const context = await browser.newContext({
       viewport: { width: 1200, height: 800 },
@@ -478,6 +492,13 @@ try {
           localStorage.setItem("cmux.acpmux.hiddenComposerClaim", "1");
         } catch {}
       });
+    // MB_FLAGS=a,b (diagnostic A/B): sets localStorage cmux.acpmux.a and cmux.acpmux.b to "1" in every page.
+    if (process.env.MB_FLAGS)
+      await context.addInitScript((flags: string[]) => {
+        try {
+          for (const flag of flags) localStorage.setItem(`cmux.acpmux.${flag}`, "1");
+        } catch {}
+      }, process.env.MB_FLAGS.split(","));
     // BENCH_FOCUS_LOG=1: each focus a hidden document takes (a rebuilt one's composer kept the caret blinking), with
     // the stack that took it, printed as `FOCUS` lines (bundle positions mapped back to source when PAINT built maps).
     if (process.env.BENCH_FOCUS_LOG === "1")
@@ -678,6 +699,44 @@ try {
           `  ${name}: ran ${runGrow} steps into one open turn in ${((performance.now() - began) / 1000).toFixed(1)} s`,
         );
       }
+      // MB_PROBE=1: the renderers' memory-infra allocators (top level and one below), as MB_PROBE_ALLOC lines.
+      const probeAllocators = async (label: string) => {
+        const browserCdp = await browser.newBrowserCDPSession();
+        const events: { ph?: string; pid?: number; args?: { dumps?: { allocators?: Record<string, unknown> } } }[] = [];
+        browserCdp.on("Tracing.dataCollected", (event: { value: typeof events }) => events.push(...event.value));
+        const complete = new Promise((resolve) => browserCdp.once("Tracing.tracingComplete", resolve));
+        await browserCdp.send("Tracing.start", {
+          traceConfig: { includedCategories: ["disabled-by-default-memory-infra"], memoryDumpConfig: { triggers: [] } },
+          transferMode: "ReportEvents",
+        } as never);
+        await browserCdp.send("Tracing.requestMemoryDump", {
+          deterministic: false,
+          levelOfDetail: "detailed",
+        } as never);
+        await browserCdp.send("Tracing.end");
+        await complete;
+        const rendererPids = new Set(renderers(root));
+        if (process.env.MB_PROBE_DIR)
+          fs.writeFileSync(
+            path.join(process.env.MB_PROBE_DIR, `${label.replace(/\W+/g, "-")}.json`),
+            JSON.stringify(events.filter((event) => event.ph === "v" && rendererPids.has(event.pid!))),
+          );
+        const total = new Map<string, number>();
+        for (const event of events) {
+          const allocators = event.args?.dumps?.allocators as
+            | Record<string, { attrs?: Record<string, { value?: string }> }>
+            | undefined;
+          if (event.ph !== "v" || !allocators || !rendererPids.has(event.pid!)) continue;
+          for (const [key, value] of Object.entries(allocators)) {
+            if (key.split("/").length > 3 || key.includes("0x") || key.includes("__")) continue;
+            const attr = value.attrs?.effective_size ?? value.attrs?.size;
+            total.set(key, (total.get(key) ?? 0) + (attr?.value ? parseInt(attr.value, 16) / 1048576 : 0));
+          }
+        }
+        for (const [key, size] of [...total].sort((x, y) => x[0].localeCompare(y[0])))
+          if (size >= 1) console.log(`MB_PROBE_ALLOC ${label} ${size.toFixed(1)} ${key}`);
+        await browserCdp.detach();
+      };
       if (grow > 0) {
         // Grown: each chat takes `grow` finished turns live, GROW_BATCH records at a time, a frame apart.
         const began = performance.now();
@@ -755,6 +814,13 @@ try {
             emit(id, "mux", "turn_result", { status: "completed" });
             batch += 4;
           }
+          if (process.env.MB_PROBE === "1" && turn === Math.floor(grow / 2)) {
+            await probeAllocators(`${name} mid grow`);
+            for (const { cdp } of pages) await cdp.send("HeapProfiler.collectGarbage");
+            await probeAllocators(`${name} mid grow gc`);
+            if (HEAP_RETAINERS)
+              printRetainers(`${name} mid grow`, await takeSnapshot(pages[0]!.cdp), retainerBase.get(count));
+          }
           if (batch >= GROW_BATCH) {
             batch = 0;
             // fixed-wait: one frame between batches, so the pages apply them as they would a fast stream; and while a
@@ -770,6 +836,17 @@ try {
               timeout: GROW_WAIT_MS,
               polling: 1000,
             });
+          if (process.env.MB_PROBE === "1") {
+            await probeAllocators(`${name} grow end`);
+            for (const { cdp } of pages) await cdp.send("HeapProfiler.collectGarbage");
+            await probeAllocators(`${name} grow end gc`);
+          }
+          if (process.env.MB_PROBE === "1")
+            console.log(
+              `MB_PROBE ${name}: at grow end pss ${renderers(root)
+                .reduce((sum, pid) => sum + pssMB(pid), 0)
+                .toFixed(1)}; peak so far ${peakMb.toFixed(1)}`,
+            );
           console.log(
             `  ${name}: grew ${grow} turns a chat live in ${((performance.now() - began) / 1000).toFixed(1)} s` +
               (dropped ? `; ${dropped} records dropped on backpressure` : ""),
@@ -1479,6 +1556,31 @@ try {
         const base = name.startsWith("empty") ? undefined : retainerBase.get(count);
         const summary = printRetainers(name, snapshot, base);
         if (name.startsWith("empty")) retainerBase.set(count, summary);
+      }
+      if (process.env.MB_PROBE === "1") {
+        // MB_PROBE=1 (diagnostic): how much of the renderer MB a purge gives back (a critical memory-pressure signal:
+        // PartitionAlloc's purge, Blink's caches), then how much the shown page's own document holds (reloaded).
+        const pssNow = () => renderers(root).reduce((sum, pid) => sum + pssMB(pid), 0);
+        await shownPage.cdp.send("Memory.simulatePressureNotification", { level: "critical" } as never);
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        for (const { cdp } of pages) await cdp.send("HeapProfiler.collectGarbage");
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        const afterPressure = pssNow();
+        await probeAllocators(`${name} settled`);
+        await shownPage.page.reload();
+        await shownPage.page
+          .waitForFunction(() => document.querySelectorAll("[data-row-key], .cv-row, article").length > 0, undefined, {
+            timeout: 60_000,
+          })
+          .catch(() => console.log(`MB_PROBE ${name}: shown page reload drew no row in 60 s`));
+        await new Promise((resolve) => setTimeout(resolve, 10_000));
+        for (const { cdp } of pages) await cdp.send("HeapProfiler.collectGarbage");
+        await shownPage.cdp.send("Memory.simulatePressureNotification", { level: "critical" } as never);
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        await probeAllocators(`${name} shown reloaded`);
+        console.log(
+          `MB_PROBE ${name}: peak ${peakMb.toFixed(1)}; pss ${mb.toFixed(1)}; after pressure ${afterPressure.toFixed(1)}; after shown reload+pressure ${pssNow().toFixed(1)}`,
+        );
       }
       if (count === 1 && RESIZE) {
         const { page, cdp } = pages[0]!;
