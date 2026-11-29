@@ -466,7 +466,6 @@ mod team_directory;
 pub use team_directory::{TeamView, view_of_book};
 mod best_of_n;
 pub(crate) mod cache_rebuild;
-mod team_docs;
 mod team_information;
 mod team_sent;
 mod team_settings;
@@ -1340,8 +1339,6 @@ pub struct Hub {
     pub(super) team_directory: team_directory::TeamDirectoryCell,
     /// RFD 0170 phase 4's customization and Slack bindings (`team_settings.rs`).
     pub(super) team_settings: team_settings::TeamSettingsCell,
-    /// RFD 0170 shared documents and their rooms, in memory (`team_docs.rs`).
-    pub(super) team_docs: team_docs::TeamDocsCell,
     /// The health of the machines only the mesh hub reaches, read through it (`hub_health.rs`).
     pub(crate) hub_health: Arc<StdMutex<hub_health::HubHealth>>,
     /// Read answers larger than one hub message, held for their asker (`mesh_read_parts.rs`).
@@ -2004,7 +2001,6 @@ impl Hub {
             mesh_book: Default::default(),
             team_directory: Default::default(),
             team_settings: team_settings::TeamSettingsCell::new(team_settings_path),
-            team_docs: team_docs::TeamDocsCell::default(),
             hub_health: Default::default(),
             mesh_read_parts: Default::default(),
             mesh_read_flights: Default::default(),

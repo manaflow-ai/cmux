@@ -27,6 +27,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 
 /// Recent threads kept per principal for the picker's last tier, newest first.
+// RFD 0170's shared documents live beside the directory they are shared through.
+#[path = "team_docs.rs"]
+mod team_docs;
+
 pub const RECENT_PER_PRINCIPAL: usize = 50;
 
 /// The records one published team directory holds. A feeder fills the record fields and calls
@@ -179,6 +183,8 @@ pub(crate) struct TeamDirectoryCell {
     view: arc_swap::ArcSwapOption<TeamView>,
     book: StdMutex<Option<u64>>,
     generation: std::sync::atomic::AtomicU64,
+    /// The shared documents and their rooms, in memory (`team_docs.rs`).
+    docs: team_docs::TeamDocsCell,
 }
 
 /// A session the book lists as doing work now.

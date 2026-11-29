@@ -1,4 +1,4 @@
-//! Part of `Hub`; see `hub/mod.rs`. RFD 0170's shared documents (`cmux_team_messaging::doc_store`):
+//! Part of `Hub`, held by the team directory (`hub/team_directory.rs`). RFD 0170's shared documents (`cmux_team_messaging::doc_store`):
 //! each document with its suggestions, grants, live room and access requests, answered by
 //! `server/team_docs.rs`.
 //!
@@ -22,6 +22,6 @@ impl TeamDocsCell {
 
 impl Hub {
     pub(crate) fn team_docs(&self) -> &TeamDocsCell {
-        &self.team_docs
+        &self.team_directory.docs
     }
 }
