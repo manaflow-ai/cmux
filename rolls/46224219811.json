@@ -1,0 +1,112 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46224219811",
+  "recorded_at": "2026-11-29T04:37:01Z",
+  "reason": "cmux-tui c84b5e14b976 changes the image's cmux-tui (pinned 6853c5edccbb)",
+  "dry_run": false,
+  "cmux_tui": "c84b5e14b9766e8de573122862a6cc70c87a6dcc",
+  "fixes": [
+    {
+      "sha": "10079b59e1805665d0575b5e706f3163973ddc9b",
+      "mergedAt": "2026-11-29T03:56:22Z",
+      "subject": "acpmux: a move whose client hangs up after the bundle was read ends in seconds (#65583)"
+    },
+    {
+      "sha": "18007e316750f90f3c2218fc5a20e631e4c2b0ee",
+      "mergedAt": "2026-11-29T03:53:58Z",
+      "subject": "Fix acpmux outbox CPU spin: a change walks no delivery until one can lapse or age out (#65789)"
+    },
+    {
+      "sha": "f9dfbb0c0685d4128d966fb62b82a2d0091b9f23",
+      "mergedAt": "2026-11-29T03:53:23Z",
+      "subject": "base red fix: browser-host Linux notices list cmux-tcp-listeners (#66436)"
+    },
+    {
+      "sha": "b774ab1511160b97a1655e0c21b2accd22884960",
+      "mergedAt": "2026-11-28T19:52:29-08:00",
+      "subject": "Cloud start: the connections read waits out a loaded Mac; a Claude chat starts in Auto with no 5 s set_mode (#66342)"
+    },
+    {
+      "sha": "5be9a2f7813451a9f4f8abdabc060c220df5e39a",
+      "mergedAt": "2026-11-29T03:50:56Z",
+      "subject": "cmux-app-ffi: line-tables debuginfo for dev/test builds (ld killed on base) (#65726)"
+    },
+    {
+      "sha": "5b58c555c69c8afb3aeacfdfd26757a22b426348",
+      "mergedAt": "2026-11-28T19:49:34-08:00",
+      "subject": "acpmux: a resent credential no longer restarts a Cloud chat's agent (#66447)"
+    },
+    {
+      "sha": "4e297c85b4c121fda6b3c13a532b28b5e6b2324d",
+      "mergedAt": "2026-11-28T19:44:42-08:00",
+      "subject": "cmux next: a forked chat keeps its name (#66279)"
+    },
+    {
+      "sha": "ff85ae4e48dec1ab07fbd0c36c25f7149590ca11",
+      "mergedAt": "2026-11-29T03:42:53Z",
+      "subject": "acpmux: a redial that fails while other links hear frames is a slow peer, not a network loss (#65755)"
+    },
+    {
+      "sha": "80271140b7e76e2a180a640a0bfd3185f1f9374f",
+      "mergedAt": "2026-11-28T19:42:14-08:00",
+      "subject": "acpmux parity follow-up: review fixes for #66239 and #66340 (#65869) (#66453)"
+    },
+    {
+      "sha": "72d45dd73b0ca0660b151c90f169cf08adda2ace",
+      "mergedAt": "2026-11-29T03:41:38Z",
+      "subject": "acpmux: an adopted agent found current keeps its launch digest; reloads stop rebuilding launches (#65668)"
+    },
+    {
+      "sha": "9fe1e680521809db90334325cdccff18aff5358c",
+      "mergedAt": "2026-11-29T03:40:47Z",
+      "subject": "cmux-browser-host: keep an HTTP sign-in's realm when its 401 comes before requestWillBeSent (#66202)"
+    },
+    {
+      "sha": "295c29d6ae57145b6d61f74a2f893d4936970b2b",
+      "mergedAt": "2026-11-29T03:40:44Z",
+      "subject": "sidebar.get: catalog lists host_group, so the sidebar document loads again (#66145)"
+    },
+    {
+      "sha": "7c62158891d3c062c60fc4649a43ff3dd3a187a6",
+      "mergedAt": "2026-11-29T03:40:15Z",
+      "subject": "acpmux machine cells: count this machine's own (local/) and relay rows for their host (#66127)"
+    },
+    {
+      "sha": "478769f4b9c9211216009cbe9223c41caa6f4796",
+      "mergedAt": "2026-11-29T03:39:27Z",
+      "subject": "acpmux hub move: time the steps before the freeze (prepSteps, totalMs) (#66141)"
+    },
+    {
+      "sha": "7f409593ee1b33275898f622e4e97ff17cb2548c",
+      "mergedAt": "2026-11-29T03:35:12Z",
+      "subject": "acpmux: a stop signal ends the daemon even when its runtime never reads it (#65886)"
+    },
+    {
+      "sha": "cb6057852de504fff8057f421d922447edeb5e32",
+      "mergedAt": "2026-11-29T03:34:23Z",
+      "subject": "cmux-mobile-ffi: install_auth_json, the phones' binding of the Rust install token mint (RFD 0213 slice 1b, 1/2) (#65052)"
+    },
+    {
+      "sha": "51dba9ccfb069624c2fbdb7428d3c65d94b4489c",
+      "mergedAt": "2026-11-29T03:33:16Z",
+      "subject": "acpmux: a moved chat's message is forwarded under a key the hub takes (#65794)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-29T04:37:01Z",
+    "snapshot_id": "sh-97a22791a7984b94a6bb68460c76bd5f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46224219811): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d9b2cf4c16bfa53601f4bfd3bab137ccfec13fce",
+    "image": "cloud-native-auto-c84b5e14-46224219811-1",
+    "revision": "ci-46224219811-1",
+    "at": "2026-11-29T04:37:01Z"
+  },
+  "rolled_back": false
+}
