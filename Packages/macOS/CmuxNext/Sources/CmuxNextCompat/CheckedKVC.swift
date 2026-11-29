@@ -1,4 +1,5 @@
-import Foundation
+#if canImport(ObjectiveC)
+public import Foundation
 
 /// Key-value coding on a WebKit, AppKit or other system object (often a private key), only through an
 /// accessor KVC itself would call. A raw `setValue(_:forKey:)` or `value(forKey:)` whose key KVC cannot
@@ -60,3 +61,4 @@ public enum CheckedKVC {
         NSSelectorFromString(name)
     }
 }
+#endif
