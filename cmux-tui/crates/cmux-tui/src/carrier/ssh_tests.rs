@@ -1197,7 +1197,7 @@ fn ssh_endpoint_refusal_keeps_the_platform_why_and_its_code() {
         "code": "cloud.machine.ssh_mesh_pending",
         "message": "pass running past 8000 ms",
     }});
-    let error = super::answer::read_ssh_endpoint(503, &body, 0).unwrap_err();
+    let error = read_ssh_endpoint(503, &body, 0).unwrap_err();
     assert!(error.is_mesh_pending(), "{error:?}");
     assert_eq!(
         error.detail,
