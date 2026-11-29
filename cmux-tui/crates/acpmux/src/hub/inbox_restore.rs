@@ -102,6 +102,7 @@ impl Hub {
                             .get("supersede")
                             .and_then(Value::as_str)
                             .map(str::to_owned),
+                        watch_due: super::super::cold_wake::due_wake(provenance.as_ref()),
                         at: e.at,
                         within: crate::prompt_provenance::within(provenance.as_ref()),
                         text: field("text").to_owned(),

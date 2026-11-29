@@ -285,6 +285,7 @@ impl Hub {
                             waited,
                             gather: super::super::cold_wake::requested(provenance),
                             supersede: supersede.map(str::to_owned),
+                            watch_due: super::super::cold_wake::due_wake(provenance),
                             at: now,
                             within: crate::prompt_provenance::within(provenance),
                             text: text.clone(),
@@ -455,6 +456,7 @@ impl Hub {
                     waited: false,
                     gather: false,
                     supersede: None,
+                    watch_due: false,
                     at,
                     within: None,
                     text: text.to_owned(),
@@ -701,6 +703,7 @@ impl Hub {
                             // batch (`cold_wake.rs`), and goes in with what else came meanwhile.
                             let blocker = new.iter().any(|i| {
                                 i.fire
+                                    || i.watch_due
                                     || matches!(i.class, PromptClass::Block | PromptClass::Question)
                             });
                             let gather = new.iter().any(|i| {
