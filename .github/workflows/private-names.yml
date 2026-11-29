@@ -20,7 +20,8 @@ concurrency:
 
 jobs:
   check:
-    if: github.repository_owner == 'manaflow-ai' && github.event.pull_request.head.repo.full_name == github.repository
+    # Agent gate: a person's pull request skips it (Leo 2026-11-29, scripts/ci/pr_author.py).
+    if: ${{ (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && (github.repository_owner == 'manaflow-ai' && github.event.pull_request.head.repo.full_name == github.repository) }}
     permissions:
       contents: read
       pull-requests: read
