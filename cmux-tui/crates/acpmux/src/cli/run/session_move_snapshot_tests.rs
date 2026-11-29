@@ -320,8 +320,14 @@ async fn a_finish_sets_an_offered_value_as_the_moved_chats_secret_only() {
     let held: Vec<String> =
         crate::chat_secrets::list(&new_id).into_iter().map(|(n, _)| n).collect();
     assert_eq!(held, ["LINEAR_TOKEN"]);
+    // Its agent's command gets the value (`agent/command.rs`); the recorded start env, which a
+    // view shows, does not.
     let launched = hub.started_env(&new_id).await.expect("its agent started");
-    assert_eq!(launched.get("LINEAR_TOKEN").map(String::as_str), Some(VALUE));
+    assert!(!json!(launched).to_string().contains(VALUE), "not in the recorded start env");
+    let mut cmd = tokio::process::Command::new("true");
+    crate::chat_secrets::apply(&mut cmd, Some(&new_id));
+    let given = cmd.as_std().get_envs().find(|(k, _)| k.to_str() == Some("LINEAR_TOKEN"));
+    assert_eq!(given.and_then(|(_, v)| v).and_then(|v| v.to_str()), Some(VALUE));
     let session = hub.resolve(&new_id).unwrap();
     let records = hub.events(&new_id, 0, 100_000).unwrap();
     let log: Vec<_> = records.into_iter().map(|r| (r.kind, r.msg)).collect();
