@@ -25,3 +25,5 @@
 
 /plans/cmux-next/coordination/  @lawrencecchen
 /docs/ci/  @lawrencecchen
+# RFD 0226: the main-actor-ok friend list; a new main-thread exemption is a reviewed row here.
+/scripts/cmux-next/main-actor-exemptions.toml  @lawrencecchen
