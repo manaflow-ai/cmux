@@ -146,8 +146,6 @@ mod machine_chats;
 #[cfg(unix)]
 mod mobile_chat;
 #[cfg(unix)]
-pub(crate) use agent_session_attach::agent_session_link::chat_marks::ChatMarkError;
-#[cfg(unix)]
 pub use agent_session_attach::{
     AGENT_SESSION_ATTACH_CAPABILITY, AGENT_SESSION_FOLDERS_CAPABILITY,
     AGENT_SESSION_FORK_CAPABILITY, AGENT_SESSION_PREWARM_CAPABILITY,
@@ -176,13 +174,10 @@ mod command_args;
 #[cfg(unix)]
 mod fs_wire;
 mod input_qos;
-#[cfg(unix)]
-mod projection_away;
-#[cfg(all(test, target_os = "macos"))]
-pub(crate) use input_qos::current_thread_qos as current_input_thread_qos;
-pub(crate) use input_qos::raise_this_thread as raise_input_thread_qos;
 mod line_connection;
 mod line_value;
+#[cfg(unix)]
+mod projection_away;
 pub(crate) mod tree_reply_text;
 use command_args::{
     parse_direction, parse_split_dir, parse_zoom_mode, present_nullable, workspace_mutation,
@@ -3137,10 +3132,12 @@ use journal_stream::run_session_journal_stream;
 use session_event_stream::run_session_event_stream;
 
 mod git_lane;
+mod hooks;
+pub(crate) use hooks::hooks;
 mod resource_waits;
 use resource_waits::start_resource_wait;
 mod resource_clients;
-pub(crate) use resource_clients::public_client_id;
+pub(crate) use crate::client_public_id::public_client_id;
 use resource_clients::{
     browser_cells_for_pixels, browser_pixels_for_cells, prepare_resource_client_detach,
     resource_browser_surface, resource_browser_viewer_release, resource_browser_viewer_resize,
