@@ -70,6 +70,7 @@ pub mod error;
 pub mod ffi;
 pub mod frame;
 pub mod gesture;
+pub mod handshake_reply;
 pub mod json_keys;
 mod new_tab_project_groups;
 pub mod new_tab_projects;
