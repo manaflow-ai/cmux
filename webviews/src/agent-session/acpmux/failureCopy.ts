@@ -1,3 +1,7 @@
+import {
+  isAccountLimit as isUpstreamAccountLimit,
+  isCapacity as isUpstreamCapacity,
+} from "../../../../web/services/upstreamError";
 import { agentKey } from "../shared/agentKey";
 import { currentLanguage, type Translate } from "./i18n";
 import { resetTime } from "./usageLimits";
@@ -18,6 +22,7 @@ export type FailureKind =
   | "usage-limit"
   | "account-disabled"
   | "rate-limited"
+  | "gateway-stalled"
   | "unreachable"
   | "invalid-key"
   | "subscription-login"
@@ -70,7 +75,7 @@ const TEAM_CAP = /\bteam\.cap_reached\b|team reached its (?:spending|monthly usa
 /// The account behind the chat's own API key has no credit left: Anthropic's "credit balance is too
 /// low", OpenAI's `insufficient_quota` ("You exceeded your current quota") and
 /// `billing_hard_limit_reached`, a gateway's "insufficient credits". Not a rate limit: waiting does not
-/// help, and OpenAI sends it as a 429, so it goes before RATE.
+/// help, and OpenAI sends it as a 429, so it goes before the rate check (saysRateLimited).
 const NO_CREDIT =
   /credit balance (?:is )?too low|billing[ _-]hard[ _-]limit|exceeded your current quota|\binsufficient credits?\b|insufficient balance|no resource package|\b1113\b|payment required/i;
 const MODEL_ACCESS =
@@ -115,8 +120,22 @@ const ADC_WORDS = /application[ _-]default|aiplatform\.googleapis|\bvertex\b|CLA
 /// (Leo's sustained chats hit it by definition). Not "too many tokens", which is a per-minute limit.
 const CONTEXT_FULL =
   /prompt is too long|input is too long|context[ _-]?length[ _-]?exceeded|maximum context length|exceeds? (?:the )?(?:model's )?(?:maximum )?context(?: window| length| limit)?|context (?:window|limit) (?:is )?(?:full|exceeded)/i;
-const RATE =
-  /\b(?:429|529)\b|rate.?limit|too many requests|overloaded|at capacity|no non-exhausted|usage limit|quota|\b503\b|service unavailable/i;
+/// Capacity (503, 529, overloaded, at capacity, "no non-exhausted", "at its call limit") and an
+/// account's rate limit (429, rate limit, too many requests) are read by the vocabulary every surface
+/// shares (web/services/upstreamError.ts, the port of the cmux-upstream-error crate), so the card
+/// reads a string the way acpmux, OptChat and CodeRouter do. RATE_WORDS is this card's own wider net.
+const RATE_WORDS = /rate.?limit|usage limit|quota|service unavailable/i;
+function saysRateLimited(message: string): boolean {
+  return isUpstreamCapacity(message) || isUpstreamAccountLimit(message) || RATE_WORDS.test(message);
+}
+
+/// The sr2 gateway answered its own first-byte deadline before it ever called the model (subrouter
+/// `first_byte_deadline.go`: "subrouter gateway had no response within 1m0s (before the upstream
+/// call); retry"). It is a 503 `overloaded_error`, so it read as a rate limit, and the card said
+/// "rate limited or out of capacity" while the model and the account were fine and the gateway
+/// itself was stuck (cmux#57823: GUI chats "rate limited" while terminal sr2 worked; the gateway's
+/// failover moves were queued behind one lock). The time it waited is the capture.
+const GATEWAY_STALLED = /gateway had no response within (\d[\dhms.]*)\s*\(before the upstream call\)/i;
 const UNREACHABLE =
   /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|ECONNRESET|EHOSTUNREACH|fetch failed|socket hang up|connection (?:refused|reset|closed|error)|could not (?:connect|resolve)|network (?:error|is unreachable)|\bunreachable\b|timed out/i;
 /// The connection-drop words acpmux retries by itself (`hub/turn_errors.rs` `says_connection_dropped`)
@@ -138,6 +157,13 @@ const AUTH = /\b40[13]\b|unauthori[sz]ed|forbidden|authenticat|\boauth\b/i;
 const OAUTH_REFRESH = /\binvalid_(?:grant|rapt)\b/i;
 const MISSING_CREDENTIAL =
   /(?:provider )?credentials? (?:is |are )?(?:missing|not configured|not set)|no provider credentials?/i;
+/// A Cloud machine's agent with no credential at all, not a refused one (cmux#57418): Claude Code's
+/// "Not logged in · Please run /login" and acpmux's "has no model route" / "is not signed in here".
+/// The Cloud card says it is missing, where "rejected" misstated it; the kind stays as it was.
+const NO_CREDENTIAL = /not logged in|has no model route|not signed in here/i;
+/// acpmux's words for a Cloud chat whose sign-in from the Mac the machine lost when its acpmux
+/// restarted (`claude_auth::lost_credential_text`, cmux#57418): the real cause, not "missing".
+const LOST_CREDENTIAL = /lost the \S+ sign-in your Mac sent/i;
 const EXPIRED_CREDENTIAL =
   /(?:credential|token|session).{0,24}(?:expired|revoked)|(?:expired|revoked).{0,24}(?:credential|token|session)/i;
 /// A full disk, here or on the chat's machine: before every other kind, since what it broke (a
@@ -280,7 +306,7 @@ export function cloudClaudeTokenRejected(message?: string, route?: FailureRoute,
   // Older Cloud daemons keep the provider's OAuth rejection in their explanation.
   return (
     !UNREACHABLE.test(detail) &&
-    !RATE.test(detail) &&
+    !saysRateLimited(detail) &&
     /\bsetup[- ]token\b/i.test(detail) &&
     /\boauth token (?:has been |has |is )?(?:expired|revoked|invalid)\b/i.test(detail)
   );
@@ -335,9 +361,11 @@ export function failureKind(message: string | undefined, route?: FailureRoute, c
   if (!ROUTER_CODE.test(message) && ACCOUNT_DISABLED.test(message)) return "account-disabled";
   if (!ROUTER_CODE.test(message) && USAGE_LIMIT.test(message)) return "usage-limit";
   if (cloudSignIn(message)) return "cloud-auth-expired";
+  // Before capacity: the gateway's own deadline is a 503 `overloaded_error`, but no model refused it.
+  if (GATEWAY_STALLED.test(message)) return "gateway-stalled";
   // Capacity and network first: their messages often mention authentication or keys in passing.
   if (/model[_ ]not[_ ]found/i.test(message) || MODEL_ACCESS.test(message)) return "model-not-found";
-  if (RATE.test(message)) return "rate-limited";
+  if (saysRateLimited(message)) return "rate-limited";
   // Connection words count only outside addresses: a URL's path or query (`…/oauth/token`,
   // `?error=ETIMEDOUT`) names what was asked, not what happened.
   const words = message.replace(ADDRESSES, " ");
@@ -436,11 +464,13 @@ export function failureCopy(t: Translate, message: string | undefined, route?: F
   const status = message ? STATUS.exec(message)?.[1] : undefined;
   if (isTeamMachineSignIn(kind, route)) return t("turn.failure.cloudTeamMachineNoLogin", { harness });
   if (route?.hostKind === "cloud" && (kind === "auth" || kind === "subscription-login")) {
-    const cause = MISSING_CREDENTIAL.test(message ?? "")
-      ? t("turn.failure.cloudAuthMissing", { harness })
-      : EXPIRED_CREDENTIAL.test(message ?? "")
-        ? t("turn.failure.cloudAuthExpired", { harness })
-        : t("turn.failure.cloudAuthRejected", { harness, status: status ? ` (HTTP ${status})` : "" });
+    const cause = LOST_CREDENTIAL.test(message ?? "")
+      ? t("turn.failure.cloudAuthLost", { harness })
+      : [MISSING_CREDENTIAL, NO_CREDENTIAL].some((re) => re.test(message ?? ""))
+        ? t("turn.failure.cloudAuthMissing", { harness })
+        : EXPIRED_CREDENTIAL.test(message ?? "")
+          ? t("turn.failure.cloudAuthExpired", { harness })
+          : t("turn.failure.cloudAuthRejected", { harness, status: status ? ` (HTTP ${status})` : "" });
     // An older machine signs in through Sign in again's terminal there, not in the card: say why.
     return route.terminalSignIn ? `${cause} ${t("turn.failure.cloudSignInInTerminal", { harness })}` : cause;
   }
@@ -482,6 +512,10 @@ export function failureCopy(t: Translate, message: string | undefined, route?: F
       return resets === undefined
         ? t("turn.failure.rateLimited", { harness })
         : t("turn.failure.usageLimitResets", { harness, time: resetTime(resets, currentLanguage()) });
+    }
+    case "gateway-stalled": {
+      const time = message ? GATEWAY_STALLED.exec(message)?.[1] : undefined;
+      return t("turn.failure.gatewayStalled", { harness, time: time ?? "60s" });
     }
     case "unreachable":
       return via ? t("turn.failure.unreachableVia", { harness, via }) : t("turn.failure.unreachable", { harness });

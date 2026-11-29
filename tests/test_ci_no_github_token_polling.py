@@ -33,6 +33,10 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 ALLOWED: dict[str, str] = {
     'ci-macos.yml: Select package tests':
         'the scan reads every loop of a script the step runs; fleet-test-products.py loops on the fleet controller, not GitHub, and sleeps only through its 429',
+    'cmux-mobile-ffi.yml: Dispatch cmux-mobile-ffi-release.yml':
+        'retry only: one workflow dispatch, retried up to 5 times 30/60/90/120/150 s apart only after an HTTP 403/429/5xx or rate-limit refusal',
+    'cmux-rd-release.yml: Tag the crate version when it has none':
+        'retry only: one tag create, retried 60/120/240 s apart only after a rate-limit or 5xx refusal; GET /rate_limit costs no budget',
     'cmux-next.yml: Compile-check CmuxNext on the build fleet':
         'the scan reads every loop of a script the step runs; fleet_compile_result.py long-polls the fleet controller (30 s gap, at most 120 s), not GitHub',
     'cmux-next-base-linux.yml: List the paths changed since the last green run':
@@ -184,6 +188,14 @@ ALLOWED: dict[str, str] = {
         'bounded retry: checks the expected workflow list with a finite retry budget',
     'nightly.yml: Ask the push group for the newest head':
         'bounded retry: asks the push group for its newest head with a finite retry budget',
+    'cmux-rd-release.yml: Tag the crate version when it has none':
+        'bounded retry: one tag create per landed version bump, with the cmux-bot App token when minted; 5 REST tries 60/120/240/480 s apart, each followed by a GraphQL createRef, all inside TAG_DEADLINE_MIN (25 min), then fails naming the budget reset (#65202)',
+    "customize-prompts-cold-model.yml: Install feat-cmux-next's published cmux-tui client":
+        'retry only: ensure-gh-attestation.sh gh_waiting_out_rate_limit returns on success or any refusal but a rate limit, and sleeps to the limit reset (GET /rate_limit is free) (#56977)',
+    'mobile-old-phones.yml: Read the last 3 phone builds':
+        'retry only: mobile_old_phones.py fetch_runs returns on the first read; a spent quota switches to the other token at once, a 403/429/5xx retries 5/20/60 s, then fails (#64353)',
+    'reload-build.yml: Install and validate matching published cmux-tui client (macOS)':
+        'retry only: pin-cmux-tui.sh github_get returns on a 2xx and sleeps only through a rate-limit refusal, switching to a spare token first',
 }
 
 

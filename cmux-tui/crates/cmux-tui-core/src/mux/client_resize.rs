@@ -138,7 +138,7 @@ impl Mux {
         client: u64,
         requested: (u16, u16),
         completion: Option<SurfaceResizeCompletion>,
-        attached: Option<crate::server::ClientSizeUpdate>,
+        attached: Option<crate::mux::ClientSizeUpdate>,
     ) -> anyhow::Result<ControlClientResize> {
         let requested = clamp_terminal_size(requested.0, requested.1);
         let terminal_runtime = self.surface(id).and_then(|surface| surface.terminal_runtime_id());

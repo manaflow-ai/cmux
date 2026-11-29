@@ -151,7 +151,7 @@ jobs:
           [ -z "$TO_BUILD" ] || args+=(--to "$TO_BUILD")
           [ -z "$IF_NEWEST" ] || args+=(--if-newest "$IF_NEWEST")
           summary="$(python3 scripts/ci/nightly_next_feed_rollback.py plan --feed rollback/live.xml \
-            --out "rollback/$NIGHTLY_APPCAST" "${args[@]}")"
+            --out "rollback/$NIGHTLY_APPCAST" ${args[@]+"${args[@]}"})"
           echo "$summary"
           python3 - "$summary" >> "$GITHUB_OUTPUT" <<'PY'
           import json, sys
