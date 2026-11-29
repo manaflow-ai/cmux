@@ -474,3 +474,40 @@ async fn a_read_from_another_users_device_is_refused() {
     let own = hook.control(&hub, &read("person-1")).await.unwrap();
     assert_ne!(own.detail.as_deref(), Some("mesh.control_not_allowed"), "{own:?}");
 }
+
+/// The address book read runs past the heartbeat pause: one inside the pause was dropped when a
+/// move's requested beat ended it, so a hub slower than that never refreshed the machine list
+/// (offload-roundtrip-echo 2026-11-29 16:52Z). A second read waits for the first to end.
+#[tokio::test(start_paused = true)]
+async fn a_book_read_outlives_the_pause_and_runs_one_at_a_time() {
+    let done = Arc::new(AtomicBool::new(false));
+    let mut reads = BookRead::default();
+    let slow = {
+        let done = done.clone();
+        async move {
+            tokio::time::sleep(Duration::from_secs(8)).await;
+            done.store(true, Ordering::SeqCst);
+        }
+    };
+    assert!(reads.start(slow), "the first read starts");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(!reads.start(async {}), "no second read while the first runs");
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert!(done.load(Ordering::SeqCst), "the read finished past a 2.5 s pause");
+    assert!(reads.start(async {}), "the next read starts once the last ended");
+}
+
+/// The relay's end stops a read still running, so it cannot fill the book the end clears.
+#[tokio::test(start_paused = true)]
+async fn a_book_read_ends_with_the_relay() {
+    let done = Arc::new(AtomicBool::new(false));
+    let mut reads = BookRead::default();
+    let flag = done.clone();
+    reads.start(async move {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        flag.store(true, Ordering::SeqCst);
+    });
+    drop(reads);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!done.load(Ordering::SeqCst));
+}
