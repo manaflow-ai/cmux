@@ -1022,5 +1022,6 @@ pub(super) fn snapshot_tool() -> Value {
 
 pub(super) mod chat;
 pub(super) mod chat_control;
+pub(super) mod chat_send;
 #[cfg(test)]
 mod tests;
