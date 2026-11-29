@@ -1,7 +1,6 @@
 import { env, exports } from "cloudflare:workers"
 import { importJWK, SignJWT, type JWK } from "jose"
-import { expect } from "vitest"
-import { getCurrentTest } from "vitest/suite"
+import { expect, TestRunner } from "vitest"
 
 const testEnv = env as unknown as { STACK_PROJECTS: string; STACK_TEST_PRIVATE_JWK: string }
 const projects = JSON.parse(testEnv.STACK_PROJECTS) as Array<{ id: string; label: string }>
@@ -18,7 +17,7 @@ export const worker = (exports as unknown as { default: Fetcher }).default
  * vitest's (5 s by default, --testTimeout in CI, or the test's own), so a slow pool gets the time CI gives the test.
  */
 export const waitDeadline = () => {
-  const test = getCurrentTest()
+  const test = TestRunner.getCurrentTest()
   const start = test?.result?.startTime ?? Date.now()
   return Math.max(Date.now() + 1000, start + (test?.timeout ?? 5000) - 1000)
 }
