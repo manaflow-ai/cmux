@@ -2958,7 +2958,12 @@ button.cv-subagent > :last-child {
 .acpmux-running-tray[data-line] > .acpmux-running-tray__head > .acpmux-running-tray__title {
   flex: 0 1 auto;
   min-width: 0;
-  margin-inline-start: calc(-1 * (var(--ds-space-1) + var(--grid-half-step)));
+  /* Its words start where the lines' marks and the composer's + do: the mark's inset in the icon box
+     (the box less the glyph, halved), not the box's own edge, which left the sentence 6-7px left of
+     every icon under it (cmux#65782). */
+  margin-inline-start: calc(
+    (var(--acpmux-tray-lead-box) - var(--acpmux-composer-glyph, 16px)) / 2 - var(--ds-space-1) - var(--grid-half-step)
+  );
   padding: calc(var(--grid-half-step) / 2) calc(var(--ds-space-1) + var(--grid-half-step));
   border-radius: var(--ds-radius-control, 6px);
   color: var(--agent-muted);
@@ -2981,10 +2986,11 @@ button.cv-subagent > :last-child {
 }
 /* The line header has no chevron column, so its panel button lies over its own slot at the row's end,
    not one chevron in from it on top of the deck's "+12 more" (Leo, 2026-11-27, ask-b6fc7a81c2:
-   "overlapping text here what do we doooo"). The slot's right edge is the inset plus the slot's
-   margin (`.acpmux-running-tray__open-slot` above: the tray gap less the header's 8px). */
+   "overlapping text here what do we doooo"). It stands in the lines' chevron column, whose box ends at
+   the tray's inset, so its centre is the chevrons' and the composer's mic's: one right column
+   (cmux#65782: the toggle sat 4px right of the chevrons and the mic). */
 .acpmux-running-tray[data-line] > .acpmux-running-tray__open {
-  right: calc(var(--acpmux-tray-inset) + var(--acpmux-tray-gap) - var(--ds-space-2));
+  right: calc(var(--acpmux-tray-inset) + (var(--acpmux-tray-chevron-width) - var(--acpmux-tray-stop-width)) / 2);
 }
 .acpmux-running-tray[data-line]:not([data-card]) > .acpmux-running-tray__rim {
   display: none;
