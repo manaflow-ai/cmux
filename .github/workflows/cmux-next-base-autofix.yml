@@ -1245,6 +1245,13 @@ jobs:
           shared-key: cmux-tui-pr-clippy-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           save-if: false
 
+      # A cache entry may hold cmux-tui/target as a link into a pool slot's tree (cmux-next-fast-gates.yml compile-rust).
+      - name: Drop a cmux-tui/target link the cargo cache restored
+        if: steps.areas.outputs.clippy == 'true' && steps.warm.outputs.linked != 'true'
+        continue-on-error: true
+        run: |
+          if [[ -L cmux-tui/target ]]; then echo "cmux-tui/target was a restored link ($(readlink cmux-tui/target)); removed"; rm -f cmux-tui/target; fi
+
       - name: Download the webviews formatting patch
         if: needs.webviews-fmt.result == 'success'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -1387,8 +1394,11 @@ jobs:
           permission-contents: write
 
       # base-autofix-land.sh opens the pull request for Swift rewrites it cannot compile (as
-      # package-deps-heal does). Its own mint, so a missing pull-requests grant on the App costs only
-      # that pull request (opened with GITHUB_TOKEN instead), never the push.
+      # package-deps-heal does). The route App opens it (ci-guard-attribution.yml): the autofix App's
+      # installation has no pull-requests permission, so asking it for one failed this mint on every
+      # run (422 "The permissions requested are not granted to this installation", runs 46248377601,
+      # 46256141765) and the pull request fell back to GITHUB_TOKEN. Its own mint, so a missing grant
+      # costs only that pull request, never the push.
       - name: Mint the pull-request token
         id: pr-token
         if: steps.commit.outputs.changed == 'true' && vars.CMUX_NEXT_BASE_AUTOFIX == '1'
@@ -1396,11 +1406,10 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
-          private-key: ${{ secrets.CMUX_PR_AUTOFIX_APP_KEY }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
-          permission-contents: write
           permission-pull-requests: write
 
       # The base-autofix-sources push (the Swift rewrites' proposal branch) only. Making that branch at a
