@@ -342,12 +342,27 @@ async fn run_cli(
 /// on success, else its last stderr line; [`CliError::Late`] past `wait`, the command going on
 /// (its owned child is waited to its end on a blocking thread, then dropped).
 pub(super) async fn run_bounded(
-    mut command: cmux_process::Command,
+    command: cmux_process::Command,
     program: &str,
     argv: &[String],
     stdin: Option<&str>,
     wait: Duration,
 ) -> Result<String, CliError> {
+    let run = spawn_cli(command, stdin)?;
+    match tokio::time::timeout(wait, run).await {
+        Err(_) => Err(CliError::Late),
+        Ok(done) => cli_outcome(program, argv, done),
+    }
+}
+
+/// The command's run, its prompt on stdin: a task that ends with its output. A caller that stops
+/// waiting may keep the task and read its end later (`acpmux_mcp_start.rs` `late_start`).
+pub(super) type CliRun = tokio::task::JoinHandle<std::io::Result<std::process::Output>>;
+
+pub(super) fn spawn_cli(
+    mut command: cmux_process::Command,
+    stdin: Option<&str>,
+) -> Result<CliRun, CliError> {
     use cmux_process::Stdio;
     command
         .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
@@ -355,22 +370,27 @@ pub(super) async fn run_bounded(
         .stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|e| CliError::Failed(format!("{e}")))?;
     let text = stdin.map(str::to_owned);
-    let run = tokio::task::spawn_blocking(move || {
+    Ok(tokio::task::spawn_blocking(move || {
         if let (Some(text), Some(mut pipe)) = (text, child.stdin.take()) {
             use std::io::Write as _;
             // Dropping the pipe after the write is the end of the prompt.
             pipe.write_all(text.as_bytes())?;
         }
         child.wait_with_output()
-    });
-    match tokio::time::timeout(wait, run).await {
-        Err(_) => Err(CliError::Late),
+    }))
+}
+
+/// What a run that ended came to: its stdout, or why it failed (its last stderr line).
+pub(super) fn cli_outcome(
+    program: &str,
+    argv: &[String],
+    done: Result<std::io::Result<std::process::Output>, tokio::task::JoinError>,
+) -> Result<String, CliError> {
+    match done {
+        Err(e) => Err(CliError::Failed(format!("{e}"))),
         Ok(Err(e)) => Err(CliError::Failed(format!("{e}"))),
-        Ok(Ok(Err(e))) => Err(CliError::Failed(format!("{e}"))),
-        Ok(Ok(Ok(out))) if out.status.success() => {
-            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-        }
-        Ok(Ok(Ok(out))) => {
+        Ok(Ok(out)) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+        Ok(Ok(out)) => {
             let err = String::from_utf8_lossy(&out.stderr);
             let why = err.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").to_owned();
             let verb = argv.iter().find(|w| !w.starts_with('-')).map_or("", String::as_str);
