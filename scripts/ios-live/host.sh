@@ -570,7 +570,10 @@ warm_tick() {
   [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && -d "$base_root/slots" ]] || return 0
   [[ -f "$stamp" ]] && (( $(date +%s) - $(stat -f %m "$stamp") < every )) && return 0
   lock_busy "$base_root/logs/warm.lock" && return 0
-  tip="$(git -C "$mirror" rev-parse -q --verify "refs/heads/$branch" 2>/dev/null || git ls-remote "$repo_url" "refs/heads/$branch" 2>/dev/null | cut -f1 || true)"
+  # The mirror's ref, else the remote's; a remote that does not answer is said, never read as no tip.
+  tip="$(git -C "$mirror" rev-parse -q --verify "refs/heads/$branch" 2>/dev/null)" \
+    || tip="$(set -o pipefail; git ls-remote "$repo_url" "refs/heads/$branch" | cut -f1)" \
+    || { echo "$(date -u +%FT%TZ) warm: could not read $branch from $repo_url; no warm build this tick" >&2; return 0; }
   [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || return 0
   for ((n = 1; n <= want && n <= slot_count; n++)); do
     d="$base_root/slots/$n"
