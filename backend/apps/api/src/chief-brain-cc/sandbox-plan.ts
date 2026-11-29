@@ -1,5 +1,6 @@
 import { planRequiredDetails } from "@cmux/protocol"
 import type { ChiefBrainDO } from "../chief-brain/brain-do.ts"
+import { PAID_GRANTS, grantRank } from "../cloud-vm-plan.ts"
 import { parseAllowedTeams, planFor } from "../domains/cloud-plan.ts"
 import { personalTeamIdFor } from "../domains/user.ts"
 import { PRICING_URL } from "../plan-checkout.ts"
@@ -20,11 +21,13 @@ export const FAILED_FRESH_MS = 10_000
 const answers = new WeakMap<object, { team: string; at: number; plan: string | null }>()
 
 /**
- * The plans whose owners get a Chief's own Cloud computer (2026-11-20: only cmux NEXT Plus, Pro and Max): Plus (plan id `go`), Pro, Max, and Founders,
- * which is Pro sold early at the same limits (domains/cloud-plan.ts PAID_PLAN_LIMITS). `stub_default` is the stub
- * plan of development, staging and test only. Team and any other plan get no computer.
+ * The plans whose owners get a Chief's own Cloud computer: every paid Cloud grant, by the platform's own grant rank
+ * (cloud-vm-plan.ts RANK: Plus `go`/`next_plus`, Pro `pro`/`next_pro`, Founders, Team, Max `max`/`next_max`), so a
+ * cmux NEXT subscription (`next_*`) and its classic peer decide alike and a grant the rank learns needs no second list.
+ * `stub_default` is the stub plan of development, staging and test only. No plan, free, the NEXT entry plans
+ * (`next_intro`, `next_taste`, rank 0) and anything unknown get no computer.
  */
-export const COMPUTER_PLANS: ReadonlySet<string> = new Set(["go", "pro", "max", "founders", "stub_default"])
+export const COMPUTER_PLANS: ReadonlySet<string> = new Set([...PAID_GRANTS, "stub_default"])
 
 /** The stub plan id when the stub rule gives `team` one (development, staging and test only), else null. */
 const stubPlan = (b: ChiefBrainDO, team: string): string | null =>
@@ -63,10 +66,11 @@ export const ownerComputerEntitled = async (b: ChiefBrainDO, owner: string | nul
   computerPlanAllowed(await ownerPlan(b, owner))
 
 /** Whether plan id `plan` (null: unknown) gives a Chief's own computer. */
-export const computerPlanAllowed = (plan: string | null): boolean => plan !== null && COMPUTER_PLANS.has(plan)
+export const computerPlanAllowed = (plan: string | null): boolean =>
+  plan !== null && (plan.trim().toLowerCase() === "stub_default" || grantRank(plan) > 0)
 
-/** A Chief's computer refused to an owner whose plan is not Plus, Pro or Max (the Cloud machines' code and details). */
-export const COMPUTER_PLAN_REQUIRED = () => ({ status: 403 as const, code: "cloud.plan.required", error: `a Chief's computer needs cmux NEXT Plus, Pro or Max (${PRICING_URL}); go on without it, and only if the person's task cannot be done without a screen, tell them once in one line with that link`, details: planRequiredDetails() })
+/** A Chief's computer refused to an owner whose plan is not Plus, Pro, Max or Team (the Cloud machines' code and details). */
+export const COMPUTER_PLAN_REQUIRED = () => ({ status: 403 as const, code: "cloud.plan.required", error: `a Chief's computer needs cmux NEXT Plus, Pro, Max or Team (${PRICING_URL}); go on without it, and only if the person's task cannot be done without a screen, tell them once in one line with that link`, details: planRequiredDetails() })
 
 /** The refusal of a sandbox or a computer without a Cloud plan (the Cloud machines' code and details). */
 export const PLAN_REQUIRED = () => ({ status: 403, json: { code: "cloud.plan.required", error: "cloud.plan.required: your own computer and sandboxes need a cmux Cloud plan; ask the person to upgrade", details: planRequiredDetails() } })
