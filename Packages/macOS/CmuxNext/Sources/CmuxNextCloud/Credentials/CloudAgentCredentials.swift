@@ -80,9 +80,45 @@ public struct CloudAgentCredential: Sendable, Equatable, CustomStringConvertible
 public final class CloudAgentCredentials {
     public enum Failure: Error, Equatable {
         /// This Mac's acpmux did not give the connection's credential (not running, not the person,
-        /// no such connection, or a connection that does not serve Cloud).
-        case unavailable(connection: String)
+        /// no such connection, or a connection that does not serve Cloud). `source` is a short code naming
+        /// which read failed (``Source``): a start's error names it, since a Cloud probe's runner cannot read
+        /// this Mac's unified log and the person's text is the same for every one (goal cloud-errors-self-recover).
+        case unavailable(connection: String, source: String = Source.unknown)
         case refused(reason: String)
+
+        /// Which read answered `.unavailable`, as a code a start's error carries (`credential.unavailable: CODE`).
+        public enum Source {
+            public static let unknown = "unknown"
+            /// This Mac's acpmux line did not open or enroll (``AcpmuxPersonLine/connectEnrolling(_:)``).
+            public static let lineClosed = "line_closed"
+            /// The line opened but not as the person.
+            public static let notPerson = "not_person"
+            /// `_acpmux/connections/credential` gave no reply and no refusal reason.
+            public static let noReply = "no_reply"
+            /// The reply was not a credential.
+            public static let badReply = "bad_reply"
+            /// Nothing reads credentials yet (no acpmux wired, or the app's services are gone).
+            public static let noReader = "no_reader"
+            /// The connection read now is another instance than the one the start picked: a retry gives the same.
+            public static let instanceMismatch = "instance_mismatch"
+            /// A move's API key or token has no binding to withdraw it by.
+            public static let noBinding = "no_binding"
+        }
+
+        /// The code of the read that failed, for an `.unavailable`; nil for a refusal.
+        public var unavailableSource: String? {
+            guard case .unavailable(_, let source) = self else { return nil }
+            return source
+        }
+
+        /// Equal by connection and reason: `source` is diagnostic, so a caller that names only the connection still matches.
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            switch (lhs, rhs) {
+            case (.unavailable(let a, _), .unavailable(let b, _)): a == b
+            case (.refused(let a), .refused(let b)): a == b
+            default: false
+            }
+        }
 
         public var requiresSignIn: Bool {
             guard case .refused(let reason) = self else { return false }
@@ -284,7 +320,7 @@ public final class CloudAgentCredentials {
             trackRefresh(credential, chat: chat, delivery: delivery)
             delivery.onDelivered()
             return true
-        } catch Failure.unavailable(_) {
+        } catch Failure.unavailable(_, _) {
             // Still unread: no notice ("temporarily unavailable" over an idle chat's composer was a dead end, cmux#66354).
             // The next key sync reads it again (a minute later, or on the next connection change or link).
             if keyDeliveries[chat]?.id == delivery.id { keyReadPending = true }
@@ -412,7 +448,7 @@ public final class CloudAgentCredentials {
     }
 
     public private(set) lazy var refresher = CloudAgentCredentialRefresher { [weak self] id in
-        guard let self else { throw Failure.unavailable(connection: id) }
+        guard let self else { throw Failure.unavailable(connection: id, source: Failure.Source.noReader) }
         return try await self.credential(forConnection: id)
     }
 
@@ -452,10 +488,10 @@ public final class CloudAgentCredentials {
         } else if let read {
             reply = try await read(id)
         } else {
-            throw Failure.unavailable(connection: id)
+            throw Failure.unavailable(connection: id, source: Failure.Source.noReader)
         }
         guard let credential = CloudAgentCredential(connectionID: id, reply: reply) else {
-            throw Failure.unavailable(connection: id)
+            throw Failure.unavailable(connection: id, source: Failure.Source.badReply)
         }
         return credential
     }
@@ -565,7 +601,7 @@ public final class CloudAgentCredentials {
     static func retryingUnavailable<T>(_ read: () async throws -> T) async throws -> T {
         var backoff = Backoff(initial: .milliseconds(250), maximum: .milliseconds(750), multiplier: 3, jitter: 0.2)
         for _ in 0..<unavailableRetries {
-            do { return try await read() } catch Failure.unavailable(_) {
+            do { return try await read() } catch Failure.unavailable(_, _) {
                 // concurrency-allow: Backoff.wait is an async sleep after a failed read, not a blocking wait.
                 try await backoff.wait(owner: "cloud-credentials.launch-read")
             }
@@ -580,7 +616,7 @@ public final class CloudAgentCredentials {
         if choice.requiresCredentialInstance {
             guard let expected = instance.flatMap(UUID.init(uuidString:)),
                   credential.instance.flatMap(UUID.init(uuidString:)) == expected else {
-                throw Failure.unavailable(connection: id)
+                throw Failure.unavailable(connection: id, source: Failure.Source.instanceMismatch)
             }
         }
         return credential
@@ -601,7 +637,7 @@ public final class CloudAgentCredentials {
         case "CMUX_CHATGPT_ACCESS_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN":
             return credential
         case "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_AUTH_TOKEN":
-            guard credentialBinding(credential) != nil else { throw Failure.unavailable(connection: credential.connectionID) }
+            guard credentialBinding(credential) != nil else { throw Failure.unavailable(connection: credential.connectionID, source: Failure.Source.noBinding) }
             return credential
         default:
             throw Failure.refused(reason: "connections.move_unsupported")

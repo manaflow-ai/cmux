@@ -106,7 +106,10 @@ extension AgentTabStore {
             let text = credentialRefusal(failure, harness: harness)
             showCredentialNotice(text, tab: key, machine: machine, harness: harness)
             await client.close()
-            throw AgentRemoteStartRefusal(code: "app.model_connection", machine: machineName ?? machine, detail: text)
+            // The notice keeps the person's words; the start's error also names which read failed (`credential.unavailable: no_reply`),
+            // as `route.unavailable: GATE` does: the start's new machine is deleted next, and no log reaches a Cloud probe's runner.
+            let detail = failure.unavailableSource.map { "\(text) (credential.unavailable: \($0))" } ?? text
+            throw AgentRemoteStartRefusal(code: "app.model_connection", machine: machineName ?? machine, detail: detail)
         } catch {
             await client.close()
             throw error
