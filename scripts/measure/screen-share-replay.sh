@@ -58,10 +58,11 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/screen-share-replay.XXXXXX")"
 mkdir -p "$work/side" "$work/app"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMUX_SIDE_ROOT
 side="$root/scripts/cmux-next/side-instance.sh"
 name="ssreplay"
-mnt="" motion_pid="" vdisplay_pid="" vd=""
+mnt="" motion_pid="" vdisplay_pid="" vd="" awake_pid=""
 # shellcheck disable=SC2317  # run by the EXIT trap
 cleanup() {
   [[ -n "$motion_pid" ]] && kill "$motion_pid" 2>/dev/null
+  [[ -n "$awake_pid" ]] && kill "$awake_pid" 2>/dev/null
   # the helper this script started: `open` made it, so it is found by its own app path under this run's folder
   if [[ -n "$vdisplay_pid" ]]; then pkill -f "$vd/VDisplay.app/" 2>/dev/null || true; fi
   "$side" stop "$name" >/dev/null 2>&1 || true
@@ -72,6 +73,13 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# Hold the display awake for the whole run (hq docs/handbook/gui-probe-idles-until-the-display-sleeps.md): an idle
+# console's display sleep takes every window off screen, macOS then gives the layer no present time and every
+# frame counts as unpresented (decode fine, frames_presented 0: cmux31, cmux33, austin-mini-0, 2026-11-29). -u also
+# wakes a display that was already asleep. It ends with this script (-w) and in cleanup.
+caffeinate -d -i -u -w $$ >/dev/null 2>&1 &
+awake_pid=$!
 
 # vdisplay=HZ: the same helper burst-bench.sh runs (scripts/ci/frame-pacing/vdisplay.m), made the main display so the
 # motion window, the recording and the viewer tab all land on it.
