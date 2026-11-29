@@ -1662,7 +1662,9 @@ pub(super) mod member;
 #[path = "agent_session_proxy.rs"]
 mod proxy;
 use media::{media, media_range};
-pub use proxy::shares::room::{set_link_share_app_scheme, start_link_share_bridge};
+pub use proxy::shares::room::{
+    set_link_share_app_scheme, set_share_fork_masker, start_link_share_bridge,
+};
 pub(crate) use proxy::shares::{
     TRANSFER_FIELD, abort_transferred_chat_shares, close_chat_shares, close_listed_chat_shares,
     close_unlisted_chat_shares, detach_transferred_chat_shares, finish_transferred_chat_shares,

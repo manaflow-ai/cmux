@@ -3004,6 +3004,9 @@ fn run_server(
     cloud_conversations_backend::install(&mux);
     #[cfg(unix)]
     cmux_tui_core::server::set_link_share_app_scheme(&mux, share_room::app_scheme().as_deref());
+    // A guest's fork of a shared chat goes through acpmux's secret masker (RFD 0115 step 4).
+    #[cfg(unix)]
+    cmux_tui_core::server::set_share_fork_masker(acpmux::secret_scan::mask);
     #[cfg(unix)]
     cmux_tui_core::server::start_link_share_bridge(&mux, share_room::url().as_deref());
     // Ends unkept terminals with no tab for the reap grace (`terminal-reap-v1`;

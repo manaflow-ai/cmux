@@ -37,6 +37,10 @@ use crate::server::RenderService;
 #[path = "agent_session_share_relay.rs"]
 mod relay;
 
+#[path = "agent_session_share_fork.rs"]
+mod fork;
+pub use fork::set_share_fork_masker;
+
 type Ws =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
@@ -960,6 +964,7 @@ async fn session(
                     guests.retry(&mux, share_id, &guest);
                     continue;
                 }
+                Some(relay::Out::Room(frame)) => vec![frame],
                 None => continue,
             },
         };
@@ -1074,6 +1079,8 @@ impl Guests {
                 }
                 ask
             }
+            // A fork is decided here and built off this task (`agent_session_share_fork.rs`).
+            "guest_fork" => return fork::guest_fork(mux, share_id, frame, &self.out),
             "guest_cancel" => relay::Ask::Cancel,
             "guest_typing" => relay::Ask::Typing(frame.get("on") == Some(&Value::Bool(true))),
             "older" => match frame.get("before_seq").and_then(Value::as_u64) {
