@@ -317,6 +317,33 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
 
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "remote-view-rd")
 
+    /// Which host answered and why it ended the session, before the handshake takes the message.
+    /// The host's `ended`/`refused` reason is the session's end reason (`endReason`, read by
+    /// `cmux app remote-views`): the stream closing right after it only says how many bytes came.
+    private func noteHostSession(_ control: RemoteRdControl) {
+        switch control {
+        case let .welcome(welcome):
+            Self.logger.info(
+                "rd host welcome: \(welcome.encoder, privacy: .public), \(welcome.width, privacy: .public)x\(welcome.height, privacy: .public), carrier \(welcome.carrier, privacy: .public), service \(welcome.service ?? "none", privacy: .public), caps \((welcome.caps ?? []).joined(separator: ","), privacy: .public)"
+            )
+        case .ended, .refused:
+            guard !engine.handshake.isEnded, let line = Self.hostEndReason(control) else { return }
+            engine.endReason = line
+            Self.logger.notice("\(line, privacy: .public)")
+        default:
+            break
+        }
+    }
+
+    /// The end reason a host's `ended` or `refused` gives the session; nil for any other message.
+    static func hostEndReason(_ control: RemoteRdControl) -> String? {
+        switch control {
+        case let .ended(reason): "rd host ended the session: \(reason)"
+        case let .refused(reason): "rd host refused the session: \(reason)"
+        default: nil
+        }
+    }
+
     /// Hands out queued control messages and datagrams.
     private func drainMessages(now: UInt64) {
         while let message = try? engine.core.popMessage() {
@@ -326,6 +353,7 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
                     _ = state.withLock { $0.clipboardTexts?.yield(text) }
                 }
                 guard let control = try? RemoteRdControl.parse(json) else { continue }
+                noteHostSession(control)
                 if case let .service(service, body) = control, service == hello.service, !engine.handshake.isEnded {
                     applySurfaceStreams(body)
                     _ = state.withLock { $0.services?.yield(body) }
