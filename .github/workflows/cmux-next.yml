@@ -848,7 +848,7 @@ jobs:
   pure-checks-coalesce:
     # A foreign label event skips it (its dependents test `!= 'false'`, so a skip reads as run).
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    # actions: read: base-coalesce lists this workflow's runs to re-run a window whose run failed (#55503 missed this caller).
+    # Why: 2026-11-29-actions-read-base-coalesce.md
     permissions:
       actions: read
     uses: ./.github/workflows/base-coalesce.yml
@@ -924,8 +924,7 @@ jobs:
     outputs:
       native: ${{ steps.route.outputs.native }}
       app_compile_pr: ${{ steps.route.outputs.app_compile_pr }}
-      # The land head's app compile (classify-pull-request-paths.sh, cmux#54956): native and mac_release as routed
-      # before the cheap tier and the PR fast tier turn them off.
+      # Why: 2026-11-29-app-compile-land-output.md
       app_compile_land: ${{ steps.route.outputs.app_compile_land }}
       swift_canary: ${{ steps.route.outputs.swift_canary }}
       cmuxnext_swift: ${{ steps.route.outputs.cmuxnext_swift }}
@@ -1010,10 +1009,7 @@ jobs:
           set -euo pipefail
           mirror=/var/lib/cmux-git/cmux.git/objects
           [[ -d "$mirror" ]] || { echo "::error::no git mirror at $mirror on this pool VM"; exit 1; }
-          # One reused workspace per sparse list (rnd rc-454d007c): jobs with different lists took turns with one .git on this
-          # VM, so a job after a narrower one widened the tree first (median 6.4 s widening the guards' list to the fast gates',
-          # 1.8 s reusing the same list, 5.1 s fresh: bench run 46133992029, 4 runs each). Each list keeps its own workspace
-          # beside $GITHUB_WORKSPACE, moved in and out by a rename on the same file system (no copy); 4 lists at most are kept.
+          # Why: 2026-11-29-pool-ws-per-sparse-list.md
           ws=$GITHUB_WORKSPACE; stash="$(dirname "$ws")/.pool-ws"
           key=$(printf '%s' "${SPARSE:-}" | sha1sum | cut -c1-16)
           have=$(cat "$ws/.git/cmux-pool-key" 2>/dev/null || true)
@@ -1031,8 +1027,7 @@ jobs:
             && git rev-parse -q --verify HEAD >/dev/null 2>&1; then
             reuse=reused
             if ! git reset -q --hard || ! git clean -ffdxq; then reuse=fresh; fi
-            # `git sparse-checkout disable` (another job on this VM) moves sparsity into config.worktree, which
-            # overrides the core.sparseCheckout this step writes: keep .git/config the only config.
+            # Why: 2026-11-29-pool-ws-worktree-config.md
             git config --unset-all extensions.worktreeConfig || true
           fi
           if [[ $reuse == fresh ]]; then
@@ -1237,12 +1232,7 @@ jobs:
     name: cmux NEXT DEV daily tree wait
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }} # frozen-label: checks out without submodules and has no stale-submodule reset; the next-checks workflow test keeps it off a reused workspace
     timeout-minutes: 60
-    # One waiter at a time: the DEV dispatcher starts a run for the tip every 5 minutes, and while feat-cmux-next
-    # publishes no tree each waiter held a runner for its whole 55 min (14 overlapping waiters, 780 of the 34,182
-    # base min in 6 h on 2026-11-28 00-02Z, every one failed). The running waiter keeps going; a newer run queues
-    # behind it and replaces any older queued one, so the newest tip still gets the next wait (its compile skips on
-    # a cancelled wait: tree_state is not ready). The older-tree fallback still lets the newest wait take a tree an
-    # earlier tip published.
+    # Why: 2026-11-29-dev-daily-tree-wait.md
     concurrency:
       group: cmux-next-dev-daily-tree-wait
       cancel-in-progress: false
@@ -2335,13 +2325,7 @@ jobs:
       - name: Read the build tree's Node pin
         id: web-node-pin
         if: steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          if [ -f .node-version ]; then
-            echo "node_version=$(tr -d '[:space:]' < .node-version)" >> "$GITHUB_OUTPUT"
-          else
-            echo "node_version=24.22.1" >> "$GITHUB_OUTPUT"  # web-bundle-key.py PRE_NODE_VERSION_FILE_NODE
-          fi
+        run: v=$(tr -d '[:space:]' < .node-version) || v=24.22.1; echo "node_version=$v" >> "$GITHUB_OUTPUT" # web-bundle-key.py PRE_NODE_VERSION_FILE_NODE
 
       # Why: note-175
       - name: Restore pinned Node from the CI cache bucket
@@ -3511,8 +3495,7 @@ jobs:
           fi
           echo "checkout took ${took} s on ${RUNNER_NAME}: link fast enough, continuing"
 
-      # Leo, 2026-11-27: "shouldn't a build check fail beforehand fast like fast-fail is useful ci all stuff"
-      # (cmux#51044: the checkout's merge commit was 73 min behind the base).
+      # Why: 2026-11-29-build-check-fail-fast.md
       - name: Merge the head onto the live base
         if: ${{ github.event_name == 'pull_request' }}
         env:
@@ -4637,13 +4620,7 @@ jobs:
       # Why: 2026-11-28-node-pin-build-tree.md
       - name: Read the build tree's Node pin
         id: web-node-pin
-        run: |
-          set -euo pipefail
-          if [ -f .node-version ]; then
-            echo "node_version=$(tr -d '[:space:]' < .node-version)" >> "$GITHUB_OUTPUT"
-          else
-            echo "node_version=24.22.1" >> "$GITHUB_OUTPUT"  # web-bundle-key.py PRE_NODE_VERSION_FILE_NODE
-          fi
+        run: v=$(tr -d '[:space:]' < .node-version) || v=24.22.1; echo "node_version=$v" >> "$GITHUB_OUTPUT" # web-bundle-key.py PRE_NODE_VERSION_FILE_NODE
 
       # Why: note-254
       - name: Restore pinned Node from the CI cache bucket
@@ -6339,13 +6316,7 @@ jobs:
       - name: Read the build tree's Node pin
         id: web-node-pin
         if: ${{ (inputs.dev_daily != true || steps.dev-product.outputs.hit != 'true') && steps.web-bundles-from.outcome != 'success' }}
-        run: |
-          set -euo pipefail
-          if [ -f .node-version ]; then
-            echo "node_version=$(tr -d '[:space:]' < .node-version)" >> "$GITHUB_OUTPUT"
-          else
-            echo "node_version=24.22.1" >> "$GITHUB_OUTPUT"  # web-bundle-key.py PRE_NODE_VERSION_FILE_NODE
-          fi
+        run: v=$(tr -d '[:space:]' < .node-version) || v=24.22.1; echo "node_version=$v" >> "$GITHUB_OUTPUT" # web-bundle-key.py PRE_NODE_VERSION_FILE_NODE
 
       # Why: note-317
       - name: Restore pinned Node from the CI cache bucket
