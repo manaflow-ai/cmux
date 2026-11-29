@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46310568678",
+  "recorded_at": "2026-11-29T21:34:41Z",
+  "reason": "cmux-tui d0ad20167501 changes the image's cmux-tui (pinned 0e5c3cc1d307)",
+  "dry_run": false,
+  "cmux_tui": "d0ad20167501d62610f659f76015a2ade96fa1e3",
+  "fixes": [
+    {
+      "sha": "d0ad20167501d62610f659f76015a2ade96fa1e3",
+      "mergedAt": "2026-11-29T20:15:15Z",
+      "subject": "cmux-window-rules: Run and hand-off banner words in Rust (swift-out step A) (#68552)"
+    },
+    {
+      "sha": "85eb760c2f081951a126b24d8a9dc7d325b42bce",
+      "mergedAt": "2026-11-29T20:10:49Z",
+      "subject": "cmux-source-scan: name the #[path] map type so clippy's type_complexity passes (#68456)"
+    },
+    {
+      "sha": "d3dd40c22d71ceae4a34b7279a9d1314418e14c9",
+      "mergedAt": "2026-11-29T20:06:54Z",
+      "subject": "cmux-tui, acpmux: no dial or link-up waits on the last-good fsync (write behind, coalesced) (#68042)"
+    },
+    {
+      "sha": "c3a73d8be548f8ccad69febab8c6e1707c7d9791",
+      "mergedAt": "2026-11-29T19:59:08Z",
+      "subject": "cmux-next checks: green the fleet-client, gateway-fallback, fast-tier-cargo route and submodule-reset suites (#68265)"
+    },
+    {
+      "sha": "585a5ebd7340e891cf7e95e43e99b23e4f89f922",
+      "mergedAt": "2026-11-29T19:50:38Z",
+      "subject": "CmuxNextSidebar: hover card facts from the Rust sidebar_hover_card_rules op (#68252)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-29T21:34:41Z",
+    "snapshot_id": "sh-dea5a3fc2f6d4525927f4e65ef2848c8",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46310568678): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0a99b146850f96a846e9775b18517b70ac6088cf",
+    "image": "cloud-native-auto-d0ad2016-46310568678-1",
+    "revision": "ci-46310568678-1",
+    "at": "2026-11-29T21:34:41Z"
+  },
+  "rolled_back": false
+}
