@@ -133,7 +133,13 @@ export function inlineThoughtRows(row: AcpmuxRow): readonly AcpmuxRow[] | undefi
 }
 
 function piecesOf(row: AcpmuxRow, parts: readonly InlinePart[]): AcpmuxRow[] {
-  const lastSaid = parts.findLastIndex((part) => !part.thought);
+  // ES2022 has no findLastIndex (tsconfig `lib`), so the last spoken part is found by hand.
+  let lastSaid = -1;
+  for (let index = parts.length - 1; index >= 0; index -= 1)
+    if (!parts[index].thought) {
+      lastSaid = index;
+      break;
+    }
   const { assistantPhase: _phase, textComplete: _complete, text: _text, ...rest } = row;
   return parts.map((part, index) => {
     const streaming = row.streaming === true && index === parts.length - 1;
@@ -143,7 +149,9 @@ function piecesOf(row: AcpmuxRow, parts: readonly InlinePart[]): AcpmuxRow[] {
         id: index === lastSaid ? row.id : `${row.id}:said-${index}`,
         text: part.text,
         // Only the last of a final answer's words is the answer; the words before its reasoning are not.
-        ...(index !== lastSaid && { assistantPhase: row.assistantPhase === "final_answer" ? "commentary" : row.assistantPhase }),
+        ...(index !== lastSaid && {
+          assistantPhase: row.assistantPhase === "final_answer" ? "commentary" : row.assistantPhase,
+        }),
         ...(row.streaming !== undefined && { streaming }),
       };
     return {
