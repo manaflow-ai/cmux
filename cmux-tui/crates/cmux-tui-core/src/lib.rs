@@ -38,6 +38,7 @@ pub mod computer_use_host;
 pub mod first_party_dir;
 #[cfg(all(test, unix))]
 mod fork_tests;
+#[cfg(unix)]
 mod forum_owner;
 mod lock_rank;
 #[cfg(unix)]
