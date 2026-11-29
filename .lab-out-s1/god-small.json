@@ -1,0 +1,29 @@
+{
+ "rows": [
+  {
+   "name": "daemon.first_list_ms.idle.x0.02",
+   "small_p95": 6270,
+   "god_p95": 709
+  },
+  {
+   "name": "daemon.peers_listed_ms.idle.x0.02",
+   "small_p95": 7213,
+   "god_p95": 2519
+  },
+  {
+   "name": "daemon.attach_us.idle.x0.02",
+   "small_p95": 3165,
+   "god_p95": 13342
+  },
+  {
+   "name": "daemon.send_first_token_us.idle.x0.02",
+   "small_p95": 116991,
+   "god_p95": 112952
+  },
+  {
+   "name": "daemon.rss_bytes.idle.x0.02",
+   "small_p95": 139915264,
+   "god_p95": 394297344
+  }
+ ]
+}
