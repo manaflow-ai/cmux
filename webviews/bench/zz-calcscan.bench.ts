@@ -852,10 +852,23 @@ try {
                     walk(sh.cssRules);
                   } catch {}
                 rules.sort((a, b) => b[0] - a[0]);
-                const rects = Array.from(document.querySelectorAll(".acpmux-row")).slice(0, 4).map((r) => { const b = r.getBoundingClientRect(); return [b.left, b.right, getComputedStyle(r).left, getComputedStyle(r).right]; });
+                const rects = Array.from(document.querySelectorAll(".acpmux-row"))
+                  .slice(0, 4)
+                  .map((r) => {
+                    const b = r.getBoundingClientRect();
+                    return [b.left, b.right, getComputedStyle(r).left, getComputedStyle(r).right];
+                  });
                 const sp = document.querySelector(".acpmux-spacer") as HTMLElement | null;
-                const si = Array.from(document.querySelectorAll(".acpmux-stand-ins > div")).slice(0, 2).map((r) => { const b = r.getBoundingClientRect(); return [b.left, b.right]; });
-                return { rects, si, vars: sp?.getAttribute("style"),
+                const si = Array.from(document.querySelectorAll(".acpmux-stand-ins > div"))
+                  .slice(0, 2)
+                  .map((r) => {
+                    const b = r.getBoundingClientRect();
+                    return [b.left, b.right];
+                  });
+                return {
+                  rects,
+                  si,
+                  vars: sp?.getAttribute("style"),
                   n: all.length,
                   inlineCalc,
                   hidden: document.hidden,
