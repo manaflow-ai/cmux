@@ -217,12 +217,13 @@ struct CloudUnknownMachineConfirmTests {
     /// `cloud deliver-secrets --target machine:<id>` with no names on a Cloud machine the app does not hold
     /// is confirmed by its record, never sent to the own-machine route that refuses it as unknown.
     @Test func secretDeliveryToAnUnheldCloudMachineConfirmsItFirst() async {
-        for (status, unknown) in [(CloudMachine.Status.running, false), (.destroyed, true)] {
+        for (status, ownMachine) in [(CloudMachine.Status.running, false), (.destroyed, true)] {
             let services = MachineIconTests.services()
             let reads = Reads()
             services.cloud.recordReader = { id in reads.asked.append(id); return CloudMachine(id: id, status: status, displayName: "Desk") }
             let context = AppActionContext(services: services)
-            CloudHandlers.bind("cloudDeliverSecrets", services.registry, context, reason: { nil }) { try CloudHandlers.deliverSecrets($0, context) }
+            CloudHandlers.bind("cloudDeliverSecrets", services.registry, context, reason: { nil },
+                               gone: { _ in CloudStrings.secretNamesRequired }) { try CloudHandlers.deliverSecrets($0, context) }
             let invocation = ActionInvocation(target: ActionTargetRef(kind: .machine, id: "vm-keys"), origin: .cli)
             var captured: (work: [ActionWork], results: [ActionResultWork]) = ([], [])
             let refusal = services.registry.capturingRefusal {
@@ -232,8 +233,10 @@ struct CloudUnknownMachineConfirmTests {
             for work in captured.work { if let failed = await work.value { failure = failed } }
             let message = failure?.message ?? refusal
             #expect(reads.asked == ["vm-keys"], "status \(status): the record is read before any refusal")
-            #expect(message != CloudStrings.secretNamesRequired)
-            #expect((message == CloudStrings.unknownMachine("vm-keys")) == unknown, "status \(status): \(String(describing: message))")
+            // A running machine is never told it needs names; an id no Cloud machine has is an own machine's, and
+            // an own machine named without `--names` hears that, as it did before the confirm.
+            #expect((message == CloudStrings.secretNamesRequired) == ownMachine, "status \(status): \(String(describing: message))")
+            #expect(message != CloudStrings.unknownMachine("vm-keys"))
             services.machines.session("vm-keys")?.disconnect()
         }
     }
