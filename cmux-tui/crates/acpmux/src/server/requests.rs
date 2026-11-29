@@ -2543,7 +2543,11 @@ async fn dispatch_method(
         method::MUX_STATUS if params.get(crate::rpc::LIST_COUNTS) == Some(&Value::Bool(true)) => {
             Ok(hub.list_counts())
         }
-        method::MUX_STATUS => Ok(hub.status().await),
+        // One build shared by the asks of `STATUS_REUSE` (`views/status_share.rs`); `fresh` builds anew.
+        method::MUX_STATUS => {
+            let fresh = params.get(crate::hub::views::status_share::FRESH) == Some(&Value::Bool(true));
+            Ok(hub.status_shared(fresh).await)
+        }
         // A heap profile (`heap_profile.rs`); the local socket only.
         method::MUX_HEAP_PROFILE => {
             if conn.origin != Origin::Local {
