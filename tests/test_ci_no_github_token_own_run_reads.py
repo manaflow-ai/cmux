@@ -55,6 +55,8 @@ BASELINE: set[str] = {
     "auto-resume-nightly-notarization.yml: Download outer polling metadata",
     "auto-resume-nightly-notarization.yml: Download stapled-app polling metadata",
     "backend.yml: Cloud journey after the promote (model stub)",
+    # A force-cancel of its own run: a write only REST can make, not a state read.
+    "ci-cloud-overflow-probe.yml: End this run's stuck probe",
     "ci-macos.yml: Wait for routed Linux preflight",
     "cmux-next.yml: Place the fast tier's re-run",
     "nightly.yml: Reuse a successful primary preparation",
