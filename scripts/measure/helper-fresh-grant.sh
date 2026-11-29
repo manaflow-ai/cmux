@@ -29,6 +29,8 @@
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 here="$PWD"
+# measure_remove_scratch: a build tree here holds a read-only Go module cache, which a bare rm -rf cannot remove.
+. scripts/measure/remove-scratch.sh
 share=1 ref=""
 for arg in "$@"; do
   case "$arg" in
@@ -46,10 +48,10 @@ cleanup() {
   [ -n "$app" ] && [ -d "$app" ] && python3 "$here/scripts/cmux-next/tag_teardown.py" "$app" >/dev/null 2>&1
   if [ -n "$scratch" ]; then
     git -C "$here" worktree remove --force "$src" >/dev/null 2>&1
-    rm -rf "$scratch"
+    measure_remove_scratch "$scratch"
   fi
-  [ -n "$work" ] && rm -rf "$work"
-  [ -n "$build_tmp" ] && rm -rf "$build_tmp"
+  [ -n "$work" ] && measure_remove_scratch "$work"
+  [ -n "$build_tmp" ] && measure_remove_scratch "$build_tmp"
   exit "$code"
 }
 trap cleanup EXIT

@@ -726,7 +726,7 @@ jobs:
           STALE: ${{ steps.stale.outputs.stale }}
           # Only defer to a publisher queued on a current daemon-test runner: the nightly path takes the one-job JIT
           # label, anything else follows the Linux overflow switch.
-          DAEMON_POOL: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || format('{0},cmux-gcp-nightly-jit-x64', vars.CI_OVERFLOW_LINUX || 'cmux-linux') }}
+          DAEMON_POOL: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || format('{0},cmux-gcp-nightly-jit-x64', 'cmux-linux') }}
         run: |
           set -euo pipefail
           superseded=false
@@ -1250,7 +1250,7 @@ jobs:
           DAEMON_TESTED: ${{ needs.tree-preflight.outputs.daemon_tested }}
           # Only defer to a publisher queued on a current daemon-test runner: the nightly path takes the one-job JIT
           # label, anything else follows the Linux overflow switch.
-          DAEMON_POOL: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || format('{0},cmux-gcp-nightly-jit-x64', vars.CI_OVERFLOW_LINUX || 'cmux-linux') }}
+          DAEMON_POOL: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || format('{0},cmux-gcp-nightly-jit-x64', 'cmux-linux') }}
           # How long a live owner holds its key before a feat-cmux-next push
           # takes it over. On 2026-10-28 a healthy owner published about 20
           # minutes after it started, and owners hung for up to an hour in a Zig
@@ -2286,7 +2286,7 @@ jobs:
     # Blacksmith. 2026-11-28 08:30-11:40Z: every overflow PR missed (a cold 20 min), and every push's job on the pool
     # was cut by a runner shutdown 18-23 min in (cmuxterm-hq#36618) before its save, so pool PRs kept restoring the
     # 04:00Z save with 686-887 files changed and compiled 28-40 min.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || 'cmux-linux' }}
     # 60 was the green run's whole length: job 137409209815 (7d439038, 2026-11-23,
     # cmux-runner-pool) took 59:56: setup 11 min (runner 2:20, checkout 2,
     # supersede check 1:40, Zig packages 2:16), the test compile 22:40 on a

@@ -168,6 +168,7 @@ mod debug_perf;
 #[cfg(unix)]
 mod dev;
 mod docs;
+mod egress_status;
 mod event_match;
 #[cfg(unix)]
 mod ext;
@@ -1182,6 +1183,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| chief::run_if_requested(args))
         .or_else(|| chief::run_avatar_if_requested(args))
         .or_else(|| hosts::run_if_requested(args))
+        .or_else(|| egress_status::run_if_requested(args))
         .or_else(|| inference_gateway::run_if_requested(args))
         .or_else(|| inference_setup::run_if_requested(args))
         .or_else(|| inference_gateway_admin::run_route_if_requested(args))

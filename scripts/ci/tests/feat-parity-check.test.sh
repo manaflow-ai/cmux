@@ -13,6 +13,9 @@ python3 -c 'import tomllib' 2>/dev/null || { echo "SKIP: python3 has no tomllib"
 mkdir -p "$TMP/bin"
 cat >"$TMP/bin/cargo" <<STUB
 #!/bin/bash
+# rust-workspaces.py's probes, unrecorded: no nextest here (so the tests are plain cargo test), metadata says nothing.
+[[ "\$1 \$2" != "nextest --version" ]] || exit 1
+[[ "\$1" != metadata ]] || exit 0
 echo "cargo \$(basename "\$PWD") \${CARGO_TARGET_DIR:-unset} \$*" >> "$TMP/calls"
 [[ "\${CARGO_RED:-}" != "\$1" ]]
 STUB
@@ -110,6 +113,8 @@ rm -f "$TMP/calls"
 mkdir -p "$TMP/toolchain"
 cat >"$TMP/toolchain/cargo" <<STUB
 #!/bin/bash
+[[ "\$1 \$2" != "nextest --version" ]] || exit 1
+[[ "\$1" != metadata ]] || exit 0
 echo "toolchain-cargo \$(basename "\$PWD") \$*" >> "$TMP/calls"
 STUB
 chmod +x "$TMP/toolchain/cargo"
