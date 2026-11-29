@@ -16,7 +16,7 @@ public struct RoomMembership: Equatable, Sendable {
         }
 
         /// `workspace` qualified by `session`, the registry id of the daemon that lists it: no lookup by id.
-        public init(_ workspace: WorkspaceModel, session: String) {
+        @MainActor public init(_ workspace: WorkspaceModel, session: String) {
             self.init(session: session, key: workspace.key?.rawValue ?? workspace.id)
         }
     }
