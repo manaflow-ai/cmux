@@ -266,19 +266,20 @@ jobs:
       # every runner first (TOOLCHAIN_R2_ALL), so setup-node finds it in the tool cache and neither reads GitHub's
       # version manifest (refused when the installation's hour runs dry) nor copies a fresh download into the tool
       # cache, which on a packed cmux-linux host ran past this step's 5 min (5 shards of run 45606215566, cmux#56511).
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      - name: Restore pinned Node from the CI cache bucket
+        working-directory: .  # the pins sit at the workspace root, not the job default
         if: ${{ steps.tree.outputs.hit != 'true' }}
         shell: bash
         timeout-minutes: 3
         continue-on-error: true
         env:
           TOOLCHAIN_R2_ALL: "1"
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version)" || true
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         if: ${{ steps.tree.outputs.hit != 'true' }}
         timeout-minutes: 5
         with:
-          node-version: "24.22.1"
+          node-version-file: .node-version
       - run: bun install --frozen-lockfile
         if: ${{ steps.tree.outputs.hit != 'true' }}
       - name: API Worker tests (workerd), shard ${{ matrix.shard }} of 12
@@ -404,17 +405,18 @@ jobs:
       # every runner first (TOOLCHAIN_R2_ALL), so setup-node finds it in the tool cache and neither reads GitHub's
       # version manifest (refused when the installation's hour runs dry) nor copies a fresh download into the tool
       # cache, which on a packed cmux-linux host ran past this step's 5 min (5 shards of run 45606215566, cmux#56511).
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      - name: Restore pinned Node from the CI cache bucket
+        working-directory: .  # the pins sit at the workspace root, not the job default
         shell: bash
         timeout-minutes: 3
         continue-on-error: true
         env:
           TOOLCHAIN_R2_ALL: "1"
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version)" || true
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         timeout-minutes: 5
         with:
-          node-version: "24.22.1"
+          node-version-file: .node-version
       - run: bun install --frozen-lockfile
       # The type check reports its red and keeps going, so the tests and builds after it still run on a
       # tree with a type error; the last step fails the job on it (Leo, 2026-11-19: "the CI doesn't
@@ -638,7 +640,8 @@ jobs:
     environment: cmux-next-preview-deploy
     needs: migrations-development
     if: ${{ !cancelled() && !failure() && needs.migrations-development.result == 'success' && ((vars.CMUX_NEXT_PREVIEW_BROKER_ENABLED == '1' && github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'codex/vm-api-cloud-')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
+    # Why: docs/ci/cmux-next-workflow-notes/2026-11-29-lane-host-heavy.md (docker (buildx, wrangler container builds): cmux-has-netem keeps it on a pool VM, off lane-host runners, which have no docker)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }} # frozen-label: credentialed job, frozen to today's label
     timeout-minutes: 30
     concurrency:
       group: backend-preview-${{ github.event.pull_request.number }}
@@ -669,7 +672,7 @@ jobs:
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         timeout-minutes: 5
         with:
-          node-version: "24"
+          node-version-file: .node-version
       - run: bun install --frozen-lockfile
       # wrangler builds the Worker's containers (OpencodeBrainDO) with `docker build --load`, which needs
       # buildx; the self-hosted pool image has none (exit 125 "unknown flag: --load", run 45054787729).
@@ -837,7 +840,8 @@ jobs:
     # G1 of the production promotion counts a staging deploy only when the tests passed (cx-w1ald review P1).
     needs: [test]
     if: ${{ !cancelled() && !failure() && needs.test.result == 'success' && (((github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') || (github.event_name == 'workflow_dispatch' && inputs.target == 'staging')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
+    # Why: docs/ci/cmux-next-workflow-notes/2026-11-29-lane-host-heavy.md (docker (buildx, wrangler container builds): cmux-has-netem keeps it on a pool VM, off lane-host runners, which have no docker)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }} # frozen-label: credentialed job, frozen to today's label
     # 30, not 15: on a slow runner the history fetch below alone took 11.5 min (job 138185910029, a Freestyle
     # runner; 34 s on the owned pool), the job was cancelled at 15 before any deploy step ran, and a cancelled
     # deploy-staging counts as a red staging deploy in the production promote's soak window (prod-promote.ts G1).
@@ -909,7 +913,7 @@ jobs:
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         timeout-minutes: 5
         with:
-          node-version: "24"
+          node-version-file: .node-version
       - run: bun install --frozen-lockfile
       # Read-only source fence runs while the environment lock is held, before any mutation.
       - name: Refuse older source before migrations or deployment
@@ -953,7 +957,7 @@ jobs:
           if [ -z "$VITESS_STAGING_URL" ]; then
             # The fetch goes through the repository's git retry layer (transport failures tried again, refusals not).
             if [ -n "$BEFORE" ] && python3 "$GITHUB_WORKSPACE/scripts/ci/git_fetch_retry.py" --stop-on-refusal --tries 3 --timeout 120 \
-                -- git fetch --no-tags --depth=1 origin "$BEFORE" 2>/dev/null && git diff --quiet "$BEFORE" HEAD -- drizzle-mysql; then
+                -- git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BEFORE" 2>/dev/null && git diff --quiet "$BEFORE" HEAD -- drizzle-mysql; then
               echo "::notice title=Vitess staging migrations not checked::cmux-next-staging has no CMUX_NEXT_VITESS_STAGING_ADMIN_URL; this push does not change drizzle-mysql"
               exit 0
             fi
@@ -1139,7 +1143,7 @@ jobs:
         timeout-minutes: 5
         if: steps.changed.outputs.deploy == 'true'
         with:
-          node-version: "24"
+          node-version-file: .node-version
       - if: steps.changed.outputs.deploy == 'true'
         run: bun install --frozen-lockfile
       - name: Deploy dashboard (console-staging.cmux.dev)
@@ -1159,7 +1163,8 @@ jobs:
   journey-staging:
     needs: [deploy-staging]
     if: ${{ !cancelled() && !failure() && needs.deploy-staging.result == 'success' && ((needs.deploy-staging.result == 'success') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
+    # Why: docs/ci/cmux-next-workflow-notes/2026-11-29-lane-host-heavy.md (the Linux cmux-tui build: cmux-has-netem keeps it on a pool VM, off lane-host runners)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }} # frozen-label: credentialed job, frozen to today's label
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
@@ -1224,57 +1229,19 @@ jobs:
         with:
           path: cmux-tui/target/debug/cmux-tui
           key: ${{ steps.headless-key.outputs.key }}
-      # The target dir's key is the toolchain and the UTC day, not Cargo.lock: feat-cmux-next changed cmux-tui/Cargo.lock
-      # 24 times in the 24 h to 2026-11-28 02:30Z, and each change saved another 1.75 GB entry into the repository's
-      # 10 GB GitHub cache, evicting the rest (every pull request's 18 MB web-bundle entry within ~25 min). One save
-      # a day; a later lock restores the day's entry and cargo rebuilds only what changed.
-      - name: Day of the target-dir cache
-        id: rust-day
-        if: ${{ steps.headless-cache.outputs.cache-hit != 'true' }}
-        run: echo "day=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
-      - name: Cache the cmux-tui target dir
+      # cmux-tui-headless-debug.yml saves this target dir; read-only here, cargo rebuilds only what changed.
+      # In R2 (.github/actions/cargo-build-r2), not the 10 GB GitHub cache: that store churned ~10 GB/h on 2026-11-28
+      # and kept nothing unread past ~35 min, so this entry was evicted before most runs read it. Keyed on the
+      # toolchain and every Cargo.lock; a miss restores the newest entry, and a failed restore is a cold build.
+      - name: Restore the cargo build from R2
         id: headless-target
         if: ${{ steps.headless-cache.outputs.cache-hit != 'true' }}
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
-          add-rust-environment-hash-key: false
-          # rust-cache deletes ~/.cargo/bin otherwise (tests/test_ci_rust_cache_keeps_runner_bin.py).
-          cache-bin: false
-          workspaces: cmux-tui -> target
-          shared-key: cmux-tui-headless-debug-${{ hashFiles('cmux-tui/rust-toolchain.toml', '.cargo/config.toml') }}-${{ steps.rust-day.outputs.day }}
-          cache-workspace-crates: "true"
-          # cmux-tui-headless-debug.yml owns this key; read-only here.
-          save-if: false
-      # rust-cache restores only its exact key (with the environment hash off its restore key is the key), and
-      # that key hashes Cargo.lock, which feat-cmux-next changes several times an hour. So the journey often
-      # runs on a lock hash no headless-debug run has saved yet: run 45903917201 (job 140211783694) missed both
-      # caches, compiled cmux-tui cold for 35 min and ran past its deadline. This falls back to the newest
-      # headless-debug target dir under any lock hash; cargo then rebuilds only what changed. The paths are
-      # rust-cache's own, in its order and absolute, so the entry's version matches the one it saved.
-      - name: Paths of the headless target dir
-        id: headless-target-paths
-        if: ${{ steps.headless-cache.outputs.cache-hit != 'true' && steps.headless-target.outputs.cache-hit != 'true' }}
-        run: |
-          set -euo pipefail
-          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
-          {
-            echo "paths<<EOF"
-            echo "$cargo_home/registry"
-            echo "$cargo_home/git"
-            echo "$GITHUB_WORKSPACE/cmux-tui/target"
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
-      - name: Restore the newest headless target dir (any Cargo.lock)
-        if: ${{ steps.headless-cache.outputs.cache-hit != 'true' && steps.headless-target.outputs.cache-hit != 'true' }}
         continue-on-error: true
-        timeout-minutes: 5
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        timeout-minutes: 6
+        uses: ./.github/actions/cargo-build-r2
         with:
-          path: ${{ steps.headless-target-paths.outputs.paths }}
-          key: v0-rust-cmux-tui-headless-debug-${{ hashFiles('cmux-tui/rust-toolchain.toml', '.cargo/config.toml') }}-${{ steps.rust-day.outputs.day }}-${{ runner.os }}-x64
-          restore-keys: |
-            v0-rust-cmux-tui-headless-debug-
+          mode: restore
+          name: cmux-tui-headless-debug
       - name: Build Linux cmux-tui for the headless journey
         id: build-cmux-tui
         working-directory: cmux-tui
@@ -1339,7 +1306,8 @@ jobs:
   # schema gate, recorded rollback target, smoke, automatic rollback on red.
   deploy-development:
     if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
+    # Why: docs/ci/cmux-next-workflow-notes/2026-11-29-lane-host-heavy.md (docker (buildx, wrangler container builds): cmux-has-netem keeps it on a pool VM, off lane-host runners, which have no docker)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }} # frozen-label: credentialed job, frozen to today's label
     # 30, not 15: the same history fetch as deploy-staging, which took 11.5 min on a slow runner.
     timeout-minutes: 30
     environment: cmux-next-development
@@ -1406,7 +1374,7 @@ jobs:
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         timeout-minutes: 5
         with:
-          node-version: "24"
+          node-version-file: .node-version
       - run: bun install --frozen-lockfile
       # Read-only source fence runs while the environment lock is held, before any mutation.
       - name: Refuse older source before migrations or deployment
@@ -1631,7 +1599,8 @@ jobs:
   promote-production:
     needs: [promote-gates]
     if: ${{ (always() && needs.promote-gates.outputs.candidate != '') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
+    # Why: docs/ci/cmux-next-workflow-notes/2026-11-29-lane-host-heavy.md (docker (buildx, wrangler container builds): cmux-has-netem keeps it on a pool VM, off lane-host runners, which have no docker)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }} # frozen-label: credentialed job, frozen to today's label
     timeout-minutes: 30
     environment: cmux-next-production
     concurrency:
@@ -1669,10 +1638,20 @@ jobs:
           key: bun-backend-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('backend/bun.lock', 'scripts/cmux-next/release/bun.lock') }}
           restore-keys: |
             bun-backend-${{ runner.os }}-${{ runner.arch }}-
+      # setup-node reads node-version-file from the workspace, whose root is another commit
+      # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
+      - name: Check out the Node pins
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: /.node-version*
+          sparse-checkout-cone-mode: false
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         timeout-minutes: 5
         with:
-          node-version: "24"
+          node-version-file: .build/node-pin/.node-version
       - run: bun install --frozen-lockfile
       - run: bun install --frozen-lockfile
         working-directory: scripts/cmux-next/release
@@ -1771,7 +1750,7 @@ jobs:
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         timeout-minutes: 5
         with:
-          node-version: "24"
+          node-version-file: .node-version
       - run: bun install --frozen-lockfile
         working-directory: backend
       - run: bun install --frozen-lockfile
@@ -1791,7 +1770,8 @@ jobs:
   # the brain on again. The smoke runs the always-routes only (no source changed).
   chief-off-production:
     if: ${{ (github.event_name == 'workflow_dispatch' && inputs.target == 'chief-off') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
+    # Why: docs/ci/cmux-next-workflow-notes/2026-11-29-lane-host-heavy.md (docker (buildx, wrangler container builds): cmux-has-netem keeps it on a pool VM, off lane-host runners, which have no docker)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }} # frozen-label: credentialed job, frozen to today's label
     timeout-minutes: 15
     environment: cmux-next-production
     concurrency:
@@ -1839,6 +1819,16 @@ jobs:
         with:
           ref: ${{ steps.serving.outputs.sha }}
           persist-credentials: false
+      # setup-node reads node-version-file from the workspace, whose root is another commit
+      # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
+      - name: Check out the Node pins
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: /.node-version*
+          sparse-checkout-cone-mode: false
       # feat-cmux-next's history alone, not fetch-depth 0's every branch and tag (why: promote-gates).
       - name: Fetch feat-cmux-next's history without blobs
         working-directory: ${{ github.workspace }}
@@ -1846,7 +1836,7 @@ jobs:
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         timeout-minutes: 5
         with:
-          node-version: "24"
+          node-version-file: .build/node-pin/.node-version
       - run: bun install --frozen-lockfile
         working-directory: backend
       - run: bun install --frozen-lockfile
@@ -1892,7 +1882,8 @@ jobs:
 
   deploy-production:
     if: ${{ (github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.target == 'production'))) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
+    # Why: docs/ci/cmux-next-workflow-notes/2026-11-29-lane-host-heavy.md (docker (buildx, wrangler container builds): cmux-has-netem keeps it on a pool VM, off lane-host runners, which have no docker)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }} # frozen-label: credentialed job, frozen to today's label
     timeout-minutes: 30
     environment: cmux-next-production
     concurrency:
@@ -1922,7 +1913,7 @@ jobs:
             bun-backend-${{ runner.os }}-${{ runner.arch }}-
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24"
+          node-version-file: .node-version
       - run: bun install --frozen-lockfile
       # The hold switch (cx-w1ald review P2). A cmux main push is not staging-proven, so unlike the automatic
       # promote (where unset means off) this path deploys only on exactly "released". deploy-worker.sh runs
