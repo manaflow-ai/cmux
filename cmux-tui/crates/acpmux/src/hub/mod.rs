@@ -1781,6 +1781,9 @@ pub struct Hub {
     /// Per host, how long no ssh carry goes to it after one was not taken
     /// (`server/ssh_carry.rs`): this daemon's alone, so two hubs (or two tests) never share it.
     pub(crate) ssh_carry_cooldown: std::sync::Mutex<crate::server::ssh_carry::Cooldown>,
+    /// Until when a send's name check skips the team hub's address book, after a read of it did
+    /// not answer in time (`server/send_check.rs` `read_book`): this daemon's alone.
+    pub(crate) send_book_quiet: std::sync::Mutex<Option<tokio::time::Instant>>,
     /// The team hub a send to a name nobody here resolves goes through, while a mesh relay
     /// runs (`server/mesh_relay.rs`); unset without one, or in a hub a test builds. A sign-out's
     /// leave clears it and a later enroll sets the new hub's (`server/machine_enroll.rs`).
@@ -2217,6 +2220,7 @@ impl Hub {
             outbox: Default::default(),
             outbox_attempts: tokio::sync::Semaphore::new(8),
             ssh_carry_cooldown: Default::default(),
+            send_book_quiet: Default::default(),
             mesh: Default::default(),
             mesh_relay: Default::default(),
             mesh_beat: Default::default(),
