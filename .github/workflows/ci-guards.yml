@@ -240,6 +240,7 @@ jobs:
           python3 tests/test_ci_step_table.py
           python3 tests/test_ci_ios_fast_verdict.py
           python3 tests/test_ci_ios_fast_dispatch.py
+          python3 tests/test_ci_ios_verify_queue_park.py
           python3 tests/test_ci_mobile_old_phones.py
           python3 tests/test_indexnow_notification.py
 
@@ -1855,6 +1856,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_hot_verify_gallery_read_capped.py
 
+      - name: Validate registered ci pr reads pool
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_pr_reads_pool.py
+
       - name: Validate registered ios sim bundles
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_sim_bundles.py
@@ -2810,6 +2815,10 @@ jobs:
       - name: Validate a nightly-next run reads its feed back before it says published
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_published_feed_check.py
+
+      - name: Validate the variant artifact rebuilt from R2 requires the tested DMG
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_nightly_next_variant_from_r2.py
 
       - name: Validate the old feed's publication and appcast writer
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}

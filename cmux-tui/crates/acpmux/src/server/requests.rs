@@ -3870,7 +3870,9 @@ async fn dispatch_method(
                 &s.id,
                 &s.meta().cwd,
             );
-            let hidden = params.get("visible") == Some(&Value::Bool(false));
+            // Only the person's own view shows it (`view::shows_person`): an agent's or a CLI's read
+            // holds it hidden, so it never reads a turn the person did not see (cmux#66105).
+            let hidden = !view::shows_person(conn, params.get("visible"));
             // The app's pane draws nothing of a chat it does not show: no stream while hidden.
             // Never a peer daemon's link, which attaches hidden for the people it carries.
             let quiet_hidden = params.get("quietHidden") == Some(&Value::Bool(true))
