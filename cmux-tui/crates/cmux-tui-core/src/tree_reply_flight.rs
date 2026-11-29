@@ -27,9 +27,9 @@
 //! built, and the readers of a shared build keep one text for each
 //! projection that one of them has. No reader parses a text to change it.
 
-use super::conversation_tabs_wire::TabProjection;
-use super::tree_reply_text::TreeText;
 use crate::panic_free::RecoverPoison;
+use crate::tab_projection::TabProjection;
+use crate::tree_reply_text::TreeText;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Condvar, Mutex};
