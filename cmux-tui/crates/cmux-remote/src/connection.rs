@@ -97,6 +97,9 @@ pub struct ReconnectPolicy {
     pub heartbeat_interval: Option<Duration>,
     /// How long a heartbeat request may remain unanswered before reconnect.
     pub heartbeat_timeout: Duration,
+    /// A probe unanswered this long races a redial beside the link (RFD 0164 A4,
+    /// the heartbeat). Off by default; `CMUX_REMOTE_SUSPECT_AFTER_MS`.
+    pub suspect_after: Option<Duration>,
     /// `None` keeps the link: after each burst of `attempts_per_recovery`
     /// redials it parks and tries again on the next caller action, network
     /// change or budget refill, until the client closes. A finite value ends
@@ -144,6 +147,7 @@ impl Default for ReconnectPolicy {
             // right after a probe is declared dead 6 s later at most.
             heartbeat_interval: Some(Duration::from_secs(2)),
             heartbeat_timeout: Duration::from_secs(4),
+            suspect_after: heartbeat::suspect_after_from_env(),
             maximum_attempts: None,
             // Long-lived interactive links, including direct SSH sessions,
             // must keep retrying until their owner closes them. Callers that
@@ -254,6 +258,12 @@ pub trait ReconnectGroupSource: Send + Sync {
     /// slowing the ordinary reconnect path.
     fn resolution_timeout(&self, reconnect_attempt_timeout: Duration) -> Duration {
         reconnect_attempt_timeout
+    }
+
+    /// Cumulative time spent authenticating, including authentication in progress.
+    /// Only the increase during this resolution is excluded from its deadline.
+    fn resolution_time_excluded(&self) -> Duration {
+        Duration::ZERO
     }
 
     async fn next_group(&self) -> Result<Arc<dyn LinkGroup>, ProviderError>;
@@ -1500,9 +1510,8 @@ impl ClientConnection {
     }
 
     /// When a redial's second route starts beside its first: a warm standby's own stagger, else
-    /// 1.5 times the last winning handshake (`cmux_braid_path::stagger_after`, at least
-    /// [`cmux_braid_path::race::STAGGER_FLOOR`], at most [`REDIAL_STAGGER_CEILING`]), else
-    /// [`REDIAL_STAGGER_UNKNOWN`]. `None`: the redial is not raced (its source has no other
+    /// Braid's one stagger rule on the last winning handshake (RFD 0164 A2,
+    /// `cmux_braid_path::stagger_for`, the same as the first connect's race). `None`: the redial is not raced (its source has no other
     /// route to hand over, or `CMUX_REMOTE_REDIAL_RACE=0`).
     fn redial_stagger(&self, standby: Option<Duration>) -> Option<Duration> {
         if self.redial_alternates() == 0 || !redial_race_enabled() {
@@ -1512,14 +1521,7 @@ impl ClientConnection {
             return standby;
         }
         let last = *self.last_handshake.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        Some(match last {
-            Some(last) => cmux_braid_path::stagger_after(
-                Some(last),
-                cmux_braid_path::race::STAGGER_FLOOR,
-                REDIAL_STAGGER_CEILING,
-            ),
-            None => REDIAL_STAGGER_UNKNOWN,
-        })
+        Some(cmux_braid_path::stagger_for(last))
     }
 
     /// The routes a redial may race behind its first ([`ReconnectGroupSource::alternates`]).
@@ -2042,10 +2044,23 @@ async fn resolve_reconnect_group(
     source: &dyn ReconnectGroupSource,
     reconnect_attempt_timeout: Duration,
 ) -> Option<Arc<dyn LinkGroup>> {
-    tokio::time::timeout(source.resolution_timeout(reconnect_attempt_timeout), source.next_group())
-        .await
-        .ok()?
-        .ok()
+    let budget = source.resolution_timeout(reconnect_attempt_timeout);
+    let excluded_at_start = source.resolution_time_excluded();
+    let started = tokio::time::Instant::now();
+    let next = source.next_group();
+    tokio::pin!(next);
+    loop {
+        let excluded = source.resolution_time_excluded().saturating_sub(excluded_at_start);
+        let elapsed = started.elapsed().saturating_sub(excluded);
+        let remaining = budget.saturating_sub(elapsed);
+        if remaining.is_zero() {
+            return None;
+        }
+        match tokio::time::timeout(remaining, &mut next).await {
+            Ok(result) => return result.ok(),
+            Err(_) => continue, // Recompute only at the deadline; no periodic polling.
+        }
+    }
 }
 
 async fn wait_for_close(mut state: watch::Receiver<CloseState>) -> Result<(), ConnectionError> {
@@ -2088,10 +2103,6 @@ struct RedialRound {
 
 /// Routes dialed at once in a redial round, as `cmux_braid_path::RacePolicy::INTERNET` keeps.
 const REDIAL_RACERS: usize = 3;
-/// The longest a slow route holds the next one back in a redial round.
-const REDIAL_STAGGER_CEILING: Duration = Duration::from_secs(2);
-/// The stagger of a redial with no handshake time to go by (RFC 8305's default delay).
-const REDIAL_STAGGER_UNKNOWN: Duration = Duration::from_millis(250);
 
 /// How often a redial round with no winner dials afresh ([`ClientConnection::race_redial`]).
 /// The source's pass staggers its own routes behind its first, so with three routes a fresh
@@ -2146,3 +2157,7 @@ fn cold_ik_applies(config: &ClientConnectionConfig) -> bool {
     config.expected_daemon.is_some()
         && !matches!(config.auth, ClientAuthMode::Invitation { .. } | ClientAuthMode::Grant { .. })
 }
+
+#[cfg(test)]
+#[path = "connection/resolution_tests.rs"]
+mod resolution_tests;
