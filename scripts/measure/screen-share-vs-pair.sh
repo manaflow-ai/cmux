@@ -101,19 +101,6 @@ for arg in "$@"; do
     *) echo "screen-share-vs-pair.sh: unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
-# mode=encode-ab: the host encode A/B on this Mac alone (no partner): VideoToolbox encode time at gap 0 and
-# 150 ms with MaximizePowerEfficiency unset, 0, 1 and CMUX_RD_VT_KEEPWARM=1
-# (cmux-tui/crates/cmux-rd-host/scripts/encode-gap-ab.sh). report.tgz holds run.jsonl (one row per cell) and run.log.
-if [[ "$mode" == encode-ab ]]; then
-  ab_out=artifacts/screen-share-vs-pair ab_work=$(mktemp -d "${TMPDIR:-/tmp}/ssvp-ab.XXXXXX")
-  mkdir -p "$ab_out"
-  FAST_CHECKS_OUT="$ab_work" bash cmux-tui/crates/cmux-rd-host/scripts/encode-gap-ab.sh 2>&1 | tee "$ab_work/run.log"
-  ab_rc=${PIPESTATUS[0]}
-  [[ -f "$ab_work/encode-gap-ab.jsonl" ]] && cp "$ab_work/encode-gap-ab.jsonl" "$ab_work/run.jsonl"
-  tar -czf "$ab_out/report.tgz" -C "$ab_work" $(cd "$ab_work" && ls run.jsonl run.log 2>/dev/null)
-  [[ "$ab_rc" == 0 ]] || exit 1
-  exit 0
-fi
 [[ -z "$peer_token" || "$peer_token" =~ ^[0-9a-f]{64}$ ]] || { echo "peer-token= is 64 hex" >&2; exit 2; }
 [[ "$hold_s" =~ ^[0-9]{1,5}$ ]] || { echo "hold-s= is seconds" >&2; exit 2; }
 [[ -z "$queue_depth" || "$queue_depth" =~ ^[3-8]$ ]] || { echo "queue-depth= is 3 to 8" >&2; exit 2; }
