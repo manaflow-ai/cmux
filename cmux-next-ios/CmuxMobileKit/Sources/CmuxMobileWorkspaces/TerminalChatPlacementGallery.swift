@@ -39,6 +39,7 @@ public struct TerminalChatPlacementGallery: View {
                             phone(variant, collapsed: true)
                         }
                     }
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("terminalChatPlacement.\(variant.rawValue)")
                 }
             }

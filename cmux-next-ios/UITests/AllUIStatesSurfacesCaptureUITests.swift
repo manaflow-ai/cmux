@@ -71,6 +71,9 @@ final class AllUIStatesSurfacesCaptureUITests: UIStateCaptureCase {
                   frames: [("typing", 6), ("sent", 9), ("htop-tui", 14), ("grid", 20), ("files-and-links", 30)]),
             Scene(group: g, id: "connecting", args: ["-cmux-mobile-demo", "retry-terminal"]),
             Scene(group: g, id: "offline-retry", args: ["-cmux-mobile-recovery-gallery", "terminal"]),
+            // Where Show Chat / Show Terminal sits: A (picked, in the pill), B, C, D; resting and scrolled.
+            Scene(group: g, id: "terminal-chat-placement", args: ["-cmux-mobile-recovery-gallery", "terminalchatplacement"],
+                  ready: .element("terminalChatPlacement.a")),
             // keep: the fake Codex draws its run on its own clock.
             Scene(group: g, id: "fake-codex-running", args: Self.idle + ["-cmux-mobile-term-fake-codex"], ready: .clock(7)),
             // keep: the terminal demo types on its own clock.
