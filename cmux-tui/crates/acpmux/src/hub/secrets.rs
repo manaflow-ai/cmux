@@ -145,7 +145,7 @@ fn valid_name(name: &str) -> bool {
 }
 
 fn project_of(session: &Session) -> Result<String, RpcError> {
-    crate::trust::normalize_cwd(&session.meta().cwd.to_string_lossy())
+    crate::trust::normalize_cwd(&session.read_meta(|m| m.cwd.clone()).to_string_lossy())
         .map_err(|e| RpcError::invalid_params(format!("the chat's folder: {e}")))
 }
 
@@ -238,7 +238,7 @@ impl Hub {
                 "name must be an environment variable name (A-Z, 0-9, _)",
             ));
         }
-        if session.meta().remote_origin {
+        if session.read_meta(|m| m.remote_origin) {
             return Err(RpcError::invalid_params(
                 "a chat a remote device started asks for no secrets",
             ));
