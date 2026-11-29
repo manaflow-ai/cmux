@@ -350,6 +350,7 @@ actions, including doctor refusal and terminal MCP denial.
 | `rust-test-bench.sh` | One cmux-tui Rust test run alone on an idle Mac. | - | 2026-11-01 | active |
 | `rust-test-at-commits.sh` | One Rust test at a change's parent and at the change. | CMUX-571 | 2026-11-14 | active |
 | `swift-test-bench.sh` | One swift-test benchmark run alone. | - | 2026-10-29 | active |
+| `swift-test-ab.sh` | One Swift test's own number lines, base and head interleaved in one shared-class step: per-key p50, max, head/base ratio per pair and the pair spread (self-normalizing, no exclusive queue). | cmux#67572 | 2026-11-29 | active |
 | `bench-at-commits.sh` | One webviews bench against the pane source of other commits. | CMUX-571 | 2026-11-14 | active |
 | `structural-rebuild.sh` | Swift change that cannot be injected: time to a relaunched app. | - | 2026-11-10 | active |
 | `structural-rebuild.py` | Python driver for structural-rebuild.sh. | - | 2026-11-10 | active |
@@ -380,6 +381,7 @@ actions, including doctor refusal and terminal MCP denial.
 | `browser-auth-webkit.sh` | Login flows in a NIGHTLY side instance's browser tab (`engine=webkit` or `chromium`): popup with opener and postMessage, window.close, cross-host redirect, SameSite and Secure cookies, third-party iframe cookie and storage (runs scripts/cmux-next/browser-auth-flows-live.py). | - | 2026-11-25 | active |
 | `screen-share-ax-walk.sh` | Screen Sharing's five entry points (Command Palette, shift+cmd+s, File menu, tab chevron menu, `cmux tab new-mac-screen`) on one build (`build=JOB`, `dmg=URL` or the NIGHTLY), each judged by an accessibility walk for `macScreen.home` as hq's feature-flow probes judge it: elements read, whether the walk was complete, whether `cmux.topPage.home` showed. Run once per build for a PR's before/after. | - | 2026-11-26 | active |
 | `screen-share-ax-walk.swift` | Driver half of screen-share-ax-walk.sh: keys, menu picks, hover and click by identifier, and the window-down walk. | - | 2026-11-26 | active |
+| `screen-share-oom-sample.sh` | cmux#66083: one side instance takes Screen Sharing's palette and shift+cmd+s entry points, then every 60 s for `minutes=` reads `vmmap --summary` (footprint, tag 254 PartitionAlloc, the process's default malloc zone under CEF) and a 3 s `sample` of every thread (the allocating stack, whether main is wedged); stops past `stop_gb=`; keeps any new .ips. | cmux#66083 | 2026-11-29 | active |
 | `rift-eval.sh` | APFS clone workspaces vs git worktree for an agent's first green build. | - | 2026-11-11 | active |
 | `cloud-partial-hydrate.sh` | A Cloud checkout's time to first read with the rest downloading in the background (hot files, wants, kill and resume) against the whole checkout. | - | 2026-11-24 | active |
 | `tick-precheck-reads.sh` | The nightly-next tick's compile-results reads and seconds over a walk of N commits (request-nightly-next.sh's precheck, one GH_TICK_CACHE), any copy of the script (`BENCH_SCRIPT=`) for before and after; no network. | goal nightly-30min | 2026-11-26 | active |
