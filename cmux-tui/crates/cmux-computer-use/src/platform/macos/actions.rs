@@ -5,6 +5,7 @@
 
 use super::ax::{Ax, ax_error};
 use super::input::{self, Route};
+use super::locked_keys::{FOCUS_UNREAD, focus_unread, locked, locked_key_route};
 use super::sys::Cf;
 use super::{MacDesktop, Target, keymap, readback, roles, workspace};
 use crate::desktop::*;
@@ -233,13 +234,8 @@ impl MacDesktop {
             return Ok(Route::Hid);
         }
         let (app, win) = match self.ax_window(t) {
-            Ok(found) => found,
-            // Locked: the tree is empty, the window server still lists the
-            // app's windows, and keys posted to its process land.
-            Err(DesktopError::TargetNotFound(_)) if crate::locked::session_screen_locked() => {
-                return locked_key_route(t);
-            }
-            Err(other) => return Err(other),
+            Err(DesktopError::TargetNotFound(_)) if locked() => return locked_key_route(t),
+            found => found?,
         };
         // Read strictly: which window has the keys must be known.
         let focused = app.try_element("AXFocusedWindow").map_err(|_| focus_unread(t))?;
@@ -487,38 +483,6 @@ fn menu_role_once(el: &Ax) -> DResult<Option<String>> {
     let has_menu = menu_of(el).ok_or_else(unread)?.is_some();
     Ok(roles::opens_menu(&role, in_web, has_menu).then_some(role))
 }
-
-/// The refusal when which window has the keys cannot be read.
-/// The key route on a locked screen ([`roles::locked_keys_reach_target`]).
-fn locked_key_route(t: &Target) -> DResult<Route> {
-    let windows: Vec<roles::ServerWindow> = super::cgwindows::all()
-        .into_iter()
-        .filter(|w| w.pid == t.window.pid)
-        .map(|w| roles::ServerWindow {
-            id: w.id,
-            layer: w.layer,
-            on_screen: w.on_screen,
-            alpha: w.alpha,
-        })
-        .collect();
-    if roles::locked_keys_reach_target(t.window.id, &windows) {
-        return Ok(Route::Pid { pid: t.window.pid, window: t.window.id });
-    }
-    Err(DesktopError::Unsupported(format!(
-        "this Mac is locked, so the app's key window cannot be read, and window {} is not the app's only visible window: keys sent to the app could reach another of its windows. Ask the person to unlock the Mac, or close the app's other windows",
-        t.window.id
-    )))
-}
-
-fn focus_unread(t: &Target) -> DesktopError {
-    DesktopError::Unsupported(format!(
-        "{FOCUS_UNREAD} for over a second, so no keys were sent to window {}; take a screenshot of the app, or use set_value or perform_action",
-        t.window.id
-    ))
-}
-
-/// The start of [`focus_unread`]'s text, which [`MacDesktop::key_route`] reads again on.
-const FOCUS_UNREAD: &str = "which window of the app has the keys did not answer";
 
 /// Whether the element is, or sits inside, web content (an `AXWebArea`),
 /// read strictly: a read that fails on the way, or a walk past its bound,
