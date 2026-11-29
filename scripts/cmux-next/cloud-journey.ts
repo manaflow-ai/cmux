@@ -149,6 +149,8 @@ import { answeredPath, answerTimings, DAEMON_CHECK, MachineFailed, pickVmApiTena
 export const CHAT_START_SIZE = Object.freeze({ cpu: 2, memory_mb: 4096, disk_mb: 20480 });
 /** The "default machine size" step: after the create, cloud.machine.get reads back the chat start size. */
 export const DEFAULT_SIZE_STEP = "default machine size";
+/** The break-glass step: the agent's `cmux machine request` answers on the machine (fits; a GPU ask is unavailable). */
+export const MACHINE_REQUEST_STEP = "break glass: machine request";
 
 /** Null when the size cloud.machine.get recorded is CHAT_START_SIZE on every axis; else what it read. */
 export function defaultSizeProblem(size: { cpu?: unknown; memory_mb?: unknown; disk_mb?: unknown } | null | undefined): string | null {
@@ -4038,7 +4040,7 @@ export const SIZE_READ = "echo journey-ok; uname -m; echo cpu=$(nproc) mem_mib=$
 export const COLD_CREATE_STEP = "cold create (asked size)";
 /** Journey-only checks whose red is recorded while the run goes on: the platform's own record of the machine. */
 export const RECORD_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP] as const;
-export const JOURNEY_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP, "first exec", COLD_CREATE_STEP, "machine facts", "GitHub connection (team status)", "GitHub on the machine (stub)", "GitHub on the machine (live)", "GitHub by the agent (live)"] as const;
+export const JOURNEY_ONLY_STEPS = ["listed", DEFAULT_SIZE_STEP, "first exec", COLD_CREATE_STEP, "machine facts", MACHINE_REQUEST_STEP, "GitHub connection (team status)", "GitHub on the machine (stub)", "GitHub on the machine (live)", "GitHub by the agent (live)"] as const;
 
 /** A Swift `static let NAME = #"""...."""#` raw string, with the closing delimiter's indentation stripped. */
 export function swiftRawString(source: string, name: string): string {
@@ -7438,6 +7440,26 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         J.record({ step: "machine facts", status: "pass", ms: Date.now() - factsAt, detail: `image ${imageFacts}; ${facts}`.slice(0, 600) });
       } catch (e) {
         J.record({ step: "machine facts", status: "skip", ms: Date.now() - factsAt, detail: `read failed: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
+      }
+
+      // Break glass (RFD 0214 sections 9 and 13; Leo, 2026-11-29: "a few break in case of glass type things if it
+      // needs"): the agent's `cmux machine request` answers at once from the machine itself. A 1 vCPU ask fits; a GPU
+      // ask says gpu is not offered (never a silent refusal). An image whose cmux has no `machine request` skips.
+      const askAt = Date.now();
+      try {
+        const r = await exec(
+          `cmux machine request --vcpu 1 --for "cloud journey" --json 2>&1; echo; cmux machine request --vcpu 1 --kind gpu --for "cloud journey" --json 2>&1`,
+        );
+        const out = r.stdout.trim();
+        const outcomes = [...out.matchAll(/"outcome"\s*:\s*"([a-z_]+)"/g)].map((m) => m[1]);
+        if (/usage: cmux machine request|unknown (command|subcommand)/i.test(out) && outcomes.length === 0)
+          J.record({ step: MACHINE_REQUEST_STEP, status: "skip", ms: Date.now() - askAt, detail: `not on this image: ${out.slice(0, 200)}` });
+        else if (outcomes[0] === "fits" && outcomes[1] === "unavailable")
+          J.record({ step: MACHINE_REQUEST_STEP, status: "pass", ms: Date.now() - askAt, detail: `fits, gpu unavailable` });
+        else
+          J.record({ step: MACHINE_REQUEST_STEP, status: "fail", ms: Date.now() - askAt, detail: `outcomes ${outcomes.join(",") || "none"}: ${out.slice(0, 400)}` });
+      } catch (e) {
+        J.record({ step: MACHINE_REQUEST_STEP, status: "skip", ms: Date.now() - askAt, detail: `exec failed: ${String((e as Error)?.message ?? e).slice(0, 300)}` });
       }
 
       await readGuestDiagnostics("journey-facts");
