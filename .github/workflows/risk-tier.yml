@@ -72,6 +72,15 @@ jobs:
       # The `merge freeze / merge freeze` commit status (the freeze check below).
       statuses: write
     steps:
+      # Every wait below (a refused budget's reset, the freeze check's retry) is sized to the time this job has
+      # left, not on its own: a 420 s wait on top of ~3 min of start, mint and first grade ran the job into its
+      # 10 min limit, and the cancel took the label and freeze steps with it (7 of 7 timeouts 04:55Z 11-29,
+      # job 141231053842: the regrade ended 04:53:43Z, the job was cancelled at 04:55:00Z). The runner starts the
+      # job's clock before this step; 60 s covers that set-up. (tests/test_ci_risk_tier_rate_limit_wait.py)
+      - name: Note this job's deadline
+        timeout-minutes: 1
+        run: echo "JOB_END_EPOCH=$(( $(date +%s) + 10 * 60 - 60 ))" >> "$GITHUB_ENV"
+
       # The tip of feat-cmux-next (the branch filter makes base.ref that branch), not base.sha: base.sha
       # is the base as of the pull request's last push, so a label or description event on an older pull
       # request would grade it with an older classifier, or find none from before #21718.
@@ -255,6 +264,8 @@ jobs:
           REPO: ${{ github.repository }}
           NUMBER: ${{ github.event.pull_request.number }}
           RATE_LIMIT_WAIT_S: '420'
+          # The regrade, the label and the freeze steps after the wait, at their measured worst (~150 s).
+          AFTER_WAIT_S: '180'
         run: |
           grade() {
             : > "$RUNNER_TEMP/grade.out"; : > "$RUNNER_TEMP/grade.md"
@@ -285,13 +296,18 @@ jobs:
               if [ -n "$reset" ] && [ -n "$job_reset" ] && { [ -z "${READ_TOKEN:-}" ] || [ -n "$app_reset" ]; }; then
                 wait=$(( reset - $(date +%s) + 5 ))
                 [ "$wait" -ge 1 ] || wait=1
-                if [ "$wait" -le "$RATE_LIMIT_WAIT_S" ]; then
+                room="$RATE_LIMIT_WAIT_S"
+                if [ -n "${JOB_END_EPOCH:-}" ]; then
+                  left=$(( JOB_END_EPOCH - $(date +%s) - AFTER_WAIT_S ))
+                  [ "$left" -ge "$room" ] || room="$left"
+                fi
+                if [ "$wait" -le "$room" ]; then
                   echo "::notice::risk evidence: every token's budget refused the grade; grading again in ${wait}s, after the reset at $(date -u -d "@$reset" +%H:%M:%SZ)"
                   sleep "$wait"
                   rc=0
                   GH_TOKEN="$token" grade || rc=$?
                 else
-                  echo "::warning::risk evidence: ungraded, the soonest budget reset ($(date -u -d "@$reset" +%H:%M:%SZ)) is past the ${RATE_LIMIT_WAIT_S}s wait; rerun after it"
+                  echo "::warning::risk evidence: ungraded, the soonest budget reset ($(date -u -d "@$reset" +%H:%M:%SZ)) is past the ${room}s this job can wait; rerun after it"
                 fi
               fi
             fi
@@ -404,7 +420,14 @@ jobs:
         # Exit 0 clear, 1 frozen (red), 2 unreadable (red), 3 rate limited twice (a warning, green), as
         # merge-freeze.yml's check reads them.
         run: |
-          args=(check --repo "$REPO" --pr "$NUMBER" --base "$BASE" --rate-limit-retry 120)
+          # The retry wait fits the job's time left (JOB_END_EPOCH), so a rate-limited read ends as exit 3, not a cancel.
+          retry=120
+          if [ -n "${JOB_END_EPOCH:-}" ]; then
+            left=$(( JOB_END_EPOCH - $(date +%s) - 45 ))
+            [ "$left" -ge "$retry" ] || retry="$left"
+            [ "$retry" -ge 0 ] || retry=0
+          fi
+          args=(check --repo "$REPO" --pr "$NUMBER" --base "$BASE" --rate-limit-retry "$retry")
           if [ -n "$CHANGED_FILES" ]; then
             args+=(--changed-files "$CHANGED_FILES")
           fi
