@@ -1860,7 +1860,9 @@ jobs:
       # optional: left out with a warning when it does not build), so only
       # full runs build it as a separate artifact.
       # scripts/verify-cmux-tui-hosted.sh reads it from there in focused mode.
-      darwin_builder: ${{ inputs.mode == 'full' && 'mac' || 'linux' }}
+      # Full runs build x86_64-apple-darwin on Linux too (mac-arm64): its cold hosted-Mac compile
+      # was ~184 Intel-Mac min/day, every full run a new tree (cmux-tui-build-package.yml planner).
+      darwin_builder: ${{ inputs.mode == 'full' && 'mac-arm64' || 'linux' }}
       build_agent_plugin: ${{ inputs.mode == 'full' }}
       verify_linux_arm64: ${{ inputs.mode == 'full' }}
       # The macOS builds go straight to Blacksmith macOS 15 on every attempt.
