@@ -83,17 +83,9 @@ impl Records {
         surface: u64,
         tab: Option<&str>,
     ) -> anyhow::Result<Self> {
-        let dir = match dir {
-            Some(dir) => dir,
-            None => cmux_tui_core::platform::workspace_state_dir()
-                .context("no state directory")?
-                .join("agent-moves"),
-        };
+        let (dir, key) = place(dir, from)?;
         create_private_dir(&dir)
             .with_context(|| format!("cannot make the state folder {}", dir.display()))?;
-        let from = std::fs::canonicalize(from).unwrap_or_else(|_| from.to_path_buf());
-        let digest = Sha256::digest(from.as_os_str().as_encoded_bytes());
-        let key: String = digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect();
         let slot_path = dir.join(format!("{surface}-{key}.json"));
         let Some(tab) = tab.filter(|tab| is_file_word(tab)) else {
             // No tab answered (a source restarted since, so the slot is stale, or one too old):
@@ -175,6 +167,32 @@ impl Records {
     pub(super) fn clear(&self) {
         let _ = std::fs::remove_file(&self.path);
     }
+}
+
+/// The record folder and the source socket's key in its file names.
+fn place(dir: Option<PathBuf>, from: &Path) -> anyhow::Result<(PathBuf, String)> {
+    let dir = match dir {
+        Some(dir) => dir,
+        None => cmux_tui_core::platform::workspace_state_dir()
+            .context("no state directory")?
+            .join("agent-moves"),
+    };
+    let from = std::fs::canonicalize(from).unwrap_or_else(|_| from.to_path_buf());
+    let digest = Sha256::digest(from.as_os_str().as_encoded_bytes());
+    Ok((dir, digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect()))
+}
+
+/// Whether a move of a chat of the source at `from` is unended here (its record is kept): a
+/// rerun's slot read then waits out a source that lists the tab before it has restored it.
+pub(super) fn any_unended(dir: Option<PathBuf>, from: &Path) -> bool {
+    let Ok((dir, key)) = place(dir, from) else { return false };
+    let suffix = format!("-{key}.json");
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.filter_map(Result::ok).any(|entry| {
+            entry.file_name().to_str().is_some_and(|name| name.ends_with(&suffix))
+                && entry.file_type().is_ok_and(|kind| kind.is_file())
+        })
+    })
 }
 
 /// Locks `record`'s lock file for this run.
