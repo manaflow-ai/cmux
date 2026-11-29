@@ -60,9 +60,12 @@ public enum WorkspaceColor: String, CaseIterable, Hashable, Sendable {
 }
 
 /// What the Mac's sidebar knows about its workspaces beyond the tree: the
-/// person's own order (`list-personal`) and their pinned tiles
-/// (`sidebar_layout.get`, section `sec_pinned`). Either may be missing (an
-/// older Mac): then the daemon's workspace order and the legacy pin flag count.
+/// person's own order (`list-personal`) and their pinned tiles. A Mac with the
+/// sidebar document (`sidebar-doc-v1`) draws Pinned from `sidebar.get`; its old
+/// `sidebar_layout` store is frozen from then on, so the phone reads the document
+/// when it answers and `sidebar_layout.get` (section `sec_pinned`) only on an older
+/// Mac. Either may be missing: then the daemon's workspace order and the legacy pin
+/// flag count.
 public struct SidebarArrangement: Equatable, Sendable {
     /// One personal sidebar row (`list-personal.workspaces[]`).
     public struct Row: Equatable, Sendable {
@@ -101,13 +104,21 @@ public struct SidebarArrangement: Equatable, Sendable {
     /// (`list-personal.pins`): the room a new group of a workspace goes to.
     public var rooms: [Room]
     public var roomPins: [RoomPin]
+    /// The sidebar document's item id of each workspace it places, by ref value
+    /// (`<session>:<ws_…>`); nil when the Mac answered no document. Non-nil means
+    /// ``pins`` came from the document, which is the only truth for Pinned: the
+    /// legacy flag no longer counts, and Pin / Unpin go through `sidebar.pin` /
+    /// `sidebar.unpin` with these ids.
+    public var documentItems: [String: String]?
 
-    public init(rows: [Row]? = nil, pins: [Pin]? = nil, groups: [MacWorkspaceGroup] = [], rooms: [Room] = [], roomPins: [RoomPin] = []) {
+    public init(rows: [Row]? = nil, pins: [Pin]? = nil, groups: [MacWorkspaceGroup] = [], rooms: [Room] = [], roomPins: [RoomPin] = [],
+                documentItems: [String: String]? = nil) {
         self.rows = rows
         self.pins = pins
         self.groups = groups
         self.rooms = rooms
         self.roomPins = roomPins
+        self.documentItems = documentItems
     }
 
     public static let pinnedSectionID = "sec_pinned"
@@ -134,12 +145,38 @@ public struct SidebarArrangement: Equatable, Sendable {
         }
     }
 
+    /// Parses a `sidebar.get` response (`result` is `{revision, sections, items}`): the
+    /// Pinned section's workspace items in `order`, and every workspace item's id by ref
+    /// value. Nil when the reply is not a document (an older Mac, or a refusal).
+    public static func document(_ reply: [String: Any]) -> (pins: [Pin], items: [String: String])? {
+        let doc = reply["result"] as? [String: Any] ?? reply
+        guard doc["revision"] != nil, let rows = doc["items"] as? [[String: Any]] else { return nil }
+        var items: [String: String] = [:]
+        var pinned: [(order: String, pin: Pin)] = []
+        for row in rows {
+            guard let id = row["id"] as? String, let body = row["body"] as? [String: Any],
+                  body["type"] as? String == "workspace", let ref = body["ref"] as? [String: Any],
+                  let session = ref["session_id"] as? String, let workspace = ref["workspace_id"] as? String else { continue }
+            let value = refValue(registryID: session, resourceID: workspace)
+            items[value] = id
+            if row["section"] as? String == pinnedSectionID {
+                pinned.append((row["order"] as? String ?? "", Pin(itemID: id, value: value)))
+            }
+        }
+        // Order keys are fractional-index strings: byte order is the document's order.
+        let ordered = pinned.sorted { ($0.order.utf8.lexicographicallyPrecedes($1.order.utf8)) }.map(\.pin)
+        return (ordered, items)
+    }
+
     /// The layout ref value of a workspace of session `registryID`.
     public static func refValue(registryID: String, resourceID: String) -> String { "\(registryID):\(resourceID)" }
 
     /// Sets each workspace's pin and sidebar place. `workspaces` are in the
     /// daemon's order; `legacyPinned` holds the ids the daemon flags pinned.
     public func apply(to workspaces: inout [Workspace], registryID: String?, legacyPinned: Set<String>) {
+        // With the document, its Pinned section is the whole truth: a stale legacy flag (one the
+        // Mac's unpin no longer clears) must not pin a workspace the Mac shows unpinned.
+        let legacyPinned = documentItems == nil ? legacyPinned : []
         // The rule is Rust's (`workspace_arrangement_apply`, groups by `workspace_group_slots`);
         // Swift maps in and out.
         #if os(iOS)
