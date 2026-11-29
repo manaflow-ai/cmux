@@ -888,7 +888,7 @@ impl Hub {
                 crate::claude_cloud_auth::drop_plane_pair(
                     &mut p.env,
                     &env,
-                    &crate::cloud_model_plane::machine_plane(),
+                    &crate::cloud_model_plane::image_plane(),
                 );
             }
             if let (Some(pair), Ok(flag)) = (pair, &flag) {
