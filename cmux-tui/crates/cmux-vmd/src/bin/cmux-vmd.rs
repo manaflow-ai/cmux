@@ -3,8 +3,10 @@
 //! ```text
 //! cmux-vmd --listen 127.0.0.1:7070 --token-file /etc/cmux-vmd/token \
 //!          [--root /var/lib/cmux-vmd] [--firecracker /usr/local/bin/firecracker] \
-//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused]
+//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--edge]
 //! ```
+//!
+//! `--edge` serves edge rules (`crate::edge`): off by default.
 
 use std::path::PathBuf;
 
@@ -16,6 +18,7 @@ async fn main() -> Result<()> {
     let mut cfg = Config::default();
     let mut listen = "127.0.0.1:7070".to_owned();
     let mut token_file: Option<PathBuf> = None;
+    let mut edge = false;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         if flag == "--no-ipv6" {
@@ -28,13 +31,18 @@ async fn main() -> Result<()> {
             continue;
         }
         // A full host refuses creates instead of writing its longest-paused machines to disk.
+        // Serve edge rules: a proxy that adds a rule's headers to a VM's calls to its domains.
+        if flag == "--edge" {
+            edge = true;
+            continue;
+        }
         if flag == "--no-evict-paused" {
             cfg.evict_paused = false;
             continue;
         }
         if flag == "-h" || flag == "--help" {
             println!(
-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused]"
+                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--edge]"
             );
             return Ok(());
         }
@@ -66,7 +74,9 @@ async fn main() -> Result<()> {
     let listener =
         tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("bind {listen}"))?;
     eprintln!("cmux-vmd: listening on {listen}, {} machines reattached", host.list().len());
-    let own = cmux_vmd::ownhost::OwnHost::open(std::sync::Arc::clone(&host)).await?;
+    let edge = if edge { Some(cmux_vmd::edge::Edge::open(&host.config().root)?) } else { None };
+    let own =
+        cmux_vmd::ownhost::OwnHost::open_with_edge(std::sync::Arc::clone(&host), edge).await?;
     axum::serve(listener, cmux_vmd::server::router(host, own, token)).await?;
     Ok(())
 }

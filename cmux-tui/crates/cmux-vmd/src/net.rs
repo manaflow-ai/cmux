@@ -203,6 +203,7 @@ fn host_table() -> String {
 delete table inet {TABLE}
 table inet {TABLE} {{
   map egress {{ type ifname : verdict; }}
+  map edge_in {{ type ifname : verdict; }}
   chain forward {{
     type filter hook forward priority 0; policy accept;
     ct state established,related accept
@@ -213,6 +214,7 @@ table inet {TABLE} {{
   chain input {{
     type filter hook input priority 0; policy accept;
     iifname "vmdh*" ct state established,related accept
+    iifname "vmdh*" iifname vmap @edge_in
     iifname "vmdh*" drop
   }}
   chain postrouting {{
@@ -272,6 +274,75 @@ pub async fn apply_egress(slot: &Slot, egress: &Egress) -> Result<()> {
         None,
     )
     .await
+}
+
+/// The host input rule that lets `slot`'s namespace reach its own edge listener, and nothing
+/// else on the host: from the slot's namespace address, on the slot's veth, to the slot's
+/// host-side address on the edge port.
+fn edge_input_rule(slot: &Slot) -> String {
+    format!(
+        "ip saddr {} ip daddr {} tcp dport {} accept",
+        slot.ns_ip(),
+        slot.host_ip(),
+        crate::edge::EDGE_PORT
+    )
+}
+
+/// The namespace's table sending the guest's TCP to its gateway's port 443 (and nothing else) to
+/// the slot's edge listener on the host.
+fn edge_ns_table(slot: &Slot) -> String {
+    format!(
+        "add table inet vmdedge\ndelete table inet vmdedge\ntable inet vmdedge {{\n  chain pre {{\n    \
+         type nat hook prerouting priority -100; policy accept;\n    \
+         iifname \"tap0\" ip saddr {GUEST_IP} ip daddr {GATEWAY_IP} tcp dport {} dnat ip to {}:{}\n  }}\n}}\n",
+        crate::edge::GUEST_PORT,
+        slot.host_ip(),
+        crate::edge::EDGE_PORT
+    )
+}
+
+/// Open `slot`'s path to its edge listener: the namespace's DNAT and the host's input allowance.
+/// Egress is untouched (the proxy is on the host, not past it). Idempotent.
+pub async fn apply_edge(slot: &Slot) -> Result<()> {
+    nft(&edge_ns_table(slot), Some(&slot.netns())).await?;
+    let (chain, ifname) = (format!("e{}", slot.n), slot.host_if());
+    nft(
+        &format!(
+            "add chain inet {TABLE} {chain}\nflush chain inet {TABLE} {chain}\n\
+             add rule inet {TABLE} {chain} {}\n\
+             add element inet {TABLE} edge_in {{ \"{ifname}\" : jump {chain} }}\n",
+            edge_input_rule(slot)
+        ),
+        None,
+    )
+    .await?;
+    open_foreign_input().await;
+    Ok(())
+}
+
+/// Close `slot`'s edge path on the host (its namespace's table goes with the namespace).
+pub async fn clear_edge(slot: &Slot) {
+    let _ =
+        nft(&format!("delete element inet {TABLE} edge_in {{ \"{}\" }}\n", slot.host_if()), None)
+            .await;
+    let _ = nft(&format!("delete chain inet {TABLE} e{}\n", slot.n), None).await;
+}
+
+/// As [`open_foreign_forward`], for iptables' INPUT: a co-resident firewall whose INPUT policy
+/// is DROP would cut every guest off its edge listener. Only the edge port from slot veths; our
+/// own input chain still admits each slot to its own address only.
+async fn open_foreign_input() {
+    let port = crate::edge::EDGE_PORT.to_string();
+    let rule = ["-i", "vmdh+", "-p", "tcp", "--dport", port.as_str(), "-j", "ACCEPT"];
+    let check: Vec<&str> = ["iptables", "-w", "-C", "INPUT"].into_iter().chain(rule).collect();
+    if run(&check).await.is_ok() {
+        return;
+    }
+    let insert: Vec<&str> =
+        ["iptables", "-w", "-I", "INPUT", "1"].into_iter().chain(rule).collect();
+    if let Err(e) = run(&insert).await {
+        eprintln!("cmux-vmd: iptables INPUT accept for the edge port not added: {e:#}");
+    }
 }
 
 /// Run `script` (one `ip` command per line) in a single `ip -batch` process, inside `netns`
@@ -355,6 +426,7 @@ pub async fn teardown(slot: &Slot) -> Result<()> {
     // Two scripts: nft rolls a whole script back on its first error.
     let _ = nft(&format!("delete element inet {TABLE} egress {{ \"{ifname}\" }}\n"), None).await;
     let _ = nft(&format!("delete chain inet {TABLE} {chain}\n"), None).await;
+    clear_edge(slot).await;
     let _ = ip_batch(&format!("netns del {}\nlink del {ifname}\n", slot.netns()), None, true).await;
     Ok(())
 }
@@ -408,6 +480,25 @@ mod tests {
         }
         assert!(v6.trim_end().ends_with("drop"), "{v6}");
         assert!(rules.ends_with("accept"), "{rules}");
+    }
+
+    #[test]
+    fn edge_path_is_the_slots_own() {
+        let s = Slot { n: 64 };
+        assert_eq!(
+            edge_input_rule(&s),
+            format!(
+                "ip saddr 10.201.1.2 ip daddr 10.201.1.1 tcp dport {} accept",
+                crate::edge::EDGE_PORT
+            )
+        );
+        let ns = edge_ns_table(&s);
+        assert!(ns.contains("iifname \"tap0\" ip saddr 172.16.0.2 ip daddr 172.16.0.1 tcp dport 443 dnat ip to 10.201.1.1:15443"), "{ns}");
+        // The host table admits slot traffic to the host only through the edge map, then drops.
+        let host = host_table();
+        let edge = host.find("vmap @edge_in").unwrap();
+        let drop = host[edge..].find("iifname \"vmdh*\" drop").unwrap();
+        assert!(drop > 0);
     }
 
     #[test]
