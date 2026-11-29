@@ -165,6 +165,19 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
         }
         scenes += [
             Scene(group: g, id: "page-transport-details", args: ["-cmux-mobile-settings-page", "transport", "-cmux-mobile-transport-details", "YES"]),
+            // Tailscale Carrier (RFD 0164 T5): Off by default, the open menu, and On.
+            Scene(group: g, id: "transport-tailnet-off", args: ["-cmux-mobile-settings-page", "transport"]) { app in
+                C.scrollTo(app, C.any(app, "settings.transport.tailnetCarrier"), "Tailscale Carrier row")
+            },
+            Scene(group: g, id: "transport-tailnet-menu", args: ["-cmux-mobile-settings-page", "transport"]) { app in
+                C.steps([
+                    { C.scrollTo(app, C.any(app, "settings.transport.tailnetCarrier"), "Tailscale Carrier row") },
+                    { C.tap(C.any(app, "settings.transport.tailnetCarrier"), "Tailscale Carrier picker") },
+                ])
+            },
+            Scene(group: g, id: "transport-tailnet-on", args: ["-cmux-mobile-settings-page", "transport", "-cmuxMobile.settings.tailnetCarrier", "on"]) { app in
+                C.scrollTo(app, C.any(app, "settings.transport.tailnetCarrier"), "Tailscale Carrier row")
+            },
             Scene(group: g, id: "devices-remove-this-phone", args: ["-cmux-mobile-settings-page", "devices"]) { app in
                 C.steps([{ C.scrollDown(app, times: 3) }, { C.tap(C.any(app, "settings.removeThisPhone"), "Remove this iPhone") }])
             },

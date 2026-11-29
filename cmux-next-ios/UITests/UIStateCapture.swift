@@ -310,6 +310,17 @@ class UIStateCaptureCase: XCTestCase {
         return nil
     }
 
+    /// Scrolls down, a short drag at a time, until `element` is on screen (at most 12 drags).
+    @MainActor
+    static func scrollTo(_ app: XCUIApplication, _ element: XCUIElement, _ what: String) -> String? {
+        for _ in 0..<12 {
+            if element.exists && onScreen(element) { return nil }
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
+        }
+        return element.exists && onScreen(element) ? nil : "\(what) is not on screen after 12 scrolls"
+    }
+
     @MainActor
     static func scrollDown(_ app: XCUIApplication, times: Int = 1) -> String? {
         for _ in 0..<times {
