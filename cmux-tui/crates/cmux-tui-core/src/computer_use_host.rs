@@ -335,6 +335,7 @@ impl ComputerUseHost {
 
     /// The running worker's socket and secret; `None` while none is ready.
     /// Never starts a worker.
+    #[cfg(unix)]
     fn ready_endpoint(&self) -> Option<(String, String)> {
         match &*lock(&self.inner.phase) {
             Phase::Ready { socket, secret, .. } => Some((socket.clone(), secret.clone())),
@@ -347,6 +348,7 @@ impl ComputerUseHost {
     /// with it), so its cursor hides and its preview turns done. A turn end
     /// never starts a worker; with none running there is no cursor to hide.
     /// Blocks on the worker's answer: call it off the mux's threads.
+    #[cfg(unix)]
     pub(crate) fn turn_ended(&self, session: &str, prefix: bool) -> std::io::Result<Value> {
         let Some((socket, secret)) = self.ready_endpoint() else {
             return Ok(json!({"ended": []}));
