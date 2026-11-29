@@ -1,6 +1,5 @@
 //! The card material: CmuxNextDesign/CardMaterial.swift.
 
-use crate::hover::TooltipSurface;
 use crate::tokens::color::Rgb;
 use crate::tokens::group::MINIMUM_TEXT_CONTRAST;
 use cmux_theme_tokens::ThemeTokens;
@@ -50,10 +49,7 @@ impl CardMaterial {
         for percent in start..100 {
             let alpha = percent as f64 / 100.0;
             let tint = fill.with_alpha(alpha);
-            if inks
-                .iter()
-                .all(|ink| TooltipSurface::worst_contrast(*ink, tint) >= MINIMUM_TEXT_CONTRAST)
-            {
+            if inks.iter().all(|ink| worst_contrast(*ink, tint) >= MINIMUM_TEXT_CONTRAST) {
                 return alpha;
             }
         }
@@ -64,4 +60,10 @@ impl CardMaterial {
     pub fn tint(&self) -> Rgb {
         self.fill.with_alpha(self.opacity)
     }
+}
+
+/// The ink's contrast on the tint over black and over white, whichever is lower
+/// (`TooltipSurface.worstContrast`, the same math as `hover::TooltipSurface::worst_contrast`).
+fn worst_contrast(ink: Rgb, tint: Rgb) -> f64 {
+    ink.contrast(tint.composited(Rgb::BLACK)).min(ink.contrast(tint.composited(Rgb::WHITE)))
 }
