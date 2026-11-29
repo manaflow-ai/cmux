@@ -35,13 +35,5 @@ import Testing
         highlight.ended()
         #expect(highlight.flashing == nil)
     }
-
-    @Test func theLaunchRestoreFlashesOnceAndClears() {
-        var highlight = ReturnHighlight()
-        highlight.flash("ws-last")
-        #expect(highlight.flashing == "ws-last")
-        highlight.ended()
-        #expect(highlight.flashing == nil)
-    }
 }
 #endif

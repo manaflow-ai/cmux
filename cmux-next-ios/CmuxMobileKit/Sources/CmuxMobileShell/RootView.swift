@@ -444,9 +444,6 @@ public struct RootView: View {
             setupComplete = false
         } else {
             AccountSignOut().signedOut(userID: accountUserID, session: ending)
-            // Its tab cards' pictures show its chats and pages: they leave the disk too.
-            if let accountUserID { TabCardSnapshots.shared.signedOut(accountID: accountUserID) }
-            MacTabCards.shared.signedOut()
             accountUserID = nil
         }
         store.resetForSignOut()
@@ -1070,8 +1067,6 @@ struct ShellTabs: View {
             }
         }
         .tabBarMinimizeBehavior(.never)
-        // One pane on a phone, a list beside its detail unfolded (Rust's `window_layout`).
-        .modifier(ShellWindowLayoutReader())
         .tint(theme.colors.label.color)
         .cmuxMobileSensoryFeedback(.selection, trigger: shell.tab)
         // A closed ask's notification leaves Notification Center; only when an ask opens or

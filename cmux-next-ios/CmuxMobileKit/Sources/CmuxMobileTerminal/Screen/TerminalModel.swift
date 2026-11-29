@@ -681,12 +681,8 @@ public final class TerminalModel {
 
     /// Refreshes `snapshot` from the live page, rendered here on the main
     /// thread: for callers that need the picture now (the background save).
-    /// A capture of a surface that drew none of the Mac's rows (only the page background: a
-    /// solid black card) never replaces the card's picture: the card keeps its last-known
-    /// page, or shows the Mac's screen text, or nothing (`TerminalCardContent`). Once the page
-    /// drew live output, a blank capture is the real screen (a cleared terminal) and is kept.
     public func captureSnapshot() {
-        if let image = controller?.snapshot(), drewLiveOutput || !TerminalFrameKeep.isBlank(image) {
+        if let image = controller?.snapshot() {
             cardRenders += 1
             cardSnapshotAt = CACurrentMediaTime()
             snapshot = image
@@ -727,16 +723,6 @@ public final class TerminalModel {
             self.snapshot = image
             Self.dumpCard(image)
         }
-    }
-
-    /// The card's picture as last drawn, once the off-main render in flight (if any) lands: kept
-    /// as the tab's last-known picture when the person leaves the tab or the app goes to the
-    /// background (`TabCardSnapshots`). The page's snapshot once it drew the Mac's output, else
-    /// the frame the tab was restored with: never a page from before the first attach (as
-    /// `frameToKeep`). Nothing is rendered here.
-    public func cardPictureToKeep() async -> UIImage? {
-        await cardRender?.value
-        return drewLiveOutput ? snapshot : restoredFrame
     }
 
     /// The last off-main card render (tests await it).

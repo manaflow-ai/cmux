@@ -403,14 +403,6 @@ struct TerminalPage: View {
                 Text("Shows a Jump to bottom button above the composer when you scroll up. Full-screen apps such as vim never show it.")
             }
             Section {
-                Toggle(isOn: $settings.terminalChatToggle) {
-                    SettingsLabel("Terminal and Chat Toggle", symbol: "arrow.left.arrow.right")
-                }
-                .accessibilityIdentifier("settings.terminalChatToggle")
-            } footer: {
-                Text("Adds Show Chat and Show Terminal to a Claude Code or Codex tab's menu when both views can open.")
-            }
-            Section {
                 Toggle(isOn: $settings.terminalPlainScroll) {
                     SettingsLabel("Plain Scroll in Full-Screen Apps", symbol: "scroll")
                 }

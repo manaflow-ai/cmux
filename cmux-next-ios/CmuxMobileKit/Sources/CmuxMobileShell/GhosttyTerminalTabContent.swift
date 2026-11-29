@@ -63,10 +63,6 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     var frameStore: TerminalFrameStore? = .standard
     /// Each tab's composer draft, kept across rebuilds and launches (nil: not kept).
     var drafts: ComposerDraftStore? = .shared
-    /// Where the cards read each tab's last-known picture (`TabCardSnapshots`): the store of the
-    /// tabs source that shows them (`useCardPictures`), never `TabCardSnapshots.shared` behind its
-    /// back, so a source with its own store (a test's, another account's) reads what it kept.
-    private(set) var snapshots: TabCardSnapshots = .shared
     /// The signed-in account that owns the linked Macs. Unscoped frames are
     /// never loaded or saved when auth has not resolved to a stable ID.
     var accountUserIDProvider: (@MainActor () -> String?)?
@@ -555,7 +551,6 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         // A card shown before its tab was prepared (or after its slot was
         // cooled): its host and slot are made now, once.
         let host = host(for: tab, in: workspace, attachLive: false)
-        primeScreenText(for: tab, in: workspace, model: host.model)
         let slot = slot(for: tab.id, host: host)
         // A new host (first card, or after a cool or a Mac swap) asks for the
         // Mac's screen after this update, as `prepareCard` does.
@@ -566,30 +561,15 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         return cardView(tab.id, slot: slot)
     }
 
-    /// The screen the Mac pushed of a tab not opened in this launch (its `tabs` service, kept
-    /// on disk across launches): the card draws it at once, with no round trip, or as soon as the
-    /// disk read brings it (a cold launch builds the cards before that read is done). The read
-    /// below replaces it with the Mac's screen now.
-    private func primeScreenText(for tab: WorkspaceTab, in workspace: Workspace, model: TerminalModel) {
-        guard model.cardScreenText == nil, !model.pageStarted,
-              let key = snapshots.key(macID: workspace.macID, tabID: tab.id) else { return }
-        MacTabCards.shared.whenScreen(key) { [weak model] screen in
-            guard let model, model.cardScreenText == nil, !model.pageStarted else { return }
-            model.cardScreenText = screen
-        }
-    }
-
     func prepareCard(for tab: WorkspaceTab, in workspace: Workspace) {
         let host = host(for: tab, in: workspace, attachLive: false)
-        primeScreenText(for: tab, in: workspace, model: host.model)
         _ = cardView(tab.id, slot: slot(for: tab.id, host: host))
         refreshScreenText(for: tab, model: host.model)
     }
 
     private func cardView(_ id: String, slot: TerminalTabSlot) -> AnyView {
         if let cached = cardViews[id], cached.slot == ObjectIdentifier(slot) { return cached.view }
-        let view = AnyView(TerminalTabSlotCard(slot: slot, tabID: id, snapshots: snapshots,
-                                               insets: EdgeInsets(top: 62, leading: 0, bottom: 98, trailing: 0)))
+        let view = AnyView(TerminalTabSlotCard(slot: slot, insets: EdgeInsets(top: 62, leading: 0, bottom: 98, trailing: 0)))
         cardViews[id] = (ObjectIdentifier(slot), view)
         return view
     }
@@ -701,31 +681,6 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             liveRefreshTask = nil
         }
         wakeLiveRefresh()
-    }
-
-    func captureCard(for tab: WorkspaceTab, fresh: Bool, onlyIfChanged: Bool, keep: @escaping @MainActor (UIImage) -> Void) {
-        guard let model = hosts[tab.id]?.model else { return }
-        // Copied in this call while the page is in a window, composed off the main thread
-        // (`captureSnapshotOffMain`, as the grid's opening does): never rendered in the tap.
-        // `onlyIfChanged` (going to the background): a page that drew nothing since its card was
-        // taken keeps that card, so `keep` hears the same picture and nothing is encoded again.
-        let changed = model.snapshot == nil || model.cardIsBehind
-        if fresh, model.canCaptureCard, !onlyIfChanged || changed { model.captureSnapshotOffMain() }
-        Task { @MainActor [weak model] in
-            guard let model, let image = await model.cardPictureToKeep() else { return }
-            keep(image)
-        }
-    }
-
-    func hostsCard(for tab: WorkspaceTab) -> Bool {
-        hosts[tab.id] != nil
-    }
-
-    func useCardPictures(_ snapshots: TabCardSnapshots) {
-        guard snapshots !== self.snapshots else { return }
-        self.snapshots = snapshots
-        // Cards built for the other store are built again for this one.
-        cardViews = [:]
     }
 
     func observeOutput(_ owner: AnyObject, _ handler: @escaping @MainActor (String?, String) -> Void) {
@@ -949,32 +904,11 @@ struct TerminalTabSlotPage: View {
 
 struct TerminalTabSlotCard: View {
     let slot: TerminalTabSlot
-    /// For the UI tests' face probe (`TabCardFaceRecord`).
-    let tabID: String
-    /// Where its last-known picture is read: the store the tabs source keeps pictures in
-    /// (`GhosttyTerminalTabContent.useCardPictures`), so a capture on leaving the tab is the
-    /// picture this card reads.
-    let snapshots: TabCardSnapshots
     let insets: EdgeInsets
 
-    /// The tab's last-known picture in `snapshots`, keyed as the grid keys it (the account, the
-    /// tab's Mac and the tab's id), asked of the disk again if the cache let it go.
-    static func lastKnown(in snapshots: TabCardSnapshots, macID: String?, tabID: String) -> UIImage? {
-        guard let macID, let key = snapshots.key(macID: macID, tabID: tabID) else { return nil }
-        let entry = snapshots.entry(key)
-        if entry.image == nil { snapshots.warm([key]) }
-        return entry.image
-    }
-
     var body: some View {
-        // The tab's last-known picture (its Mac's thumbnail, or one this phone drew) stands in for the
-        // labeled placeholder, and is asked of the disk again if the cache let it go.
-        let known = Self.lastKnown(in: snapshots, macID: slot.host.model.hostMacID, tabID: tabID)
-        let card = TerminalTabCard(model: slot.host.model, insets: insets, fallback: known)
-        let content = card.content
-        card
+        TerminalTabCard(model: slot.host.model, insets: insets)
             .id(ObjectIdentifier(slot.host))
-            .modifier(TabCardFaceRecord(tabID: tabID, face: content == .nothing && known != nil ? "lastKnown" : "\(content)"))
     }
 }
 #endif

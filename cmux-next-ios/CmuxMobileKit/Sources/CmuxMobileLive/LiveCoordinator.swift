@@ -114,9 +114,6 @@ public final class LiveCoordinator {
     /// Each Mac's one-request catch-up cursors (`LiveCoordinator+CatchUp.swift`, off by default).
     @ObservationIgnored let catchUps = MacCatchUps()
     #endif
-    /// Every linked Mac's tabs as its `tabs` service pushes them: what the grid's cards show
-    /// of tabs this phone never opened. The shell sets its sink (the phone's card store).
-    @ObservationIgnored public let tabs = MacTabsFeed()
     /// The focused Mac's Feed source.
     public var feed: LiveFeed { focused.feed }
     /// The focused Mac's terminal agents' events in the Feed.

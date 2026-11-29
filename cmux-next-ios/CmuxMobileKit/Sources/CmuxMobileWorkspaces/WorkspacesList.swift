@@ -28,7 +28,7 @@ public struct WorkspacesList: View {
     let creator: WorkspaceCreator
     /// Pushes a workspace (the new one, right after a tap).
     let open: (Workspace) -> Void
-    /// The last workspace visited, kept when the user backs out to this list.
+    /// The last workspace visited: the header's computer dot names its Mac (#54997).
     let rememberedWorkspaceID: String?
     /// The signed-in account, for "sign in as …" in the empty state.
     var accountEmail: String?
@@ -58,6 +58,8 @@ public struct WorkspacesList: View {
     @State private var query = ""
     /// Offline Macs whose rows are unfolded (this session).
     @State private var unfolded: Set<String> = []
+    /// A refresh has taken long enough to say so.
+    @State private var showsUpdating = false
     /// The page's placeholder rows showed in this load: the list's own (below Mac lines) take
     /// over from them at once.
     @State private var placeholdersShown = false
@@ -106,8 +108,6 @@ public struct WorkspacesList: View {
     @State private var revealedRequest: Int?
     /// The list is on screen (not under a pushed workspace page): a reveal waits for it.
     @State private var isShown = false
-    /// The remembered row was scrolled to (or found hidden): once per launch.
-    @State private var restoredLastWorkspace = false
     /// The row the person comes back to: its selection fill shows as the list shows again and
     /// fades out, as UIKit's lists clear it; no row stays drawn as selected (``ReturnHighlight``).
     @State private var returnHighlight = ReturnHighlight()
@@ -180,6 +180,9 @@ public struct WorkspacesList: View {
         store.tracksMacData ? WorkspaceInbox.ListState(store.macDataPhase(macID)) : .live
     }
 
+    /// Refreshing: the team is loading, or the linked Mac's list has not arrived.
+    private var isRefreshing: Bool { store.teamDataState == .loading || inbox.isUpdating }
+
     /// The page's one state for the team's data (CMUX-49): first load, the list, no Mac, or failed.
     private var launchState: WorkspacesLaunchState {
         WorkspacesLaunchState.resolve(team: store.teamDataState, hasMacs: !macs.isEmpty,
@@ -217,6 +220,15 @@ public struct WorkspacesList: View {
             // own placeholder rows that replace them (a Mac line arrived) skip their show delay.
             .onChange(of: pageShowsPlaceholder || inbox.isLoading, initial: true) { _, loading in
                 placeholdersShown = loading && (placeholdersShown || pageShowsPlaceholder)
+            }
+            .task(id: isRefreshing) {
+                // Say "Updating…" only when a refresh is slow, not on every one.
+                guard isRefreshing else {
+                    showsUpdating = false
+                    return
+                }
+                try? await Task.sleep(for: .seconds(1.5))
+                if !Task.isCancelled { showsUpdating = true }
             }
             .alert(unavailableTitle, isPresented: isPresented($unavailable), presenting: unavailable) { _ in
                 Button("OK", role: .cancel) {}
@@ -302,9 +314,9 @@ public struct WorkspacesList: View {
     /// filtered one, else the one the current workspace lives on), then "2 need you" when no
     /// computer is chosen. No presence or link words, the dot says them (#55034), and never
     /// "x of x Macs online" (Leo, 2026-11-24: "red dot green dot when you switch between your
-    /// computers' stuff ... i dont need to see the others"). A
-    /// refresh adds no words: the rows update in place. A failed one over rows none of whose
-    /// Macs is live says they are the last known (`subtitle`).
+    /// computers' stuff ... i dont need to see the others"). A slow refresh of the rows on screen
+    /// says "Updating…"; a failed one over rows none of whose Macs is live says they are the last
+    /// known (`subtitle`).
     var header: ComputerDots.Header {
         let workspaceMacID = rememberedWorkspaceID.flatMap { store.workspace(id: $0)?.macID }
         let linkedMacID = linking.flatMap { linking in macs.first { linking.isLinkTarget($0.id) }?.id }
@@ -313,11 +325,17 @@ public struct WorkspacesList: View {
                                    name: { displayName($0) }, reach: { store.macReachability($0) })
     }
 
-    /// The header as the navigation subtitle: the dot, then its text.
+    /// The header as the navigation subtitle: the dot, then its text. With no computer
+    /// filtered, "Updating…" for a slow refresh of the rows on screen.
     private var subtitle: Text {
         // Rows are the last known only while none of their Macs is live (a live Mac's rows are current).
         if case .content(refreshFailed: true) = launchState, !inbox.rowMacIDs.isEmpty, liveRowMacs(inbox).isEmpty {
             return Text(verbatim: store.isOffline ? "Offline · last known" : "Couldn't refresh · last known")
+        }
+        // One loading indicator at a time: over the placeholder rows the page already says it loads.
+        if scopedMac == nil, showsUpdating, isRefreshing, launchState.allowsUpdatingSubtitle, !listShowsPlaceholder {
+            // placeholder-ok: a subtitle over the rows on screen, never instead of them.
+            return Text("Updating…")
         }
         let header = header
         guard let dot = header.dot else { return Text(verbatim: header.text) }
@@ -453,10 +471,8 @@ public struct WorkspacesList: View {
 
     /// The first load's placeholder rows, captioned with what they wait for.
     private func skeleton(_ caption: LocalizedStringKey) -> some View {
-        // placeholder-ok: only when `showsSkeleton`, a team this phone never listed. The rows sit
-        // where the list's rows will (no caption line pushing them down); what they wait for is
-        // their spoken label, and offline is the title's subtitle.
-        ScrollView { SkeletonList(rows: 6, leadingSquare: nil, caption: caption, style: .plainList, captionPlacement: .spoken) }
+        // placeholder-ok: only when `showsSkeleton`, a team this phone never listed.
+        ScrollView { SkeletonList(rows: 6, leadingSquare: nil, caption: caption).padding(.top, 8) }
             .scrollDisabled(true)
             .accessibilityIdentifier("workspaces.loading")
             .loadProbePlaceholder()
@@ -495,14 +511,10 @@ public struct WorkspacesList: View {
                 guard let request, isShown else { return }
                 reveal(request.workspaceID)
             }
-            .onChange(of: store.activeWorkspaces.map(\.id)) { _, _ in
-                restoreLastWorkspace(inbox)
-            }
             .onAppear {
                 isShown = true
                 macPanelShown?(showsMacPanel)
                 if let request = store.revealRequest, request.id != revealedRequest { reveal(request.workspaceID) }
-                restoreLastWorkspace(inbox)
                 // Back from a workspace: its row shows the selection fill, then it fades out.
                 if returnHighlight.appeared() != nil { endReturnHighlight() }
             }
@@ -511,26 +523,6 @@ public struct WorkspacesList: View {
                 macPanelShown?(false)
             }
             .onChange(of: showsMacPanel, initial: true) { _, shown in macPanelShown?(shown) }
-    }
-
-    /// Once per launch, scrolls to the remembered row as soon as cached or live rows include it. Backing out of a
-    /// workspace keeps the list where it was, so only the first appearance scrolls. Only a row the list already
-    /// shows is a target: a restore never opens a collapsed group (that writes the Mac's sidebar), unfolds a Mac
-    /// or clears a search the user typed; the row is still marked when they get to it.
-    private func restoreLastWorkspace(_ inbox: WorkspaceInbox) {
-        guard isShown, !restoredLastWorkspace, query.isEmpty,
-              let workspaceID = LastOpenRestore.listTarget(savedWorkspaceID: rememberedWorkspaceID,
-                                                           workspaces: store.activeWorkspaces) else { return }
-        restoredLastWorkspace = true
-        guard listModel(inbox).items[WorkspacesListModel.rowID(workspaceID)] != nil else { return }
-        Task { @MainActor in
-            await Task.yield()
-            guard isShown else { return }
-            listControl.scrollTo(WorkspacesListModel.rowID(workspaceID), atTop: true, animated: false)
-            // Where you were, said once and briefly: the row's fill fades out as a pop's does.
-            returnHighlight.flash(workspaceID)
-            endReturnHighlight()
-        }
     }
 
     /// Fades the return highlight out after ``ReturnHighlight/hold`` (the row's fill animates
@@ -702,8 +694,7 @@ public struct WorkspacesList: View {
             // rows, already on screen, it waited with nothing shown: the rows blinked out.
             // placeholder-ok: no row of any Mac on screen was ever listed (cached rows replace it).
             AnyView(SkeletonList(rows: 4, leadingSquare: nil,
-                                 delay: placeholdersShown ? .zero : theme.motion.skeletonDelay,
-                                 style: .plainList, captionPlacement: .spoken)
+                                 delay: placeholdersShown ? .zero : theme.motion.skeletonDelay)
                 .allowsHitTesting(false)
                 .accessibilityIdentifier("workspaces.loading")
                 .loadProbePlaceholder()
@@ -922,26 +913,6 @@ public struct WorkspacesList: View {
         return parts.joined(separator: " · ")
     }
 
-    /// What a tap on a Mac's fold line does. `nil`: nothing to do (its rows
-    /// are open already, or there is no way to link it from here), so the line
-    /// is drawn as text, not as a disabled button: nothing on it is dimmed or
-    /// blocked while a link comes back (Leo, 2026-11-24: "the entire thing is
-    /// somehow grayed out and I can't interact with anything at all").
-    enum FoldTap: Equatable {
-        /// An offline Mac: unfold or fold its last-known rows in place.
-        case toggle
-        /// An online Mac this phone is not linked to, or whose dial failed: link it.
-        case reconnect
-    }
-
-    static func foldTap(_ reason: WorkspaceInbox.Fold.Reason, isForcedOpen: Bool, canReconnect: Bool) -> FoldTap? {
-        if isForcedOpen { return nil }
-        switch reason {
-        case .offline: return .toggle
-        case .notConnected, .failed: return canReconnect ? .reconnect : nil
-        }
-    }
-
     /// One line for an offline Mac ("MacBook Pro · Last seen 2h ago  3 ›"),
     /// unfolding its rows in place; or for an online Mac the phone is not
     /// linked to (live), linking it on a tap.
@@ -952,95 +923,84 @@ public struct WorkspacesList: View {
         case .notConnected: "Not connected"
         case .failed: store.macReachability(fold.mac).statusText(now: now)
         }
-        let tap = Self.foldTap(fold.reason, isForcedOpen: fold.isForcedOpen, canReconnect: reconnect != nil)
-        return Group {
-            if let tap {
-                Button { runFoldTap(tap, fold) } label: { foldLabel(fold, detail: detail, isOpen: isOpen) }
-                    .buttonStyle(.cmuxPressFill)
-            } else {
-                foldLabel(fold, detail: detail, isOpen: isOpen)
-                    .accessibilityElement(children: .combine)
+        return Button {
+            switch fold.reason {
+            case .offline:
+                theme.haptics.selection()
+                let opening = !unfolded.contains(fold.mac.id)
+                withAnimation(theme.motion.smooth.animation.unlessReduceMotion) {
+                    if opening { unfolded.insert(fold.mac.id) } else { unfolded.remove(fold.mac.id) }
+                }
+                // Rows opening below the visible area: bring the first into view.
+                if opening, let first = fold.workspaces.first,
+                   (rowFrames.frame(of: "fold.\(fold.mac.id)")?.maxY ?? 0) + WorkspaceRow.minHeight > listControl.visibleBottom {
+                    Task { @MainActor in
+                        await Task.yield()
+                        listControl.scrollTo(WorkspacesListModel.rowID(first.id), atTop: false, animated: true)
+                    }
+                }
+            case .notConnected, .failed:
+                reconnect?(fold.mac.id)
             }
+        } label: {
+            HStack(spacing: 0) {
+                // The glyph in the rows' gutter, the Mac's name at their titles' x.
+                Image(systemName: fold.reason == .offline ? "moon.zzz" : "bolt.horizontal.circle")
+                    .frame(width: gutter)
+                    .accessibilityHidden(true)
+                // The name with its tag capsule, as Settings → Devices shows it;
+                // the plain text form when the capsule line doesn't fit.
+                // At accessibility sizes: name (never broken mid-word), the tag
+                // on its own line, then the presence, as Devices does.
+                Group {
+                    if typeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 4) {
+                            UnbrokenText(fold.mac.name, style: .footnote, weight: .semibold)
+                            if let tag = sameNames.tag(for: fold.mac.id) { MacNameTag(tag) }
+                            UnbrokenText(detail, style: .footnote, weight: .semibold)
+                        }
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 6) {
+                                Text(fold.mac.name).lineLimit(1)
+                                if let tag = sameNames.tag(for: fold.mac.id) { MacNameTag(tag) }
+                                Text("· \(detail)").lineLimit(1)
+                            }
+                            Text("\(displayName(fold.mac)) · \(detail)")
+                                .lineLimit(3)
+                        }
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text("\(displayName(fold.mac)) · \(detail)"))
+                Spacer(minLength: 8)
+                if fold.reason != .offline {
+                    // Connect moves this phone's link to a Mac it is not linked to (the person's choice);
+                    // Retry redials a failed Mac, which re-asks the Mac's "Allow … to connect?" when it
+                    // refused this phone (LiveCoordinator.retry(macID:)), so it waits for the person.
+                    // retry-prompt-ok: links another Mac, or re-asks the Mac's Allow prompt (a side effect on the Mac)
+                    if reconnect != nil { Text(fold.reason == .notConnected ? "Connect" : "Retry") }
+                } else if !fold.isForcedOpen {
+                    Text("\(fold.workspaces.count)")
+                        .monospacedDigit()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .rotationEffect(.degrees(isOpen ? 90 : 0))
+                        .animation(theme.motion.snap.animation.unlessReduceMotion, value: isOpen)
+                        .padding(.leading, 6)
+                        .accessibilityHidden(true)
+                }
+            }
+            .font(theme.type.meta.weight(.semibold))
+            .foregroundStyle(theme.colors.label2)
+            .frame(minHeight: 32)
+            .contentShape(.rect)
         }
+        .buttonStyle(.cmuxPressFill)
+        .disabled(fold.isForcedOpen || (fold.reason != .offline && reconnect == nil))
         .accessibilityValue(fold.reason == .offline && !fold.isForcedOpen ? (isOpen ? "Expanded" : "Collapsed") : "")
         .background { FrameProbe(id: "fold.\(fold.mac.id)") { rowFrames.rows["fold.\(fold.mac.id)"] = WeakProbe(view: $0) } }
         .accessibilityIdentifier("workspaces.fold.\(fold.mac.id)")
-    }
-
-    private func runFoldTap(_ tap: FoldTap, _ fold: WorkspaceInbox.Fold) {
-        switch tap {
-        case .toggle:
-            theme.haptics.selection()
-            let opening = !unfolded.contains(fold.mac.id)
-            withAnimation(theme.motion.smooth.animation.unlessReduceMotion) {
-                if opening { unfolded.insert(fold.mac.id) } else { unfolded.remove(fold.mac.id) }
-            }
-            // Rows opening below the visible area: bring the first into view.
-            if opening, let first = fold.workspaces.first,
-               (rowFrames.frame(of: "fold.\(fold.mac.id)")?.maxY ?? 0) + WorkspaceRow.minHeight > listControl.visibleBottom {
-                Task { @MainActor in
-                    await Task.yield()
-                    listControl.scrollTo(WorkspacesListModel.rowID(first.id), atTop: false, animated: true)
-                }
-            }
-        case .reconnect:
-            reconnect?(fold.mac.id)
-        }
-    }
-
-    private func foldLabel(_ fold: WorkspaceInbox.Fold, detail: String, isOpen: Bool) -> some View {
-        HStack(spacing: 0) {
-            // The glyph in the rows' gutter, the Mac's name at their titles' x.
-            Image(systemName: fold.reason == .offline ? "moon.zzz" : "bolt.horizontal.circle")
-                .frame(width: gutter)
-                .accessibilityHidden(true)
-            // The name with its tag capsule, as Settings → Devices shows it;
-            // the plain text form when the capsule line doesn't fit.
-            // At accessibility sizes: name (never broken mid-word), the tag
-            // on its own line, then the presence, as Devices does.
-            Group {
-                if typeSize.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: 4) {
-                        UnbrokenText(fold.mac.name, style: .footnote, weight: .semibold)
-                        if let tag = sameNames.tag(for: fold.mac.id) { MacNameTag(tag) }
-                        UnbrokenText(detail, style: .footnote, weight: .semibold)
-                    }
-                } else {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 6) {
-                            Text(fold.mac.name).lineLimit(1)
-                            if let tag = sameNames.tag(for: fold.mac.id) { MacNameTag(tag) }
-                            Text("· \(detail)").lineLimit(1)
-                        }
-                        Text("\(displayName(fold.mac)) · \(detail)")
-                            .lineLimit(3)
-                    }
-                }
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text("\(displayName(fold.mac)) · \(detail)"))
-            Spacer(minLength: 8)
-            if fold.reason != .offline {
-                // Connect moves this phone's link to a Mac it is not linked to (the person's choice);
-                // Retry redials a failed Mac, which re-asks the Mac's "Allow … to connect?" when it
-                // refused this phone (LiveCoordinator.retry(macID:)), so it waits for the person.
-                // retry-prompt-ok: links another Mac, or re-asks the Mac's Allow prompt (a side effect on the Mac)
-                if reconnect != nil { Text(fold.reason == .notConnected ? "Connect" : "Retry") }
-            } else if !fold.isForcedOpen {
-                Text("\(fold.workspaces.count)")
-                    .monospacedDigit()
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .rotationEffect(.degrees(isOpen ? 90 : 0))
-                    .animation(theme.motion.snap.animation.unlessReduceMotion, value: isOpen)
-                    .padding(.leading, 6)
-                    .accessibilityHidden(true)
-            }
-        }
-        .font(theme.type.meta.weight(.semibold))
-        .foregroundStyle(theme.colors.label2)
-        .frame(minHeight: 32)
-        .contentShape(.rect)
     }
 
     /// Every listed Mac is offline (All Macs): one state for all of them, with the newest
@@ -1242,7 +1202,7 @@ struct WorkspaceRowModel: Equatable {
     /// Named on idle rows when Recent mixes several Macs.
     var macName: String?
     var offlineMacName: String?
-    /// A last-known (cached) row: drawn and tappable as a live one; its agent state is not shown.
+    /// A last-known (cached) row, dimmed.
     var isStale: Bool
     var tracksMacData: Bool
     var canManage: Bool
@@ -1260,7 +1220,7 @@ struct WorkspaceRowModel: Equatable {
 }
 
 /// One Workspaces row and what it carries: the tap, the press fill, the
-/// menu (built when shown) and the accessibility actions.
+/// stale dimming, the menu (built when shown) and the accessibility actions.
 /// Equal models skip the body; `host` only runs actions and is not compared.
 struct WorkspaceListRow: View, Equatable {
     let model: WorkspaceRowModel
@@ -1291,11 +1251,12 @@ struct WorkspaceListRow: View, Equatable {
         .buttonStyle(RowPressStyle())
         // The layout-shift count (ios-placeholder-bounds suite): this row must not move once drawn.
         .layoutShiftTracked("workspace.\(ws.id)")
-        // Last-known rows (live mode) draw at full strength and open while the Mac answers on this link:
-        // no dim while the phone reattaches (Leo, 2026-11-24: "the entire thing is somehow grayed out").
-        // No lasting selected trait either: a list in a navigation stack keeps no row selected
+        // Last-known rows (live mode), dimmed until the Mac answers on this link.
+        // No lasting selected trait: a list in a navigation stack keeps no row selected
         // after you come back (Apple HIG, Lists and tables), and a stuck "selected" row was the
         // TestFlight report (Aziz, 2026-11-25).
+        .opacity(model.isStale ? 0.55 : 1)
+        .animation(theme.motion.smooth.animation.unlessReduceMotion, value: model.isStale)
         .onAppear {
             #if DEBUG
             // The list rig's seeded rows, not the mock ones shown before it seeds (LaunchTTIUITests).
@@ -1743,6 +1704,7 @@ struct WorkspaceRow: View {
                 if showsStatusLine {
                     StatusLine(workspace: workspace, status: status, macName: macName)
                         .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                        .opacity(status == .offline ? 0.6 : 1)
                 }
             }
         }
@@ -1769,10 +1731,7 @@ struct WorkspaceRow: View {
             }
             Text(workspace.title)
                 .font(theme.type.rowTitle.weight(.semibold))
-                // Full strength when its Mac is offline too: the row is the last-known copy and still opens
-                // (the tap says the Mac is offline). Leo, 2026-11-24, back from another app: "the entire thing
-                // is somehow grayed out and I can't interact with anything at all."
-                .foregroundStyle(theme.colors.label)
+                .foregroundStyle(status == .offline ? theme.colors.label3 : theme.colors.label)
         }
     }
 
@@ -2376,9 +2335,6 @@ struct ReturnHighlight: Equatable {
         flashing = id
         return id
     }
-
-    /// A row flashes without a pop (the launch restore's "where you were").
-    mutating func flash(_ id: String) { flashing = id }
 
     /// The fill fades: no row is drawn as selected.
     mutating func ended() { flashing = nil }

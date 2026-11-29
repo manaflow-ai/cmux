@@ -24,7 +24,7 @@ public final class AgentChatsModel {
     public private(set) var nextCursor: String?
     public private(set) var loadingMore = false
     /// The first page is being read again over the rows shown (the ones this run kept): the
-    /// list says nothing while it does. A pull to refresh shows its own progress instead.
+    /// list shows that it is updating. A pull to refresh shows its own progress instead.
     public private(set) var refreshing = false
     public var scope: AgentChatScope = .chats
     public var query = ""
@@ -268,8 +268,6 @@ struct AgentChatsScreen: View {
         @Bindable var model = model
         content
             .navigationTitle(model.scope == .archived ? "Archived Chats" : "Agent Chats")
-            // Like the Workspaces list: a reopen's refresh of the kept rows says nothing; they
-            // update in place (Leo, 2026-11-24: "they dont need to know that it's updating before they KNOW it's updating").
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.visible, for: .navigationBar)
             .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search chats")
@@ -353,8 +351,12 @@ struct AgentChatsScreen: View {
     private var list: some View {
         let rows = model.visible
         return List {
-            // The kept rows show while the Mac's newest page loads, with no word that they do;
-            // a dropped link draws nothing over them (it redials on its own), so nothing shifts.
+            // The kept rows show while the Mac's newest page loads (a pull to refresh has its own);
+            // a dropped link draws nothing over them (it redials on its own).
+            if model.refreshing, !model.reconnecting {
+                ListStatusRow(model.stale ? .stale : .updating)
+                    .accessibilityIdentifier("agentChats.updating")
+            }
             ForEach(rows) { chat in
                 row(chat)
             }

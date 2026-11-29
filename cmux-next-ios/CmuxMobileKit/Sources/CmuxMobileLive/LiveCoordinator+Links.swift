@@ -362,9 +362,6 @@ extension LiveCoordinator {
             capabilities: { [weak self] in self?.store.macCapabilities[macID] }
         ))
         #endif
-        // The Mac's tabs (titles, favicons, pictures, terminal screens), for as long as this link lives.
-        let tabs = self.tabs
-        Task { await tabs.read(on: link, macID: macID) }
         #if DEBUG
         // Swift live code patches from the Mac, in cmux Dev launched by scripts/live-code/ios-device.sh.
         Task.detached(priority: .utility) { await LiveCodeLinkFeed.read(on: link) }

@@ -163,7 +163,7 @@ final class ShellModel {
     @ObservationIgnored let lastOpen: LastOpenMemory
     /// The workspace last visited, kept when the user backs out to the list.
     @ObservationIgnored let lastWorkspace: LastWorkspaceMemory
-    /// The same id, observed: the list's mark follows it the moment a visit saves it.
+    /// The same id, observed: the computer dot in the team drawer and the Workspaces header follows it.
     private(set) var lastWorkspaceID: String?
     /// A launch restore still waiting for its workspace to be listed.
     @ObservationIgnored private var pendingRestore: LastOpenLocation?
@@ -197,8 +197,6 @@ final class ShellModel {
         self.settings = settings
         self.sidebar = sidebar
         terminalTabs.accountUserIDProvider = { [weak auth] in auth?.user?.id }
-        // Every tab card's last-known picture is this account's alone.
-        TabCardSnapshots.shared.accountID = { [weak auth] in auth?.user?.id }
         // Mock content only in DEBUG mock mode (mock auth); a live account
         // never falls back to it.
         // The review demo (a DEBUG test forces it on the mock account too) has its own content.
