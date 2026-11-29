@@ -148,7 +148,7 @@ import {
   imageInputsSha256,
   imagePackagesCommand,
   layerLabel,
-  isAppProgram,
+  overlayPrograms,
   layerKeys,
   layerName,
   overlayPrepareCommand,
@@ -1470,7 +1470,7 @@ async function baseSteps(ctx: Ctx): Promise<void> {
  */
 async function overlaySteps(ctx: Ctx, layer: "agents" | "app"): Promise<void> {
   const { vm, L, lock } = ctx;
-  const programs = bakedPrograms(lock).filter((p) => isAppProgram(p.name) === (layer === "app"));
+  const programs = overlayPrograms(bakedPrograms(lock), layer);
   await L.step(vm, `${layer}-prepare`, overlayPrepareCommand(programs.flatMap((p) => Object.keys(p.bin))));
   await parallelSteps(programs.map((p) => () => installStoreProgram(L, vm, `store-${p.name}`, cachedInstallCommand(storeEntry(p.sha256), programInstallCommand(p), p.name))));
   await L.step(vm, "store-profile", `${profileCommand(lock)} && chown -R root:root /opt/cmux`);
