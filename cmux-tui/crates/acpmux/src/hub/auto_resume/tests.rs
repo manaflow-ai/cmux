@@ -732,3 +732,43 @@ fn a_stopped_continuation_whose_task_never_returns_frees_retry_at_its_bound() {
     assert!(session.auto_resume.lock().is_none());
     STOPPING_BOUND_FOR_TEST.with(|b| b.set(None));
 }
+
+#[test]
+fn refused_restart_is_bounded_to_attempt_two_then_every_third() {
+    let refused = "API Error: Unable to connect to API (ECONNREFUSED)";
+    let due: Vec<usize> = (1..=12)
+        .filter(|&a| super::super::stale_host_respawn::refused_restart_due(refused, a))
+        .collect();
+    assert_eq!(due, vec![2, 5, 8, 11]);
+    assert!(!super::super::stale_host_respawn::refused_restart_due("HTTP 503", 2));
+}
+
+#[tokio::test]
+async fn a_refused_retry_ends_the_agent_before_resending_and_logs_it() {
+    let (hub, session) = live_retry_chat().await;
+    let refused = "API Error: Unable to connect to API (ECONNREFUSED)";
+    session.meta.lock().unwrap().last_turn = Some(json!({
+        "turnId": "retry-turn", "promptId": "retry-root", "status": "failed",
+        "errorText": refused,
+    }));
+    let generation = session.auto_resume.next_generation();
+    session.auto_resume.lock().replace(Mark::Firing("retry-turn".into(), generation));
+    // Attempt 3 is off the schedule: the live agent stays.
+    assert!(!hub.end_refused_before_retry(&session, "retry-turn", refused, 3, generation).await);
+    assert!(session.child.lock().await.is_some());
+    // Attempt 2: the agent ends, so the retry's prompt starts a fresh one.
+    assert!(hub.end_refused_before_retry(&session, "retry-turn", refused, 2, generation).await);
+    assert!(session.child.lock().await.is_none(), "refused retry kept the old agent");
+    assert!(hub.prepare_retry_handoff(&session, "retry-turn", false, generation).await);
+    let logged: Vec<_> = hub
+        .events(&session.id, 0, 100_000)
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.kind == "auto_resume_refused_restart")
+        .map(|r| r.msg)
+        .collect();
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert_eq!(logged[0]["attempt"], 2);
+    assert_eq!(logged[0]["ended"], true);
+    hub.shutdown_all().await;
+}
