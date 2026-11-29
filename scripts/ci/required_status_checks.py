@@ -44,6 +44,7 @@ import dataclasses
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -218,14 +219,66 @@ def _excerpt(payload: Any) -> str:
     return text if len(text) <= 300 else text[:300] + "..."
 
 
+class _RateLimited(Exception):
+    def __init__(self, message: str, headers: Any) -> None:
+        super().__init__(message)
+        self.headers = headers
+
+    def wait_seconds(self, now: float) -> float:
+        """Seconds until GitHub says to ask again (Retry-After, else the reset stamp)."""
+        headers = self.headers or {}
+        retry_after = headers.get("Retry-After")
+        if retry_after and str(retry_after).strip().isdigit():
+            return float(retry_after) + 1
+        reset = headers.get("X-RateLimit-Reset")
+        if reset and str(reset).strip().isdigit():
+            return max(1.0, float(reset) - now + 1)
+        return 60.0
+
+
+def _is_rate_limited(code: int, headers: Any, body: str) -> bool:
+    if code == 429:
+        return True
+    if code != 403:
+        return False
+    remaining = (headers or {}).get("X-RateLimit-Remaining")
+    return str(remaining).strip() == "0" or "rate limit" in body.lower()
+
+
 class GitHub:
     """Fetch only. A failed request raises rather than returning a default."""
 
-    def __init__(self, repo: str, token: str | None) -> None:
+    # A rate-limited answer is GitHub saying "not yet", not "unreadable": the
+    # installation's REST budget is shared with the whole fleet's CI, and on
+    # 2026-11-29 19:46Z a push run on main went red on exactly that. Wait for
+    # the window GitHub names (bounded, so the job's timeout still holds) and
+    # ask again; past the bound it still fails, since a guard that reports
+    # success while knowing nothing is the bug this check exists to catch.
+    RATE_LIMIT_WAIT_LIMIT_S = 360
+    RATE_LIMIT_RETRIES = 2
+
+    def __init__(self, repo: str, token: str | None, sleep: Any = time.sleep, now: Any = time.time) -> None:
         self.repo = repo
         self.token = token
+        self._sleep = sleep
+        self._now = now
 
     def get(self, path: str) -> Any:
+        for attempt in range(self.RATE_LIMIT_RETRIES + 1):
+            try:
+                return self._get_once(path)
+            except _RateLimited as limited:
+                wait = limited.wait_seconds(self._now())
+                if attempt >= self.RATE_LIMIT_RETRIES or wait > self.RATE_LIMIT_WAIT_LIMIT_S:
+                    raise DriftCheckError(
+                        f"{limited} (rate limited; reset in {wait:.0f}s, past the "
+                        f"{self.RATE_LIMIT_WAIT_LIMIT_S}s wait bound or out of retries)"
+                    ) from limited
+                print(f"GET {path}: rate limited, waiting {wait:.0f}s for the window to reset", flush=True)
+                self._sleep(wait)
+        raise AssertionError("unreachable")
+
+    def _get_once(self, path: str) -> Any:
         headers = {
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
@@ -239,6 +292,10 @@ class GitHub:
                 return json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as error:
             body = error.read().decode("utf-8", "replace")[:300]
+            if _is_rate_limited(error.code, error.headers, body):
+                raise _RateLimited(
+                    f"GET {path} failed with HTTP {error.code}: {body}", error.headers
+                ) from error
             raise DriftCheckError(f"GET {path} failed with HTTP {error.code}: {body}") from error
         except (urllib.error.URLError, json.JSONDecodeError, TimeoutError) as error:
             raise DriftCheckError(f"GET {path} failed: {error}") from error

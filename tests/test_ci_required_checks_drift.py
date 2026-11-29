@@ -156,6 +156,76 @@ class ReportedContexts(unittest.TestCase):
             self.assertEqual(client.merged_heads("main", 1), ["merged-head"])
 
 
+class RateLimit(unittest.TestCase):
+    """A shared installation budget running dry is "ask later", not "unreadable".
+
+    main went red on 2026-11-29 19:46Z with HTTP 403 "API rate limit exceeded
+    for installation" while the fleet's CI shared that budget. Waiting for the
+    reset GitHub names keeps the check meaningful; past the bound it still fails.
+    """
+
+    @staticmethod
+    def limited(reset_in: int) -> Exception:
+        import email.message
+        import io
+        import urllib.error
+
+        headers = email.message.Message()
+        headers["X-RateLimit-Remaining"] = "0"
+        headers["X-RateLimit-Reset"] = str(1000 + reset_in)
+        return urllib.error.HTTPError(
+            "https://api.github.com/x", 403, "Forbidden", headers,
+            io.BytesIO(b'{"message": "API rate limit exceeded for installation ID 1."}'),
+        )
+
+    @staticmethod
+    def answer(payload: object) -> mock.MagicMock:
+        import json
+
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps(payload).encode()
+        return response
+
+    def client(self) -> tuple[object, list[float]]:
+        slept: list[float] = []
+        return checks.GitHub("example/repo", None, sleep=slept.append, now=lambda: 1000.0), slept
+
+    def test_waits_for_the_reset_then_reads(self) -> None:
+        client, slept = self.client()
+        with mock.patch.object(checks.urllib.request, "urlopen",
+                               side_effect=[self.limited(30), self.answer({"ok": 1})]):
+            self.assertEqual(client.get("/x"), {"ok": 1})
+        self.assertEqual(slept, [31.0])
+
+    def test_a_reset_past_the_bound_still_fails(self) -> None:
+        client, slept = self.client()
+        with mock.patch.object(checks.urllib.request, "urlopen", side_effect=[self.limited(3000)]):
+            with self.assertRaises(checks.DriftCheckError):
+                client.get("/x")
+        self.assertEqual(slept, [])
+
+    def test_still_limited_after_the_retries_fails(self) -> None:
+        client, slept = self.client()
+        with mock.patch.object(checks.urllib.request, "urlopen",
+                               side_effect=[self.limited(5) for _ in range(5)]):
+            with self.assertRaises(checks.DriftCheckError):
+                client.get("/x")
+        self.assertEqual(len(slept), checks.GitHub.RATE_LIMIT_RETRIES)
+
+    def test_a_plain_403_is_not_retried(self) -> None:
+        import email.message
+        import io
+        import urllib.error
+
+        client, slept = self.client()
+        denied = urllib.error.HTTPError("https://api.github.com/x", 403, "Forbidden",
+                                        email.message.Message(), io.BytesIO(b'{"message": "Resource not accessible"}'))
+        with mock.patch.object(checks.urllib.request, "urlopen", side_effect=[denied]):
+            with self.assertRaises(checks.DriftCheckError):
+                client.get("/x")
+        self.assertEqual(slept, [])
+
+
 class Findings(unittest.TestCase):
     sample = {"aaa": frozenset({"ci-status", "web-validation"})}
 
