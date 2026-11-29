@@ -36,7 +36,7 @@ pub(crate) fn on() -> bool {
 
 /// The forms of a decision handed to the person, as `end-question-was-ours` matches them
 /// (leo-workspace#15394) plus the wrap_up shapes: a choice list and a bare yes/no imperative.
-static DECISION: LazyLock<Regex> = LazyLock::new(|| {
+static DECISION: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?i)",
         r"\b(?:should|shall|may) (?:i|we)\b|\bcan i\b",
@@ -52,12 +52,12 @@ static DECISION: LazyLock<Regex> = LazyLock::new(|| {
         r"|switch|enable|disable|turn (?:on|off)|flip|roll (?:back|out)|deploy|push|close|start",
         r"|stop|cancel|use|pick|move|wait)\b[^?\n]{0,160}\?",
     ))
-    .expect("decision forms")
+    .ok()
 });
 
 /// What only the person can or should decide: irreversible, money, outward, physical or a
 /// credential only they hold.
-static THEIRS: LazyLock<Regex> = LazyLock::new(|| {
+static THEIRS: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?i)",
         r"\[(?:irreversible|money|outward|physical)\]",
@@ -69,10 +69,20 @@ static THEIRS: LazyLock<Regex> = LazyLock::new(|| {
         r"|at the office|in person|on your (?:phone|mac|desk)|touch ?id|face ?id|password|passcode",
         r"|2fa|one-time code|verification code|sign(?:ed|ing)? in|log(?:ged|ging)? in|cookies?)\b",
     ))
-    .expect("person's forms")
+    .ok()
 });
 
 /// The refusal for `ask`, when it hands the person a decision that is the agent's to make.
+/// A pattern that does not compile (a test guards it) never refuses: the ask is drawn.
 pub(crate) fn refusal(ask: &str) -> Option<&'static str> {
-    (DECISION.is_match(ask) && !THEIRS.is_match(ask)).then_some(REFUSAL)
+    let (Some(decision), Some(theirs)) = (DECISION.as_ref(), THEIRS.as_ref()) else {
+        return None;
+    };
+    (decision.is_match(ask) && !theirs.is_match(ask)).then_some(REFUSAL)
+}
+
+/// Both patterns compile (the gate's own test).
+#[cfg(test)]
+pub(crate) fn compiles() -> bool {
+    DECISION.is_some() && THEIRS.is_some()
 }

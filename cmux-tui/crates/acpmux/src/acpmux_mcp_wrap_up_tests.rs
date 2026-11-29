@@ -324,6 +324,7 @@ const THEIRS: &[&str] = &[
 
 #[test]
 fn the_gate_refuses_a_reversible_decision_and_keeps_the_persons_asks() {
+    assert!(ask_gate::compiles());
     gated(|| {
         for ask in OURS {
             let err = check(&json!({"recap": "Done.", "ask": ask, "actions": ["Yes", "No"]}))
