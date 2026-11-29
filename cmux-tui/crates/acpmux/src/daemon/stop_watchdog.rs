@@ -127,16 +127,38 @@ pub(super) fn arm(hub: &Arc<crate::hub::Hub>, deadline: Instant, hard_exit: bool
     armed
 }
 
+/// [`exit`] for a stop the runtime never began (`term_backstop.rs`): the same hard exit, the
+/// same last writes, from a thread with no runtime.
+#[cfg(unix)]
+pub(super) fn exit_now(hub: &Weak<crate::hub::Hub>) -> ! {
+    exit(hub)
+}
+
+/// [`exit`] for a runtime held past the stall exit's bound (`runtime_stall.rs`): the same hard
+/// exit and last writes with [`super::stop_causes::EXIT_RUNTIME_STALL`], so a supervisor starts
+/// a fresh daemon. The hub is the one the stop backstop holds (Unix); none ends no children.
+pub(super) fn exit_wedged() -> ! {
+    #[cfg(unix)]
+    let hub = super::term_backstop::attached_hub();
+    #[cfg(not(unix))]
+    let hub = Weak::new();
+    exit_with(&hub, super::stop_causes::EXIT_RUNTIME_STALL)
+}
+
 /// Ends the process now, with the status `run`'s return would have given it: an intended stop
 /// stays one for whoever started the daemon. First the agents that are this daemon's own
 /// children (nothing else would end them), then, within [`LAST_WORDS`], this daemon's end and pid
 /// file as `run` writes them, and the log's last lines.
 fn exit(hub: &Weak<crate::hub::Hub>) -> ! {
-    let status = super::exit_status();
+    exit_with(hub, super::exit_status())
+}
+
+fn exit_with(hub: &Weak<crate::hub::Hub>, status: i32) -> ! {
     let killed = hub.upgrade().map_or(0, |hub| hub.kill_children_at_exit());
     tracing::error!(
         killed,
-        "the stop did not end in time; exiting now (agents under hosts keep running)"
+        status,
+        "the daemon ends now, its own children killed (agents under hosts keep running)"
     );
     let (done, finished) = std::sync::mpsc::channel::<()>();
     let last = std::thread::Builder::new().name("acpmux-stop-last-words".into()).spawn(move || {

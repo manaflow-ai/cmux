@@ -484,6 +484,9 @@ if Path(sys.argv[0]).name == "git":
         ref = args[-1].removeprefix("refs/heads/")
         if ref in refs: print(refs[ref] + "\trefs/heads/" + ref)
     elif args[0] in ("fetch", "checkout"): pass
+    elif args[0] == "rev-list":
+        # `git rev-list --count HEAD..TIP`: how far behind the tip the re-pin head is (the test's behind).
+        print(state.get("behind", 0))
     elif args[0] == "merge-base" and "--is-ancestor" not in args:
         # `git merge-base HEAD TIP`: the commit the re-pin head was staged on, when the test gives one.
         if not state.get("staged_on"): sys.exit(1)
@@ -651,7 +654,7 @@ class RePinPublication(unittest.TestCase):
                   jobs_read="ok", base_result="newer", base_enabled="true", pin_age_min=None,
                   unpinned_age_min=None, staged_on=None, base_checks=(), base_checks_read="ok", checks_read="ok",
                   rate_limits=(), wait_bound=None, pr_read="ok", fleet_verdict=None, fast_tier_verdict=None, head_runs=(),
-                  head_runs_read="ok", mergeable=None, input_walk_hangs=False, env_extra=None, core_limit=None):
+                  head_runs_read="ok", mergeable=None, behind=0, input_walk_hangs=False, env_extra=None, core_limit=None):
         step = pin_step(yaml.safe_load(workflow.read_text())["jobs"]["repin"])
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
@@ -732,7 +735,7 @@ class RePinPublication(unittest.TestCase):
                 "base_checks_read": base_checks_read, "checks_read": checks_read,
                 "rate_limits": [dict(rule) for rule in rate_limits], "pr_read": pr_read,
                 "head_runs": list(head_runs), "head_runs_read": head_runs_read,
-                "input_walk_hangs": input_walk_hangs}))
+                "input_walk_hangs": input_walk_hangs, "behind": behind}))
             env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", STATE=str(state_path),
                        GH_TOKEN="pr-token", APP_TOKEN="contents-token", READ_TOKEN="read-token", TAG=TAG, CHECKSUM="f" * 64,
                        BASE_TOKEN="base-token", BASE_PIN_ENABLED=base_enabled,
@@ -1058,10 +1061,28 @@ class RePinPublication(unittest.TestCase):
             # plan, a build fleet fetch fault) while its Mac and fleet compiles still ran; every pinned land stopped.
             "a failed check while others still run": {"checks": ("success", "failure", None)},
             "a failed commit status while a check still runs": {"checks": ("success", None), "status": "failure"},
+            # 2026-11-29: feat-cmux-next took 111 commits in 46 min, and #66334's head b3d87ee6 was moved for "33
+            # commits behind" 16 min after its push, its app compile still running: no head finished its CI.
+            "a young head far behind the tip, its checks still running": {"checks": ("success", None), "behind": 33},
         }
         for name, options in cases.items():
             with self.subTest(name):
                 result, state = self.run_repin(head_age_min=20, **options)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("kept #1 at cccccccccccc", result.stdout)
+                self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
+                self.assertEqual(state["writes"], 0)
+
+    def test_an_old_head_far_behind_the_tip_with_no_failed_check_is_kept(self):
+        # 2026-11-29: re-pin run 46239943328 moved #66334 off 12ade50a for "86 commits behind ... and 67 min old"
+        # while 249 of its 250 checks were green and its land was queued at that head: the land stopped head_moved.
+        cases = {
+            "every check green": {"checks": ("success",) * 5},
+            "checks still running, none failed": {"checks": ("success", None)},
+        }
+        for name, options in cases.items():
+            with self.subTest(name):
+                result, state = self.run_repin(head_age_min=67, behind=86, **options)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("kept #1 at cccccccccccc", result.stdout)
                 self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
@@ -1098,6 +1119,9 @@ class RePinPublication(unittest.TestCase):
             # 2026-11-27: #60275's head c175a22a conflicted with feat-cmux-next, no check failed, and each re-pin kept
             # it for the 90 min hold while the app FFI pin sat 182 min behind.
             "a head that conflicts with the base": {"head_age_min": 20, "checks": ("success",), "mergeable": False},
+            # 2026-11-28: #65686 sat 53 commits behind feat-cmux-next with its fleet compile red on the drift.
+            "a head 53 commits behind the tip": {"head_age_min": 45, "checks": ("success", "failure", None),
+                                                 "behind": 53},
         }
         for name, options in cases.items():
             with self.subTest(name):
