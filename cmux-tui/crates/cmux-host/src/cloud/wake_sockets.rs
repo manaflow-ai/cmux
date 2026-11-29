@@ -166,8 +166,8 @@ fn addr(hex: &str) -> Option<IpAddr> {
         8 => Some(IpAddr::V4(Ipv4Addr::from(word(hex)?))),
         32 => {
             let mut b = [0u8; 16];
-            for i in 0..4 {
-                b[i * 4..i * 4 + 4].copy_from_slice(&word(&hex[i * 8..i * 8 + 8])?.to_be_bytes());
+            for (out, w) in b.chunks_exact_mut(4).zip(hex.as_bytes().chunks_exact(8)) {
+                out.copy_from_slice(&word(std::str::from_utf8(w).ok()?)?.to_be_bytes());
             }
             Some(IpAddr::V6(Ipv6Addr::from(b)))
         }
