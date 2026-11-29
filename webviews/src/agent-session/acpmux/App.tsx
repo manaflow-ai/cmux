@@ -347,6 +347,7 @@ import { settleTrayExit } from "./subagents/trayMotionModel";
 import { useStopPresence } from "./composer/turnPresence";
 import { configureWorkflowCardOpen, configureWorkflowCardSideTab } from "./summary/workflowCardModel";
 import {
+  chatHatShows,
   type DoneLineCache,
   finishedTrayItems,
   type TrayItem,
@@ -6753,7 +6754,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudTypeWoke.current = undefined;
     setCloudTypeWaking(false);
   }, [cloudWakeChat]);
-  const hasTray = !quick && !freshView && (trayList.length > 0 || trayFinished.length > 0);
+  const hasTray = chatHatShows({
+    quick,
+    freshView,
+    subagent: shownSubagentId,
+    running: trayList.length,
+    finished: trayFinished.length,
+  });
   // The tray's motion (subagents/trayMotion.tsx): the chat on screen as of this render, which the
   // tray reads as it goes (it plays its exit only while its own chat still shows), and the chat that
   // last rendered without one (a tray that appears in it eases in; one a chat opens with is there).
@@ -6765,10 +6772,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const trayEnters = shownSessionId !== undefined && trayAbsentIn.current === shownSessionId;
   // Absence counts only once the chat's own rows are read: a partial snapshot during a slow switch
   // would make a tray it already had look new.
-  if (!hasTray && snapshot.chatRead === true) trayAbsentIn.current = shownSessionId;
-  // A chat switch, or the tray moving to another placement (another host), is not the tray leaving:
-  // its kept copy goes before the frame paints.
-  useLayoutEffect(() => settleTrayExit(), [shownSessionId, trayPlacement]);
+  // A subagent shown in place hides the chat's hat without its work ending: it counts as no absence.
+  if (!hasTray && snapshot.chatRead === true && shownSubagentId === undefined) trayAbsentIn.current = shownSessionId;
+  // A chat switch, a subagent shown in place or back, or the tray moving to another placement
+  // (another host), is not the tray leaving: its kept copy goes before the frame paints.
+  useLayoutEffect(() => settleTrayExit(), [shownSessionId, shownSubagentId, trayPlacement]);
   const trayNode = hasTray ? (
     <BackgroundTaskOutputContext.Provider value={backgroundTaskOutput}>
       <SubagentClockContext.Provider value={snapshot.clockOffsetMs ?? 0}>
