@@ -9061,8 +9061,10 @@ article.acpmux-row--before-indicator .cv-user > .cv-user__body > .cv-user__bubbl
   .cv-user__bubble {
     anchor-name: --cv-user-bubble;
   }
-  article.acpmux-row--before-own-message .cv-user:is(:not(:has(.cv-user__pending)), :has(.cv-user__bubble)) > .cv-user__actions,
-  article.acpmux-row--before-own-message .cv-user:is(:not(:has(.cv-user__pending)), :has(.cv-user__bubble)) > .cv-user__body > .cv-user__actions {
+  article.acpmux-row--before-own-message .cv-user:not([data-steer-pending]) > .cv-user__actions,
+  article.acpmux-row--before-own-message .cv-user > .cv-user__bubble ~ .cv-user__actions,
+  article.acpmux-row--before-own-message .cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions,
+  article.acpmux-row--before-own-message .cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions {
     position-anchor: --cv-user-bubble;
     top: auto;
     bottom: anchor(bottom);
