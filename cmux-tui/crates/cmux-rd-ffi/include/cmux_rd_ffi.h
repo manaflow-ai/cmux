@@ -582,14 +582,11 @@ int32_t cmux_rd_view_call(CmuxRdView *view, const uint8_t *json, size_t json_len
                           const uint8_t **result, size_t *result_len);
 
 /* ---- Clipboard images and files (cap "clipboard.media", added to ABI 9) ---- */
-/* The largest image, or files together, in bytes (16 MiB; added in ABI 9, additive). */
-#define CMUX_RD_CLIPBOARD_MAX_MEDIA 16777216u
-/* An item's kind (cap "clipboard.media"): UTF-8 text, PNG bytes, or files in a container of,
-   per file, a big-endian u16 name length, the UTF-8 name (one path component),
-   a big-endian u64 data length and the data. */
-#define CMUX_RD_CLIPBOARD_KIND_TEXT 0u
-#define CMUX_RD_CLIPBOARD_KIND_PNG 1u
-#define CMUX_RD_CLIPBOARD_KIND_FILES 2u
+/* Kinds: 0 UTF-8 text, 1 PNG bytes, 2 files in a container of, per file, a
+   big-endian u16 name length, the UTF-8 name (one path component), a
+   big-endian u64 data length and the data. An image, or files together, is
+   at most 16 MiB (cmux-rd-proto MAX_CLIPBOARD_MEDIA). No new #define: the
+   header stays additive for the app's pinned FFI. */
 /* Cap "clipboard.media" (images and files, same control-only rule).
    Turns media on when welcome lists "clipboard.media"; call once right after
    cmux_rd_clipboard_new (it starts a fresh sync). CMUX_RD_OK. */

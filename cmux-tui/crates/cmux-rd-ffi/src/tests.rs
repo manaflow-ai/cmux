@@ -445,10 +445,6 @@ fn header_declares_exactly_the_exported_functions_and_codes() {
         ("CMUX_RD_BULK_CREDIT_MAX", CMUX_RD_BULK_CREDIT_MAX),
         ("CMUX_RD_CLIPBOARD_MAX_TEXT", CMUX_RD_CLIPBOARD_MAX_TEXT),
         ("CMUX_RD_CLIPBOARD_FRAME_MAX", CMUX_RD_CLIPBOARD_FRAME_MAX),
-        ("CMUX_RD_CLIPBOARD_MAX_MEDIA", CMUX_RD_CLIPBOARD_MAX_MEDIA),
-        ("CMUX_RD_CLIPBOARD_KIND_TEXT", CMUX_RD_CLIPBOARD_KIND_TEXT as usize),
-        ("CMUX_RD_CLIPBOARD_KIND_PNG", CMUX_RD_CLIPBOARD_KIND_PNG as usize),
-        ("CMUX_RD_CLIPBOARD_KIND_FILES", CMUX_RD_CLIPBOARD_KIND_FILES as usize),
     ] {
         assert!(header.contains(&format!("#define {name} {value}u")), "{name}");
     }

@@ -10,7 +10,8 @@ public nonisolated final class RemoteRdClipboard {
     /// The largest clipboard text, in UTF-8 bytes; a larger one is refused and counted.
     public static let maxTextBytes = Int(CMUX_RD_CLIPBOARD_MAX_TEXT)
     /// The largest image, or files together, in bytes (cap `clipboard.media`).
-    public static let maxMediaBytes = Int(CMUX_RD_CLIPBOARD_MAX_MEDIA)
+    /// (The core's MAX_CLIPBOARD_MEDIA; the C header names it in a comment only, to stay additive.)
+    public static let maxMediaBytes = 16 << 20
     private static let frameMax = Int(CMUX_RD_CLIPBOARD_FRAME_MAX)
 
     private let handle: OpaquePointer
