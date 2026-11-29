@@ -17,10 +17,7 @@ use crate::Mux;
 /// `list-workspaces {since}` for a client that sees every workspace. A client that holds
 /// nothing sends a cursor no ring knows (`{"epoch": "", "seq": 0}`) and gets the whole tree with
 /// its first cursor.
-pub(super) fn list_workspaces_reply_delta(
-    mux: &Mux,
-    since: &DeltaCursor,
-) -> anyhow::Result<serde_json::Value> {
+pub(super) fn list_workspaces_reply_delta(mux: &Mux, since: &DeltaCursor) -> anyhow::Result<Value> {
     // As with `known`: a branch switch reaches the tree through the background refresh.
     mux.revalidate_git_heads();
     mux.workspace_delta.reply(|| mux.tree_revision(), || super::list_workspaces_reply(mux), since)
