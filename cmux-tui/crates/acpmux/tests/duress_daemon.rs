@@ -128,6 +128,10 @@ const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(&[
     "ACPMUX_DURESS_BIG_RECORDS",
     // The bigchat leg's parts left out, to find which one slows the daemon (`bigchat_off`).
     "ACPMUX_DURESS_BIGCHAT_OFF",
+    // Where a leg's daemon log and stall captures are kept (`keep_daemon_evidence`): a folder.
+    "ACPMUX_DURESS_KEEP_DIR",
+    // Where a `dhat-heap` build writes its heap profiles (`heap_sites`): a folder.
+    "ACPMUX_DURESS_DHAT_DIR",
     // How `systemd-run --user` reaches the user's manager, for the bigchat leg's memory ceiling.
     "XDG_RUNTIME_DIR",
     "DBUS_SESSION_BUS_ADDRESS",
