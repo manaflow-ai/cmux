@@ -1568,7 +1568,7 @@ async fn inbox_reply_with_no_session_in_its_thread_sends_to_the_thread_sender_by
 fn an_unknown_thread_id_is_read_as_its_one_listed_thread_of_that_shape() {
     let ids = ["from:one-host/main-ask-coord", "from:vm-host-2/asks-router", "pr:12"];
     let like = |t: &str| thread_like(t, &ids);
-    assert_eq!(like("uegh:pew-yfka/jcoy-uf6-xrjkw"), Some("from:one-host/main-ask-coord"));
+    assert_eq!(like("uegh:pew-yfka/jcoy-ufb-xrjkw"), Some("from:one-host/main-ask-coord"));
     assert_eq!(like("from:one-host/main-ask-coord"), Some("from:one-host/main-ask-coord"));
     assert_eq!(like("uegh:pew-yfka/jcoy-uf-xrjkw"), None, "a different shape is no match");
     assert_eq!(like("pr:34"), None, "short ids share shapes too often to guess");
