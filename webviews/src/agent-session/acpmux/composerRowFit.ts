@@ -117,6 +117,10 @@ function items(container: Element): HTMLElement[] {
 /** The width `element` takes at `then`, from the width it takes now. */
 function widthAt(element: HTMLElement, then: Forms): number {
   if (element.classList.contains("acpmux-chips")) return row(element, then);
+  // A hidden item that may shrink (the composer status dot at rest, composerStatusDot.css) gives its
+  // box up before a label goes: it counts at its min width, not the room it holds while there is some.
+  const own = getComputedStyle(element);
+  if (own.visibility === "hidden" && px(own.flexShrink) > 0) return px(own.minWidth);
   let width = element.getBoundingClientRect().width;
   for (const part of element.querySelectorAll("[data-fit-part]")) {
     const before = inRow(part);
