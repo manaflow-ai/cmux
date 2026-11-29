@@ -338,7 +338,33 @@ jobs:
             // previous run finished uploading this exact commit even when the
             // tag move was refused after the assets and feeds were live.
             let nightlySha = null;
-            if (isMainRef) {
+            // Read the tag over the git protocol first: it does not spend the
+            // installation's REST budget. Runs 46206315182, 46209833240 and
+            // 46210723317 failed here when that budget was dry for 30+ minutes
+            // (past the decide job's wait), so every scheduled tick went red.
+            // The REST read stays as the fallback when git cannot answer.
+            let tagReadOverGit = false;
+            if (isMainRef && typeof exec !== 'undefined' && typeof exec.getExecOutput === 'function') {
+              try {
+                const tagRef = `refs/tags/${channelIdentity.releaseTag}`;
+                const listed = await exec.getExecOutput(
+                  'git',
+                  ['ls-remote', `https://github.com/${owner}/${repo}.git`, tagRef, `${tagRef}^{}`],
+                  { silent: true },
+                );
+                const shas = {};
+                for (const line of listed.stdout.split('\n')) {
+                  const [sha, name] = line.trim().split(/\s+/);
+                  if (/^[0-9a-f]{40}$/.test(sha || '') && name) shas[name] = sha;
+                }
+                // An annotated tag lists its peeled commit as `<ref>^{}`.
+                nightlySha = shas[`${tagRef}^{}`] || shas[tagRef] || null;
+                tagReadOverGit = true;
+              } catch (error) {
+                core.warning(`git ls-remote could not read ${channelIdentity.releaseTag}; reading it over the API: ${error.message}`);
+              }
+            }
+            if (isMainRef && !tagReadOverGit) {
               try {
                 const ref = await github.rest.git.getRef({
                   owner,
