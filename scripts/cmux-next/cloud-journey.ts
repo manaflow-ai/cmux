@@ -3976,11 +3976,17 @@ export const KEY_PROBE_STEP = "clean room: no provider key on the machine";
 export type KeyFinding = { place: "env" | "cmdline" | "file"; where: string; what: string };
 export type KeyProbe = { as_root: boolean; complete: boolean; gaps: string[]; findings: KeyFinding[]; shipped?: KeyFinding[]; scanned: Record<string, number>; unreadable: string[]; truncated: boolean; ms: number };
 
-/** The probe sent as one exec: as root when sudo asks no password, so it reads every process and home. */
+/**
+ * The probe sent as one exec: as root when sudo asks no password, so it reads every process and home. It reads every
+ * file on the machine, the disk's whole contents, so it runs at the lowest CPU and I/O priority: the guest's own work
+ * (the next exec, its journal read) goes first. The walk took its whole 240 s budget in 3 of 4 passing production
+ * runs (11-29), one reading 3973 files in it, and run 46230923865's next execs got no answer after it.
+ */
 export function keyProbeCommand(source: string, args: string[] = []): string {
   if (source.includes("CMUX_KEY_PROBE")) throw new Error("the probe's source holds its own heredoc delimiter");
   const rest = args.map((a) => ` ${shq(a)}`).join("");
-  return `if sudo -n true 2>/dev/null; then p="sudo -n python3"; else p=python3; fi; $p -I -${rest} <<'CMUX_KEY_PROBE'\n${source}\nCMUX_KEY_PROBE`;
+  const yieldTo = `y="nice -n 19"; if command -v ionice >/dev/null 2>&1 && ionice -c 3 true 2>/dev/null; then y="$y ionice -c 3"; fi`;
+  return `${yieldTo}; if sudo -n true 2>/dev/null; then p="sudo -n $y python3"; else p="$y python3"; fi; $p -I -${rest} <<'CMUX_KEY_PROBE'\n${source}\nCMUX_KEY_PROBE`;
 }
 
 /** The probe's answer from its `@@keyprobe ` line; throws when the probe printed none. */
