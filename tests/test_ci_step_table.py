@@ -504,8 +504,9 @@ class NightlyGateTest(unittest.TestCase):
         # page.tsx routes web-typecheck and the web test shards (#67105), `land_gate` steps; a plain web step
         # (web-lint) stays off.
         # The idle daemon tests (cmux-next-idle-wakeups) read Cargo.lock but are tier B since 2026-11-28: post-merge.
+        # The iPhone link's key-to-echo budget (ios-link-echo-budget, #68345) is land_gate and reads the cmux-tui crates.
         self.assertEqual(only, ["python-tests-reading-changes", "web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
-                                "phone-speed-icount"])
+                                "ios-link-echo-budget", "phone-speed-icount"])
         start, why, (jobs, only) = self.landing(["scripts/cmux-next/generate-third-party-notices.sh"])
         self.assertIn("nightly gate: runs only next-state-roots, web-lint-hook-tests, rust-notices", why["pr-pipeline.yml"])
         self.assertEqual((jobs, only), (["linux"], ["next-state-roots", "web-lint-hook-tests", "rust-notices"]))
@@ -616,8 +617,9 @@ class NightlyGateTest(unittest.TestCase):
                 expected = {"cmux-tui/crates/cmux-terminal-projection/src/lib.rs":
                                 ["egress-scan-guards", "python-tests-reading-changes", "persisted-formats",
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
-                                 "phone-speed-icount"],
-                            "cmux-tui/Cargo.lock": ["python-tests-reading-changes", "rust-notices", "phone-speed-icount"]
+                                 "ios-link-echo-budget", "phone-speed-icount"],
+                            "cmux-tui/Cargo.lock": ["python-tests-reading-changes", "rust-notices", "ios-link-echo-budget",
+                                                    "phone-speed-icount"]
                             }.get(path, ["phone-speed-icount"])
                 self.assertEqual(only, expected)
 
@@ -3349,7 +3351,14 @@ class IosMacosLegTest(unittest.TestCase):
                 self.assertEqual(asked[0], "/repos/o/r/actions/runs/7/attempts/2/jobs?per_page=100&page=1")
 
     def test_it_fails_open(self) -> None:
-        self.assertEqual(self.state(RuntimeError("HTTP 403"))[0], "unknown")
+        # The fake refusal's "ios macos leg: unread (HTTP 403)" stays out of the job log: uncaptured, it read as a live
+        # 403 in base run 46224109531's linux leg (11-29), where ios-kit made no REST read at all.
+        import contextlib
+        import io
+
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(self.state(RuntimeError("HTTP 403"))[0], "unknown")
+        self.assertIn("ios macos leg: unread (HTTP 403)", err.getvalue())
         self.assertEqual(self.state([], {k: v for k, v in self.ENV.items() if k != "GITHUB_RUN_ID"}), ("unknown", []))
         import ios_macos_leg
 
@@ -3692,6 +3701,77 @@ class FailFastTest(unittest.TestCase):
         self.assertIn("CI_RUN_FAIL_FAST:", text)
         self.assertIn("vars.CI_PR_PIPELINE_LINUX_FAIL_FAST", text)
         self.assertIn("steps.tooling-tests-base-red.outputs.base_red != 'true'", text)
+
+
+# RFD 0212 (conflict-free by construction). Leo: "we ought to also have better architecture, better tests, etc. things
+# should conflict less and run fastter and be easier to work with and to deploy faster". ci/steps.toml takes no new
+# step: a step is its own file, ci/steps.d/NAME.toml, so two pull requests that each add a step never conflict.
+# Moving a step out lowers this; nothing raises it.
+STEPS_TOML_MAX_STEPS = 127
+
+
+class StepFilesTest(unittest.TestCase):
+    """ci/steps.d/NAME.toml: one step per file, merged into the table by ci_steps.load."""
+
+    def tree(self, tmp: str, table: str, entries: dict[str, str]) -> Path:
+        path = Path(tmp, "ci", "steps.toml")
+        (path.parent / ci_steps.ENTRIES).mkdir(parents=True)
+        path.write_text(f'[jobs]\nlinux = "l"\nadvisory = "a"\n{table}', encoding="utf-8")
+        for name, text in entries.items():
+            (path.parent / ci_steps.ENTRIES / f"{name}.toml").write_text(text, encoding="utf-8")
+        return path
+
+    def test_ci_steps_toml_takes_no_new_step(self) -> None:
+        text = (ROOT / "ci" / "steps.toml").read_text(encoding="utf-8")
+        count = len(re.findall(r"^\[step\.", text, flags=re.M))
+        self.assertLessEqual(count, STEPS_TOML_MAX_STEPS,
+                             "a new step is its own file, ci/steps.d/NAME.toml holding [step.NAME] (RFD 0212)")
+
+    def test_the_repo_table_loads_with_its_step_files(self) -> None:
+        loaded = ci_steps.load()
+        for name in ci_steps.entry_texts():
+            self.assertIn(name, loaded.steps)
+        self.assertEqual(set(ci_steps.raw_steps()), set(loaded.steps))
+
+    def test_step_files_merge_into_the_table(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.tree(tmp, '[step.a]\njob = "linux"\nrun = "true"\n',
+                             {"b": '# b\n[step.b]\njob = "linux"\ninputs = ["web/**"]\nrun = "true"\n'})
+            loaded = ci_steps.load(path)
+            self.assertEqual(sorted(loaded.steps), ["a", "b"])
+            self.assertEqual(loaded.steps["b"].inputs, ("web/**",))
+            self.assertIn("[step.b]", "".join(ci_steps.table_texts(path)))
+
+    def test_a_step_file_holds_its_own_step_only(self) -> None:
+        bad = {
+            "b": '[step.c]\njob = "linux"\nrun = "true"\n',
+            "two": '[step.two]\njob = "linux"\nrun = "true"\n[step.three]\njob = "linux"\nrun = "true"\n',
+            "jobs": '[jobs]\nx = "y"\n[step.jobs]\njob = "linux"\nrun = "true"\n',
+            "a": '[step.a]\njob = "linux"\nrun = "true"\n',  # already in ci/steps.toml
+            "broken": "[step.broken\n",
+        }
+        for name, text in bad.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                path = self.tree(tmp, '[step.a]\njob = "linux"\nrun = "true"\n', {name: text})
+                with self.assertRaises(ci_steps.TableError):
+                    ci_steps.load(path)
+
+    def test_a_step_file_routes_its_own_step_only(self) -> None:
+        t = table('[step.a]\njob = "linux"\ninputs = ["web/**"]\nrun = "true"\n'
+                  '[step.b]\njob = "linux"\ninputs = ["web/**"]\nrun = "true"')
+        self.assertEqual(ci_steps.route(t, ["ci/steps.d/b.toml"]), {"linux": ["b"]})
+        self.assertEqual(ci_steps.route(t, ["ci/steps.d/zzz.toml"]), {})
+        self.assertEqual(ci_steps.step_file("ci/steps.d/b.toml"), "b")
+        self.assertIsNone(ci_steps.step_file("ci/steps.d/sub/b.toml"))
+
+    def test_every_sparse_checkout_of_the_table_has_its_step_files(self) -> None:
+        for workflow in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+            lines = workflow.read_text(encoding="utf-8").splitlines()
+            for index, line in enumerate(lines):
+                if line.strip() == "ci/steps.toml":
+                    block = {l.strip() for l in lines[max(0, index - 40):index + 40]}
+                    with self.subTest(workflow=workflow.name, line=index + 1):
+                        self.assertIn("ci/steps.d/", block, "a checkout of ci/steps.toml checks out ci/steps.d/ too")
 
 
 if __name__ == "__main__":

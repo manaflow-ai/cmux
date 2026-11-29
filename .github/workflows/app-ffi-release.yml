@@ -325,15 +325,21 @@ jobs:
 
       - name: Test the reducer
         working-directory: cmux-tui
-        run: cargo test -p cmux-layout-reducer --locked
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test -p cmux-layout-reducer --locked
 
       - name: Test the remote desktop FFI
         working-directory: cmux-tui/crates/cmux-rd-ffi
-        run: cargo test --locked
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test --locked
 
       - name: Test the palette ranker
         working-directory: cmux-tui
-        run: cargo test -p cmux-palette-ranker --locked
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test -p cmux-palette-ranker --locked
 
   build:
     name: build xcframework
