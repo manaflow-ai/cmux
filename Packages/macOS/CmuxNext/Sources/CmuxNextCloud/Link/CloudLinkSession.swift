@@ -25,6 +25,8 @@ public actor CloudLinkSession {
     public nonisolated let key: CloudLinkKey
     /// ``ownerLink`` != nil for the main actor (Settings > Machines' row), on the same link.
     public nonisolated let ownership = CloudLinkOwnership()
+    /// Whether the link waits for its machine's first use (``CloudLazyCarriers``).
+    public nonisolated let firstUse = CloudFirstUse()
     private let resolver: any CloudLinkResolver
     private let makeIntent: @Sendable () -> String
     private var state = State.idle {
