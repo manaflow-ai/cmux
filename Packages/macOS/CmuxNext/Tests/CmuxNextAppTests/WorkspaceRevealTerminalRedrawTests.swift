@@ -25,7 +25,7 @@ struct WorkspaceRevealTerminalRedrawTests {
         #expect(found, "the workspace's first frame counts its terminal")
     }
 
-    @Test func hidingATerminalReleasesWhatWaitsForItsRedraw() async throws {
+    @Test func aTerminalAtItsSizeAnswersOnceTheRevealsLayoutIsDone() async throws {
         _ = NSApplication.shared
         let screen = Harness.Screen(Harness.pair)
         defer { screen.close() }
@@ -35,11 +35,21 @@ struct WorkspaceRevealTerminalRedrawTests {
         var answered = 0
         surface.whenRedrawn { answered += 1 }
         #expect(answered == 0, "asked before the reveal's layout: it answers after it")
+        surface.revealLayoutDone()
+        #expect(answered == 1, "no new size waits for its frame: it answers at once")
+    }
+
+    @Test func aHiddenTerminalHoldsNoReveal() async throws {
+        _ = NSApplication.shared
+        let screen = Harness.Screen(Harness.pair)
+        defer { screen.close() }
+        try screen.attachTerminal("p1")
+        await screen.drain()
+        let surface = try #require(screen.terminals["p1"]?.session.surfaceView)
         screen.root.isHidden = true
-        #expect(answered == 1, "hidden again, nothing waits for its frame")
-        screen.root.isHidden = false
+        var answered = 0
         surface.whenRedrawn { answered += 1 }
-        surface.flushRevealRedraws()
-        #expect(answered == 2)
+        surface.revealLayoutDone()
+        #expect(answered == 1, "a terminal not shown has no frame to wait for")
     }
 }

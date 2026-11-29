@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextAgentPane
+import CmuxNextDesign
 @testable import CmuxNextApp
 import CmuxNextSidebar
 import CmuxNextTabs

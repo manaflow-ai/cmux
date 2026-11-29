@@ -3,7 +3,6 @@ public import CmuxNextAgentPane
 import CmuxNextCloudUI
 import CmuxNextDesign
 import CmuxNextPages
-public import CmuxNextTerminal
 import CmuxNextWakeups
 
 /// One that painted and is shown again waits for its frame at the size it
@@ -79,12 +78,4 @@ extension PaneContentView {
     func endPaintHold() {
         paintHold.end()
     }
-}
-
-/// A terminal that drew before and is shown again at another size (its workspace parked while the window or the
-/// sidebar changed) draws at the new size before its workspace shows (`WorkspaceFirstFrame`, ask-c98cbfb7bb): the
-/// first frame back is the new layout, never its last frame at the old size.
-extension TerminalSurfaceView: WorkspacePageRedrawing {
-    public var hasDrawnFrame: Bool { hasShownFrame }
-    public func whenRedrawn(_ body: @escaping () -> Void) { whenRedrawnAfterReveal(body) }
 }
