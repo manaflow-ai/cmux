@@ -3067,7 +3067,7 @@ jobs:
         id: scripts-pack
         continue-on-error: true
         timeout-minutes: 2
-        run: mkdir -p "$RUNNER_TEMP/nightly-scripts" && GIT_NO_LAZY_FETCH=1 git archive -o "$RUNNER_TEMP/nightly-scripts/scripts-ci.tar" "$GITHUB_SHA" scripts/ci
+        run: mkdir -p "$RUNNER_TEMP/nightly-scripts" && GIT_NO_LAZY_FETCH=1 git archive -o "$RUNNER_TEMP/nightly-scripts/scripts-ci.tar" "$GITHUB_SHA" scripts/ci scripts/prune_nightly_release_assets.py
       - name: Upload this workflow commit's scripts
         if: steps.scripts-pack.outcome == 'success'
         continue-on-error: true
@@ -5807,7 +5807,52 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.published-build.outputs.publish_build_sha }}
 
-      - *checkout-publication-tooling-a
+      - &nightly-scripts-download
+        name: Download this run's scripts/ci (resolve-nightly-cmux-tui-client packed it)
+        id: run-scripts-get
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: nightly-scripts-${{ github.sha }}
+          path: ${{ runner.temp }}/nightly-scripts
+      - name: Unpack this run's scripts/ci
+        id: run-scripts
+        if: steps.run-scripts-get.outcome == 'success'
+        continue-on-error: true
+        env:
+          SCRIPTS_DIR: .publish-tooling
+        run: &nightly-scripts-unpack |
+          d="$GITHUB_WORKSPACE/${SCRIPTS_DIR:-}" && mkdir -p "$d" && tar -xf "$RUNNER_TEMP/nightly-scripts/scripts-ci.tar" -C "$d"
+          echo "github.com git fetches this job: 0 (scripts/ci from this run's artifact)"; echo "ok=true" >> "$GITHUB_OUTPUT"
+      - name: Read scripts/ci from the host's git mirror
+        id: mirror-scripts
+        if: runner.environment == 'self-hosted' && steps.run-scripts.outputs.ok != 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          SCRIPTS_DIR: .publish-tooling
+        run: &nightly-scripts-mirror-run |
+          set -euo pipefail
+          for m in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            { [ -e "$m/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$m/glaeda-verified" ] && [ ! -e "$m/glaeda-repair-pending" ]; } || continue
+            git --git-dir="$m" cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null || continue
+            d="$GITHUB_WORKSPACE/${SCRIPTS_DIR:-}" && mkdir -p "$d"
+            git --git-dir="$m" archive "$GITHUB_SHA" scripts/ci scripts/prune_nightly_release_assets.py | tar -x -C "$d"
+            echo "github.com git fetches this job: 0 (scripts/ci from the host's git mirror)"; echo "ok=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          done
+          echo "no ready host mirror holds $GITHUB_SHA"
+      # Leo's checkout-429 order: 0 github.com git fetches per nightly. This run's scripts pack, else the host's
+      # git mirror, else the checkout as before.
+      - name: Checkout publication tooling at the workflow commit
+        if: steps.run-scripts.outputs.ok != 'true' && steps.mirror-scripts.outputs.ok != 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .publish-tooling
+          sparse-checkout: scripts
 
       - *gh-app-token-write
 
@@ -5996,7 +6041,32 @@ jobs:
     steps:
       - *clean-owned-workdir
       - *github-token-for-git
-      - *checkout-publication-tooling-a
+      - *nightly-scripts-download
+      - name: Unpack this run's scripts/ci
+        id: run-scripts
+        if: steps.run-scripts-get.outcome == 'success'
+        continue-on-error: true
+        env:
+          SCRIPTS_DIR: .publish-tooling
+        run: *nightly-scripts-unpack
+      - name: Read scripts/ci from the host's git mirror
+        id: mirror-scripts
+        if: runner.environment == 'self-hosted' && steps.run-scripts.outputs.ok != 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          SCRIPTS_DIR: .publish-tooling
+        run: *nightly-scripts-mirror-run
+      # Leo's checkout-429 order: 0 github.com git fetches per nightly. This run's scripts pack, else the host's
+      # git mirror, else the checkout as before.
+      - name: Checkout publication tooling at the workflow commit
+        if: steps.run-scripts.outputs.ok != 'true' && steps.mirror-scripts.outputs.ok != 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .publish-tooling
+          sparse-checkout: scripts
 
       - *gh-app-token-read
 
@@ -7687,7 +7757,21 @@ jobs:
       SHA: ${{ github.sha }}
     steps:
       - *github-token-for-git
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - *nightly-scripts-download
+      - name: Unpack this run's scripts/ci
+        id: run-scripts
+        if: steps.run-scripts-get.outcome == 'success'
+        continue-on-error: true
+        run: *nightly-scripts-unpack
+      - name: Read scripts/ci from the host's git mirror
+        id: mirror-scripts
+        if: runner.environment == 'self-hosted' && steps.run-scripts.outputs.ok != 'true'
+        continue-on-error: true
+        timeout-minutes: 1
+        run: *nightly-scripts-mirror-run
+      # Leo's checkout-429 order: 0 github.com git fetches per nightly; the checkout runs only when neither has it.
+      - if: steps.run-scripts.outputs.ok != 'true' && steps.mirror-scripts.outputs.ok != 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
@@ -8071,22 +8155,12 @@ jobs:
       RETRY: ${{ inputs.nightly_next_loop_retry }}
     steps:
       - *github-token-for-git
-      - &nightly-scripts-download
-        name: Download this run's scripts/ci (resolve-nightly-cmux-tui-client packed it)
-        id: run-scripts-get
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: nightly-scripts-${{ github.sha }}
-          path: ${{ runner.temp }}/nightly-scripts
+      - *nightly-scripts-download
       - name: Unpack this run's scripts/ci
         id: run-scripts
         if: steps.run-scripts-get.outcome == 'success'
         continue-on-error: true
-        run: &nightly-scripts-unpack |
-          d="$GITHUB_WORKSPACE/${SCRIPTS_DIR:-}" && mkdir -p "$d" && tar -xf "$RUNNER_TEMP/nightly-scripts/scripts-ci.tar" -C "$d"
-          echo "github.com git fetches this job: 0 (scripts/ci from this run's artifact)"; echo "ok=true" >> "$GITHUB_OUTPUT"
+        run: *nightly-scripts-unpack
       # Why: docs/ci/nightly-workflow-notes/2026-11-27-retry-nightly-next-1.md
       - name: Read scripts/ci from the host's git mirror
         id: mirror-scripts
