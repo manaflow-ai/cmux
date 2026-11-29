@@ -213,8 +213,9 @@ private final class ResumingDaemon: @unchecked Sendable {
     private func session(_ daemon: ResumingDaemon, background: ChannelLog? = nil) -> (DaemonTerminalSession, ChannelLog) {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
         let channels = ChannelLog()
-        let openBackground: (@Sendable () async throws -> DaemonClient)? = background.map { log in
-            {
+        var openBackground: (@Sendable () async throws -> DaemonClient)?
+        if let log = background {
+            openBackground = { @Sendable () async throws -> DaemonClient in
                 let channel = try await link.openBackgroundChannel(service: "daemon", args: [:])
                 log.append(channel)
                 channels.append(channel)
