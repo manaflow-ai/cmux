@@ -330,6 +330,8 @@ impl SubagentTree {
         }
         let mut events =
             params.get("update").map(|u| self.events(u, owner.as_deref())).unwrap_or_default();
+        let status_update = params.pointer("/update/sessionUpdate").and_then(Value::as_str)
+            == Some("subagent_state_update");
         for event in &mut events {
             let Some(id) = event.get("id").and_then(Value::as_str) else { continue };
             self.mark_background_work(id.to_owned(), event);
@@ -337,7 +339,18 @@ impl SubagentTree {
             self.name_event(id.to_owned(), event);
             let Some(id) = event.get("id").and_then(Value::as_str) else { continue };
             let now = self.now_ms();
+            // A live record that first names a running subagent with no time of its own (a Codex
+            // agent first met through its status, never a spawn) is its start: the tree reads every
+            // record from the chat's first, so nothing of it came before. A replay is history,
+            // whose clock is the replay's (cmux#65887: such rows read "0s" after a resume).
+            let first_running = live
+                && status_update
+                && !self.listed.contains_key(id)
+                && event.get("state").and_then(Value::as_str) == Some("running");
             let preview = self.previews.entry(id.to_owned()).or_default();
+            if first_running && preview.started_at.is_none() && event.get("elapsedMs").is_none() {
+                preview.started_at = Some(now);
+            }
             stamp_started(preview, event, now);
             // A progress/state event is authoritative over an earlier usage_update;
             // retain its total for a later lifecycle event that omits tokens.
@@ -2059,6 +2072,33 @@ mod codex_tests {
                    "state": "completed"}),
         );
         assert_eq!(ended[0]["startedAt"], json!(1_000_000u64));
+    }
+
+    /// A Codex agent first met live through its status (no spawn) starts there, and keeps that
+    /// start on its later records; a replayed one says no start (cmux#65887).
+    #[test]
+    fn a_live_status_first_subagent_starts_there_and_a_replayed_one_does_not() {
+        let mut tree = SubagentTree::default();
+        tree.set_clock(3_000_000);
+        let first = subagents(
+            &mut tree,
+            json!({"sessionUpdate": "subagent_state_update", "subagentSessionId": "codex-a",
+                   "state": "running"}),
+        );
+        assert_eq!(first[0]["startedAt"], json!(3_000_000u64), "{first:?}");
+        tree.set_clock(3_090_000);
+        let ended = subagents(
+            &mut tree,
+            json!({"sessionUpdate": "subagent_state_update", "subagentSessionId": "codex-a",
+                   "state": "completed"}),
+        );
+        assert_eq!(ended[0]["startedAt"], json!(3_000_000u64), "{ended:?}");
+
+        let mut params = json!({"sessionId": "s1", "update": {"sessionUpdate": "subagent_state_update",
+            "subagentSessionId": "codex-b", "state": "running"}});
+        tree.annotate_live(&mut params, false);
+        let replayed = &params["_meta"]["acpmux"]["subagents"][0];
+        assert!(replayed.get("startedAt").is_none(), "{replayed:?}");
     }
 
     /// A subagent first met through progress (its spawn was before the page read) starts its
