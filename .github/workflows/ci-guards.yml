@@ -273,6 +273,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_guard_attribution.py
 
+      - name: Validate a 20-minute dispatch tick skips, not fails, on a rate limit
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_cron_tick_rate_limit_skip.py
+
       # Three shards of one file: alone it outlasted every other guard and set CI fast guards' wall time.
       - name: Validate main-fix merge evidence (installed helper)
         if: ${{ matrix.group == 'ci' }}
