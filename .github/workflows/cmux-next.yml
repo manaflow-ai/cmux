@@ -846,7 +846,7 @@ jobs:
   pure-checks-coalesce:
     # A foreign label event skips it (its dependents test `!= 'false'`, so a skip reads as run).
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    # actions: read: base-coalesce lists this workflow's runs to re-run a window whose run failed (#55503 missed this caller).
+    # Why: 2026-11-29-at-land-2.md
     permissions:
       actions: read
     uses: ./.github/workflows/base-coalesce.yml
@@ -924,8 +924,7 @@ jobs:
       app_compile_pr: ${{ steps.route.outputs.app_compile_pr }}
       # Why: 2026-11-29-at-land.md
       at_land: ${{ vars.CI_CMUX_NEXT_AT_LAND == '1' && github.base_ref == 'feat-cmux-next' && github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ready-to-land') }}
-      # The land head's app compile (classify-pull-request-paths.sh, cmux#54956): native and mac_release as routed
-      # before the cheap tier and the PR fast tier turn them off.
+      # Why: 2026-11-29-at-land-2.md
       app_compile_land: ${{ steps.route.outputs.app_compile_land }}
       swift_canary: ${{ steps.route.outputs.swift_canary }}
       cmuxnext_swift: ${{ steps.route.outputs.cmuxnext_swift }}
@@ -1028,8 +1027,7 @@ jobs:
             && git rev-parse -q --verify HEAD >/dev/null 2>&1; then
             reuse=reused
             if ! git reset -q --hard || ! git clean -ffdxq; then reuse=fresh; fi
-            # `git sparse-checkout disable` (another job on this VM) moves sparsity into config.worktree, which
-            # overrides the core.sparseCheckout this step writes: keep .git/config the only config.
+            # Why: 2026-11-29-at-land-2.md
             git config --unset-all extensions.worktreeConfig || true
           fi
           if [[ $reuse == fresh ]]; then
@@ -1107,7 +1105,7 @@ jobs:
           # Why: docs/ci/cmux-next-workflow-notes/2026-11-27-path_route-4.md
           CI_RED_BASE_MERGE_RERUN: ${{ vars.CI_RED_BASE_MERGE_RERUN || '1' }}
           CI_CONTENT_BASE_MERGE: ${{ vars.CI_CONTENT_BASE_MERGE || '1' }}
-          # Heavy jobs run only on the event that hands a head to land (head_tier.py's heavy-at-land rule); 0 turns that off.
+          # Why: 2026-11-29-at-land-2.md
           CI_HEAVY_AT_LAND: ${{ vars.CI_HEAVY_AT_LAND || '1' }}
           CI_LAND_TIER_AT_ASK: ${{ vars.CI_LAND_TIER_AT_ASK || '1' }}
         run: bash -e scripts/ci/cmux-next-steps/classify-pull-request-paths.sh
@@ -3491,8 +3489,7 @@ jobs:
           fi
           echo "checkout took ${took} s on ${RUNNER_NAME}: link fast enough, continuing"
 
-      # Leo, 2026-11-27: "shouldn't a build check fail beforehand fast like fast-fail is useful ci all stuff"
-      # (cmux#51044: the checkout's merge commit was 73 min behind the base).
+      # Why: 2026-11-29-at-land-2.md
       - name: Merge the head onto the live base
         if: ${{ github.event_name == 'pull_request' }}
         env:
@@ -3649,11 +3646,11 @@ jobs:
           bash scripts/ci/tests/r2-cache-multipart.test.sh
           # A restore killed by its step timeout left half a cargo target in place (machine channel run 46003645716).
           bash scripts/ci/tests/r2-cache-restore.test.sh
-          # A 24 GiB pool slot that saw 96 host threads ran 276 cargo jobs and lost cmux-tui's rustc to SIGKILL (job 140826310692).
+          # Why: 2026-11-29-at-land-2.md
           bash scripts/ci/tests/cargo-groups-memory.test.sh
           # The same cap for a single cargo build (repro-capsule journey job 140983092431).
           bash scripts/ci/tests/cargo-mem-jobs.test.sh
-          # Capped, the acpmux and cmux_tui rustc compile one at a time (relay journey run 46172359390, both SIGKILLed at -j2).
+          # Why: 2026-11-29-at-land-2.md
           bash scripts/ci/tests/cargo-mem-env.test.sh
           # acpmux and cmux-tui-core compiling at once went past cloud-journey-pr's 14 GiB runner (run 46147374990).
           bash scripts/ci/tests/rustc-heavy-lock.test.sh
