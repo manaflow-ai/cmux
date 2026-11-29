@@ -73,6 +73,18 @@ fn top_level_engine_verbs_are_engine_commands_and_free_cmux_words() {
         assert_eq!(args, strings(&[verb, "--json", "list"]), "{verb}");
         let plan = command::parse(&strings(&[verb]), Surface::Cmux);
         assert!(plan.is_err(), "{verb} is also a cmux scope");
+        assert!(!OWN_HELP_SCOPES.contains(verb), "{verb} is also a cmux scope with its own help");
+        #[cfg(unix)]
+        assert!(
+            early_unix_scope(&strings(&[verb, "x"])).is_none(),
+            "{verb} is an early cmux scope"
+        );
+    }
+    // Leo, 2026-11-29: "cmux and acpmux need to be able to talk to each other there should
+    // plenty of aliases and stuff". The engine verbs agents reach for at the top level.
+    for verb in ["last", "wait", "new", "ensure", "bg", "resolve", "who-else", "pending", "notices"]
+    {
+        assert!(TOP_LEVEL_ENGINE_VERBS.contains(&verb), "`cmux {verb}` is not an engine verb");
     }
 }
 

@@ -796,8 +796,58 @@ const JSON_AFTER_SCOPE: &[&str] = &["acp", "harness", "chats", "board", "care", 
 /// Session-engine verbs that also answer as a plain top-level `cmux` word: `cmux send` is
 /// `cmux agent send` and `cmux inbox` is the engine's team inbox, one command grammar under
 /// both names (Leo, 2026-11-25: "start renaming more things out of acpmu and into just plain
-/// cmux"). A word here must not be a cmux scope or app verb; `cli_tests` checks it.
-pub(crate) const TOP_LEVEL_ENGINE_VERBS: &[&str] = &["send", "inbox"];
+/// cmux"; 2026-11-29: "cmux and acpmux need to be able to talk to each other there should
+/// plenty of aliases and stuff"). So every engine root word that names no cmux scope or app
+/// verb is here: `cmux last X`, `cmux wait X`, `cmux bg list`, `cmux resolve LINK`, `cmux
+/// who-else`, the same as `acpmux …` and `cmux agent …` (they answered "unknown resource
+/// scope" before). A word here must not be a cmux scope or app verb; `cli_tests` checks it.
+/// The words cmux already owns (`open`, `ls`, `session`, `history`, `search`, `task`,
+/// `machine`, …) keep cmux's meaning; their engine form stays `cmux agent WORD`.
+pub(crate) const TOP_LEVEL_ENGINE_VERBS: &[&str] = &[
+    "send",
+    "inbox",
+    "new",
+    "ensure",
+    "wait",
+    "last",
+    "pending",
+    "retry",
+    "continue",
+    "compare",
+    "race",
+    "fork-run",
+    "dispatch",
+    "resolve",
+    "who-else",
+    "notices",
+    "bg",
+    "briefs",
+    "bead",
+    "channel",
+    "listen",
+    "deliver",
+    "ledger",
+    "scorecard",
+    "pr-wait",
+    "gh-read",
+    "run-ask",
+    "exec-router",
+    "machine-auth",
+    "preset",
+    "defaults",
+    "archive",
+    "unarchive",
+    "restore",
+    "resume-here",
+    "open-tab",
+    "forum",
+    "memory",
+    "watch",
+    "trigger",
+    "worktree",
+    "group",
+    "succeed",
+];
 
 /// `cmux --json <scope> …` for a scope `main` routes by its first word: the
 /// leading `--json` moves to just after the scope word (to the end for `host`
@@ -830,7 +880,9 @@ pub(crate) fn hoist_leading_json(args: &mut Vec<String>) {
         let end = args.iter().position(|w| w == "--").unwrap_or(args.len());
         args.insert(end, "--json".to_owned());
     } else if only_json
-        && (JSON_AFTER_SCOPE.contains(&scope.as_str()) || agent_runs_in_acpmux(rest))
+        && (JSON_AFTER_SCOPE.contains(&scope.as_str())
+            || TOP_LEVEL_ENGINE_VERBS.contains(&scope.as_str())
+            || agent_runs_in_acpmux(rest))
     {
         // acpmux's global `--json`, right after the scope word: never after a verb whose
         // trailing words are another program's (`acp gh pr list`).
