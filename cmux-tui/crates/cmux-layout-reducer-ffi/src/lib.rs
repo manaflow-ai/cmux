@@ -223,6 +223,12 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 serde_json::to_vec(&sidebar_list_rules::respond(&request))
                     .map_err(|_| ERR_INVALID)?
             }
+            b"sidebar_model" => {
+                use cmux_layout_reducer::sidebar_model;
+                let request: sidebar_model::Request =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_model::respond(request)).map_err(|_| ERR_INVALID)?
+            }
             b"sidebar_row_layout" => {
                 use cmux_layout_reducer::sidebar_row_layout;
                 let request: sidebar_row_layout::Request =
@@ -262,6 +268,13 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 let request: sidebar_layout_engine::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
                 serde_json::to_vec(&sidebar_layout_engine::respond(&request))
+                    .map_err(|_| ERR_INVALID)?
+            }
+            b"sidebar_layout_fold" => {
+                use cmux_layout_reducer::sidebar_layout_fold;
+                let request: sidebar_layout_fold::Request =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_layout_fold::respond(&request))
                     .map_err(|_| ERR_INVALID)?
             }
             b"sidebar_section_customization" => {
