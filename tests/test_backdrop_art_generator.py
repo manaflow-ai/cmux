@@ -76,20 +76,25 @@ class BackdropArtGeneratorTests(unittest.TestCase):
         lightest = render.luminance(render.measure(night, "left")["lightest"])
         self.assertGreater(lightest, 0.9)
 
-    def test_the_build_writes_every_works_record_and_leaves_a_current_file_alone(self):
-        # BackdropArtEntriesPlugin runs this on every build; the records are not in git.
+    def test_the_build_writes_the_enum_and_every_works_record_and_leaves_a_current_file_alone(self):
+        # BackdropArtEntriesPlugin runs this on every build; the enum and the records are not in git.
         works = json.loads(GENERATOR.MANIFEST.read_text())["works"]
         script = ART / "generate_backdrop_art.py"
         with tempfile.TemporaryDirectory() as out:
             subprocess.run([sys.executable, "-I", str(script), "--entries-out", out], check=True)
+            enum = Path(out) / GENERATOR.SWIFT_NAME
             path = Path(out) / GENERATOR.ENTRIES_NAME
             text = path.read_text()
+            cases = enum.read_text()
             for work in works:
                 self.assertIn(f"case .{GENERATOR.case_name(work['id'])}: BackdropArtEntry(", text)
-            os.utime(path, (1, 1))
+                self.assertIn(f"    case {GENERATOR.case_name(work['id'])} = \"{work['id']}\"\n", cases)
+            for written in (enum, path):
+                os.utime(written, (1, 1))
             subprocess.run([sys.executable, "-I", str(script), "--entries-out", out], check=True)
-            self.assertEqual(path.stat().st_mtime, 1, "an unchanged file is not rewritten")
-            self.assertEqual(sorted(os.listdir(out)), [GENERATOR.ENTRIES_NAME])
+            for written in (enum, path):
+                self.assertEqual(written.stat().st_mtime, 1, f"an unchanged {written.name} is not rewritten")
+            self.assertEqual(sorted(os.listdir(out)), sorted([GENERATOR.SWIFT_NAME, GENERATOR.ENTRIES_NAME]))
 
 
 if __name__ == "__main__":
