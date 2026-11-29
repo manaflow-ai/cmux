@@ -89,6 +89,9 @@ fi
 [[ "${IOSFFI:-}" == true ]] && args+=(--ios-ffi)
 [[ "${FMT:-}" == true ]] || args+=(--no-fmt)
 if [[ "${CLIPPY:-}" == true && -n "${CLIPPY_CHANGED:-}" && -s "$CLIPPY_CHANGED" ]]; then
+  # 20 of the job's 65 minutes (autofix-clippy.sh, CMUX_AUTOFIX_CLIPPY_BUDGET_S): a warm whole-workspace pass took
+  # 16 (run 46256141765), a cold one outran the job; past it clippy is left and the other repairs still land.
+  CMUX_AUTOFIX_CLIPPY_BUDGET_S="${CMUX_AUTOFIX_CLIPPY_BUDGET_S:-1200}" \
   "${CMUX_BASE_AUTOFIX_CLIPPY:-$here/autofix-clippy.sh}" --affected "$repo" <"$CLIPPY_CHANGED" \
     || echo "left: cargo clippy --fix failed (see the job log)"
 fi
