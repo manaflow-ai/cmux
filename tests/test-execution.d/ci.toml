@@ -322,6 +322,10 @@ path = "tests/test_ci_fleet_test_products.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_fleet_vs_base.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_fork_runner_routing.py"
 lane = "linux-guard"
 
@@ -1123,6 +1127,10 @@ path = "tests/test_ci_rust_workspaces_land_head.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_rust_workspaces_reads_past_post_merge.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_same_head_job.py"
 lane = "linux-guard"
 
@@ -1259,6 +1267,10 @@ lane = "linux-guard"
 path = "tests/test_ci_swiftpm_prefetch_shared_cache.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_swiftpm_prefetch_shared_cache.py"
+
+[[test]]
+path = "tests/test_ci_tailnet_oidc_identity_scope.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_target_graph.py"
@@ -1447,10 +1459,6 @@ reason = "Unit tests of scripts/ci/workflow_start_lint.py, the lint cmux-next-gu
 
 [[test]]
 path = "tests/test_ci_workflow_step_id_grep_guarded.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_tailnet_oidc_identity_scope.py"
 lane = "linux-guard"
 
 [[test]]
