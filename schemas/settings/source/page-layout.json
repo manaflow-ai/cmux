@@ -333,6 +333,7 @@
               "agentPane.display.detail", "agentPane.display.sendPop", "agentPane.display.sendScrollsToTop", "agentPane.display.compactShortTurns",
               "agentPane.display.statusVerbs.mode", "agentPane.display.statusVerbs.custom", "agentPane.display.liveLineTokens",
               "agentPane.display.streaming", "agentPane.display.thinking.shimmer", "agentPane.display.thinking.shimmerPeriod", "agentPane.display.thinking.shimmerBand",
+              "agentPane.display.thinking.shimmerSteps",
               "agentPane.display.thinking.jumpButton", "agentPane.display.thinking.glyphSize",
               "agentPane.needsYou.enabled", "agentPane.display.finishSound", "agentPane.showMachineLoadWarnings",
               "agentPane.display.unreadBanner"
