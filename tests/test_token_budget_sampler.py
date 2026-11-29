@@ -1,4 +1,5 @@
 import csv
+import datetime as dt
 import importlib.util
 import os
 import pathlib
@@ -73,12 +74,51 @@ class SampleTests(unittest.TestCase):
             del os.environ["GH_TOKEN"]
 
 
+class SummaryTests(unittest.TestCase):
+    def write(self, tmp, rows):
+        path = os.path.join(tmp, "s.csv")
+        with open(path, "w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=MODULE.FIELDS)
+            writer.writeheader()
+            writer.writerows(rows)
+        return path
+
+    def test_peak_dry_minute_and_first_burst_per_bucket(self):
+        reset = 1_795_881_313  # 2026-11-28 15:55:13Z
+        opened = reset - 3600
+        rows = []
+        for i in range(0, 1200, 5):  # 20 minutes of reads, from the window's opening
+            used = min(5000, i * 5)
+            stamp = dt.datetime.fromtimestamp(opened + i, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            rows.append({"time": stamp, "remaining": 5000 - used, "used": used, "limit": 5000, "reset": reset})
+        rows.append({"time": "bad", "remaining": 1, "used": 1, "limit": 5000, "reset": reset})
+        with tempfile.TemporaryDirectory() as tmp:
+            summary_file = os.path.join(tmp, "summary.md")
+            path = self.write(tmp, rows)
+            (hour,) = MODULE.hours([path])
+            self.assertEqual(MODULE.summary([path], summary_file), 0)
+            table = pathlib.Path(summary_file).read_text(encoding="utf-8")
+        self.assertEqual(hour["window"], "2026-11-28T14:55:13Z")
+        self.assertEqual(hour["peak_used"], 5000)
+        self.assertEqual(hour["dry_after_min"], 16.7)
+        self.assertEqual(hour["minutes_at_zero"], 3.2)
+        self.assertEqual(hour["first_5_min_used"], 1500)
+        self.assertIn("| 2026-11-28T14:55:13Z | 5000 | 5000 | 16.7 |", table)
+
+    def test_empty_series_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(MODULE.summary([self.write(tmp, [])], None), 1)
+
+
 class WorkflowTests(unittest.TestCase):
-    def test_dispatch_only_and_bounded(self):
+    def test_hourly_and_dispatch_only_and_bounded(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("on:\n  workflow_dispatch:", text)
-        for trigger in ("schedule:", "push:", "pull_request", "workflow_run:"):
+        self.assertIn("on:\n  schedule:\n    - cron: '7 * * * *'\n  workflow_dispatch:", text)
+        for trigger in ("push:", "pull_request", "workflow_run:"):
             self.assertNotIn(trigger, text)
+        # A scheduled run is one sampler for less than an hour, so runs never overlap under the concurrency group.
+        self.assertIn("github.event_name == 'schedule' && '[\"a\"]'", text)
+        self.assertIn("inputs.minutes || '58'", text)
         self.assertIn("timeout-minutes: 130", text)
         self.assertIn("cancel-in-progress: false", text)
         self.assertIn("permissions:\n      contents: read", text)

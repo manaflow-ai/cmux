@@ -1048,6 +1048,55 @@ class DeadLabelRescueTests(unittest.TestCase):
         self.rescue(actions)
         self.assertEqual(actions.calls, [("force-cancel", 500), ("rerun", 500)])
 
+    SEED_POOLS = {"_dead": {"blacksmith-6vcpu-macos-15": "2026-11-28T12:55:00Z"},
+                  "linux": "blacksmith-2vcpu-ubuntu-2404", "macos_15": "blacksmith-6vcpu-macos-15"}
+    SEED = {"status": "queued", "runner_name": None, "created_at": ago(70),
+            "labels": ["blacksmith-6vcpu-macos-15"], "name": "seed"}
+
+    def scheduled_runs(self) -> FakeActions:
+        runs = [{"id": 30, "status": "queued", "event": "schedule", "name": "Seed SwiftPM manifests",
+                 "created_at": ago(70), "run_attempt": 1},
+                {"id": 31, "status": "queued", "event": "pull_request", "name": "CI", "created_at": ago(70)},
+                {"id": 32, "status": "queued", "event": "schedule", "name": "Nightly build", "created_at": ago(70)},
+                {"id": 33, "status": "queued", "event": "schedule", "name": "Dev build", "created_at": ago(70)},
+                {"id": 34, "status": "queued", "event": "schedule", "name": "Cloud image promote",
+                 "created_at": ago(70)},
+                {"id": 35, "status": "in_progress", "event": "schedule", "name": "Sweep", "created_at": ago(70)}]
+        running = {**self.SEED, "status": "in_progress", "runner_name": "bs-1"}
+        jobs = {30: [self.SEED], 31: [self.SEED], 32: [self.SEED], 33: [self.SEED], 34: [self.SEED],
+                35: [self.SEED, running]}
+        return FakeActions(None, runs, jobs)
+
+    def test_a_scheduled_run_queued_on_a_dead_pooled_macos_label_is_re_run_once(self) -> None:
+        actions = self.scheduled_runs()
+        self.rescue(actions, self.SEED_POOLS)
+        # Only the scheduled seed: a PR run would queue on the same dead label again, nightly, dev and promote runs
+        # are protected, and a run with a running job is never cut.
+        self.assertEqual(actions.calls, [("force-cancel", 30), ("rerun", 30)])
+
+    def test_scheduled_dead_labels_need_a_mark_and_no_variable_naming_them(self) -> None:
+        self.assertEqual(switch.scheduled_dead_labels(self.SEED_POOLS, minutes=5), {"blacksmith-6vcpu-macos-15": 5})
+        self.assertEqual(switch.scheduled_dead_labels(self.SEED_POOLS, {"blacksmith-6vcpu-macos-15"}), {})
+        self.assertEqual(switch.scheduled_dead_labels({"macos_15": "blacksmith-6vcpu-macos-15"}), {})
+        self.assertEqual(switch.scheduled_dead_labels({"_dead": {"blacksmith-16vcpu-ubuntu-2404": "x"}}), {})
+
+    def test_a_listing_that_is_incomplete_leaves_a_scheduled_run_alone(self) -> None:
+        actions = self.scheduled_runs()
+        before = actions.jobs
+
+        def jobs(run_id: int, attempt: int | None = None) -> list[dict]:
+            if run_id == 30:
+                raise switch.GitHubError("incomplete (100 of 140 jobs)")
+            return before(run_id, attempt)
+
+        actions.jobs = jobs  # type: ignore[method-assign]
+        self.rescue(actions, self.SEED_POOLS)
+        self.assertEqual(actions.calls, [])
+
+    def test_the_seed_workflow_skips_while_its_label_is_marked_dead(self) -> None:
+        text = (ROOT / ".github/workflows/seed-swiftpm-manifests.yml").read_text(encoding="utf-8")
+        self.assertIn("!contains(toJSON(fromJSON(vars.RUNNER_POOLS || '{}')._dead), 'blacksmith-6vcpu-macos-15')", text)
+
     def test_a_macos_label_is_never_rescued(self) -> None:
         # MACOS_RUNNER_* variables, which no pool step moves, can still name it.
         self.assertNotIn("blacksmith-6vcpu-macos-26",
@@ -1317,6 +1366,23 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(probe["runs-on"].endswith("|| matrix.label }}"))
         # Unless every probe started, the run ends itself, so a queued probe frees the group.
         self.assertIn("if: always() && steps.switch.outputs.all_started != 'true'", self.text)
+
+    def test_stuck_probe_cancel_outlasts_a_spent_workflow_token_hour(self) -> None:
+        # Run 46225681488 (2026-11-29): the workflow token's hour was spent, its reset 965 s away,
+        # past the job's 900 s wait, so the lone force-cancel failed main. It falls back to the
+        # route App's pool, then waits the reset out inside a job timeout that covers an hour.
+        document = yaml.safe_load(self.text)
+        watch = document["jobs"]["watch"]
+        step = next(s for s in watch["steps"] if s.get("name") == "End this run's stuck probe")
+        self.assertEqual(step["env"]["SWITCH_TOKEN"], "${{ steps.switch-token.outputs.token }}")
+        run = step["run"]
+        first, fallback, wait = (run.index(part) for part in (
+            'GH_BUDGET_WAIT_ATTEMPTS=1 gh api -X POST "$CANCEL_PATH" && exit 0',
+            'GH_TOKEN="$SWITCH_TOKEN" GH_BUDGET_WAIT_ATTEMPTS=1 gh api -X POST "$CANCEL_PATH" && exit 0',
+            'GH_BUDGET_WAIT_MAX_SECONDS=3600 gh api -X POST "$CANCEL_PATH"'))
+        self.assertLess(first, fallback)
+        self.assertLess(fallback, wait)
+        self.assertGreaterEqual(watch["timeout-minutes"], 40 + 60)
 
     def test_watch_runs_off_blacksmith_and_passes_every_switched_variable(self) -> None:
         # Its own bounded selector, never a single label: on 2026-11-03 the literal
@@ -1604,6 +1670,60 @@ class ReadTokenTests(unittest.TestCase):
                 self.assertNotIn("runners-token", json.dumps(other.get("env", {})), other.get("name"))
         [spill] = [s for s in steps if s.get("id") == "spill-tooling"]
         self.assertIn("f95bc766b1fc840ab8817e4d9bb61348a2084b07", spill["with"]["ref"])
+
+
+class SpentPoolWatchTests(unittest.TestCase):
+    """A watch whose read pool is spent waits for the reset, or stops, instead of re-asking every POLL_SECONDS."""
+
+    START = dt.datetime(2026, 11, 28, 15, 37, tzinfo=dt.timezone.utc)
+
+    def run_watch(self, reset_minutes: float | None, *, recover: bool = False) -> tuple[str, int, list[float], list[str]]:
+        import email.message
+        import urllib.error
+        clock = [self.START]
+        pauses: list[float] = []
+        logs: list[str] = []
+        asked = [0]
+        api = switch.GitHub("bot", "manaflow-ai/cmux")
+
+        def send(method: str, path: str, data: bytes | None, token: str) -> dict:
+            asked[0] += 1
+            if recover and clock[0] >= self.START + dt.timedelta(minutes=reset_minutes or 0):
+                return {"jobs": [{"name": switch.probe_job_name("lbl"), "status": "in_progress",
+                                  "created_at": switch.iso(self.START), "started_at": switch.iso(clock[0])}]}
+            headers = email.message.Message()
+            if reset_minutes is not None:
+                headers["x-ratelimit-remaining"] = "0"
+                headers["x-ratelimit-reset"] = str(int(
+                    (self.START + dt.timedelta(minutes=reset_minutes)).timestamp()))
+            raise urllib.error.HTTPError(path, 403, "Forbidden", headers, None)  # type: ignore[arg-type]
+
+        def sleep(seconds: float) -> None:
+            pauses.append(seconds)
+            clock[0] += dt.timedelta(seconds=seconds)
+
+        api._send = send  # type: ignore[method-assign]
+        outcome, _ = switch.wait_for_probe(api, 1, 1, 5, ["lbl"], now=lambda: clock[0], sleep=sleep,
+                                           log=logs.append)
+        return outcome, asked[0], pauses, logs
+
+    def test_pool_spent_past_the_deadline_asks_once(self) -> None:
+        # Run 46160799649: reset after the 10 min watch ended; 42 refused reads before, one now.
+        outcome, asked, pauses, logs = self.run_watch(14.8)
+        self.assertEqual((outcome, asked, pauses), ("unknown", 1, []))
+        self.assertIn("nothing is asked again", logs[0])
+
+    def test_pool_spent_until_inside_the_deadline_waits_for_the_reset(self) -> None:
+        outcome, asked, pauses, _ = self.run_watch(4, recover=True)
+        self.assertEqual(outcome, "started")
+        self.assertEqual(asked, 2)
+        self.assertGreater(pauses[0], 200)
+
+    def test_any_other_refusal_still_retries_every_poll(self) -> None:
+        outcome, asked, pauses, _ = self.run_watch(None)
+        self.assertEqual(outcome, "unknown")
+        self.assertGreater(asked, 10)
+        self.assertEqual(set(pauses), {switch.POLL_SECONDS})
 
 
 if __name__ == "__main__":
