@@ -14,7 +14,8 @@ fn script(via: Option<&str>) -> CreatedBy {
 fn agent() -> CreatedBy {
     CreatedBy {
         kind: CreatorKind::Agent,
-        session: Some("lead-session".into()),
+        session: Some("sub-session".into()),
+        lead: Some("lead-session".into()),
         host: Some("origin-host".into()),
         ..Default::default()
     }
@@ -42,7 +43,8 @@ fn pinned_over_cap_create_writes_one_event() {
     assert_eq!(rows[0]["live"], 8);
     assert_eq!(rows[0]["max"], 8);
     assert_eq!(rows[0]["why"], "pinned past max_lanes");
-    assert_eq!(rows[0]["createdBy"]["session"], "lead-session");
+    assert_eq!(rows[0]["createdBy"]["session"], "sub-session");
+    assert_eq!(rows[0]["lead"], "lead-session");
     assert_eq!(rows[0]["createdBy"]["host"], "origin-host");
     assert_eq!(rows[0]["name"], "pinned");
 }

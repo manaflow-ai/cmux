@@ -107,6 +107,8 @@ pub fn event(
         "max": max,
         "sessionId": id,
         "name": name,
+        // Who owns the bypass in NOW: the launching session's lead (its tree's root).
+        "lead": by.lead.as_deref().or(by.session.as_deref()),
     })
 }
 

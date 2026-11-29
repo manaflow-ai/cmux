@@ -75,7 +75,12 @@ fn stamped(meta: Option<&Value>) -> Option<CreatedBy> {
     let fits =
         |id: &Option<String>| id.as_ref().is_none_or(|id| !id.is_empty() && id.len() <= MAX_ID);
     let via = by.via.as_deref().is_none_or(|v| v == VIA_SSH);
-    (fits(&by.workspace) && fits(&by.session) && fits(&by.host) && fits(&by.process) && via)
+    (fits(&by.workspace)
+        && fits(&by.session)
+        && fits(&by.host)
+        && fits(&by.process)
+        && fits(&by.lead)
+        && via)
         .then_some(by)
 }
 
@@ -104,7 +109,10 @@ impl Hub {
             return located(named(CreatorKind::Person), None);
         }
         let by = match c.caller.and_then(|id| Some((id, self.session_meta_by_id(id)?))) {
-            Some((id, m)) => agent(id, &m),
+            Some((id, m)) => {
+                let lead = self.lineage_of(&m).map_or_else(|| id.to_owned(), |l| l.root);
+                CreatedBy { lead: Some(lead), ..agent(id, &m) }
+            }
             None => named(CreatorKind::Script),
         };
         located(by, c.launcher.as_ref())

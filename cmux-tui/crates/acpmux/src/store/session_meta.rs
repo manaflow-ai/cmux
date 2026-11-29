@@ -710,6 +710,10 @@ pub struct CreatedBy {
     /// daemon (`hub/workaround_ledger.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
+    /// For an `agent`: the root of `session`'s tree (`Hub::lineage_of`), `session` itself for a
+    /// root: the lead a bypass is owned by (RFD 0220's NOW row).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead: Option<String>,
 }
 
 #[derive(
