@@ -85,6 +85,7 @@ pub fn strip(r: &StripRequest) -> Strip {
         } else if let Some(active) = active
             && r.count > 1
         {
+            // fleet-only-ok: a layout result (slots too narrow, so the bar packs around the active one), not a setting; ported from the Swift profile bar.
             compact = true;
             let rest = r.compact_minimum.max((room - r.slot) / (count - 1.0));
             widths = (0..r.count).map(|i| if i == active { r.slot } else { rest }).collect();
