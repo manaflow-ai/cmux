@@ -10,8 +10,8 @@
 //! the person's own machine (`link/start_chat_cli/pick.rs` `reuse`), and this rule follows it.
 //!
 //! The agent VM is the person's own chat VM (made by the signed-in person when the list names
-//! them, not made for something else: [`super::made_for_other_than_chat`]) that takes work now
-//! or after a resume. Among those, a running one comes before a paused one (the start resumes
+//! them, not made for something else: `chat_start.rs` `made_for_other_than_chat`) that takes
+//! work now or after a resume. Among those, a running one comes before a paused one (the start resumes
 //! it). Then the most recently used, and the machine id breaks a tie, so the same list always
 //! picks the same VM and two chats in a row share one. If the person has none, the chat gets a
 //! new VM, which then becomes the agent VM. If one is still being made, the chat starts here
@@ -20,8 +20,8 @@
 use cmux_json::JsonGet as _;
 use serde_json::Value;
 
-use super::super::cloud_start_chat::Machine;
-use super::{last_used, made_for_other_than_chat, usable_vms};
+use super::super::super::cloud_start_chat::Machine;
+use super::super::{last_used, made_for_other_than_chat, usable_vms};
 
 /// The statuses of a VM that takes work now: running or on its way up.
 const OPEN: &[&str] = &["running", "starting", "provisioning"];

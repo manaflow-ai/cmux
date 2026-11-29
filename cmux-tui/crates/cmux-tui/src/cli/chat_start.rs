@@ -1471,7 +1471,6 @@ fn usage_failure(error: &UsageError, output: OutputMode) -> i32 {
     super::app::failure("usage.invalid", &format!("cmux: {}\n{USAGE}", error.0), output, 2)
 }
 
-mod agent_vm;
 mod auto_place;
 mod dry_run;
 pub(super) mod hybrid_start;
