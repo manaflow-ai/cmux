@@ -758,9 +758,11 @@ const PARAGRAPH = Array.from(
 
 /// Pastes PARAGRAPH on the prompt and waits for its card (`card`).
 /// Pastes a 601-line build log into the inline prompt: its card of first lines over "Pasted text ·
-/// 601 lines" (composer/TextAttachmentCard.tsx), with Keep as .txt on it.
+/// 601 lines" (composer/TextAttachmentCard.tsx), with Keep as .txt on it. Inline is the right-click's
+/// pick: Attachments at Top is the default (Leo 2026-11-25, #55723: one place for an attachment).
 async function pasteBuildLog(ctx: PlayContext) {
   const view = ctx.document.defaultView!;
+  view.cmuxAcpmuxComposer?.({ attachmentView: "inline" });
   const data = new view.DataTransfer();
   const log = Array.from({ length: 600 }, (_, index) => `[build] step ${index + 1}: compiling module ${index + 1}`);
   data.setData("text/plain", ["Ran a command, read a file", ...log].join("\n"));
@@ -836,7 +838,6 @@ export default agentPaneEntry({
     "agent-session/acpmux/conversation/icons.tsx#Clock",
     "agent-session/acpmux/ComposerPickers.tsx#ComposerPickers",
     "agent-session/acpmux/ComposerPickers.tsx#Picker",
-    "agent-session/acpmux/FastToggle.tsx",
     // The `/` menu's Fast row (slash-menu-fast-on, slash-menu-fast-off).
     "agent-session/acpmux/BoltIcon.tsx#BoltIcon",
     "agent-session/acpmux/ComposerContext.tsx#ComposerContext",
@@ -1209,10 +1210,10 @@ export default agentPaneEntry({
       },
     },
     // Leo (2026-11-01): "bro this is a TERRIBLE text preview we need to do better for these text
-    // type attachments' previews". In the default inline view the paste is a small page of its first
-    // lines in the prompt's line (composer/TextAttachmentCard.tsx), never its name underlined.
+    // type attachments' previews". In the inline view the paste is a small page of its first lines in
+    // the prompt's line (composer/TextAttachmentCard.tsx), never its name underlined.
     "text-pasted-inline": {
-      note: "A 601-line paste in the default inline view: a card of its first lines, faded, over Pasted text · 601 lines, after the typed words.",
+      note: "A 601-line paste in the inline view (Attachments Inline): a card of its first lines, faded, over Pasted text · 601 lines, after the typed words.",
       ready: { draft: "Why does the build fail? " },
       snapshot: chat(finished),
       play: async (ctx) => {
@@ -3202,7 +3203,7 @@ export default agentPaneEntry({
       },
     },
     "slash-fork-side-always-listed": {
-      note: "Play: in a chat that cannot fork right now (no fork served here, no finished turn yet), /fork and /side are both still listed (cmux#65863: /fork read \"No matching commands\"); sending one says why.",
+      note: 'Play: in a chat that cannot fork right now (no fork served here, no finished turn yet), /fork and /side are both still listed (cmux#65863: /fork read "No matching commands"); sending one says why.',
       snapshot: chat([user("hello", 2)], { canFork: false, commands: [] }),
       play: async (ctx) => {
         await ctx.click({ selector: "[contenteditable='true']" });
@@ -3500,6 +3501,23 @@ export default agentPaneEntry({
         title: "Switching harness",
         switching: { harness: "codex", name: "Codex", phase: "starting" },
       }),
+    },
+    "model-switching-menu": {
+      note: "Play: the same switch to Codex, its menu opened: the rail's Codex tab is selected and lists Codex's models, none of them checked, the harness the chip names (cmux#66540: the chip read Codex over Claude Code's tab with Opus 5.5 checked).",
+      snapshot: chat(finished, {
+        harness: "claude",
+        model: "claude-opus-5-5",
+        title: "Switching harness",
+        switching: { harness: "codex", name: "Codex", phase: "starting" },
+      }),
+      play: async (ctx) => {
+        await ctx.click(MODEL_BUTTON);
+        await ctx.waitFor(
+          () =>
+            ctx.document.querySelector('.acpmux-cols-tab[aria-label="Codex"][aria-selected="true"]') !== null &&
+            ctx.document.querySelector(".acpmux-cols [role=listbox] [role=option]") !== null,
+        );
+      },
     },
     "access-menu": {
       note: "A Claude chat's mode menu is Claude Code's own: Mode, then Auto (Recommended), Manual, Accept edits, Plan and Bypass permissions with their descriptions and keys 1 to 5, tight rows, the accent check on the chosen one. The button is the mode's symbol and its name, no pill at rest. Manual is hovered with a neutral wash; Bypass keeps only its check.",
