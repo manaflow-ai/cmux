@@ -1029,7 +1029,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                     self.warmItemHook?()
                 }
                 self.warmBatches += 1
-                guard !self.warmQueue.isEmpty else { return }
+                // The gate stays shut until the next frame after every pass, one that emptied the
+                // queue too: a refill later in this frame (a prefetch batch's layouts come back on
+                // the main queue at any moment) waits for that frame, not a second pass with a
+                // fresh budget in this one.
                 self.warmScheduled = true
                 self.warmFrame { [weak self] in
                     self?.warmScheduled = false
