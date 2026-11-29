@@ -330,8 +330,14 @@ class Loop:
         self.started = now_ms()
         self.watch = Watcher()
         self.launches = []  # Popen of every launch-ready this run started
+        # console-session.sh runs the app as the console user, who may not be this runner's user. mkdtemp's 0700 dir and a
+        # home the app cannot write left it binding no socket: step 73f0f7a4's seed got "control socket never answered"
+        # (Errno 2, no socket file). launch-ready.sh opens both to 0777 for the same reason.
         self.sock_dir = tempfile.mkdtemp(prefix="dlc.", dir="/tmp")
+        os.chmod(self.sock_dir, 0o777)
         self.home = os.path.join(self.out, "home")
+        os.makedirs(self.home, exist_ok=True)
+        os.chmod(self.home, 0o777)
         os.makedirs(os.path.join(self.out, "logs"), exist_ok=True)
         self.app = None
 
@@ -465,9 +471,11 @@ class Loop:
         if os.path.exists(sock):
             os.unlink(sock)
         p, outp, _, pid = self.launch("prime", 40)
-        seed = subprocess.run(["/usr/bin/python3", "-I", "scripts/measure/launch-ready-seed.py", sock, "--windows", "1",
+        # In the app's session too, as launch-ready.sh runs its seed: the socket is the console user's.
+        seed = subprocess.run(["scripts/ci/frame-pacing/console-session.sh", "/usr/bin/python3", "-I",
+                               os.path.join(self.repo, "scripts/measure/launch-ready-seed.py"), sock, "--windows", "1",
                                "--workspaces", "1", "--front", "tab", "--stay"], cwd=self.repo, capture_output=True,
-                              text=True, timeout=180)
+                              text=True, timeout=180, env=dict(os.environ, GITHUB_WORKSPACE=self.repo))
         with open(os.path.join(self.out, "logs", "seed.out"), "w") as f:
             f.write(seed.stdout + seed.stderr)
         # The terminal tab the seed left in front, read while the priming app still runs: every quit leaves it in front
