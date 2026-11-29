@@ -110,6 +110,9 @@ const replyEvidence = (exec: Exec) =>
         // The turn runs as a claude session on the Chief's own acpmux (its own home), not the machine's: a turn that
         // starts and never ends leaves its reason there, in the session list and that daemon's log.
         "echo '== the Chief acpmux: sessions, daemon log, panics'; H=/home/cmux/.cmux/chief/acpmux; timeout 20 runuser -u cmux -- env ACPMUX_HOME=$H /opt/cmux/current/bin/acpmux ls -a -w --machine local 2>&1 | tail -c 2500; tail -n 100 $H/daemon.log 2>/dev/null | tail -c 7000; tail -n 5 $H/panics.jsonl 2>/dev/null | tail -c 1500",
+        // A Claude that starts and never speaks leaves its stderr and its own system lines in the session's event log;
+        // machine-auth prints which logins the agents get (names and verdicts, never a value).
+        "echo '== the Chief sessions: event log tails, logins'; for f in /home/cmux/.cmux/chief/acpmux/sessions/*/events/*.ndjson; do echo \"-- $f\"; tail -n 25 \"$f\" | cut -c1-500; done 2>/dev/null | tail -c 9000; timeout 20 runuser -u cmux -- env ACPMUX_HOME=/home/cmux/.cmux/chief/acpmux /opt/cmux/current/bin/acpmux machine-auth 2>&1 | tail -c 2000",
         "echo '== traces'; d=/home/cmux/.cmux/mux/optchat/traces; ls -lt $d 2>/dev/null | head -5; f=$(ls -t $d 2>/dev/null | head -n 1); [ -n \"$f\" ] && tail -c 3000 \"$d/$f\"",
       ].join("; "),
     ),
