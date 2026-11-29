@@ -16,7 +16,7 @@
 //! POST   /v1/snapshots/{id}/fork      same body as create (image ignored)
 //! GET    /v1/host                     capacity for placement: memory budget, machines by state, slots, disk, draining
 //! POST   /v1/host/drain               {deadline_ms?}: refuse new work, write every machine to disk (reboot prep)
-//! POST   /v1/host/undrain             take work again (a reboot undrains on its own)
+//! POST   /v1/host/undrain             take work again (the drain outlives a reboot)
 //! GET    /healthz                     (no token)
 //! /v1/vms..., /v1/templates...        cmux-platform's own-host contract (ownhost.rs)
 //! ```
@@ -118,7 +118,6 @@ impl From<VmdError> for ApiError {
             VmdError::InvalidState { .. } => Self(StatusCode::CONFLICT, "invalid_state", msg),
             VmdError::InvalidInput(_) => Self(StatusCode::BAD_REQUEST, "invalid_input", msg),
             VmdError::HostFull(_) => Self(StatusCode::SERVICE_UNAVAILABLE, "host_full", msg),
-            VmdError::Draining => Self(StatusCode::SERVICE_UNAVAILABLE, "host_draining", msg),
             VmdError::Backend(_) => Self(StatusCode::INTERNAL_SERVER_ERROR, "backend", msg),
         }
     }

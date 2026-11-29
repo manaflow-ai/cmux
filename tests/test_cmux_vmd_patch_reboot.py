@@ -124,6 +124,17 @@ class PatchRebootTest(unittest.TestCase):
         self.assertIn("POST /v1/host/undrain", fake.calls)
         self.assertFalse(self.rebooted())
 
+    def test_undrain_after_the_reboot_only_undrains(self) -> None:
+        fake = FakeVmd(CLEAN)
+        try:
+            r = self.run_script(fake, "--undrain", flag=True)
+        finally:
+            fake.close()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("POST /v1/host/undrain", fake.calls)
+        self.assertNotIn("POST /v1/host/drain", fake.calls)
+        self.assertFalse(self.rebooted())
+
     def test_nothing_due_touches_nothing(self) -> None:
         fake = FakeVmd(CLEAN)
         try:

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # patch-reboot.sh: take a cmux-vmd host's kernel patch without losing a machine.
 #
-#   patch-reboot.sh [--apt] [--force] [--dry-run] [--url URL] [--token-file PATH] [--deadline-ms N]
+#   patch-reboot.sh [--apt] [--force] [--dry-run] [--undrain] [--url URL] [--token-file PATH] [--deadline-ms N]
 #
 # 1. --apt first installs pending package upgrades (apt-get full-upgrade, noninteractive).
 # 2. A reboot is due when /var/run/reboot-required exists or the newest installed kernel
@@ -10,8 +10,9 @@
 #    `draining` in its capacity and skips the host), then writes every machine in memory to disk.
 # 4. Reboot only when the drain left nothing in memory and nothing failed. Otherwise it undrains
 #    and exits 1, so a machine that would not write out is never lost to the reboot.
-# 5. After the reboot the daemon undrains on its own: the drain marker holds the boot id of the
-#    boot that drained, and a new boot id ends it. Each machine resumes from disk on its next guest call.
+# 5. The drain marker (<root>/draining) outlives the reboot, so the host takes nothing new until
+#    an operator checks it and runs `patch-reboot.sh --undrain`. Each machine resumes from disk
+#    on its next guest call.
 #
 # --dry-run: say what it would do (the drain check included), drain nothing, reboot nothing.
 # Exit: 0 rebooting or nothing due, 1 drain incomplete (undrained, no reboot), 2 usage or daemon unreachable.
@@ -20,7 +21,7 @@ set -euo pipefail
 URL="http://127.0.0.1:7070"
 TOKEN_FILE="/etc/cmux-vmd/token"
 DEADLINE_MS=300000
-APT=0 FORCE=0 DRY=0
+APT=0 FORCE=0 DRY=0 UNDRAIN=0
 
 die() { echo "patch-reboot: $*" >&2; exit "${2:-2}"; }
 say() { echo "patch-reboot: $*"; }
@@ -30,6 +31,7 @@ while [ $# -gt 0 ]; do
     --apt) APT=1 ;;
     --force) FORCE=1 ;;
     --dry-run) DRY=1 ;;
+    --undrain) UNDRAIN=1 ;;
     --url) URL="$2"; shift ;;
     --token-file) TOKEN_FILE="$2"; shift ;;
     --deadline-ms) DEADLINE_MS="$2"; shift ;;
@@ -70,6 +72,12 @@ if [ "${PATCH_REBOOT_LIB:-0}" = 1 ]; then return 0 2>/dev/null || exit 0; fi
 
 [ -r "$TOKEN_FILE" ] || die "token file $TOKEN_FILE unreadable"
 TOKEN="$(tr -d '[:space:]' < "$TOKEN_FILE")"
+
+if [ "$UNDRAIN" = 1 ]; then
+  api POST /v1/host/undrain >/dev/null || die "undrain failed at $URL"
+  say "undrained; taking machines again"
+  exit 0
+fi
 
 if [ "$APT" = 1 ]; then
   if [ "$DRY" = 1 ]; then say "would run apt-get update && apt-get full-upgrade"
