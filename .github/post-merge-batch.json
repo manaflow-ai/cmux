@@ -134,7 +134,8 @@
     "rust-workspaces": {
       "workflow": "rust-workspaces.yml",
       "paths": [],
-      "jobs": {"workspace": "workspace"}
+      "jobs": {"workspace": "workspace"},
+      "root_probe": "workspace"
     },
     "web": {
       "workflow": "ci-web.yml",
@@ -671,6 +672,8 @@
         "schemas/sidebar-item-info/vectors.json",
         "schemas/sidebar-drag-geometry/vectors.json",
         "schemas/sidebar-region-layout/vectors.json",
+        "schemas/sidebar-row-rules/vectors.json",
+        "schemas/sidebar-drag-geometry/vectors.json",
         "backend/catalog/cloud-relay-operations.json",
         "Packages/Shared/CmuxScreenKit/Sources/CCmuxScreenKit/include/cmux_screen_kit.h",
         "schemas/settings/source/notifications.json",
@@ -683,7 +686,8 @@
         "schemas/settings/source/row-facts.json",
         "schemas/settings/source/samples.json",
         "schemas/window-registry/vectors.json",
-        "scripts/ci/cmux-next-daemon-tests.sh"
+        "scripts/ci/cmux-next-daemon-tests.sh",
+        "schemas/window-registry-store/vectors.json"
       ],
       "jobs": {"conformance": "seven-language live conformance", "packages": "${{ matrix.language }} package", "consumers": "${{ matrix.language }} consumer", "rust-msrv": "Rust SDK MSRV (1.88)", "code-mode": "code-mode MCP cancellation"}
     },
