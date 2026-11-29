@@ -335,7 +335,7 @@ pub(crate) struct ClientRegistry {
     #[cfg(unix)]
     pub(super) agent_sessions: agent_session_attach::AgentSessions,
     pub(crate) snapshot_viewers: terminal_snapshot::SnapshotViewers,
-    pub(super) apps: crate::apps::AppsSlot,
+    pub(crate) apps: crate::apps::AppsSlot,
     /// The local Tasks owner link of the routed `tasks` namespace (tasks_link.rs).
     pub(crate) tasks: crate::tasks_link::TasksLink,
     /// Script sessions by connection (`script-*`, crate::scripts).
@@ -478,6 +478,7 @@ impl ClientRegistry {
             ClientRecord {
                 transport,
                 native_vm_kind: None,
+                owner_phone: None,
                 connected_at: Instant::now(),
                 name: None,
                 kind: None,
@@ -1190,6 +1191,10 @@ impl ClientRegistry {
                 .clients
                 .iter()
                 .map(|(client, record)| {
+                    // What it declared in `set-client-info` and the daemon kept, sorted:
+                    // e.g. whether a phone opted into `agent-cli-hybrid-v1`/`-v2`.
+                    let mut capabilities = record.capabilities.iter().collect::<Vec<_>>();
+                    capabilities.sort();
                     json!({
                         "client": client,
                         "transport": record.transport.as_str(),
@@ -1217,6 +1222,7 @@ impl ClientRegistry {
                             })
                         }).collect::<Vec<_>>(),
                         "self": *client == requesting_client,
+                        "capabilities": capabilities,
                     })
                 })
                 .collect::<Vec<_>>()

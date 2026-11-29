@@ -370,6 +370,7 @@ impl Peer {
             return Err(self.unreachable_error());
         }
         let peer: &Self = self;
+        // retry-prompt-ok: the label of this automatic wait (it reconnects by itself); it asks the person for nothing.
         Patience::new(format!("{} to reconnect", self.name), wait)
             .quiet()
             .spaced(Duration::from_millis(50), Duration::from_millis(500))
@@ -972,6 +973,9 @@ impl Peer {
             "health": health,
             "healthAt": health_at,
             "paths": paths, "linkStats": link_stats,
+            // It re-arms a moved session's waits (`server/bg_rearm.rs`): rebalance moves a
+            // session with running waits only to a peer that does.
+            "bgRearm": self.lists(crate::server::bg_rearm::FEATURE),
             // The ping bar: null while the link is down or before its first pong.
             "quality": if link.is_ready() { self.with_quality(|q| q.view()) } else { Value::Null },
             "received": self.received.split(),

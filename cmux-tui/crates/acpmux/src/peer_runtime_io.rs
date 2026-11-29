@@ -120,7 +120,7 @@ impl Peer {
                 continue;
             };
             let delay = if redial_now { Duration::ZERO } else { delay };
-            match self.wait_backoff(delay).await {
+            match self.wait_backoff_after(delay, backoff.failures()).await {
                 BackoffWait::Done => {}
                 // The network that failed before the sleep may take a moment to come back: the
                 // next attempts are quick ones again.
@@ -202,6 +202,11 @@ impl Peer {
                 // What this build reads (`server/client_features.rs`): the peer sends a gated
                 // notification only once it is listed.
                 crate::server::client_features::FIELD: crate::server::client_features::own()}}});
+        // The ABI hello (`abi_hello.rs`): this build's revision, the oldest it still speaks, and
+        // its build id. The far daemon refuses one it shares no revision with, typed.
+        if let Some(meta) = hello.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut) {
+            crate::abi_hello::stamp(meta);
+        }
         // This Mac lends the peer its GitHub login (`hub/github_owner.rs` on the peer).
         if self.github_broker() {
             hello.set_path(&["_meta", "acpmux", "githubBroker"], json!(true));
@@ -290,8 +295,9 @@ impl Peer {
         let (via, opened) = match first {
             Ok(opened) => opened,
             Err(error) => {
-                // No path opened: the network, not a slow peer (`SilenceBudget::dial_struggled`).
-                self.with_silence(SilenceBudget::dial_struggled);
+                // No path opened: the network, not a slow peer, unless other links heard frames
+                // meanwhile (`SilenceBudget::dial_struggled`).
+                self.with_silence(|b| b.dial_struggled(crate::peer_link::frames_heard()));
                 return Err(error);
             }
         };
@@ -463,6 +469,9 @@ impl Peer {
                 init
             })
             .await?;
+            // A far daemon from before the range check answers any hello: this side refuses one
+            // it shares no ABI with, typed, so the link's error names which side to update.
+            crate::protocol::range::check_reply(&init, "the peer daemon")?;
             let v = init
                 .pointer("/_meta/acpmux/version")
                 .and_then(Value::as_str)
@@ -680,7 +689,7 @@ impl Peer {
         if silence > was {
             tracing::info!(peer = %self.name, "silence budget {}s (was {}s; a link dropped for silence opened again: the peer is slow, not gone)", silence.as_secs(), was.as_secs());
         } else if silence < was {
-            tracing::info!(peer = %self.name, "silence budget {}s (was {}s; the redial failed first: the network was gone, not the peer slow)", silence.as_secs(), was.as_secs());
+            tracing::info!(peer = %self.name, "silence budget {}s (was {}s; the redial failed first and no other link heard a frame: the network was gone, not the peer slow)", silence.as_secs(), was.as_secs());
         }
         // The first read's gap is the connect, not an answer.
         if let Some(heard) = &heard {
@@ -788,7 +797,7 @@ impl Peer {
                 if replacing.is_some() && silent < cap {
                     silence_due = Some(now + (cap - silent));
                 } else {
-                    self.with_silence(|b| b.dropped(now));
+                    self.with_silence(|b| b.dropped(now, crate::peer_link::frames_heard()));
                     break Err(self.deadline_passed(format!(
                         "peer stopped answering ({}s without a frame)",
                         silent.as_secs()
@@ -798,6 +807,8 @@ impl Peer {
         }
         // Time this daemon kept the loop from reading is not the peer's silence (`ReaderHeld`).
         let mut reader = crate::peer_link::ReaderHeld::default();
+        // The starvation meter runs while this loop does (`peer_starved.rs`).
+        let _starved = crate::peer_starved::watch();
         // The stamped pings still out and when each left, on the runtime's clock, so their pongs
         // time the link's round trip (`peer_link_quality.rs`). Bounded: the oldest goes first.
         let mut pinged: std::collections::VecDeque<(Vec<u8>, tokio::time::Instant)> =
@@ -872,6 +883,12 @@ impl Peer {
         // Each chat's last row this link heard, which the peer's patches apply to
         // (`peer_row_patch.rs`): the peer forgets what it sent at each `initialize`, so this does too.
         let mut held_rows = crate::peer_row_patch::HeldRows::default();
+        // Attach baselines and live presence are ordered on this reader, not on the tasks
+        // awaiting replies. A late attach cannot replace a live snapshot already read.
+        let _ = self
+            .notices
+            .send((self.name.clone(), self.generation, PeerNotice::PresenceReset { link }))
+            .await;
         // A reply to this daemon's request: a watch list's (`watch_key`) is published here, before
         // the next frame is read.
         macro_rules! watch_reply {
@@ -1015,7 +1032,7 @@ impl Peer {
                         continue;
                     }
                     if request_probe {
-                        self.with_silence(SilenceBudget::probe_dropped);
+                        self.with_silence(|b| b.probe_dropped(crate::peer_link::frames_heard()));
                     }
                     break Err(self.deadline_passed(match probe_cause {
                         Some(why) => why,
@@ -1072,7 +1089,10 @@ impl Peer {
                 ended = &mut handshake, if !handshake_ended => {
                     handshake_ended = true;
                     match ended {
-                        Ok(Err(e)) => break Err(format!("handshake failed: {}", e.message)),
+                        Ok(Err(e)) => break Err(format!(
+                            "handshake failed: {}",
+                            crate::protocol::range::describe(&e)
+                        )),
                         Err(e) => break Err(format!("handshake failed: {e}")),
                         Ok(Ok(())) if !self.link().is_ready() => {
                             // The stale-token path sends its reason before it returns.
@@ -1117,7 +1137,7 @@ impl Peer {
                         }
                         Err(e) => {
                             let now = tokio::time::Instant::now();
-                            self.with_silence(|b| b.dropped(now));
+                            self.with_silence(|b| b.dropped(now, crate::peer_link::frames_heard()));
                             break Err(self.deadline_passed(format!("peer stopped answering, and a replacement did not open ({e})")));
                         }
                     }
@@ -1137,6 +1157,9 @@ impl Peer {
                     let now = tokio::time::Instant::now();
                     // A gap this daemon made by not reading teaches the budget nothing.
                     let gap = heard.as_ref().map_or_else(|| std::mem::take(&mut frame_gap), Heard::take_gap).min(reader.reading());
+                    // Nor a gap this process was starved through (`peer_starved.rs`).
+                    let starved_now = std::time::Instant::now();
+                    let gap = gap.saturating_sub(crate::peer_starved::global().within(starved_now, gap));
                     let (was, silence) = self.with_silence(|b| {
                         let was = b.current();
                         b.answered_after(gap, now);
@@ -1154,9 +1177,12 @@ impl Peer {
                     // meanwhile wait unread. cosmic-gray at load 100 dropped 493 links in 3 h for
                     // 6 to 19 s of such "silence".
                     let late = now.saturating_duration_since(due);
-                    if silent.saturating_sub(late) >= silence {
+                    // Nor the time this process was starved over the silence, tick by tick: each
+                    // tick a little late sums past a 2 s floor (`peer_starved.rs`).
+                    let starved = crate::peer_starved::global().within(starved_now, silent);
+                    if crate::peer_starved::past_budget(silent, late, starved, silence) {
                         out_of_silence!(silent, silence, now);
-                    } else if replacing.is_none() && silent.saturating_sub(late) >= timings.replace_at(silence) {
+                    } else if replacing.is_none() && crate::peer_starved::past_budget(silent, late, starved, timings.replace_at(silence)) {
                         replace_early!(silent, silence, now);
                     } else {
                         // The next deadline: the replace setting's while no replacement dials,
@@ -1205,6 +1231,7 @@ impl Peer {
                     wake_probe = None;
                     request_probe = false;
                     self.with_link(|l| l.heard(crate::store::now_ms()));
+                    crate::peer_link::heard_frame();
                     let (text, compressed) = match frame {
                         tokio_tungstenite::tungstenite::Message::Text(t) => {
                             self.received.add(t.len(), t.len());
@@ -1225,7 +1252,7 @@ impl Peer {
                         Frame::Close(_) => break Err("peer closed the connection".to_owned()),
                         Frame::Pong(payload) => {
                             if let Some(at) = pinged.iter().position(|(stamp, _)| *stamp == *payload) {
-                                let sent = pinged.drain(..=at).last().map(|(_, sent)| sent);
+                                let sent = pinged.drain(..=at).next_back().map(|(_, sent)| sent);
                                 if let Some(sent) = sent {
                                     self.with_quality(|q| q.pong(sent.elapsed()));
                                 }
@@ -1290,6 +1317,20 @@ impl Peer {
                                 continue;
                             };
                             let reply = match error { Some(e) => Err(e), None => Ok(result.unwrap_or(Value::Null)) };
+                            if let Ok(page) = &reply
+                                && let Some(params) = attach_presence_baseline(page)
+                            {
+                                let mut params = params;
+                                params.as_object_mut().map(|object| object.insert(
+                                    crate::hub::presence::BASELINE_MARKER.into(), Value::Bool(true),
+                                ));
+                                let notice = PeerNotice::Notification {
+                                    method: method::MUX_PRESENCE.to_owned(), params, link,
+                                };
+                                if self.notices.send((self.name.clone(), self.generation, notice)).await.is_err() {
+                                    break Ok(LinkEnd::Stopped);
+                                }
+                            }
                             // A watch sent with `initialize` waits for the handshake to read that
                             // reply, and the changes after it wait with it (`paged`).
                             if self.pipelined_key.lock_or_recover().as_deref() == Some(key.as_str()) {
@@ -1508,7 +1549,7 @@ impl Peer {
                             }
                             Ok(Err(e)) => break Err(e.to_string()),
                             Err(_) => {
-                                self.with_silence(SilenceBudget::probe_dropped);
+                                self.with_silence(|b| b.probe_dropped(crate::peer_link::frames_heard()));
                                 break Err(self.deadline_passed(stopped_reading(wait)));
                             }
                         }
@@ -1648,4 +1689,13 @@ async fn pending_or<F: std::future::Future + Unpin>(fut: &mut Option<F>) -> F::O
         Some(fut) => fut.await,
         None => std::future::pending().await,
     }
+}
+
+/// Only the first snapshot on a link supplies an attach baseline. Later live frames win,
+/// including a withdrawal read before an older attach reply reaches its waiting task.
+fn attach_presence_baseline(page: &Value) -> Option<Value> {
+    let note = page.get("presence")?;
+    note.get("sessionId")?.as_str()?;
+    note.get("participants")?.as_array()?;
+    Some(note.clone())
 }

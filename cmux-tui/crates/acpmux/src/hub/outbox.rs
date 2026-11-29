@@ -145,6 +145,18 @@ pub struct Delivery {
     /// well. Cleared when the hub refuses it outright (`server/outbox.rs` `relay_attempt`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay_post: Option<crate::mesh::OutMessage>,
+    /// No post of [`Self::relay_post`] can be at the hub: every one so far failed before it left
+    /// this daemon (`HubError::never_reached`), and it is saved false before any post that might
+    /// not. Only then may a copy go to its machine directly (`server/mesh_direct.rs`). False for a
+    /// record saved before the field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub relay_unreached: bool,
+    /// A direct copy may have reached its machine (`server/mesh_direct.rs`): saved before it goes,
+    /// and from then on only the direct path tries it again, under the same key, which the far
+    /// daemon runs once; the hub is never posted it. Cleared when the direct attempt provably
+    /// did not run it (no circuit, or the far daemon refused before it ran).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub direct_maybe: bool,
     /// Delivered to a peer's session, and not yet seen in that peer's journal after a later
     /// link: the machine may have lost it with its disk (a session moved to a fresh machine,
     /// a VM back on an older snapshot). Every link of the peer that comes up gives back its
@@ -225,6 +237,12 @@ fn is_zero_u32(n: &u32) -> bool {
     *n == 0
 }
 
+/// `request`'s `_meta.acpmux.KEY`, read without the allocations of [`Value::pointer`], which
+/// every delivery paid on every change (2026-11-28, 63% of the hot thread on a control plane).
+fn acpmux_meta<'a>(request: &'a Value, key: &str) -> Option<&'a Value> {
+    request.get("_meta")?.get("acpmux")?.get(key)
+}
+
 impl Delivery {
     /// Whether it is the record of a message this daemon posted to the mesh hub, a team one or
     /// a direct `HOST/NAME` send (`record_mesh_origin`): bookkeeping, never a delivery.
@@ -239,11 +257,24 @@ impl Delivery {
     }
 
     pub fn prompt_id(&self) -> &str {
-        self.request.pointer("/_meta/acpmux/promptId").and_then(Value::as_str).unwrap_or_default()
+        acpmux_meta(&self.request, "promptId").and_then(Value::as_str).unwrap_or_default()
     }
 
     pub fn projection_only(&self) -> bool {
-        self.request.pointer("/_meta/acpmux/forwardProjection").is_some()
+        acpmux_meta(&self.request, "forwardProjection").is_some()
+    }
+
+    /// When a sweep of [`Book::changed`] can next change it: it lapses open on its peer, or
+    /// ages out settled. `u64::MAX`: never on its own (it waits; only a change moves it).
+    fn sweep_due(&self) -> u64 {
+        if self.open_on_peer {
+            self.created_at.saturating_add(OPEN_ON_PEER_FOR_MS)
+        } else if self.settled() {
+            let keep = if self.is_team_receipt() { 7 * KEEP_SETTLED_MS } else { KEEP_SETTLED_MS };
+            self.updated_at.saturating_add(keep)
+        } else {
+            u64::MAX
+        }
     }
 
     /// A message (not a projection intent, which keeps its own schedule) past [`RETRY_FOR_MS`]
@@ -436,6 +467,14 @@ struct Book {
     dirty: BTreeSet<String>,
     /// The counters every change here moves (`outbox_stats.rs`).
     stats: super::outbox_stats::Counters,
+    /// The soonest any delivery can lapse or age out ([`Delivery::sweep_due`]): until then a
+    /// change does not walk every delivery for that. 0: the next change sweeps.
+    sweep_at: u64,
+    /// Changes left before a settled class can pass its count bound (`outbox_cap.rs`): a
+    /// change settles at most the one delivery it touched, so none can before this many.
+    cap_room: usize,
+    /// Whole walks of the deliveries for the bounds in this launch (`stress/outbox.rs`).
+    sweeps: u64,
 }
 
 /// Distinct destinations and pins of unfinished messages. Both keep a link alive when a
@@ -509,6 +548,14 @@ impl OutboxState {
         let mut book = self.book();
         book.pending_targets = None;
         book.deliveries.extend(saved.deliveries);
+        // Every delivery read in: the next change sweeps them all.
+        (book.sweep_at, book.cap_room) = (0, 0);
+        // A file over the bounds is rewritten within them now, not at the first change a day on.
+        let trimmed = book.cap_settled() > 0;
+        if trimmed {
+            // The cut goes to `outbox.json` itself, not a journal line (a drop is not a change a journal can say).
+            self.disk.lock().unwrap_or_else(|e| e.into_inner()).snapshot_next = true;
+        }
         book.stats = super::outbox_stats::read(path, crate::store::now_ms());
         // Attachments come back from beside the file; ones no waiting delivery names go.
         let dir = attachments_dir(path);
@@ -531,7 +578,7 @@ impl OutboxState {
         let pending = book.deliveries.values().filter(|d| !d.settled()).cloned().collect();
         // A journal left over is folded into the snapshot now, so the files read alone by an
         // older daemon hold everything.
-        if saved.journal_bytes > 0 {
+        if saved.journal_bytes > 0 || trimmed {
             let change = book.changed();
             drop(book);
             self.save(change);
@@ -561,6 +608,12 @@ impl OutboxState {
         }
         let change = self.book().changed();
         self.save(change);
+    }
+
+    /// Whole walks of the deliveries for the bounds in this launch (`stress/outbox.rs`).
+    #[cfg(test)]
+    pub(crate) fn sweeps(&self) -> u64 {
+        self.book().sweeps
     }
 
     fn book(&self) -> std::sync::MutexGuard<'_, Book> {
@@ -625,7 +678,7 @@ impl OutboxState {
             !d.is_team_receipt()
                 && d.prompt_id() == prompt_id
                 && d.target == delivery.target
-                && d.request.pointer("/_meta/acpmux/forwardProjection").is_some() == scoped
+                && d.projection_only() == scoped
                 && (!scoped
                     || (d.caller == delivery.caller
                         && projected_message(d) == projected_message(&delivery)))
@@ -637,7 +690,7 @@ impl OutboxState {
         }
         book.deliveries.insert(delivery.id.clone(), delivery.clone());
         book.dirty.insert(delivery.id.clone());
-        let change = book.changed();
+        let change = book.changed_one(&delivery.id);
         (delivery, change, true)
     }
 
@@ -771,6 +824,8 @@ impl OutboxState {
             resends: 0,
             resent_at: 0,
             relay_post: None,
+            relay_unreached: false,
+            direct_maybe: false,
             open_on_peer: false,
             pin: None,
             proof: None,
@@ -779,8 +834,8 @@ impl OutboxState {
             created_at: now,
             updated_at: now,
         });
+        let change = book.changed_one(&key);
         book.dirty.insert(key);
-        let change = book.changed();
         drop(book);
         self.save(change);
         let in_memory = self.path.lock().unwrap_or_else(|e| e.into_inner()).is_none();
@@ -884,7 +939,7 @@ impl OutboxState {
             let _ = failed.send(d.clone());
         }
         book.dirty.insert(id.to_owned());
-        Some((book.changed(), ran))
+        Some((book.changed_one(id), ran))
     }
 
     /// [`Outbox::update`], answering whether the change is on disk, and waiting for that: a
@@ -1224,40 +1279,6 @@ fn read_saved(path: &Path) -> Saved {
     }
 }
 
-impl Book {
-    /// Counts a change and drops what settled long ago; returns the change's number.
-    fn changed(&mut self) -> u64 {
-        self.pending_targets = None;
-        let now = crate::store::now_ms();
-        for d in self.deliveries.values_mut().filter(|d| d.open_lapsed(now)) {
-            tracing::warn!(delivery = %d.id, target = %d.target, "an open delivery lapsed; failed");
-            let before = (d.state, d.attempts);
-            d.fail_open(OPEN_LAPSED.to_owned());
-            self.stats.note_change(
-                before,
-                d.state,
-                d.attempts,
-                d.created_at,
-                d.error.as_deref(),
-                now,
-            );
-            crate::attach::strip(&mut d.request);
-            d.updated_at = now;
-            // The journal gets its failed state too, not only the next snapshot.
-            self.dirty.insert(d.id.clone());
-        }
-        self.deliveries.retain(|_, d| {
-            // Team bodies/receipts live at the hub for seven days; retain their origin
-            // for that entire lifetime, including owner sends with no caller session.
-            let keep = if d.is_team_receipt() { 7 * KEEP_SETTLED_MS } else { KEEP_SETTLED_MS };
-            // Open on its peer is not settled for this: kept until it closes or lapses.
-            !d.settled() || d.open_on_peer || now.saturating_sub(d.updated_at) < keep
-        });
-        self.changes += 1;
-        self.changes
-    }
-}
-
 /// The folder beside `outbox.json` (at `path`) that keeps waiting deliveries' attachments.
 fn attachments_dir(path: &Path) -> PathBuf {
     path.with_file_name("outbox-attachments")
@@ -1356,6 +1377,12 @@ fn projected_message(d: &Delivery) -> Option<&Value> {
     d.request.pointer("/_meta/acpmux/forwardProjection/messageId")
 }
 
+#[path = "outbox_cap.rs"]
+mod cap;
+#[path = "outbox_sweep.rs"]
+mod sweep;
+pub use cap::{MAX_SETTLED, MAX_SETTLED_RECEIPTS};
+
 #[cfg(test)]
 #[path = "outbox_model_tests.rs"]
 mod model_tests;
@@ -1364,7 +1391,7 @@ mod model_tests;
 mod tests {
     use super::*;
 
-    fn delivery(n: usize) -> Delivery {
+    pub(super) fn delivery(n: usize) -> Delivery {
         let now = crate::store::now_ms();
         Delivery {
             id: format!("d-{n}"),
@@ -1379,6 +1406,8 @@ mod tests {
             resends: 0,
             resent_at: 0,
             relay_post: None,
+            relay_unreached: false,
+            direct_maybe: false,
             open_on_peer: false,
             pin: None,
             proof: None,
@@ -1993,6 +2022,8 @@ mod tests {
             resends: 0,
             resent_at: 0,
             relay_post: None,
+            relay_unreached: false,
+            direct_maybe: false,
             open_on_peer: false,
             pin: None,
             proof: None,

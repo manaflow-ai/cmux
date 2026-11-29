@@ -82,6 +82,19 @@ fn a_background_shell_is_rewritten_into_a_daemon_task_start() {
     }
 }
 
+/// The rewritten start names the Bash call it came from, so the process registry lists the
+/// daemon's task under that call and the transcript's row and the task are one.
+#[cfg(unix)]
+#[test]
+fn a_rewritten_start_names_its_tool_call() {
+    let input = json!({"tool_name": "Bash", "tool_use_id": "toolu_01ABC", "tool_input": {
+        "command": "npm run dev", "run_in_background": true}});
+    let words = argv(&rewritten(&input, Route::Direct));
+    let at = words.iter().position(|w| w == "--tool-call").expect("--tool-call");
+    assert_eq!(words[at + 1], "toolu_01ABC");
+    assert!(at < words.iter().position(|w| w == "--").unwrap(), "{words:?}");
+}
+
 /// The second refusal (221 in 24 h): a follow that never ends, in the foreground. It is
 /// rewritten too, with why, so `process start` can say it.
 #[cfg(unix)]
@@ -431,4 +444,25 @@ fn a_slow_foreground_shell_goes_to_the_background() {
     assert!(command.ends_with("'--slow' 'a Rust test run' '--' 'cargo test'"), "{command}");
     assert_eq!(decide(&foreground("git status"), None, &cli()), None);
     assert_eq!(decide(&foreground("git status"), Some(Route::Direct), &cli()), None);
+}
+
+/// cmux#65869: every lead `Bash` call's PreToolUse answer read the pause-policy file, and on a Mac
+/// its `/home/...` path is an automount whose stat took about 20 ms per call (p50; 44 ms max),
+/// the main part of acpmux's tool round trip over terminal Claude Code. Only a call the parked
+/// waiter would take (a foreground long `sleep`) reads it now; that one still does, every time.
+#[test]
+fn only_a_parkable_sleep_reads_the_pause_policy() {
+    let home = tempfile::tempdir().unwrap();
+    let reads = || crate::parked_wait::POLICY_READS.with(std::cell::Cell::get);
+    let pre = |command: &str| {
+        json!({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "toolu_9",
+            "cwd": "/work/app", "tool_input": {"command": command}})
+    };
+    let before = reads();
+    for command in ["git status", "cargo build", "sleep 2", "ls -la /tmp"] {
+        let _ = answer(home.path(), "s1", pre(command));
+    }
+    assert_eq!(reads(), before, "a call the waiter never takes reads no policy file");
+    let _ = answer(home.path(), "s1", pre("sleep 600"));
+    assert_eq!(reads(), before + 1, "a parkable sleep still reads the policy");
 }

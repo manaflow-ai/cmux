@@ -36,6 +36,8 @@ pub mod first_party_dir;
 #[cfg(all(test, unix))]
 mod fork_tests;
 mod lock_rank;
+#[cfg(unix)]
+pub(crate) mod machine_state_push;
 pub mod remote_host;
 /// The cloud conversations proxy; its own crate, re-exported at the old path.
 pub use cmux_tui_cloud_conversations as cloud_conversations;
@@ -166,8 +168,14 @@ pub use cmux_tui_platform::platform;
 #[cfg(unix)]
 use cmux_tui_platform::process_identity;
 pub use cmux_tui_platform::process_resources;
+mod protocol_key;
 pub mod server;
+mod server_protocol;
 pub mod session_state_import;
+mod socket_path;
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+mod starter;
+mod tree_wire;
 // The terminal host's wire is its own crate (cmux-remote and acpmux build without this one).
 pub use cmux_terminal_host_protocol::{net_keepalive, terminal_host, terminal_host_protocol};
 pub mod terminal_host_runtime;
@@ -182,7 +190,7 @@ pub use agent_hooks::{
     AGENT_HOOK_MANIFEST_VERSION, AGENT_HOOK_PRODUCER_ID, LIVE_MESSAGE_CHARS, LIVE_PROMPT_CHARS,
     agent_hook_event_starts_session, agent_hook_event_starts_turn, agent_hook_journal_ingress,
     agent_hook_live_fields, agent_hook_live_prompt, agent_hook_live_reply,
-    stamp_agent_hook_observed_now,
+    stamp_agent_hook_observed_at, stamp_agent_hook_observed_now,
 };
 pub use agent_status::AgentStatus;
 pub use browser::{BrowserFailure, TRANSPORT_SAFE_CAPTURE_MEGAPIXELS, normalize_url};

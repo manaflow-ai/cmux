@@ -34,6 +34,7 @@ use super::super::customize::pr::Http;
 use super::super::{GlobalArgs, OutputMode, wire};
 
 /// How long one preview request may take.
+// timeout: one preview HTTP request; past it the preview says it failed and the verb can be retried.
 const PREVIEW_DEADLINE: std::time::Duration = std::time::Duration::from_secs(15);
 
 pub(super) const VERBS: &[&str] = &[
@@ -658,6 +659,9 @@ impl Apps for CliApps<'_> {
     }
 
     fn install(&self, reference: &str) -> Result<Value, String> {
+        // The App Store's consent card (its scopes) commits only on the person's click; say so,
+        // or the setup sits silent while the card waits (ask-b6bc62ad66).
+        eprintln!("{}", extension_wait_notice(reference));
         self.cmux(&["apps", "install", reference])
     }
 
@@ -669,6 +673,14 @@ impl Apps for CliApps<'_> {
         // No cmux running is fine: it reads the layers when it starts.
         let _ = self.cmux(&["ext", "reload"]);
     }
+}
+
+/// What `cmux setup install` prints before an extension's install, which waits
+/// for the person on the App Store's consent card in cmux.
+pub(super) fn extension_wait_notice(reference: &str) -> String {
+    format!(
+        "Installing extension {reference}: confirm it on the App Store card in cmux (it waits for you)."
+    )
 }
 
 /// A repo checked out at one commit, in a folder of its own that goes away

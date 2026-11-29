@@ -29,14 +29,14 @@ import UIKit
                       quietStatus: QuietStatusGate(delay: delay))
     }
 
-    /// A cached frame wins over the skeleton in every state; the skeleton is
-    /// only for a terminal never opened on this phone.
-    @Test func theCachedFrameNeverGivesWayToTheSkeleton() {
+    /// A cached frame wins in every state; a terminal never opened on this phone draws
+    /// nothing over its own surface, never a skeleton.
+    @Test func theCachedFrameWinsAndThereIsNoSkeleton() {
         #expect(TerminalConnectingView.content(hasLastFrame: true, showsPlaceholder: true) == .lastFrame)
         #expect(TerminalConnectingView.content(hasLastFrame: true, showsPlaceholder: false) == .lastFrame)
-        #expect(TerminalConnectingView.content(hasLastFrame: false, showsPlaceholder: true) == .skeleton)
+        #expect(TerminalConnectingView.content(hasLastFrame: false, showsPlaceholder: true) == .nothing)
         #expect(TerminalConnectingView.content(hasLastFrame: false, showsPlaceholder: false) == .nothing)
-        // The Mac's pushed screen text stands in for the skeleton, never over a frame or live rows.
+        // The Mac's pushed screen text draws where there is no frame, never over a frame or live rows.
         #expect(TerminalConnectingView.content(hasLastFrame: false, showsPlaceholder: true, hasScreenText: true) == .screenText)
         #expect(TerminalConnectingView.content(hasLastFrame: true, showsPlaceholder: true, hasScreenText: true) == .lastFrame)
         #expect(TerminalConnectingView.content(hasLastFrame: false, showsPlaceholder: false, hasScreenText: true) == .nothing)
@@ -111,11 +111,12 @@ import UIKit
         quiet.ingest(.connection(.reattaching(mac: "Mac Studio")))
         #expect(quiet.connectionLine == nil, "nothing for the first 10 s")
 
-        let model = makeModel(delay: .milliseconds(60))
+        // A gate already past its bound shows at once, on this actor: no timer to race a loaded
+        // main actor (CI ran a 60 ms gate past a 5 s wait while other suites drew frames).
+        let model = makeModel(delay: .zero)
         model.ingest(.connection(.attached))
         model.ingest(.connection(.reattaching(mac: "Mac Studio")))
-        #expect(model.connectionLine == nil)
-        try await Task.sleep(for: .milliseconds(300))
+        #expect(model.quietStatus.isShown)
         #expect(model.connectionLine == nil, "a reattach says nothing, however long (Leo 2026-11-22)")
         // Retries keep the first instant; a failure after them reads plainly.
         model.ingest(.connection(.failed(message: "daemon channel closed")))
