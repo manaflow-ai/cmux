@@ -244,6 +244,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             /scripts/cmux-next/base-autofix-push-preflight.sh
+            .gitmodules
           sparse-checkout-cone-mode: false
 
       # A read-only token of the push App, so the rulesets' current_user_can_bypass answers for the App that pushes.
@@ -1508,7 +1509,7 @@ jobs:
         with:
           name: base-autofix-own-exports
           path: ${{ runner.temp }}/base-autofix-own-exports.txt
-          retention-days: 14
+          retention-days: 3
           if-no-files-found: error
 
   # When the ghostty gitlink moves, pins its GhosttyKit checksum
