@@ -5,7 +5,13 @@
 # ran the inline block.
 set -euo pipefail
 bin="$RUNNER_TEMP/checks-venv/bin"
-python3 -m venv "$RUNNER_TEMP/checks-venv"
+# A runner whose python3 ships without ensurepip (Debian/Ubuntu without python3-venv, e.g. ovh-3-6 on 11-29) cannot
+# seed pip into a venv. Build the venv without pip, over the system site-packages, and install with the system pip.
+if ! python3 -m venv "$RUNNER_TEMP/checks-venv"; then
+  echo "::warning title=checks preflight::${RUNNER_NAME:-this runner}: python3 -m venv could not seed pip (ensurepip); using the system pip"
+  rm -rf -- "$RUNNER_TEMP/checks-venv"
+  python3 -m venv --without-pip --system-site-packages "$RUNNER_TEMP/checks-venv"
+fi
 "$bin/python" -m pip install --disable-pip-version-check --no-input PyYAML==6.0.3 Pillow==11.3.0
 # Why: docs/ci/cmux-next-workflow-notes.md#note-533
 if ! command -v timeout >/dev/null; then
