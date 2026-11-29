@@ -80,7 +80,8 @@ public final class SidebarPlaceholderGrace {
     public func holdingConnectingLabels(_ sections: [SidebarSection]) -> [SidebarSection] {
         keep(Set(sections.map(\.id)))
         var request = RustSidebarRules.Request("label_plan")
-        (request.statuses, request.quiet_resume) = (sections.map { $0.machine?.status.rawValue }, quietConnect)
+        request.statuses = sections.map { $0.machine?.status.rawValue }
+        request.quiet_resume = quietConnect
         guard let verdicts = RustSidebarRules.call(request)?.verdicts, verdicts.count == sections.count else { return sections }
         return zip(sections, verdicts).map { section, verdict in
             guard var machine = section.machine else { return section }
