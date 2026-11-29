@@ -12,7 +12,13 @@
 import { AcpmuxDirectClient, type EventRecord } from "../direct";
 import { preserveScrollAnchorTop } from "../conversation/scrollAnchor";
 import { turnViewFrom, type TurnView } from "../conversation/turns";
-import { layoutConversation, type AcpmuxRow, type AcpmuxSnapshot, type ConversationLayout } from "../model";
+import {
+  layoutConversation,
+  type AcpmuxRow,
+  type AcpmuxSnapshot,
+  type ConversationLayout,
+  rowFrameKey,
+} from "../model";
 import { acpmuxSendCall } from "../conversation/acpmuxSends";
 import {
   MARK_STEP,
@@ -26,6 +32,7 @@ import { STARTED_LINE_NAMES, withSubagentLines, type DoneLineCache } from "../su
 import { SUBAGENT_STARTED } from "../subagents/subagentRows";
 import { subagentNamed } from "../subagents/subsessions";
 import { checkIntegrity, opensTurn as integrityTurnOpens, type IntegrityRule } from "./integrity";
+import { continuesTurn } from "../turnStart";
 import type { SimScenario, SimStep } from "./script";
 
 /** One drawn row as a probe sees it. */
@@ -111,6 +118,7 @@ export type Violation = {
     | "d-started-lines"
     | "d-action-only"
     | "d-steer-order"
+    | "d-row-key"
     | IntegrityRule;
   step: number;
   at: number;
@@ -410,8 +418,11 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
         if (aboveAt >= 0 && layout.marks)
           probe.toolGap = transcriptGap(layout.marks[aboveAt]!, MARK_STEP) * (layout.scale ?? 1);
       }
-      // The turn's head: its header line, or the first row under its opening row.
-      if (!headAt.has(own) && ((prevDrawn?.opens && prevDrawn.turn === own) || isHeader(row))) {
+      // The turn's head: its header line, or the first row under its opening row. A person's steer typed before
+      // the turn drew anything is a second message stacked under the prompt (compact-steer's user, user,
+      // compaction, worked), not the head: the head is the header drawn under it.
+      const personSteer = continuesTurn(row) && !row.incoming && !row.received;
+      if (!headAt.has(own) && !personSteer && ((prevDrawn?.opens && prevDrawn.turn === own) || isHeader(row))) {
         probe.head = true;
         headAt.set(own, at);
       }
@@ -614,6 +625,17 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
     // MY STEER WENT UNDER IT".
     if (rows.length > 0) drewRows = true;
     else if (drewRows) flag("d-blank", "", "the chat drew no row after it drew some");
+    // (d) two rows the transcript draws under one React key (`rowFrameKey`): React keeps one element for
+    // both, and the other stays painted where it was placed before, over the rows that took its place
+    // (cmux#59809: a second "Worked for" of one background turn drawn across a bullet of the reply).
+    {
+      const keys = new Set<string>();
+      for (const row of rows) {
+        const key = rowFrameKey(row);
+        if (keys.has(key)) flag("d-row-key", row.id, `a second row under the key ${key}`);
+        keys.add(key);
+      }
+    }
     // A prepend (including the first turn's date line appearing after an hour) moves document
     // coordinates. VirtualTranscript holds the first visible row at its old viewport position.
     // Probe from the top so a change below that row still registers as movement.
