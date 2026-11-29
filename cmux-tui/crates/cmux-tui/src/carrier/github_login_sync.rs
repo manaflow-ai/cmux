@@ -432,11 +432,9 @@ fn observe(pinned: Option<&str>) -> (Local, Option<Vec<String>>) {
 }
 
 fn answer(request: &Request) -> Value {
-    let machines: Vec<Value> = request
-        .machines
-        .iter()
-        .map(|machine| {
-            let step = decide(request, machine);
+    let machines: Vec<Value> = plan(request)
+        .into_iter()
+        .map(|step| {
             let mut line = json!({
                 "id": step.id, "action": step.action, "state": step.state, "when": step.when,
             });
