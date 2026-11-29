@@ -319,7 +319,7 @@ final class HostCore: @unchecked Sendable { // crash-allow: mutable fields are r
             channel.write(RemoteWire.line(["id": NSNull(), "ok": false, "error": [
                 "code": "version.incompatible",
                 "message": "no common protocol (host speaks \(RemoteWire.minimumProtocol)...\(RemoteWire.maximumProtocol), daemon \(minimum)...\(maximum))",
-                "details": ["update": update, "min": RemoteWire.minimumProtocol, "max": RemoteWire.maximumProtocol],
+                "details": ["update": update, "min": RemoteWire.minimumProtocol, "max": RemoteWire.maximumProtocol] as [String: Any],
             ] as [String: Any]]))
             channel.close()
             return
