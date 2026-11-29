@@ -516,6 +516,7 @@ async function run(): Promise<Reading> {
       }
     }
     const pageEnd = await page.evaluate(() => performance.now());
+    console.log("TEMP-TV", JSON.stringify(await page.evaluate(() => (globalThis as any).__tv))); // TEMP-TV
     if (RENDERS) {
       const counts = (await page.evaluate(() => (window as any).cmuxAcpmuxDebug?.renders?.() ?? {})) as Record<
         string,

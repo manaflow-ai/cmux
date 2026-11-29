@@ -786,6 +786,7 @@ export function turnViewFrom(
   reuse = Math.min(reuse, reuseAtMost);
   // The first visible turn's line depends on `now`.
   if (reuse > 0 && !firstDateUnchanged(previous!, now)) reuse = 0;
+  { const g = ((globalThis as any).__tv ??= {}); g.calls = (g.calls ?? 0) + 1; if (!previous) g.noPrev = (g.noPrev ?? 0) + 1; else { if (previous.expanded !== expanded) g.expanded = (g.expanded ?? 0) + 1; if (previous.messageBreaks !== messageBreaks) g.breaks = (g.breaks ?? 0) + 1; if (previous.clockOffset !== clockOffset) g.clock = (g.clock ?? 0) + 1; if (previous.agentFamily !== agentFamily) g.family = (g.family ?? 0) + 1; } if (reuse === 0) g.full = (g.full ?? 0) + 1; g.prevTurns = (g.prevTurns ?? 0) + (previous?.starts.length ?? 0); g.reused = (g.reused ?? 0) + reuse; g.rows = (g.rows ?? 0) + rows.length; } // TEMP-TV
   let reusedRows = 0;
   let index: number;
   let lead: number;
