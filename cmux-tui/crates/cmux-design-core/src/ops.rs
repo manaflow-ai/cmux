@@ -40,6 +40,7 @@ pub fn call(op: &str, request: &Value) -> OpResult {
         "menu" => crate::menu::call(name, request),
         "motion" => crate::motion::call(name, request),
         "overlay" => crate::overlay::call(name, request),
+        "popup" => crate::overlay::popup_model::call(name, request),
         "toast" => crate::toast::call(name, request),
         "theme" => crate::theme::call(name, request),
         "tokens" => crate::tokens::call(name, request),
