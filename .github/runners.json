@@ -628,7 +628,7 @@
     "nightly.yml#fixit-handoff": {"class": "portable-checks"},
     "pr-pipeline.yml#mac": {"class": "apple-swift-tests", "picker_followup": "runs-on is cmux-mac on own-branch runs (RFD 0165: no Blacksmith overflow); take it from a picker job's output"},
     "pr-pipeline.yml#mac-fallback": {"class": "apple-swift-tests", "picker_followup": "runs-on is cmux-mac on own-branch runs (RFD 0165: no Blacksmith overflow); take it from a picker job's output"},
-    "swift-linux-packages.yml#mac-fallback": {"class": "apple-swift-tests", "picker_followup": "runs-on reads RUNNER_POOLS.macos_15; take it from a picker job's output"},
+    "swift-linux-packages.yml#mac-fallback-fleet": {"class": "apple-swift-tests", "picker_followup": "runs-on reads RUNNER_POOLS.macos_15; take it from a picker job's output"},
     "accounts-nightly-probe.yml#probe": {"class": "apple-gui", "placement_followup": "runs-on reads vars.CI_SIDE_LANE_RUNNER / CI_LIGHT_LANE_RUNNER directly; take the label from a placement job"},
     "acpmux-harness-parity-nightly.yml#parity-fleet": {"class": "macos-runtime-tests", "picker_followup": "runs-on names a fixed RFD 0185 mac-* label; take it from a picker job's output"},
     "auto-journey.yml#nightly-journal-recovery": {"class": "apple-gui", "placement_followup": "runs-on reads vars.CI_SIDE_LANE_RUNNER / CI_LIGHT_LANE_RUNNER directly; take the label from a placement job"},

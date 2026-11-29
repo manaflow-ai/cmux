@@ -67,6 +67,8 @@ GATEWAY_MAC = frozenset({
     # linux-pickers-gone (gateway) froze them to the label.
     "first-run-setup-check.yml#walk-fleet",
     "nightly-pr-build.yml#swift-fleet",
+    # Fetched the client with fleet_client_fetch.py on cmux-linux: "no route to the controller" (run 46304657035).
+    "swift-linux-packages.yml#mac-fallback-fleet",
 })
 
 MOVED = {
@@ -211,7 +213,10 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         bare = []
         for key, job in jobs():
             uses = [str(s.get("uses", "")) for s in job.get("steps") or [] if isinstance(s, dict)]
-            if any(u.endswith("/.github/actions/fleet-client") for u in uses) and not on_gateway(job) \
+            runs = " ".join(str(s.get("run", "")) for s in job.get("steps") or [] if isinstance(s, dict))
+            # The action or a direct `fleet_client_fetch.py fetch` (run 46304657035 had the direct one on the pool).
+            fetches = any(u.endswith("/.github/actions/fleet-client") for u in uses) or "fleet_client_fetch.py fetch" in runs
+            if fetches and not on_gateway(job) \
                     and "vars.CI_EVAL_STEP_GATEWAY" not in yaml.safe_dump(job.get("runs-on", "")) \
                     and "cmux-linux" in yaml.safe_dump(job.get("runs-on", "")):
                 bare.append(key)

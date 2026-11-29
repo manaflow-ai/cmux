@@ -119,7 +119,7 @@ jobs:
       LISTED_ROWS: ${{ needs.plan.result == 'success' && needs.plan.outputs.listed || '*' }}
       # Mac fallback (Leo, 2026-11-25: "having our mac fleet be able to like... exist as fallbacks if we fucked
       # up logic for linux and whatnot is still fine"): on our own runs a package that fails here is handed to
-      # the mac-fallback job instead of failing this one; a fork's run has no Mac of ours, so it fails here.
+      # the mac-fallback-fleet job instead of failing this one; a fork's run has no Mac of ours, so it fails here.
       MAC_FALLBACK: ${{ github.repository_owner == 'manaflow-ai' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && '1' || '' }}
     defaults:
       run:
@@ -224,7 +224,7 @@ jobs:
       # only when no Linux worker takes it within --spill-after or its Linux run fails for a Linux reason,
       # judged by the classifier the Mac fallbacks use; every spill is logged in /v1/sched/plan and
       # /v1/sched/series. A fork's run, or a run that cannot reach the controller, runs the suites here
-      # and hands its failures to the mac-fallback job below.
+      # and hands its failures to the mac-fallback-fleet job below.
       - name: Fetch the fleet client from the controller
         id: fleet
         if: env.REACHED == '1' && matrix.group == 'listed' && env.MAC_FALLBACK == '1'
@@ -375,7 +375,7 @@ jobs:
             awk -F'\t' '{ printf "| %s | `%s` | %s |\n", $1, $2, $3 }' "$RUNNER_TEMP/linux-failed.tsv"
           } >> "$GITHUB_STEP_SUMMARY"
           while IFS=$'\t' read -r _ package _; do
-            echo "::warning title=linux-fallback::$package failed on Linux; the mac-fallback job reruns it on a Mac"
+            echo "::warning title=linux-fallback::$package failed on Linux; the mac-fallback-fleet job reruns it on a Mac"
           done < "$RUNNER_TEMP/linux-failed.tsv"
           cp "$RUNNER_TEMP/linux-failed.tsv" "linux-failed-${{ matrix.group }}.tsv"
 
@@ -455,11 +455,14 @@ jobs:
   # commit), which the controller places on a mini whose capacity ledger fits the light class, beside that mini's
   # other work. The runner only waits; no Mac's GitHub runner is taken. CI_SWIFT_MAC_FALLBACK_STEP=0 (or no
   # CMUX_FLEET_CONTROLLER) sends the job back to a Mac runner of the owned pool, which runs the rows itself.
-  mac-fallback:
+  # The waiting runner is mac-gateway, not cmux-linux: the controller is tailnet-only and the cmux-linux pool's GCP
+  # VMs are off the tailnet, so the client fetch failed "no route to the controller" (runs 46301641974, 46304657035).
+  # The id ends in -fleet so the gateway's job-started hook takes it.
+  mac-fallback-fleet:
     name: Swift packages Mac fallback
     needs: fallback-plan
     if: ${{ !cancelled() && needs.fallback-plan.outputs.needed == '1' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-15' || format('{0}', vars.CI_SWIFT_MAC_FALLBACK_STEP) != '0' && vars.CMUX_FLEET_CONTROLLER != '' && 'cmux-linux' || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS).macos_15 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-15' || format('{0}', vars.CI_SWIFT_MAC_FALLBACK_STEP) != '0' && vars.CMUX_FLEET_CONTROLLER != '' && 'mac-gateway' || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS).macos_15 }}
     timeout-minutes: 40
     env:
       # Restates runs-on's fleet branch for the steps.
