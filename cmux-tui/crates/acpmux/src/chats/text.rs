@@ -60,6 +60,9 @@ use super::search::{Needle, flatten, snippet_around};
 mod map;
 use map::Text;
 
+#[path = "text_held.rs"]
+mod held;
+
 /// The most text one chat holds: its newest messages up to this many bytes.
 pub const CHAT_BYTES: usize = 256 * 1024;
 /// The most text the index holds: chats newest first up to this many bytes.

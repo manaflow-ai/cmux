@@ -187,7 +187,9 @@ impl Hub {
         let leaders: std::collections::HashSet<String> = self
             .live_session_handles()
             .iter()
-            .filter_map(|s| s.meta().tags.get(super::REPORTS_TO_TAG).map(|t| t.value.clone()))
+            .filter_map(|s| {
+                s.read_meta(|m| m.tags.clone()).get(super::REPORTS_TO_TAG).map(|t| t.value.clone())
+            })
             .collect();
         let leaders = Arc::new(leaders);
         *last = Some((Instant::now(), leaders.clone()));
