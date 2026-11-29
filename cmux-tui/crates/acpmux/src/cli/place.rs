@@ -21,12 +21,23 @@ pub fn auto_work(host: Option<&str>) -> Option<&'static str> {
 /// and not on it (Leo, 2026-10-29, after cosmic-gray beachballed under 94 sessions);
 /// `--host local` keeps it here. A `--cwd` or `-w` names a folder on this machine, which a
 /// fleet host refuses (`remote_guard.rs`: a peer may use only a known project or its webRoots),
-/// so such a launch stays here and says how to place it (`Target::HereForFolder`). The app's
+/// so such a launch from the person's own terminal stays here and says how to place it
+/// (`Target::HereForFolder`). From an agent (`agent`: the caller runs in an acpmux session's
+/// environment, `cli_caller::in_session_env`) it is refused with the next step
+/// (`Target::FolderRefused`, `FOLDER_REFUSED`): agents on a person's machine slowed it (Leo,
+/// 2026-11-28: "no way you only need 1. no way this has to be serial"), and the folder is not
+/// re-made on a fleet host yet. The app's
 /// own chats never come through here: it creates them over its own connection (`session/new`),
 /// so they stay where they were opened.
-pub fn new_target(host: Option<&str>, interactive: bool, folder_named: bool) -> Target {
+pub fn new_target(
+    host: Option<&str>,
+    interactive: bool,
+    folder_named: bool,
+    agent: bool,
+) -> Target {
     match host {
         Some("local") => Target::Here,
+        None if interactive && folder_named && agent => Target::FolderRefused,
         None if interactive && folder_named => Target::HereForFolder,
         None if interactive => Target::Place("agent"),
         None => Target::Here,
@@ -45,6 +56,8 @@ pub enum Target {
     /// This machine, a person's, because the launch names a folder on it: warn and say how to
     /// place it (`FOLDER_HERE`).
     HereForFolder,
+    /// Not started: an agent named a folder on this machine, a person's (`FOLDER_REFUSED`).
+    FolderRefused,
     /// The peer named.
     Host(String),
     /// The placement's pick for this work (`agent`, `build`).
@@ -55,6 +68,12 @@ pub enum Target {
 pub const FOLDER_HERE: &str = "starting on this machine, which a person works at, because --cwd or \
 -w names a folder here; leave them out to place it on a fleet host (`acpmux machine pick`), or \
 pass --machine local to say this machine on purpose";
+
+/// What a `Target::FolderRefused` launch fails with: the next step.
+pub const FOLDER_REFUSED: &str = "not started: this machine is one a person works at, and an \
+agent's --cwd or -w names a folder here, which a fleet host does not have; run `acpmux new \
+--machine auto` without --cwd or -w (the fleet host picks a checkout of a known project), or \
+pass --machine local if this machine is meant";
 
 /// Whether this machine is one a person works at, by the fleet registry.
 pub fn here_is_interactive() -> bool {
@@ -75,7 +94,8 @@ pub fn here_is_interactive() -> bool {
 /// only warn, unless the registry holds this machine. An explicit Auto choice also falls back
 /// here so admission can wait for a provider-created machine.
 /// `skip`: the machines whose remote chain refused this start already (`try_next`), which the
-/// pick leaves out for the rest of it.
+/// pick leaves out for the rest of it. `harness` (`--model`'s harness; the daemon's default when
+/// `None`): the pick leaves out the hosts that cannot sign it in (`placement::signed_in`).
 pub async fn resolve(
     client: &Client,
     work: &str,
@@ -84,6 +104,7 @@ pub async fn resolve(
     off_interactive: bool,
     here_if_none: bool,
     skip: &[String],
+    harness: Option<&str>,
     auto_requested: bool,
 ) -> Result<Option<String>> {
     if let Some(name) = name {
@@ -107,6 +128,9 @@ pub async fn resolve(
     }
     if !skip.is_empty() {
         params.set("skip", json!(skip));
+    }
+    if let Some(harness) = harness {
+        params.set("harness", json!(harness));
     }
     let v = client.request("_acpmux/place", params).await?;
     let (Some(pick), Some(placed)) =

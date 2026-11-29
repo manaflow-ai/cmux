@@ -161,11 +161,24 @@ def read_runners(token: str, repo: str) -> list[dict] | None:
         return None
 
 
-def census(env) -> list | None:
-    """The runners of a fresh, complete CI_RUNNER_STATE census, or None to fall back to the slots variable."""
+# The census's age the tour pick accepts. Run 46217839956 (2026-11-29 02:53Z) read a census 576 s old against the
+# pool's 5 min, so census() returned None, the pick fell back to the stale CI_OWNED_POOL_SLOTS, and the tour was
+# skipped as before #66137. The pick counts runners online, busy or idle, which change on the scale of a mini's
+# reboot, not a job; nightly_next_signer_pick.py takes 50 min for the same reason (runs 44990363506 et al.).
+CENSUS_MAX_AGE_SECONDS = 50 * 60
+
+
+def census(env, *, now=None) -> list | None:
+    """The runners of a complete CI_RUNNER_STATE census at most CENSUS_MAX_AGE_SECONDS old, or None to fall back
+    to the slots variable."""
     try:
-        document = pr_runner_pool.runner_state(env.get("GITHUB_REPOSITORY", ""), raw=env.get("CI_RUNNER_STATE", ""))
-        return list(pr_runner_pool.census_runners(document)) if document else None
+        document = pr_runner_pool.runner_state(env.get("GITHUB_REPOSITORY", ""), raw=env.get("CI_RUNNER_STATE", ""),
+                                               now=now, max_age_seconds=CENSUS_MAX_AGE_SECONDS)
+        if not document:
+            print(f"runner census missing, incomplete or over {CENSUS_MAX_AGE_SECONDS // 60} min old; "
+                  "using CI_OWNED_POOL_SLOTS", file=sys.stderr)
+            return None
+        return list(pr_runner_pool.census_runners(document))
     except Exception as error:  # noqa: BLE001 - an unreadable census falls back to the variable
         print(f"runner census unreadable ({type(error).__name__}: {error}); using CI_OWNED_POOL_SLOTS",
               file=sys.stderr)
@@ -185,11 +198,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.gui_only and not args.idle_now:
         parser.error("--gui-only needs --idle-now")
     skip = None if args.force_mac else scope_reason(read_paths(args.paths_file))
+    pr_xcode_app, drift = pr_runner_pool.routable_xcode_app(os.environ.get("PR_XCODE_APP"),
+                                                            os.environ.get("OWNED_SLOTS"))
+    if drift:
+        print(f"::warning title={pr_runner_pool.PR_XCODE_VARIABLE}::{drift}", file=sys.stderr)
     if args.idle_now:
         label, reason = pick_idle(
             same_repo=args.same_repo == "true",
             owned=os.environ.get("POOL_OWNED"),
-            pr_xcode_app=os.environ.get("PR_XCODE_APP"),
+            pr_xcode_app=pr_xcode_app,
             runners=read_runners(os.environ.get("ROUTE_TOKEN", ""), os.environ.get("GITHUB_REPOSITORY", "")),
             gui_only=args.gui_only,
         )
@@ -200,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
             same_repo=args.same_repo == "true",
             owned=os.environ.get("POOL_OWNED"),
             owned_slots=os.environ.get("OWNED_SLOTS"),
-            pr_xcode_app=os.environ.get("PR_XCODE_APP"),
+            pr_xcode_app=pr_xcode_app,
             runners=census(os.environ),
         )
     lines = [f"runs_on={label}", f"reason={reason}"]

@@ -191,7 +191,28 @@ main() {
       echo "The Swift rewrites already wait on $sources_branch (${previous:0:12}) for their pull request's compile."
       return 0
     fi
-    if ! with_token git push --quiet --force "$remote" "$commit:refs/heads/$sources_branch"; then
+    # Two pushes, as cloud-devbox-image-rebake.yml does: first the branch at <base> (already on BRANCH, so
+    # it adds no commit), then the one rewrite commit on top. One force push from a proposal made on an
+    # older base makes GitHub check every commit between them for workflow files, which times out on this
+    # repository and refuses the push ("Unable to determine if workflow can be created or updated due to
+    # timeout; `workflows` scope may be required", run 46206767346, 2026-11-29): the rewrite reached
+    # neither branch and the run failed after 93 minutes. A refused push is tried again, as the compile
+    # gate's is (base-autofix-compile-gate.sh); from the second try the branch is deleted first, so the
+    # branch is made new at <base>, the shape the devbox rebake's pushes land in (its open pull request
+    # closes with it, and the one below opens again on the new head).
+    push_sources() {
+      local attempt
+      for attempt in 1 2 3; do
+        if ((attempt > 1)); then
+          with_token git push --quiet "$remote" ":refs/heads/$sources_branch" 2>/dev/null || true
+        fi
+        with_token git push --quiet --force "$remote" "$on:refs/heads/$sources_branch" \
+          && with_token git push --quiet "$remote" "$commit:refs/heads/$sources_branch" && return 0
+        echo "::warning title=Base autofix Swift rewrites::push to $sources_branch refused (attempt $attempt of 3)" >&2
+      done
+      return 1
+    }
+    if ! push_sources; then
       echo "::warning title=Base autofix Swift rewrites::could not push them to $sources_branch; they are left out of $branch and the run fails, so the next run's since still covers them" >&2
       sources_left+="$paths"$'\n'
       return 0
@@ -259,11 +280,6 @@ none" >/dev/null; then
     # check compare them with what that crate makes. Held in a pull request they left BRANCH stale (#56006).
     paths="$(git diff --name-only "$on" HEAD -- '*.swift' | grep -Ev '(^|/)Package\.swift$|^cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/' || true)"
     [[ -n "$paths" ]] || return 0
-    # With the compile gate on, the push compiles the Swift on the build fleet before it lands (push.sh), so
-    # the rewrite stays in HEAD. The proposal branch is a new branch GitHub checks against main for workflow
-    # files, and it refused every push to base-autofix-sources since 11-23 with "Unable to determine if
-    # workflow can be created or updated due to timeout" (runs 46141599379 to 46206767346 all failed on it).
-    [[ -z "$compile_gate" ]] || return 0
     propose_sources "$on" "$paths"
     message="$(git log -1 --format=%B HEAD | grep -vF -f <(printf '%s\n' "$paths") || true)"
     while IFS= read -r path; do

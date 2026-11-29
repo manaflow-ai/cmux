@@ -370,6 +370,7 @@ class LandTierTests(unittest.TestCase):
             expr = re.sub(r"contains\(None, '[^']*'\)", "False", expr)
             expr = re.sub(r"!contains\(fromJSON\('(\[[^\]]*\])'\), github\.event\.label\.name\)",
                           lambda m: f"(github.event.label.name not in {m.group(1)})", expr)
+            expr = re.sub(r"startsWith\((github\.[\w.]+), '([^']*)'\)", r"(\1.startswith('\2'))", expr)
             expr = re.sub(r"format\('([^']*)', ([^)]*)\)", lambda m: repr(m.group(1).replace("{0}", "99")), expr)
             for name, value in values.items():
                 expr = expr.replace(name, value)
@@ -1062,6 +1063,27 @@ class GreenPreviousTests(unittest.TestCase):
         self.assertFalse(head_tier.green_previous(list(reversed([self.run_(1, "ci.yml", "success"),
                                                                  self.run_(5, "ci.yml", "failure")]))))
 
+    def test_a_later_skipped_run_does_not_hide_an_earlier_failure(self) -> None:
+        # cmux#66206 at 24e25b3f4a: pr-router.yml failed (ios fast verdict hung), then a body edit started a
+        # skipped run of it; the base merge after read "every run green" and carried land-tier and ios-fast.
+        runs = [self.run_(46224822372, "pr-router.yml", "failure"), self.run_(46228835848, "pr-router.yml", "skipped"),
+                self.run_(1, "ci.yml", "success")]
+        self.assertFalse(head_tier.green_previous(runs))
+        self.assertEqual(head_tier.newest_runs(runs)["pr-router.yml"]["id"], 46224822372)
+        self.assertFalse(head_tier.passed_there(list(reversed(runs)), "pr-router.yml"))
+        ok = [self.run_(5, "pr-router.yml", "success"), self.run_(9, "pr-router.yml", "skipped")]
+        self.assertTrue(head_tier.passed_there(ok, "pr-router.yml"))
+        self.assertTrue(head_tier.green_previous(ok))
+
+    def test_only_skipped_runs_stay_green(self) -> None:
+        runs = [self.run_(3, "x.yml", "skipped"), self.run_(7, "x.yml", "skipped")]
+        self.assertTrue(head_tier.green_previous(runs))
+        self.assertEqual(head_tier.newest_runs(runs)["x.yml"]["id"], 7)
+
+    def test_a_running_run_after_a_skipped_one_is_not_green(self) -> None:
+        runs = [self.run_(9, "ci.yml", "skipped"), self.run_(4, "ci.yml", None, "in_progress")]
+        self.assertFalse(head_tier.green_previous(runs))
+
     def test_red_running_cancelled_or_empty_is_not_green(self) -> None:
         self.assertFalse(head_tier.green_previous([]))
         self.assertFalse(head_tier.green_previous(None))
@@ -1144,10 +1166,12 @@ RERUN_ONLY_ON_PULL_REQUEST = {("cmux-next-pr-autofix.yml", "repair")}
 # Push-only jobs: their if: excludes a pull request, so no cheap head ever runs them.
 # chief-evals, cmux-mobile-ffi, cmux-next-terminal and cmux-rd-windows have no pull_request trigger since #54661
 # (advisory-only PR runs off), so no head of theirs is gated.
-NEVER_ON_PULL_REQUEST = {("cmux-next-pr-autofix.yml", "push")}
+# tooling-tests-verdict (#66021) saves the base push run's verdict: push on feat-cmux-next only.
+NEVER_ON_PULL_REQUEST = {("cmux-next-pr-autofix.yml", "push"), ("cmux-next-guards.yml", "tooling-tests-verdict")}
 # Runs on every head: deletes the pull request's preview when it closes; ios-placeholder-bounds (seconds of Python)
 # records a pass on every pull request so land-judge's required list can name it; spec-checks (about 35 s of Python)
-# catches a spec inventory red before the merge (#56203 merged one on the affected tier).
+# catches a spec inventory red before the merge (#56203 merged one on the affected tier); egress-new-sites (under a
+# second of git) catches a new ungated outbound site before the merge (#54956 merged two with no fast-gates run).
 # Run only on what a gated job they need produced on this head, so that job's gate is theirs: a cheap head whose
 # fast-gates or resolve never ran never starts them. fast-gates-fail-fast (#54837) runs once fast-gates failed;
 # lane-receipt-audit (#55512) runs once resolve asked for an audit.
@@ -1163,7 +1187,8 @@ KEEP_ON_EVERY_HEAD = {("backend.yml", "preview-cleanup"), ("cmux-next-guards.yml
                       ("cmux-next-guards.yml", "app-store-shelf-pr"), ("cmux-next-guards.yml", "spec-checks"),
                       # workflow-start-lint (#56527): a workflow-only diff ends after its checkout; it gates the heads it
                       # lints, so a land-tier gate on it would skip exactly the pull requests it guards.
-                      ("cmux-next-guards.yml", "workflow-start-lint")}
+                      ("cmux-next-guards.yml", "workflow-start-lint"),
+                      ("cmux-next-guards.yml", "egress-new-sites")}
 # The full-ci base merge carry job (head_tier.full_carry): runs only on the full-ci or ready-to-land label event the
 # land tier itself runs on, before that tier's jobs, so it carries the label condition instead of the land condition. It runs only
 # where those jobs would (full-ci or CI_LAND_FULL_PER_PR; ios-e2e's PR tailnet gate too), or its runner decides nothing.
@@ -1774,6 +1799,69 @@ class SameHeadRerunTests(unittest.TestCase):
                       pr_router.ENTRY.read_text())
 
 
+class PreflightSameHeadTests(unittest.TestCase):
+    """pr-router.yml calls the compile preflight on every head (no `start` gate), so the same-head rerun rule's answer
+    for it reaches its web job only through preflight_web (pr_router.py preflight_same_head)."""
+
+    P = "cmux-next-compile-preflight.yml"
+    WEB = (True, "a changed file reaches a web bundle: runs")
+
+    def ask(self, same_head=frozenset(), candidates=None, web=None, decided=("full", "ready-to-land"), kept=()):
+        seen = []
+
+        def carry(event, asked, callees, candidates=None):
+            seen.append((asked, candidates))
+            return set(kept)
+        got = pr_router.preflight_same_head(_pr_event((), "reopened"), decided, pr_router.load_manifest(),
+                                            set(same_head), candidates, web or self.WEB, carry=carry)
+        return got, seen
+
+    def test_a_preflight_the_rule_kept_off_skips_its_web_job_without_reading_again(self) -> None:
+        (web, why), seen = self.ask(same_head={self.P}, candidates={self.P})
+        self.assertFalse(web)
+        self.assertTrue(why.startswith(pr_router.SAME_HEAD_RERUN_REASON))
+        self.assertEqual(seen, [])
+
+    def test_asked_and_not_proved_runs_without_reading_again(self) -> None:
+        self.assertEqual(self.ask(candidates={self.P}), (self.WEB, []))
+
+    def test_a_head_the_rule_never_asked_about_the_preflight_is_asked_on_its_own(self) -> None:
+        (web, _), seen = self.ask(candidates=set(), decided=("none", "draft"), kept={self.P})
+        self.assertFalse(web)
+        self.assertEqual(seen[0][1], {self.P})
+        self.assertNotEqual(seen[0][0][0], "none")  # same_head_carry answers nothing for a none tier
+        (web, _), _ = self.ask(candidates=set(), kept=())
+        self.assertTrue(web)
+
+    def test_no_web_change_reads_nothing_and_a_failing_read_runs_it(self) -> None:
+        off = (False, "every changed file is one no web bundle reads: skips")
+        self.assertEqual(self.ask(web=off, kept={self.P}), (off, []))
+
+        def boom(*a, **k):
+            raise RuntimeError("read")
+        got = pr_router.preflight_same_head(_pr_event((), "reopened"), ("full", ""), pr_router.load_manifest(),
+                                            set(), None, self.WEB, carry=boom)
+        self.assertEqual(got, self.WEB)
+
+    def test_through_the_real_rule_full_ci_still_builds(self) -> None:
+        green = {500: [RouterRerunPlanTests.job("compile preflight / web bundle build")]}
+        runs = [SameHeadRerunTests.router_run(500)]
+        callees = pr_router.load_manifest()
+
+        def carry(event, decided, callees_, candidates=None):
+            return pr_router.same_head_carry(event, decided, callees_, runs_reader=lambda *a: runs,
+                                             jobs_reader=lambda run, *a: green.get(run["id"]),
+                                             moved=lambda *a: False, candidates=candidates)
+        env = {"GITHUB_RUN_ID": "1000", "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GH_TOKEN": "t"}
+        with unittest.mock.patch.dict(os.environ, env):
+            web, _ = pr_router.preflight_same_head(_pr_event((), "ready_for_review"), ("none", "draft"), callees,
+                                                   set(), set(), self.WEB, carry=carry)
+            self.assertFalse(web)
+            full = {**_pr_event(("full-ci",), "labeled"), "label": {"name": "full-ci"}}
+            self.assertEqual(pr_router.preflight_same_head(full, ("full", ""), callees, set(), set(), self.WEB,
+                                                           carry=carry), self.WEB)
+
+
 class RustWorkspacesTierTests(unittest.TestCase):
     """rust-workspaces.yml's plan job plans no workspace on a head head_tier gives `none` (goal
     ci-runner-min-per-day-500k): its own run only, never a caller's, and `cheap` still plans (the land carry head
@@ -1789,7 +1877,8 @@ class RustWorkspacesTierTests(unittest.TestCase):
         step = self.steps["CI tier of this head"]
         self.assertEqual(step.get("id"), "tier")
         self.assertTrue(step.get("continue-on-error"))
-        self.assertIn("head_tier.py tier", step["run"])
+        # The step runs head_tier.py bare (#59853 era `tier` argument gave way to tier= and reason= in $GITHUB_OUTPUT).
+        self.assertRegex(step["run"], r"python3 (-I )?scripts/ci/head_tier\.py( tier)?\s*$")
         for term in ("github.event_name == 'pull_request'", "base.ref == 'feat-cmux-next'", "inputs.sha == ''",
                      "contains(github.workflow_ref, '/.github/workflows/rust-workspaces.yml@')"):
             self.assertIn(term, step["if"])
@@ -2110,10 +2199,11 @@ class PostMergeTierTests(unittest.TestCase):
                                                    "CI_RED_BASE_MERGE_RERUN": "0"}):
             self.assertNotEqual(head_tier.decide("pull_request", ev)[0], "none")
 
-    def test_both_workflows_pass_the_switch_default_on(self) -> None:
-        for workflow in ("cmux-tui-spec.yml", "rust-workspaces.yml"):
+    def test_both_workflows_pass_the_switch(self) -> None:
+        # rust-workspaces keeps the rule on; cmux-tui-spec went back to tier 2 (RFD 0200's rollback rule): default off.
+        for workflow, default in (("cmux-tui-spec.yml", "0"), ("rust-workspaces.yml", "1")):
             text = (ROOT / ".github" / "workflows" / workflow).read_text()
-            self.assertIn("CI_POST_MERGE_TIER_PR: ${{ vars.CI_POST_MERGE_TIER_PR || '1' }}", text, workflow)
+            self.assertIn("CI_POST_MERGE_TIER_PR: ${{ vars.CI_POST_MERGE_TIER_PR || '%s' }}" % default, text, workflow)
 
     def test_a_sparse_tier_job_checks_out_the_post_merge_config(self) -> None:
         # head_tier.py's post-merge rule reads these two files; a job that runs `head_tier.py tier` from a sparse
