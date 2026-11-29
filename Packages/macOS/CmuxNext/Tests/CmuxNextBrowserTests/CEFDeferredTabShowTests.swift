@@ -478,7 +478,7 @@ import Testing
 
     /// A runtime that outlives the test: a shown tab schedules work (its side panel refresh) that
     /// reads its runtime through an unowned reference after the test returned.
-    private static func runtime() throws -> (CEFRuntime, URL) {
+    static func runtime() throws -> (CEFRuntime, URL) {
         TabSpyShim.reset()
         let root = FileManager.default.temporaryDirectory.appending(path: "cef-deferred-\(UUID().uuidString)", directoryHint: .isDirectory)
         let runtime = CEFRuntime(shim: try TabSpyShim.library(), storage: CEFProfileStorage(root: root))
@@ -493,7 +493,7 @@ import Testing
 
     /// A pane's shown page (400 x 300 points) in a window, with the page's layout answers and display frames in the
     /// test's hands (``CEFCommitLayoutWait``).
-    private static func zoomablePage(_ runtime: CEFRuntime) throws
+    static func zoomablePage(_ runtime: CEFRuntime) throws
         -> (CEFPaneHost, CEFTab, NSWindow, LayoutAnswers, ManualFrames) {
         let (host, first, _) = try liveHost(runtime)
         let answers = LayoutAnswers(), frames = ManualFrames()
@@ -610,7 +610,7 @@ private nonisolated enum TabSpyShim {
 /// The page's layout answers of ``CEFCommitLayoutWait``: each ask is kept, and waits until the test answers. An ask
 /// runs in a task that starts only when the test yields, so an answer given before it stays for it, and for every
 /// later ask.
-@MainActor private final class LayoutAnswers {
+@MainActor final class LayoutAnswers {
     private(set) var asked: [CGSize] = []
     private var waiting: [CheckedContinuation<Bool, Never>] = []
     private var given: Bool?
@@ -633,7 +633,7 @@ private nonisolated enum TabSpyShim {
 }
 
 /// The display frames of ``CEFCommitLayoutWait``, one per ``tick(last:)``.
-@MainActor private final class ManualFrames {
+@MainActor final class ManualFrames {
     private var clients: [(id: Int, tick: @MainActor (Bool) -> Bool)] = []
     private var next = 0
 
