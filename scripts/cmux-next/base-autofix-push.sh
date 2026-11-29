@@ -467,6 +467,38 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
         held+="$snapshot"$'\n'
       fi
     fi
+    # A Cargo.lock waits when newer commits changed a manifest, so the candidate keeps the tip's lock. When
+    # that lock is stale too (the tip's own red), no --locked step builds the candidate: swift_parity below
+    # failed unnamed ("cannot update the lock file") and refused the whole repair. Run 46267761313: tip
+    # 1254d28d6c6b, stale cmux-tui/Cargo.lock until #67967; run 46256141765 the same. A lock follows only
+    # the tip's manifests, so it is made again here (cargo-locks.py fix writes nothing but Cargo.lock files),
+    # and a lock that then matches no longer waits.
+    if grep -qE '(^|/)Cargo\.lock$' <<<"$held"; then
+      locks_fix="${CMUX_BASE_AUTOFIX_LOCKS_FIX:-python3 scripts/cmux-next/cargo-locks.py fix --deadline 600}"
+      locks_ok=1
+      # shellcheck disable=SC2086 # locks_fix is a command line
+      locks_out="$( (unset TOKEN GH_TOKEN GITHUB_TOKEN COMPILE_GATE_TOKEN; $locks_fix) 2>&1)" || locks_ok=0
+      [[ -z "$locks_out" ]] || printf '%s\n' "$locks_out"
+      # A lock fix could not judge (cargo-locks.py prints `left:` or `unchecked:` for it) keeps waiting.
+      grep -qE '^(left|unchecked): ' <<<"$locks_out" && locks_ok=0
+      ((locks_ok)) || echo "::warning::could not remake every Cargo lock on ${tip:0:12}; the locks it did not make wait" >&2
+      remade="$(git ls-files --modified -- 'Cargo.lock' '*/Cargo.lock')"
+      if [[ -n "$remade" ]]; then
+        # shellcheck disable=SC2086 # one path per line, none with spaces
+        git add -- $remade
+        echo "Remade on ${tip:0:12}: $(echo $remade)"
+      fi
+      still_held=""
+      while IFS= read -r path; do
+        [[ -n "$path" ]] || continue
+        # Made here, or already matching the tip's manifests (a clean fix run left the tip's lock as it is).
+        if [[ "$path" =~ (^|/)Cargo\.lock$ ]] && { grep -qxF -- "$path" <<<"$remade" || ((locks_ok)); }; then
+          continue
+        fi
+        still_held+="$path"$'\n'
+      done <<<"$held"
+      held="$still_held"
+    fi
     if git diff --cached --quiet; then
       if [[ -n "$held" ]]; then
         held_exit=1
