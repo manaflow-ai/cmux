@@ -31,6 +31,8 @@ function idleFields(): Record<string, unknown> {
     },
     queue: [],
     queueWithdrawn: [],
+    // The lost-request check's strikes, which a reset and rejectPending clear (#54538).
+    requestStrikes: new Map(),
     waitingSteers: [],
     listener: () => undefined,
     // The request check a reset clears (`resetRequestCheck`, from `rejectPending` and a socket open).

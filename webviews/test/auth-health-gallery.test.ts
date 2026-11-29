@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { AFTER_PAINT_CAP_MS } from "../src/agent-session/acpmux/afterNextPaint";
 import { readFileSync } from "node:fs";
 import strings from "../src/agent-session/acpmux/generated/strings.json";
 import type { PlayContext } from "../src/gallery/play";
@@ -217,13 +218,13 @@ test("a same-target recheck keeps known refusal, while A-B-A discards the old se
     recheck = result.recheck;
     return null;
   }
-  // A new selection reads its sign-in after its first frame (#49246, `afterNextPaint`): a render
-  // waits, a task at a time, for the read it starts.
+  // A new selection reads its sign-in after the frame that draws it (#49246), so each render lets
+  // that frame pass: jsdom paints none, so the read goes out at afterNextPaint's cap. act renders
+  // when its callback returns, so the wait is a second act.
+  const frame = () => act(() => new Promise((resolve) => setTimeout(resolve, AFTER_PAINT_CAP_MS + 20)));
   const render = async (sessionId: string) => {
-    const asked = pending.length;
     await act(async () => root.render(createElement(Probe, { sessionId })));
-    for (let task = 0; task < 50 && pending.length === asked; task += 1)
-      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    await frame();
   };
   try {
     await render("A");
@@ -238,10 +239,9 @@ test("a same-target recheck keeps known refusal, while A-B-A discards the old se
     await act(async () => recheck());
     await render("B");
     await render("A");
-    // A chat shown again draws its last answer at once, not "Checking…" (#57454, sessionAuth.ts
-    // `answered`), while its fresh probe runs.
+    // A chat shown again draws its last answer at once (#57454); the old selection's late reply is
+    // still discarded, so it cannot change what A shows.
     expect(state).toBe("expired");
-    // The old selection's recheck answers late, saying otherwise: it is discarded.
     await act(async () =>
       pending[2]!.resolve({ state: "signedOut", source: "turn", evidenceAt: 1, fromSessionId: "A" }),
     );
@@ -269,18 +269,13 @@ test("old-daemon and wrong-host target replies settle unknown without blocking",
     return null;
   }
   try {
-    // A new selection reads its sign-in after its first frame (#49246, `afterNextPaint`): each
-    // render waits, a task at a time, for its read to settle.
-    const settled = async () => {
-      for (let task = 0; task < 50 && result?.pending !== false; task += 1)
-        await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-    };
+    const frame = () => act(() => new Promise((resolve) => setTimeout(resolve, AFTER_PAINT_CAP_MS + 20)));
     await act(async () => (root.render(createElement(Probe, { epoch: 0 })), Promise.resolve()));
-    await settled();
+    await frame();
     expect([result?.auth.state, result?.pending]).toEqual(["unknown", false]);
     reply = { state: "signedOut", source: "turn", evidenceAt: 1, host: "other" };
     await act(async () => (root.render(createElement(Probe, { epoch: 1 })), Promise.resolve()));
-    await settled();
+    await frame();
     expect([result?.auth.state, result?.pending]).toEqual(["unknown", false]);
   } finally {
     await act(async () => root.unmount());

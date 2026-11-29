@@ -221,15 +221,12 @@ test("Context keeps measured colored segments, expandable lists and Compact", as
     actions,
     t,
   )!;
-  // The measured segments are the parts' own rows since #53132 (the segmented bar under the share
-  // line, drawn from each used or buffer row's `meter`), not a header `segments` list.
-  expect(
-    section.rows.filter((row) => row.meter !== undefined).map((row) => ({ share: row.meter, color: row.symbolColor })),
-  ).toEqual([
+  // The head shows the title alone; the bar sits under the open section's "N% used" line (#53132).
+  expect(section.segments).toBeUndefined();
+  expect(section.rows[0]!.segments).toEqual([
     { share: 0.3, color: "context0" },
     { share: 0.1, color: "buffer" },
   ]);
-  expect(section.rows.find((row) => row.title === "Free")?.meter).toBeUndefined();
   expect(section.rows.find((row) => row.title === "Messages")).toMatchObject({
     symbol: "square.fill",
     symbolColor: "context0",

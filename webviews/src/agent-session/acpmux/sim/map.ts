@@ -148,8 +148,6 @@ export const EVERYWHERE: {
     check: (run) => landed(landings(run).filter((each) => !isHeader(each.kind))),
     known: {
       "steer-mid-turn": "cut-reply-footer-late",
-      // The cut reply's superseded footer lands above the late steer, as in steer-mid-turn: failing since the
-      // scenario came (#56293).
       "late-steer": "cut-reply-footer-late",
     },
   },
@@ -473,10 +471,7 @@ export const MAP: MapEntry[] = [
     when: "Five notices and messages from other agents in a row: some answered in a line, one with a command.",
     wrong: "Lines stacked flush or doubled their gaps.",
     expected:
-      "Each is its own turn with one footer, and each turn's first row stands the run gap (16) under the turn before's footer.",
-    // 16, not 24: the Copy/Branch footer to the next turn's first row (another agent's line) is the run gap since
-    // #57085 (design pick; Leo: "did we identify the cause between the gap here? betwen the copy branch etc
-    // buttons and the next working for?").
+      "Each is its own turn with one footer, and each turn's first row stands the 24 gap under the turn before.",
     scenario: "incoming-burst",
     check: (run) => {
       const rows = last(run);
@@ -484,7 +479,7 @@ export const MAP: MapEntry[] = [
       return [
         ...want(footers(rows).length === 7, `${footers(rows).length} footers for 7 turns`),
         ...firsts.flatMap((row, index) =>
-          want(row?.gap === 16, `turn ${index + 2} opens ${row?.gap}px under the turn before`),
+          want(row?.gap === 24, `turn ${index + 2} opens ${row?.gap}px under the turn before`),
         ),
       ];
     },
@@ -633,64 +628,6 @@ export const MAP: MapEntry[] = [
     check: (run) => landed(landings(run).filter((each) => !isHeader(each.kind))),
   },
 
-  // ---- Scenarios their PRs added without an entry: played by every check below, none of their own yet. ----
-  {
-    id: "notice-no-tool-turn",
-    when: "A background task's end opens a turn of one thought and a two-sentence answer, no tools.",
-    wrong: "The answer stands alone, with no Worked for over it.",
-    expected: "The no-tool turn answers under its Worked for (#56293).",
-    scenario: "notice-no-tool-turn",
-  },
-  {
-    id: "late-steer",
-    when: "The person steers while the agent streams its final answer; the turn ends right after.",
-    wrong: "The steer lands under the reply it cut, or splits the turn's Worked for.",
-    expected: "The late steer draws between the Worked for and the reply (#56293).",
-    scenario: "late-steer",
-  },
-  {
-    id: "late-steer-mid-tool",
-    when: "The person steers while the agent's last call runs; the call ends, the agent answers, the turn ends.",
-    wrong: "The steer lands under the answer, or the call reads as running after the turn ended.",
-    expected: "The late steer draws between the Worked for and the reply (#56293).",
-    scenario: "late-steer-mid-tool",
-  },
-  {
-    id: "late-steer-compaction",
-    when: "The person steers while the agent compacts its context at the end of its work; the agent answers, the turn ends.",
-    wrong: "The compaction and the steer split the turn into two Worked for lines.",
-    expected: "The late steer draws between the Worked for and the reply (#56293).",
-    scenario: "late-steer-compaction",
-  },
-  {
-    id: "think-then-answer",
-    when: "A thought streams in deltas, then the reply streams under it, twice.",
-    wrong: "The space after the thought opens only when the answer lands, shifting it.",
-    expected: "The space after a thought is there from its first frame, so the answer lands without a shift (#56965).",
-    scenario: "think-then-answer",
-  },
-  {
-    id: "compact-from-idle",
-    when: "/compact is sent from an idle chat whose agent host hibernated.",
-    wrong: "Nothing reads as working until the host wakes.",
-    expected: "/compact from idle reads Compacting at once (#55784).",
-    scenario: "compact-from-idle",
-  },
-  {
-    id: "compact-steer",
-    when: "/compact from idle, and the person steers while it compacts.",
-    wrong: "The steer splits the compaction's turn into two Worked for lines.",
-    expected: "A steer during compaction keeps one Worked for (#55784).",
-    scenario: "compact-steer",
-  },
-  {
-    id: "turn-after-reply-gap",
-    when: "A reply ends its turn; three agent messages then start the next turn.",
-    wrong: "The next turn's first row stands closer under the reply than a turn's gap.",
-    expected: "The next turn opens a turn's gap under the reply (#55784).",
-    scenario: "turn-after-reply-gap",
-  },
-
   // ---- Not played yet. `bun scripts/chat-sim.ts --drift DIR` lists the record kinds no scenario or fixture plays. ----
   {
     id: "offline",
@@ -767,5 +704,69 @@ export const MAP: MapEntry[] = [
     expected:
       "A row of a running turn never draws 12px shorter than the step before with its fold unchanged (b-mid-turn-shrink).",
     open: "Heights are drawn only in Chrome: the browser lane (test/chat-sim-browser.test.ts) plays every scenario here, on CI. The model run plays each scenario at a narrow width too.",
+  },
+  // ---- Leo's 11-24 and 11-25 reports (#55784, #56293): each is played, and every chat's checks run on it. ----
+  {
+    id: "notice-no-tool-turn",
+    when: "A background task the last turn started ends minutes later; its notice opens a turn that thinks and answers, no tools.",
+    wrong:
+      'Leo, 2026-11-25: "this is extremely strange". The answer was folded inside "Worked for 2m 28s", timed from before the turn\'s own start.',
+    expected: "The answer stands under the notice's line, outside any fold, and the turn's time starts at the notice.",
+    scenario: "notice-no-tool-turn",
+  },
+  {
+    id: "late-steer",
+    when: "The person steers while the agent streams its final answer, and the turn ends right after.",
+    wrong:
+      'Leo, 2026-11-25: "i steer RIGHT before you finish a turn but your completed sent message goes above mine ... worked for above my message and then yours and then boom that\'s it".',
+    expected:
+      "Ended, the turn reads: the prompt, Worked for, the steer, the answer, the footer (chat-sim.test.ts late-steer).",
+    scenario: "late-steer",
+  },
+  {
+    id: "late-steer-mid-tool",
+    when: "The person steers while the agent's last call runs; the call ends, the agent answers, the turn ends.",
+    wrong: "The answer drew over the steer it was written after.",
+    expected: "The steer stands over the answer written after it.",
+    scenario: "late-steer-mid-tool",
+  },
+  {
+    id: "late-steer-compaction",
+    when: "The person steers while the agent compacts its context at the end of its work; the agent answers.",
+    wrong: "The answer drew over the steer, or the compaction's line moved under it.",
+    expected: "The compaction, then the steer, then the answer, each where it first drew.",
+    scenario: "late-steer-compaction",
+  },
+  {
+    id: "think-then-answer",
+    when: "A thought streams in deltas, then the reply streams under it.",
+    wrong: 'Leo, 2026-11-24: "the extra spacing after thinking added more layout shifts".',
+    expected: "Nothing drawn over the reply moves when the thought ends or the reply starts.",
+    scenario: "think-then-answer",
+  },
+  {
+    id: "compact-from-idle",
+    when: "/compact is sent to an idle chat whose agent host hibernated.",
+    wrong:
+      'Leo, 2026-11-25: "the compaction starting from idle should not go from thinking to idle potentially. just the compacting conversation to start with so it skips the unnecesssary animation".',
+    expected: "The turn's first line is the compaction's; no thinking line draws and goes before it.",
+    scenario: "compact-from-idle",
+  },
+  {
+    id: "compact-steer",
+    when: "/compact from idle, and the person steers while it compacts.",
+    wrong:
+      'Leo, 2026-11-25: "the worked for collapsing the compaction and then the next worked for + thinking is weird. layout shifts and awkward looking animations".',
+    expected:
+      "The steer stands the 24 gap under the /compact prompt, and nothing drawn above it moves when the work starts.",
+    scenario: "compact-steer",
+  },
+  {
+    id: "turn-after-reply-gap",
+    when: "A reply ends its turn; three agent messages then start a turn of their own.",
+    wrong:
+      'Leo, 2026-11-25, on about 120 px of nothing under a finished reply\'s actions: "and then this unnecesssary space".',
+    expected: "The next turn's first row stands the 24 gap under the reply's footer, no more.",
+    scenario: "turn-after-reply-gap",
   },
 ];

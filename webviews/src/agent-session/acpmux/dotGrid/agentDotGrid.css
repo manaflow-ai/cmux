@@ -83,8 +83,8 @@ span.acpmux-dot-grid__dot {
 .acpmux-dot-grid__dot:focus-visible {
   box-shadow: 0 0 0 var(--cmux-focus-ring-width) var(--ds-color-focus, var(--agent-text));
 }
-/* Running is said by its colour, still: a status dot never breathes (Leo 2026-10-21, "we need to
-   guarantee the breathing dot doesnt come back"; no-breathing-dots.test.ts). */
+/* Running holds still: its color says it (no-breathing-dots.test.ts; Leo, 2026-10-21: "we need to
+   guarantee the breathing dot doesnt come back"). */
 @media (prefers-reduced-motion: reduce) {
   .acpmux-dot-grid__dot {
     transition: none;

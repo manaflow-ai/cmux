@@ -18,6 +18,7 @@ mod idle;
 mod input;
 mod key_focus;
 mod keymap;
+mod locked_keys;
 mod menus;
 pub mod overlay;
 mod readback;

@@ -514,7 +514,7 @@ export function ContextMenu({
         {/* The async row's trailing slot, reserved from the start so its spinner moves nothing. */}
         {states !== "off" && item.async ? (
           <span className="ui-menu-async" aria-hidden="true">
-            {pending === item.id ? <Spinner className="ui-menu-spinner" size={12} loading /> : null}
+            {pending === item.id ? <Spinner size={12} loading className="ui-menu-spinner" /> : null}
           </span>
         ) : null}
         {item.submenu ? <span className="ui-submenu-chevron" aria-hidden="true" /> : null}
