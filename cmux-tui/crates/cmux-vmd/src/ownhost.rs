@@ -1164,6 +1164,7 @@ mod tests {
                     vm_id: "v".into(),
                     at_ms: i as u64,
                     snapshot_id: None,
+                    edge: None,
                 },
             );
         }

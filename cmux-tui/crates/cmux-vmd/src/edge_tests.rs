@@ -1,6 +1,7 @@
 use super::*;
 
 use http_body_util::Empty;
+use rustls::client::danger::ServerCertVerifier as _;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 fn rule(domain: &str, host: &str, port: u32, headers: &[(&str, &str)]) -> EdgeRule {
@@ -352,13 +353,23 @@ async fn upstream() -> (u16, rustls::RootCertStore) {
                     let path = req.uri().path().to_owned();
                     let resp: Response<Body> = match path.as_str() {
                         "/sse" => {
-                            let (mut tx, body) =
-                                http_body_util::channel::Channel::<Bytes, hyper::Error>::new(4);
-                            tokio::spawn(async move {
-                                let _ = tx.send_data(Bytes::from_static(b"data: one\n\n")).await;
-                                tokio::time::sleep(Duration::from_millis(300)).await;
-                                let _ = tx.send_data(Bytes::from_static(b"data: two\n\n")).await;
+                            let events = futures_util::stream::unfold(0u8, |n| async move {
+                                let data: &'static [u8] = match n {
+                                    0 => b"data: one\n\n",
+                                    1 => {
+                                        tokio::time::sleep(Duration::from_millis(300)).await;
+                                        b"data: two\n\n"
+                                    }
+                                    _ => return None,
+                                };
+                                Some((
+                                    Ok::<_, hyper::Error>(hyper::body::Frame::data(
+                                        Bytes::from_static(data),
+                                    )),
+                                    n + 1,
+                                ))
                             });
+                            let body = http_body_util::StreamBody::new(events);
                             let mut r = Response::new(body.boxed());
                             r.headers_mut().insert(
                                 header::CONTENT_TYPE,

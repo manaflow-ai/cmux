@@ -39,6 +39,7 @@ uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+futures-util.workspace = true
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
 cmux-egress = { workspace = true, features = ["capture"] }
 tokio.workspace = true
