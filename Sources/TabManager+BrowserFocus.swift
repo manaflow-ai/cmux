@@ -47,7 +47,7 @@ extension TabManager {
         guard let tab = selectedWorkspace,
               let panelId = tab.focusedPanelId,
               let panel = tab.panels[panelId] as? FilePreviewPanel,
-              panel.previewMode == .pdf else { return nil }
+              panel.previewMode == .pdf, !panel.isFileUnavailable else { return nil }
         return panel
     }
 
