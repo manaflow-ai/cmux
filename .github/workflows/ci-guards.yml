@@ -897,7 +897,7 @@ jobs:
           failed=()
           check="python3 scripts/cmux-next/media/whats-new-clips.py check"
           if [ -n "$BASE_SHA" ]; then
-            git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null || git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BASE_SHA"
             check="$check --base $BASE_SHA"
           fi
           for command in \
