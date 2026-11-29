@@ -403,7 +403,7 @@ func changedCluster(_ a: CGImage, _ b: CGImage) -> CGRect? {
     return CGRect(x: xs.min()! * 8, y: ys.min()! * 8, width: (xs.max()! - xs.min()! + 1) * 8, height: (ys.max()! - ys.min()! + 1) * 8)
 }
 /// The item's frame in screen points: CuaDriver answers Finder's accessibility tree as markdown with no frames
-/// (step afea601d on cmux19, 2026-11-29: 409 elements, none with a frame), so the item is found by sight. The
+/// (step afea601d, 2026-11-29: 409 elements, none with a frame), so the item is found by sight. The
 /// file is hidden (a dot name in its folder), the window pictured, the file shown again and pictured again: the
 /// pixels that changed are its icon and name.
 func findItemBySight(_ window: [String: Any]) -> CGRect? {
