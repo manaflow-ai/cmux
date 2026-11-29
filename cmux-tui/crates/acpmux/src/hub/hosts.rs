@@ -763,11 +763,14 @@ impl Hub {
             return Ok(());
         }
         let of = incarnation.clone();
-        if session.meta().remote_origin
-            && !self
-                .read_whole_log(session, move |hub, s| hub.remote_host_env_current(s, &of))
-                .await?
-        {
+        // One fold of the log, from its checkpoint, saved where recovery below resumes from; the
+        // reads before the host is attached come from it too (`journal.rs` `adoption_reads`).
+        let (reads, turn_open) = self
+            .read_whole_log(session, move |hub, s| {
+                (hub.adoption_reads(s, &of), hub.log_turn_open(s))
+            })
+            .await?;
+        if session.meta().remote_origin && !reads.env_current {
             let dir = agent_host::hosts_dir();
             let ended = end_host_blocking(
                 dir.clone(),
@@ -789,14 +792,7 @@ impl Hub {
             );
             return Ok(());
         }
-        let of = incarnation.clone();
-        let (resume_after, subagents, turn_open) = self
-            .read_whole_log(session, move |hub, s| {
-                // One fold of the log, which the reads below and recovery resume from.
-                hub.save_checkpoint_now(s, &of);
-                (hub.last_host_seq(s, &of), hub.subagents_from_log(s, &of), hub.log_turn_open(s))
-            })
-            .await?;
+        let (resume_after, subagents) = (reads.last_host_seq, reads.subagents);
         // The subagents the host still runs, before its first replayed line reaches the tap:
         // a child's line is tagged with its session from the first one (`work_below.rs`).
         self.seed_subagents(session, subagents);

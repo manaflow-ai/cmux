@@ -97,6 +97,12 @@ mod write_budget_tests {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Checkpoints this thread parsed (`adoption_checkpoint`).
+    pub(super) static PARSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// The incarnation of no host: the folds it gives are those of any incarnation not started yet.
 pub(super) const UNSTARTED: &str = "\u{0}unstarted";
 
@@ -222,6 +228,8 @@ impl Hub {
         inputs: &FoldInputs,
     ) -> Option<Checkpoint> {
         let bytes = self.store.adoption_checkpoint(&session.id)?;
+        #[cfg(test)]
+        PARSES.with(|n| n.set(n.get() + 1));
         let mut point: Checkpoint = serde_json::from_slice(&bytes).ok()?;
         if point.incarnation != incarnation {
             // Another host's: its folds before any start of this one are this one's.
@@ -307,13 +315,13 @@ impl Hub {
     }
 
     /// Saves `point` for `session`'s next adoption. A failed write leaves the last one, which is
-    /// still right. Gives back the process table it kept, saved or not, so the caller moves it
-    /// on rather than keeping a copy beside it.
+    /// still right. Gives it back, saved or not, so the caller moves on what it needs of it (its
+    /// process table, the folds at its record) rather than keeping a copy beside it.
     pub(super) fn save_adoption_checkpoint(
         &self,
         session: &Session,
         mut point: Checkpoint,
-    ) -> Option<SavedProcesses> {
+    ) -> Checkpoint {
         let save = |point: &mut Checkpoint| {
             if session.meta().fork_seq.is_some()
                 || self.store.log_stamp(&session.id).ok() != Some(point.stamp)
@@ -338,6 +346,6 @@ impl Hub {
             }
         };
         save(&mut point);
-        point.processes
+        point
     }
 }

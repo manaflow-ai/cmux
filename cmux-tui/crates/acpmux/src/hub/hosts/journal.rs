@@ -25,7 +25,7 @@ impl Hub {
         // A withdrawal either precedes this snapshot in the log or waits
         // on this lock until its recovered request has been admitted.
         let mut state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
-        let (mut work, checkpoint) =
+        let (mut work, checkpoint, _) =
             self.fold_open_work(session, incarnation, Fold::Resume { settled: Some(settled) });
         // Requests after the resume point were replayed into the live
         // inbound loop and are handled there; only earlier ones were the
@@ -44,7 +44,7 @@ impl Hub {
         // chat's is its every process (32 MB of a 4 GB chat's checkpoint), and each copy was
         // the restart's peak (cmux#51494).
         if let Some(checkpoint) = self.keep_processes(session, &mut work, checkpoint) {
-            work.processes = self.save_adoption_checkpoint(session, checkpoint);
+            work.processes = self.save_adoption_checkpoint(session, checkpoint).processes;
         }
         work
     }
@@ -65,20 +65,62 @@ impl Hub {
     }
 
     /// Folds `session`'s log for host `incarnation` once, from its adoption checkpoint when it
-    /// has one, and saves the checkpoint it reaches: the adoption's later reads (`last_host_seq`,
-    /// `subagents_from_log`, `recovery_work`) resume from it. Without it, the first adoption after
-    /// a host started read the whole log once per read (three for a local chat: 1.48x the 1M
-    /// chat's restart peak RSS at 1G, against 1.12x for the next restart, which resumed).
+    /// has one, and saves the checkpoint it reaches: `recovery_work`, after the host's replay,
+    /// resumes from it. Without it, the first adoption after a host started read the whole log
+    /// once per read (three for a local chat: 1.48x the 1M chat's restart peak RSS at 1G, against
+    /// 1.12x for the next restart, which resumed).
     pub(super) fn save_checkpoint_now(&self, session: &Session, incarnation: &str) {
+        let _ = self.fold_and_save(session, incarnation);
+    }
+
+    /// What an adoption of host `incarnation` reads before it attaches the host (`hosts.rs`
+    /// `adopt_held`): the remote env check, the replay cursor and the subagents the log started,
+    /// from the one fold that saves the checkpoint ([`Self::save_checkpoint_now`]). Each was its
+    /// own read, and each parsed the whole checkpoint again (the process table and the unstarted
+    /// folds too) to resume its own small fold: a 1G chat's 2.47 MB checkpoint parsed three
+    /// times made "adopt agent hosts" 88 ms, against 6 ms at 1M. A log this fold cannot vouch
+    /// for (a fork's, one read short, or a line a crash cut short) is read by each as before.
+    pub(super) fn adoption_reads(&self, session: &Session, incarnation: &str) -> AdoptionReads {
+        if let Some(ends) = self.fold_and_save(session, incarnation) {
+            return AdoptionReads {
+                env_current: ends.env.current,
+                last_host_seq: self.checked_host_seq(session, incarnation, &ends.host_seq),
+                subagents: ends.subagents,
+            };
+        }
+        AdoptionReads {
+            env_current: self.remote_host_env_current(session, incarnation),
+            last_host_seq: self.last_host_seq(session, incarnation),
+            subagents: self.subagents_from_log(session, incarnation),
+        }
+    }
+
+    /// [`Self::save_checkpoint_now`], giving back the folds at the log's end: none when the fold
+    /// read no further than an earlier one would vouch for.
+    fn fold_and_save(&self, session: &Session, incarnation: &str) -> Option<EndFolds> {
         if session.meta().fork_seq.is_some() {
-            return;
+            return None;
         }
         self.catch_up(session);
         let settled = self.settled_seq(session);
         // With the process table, so the adoption that resumes it reads no copy of it either.
-        if let Some(checkpoint) = self.fold_checkpoint(session, incarnation, settled) {
-            let _ = self.save_adoption_checkpoint(session, checkpoint);
-        }
+        let (checkpoint, ends) = self.fold_checkpoint_ends(session, incarnation, settled);
+        let ends = ends?;
+        let subagents = match (ends.subagents, checkpoint) {
+            (Some(tree), checkpoint) => {
+                if let Some(checkpoint) = checkpoint {
+                    let _ = self.save_adoption_checkpoint(session, checkpoint);
+                }
+                tree
+            }
+            // The end's tree moved into the checkpoint (`fold_open_work`): moved back out, not
+            // copied.
+            (None, Some(checkpoint)) => {
+                self.save_adoption_checkpoint(session, checkpoint).folds.subagents
+            }
+            (None, None) => return None,
+        };
+        Some(EndFolds { env: ends.env, host_seq: ends.host_seq, subagents })
     }
 
     /// [`Self::save_checkpoint_now`] for a live host at a turn's end, off the executor, so the
@@ -181,7 +223,12 @@ impl Hub {
             fold.step(head, incarnation);
             true
         });
-        // And the `seq` of the record that holds it.
+        self.checked_host_seq(session, incarnation, &fold)
+    }
+
+    /// `fold`'s largest `hostSeq`, once the record it names (`at`) proves it whole; else read
+    /// from whole records.
+    fn checked_host_seq(&self, session: &Session, incarnation: &str, fold: &HostSeqFold) -> u64 {
         let (last, at) = (fold.last, fold.at);
         if last > 0 && !self.logs_host_seq(session, at, last) {
             return self.last_host_seq_parsed(session, incarnation);
@@ -319,13 +366,15 @@ impl Hub {
 
     /// `open_work` as `fold` says, and with `Fold::Resume { settled: Some(_) }` the checkpoint the
     /// next adoption may resume from: every fold of the adoption (`Folds`) at the last record
-    /// that is sure to be whole and that no later read parses otherwise.
+    /// that is sure to be whole and that no later read parses otherwise. Also the other folds at
+    /// the log's end (`EndFolds`), which the adoption's other reads give, when the log read to
+    /// its end; their subagent tree is the checkpoint's when they moved into it.
     fn fold_open_work(
         &self,
         session: &Session,
         incarnation: &str,
         fold: Fold,
-    ) -> (OpenWork, Option<Checkpoint>) {
+    ) -> (OpenWork, Option<Checkpoint>, Option<Ends>) {
         let stamp = self.store.log_stamp(&session.id).ok();
         let (reads, resume, settled) = match fold {
             Fold::Whole(reads) => (reads, false, None),
@@ -399,12 +448,15 @@ impl Hub {
         // Kept at the end (the usual adoption: no record past the settled one): the folds move
         // into the checkpoint and only the work fold, which `finish` takes, is copied. The
         // whole copy (the subagent tree is MBs in a long chat) was the restart's peak.
-        let work_fold = if bound.is_some() && kept.is_none() {
+        let (work_fold, mut ends) = if bound.is_some() && kept.is_none() {
             let work_fold = folds.work.clone();
+            let ends =
+                Ends { env: folds.env.clone(), host_seq: folds.host_seq.clone(), subagents: None };
             kept = Some((folded, None, folds, unstarted));
-            work_fold
+            (work_fold, ends)
         } else {
-            folds.work
+            let Folds { env, host_seq, subagents, work } = folds;
+            (work, Ends { env, host_seq, subagents: Some(subagents) })
         };
         let (mut work, host_seq_at) = work_fold.finish(scanned.is_err());
         work.processes = resumed_processes;
@@ -412,18 +464,26 @@ impl Hub {
         if let Some(seq) = host_seq_at
             && !self.logs_host_seq(session, seq, work.last_host_seq)
         {
-            return (self.open_work_reading(session, incarnation, |_, _, _| true), None);
+            return (self.open_work_reading(session, incarnation, |_, _, _| true), None, None);
         }
         // None when the log could not be read to its end, or when it is the one resumed from.
-        let checkpoint = kept
-            .filter(|(seq, ..)| *seq > 0 && *seq >= from && scanned.is_ok())
-            .and_then(|(seq, next, folds, unstarted)| {
+        let checkpoint = match (kept, stamp) {
+            (Some((seq, next, folds, unstarted)), Some(stamp))
+                if seq > 0 && seq >= from && scanned.is_ok() =>
+            {
                 // An unstarted fold's own checkpoint is its own unstarted one too.
                 let unstarted =
                     if incarnation == UNSTARTED { Some(folds.clone()) } else { unstarted };
-                Some(Checkpoint::new(seq, next, incarnation, inputs, folds, unstarted, stamp?))
-            });
-        (work, checkpoint)
+                Some(Checkpoint::new(seq, next, incarnation, inputs, folds, unstarted, stamp))
+            }
+            // Not saved: the end's tree, if it moved there, comes back.
+            (Some((_, _, folds, _)), _) => {
+                ends.subagents.get_or_insert(folds.subagents);
+                None
+            }
+            (None, _) => None,
+        };
+        (work, checkpoint, scanned.is_ok().then_some(ends))
     }
 }
 
@@ -437,9 +497,19 @@ impl Hub {
         incarnation: &str,
         settled: u64,
     ) -> Option<Checkpoint> {
-        let (mut work, checkpoint) =
+        self.fold_checkpoint_ends(session, incarnation, settled).0
+    }
+
+    /// [`Self::fold_checkpoint`] and the folds at the log's end (`fold_open_work`).
+    fn fold_checkpoint_ends(
+        &self,
+        session: &Session,
+        incarnation: &str,
+        settled: u64,
+    ) -> (Option<Checkpoint>, Option<Ends>) {
+        let (mut work, checkpoint, ends) =
             self.fold_open_work(session, incarnation, Fold::Resume { settled: Some(settled) });
-        self.keep_processes(session, &mut work, checkpoint)
+        (self.keep_processes(session, &mut work, checkpoint), ends)
     }
 
     /// The checkpoint of an incarnation not started yet through `settled`.
@@ -464,6 +534,31 @@ impl Folds {
         seed_step(&mut self.subagents, head);
         self.work.step(head, incarnation, inputs, reads, last_turn);
     }
+}
+
+/// What an adoption reads of the log besides its work (`Hub::adoption_reads`).
+pub(super) struct AdoptionReads {
+    /// `remote_host_env_current`.
+    pub(super) env_current: bool,
+    /// `last_host_seq`.
+    pub(super) last_host_seq: u64,
+    /// `subagents_from_log`.
+    pub(super) subagents: SubagentTree,
+}
+
+/// The folds besides the work at the log's end (`fold_open_work`); `subagents` is none while
+/// the tree is the checkpoint's.
+struct Ends {
+    env: EnvFold,
+    host_seq: HostSeqFold,
+    subagents: Option<SubagentTree>,
+}
+
+/// [`Ends`] with its tree.
+struct EndFolds {
+    env: EnvFold,
+    host_seq: HostSeqFold,
+    subagents: SubagentTree,
 }
 
 /// `open_work_reads`, or a reader that parses more (tests).

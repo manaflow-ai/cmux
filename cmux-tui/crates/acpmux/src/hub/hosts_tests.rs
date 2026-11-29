@@ -768,6 +768,61 @@ async fn an_adoption_resumed_from_its_checkpoint_matches_a_whole_read() {
     }
 }
 
+/// The reads an adoption makes before it attaches its host (`adoption_reads`: the remote env
+/// check, the replay cursor, the subagents) come from the fold that saves its checkpoint, and
+/// give what each read of its own gives, before and after that save: for each log ended at every
+/// record with a checkpoint of each host there, then the rest of the log. Each read parsed the
+/// whole checkpoint again (a 1G chat's 2.47 MB, three times: "adopt agent hosts" 88 ms against
+/// 6 ms at 1M); the adoption parses it once.
+#[tokio::test]
+async fn an_adoptions_reads_come_from_the_fold_that_saves_its_checkpoint() {
+    let incarnations = ["inc", "old", "gone", "next"];
+    let reads_of = |hub: &Arc<Hub>, session: &Arc<Session>, incarnation: &str| {
+        format!(
+            "{} {} {}",
+            hub.remote_host_env_current(session, incarnation),
+            hub.last_host_seq(session, incarnation),
+            canonical(serde_json::to_value(hub.subagents_from_log(session, incarnation)).unwrap()),
+        )
+    };
+    let (mut once, mut compared) = (0, 0);
+    for (n, log) in checkpoint_logs().iter().enumerate() {
+        for split in 1..log.records.len() {
+            for incarnation in incarnations {
+                let head = Log { records: log.records[..split].to_vec(), host_seq: 0 };
+                let (hub, root) = hub_with(1, &head).await;
+                let session = hub.resolve("chat0").unwrap();
+                hub.recovery_work(&session, incarnation, 0);
+                let had = hub.store.adoption_checkpoint("chat0").is_some();
+                for record in &log.records[split..] {
+                    hub.store.append("chat0", record).unwrap();
+                }
+                session.seq.store(log.records.len() as u64, Ordering::SeqCst);
+                let separate = reads_of(&hub, &session, incarnation);
+                let parses = checkpoint::PARSES.with(std::cell::Cell::get);
+                let reads = hub.adoption_reads(&session, incarnation);
+                let parsed = checkpoint::PARSES.with(std::cell::Cell::get) - parses;
+                let together = format!(
+                    "{} {} {}",
+                    reads.env_current,
+                    reads.last_host_seq,
+                    canonical(serde_json::to_value(&reads.subagents).unwrap()),
+                );
+                let at = format!("log {n} split {split} {incarnation}");
+                assert_eq!(together, separate, "{at}");
+                // Resumed from the checkpoint it saved, each read still gives the same.
+                assert_eq!(reads_of(&hub, &session, incarnation), separate, "{at}");
+                assert!(parsed <= 1, "{at}: the checkpoint parsed {parsed} times");
+                once += usize::from(had && parsed == 1);
+                compared += 1;
+                hub.shutdown_all().await;
+                let _ = std::fs::remove_dir_all(&root);
+            }
+        }
+    }
+    assert!(once * 2 > compared, "{once} of {compared} adoptions resumed a checkpoint");
+}
+
 /// The process table an adoption rebuilds from its checkpoint's (`journal.rs` `keep_processes`)
 /// is the one a read of the whole log gives: for each log ended at every record, the table kept
 /// by an adoption then, then the rest of the log folded onto it, against a fresh read. A 4 GB
