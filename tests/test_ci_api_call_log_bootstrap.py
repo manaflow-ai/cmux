@@ -34,6 +34,11 @@ ROOT = Path(__file__).resolve().parents[1]
 LOG = ROOT / "scripts" / "ci" / "api_call_log"
 WORKFLOWS = ROOT / ".github" / "workflows"
 
+# Workflows whose shape a security guard pins, so they keep the form it allows: nightly-sign.yml's env may hold no
+# `${{ }}` expression and fetch only at a pinned commit (tests/test_nightly_sign_shadow_workflow.py), and
+# merge-group-policy-checks.yml is fixed no-op jobs (tests/test_ci_merge_queue_required_checks.py).
+OWN_FORM = {"nightly-sign.yml", "merge-group-policy-checks.yml"}
+
 
 # language-boundaries.yml fails its own check unless Leo approves it (leo-approved-port; scripts/ci/one_linux_label.py
 # LEO_GATED), so its BASH_ENV moves in a PR of its own; the rest move together.
@@ -44,6 +49,8 @@ def bash_env_values() -> dict[str, list[str]]:
     """Each distinct top-level BASH_ENV value of the workflows, with the files that set it."""
     out: dict[str, list[str]] = {}
     for path in sorted(WORKFLOWS.glob("*.yml")):
+        if path.name in OWN_FORM:
+            continue
         if path.name in LEO_GATED:
             continue
         doc = yaml.safe_load(path.read_text())
@@ -191,6 +198,8 @@ class Bootstrap(unittest.TestCase):
     def test_every_workflow_loads_the_log(self) -> None:
         missing = []
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
+            if path.name in OWN_FORM:
+                continue
             if path.name in LEO_GATED:
                 continue
             doc = yaml.safe_load(path.read_text())
