@@ -2,7 +2,7 @@
 """Every measure script that launches a side-instance copy passes --skip-onboarding.
 
 A side copy starts on a fresh profile, so its first launch opens Make cmux Yours over the main window. On 2026-11-28
-every nightly ext-rows read-back (steps 4216d281 and abeec0d3 on cmux-austin-mini-0) failed web_pane because each
+every nightly ext-rows read-back (steps 4216d281 and abeec0d3) failed web_pane because each
 screenshot OCR read "Make cmux Yours ... Skip esc / Continue return" instead of the page's marker. tab-readback.sh and
 look-keys-readback.sh already passed the flag; ext-rows-nightly, ext-reload-nightly and the rest did not. This test is
 the detector for the whole class: a launch line in scripts/measure without the flag fails here.
