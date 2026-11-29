@@ -48,7 +48,32 @@ from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
-import job_deadline  # noqa: E402
+
+try:
+    import job_deadline  # noqa: E402
+except ImportError:
+    # A sparse checkout or `git show REF:scripts/ci/gh_http.py` copy that ships gh_http.py and
+    # deadline_http.py but not job_deadline.py (ui-proof-stale-sweep, the fast-gates verifier copy)
+    # still loads: the same earliest-of reading, inline (tests/test_ci_standalone_files.py).
+    class job_deadline:  # noqa: N801
+        ENV = "JOB_END_EPOCH"
+
+        @staticmethod
+        def end_epoch(env=None):
+            env = os.environ if env is None else env
+            found = []
+            for value in (env.get("JOB_END_EPOCH"), env.get("GH_HTTP_DEADLINE_AT")):
+                try:
+                    found.append(float(str(value or "").strip()))
+                except ValueError:
+                    pass
+            ledger = Path(env.get("RUNNER_TEMP") or env.get("TMPDIR") or "/tmp") / "gh-budget-wait" / "deadline"
+            try:
+                found.append(float(ledger.read_text().strip()))
+            except (OSError, ValueError):
+                pass
+            found = [at for at in found if at > 0]
+            return min(found) if found else None
 
 TRIES = 4
 BUDGET_S = 110.0
