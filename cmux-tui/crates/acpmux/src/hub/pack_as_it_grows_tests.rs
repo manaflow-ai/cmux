@@ -376,7 +376,7 @@ async fn an_interrupted_seals_scratch_is_removed_at_restart_and_a_finished_one_l
     std::fs::remove_dir(&own).unwrap();
 }
 
-/// A whole pack of a log larger than a piece (`WHOLE_PIECE`, 6 MiB in tests) runs in pieces,
+/// A whole pack of a log larger than a piece (`whole_piece`, 6 MiB in tests) runs in pieces,
 /// each saving its sealed segments, and makes the same pack one pass over the export does;
 /// it leaves no lines file behind.
 #[test]
@@ -420,12 +420,19 @@ fn duress_whole_pack_of_a_real_chat() {
     let Ok(src) = std::env::var("ACPMUX_DURESS_SESSION") else { return };
     let src = PathBuf::from(src);
     let id = src.file_name().unwrap().to_string_lossy().into_owned();
-    let root = tempfile::tempdir_in(std::env::var("ACPMUX_DURESS_TMP").unwrap_or("/tmp".into())).unwrap();
+    let root =
+        tempfile::tempdir_in(std::env::var("ACPMUX_DURESS_TMP").unwrap_or("/tmp".into())).unwrap();
     let sessions = root.path().join("sessions");
     std::fs::create_dir_all(&sessions).unwrap();
+    // The store refuses a group-writable ancestor; the temp folder takes the umask.
+    use std::os::unix::fs::PermissionsExt;
+    for d in [root.path(), sessions.as_path()] {
+        std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
     let st = std::process::Command::new("cp").arg("-a").arg(&src).arg(sessions.join(&id)).status();
     assert!(st.is_ok_and(|s| s.success()));
     let _ = std::fs::remove_dir_all(sessions.join(&id).join("history-pack"));
+    super::super::transfer_history::PRODUCTION_SIZES.with(|c| c.set(true));
     let hub = hub(&sessions);
     let meta = hub.store.load(&id).unwrap().expect("a meta");
     let session = hub.make_session(meta);
@@ -440,11 +447,16 @@ fn duress_whole_pack_of_a_real_chat() {
             let mut peak = 0u64;
             while !done.load(Ordering::Relaxed) {
                 fn size(p: &Path) -> u64 {
-                    std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| match e.metadata() {
-                        Ok(m) if m.is_dir() => size(&e.path()),
-                        Ok(m) => m.len(),
-                        Err(_) => 0,
-                    }).sum()
+                    std::fs::read_dir(p)
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .map(|e| match e.metadata() {
+                            Ok(m) if m.is_dir() => size(&e.path()),
+                            Ok(m) => m.len(),
+                            Err(_) => 0,
+                        })
+                        .sum()
                 }
                 let n = size(&work);
                 peak = peak.max(n);
@@ -458,11 +470,18 @@ fn duress_whole_pack_of_a_real_chat() {
     let took = started.elapsed();
     done.store(true, Ordering::Relaxed);
     let peak = watcher.join().unwrap();
-    let hwm = std::fs::read_to_string("/proc/self/status").unwrap_or_default().lines()
-        .find(|l| l.starts_with("VmHWM")).unwrap_or("").to_owned();
+    let hwm = std::fs::read_to_string("/proc/self/status")
+        .unwrap_or_default()
+        .lines()
+        .find(|l| l.starts_with("VmHWM"))
+        .unwrap_or("")
+        .to_owned();
     println!(
         "DURESS log={} MB seq={through} segments={} took={:.1}s peak_scratch={} MB {hwm} encoded={} MB",
-        log_bytes(&sessions, &id) >> 20, manifest.segments.len(), took.as_secs_f64(),
-        peak >> 20, stats.encoded_bytes >> 20,
+        log_bytes(&sessions, &id) >> 20,
+        manifest.segments.len(),
+        took.as_secs_f64(),
+        peak >> 20,
+        stats.encoded_bytes >> 20,
     );
 }

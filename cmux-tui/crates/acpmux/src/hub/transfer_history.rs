@@ -109,7 +109,9 @@ struct Prepacked {
 /// About the most bytes of lines one piece of a whole pack writes and holds in memory
 /// ([`Hub::pack_whole_in_pieces`]): 64 of the pack's 4 MiB segments. Small in tests, so a whole
 /// pack of a test chat runs in several pieces.
-const WHOLE_PIECE: u64 = if cfg!(test) { 6 << 20 } else { 256 << 20 };
+fn whole_piece() -> u64 {
+    if test_sizes() { 6 << 20 } else { 256 << 20 }
+}
 
 /// A writer that counts the bytes written through it.
 struct Counted<W>(W, u64);
@@ -128,7 +130,22 @@ impl<W: std::io::Write> std::io::Write for Counted<W> {
 /// The most records one scan of [`Hub::write_lines`] writes before it lets the store's
 /// fork-view lock go and scans on from the last one. Three in tests, so every export and pack
 /// test writes its lines in several passes and checks they are the bytes one pass wrote.
-const WRITE_LINES_PASS: usize = if cfg!(test) { 3 } else { 2_000 };
+fn write_lines_pass() -> usize {
+    if test_sizes() { 3 } else { 2_000 }
+}
+#[cfg(test)]
+thread_local! {
+    /// Set by the duress test (`duress_whole_pack_of_a_real_chat`): the sizes a daemon uses, not
+    /// the small ones the other tests use to reach every branch.
+    pub(in crate::hub) static PRODUCTION_SIZES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn test_sizes() -> bool {
+    #[cfg(test)]
+    return !PRODUCTION_SIZES.with(|c| c.get());
+    #[cfg(not(test))]
+    false
+}
+
 
 /// The calling thread at the lowest CPU priority, and the threads it starts after: nice 19 on
 /// Linux (a thread's own, inherited by the threads it starts), the background band on macOS.
@@ -565,7 +582,7 @@ impl Hub {
     }
 
     /// A whole pack of chat `session`'s log through `through`, in pieces of about
-    /// [`WHOLE_PIECE`] of lines: each piece is written to `lines`, encoded, and its sealed
+    /// [`whole_piece`] of lines: each piece is written to `lines`, encoded, and its sealed
     /// segments saved in the manifest; the next piece starts after the last sealed segment
     /// ([`pack::pack_after`]), so the open tail a piece ends with is encoded again with the next.
     /// A segment seals at a fixed count of bytes from its start, so the pack is the one a single
@@ -586,7 +603,7 @@ impl Hub {
     ) -> anyhow::Result<(pack::Manifest, pack::PackStats, String)> {
         let params = pack::Params::default();
         let files = vec![lines.to_path_buf()];
-        let (mut after_seq, mut after_line, mut piece) = (0u64, 0u64, WHOLE_PIECE);
+        let (mut after_seq, mut after_line, mut piece) = (0u64, 0u64, whole_piece());
         let mut total = pack::PackStats::default();
         let mut first = true;
         loop {
@@ -618,7 +635,7 @@ impl Hub {
             let end = manifest.segments.iter().take_while(|s| s.sealed).last();
             match end.and_then(|s| Some((s.line + s.lines, s.seq?.1))) {
                 Some((line, seq)) if line > after_line => {
-                    (after_line, after_seq, piece) = (line, seq, WHOLE_PIECE);
+                    (after_line, after_seq, piece) = (line, seq, whole_piece());
                 }
                 // No segment sealed in the piece (records larger than it): a larger one.
                 Some(_) => piece = piece.saturating_mul(2),
@@ -806,7 +823,7 @@ impl Hub {
                     capped = true;
                     return false;
                 }
-                if more && seen >= WRITE_LINES_PASS {
+                if more && seen >= write_lines_pass() {
                     // This pass ends here; the next one starts after `last`.
                     ended = false;
                     return false;
