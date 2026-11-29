@@ -74,6 +74,12 @@ body {
   font-size: var(--sc-title-size);
 }
 
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS OVER A PICTURE): Show more read under 4.5:1 on the busy picture. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .sc-row.sc-tail {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing);
+}
+
 /* The place of the rows a slice leaves unmounted (SidebarChats' Spacer sets the height). */
 .sc-spacer {
   flex: none;

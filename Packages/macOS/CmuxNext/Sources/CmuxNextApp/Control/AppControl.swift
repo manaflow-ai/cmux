@@ -35,12 +35,11 @@ final class AppControl {
     /// `perf.*`: the frame and layout probes in every build, off until `perf.probes.enable` (`cmux perf profile --frames`).
     private lazy var perfProbes = PerfProbes(
         watchdog: watchdog,
-        frames: { [probe = DebugFrameProbe()] in
-            CmuxNextSettings.JSONValue(foundation: probe.handle(action: $0["action"]?.stringValue, raw: $0["raw"]?.boolValue == true)) ?? .null
-        },
+        frames: PerfProbes.foundation { [probe = DebugFrameProbe()] in probe.handle(action: $0["action"] as? String, raw: $0["raw"] as? Bool == true) },
         layoutCounters: { DebugLayoutCounters.handle($0) },
         tabSwitch: { DebugTabSwitch.timer.handle($0, key: "switches") },
-        workspaceSwitch: { DebugWorkspaceSwitch.timer.handle($0, key: "switches") })
+        workspaceSwitch: { DebugWorkspaceSwitch.timer.handle($0, key: "switches") },
+        inputLatency: PerfProbes.foundation { [probe = PerfInputLatencyProbe()] in probe.handle($0) }, driveScroll: PerfProbes.foundation { [driver = PerfScrollDriver()] in driver.handle($0) })
     #if DEBUG || CMUX_BENCH_HOOKS
     /// `debug.key` sequences' player (one sequence at a time), owned here, not by a static.
     private let keySequencePlayer = DebugKeySequencePlayer()
@@ -140,10 +139,10 @@ final class AppControl {
                 let report = await engine.pageProfileReport(browser: call.params["browser"]?.intValue, seconds: call.params["seconds"]?.intValue)
                 return try JSONValue.parse(CEFPageProfileReport.encoded(report))
             }.withDeadline(.fixed(.seconds(45))),
-            // Installed Chrome extensions, shortcuts and toolbar badges.
-            .mainActor("browser.extensions") { [weak services] _ in .value(services.map { ExtensionControl.report($0) } ?? .null) },
+            .mainActor("browser.extensions") { [weak services] _ in .value(services.map { ExtensionControl.report($0) } ?? .null) }, // installed Chrome extensions, shortcuts, toolbar badges
             // `browser.import_offer`: where the Chrome import card stands, read-only (a NIGHTLY read-back; BrowserImportOfferReadout).
             .mainActor("browser.import_offer") { [weak services] _ in .value(services?.onboarding.browserImportOffer.readout() ?? .null) },
+            .mainActor("themes.reloads") { [weak services] _ in .value(.object(["reload": services?.settings?.reloadTimeline.report ?? .array([])])) }, // ThemeReloadTimeline, read-only, NIGHTLY too (debug.themes is DEV only)
             // `apps.views`: each open extension view and the words it shows now (read-only).
             .mainActor("apps.views") { [weak services] call in .value(services?.apps.client.viewsReport(app: call.params["app"]?.stringValue) ?? .null) },
             // Ghostty config keys and keybind actions cmux does not apply (R92).

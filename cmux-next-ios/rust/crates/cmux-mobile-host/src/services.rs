@@ -20,10 +20,10 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 use crate::chief_policy::ChiefPolicy;
-use crate::cloud_acp::{Adapter as CloudAcpAdapter, Effects as CloudAcpEffects};
 use crate::config::{AcpmuxTarget, ServiceConfig};
 use crate::control;
 use crate::policy::{DaemonPolicy, MAXIMUM_LINE_BYTES, Verdict};
+use cmux_cloud_phone_acp::{Adapter as CloudAcpAdapter, Effects as CloudAcpEffects};
 
 /// Who opened the channel.
 #[derive(Debug, Clone)]
@@ -291,6 +291,7 @@ const UPLOAD_PART_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(
 /// The `version` service's `capabilities` (PROTOCOL.md "Services").
 /// `localhost-forward-v1`: the `localhost` service (a phone's native browser tab
 /// reaches a port on this Mac's loopback).
+/// `localhost-hosts-v1`: the same service may target a private host named by the phone.
 /// `needs-you-v1`: the `needs-you` service (the Mac app's own open Feed requests, `needs_you.rs`).
 /// `appearance-v1`: the `appearance` and `appearance-wallpaper` services (the Mac's theme and
 /// wallpaper, `appearance.rs`).
@@ -307,10 +308,11 @@ const UPLOAD_PART_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(
 /// `bundle-v1`: the `bundle` service (attachment `put` and file `get` as sealed
 /// content-defined chunks, `bundle.rs`).
 /// The names are declared once in `cmux_mobile_link::names`.
-pub const CAPABILITIES: [&str; 15] = [
+pub const CAPABILITIES: [&str; 16] = [
     names::REMOVAL,
     names::FILE_PREVIEW,
     names::LOCALHOST_FORWARD,
+    names::LOCALHOST_HOSTS,
     names::CLOUD_DIRECTORY,
     names::CLOUD_ACPMUX,
     names::NEEDS_YOU,
@@ -549,77 +551,31 @@ async fn cloud_acpmux(
     served
 }
 
-const MAX_CLOUD_NATIVE_LINE: usize = 8 * 1024 * 1024;
+#[cfg(test)]
+const MAX_CLOUD_NATIVE_LINE: usize = cmux_cloud_phone_acp::MAX_NATIVE_LINE;
+
+fn cloud_refusal(fault: cmux_cloud_phone_acp::Fault) -> Refusal {
+    Refusal::new(fault.code, fault.message)
+}
 
 // The app already dialed the authenticated native carrier. Identify the VM's
-// supported policy before marking this connection mobile; an old daemon may
-// accept unknown client capabilities without enforcing them.
+// supported policy before marking this connection mobile
+// (`cmux_cloud_phone_acp::handshake`, which the Cloud machine's own link runs
+// for a phone that dials it directly).
 async fn cloud_mobile_handshake<R, W>(read: &mut R, write: &mut W) -> Result<(), Refusal>
 where
     R: tokio::io::AsyncBufRead + Unpin,
     W: tokio::io::AsyncWrite + Unpin,
 {
-    for request in [
-        serde_json::json!({"cmd":"identify","id":"cloud-mobile-identify"}),
-        serde_json::json!({"cmd":"set-client-info","id":"cloud-mobile-host",
-            "kind":"ios","device_kind":"iphone",
-            "capabilities":[names::CLOUD_MOBILE_CHAT,names::CONVERSATION_TABS,names::AGENT_SESSION_TABS]}),
-    ] {
-        write
-            .write_all(request.to_string().as_bytes())
-            .await
-            .map_err(|_| Refusal::new("unavailable", "Cloud carrier closed"))?;
-        write.write_all(b"\n").await.map_err(|_| Refusal::new("unavailable", "Cloud carrier closed"))?;
-        let bytes = read_cloud_line(read, &mut Vec::new()).await?;
-        let response: Value = serde_json::from_slice(&bytes)
-            .map_err(|_| Refusal::new("unavailable", "Cloud carrier returned an invalid handshake"))?;
-        if response.get("id") != request.get("id")
-            || response.get("ok").and_then(Value::as_bool) != Some(true)
-        {
-            return Err(Refusal::new("forbidden", "Cloud carrier refused mobile chat handshake"));
-        }
-        if request["cmd"] == "identify"
-            && !response
-                .pointer("/data/capabilities")
-                .and_then(Value::as_array)
-                .is_some_and(|caps| caps.iter().any(|cap| cap == names::CLOUD_MOBILE_CHAT))
-        {
-            return Err(Refusal::new(
-                "forbidden",
-                "Cloud machine does not support phone prompt restrictions",
-            ));
-        }
-    }
-    Ok(())
+    cmux_cloud_phone_acp::handshake(read, write).await.map_err(cloud_refusal)
 }
 
+// Cancel-safe: the partial line stays in `line` (`cmux_cloud_phone_acp::read_line`).
 async fn read_cloud_line<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
     line: &mut Vec<u8>,
 ) -> Result<Vec<u8>, Refusal> {
-    loop {
-        let chunk =
-            reader.fill_buf().await.map_err(|_| Refusal::new("unavailable", "Cloud carrier closed"))?;
-        if chunk.is_empty() {
-            return Err(Refusal::new("unavailable", "Cloud carrier closed"));
-        }
-        let newline = chunk.iter().position(|byte| *byte == b'\n');
-        let take = newline.unwrap_or(chunk.len());
-        if line.len().saturating_add(take) > MAX_CLOUD_NATIVE_LINE {
-            return Err(Refusal::new("bad_request", "Cloud carrier line is too large"));
-        }
-        line.extend_from_slice(&chunk[..take]);
-        reader.consume(take + usize::from(newline.is_some()));
-        if newline.is_some() {
-            if line.last() == Some(&b'\r') {
-                line.pop();
-            }
-            return Ok(std::mem::take(line));
-        }
-        // Keep the accumulated bytes outside the future. If select! cancels this
-        // read while a phone frame arrives, the next poll resumes from this exact
-        // partial line instead of dropping it.
-    }
+    cmux_cloud_phone_acp::read_line(reader, line).await.map_err(cloud_refusal)
 }
 
 async fn apply_cloud_effects(
@@ -817,6 +773,10 @@ async fn splice(
     let claims = terminal_folders.is_some();
     let _active = claims.then(crate::size_release::ActiveSplice::begin);
     let pending = Arc::new(crate::size_release::PendingReleases::default());
+    // The daemon lane: the phone's `list-personal` answers lose `sessions` (personal_trim.rs).
+    let personal_trim = matches!(policy, LinePolicy::Daemon(_))
+        .then(|| Arc::new(crate::personal_trim::PersonalTrim::default()));
+    let trim_replies = personal_trim.clone();
 
     let side_completion = Arc::new(crate::side_completion::SideCompletion::default());
     // Clear pending mutation authority before the service closes, even if its
@@ -856,6 +816,10 @@ async fn splice(
                     }
                     let line = completed.answer(line);
                     let Some(line) = reply_policy.reply(line) else { continue };
+                    let line = match &trim_replies {
+                        Some(trim) => trim.reply(line),
+                        None => line,
+                    };
                     let Some(line) = exposed_daemon_line(line, daemon_exposure.as_ref()) else { continue };
                     if let Some(viewport) = &mut viewport {
                         // Its own lines and this one, stamped when asked, in order.
@@ -990,6 +954,11 @@ async fn splice(
                 }
                 let (checked, verdict) = daemon_line_verdict(&policy, line, request_exposure.as_ref());
                 line = checked;
+                if let Some(trim) = &personal_trim
+                    && !matches!(verdict, Verdict::Refuse(_))
+                {
+                    trim.observe_request(&line);
+                }
                 // A hybrid attach's surface never syncs (its stream is not the PTY's bytes).
                 if let Some(marks) = &hybrid_marks
                     && !matches!(verdict, Verdict::Refuse(_))
@@ -3527,6 +3496,7 @@ mod tests {
                 "removal-v1",
                 "file-preview-v1",
                 "localhost-forward-v1",
+                "localhost-hosts-v1",
                 "cloud-directory-v1",
                 "cloud-acpmux-v1",
                 "needs-you-v1",
@@ -3551,6 +3521,7 @@ mod tests {
                 "removal-v1",
                 "file-preview-v1",
                 "localhost-forward-v1",
+                "localhost-hosts-v1",
                 "cloud-directory-v1",
                 "cloud-acpmux-v1",
                 "needs-you-v1",

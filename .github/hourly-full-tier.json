@@ -41,6 +41,11 @@
         "**/notices/**",
         "vendor/stack-auth-swift-sdk-prerelease/README.cmux.md",
         "cmux-tui/README.md",
+        "cmux-tui/spec/**",
+        "cmux-tui/docs/**",
+        "cmux-tui/bindings/**",
+        "cmux-tui/frontends/README*.md",
+        "cmux-tui/frontends/web/README*.md",
         "docs/remote-agents-and-cloud.md",
         "docs/cmux-next/customize-recipes.md",
         "cmux-tui/crates/acpmux/README.md",
@@ -97,7 +102,6 @@
         ".github/workflows/cmux-vnc.yml"
       ]
     },
-    "ios-e2e.yml": {},
     "iroh-v2.yml": {
       "paths": [
         "workers/iroh-v2/**",

@@ -62,6 +62,10 @@
 #     acpmux-abi.surface.json, written by acpmux's own protocol tests with ACPMUX_PROTOCOL_BLESS=1
 #     (with --acpmux-ir). The surface is written only when every ABI break has a rule in
 #     acpmux-abi.compat.json; when the tests still fail both files are put back and the run reports it.
+#   - the phone's app-level API contract: cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.json and
+#     phone-api.surface.json, written by cmux-mobile-host's phone_api_contract test with CMUX_UPDATE_PHONE_API=1
+#     (with --phone-api), after the SDK schema and acpmux IR it reads. A break with no rule in
+#     phone-api.compat.json fails the test; both files are then put back and the run reports it.
 #   - the iPhone app's uniffi Swift bindings: rewrites
 #     cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift from
 #     cmux-mobile-link-ffi (scripts/ios-ffi-bindings.sh, a host cargo build; with --ios-ffi).
@@ -90,10 +94,10 @@
 # Prints one line per change ("fixed: ..."), skip ("skipped (frozen): ...") or
 # repair left to a person ("left: ...").
 #
-# Usage: scripts/cmux-next/base-autofix.sh [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--ios-ffi] [--job-inputs] [--no-fmt] REPO
+# Usage: scripts/cmux-next/base-autofix.sh [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] REPO
 set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-generated="" package_dump="" sdk=0 capabilities=0 docs_shortcuts=0 app_host=0 app_host_committed=0 unverified_exports=0 unverified_settings=0 ratchets=0 cloud_clients=0 webviews_patch="" locks=0 acpmux_ir=0 ios_ffi=0 job_inputs=0 fmt=1
+generated="" package_dump="" sdk=0 capabilities=0 docs_shortcuts=0 app_host=0 app_host_committed=0 unverified_exports=0 unverified_settings=0 ratchets=0 cloud_clients=0 webviews_patch="" locks=0 acpmux_ir=0 phone_api=0 ios_ffi=0 job_inputs=0 fmt=1
 while (( $# > 1 )); do
   case "$1" in
     --generated) generated="$2"; shift 2 ;;
@@ -111,13 +115,14 @@ while (( $# > 1 )); do
     --webviews-fmt-patch) webviews_patch="$2"; shift 2 ;;
     --locks) locks=1; shift ;;
     --acpmux-ir) acpmux_ir=1; shift ;;
+    --phone-api) phone_api=1; shift ;;
     --ios-ffi) ios_ffi=1; shift ;;
     --job-inputs) job_inputs=1; shift ;;
     --no-fmt) fmt=0; shift ;;
-    *) echo "usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--ios-ffi] [--job-inputs] [--no-fmt] REPO" >&2; exit 2 ;;
+    *) echo "usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] REPO" >&2; exit 2 ;;
   esac
 done
-repo="$(cd "${1:?usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--ios-ffi] [--job-inputs] [--no-fmt] REPO}" && pwd)"
+repo="$(cd "${1:?usage: $0 [--generated DIR] [--package-dump FILE] [--strings] [--sdk] [--capabilities] [--docs-shortcuts] [--app-host] [--app-host-committed-exports] [--unverified-exports] [--unverified-settings-exports] [--ratchets] [--cloud-clients] [--webviews-fmt-patch PATCH] [--locks] [--acpmux-ir] [--phone-api] [--ios-ffi] [--job-inputs] [--no-fmt] REPO}" && pwd)"
 frozen_list="$script_dir/base-autofix-frozen.txt"
 
 frozen() { # repository-relative path -> 0 when frozen; a "!" line exempts a path
@@ -369,7 +374,9 @@ fi
 app_host_gen=cmux-tui/crates/cmux-app-host/tools/gen-cmux-global.ts
 if (( app_host )) && [[ -f "$repo/$app_host_gen" ]]; then
   (cd "$repo" && bun "$app_host_gen" >/dev/null)
-  changed="$(git -C "$repo" status --porcelain -- cmux-tui/crates/cmux-app-host/generated | cut -c4-)"
+  # generated/ and schema/merged/ (the merged op index and digests the generator's --check also compares):
+  # collecting only generated/ dropped schema/merged's rewrite and left app platform red on base (run 46172899166).
+  changed="$(git -C "$repo" status --porcelain --untracked-files=all -- cmux-tui/crates/cmux-app-host/generated cmux-tui/crates/cmux-app-host/schema/merged | cut -c4-)"
   if [[ -n "$changed" ]]; then
     while IFS= read -r rel; do
       if frozen "$rel"; then
@@ -626,6 +633,38 @@ if (( acpmux_ir )) && [[ -f "$repo/cmux-tui/crates/acpmux/Cargo.toml" ]]; then
       echo "left: acpmux protocol tests fail with ACPMUX_PROTOCOL_BLESS=1 (an ABI break needs a rule in $acpmux_spec/acpmux-abi.compat.json first): $(grep -m1 -E 'panicked at|^error' "$ir_log" || tail -n 1 "$ir_log")"
     fi
     rm -f "$ir_log"
+  fi
+fi
+
+# 5b2. The phone's app-level API contract, after the SDK schema (1d) and the acpmux IR (5b) it is built from, and
+# hostd's allow lists (cmux-mobile-host). The pull request tier skips rust-workspaces on a head its previous head
+# proved (scripts/ci/head_tier.py), so #54186 changed the acpmux protocol, never ran phone_api_contract and left
+# phone-api.json stale on feat-cmux-next: every later cmux-next-ios/rust run failed on it until someone regenerated it
+# by hand. The test writes the surface only when every break has a rule in phone-api.compat.json
+# (cmux_api_compat::json_schema::check_files), so an uncovered break is never written: when the test still fails,
+# both files are put back and the break is left to a person.
+if (( phone_api )) && [[ -f "$repo/cmux-next-ios/rust/crates/cmux-mobile-host/Cargo.toml" ]]; then
+  phone_api_dir=cmux-next-ios/rust/crates/cmux-mobile-api
+  phone_api_files=("$phone_api_dir/phone-api.json" "$phone_api_dir/phone-api.surface.json")
+  if ! command -v cargo >/dev/null 2>&1; then
+    echo "left: $phone_api_dir/phone-api.json not regenerated (no cargo on PATH)"
+  else
+    phone_log="$(mktemp)"
+    if (cd "$repo/cmux-next-ios/rust" && CMUX_UPDATE_PHONE_API=1 cargo test --locked -p cmux-mobile-host --test phone_api_contract >"$phone_log" 2>&1); then
+      for rel in "${phone_api_files[@]}"; do
+        git -C "$repo" diff --quiet -- "$rel" 2>/dev/null && continue
+        if frozen "$rel"; then
+          git -C "$repo" checkout --quiet -- "$rel"
+          echo "skipped (frozen): $rel (stale; CMUX_UPDATE_PHONE_API=1 cargo test -p cmux-mobile-host --test phone_api_contract in cmux-next-ios/rust)"
+        else
+          echo "fixed: regenerated $rel"
+        fi
+      done
+    else
+      git -C "$repo" checkout --quiet -- "${phone_api_files[@]}" 2>/dev/null || true
+      echo "left: phone_api_contract fails with CMUX_UPDATE_PHONE_API=1 (a break needs a rule in $phone_api_dir/phone-api.compat.json first): $(grep -m1 -E 'panicked at|^error' "$phone_log" || tail -n 1 "$phone_log")"
+    fi
+    rm -f "$phone_log"
   fi
 fi
 
