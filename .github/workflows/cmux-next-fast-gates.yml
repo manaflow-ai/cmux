@@ -1142,6 +1142,16 @@ jobs:
           shared-key: cmux-tui-pr-clippy-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           save-if: false
 
+      # An entry cmux-tui-spec.yml saved on a pool slot held cmux-tui/target as a link into that slot's tree, so cargo
+      # failed: "failed to create directory `.../cmux-tui/target`: Not a directory (os error 20)" (job 141509345167).
+      # The pool link above is not taken on this path, so any link here came from the cache.
+      - name: Drop a cmux-tui/target link the cargo cache restored
+        if: ${{ steps.pool-link.outputs.linked != 'true' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          if [[ -L cmux-tui/target ]]; then echo "cmux-tui/target was a restored link ($(readlink cmux-tui/target)); removed"; rm -f cmux-tui/target; fi
+
       # The clippy base seed (below) is built under the fleet step's CARGO_HOME, and Cargo fingerprints a registry
       # crate by its absolute source path: under ~/.cargo the seed's registry units would all recheck, so read it under
       # the seed's path (the seed writer's step, cmux-tui-clippy-seed.yml). Before the R2 key: the registry lands there.
@@ -1355,6 +1365,12 @@ jobs:
           workspaces: cmux-tui -> target
           shared-key: cmux-tui-pr-clippy-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           save-if: false
+
+      # A cache entry may hold cmux-tui/target as a link into another pool slot's tree (see compile-rust).
+      - name: Drop a cmux-tui/target link the cargo cache restored
+        continue-on-error: true
+        run: |
+          if [[ -L cmux-tui/target ]]; then echo "cmux-tui/target was a restored link ($(readlink cmux-tui/target)); removed"; rm -f cmux-tui/target; fi
 
       # A cmux-runner-pool slot shows cargo every host thread (up to 96) under a 24 GiB memory.max, so
       # clippy-driver/rustc on acpmux (lib test) got SIGKILLed (batch clippy job 141038960720, 2026-11-28).

@@ -1245,6 +1245,13 @@ jobs:
           shared-key: cmux-tui-pr-clippy-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           save-if: false
 
+      # A cache entry may hold cmux-tui/target as a link into a pool slot's tree (cmux-next-fast-gates.yml compile-rust).
+      - name: Drop a cmux-tui/target link the cargo cache restored
+        if: steps.areas.outputs.clippy == 'true' && steps.warm.outputs.linked != 'true'
+        continue-on-error: true
+        run: |
+          if [[ -L cmux-tui/target ]]; then echo "cmux-tui/target was a restored link ($(readlink cmux-tui/target)); removed"; rm -f cmux-tui/target; fi
+
       - name: Download the webviews formatting patch
         if: needs.webviews-fmt.result == 'success'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
