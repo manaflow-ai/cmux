@@ -149,7 +149,9 @@ impl<'a> ScopeTree<'a> {
     pub fn new(nodes: &'a [ScopeNode]) -> Result<Self, OpError> {
         let bad = |what: &str, i: usize| OpError::Invalid(format!("scope {i}: {what}"));
         for (i, node) in nodes.iter().enumerate() {
-            if node.parent.is_some_and(|p| p >= nodes.len()) || node.shown.is_some_and(|s| s >= nodes.len()) {
+            if node.parent.is_some_and(|p| p >= nodes.len())
+                || node.shown.is_some_and(|s| s >= nodes.len())
+            {
                 return Err(bad("index out of range", i));
             }
             let steps: [(&str, fn(&ScopeNode) -> Option<usize>); 2] =
@@ -160,7 +162,7 @@ impl<'a> ScopeTree<'a> {
                 while let Some(j) = at {
                     hops += 1;
                     if hops > nodes.len() {
-                        return Err(bad(&format!("{step} chain loops")), i));
+                        return Err(bad(&format!("{step} chain loops"), i));
                     }
                     at = next(&nodes[j]);
                 }
