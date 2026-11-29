@@ -70,7 +70,16 @@ extension UpdateController {
     /// in a visible error that offers a manual download.
     public func installStagedUpdate() {
         if driver.quitInstallCommitted, driver.quitInstall != nil {
-            log.append("background install: click while the app quits for the install; it reopens updated")
+            driver.clicksWhileQuitCommitted += 1
+            // The first click lets the quit run; a repeat click means it stalled (a refused or hung
+            // terminate never reported back): install and relaunch through Sparkle now, never silence.
+            guard driver.clicksWhileQuitCommitted > 1 else {
+                log.append("background install: click while the app quits for the install; it reopens updated (a repeat click installs now)")
+                return
+            }
+            log.append("background install: repeat click while the committed quit stalls; relaunching through Sparkle now")
+            driver.relaunchHeldInstallThroughSparkle()
+            armStagedInstallWatchdog()
             return
         }
         if driver.installStaged() || driver.installQuitInstallNow() {
