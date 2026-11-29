@@ -3152,12 +3152,18 @@ dependencies = [
 name = "cmux-remote-web"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "bytes",
+ "cmux-remote",
  "cmux-remote-protocol",
+ "futures-util",
  "getrandom 0.2.17",
  "getrandom 0.3.4",
  "serde",
  "serde_json",
  "snow",
+ "tokio",
+ "tokio-tungstenite",
  "wasm-bindgen",
 ]
 
@@ -3688,6 +3694,7 @@ dependencies = [
  "cmux-layout-reducer",
  "cmux-lifeline",
  "cmux-link",
+ "cmux-live-sync",
  "cmux-migrate",
  "cmux-no-checkout",
  "cmux-palette-ranker",
@@ -3860,6 +3867,7 @@ dependencies = [
  "cmux-kitty-media",
  "cmux-layout-reducer",
  "cmux-link",
+ "cmux-live-sync",
  "cmux-local-auth",
  "cmux-local-url",
  "cmux-output-paint",
@@ -3893,6 +3901,7 @@ dependencies = [
  "cmux-unix-socket",
  "cmux-url-input",
  "cmux-usage-patterns",
+ "crossbeam-channel",
  "flate2",
  "fs4",
  "futures-util",
@@ -4024,6 +4033,7 @@ dependencies = [
  "cmux-layout-reducer",
  "cmux-lifeline",
  "cmux-link",
+ "cmux-live-sync",
  "cmux-migrate",
  "cmux-no-checkout",
  "cmux-palette-ranker",
