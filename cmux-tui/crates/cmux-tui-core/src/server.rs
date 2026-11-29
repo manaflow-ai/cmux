@@ -267,6 +267,8 @@ mod cmd_panes;
 mod cmd_profiles;
 mod cmd_screens;
 mod cmd_server;
+mod describe_api;
+pub use describe_api::API_DESCRIBE_CAPABILITY;
 pub mod identify_reply;
 pub use identify_reply::install_identify;
 mod cmd_sizing;
@@ -1074,6 +1076,8 @@ enum Command {
         if_idle: bool,
     },
     Ping,
+    /// What this daemon serves, per api-registry surface (server/describe_api.rs).
+    DescribeApi,
     SetClientInfo {
         #[serde(default)]
         name: Option<String>,

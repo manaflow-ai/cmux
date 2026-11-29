@@ -122,6 +122,7 @@ public final class Commands {
     public static final CommandMetadata DELETE_SAVED_TAB_GROUP = new CommandMetadata("delete-saved-tab-group", Authority.CONTROL, 12, "saved-tab-groups-v1", StreamKind.NONE, Map.of(), Map.of());
     public static final CommandMetadata DELETE_TERMINAL_COMMANDS = new CommandMetadata("delete-terminal-commands", Authority.LOCAL_ADMIN, 12, "terminal-command-history-v1", StreamKind.NONE, Map.of(), Map.of());
     public static final CommandMetadata DELETE_WORKSPACE_GROUP = new CommandMetadata("delete-workspace-group", Authority.CONTROL, 12, "workspace-groups-v1", StreamKind.NONE, Map.of(), Map.of());
+    public static final CommandMetadata DESCRIBE_API = new CommandMetadata("describe-api", Authority.CONTROL, 12, "api-describe-v1", StreamKind.NONE, Map.of(), Map.of());
     public static final CommandMetadata DETACH_ATTACHED_VIEW = new CommandMetadata("detach-attached-view", Authority.FRONTEND, 10, "view-attachment-detach-v1", StreamKind.NONE, Map.ofEntries(Map.entry("view", 12L)), Map.ofEntries(Map.entry("view", "shared-sizing-v1")));
     public static final CommandMetadata DETACH_CLIENT = new CommandMetadata("detach-client", Authority.CONTROL, 6, null, StreamKind.NONE, Map.ofEntries(Map.entry("by", 12L), Map.entry("surface", 12L)), Map.ofEntries(Map.entry("by", "shared-sizing-v1"), Map.entry("surface", "shared-sizing-v1")));
     public static final CommandMetadata DEVICE_SETUP = new CommandMetadata("device-setup", Authority.LOCAL_ADMIN, 12, "device-setup-v1", StreamKind.NONE, Map.of(), Map.of());
@@ -444,6 +445,7 @@ public final class Commands {
         values.put("delete-saved-tab-group", DELETE_SAVED_TAB_GROUP);
         values.put("delete-terminal-commands", DELETE_TERMINAL_COMMANDS);
         values.put("delete-workspace-group", DELETE_WORKSPACE_GROUP);
+        values.put("describe-api", DESCRIBE_API);
         values.put("detach-attached-view", DETACH_ATTACHED_VIEW);
         values.put("detach-client", DETACH_CLIENT);
         values.put("device-setup", DEVICE_SETUP);

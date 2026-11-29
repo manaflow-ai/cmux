@@ -13080,6 +13080,24 @@
    "stream": null,
    "constraints": []
   },
+  "describe-api": {
+   "authority": "control",
+   "since": 12,
+   "capability": "api-describe-v1",
+   "request": {
+    "kind": "object",
+    "fields": {},
+    "additional_properties": false
+   },
+   "result": {
+    "kind": "ref",
+    "name": "JsonValue"
+   },
+   "stream": null,
+   "constraints": [
+    "Answers {registry, surfaces: [{id, protocol, version, min_version, capabilities, digest, counts}]} for the api-registry surfaces this daemon serves (mux and resource-api-v2); digest and counts are cmux-tui/spec/api-registry.json's. See spec/commands.md."
+   ]
+  },
   "set-client-info": {
    "authority": "control",
    "since": 6,

@@ -348,6 +348,9 @@ class GeneratedClientMixin:
     def delete_workspace_group(self, group: str) -> JsonValue:
         return self._invoke_command('delete-workspace-group', DeleteWorkspaceGroupRequest(group=group))
 
+    def describe_api(self) -> JsonValue:
+        return self._invoke_command('describe-api', DescribeApiRequest())
+
     def detach_attached_view(self, surface: Id, *, lease: Union[str, None, MissingType] = MISSING, view: Union[str, None, MissingType] = MISSING) -> AttachedViewOutcomeResult:
         return self._invoke_command('detach-attached-view', DetachAttachedViewRequest(surface=surface, lease=lease, view=view))
 
@@ -1079,6 +1082,7 @@ GeneratedClientMixin.delete_saved_screen_group.__cmux_command__ = COMMANDS['dele
 GeneratedClientMixin.delete_saved_tab_group.__cmux_command__ = COMMANDS['delete-saved-tab-group']
 GeneratedClientMixin.delete_terminal_commands.__cmux_command__ = COMMANDS['delete-terminal-commands']
 GeneratedClientMixin.delete_workspace_group.__cmux_command__ = COMMANDS['delete-workspace-group']
+GeneratedClientMixin.describe_api.__cmux_command__ = COMMANDS['describe-api']
 GeneratedClientMixin.detach_attached_view.__cmux_command__ = COMMANDS['detach-attached-view']
 GeneratedClientMixin.detach_client.__cmux_command__ = COMMANDS['detach-client']
 GeneratedClientMixin.device_setup.__cmux_command__ = COMMANDS['device-setup']
