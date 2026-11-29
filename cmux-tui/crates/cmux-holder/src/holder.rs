@@ -29,7 +29,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::ring::Ring;
 use crate::wire::{self, Frame, In, Kind, Out};
-use crate::{ExitStatus, Listed, SpawnRequest, pty};
+use crate::{ExitStatus, Listed, SpawnRequest, pty, suspend};
 
 /// Output kept per terminal for a daemon that reconnects.
 pub const RING_BYTES: usize = 1 << 20;
@@ -1047,12 +1047,34 @@ impl Holder {
                 self.queue(Kind::Pong, 0, &frame.payload, Vec::new());
                 Ok(())
             }
+            Some(Kind::SuspendNotice) => self.suspend_notice(&frame.payload),
+            Some(Kind::Resumed) => self.resumed(&frame.payload),
             _ => Err((error_code::UNKNOWN_KIND, "unknown kind".to_string())),
         };
         if let Err((code, message)) = result {
             let payload = Out::default().u16(raw_kind).u16(code).bytes(message.as_bytes()).0;
             self.queue(Kind::Error, chan, &payload, Vec::new());
         }
+        Ok(())
+    }
+
+    /// Wire version 6 (`crate::suspend`): the guest is about to be
+    /// snapshotted. Every frame before the notice is handled, and the rings
+    /// are memory the snapshot keeps, so answering is all a quiesce takes.
+    fn suspend_notice(&mut self, payload: &[u8]) -> Result<(), (u16, String)> {
+        let notice = suspend::SuspendNotice::decode(payload)
+            .map_err(|error| (error_code::BAD_PAYLOAD, error.to_string()))?;
+        self.queue(Kind::SuspendNotice, 0, &suspend::encode_quiesced(notice.nonce), Vec::new());
+        Ok(())
+    }
+
+    /// Wire version 6: the guest runs again after a restore. The token file
+    /// is reread at once: the restore may be on another host, whose daemon
+    /// adopts by the token it holds there.
+    fn resumed(&mut self, payload: &[u8]) -> Result<(), (u16, String)> {
+        suspend::Resumed::decode(payload)
+            .map_err(|error| (error_code::BAD_PAYLOAD, error.to_string()))?;
+        self.token_checked = None;
         Ok(())
     }
 
