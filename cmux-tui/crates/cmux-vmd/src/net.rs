@@ -66,8 +66,8 @@ impl Limits {
 
     /// The pool address `slot` leaves through, if there is a pool.
     pub fn egress_ip(&self, slot: &Slot) -> Option<Ipv4Addr> {
-        let n = self.egress_pool.len();
-        (n > 0).then(|| self.egress_pool[usize::from(slot.n) % n])
+        let i = usize::from(slot.n).checked_rem(self.egress_pool.len())?;
+        self.egress_pool.get(i).copied()
     }
 }
 
@@ -497,15 +497,17 @@ pub async fn abuse_counters() -> Result<HashMap<u16, AbuseCounts>> {
 fn parse_counters(json: &[u8]) -> Result<HashMap<u16, AbuseCounts>> {
     let v: serde_json::Value = serde_json::from_slice(json).context("nft -j output")?;
     let mut by_slot: HashMap<u16, AbuseCounts> = HashMap::new();
-    for item in v["nftables"].as_array().into_iter().flatten() {
+    for item in v.get("nftables").and_then(|a| a.as_array()).into_iter().flatten() {
         let Some(c) = item.get("counter") else { continue };
-        let Some(name) = c["name"].as_str() else { continue };
+        let Some(name) = c.get("name").and_then(|n| n.as_str()) else { continue };
         let Some((kind, n)) = name.strip_prefix("abuse_").and_then(|r| r.split_once("_m")) else {
             continue;
         };
         let Ok(n) = n.parse::<u16>() else { continue };
-        let (packets, bytes) =
-            (c["packets"].as_u64().unwrap_or(0), c["bytes"].as_u64().unwrap_or(0));
+        let (packets, bytes) = (
+            c.get("packets").and_then(|x| x.as_u64()).unwrap_or(0),
+            c.get("bytes").and_then(|x| x.as_u64()).unwrap_or(0),
+        );
         let e = by_slot.entry(n).or_default();
         match kind {
             "smtp" => e.smtp_packets = packets,
