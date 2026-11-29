@@ -103,6 +103,7 @@ fi
 echo "SSR recording $recording $(stat -f %z "$rec") bytes sha256 $(shasum -a 256 "$rec" | cut -c1-16)"
 
 "$side" make "$name" --from "$app" --label "cmux ssr" >"$out/side.log" 2>&1 || { echo "SSR side instance make failed"; exit 3; }
+eval "$("$side" cli-env "$name")"  # the copy's CLI at the copy, not the runner's acpmux
 "$side" launch "$name" --shown -- --skip-onboarding >>"$out/side.log" 2>&1 || { echo "SSR side instance launch failed"; exit 3; }
 sock="$("$side" socket "$name")"
 for _ in $(seq 1 90); do [[ -S "$sock" ]] && break; sleep 1; done
@@ -135,7 +136,7 @@ diag() {
 t=sys.stdin.read()
 try:
     rows=json.loads(t).get("tabs", [])
-    print("SSR diag tabs: " + json.dumps([{k: r.get(k) for k in ("tab","state","window_id","window_on_primary_display")} for r in rows], separators=(",", ":"))[:600])
+    print("SSR diag tabs: " + json.dumps([{k: r.get(k) for k in ("tab","state","gate","has_frame","window_id","window_on_primary_display","window_frame_points","primary_screen_frame_points")} for r in rows], separators=(",", ":"))[:900])
 except Exception:
     print("SSR diag tabs unreadable: " + t[:300].replace(chr(10), " "))'
 }
@@ -156,8 +157,22 @@ except Exception: print("")' "$out/replay.json")"
   (caffeinate -u -t 5 >/dev/null 2>&1 &)
   open "$copy" 2>/dev/null
   [[ -n "$rstore" && "$rstore" != "$rkey" ]] && run_cli tab "$rstore" show >/dev/null 2>&1
-  sleep 4
-  if [[ -n "$rkey" ]]; then replay 60 --tab "$rkey"; else replay 60 ${tab_args[@]+"${tab_args[@]}"}; fi
+  # Both Macs so far (cmuxs-Mac-mini, cmux13s) listed the tab with window_id null: the pane had no window at all,
+  # so no display was ever the question. Open a window of its own, a fresh Screen Sharing tab in it, and replay
+  # into the tab that reports a window.
+  echo "SSR windows before: $(run_cli list-windows 2>&1 | head -c 300 | tr '\n' ' ')"
+  echo "SSR new-window: $(run_cli app new-window 2>&1 | head -c 300 | tr '\n' ' ')"
+  sleep 3
+  echo "SSR tab new-mac-screen (own window) exit: $(run_cli tab new-mac-screen --json 2>&1 | head -c 300 | tr '\n' ' ')"
+  sleep 3
+  wtab="$(run_cli app mac-screens --json 2>/dev/null | python3 -c 'import json,sys
+try:
+    rows=json.load(sys.stdin).get("tabs", [])
+    print(next((r.get("tab") for r in rows if r.get("window_id") and r.get("tab")), ""))
+except Exception: print("")')"
+  echo "SSR tab with a window: ${wtab:-<none>}"
+  if [[ -n "$wtab" ]]; then replay 60 --tab "$wtab"
+  elif [[ -n "$rkey" ]]; then replay 60 --tab "$rkey"; else replay 60 ${tab_args[@]+"${tab_args[@]}"}; fi
   if [[ "$status" -ne 0 ]]; then
     diag
     echo "SSR no-glass: the replay decoded but put no frame on the glass (frames_presented 0, window_on_primary_display not true): this Mac showed the viewer no main display to present on, see the SSR diag lines"
