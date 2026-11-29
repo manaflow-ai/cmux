@@ -338,3 +338,5 @@ private final class ParkingDialer: MacLinkDialer, @unchecked Sendable {
         #expect(ends == 1)
     }
 }
+
+// probe: base run of this suite for cmux#67402 (close unmerged)
