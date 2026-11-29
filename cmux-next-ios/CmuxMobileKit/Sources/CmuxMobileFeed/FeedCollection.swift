@@ -1163,16 +1163,19 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     // MARK: Row state
 
     /// `keepsTop`: the person toggled this row (Show more, Show less, a quote, a code block): its top
-    /// stays where it is on screen and only what is below it moves.
-    private func mutateState(_ id: String, animated: Bool = true, keepsTop: Bool = false, _ change: (inout FeedRowState) -> Void) {
+    /// stays where it is on screen and only what is below it moves. `then`: see ``refreshRows``.
+    private func mutateState(_ id: String, animated: Bool = true, keepsTop: Bool = false, _ change: (inout FeedRowState) -> Void,
+                             then: (() -> Void)? = nil) {
         var state = states[id] ?? FeedRowState()
         change(&state)
         states[id] = state
-        refreshRows([id], animated: animated, keepingTopOf: keepsTop ? id : nil)
+        refreshRows([id], animated: animated, keepingTopOf: keepsTop ? id : nil, then: then)
     }
 
-    /// Lays out `ids` again at once (a row's own state changed) and reconfigures them.
-    private func refreshRows(_ ids: [String], animated: Bool, keepingTopOf kept: String? = nil) {
+    /// Lays out `ids` again at once (a row's own state changed) and reconfigures them. `then` runs once
+    /// the table's update has ended: its end puts back the offset the update began with, so a move of
+    /// the list made before then is undone (a reply field shown above the keyboard went back under it).
+    private func refreshRows(_ ids: [String], animated: Bool, keepingTopOf kept: String? = nil, then: (() -> Void)? = nil) {
         guard let dataSource, let collectionView else { return }
         let present = ids.filter { shownKeys[$0] != nil && items[$0] != nil }
         guard !present.isEmpty else { return }
@@ -1206,7 +1209,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         let animate = animated && !UIAccessibility.isReduceMotionEnabled
         let resize = {
             dataSource.apply(snapshot, animatingDifferences: animate)
-            collectionView.performBatchUpdates(nil)
+            collectionView.performBatchUpdates(nil) { _ in then?() }
             if let anchor { self.restore(anchor) }
             self.continueJumpToTop()
         }
