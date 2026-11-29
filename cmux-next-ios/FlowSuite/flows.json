@@ -350,7 +350,7 @@
     {
       "id": "feed-reply-above-keyboard",
       "title": "Reply on a Feed row shows its reply field above the keyboard, moving the list only as far as it must",
-      "source": ["regression:22"],
+      "source": ["regression:23"],
       "kit": ["CmuxMobileLiveTests/FeedReplyRevealTests"],
       "ui": ["FeedReplyKeyboardUITests", "FeedShowMoreAnchorUITests"],
       "paths": [
