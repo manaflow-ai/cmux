@@ -625,6 +625,21 @@ impl Translator {
                     {
                         self.dedupe_hook(&rid, req).await;
                     }
+                    // Harness magic: a repo's rule for a path the call touched (path_rules.rs).
+                    Some("hook_callback")
+                        if req.get("callback_id").and_then(Value::as_str)
+                            == Some(path_rules::PATH_RULES_CALLBACK) =>
+                    {
+                        self.path_rules_hook(&rid, req).await;
+                    }
+                    // Harness magic: a directory's rules, the first time it is touched
+                    // (dir_rules.rs).
+                    Some("hook_callback")
+                        if req.get("callback_id").and_then(Value::as_str)
+                            == Some(dir_rules::DIR_RULES_CALLBACK) =>
+                    {
+                        self.dir_rules_hook(&rid, req).await;
+                    }
                     // A registered hook fired: answered with no decision (hook_callback.rs).
                     Some("hook_callback") => self.answer_hook_callback(&rid, req).await,
                     // Anything else (mcp_message) is declined with an error
@@ -959,9 +974,22 @@ impl Translator {
                 }
                 // The turn's dedupe counts, on its result while the feature is on.
                 let dedupe_counts = Some(self.dedupe.turn_ended()).filter(|_| dedupe::enabled());
+                // The turn's stop-hook continuations (`hub/stop_condition.rs`), likewise.
+                let continue_counts =
+                    Some(self.stop_continue.lock().await.turn_ended()).filter(|_| {
+                        self.stop_condition.load(Ordering::Relaxed)
+                            && crate::hub::stop_condition::continue_enabled()
+                    });
+                // And its path rules' counts, while that feature is on (path_rules.rs).
+                let path_rule_counts =
+                    Some(self.path_rules.turn_ended()).filter(|_| path_rules::enabled());
+                let dir_rule_counts =
+                    Some(self.dir_rules.turn_ended()).filter(|_| dir_rules::enabled());
                 // The turn's cache misses by cause (RFD 0158 §1); the hub drops them when the
                 // alarm is off (`hub/cache_alarm.rs`).
                 let cache_misses = self.cache.take_turn_misses().to_json();
+                // Its calls' cache rebuilds (`hub/cache_rebuild.rs`).
+                let cache_rebuilds = self.cache.take_turn_rebuilds();
                 // Hitting the turn limit is a normal stop, not a failure.
                 let answer = if (sub.starts_with("error") || is_error)
                     && !cancelled
@@ -986,6 +1014,7 @@ impl Translator {
                     }
                     if calls > 0 {
                         claude.set("modelCalls", json!(calls));
+                        claude.set("cacheRebuild", cache_rebuilds.to_json());
                     }
                     if let Some(next) = &carried {
                         claude.set("carried", next.clone());
@@ -995,8 +1024,20 @@ impl Translator {
                     if let Some(dedupe) = dedupe_counts {
                         hm.insert("dedupe".into(), dedupe.to_json());
                     }
+                    if let Some(counts) = path_rule_counts {
+                        hm.insert(path_rules::FEATURE.into(), counts.to_json());
+                    }
+                    if let Some(rules) = dir_rule_counts {
+                        hm.insert("dirRules".into(), rules.to_json());
+                    }
                     if let Some(misses) = cache_misses {
                         hm.insert("cacheAlarm".into(), misses);
+                    }
+                    if let Some(counts) = continue_counts {
+                        hm.insert(
+                            crate::hub::stop_condition::CONTINUE_FEATURE.into(),
+                            counts.to_json(),
+                        );
                     }
                     if !hm.is_empty() {
                         meta.set("harnessMagic", Value::Object(hm));
@@ -1036,6 +1077,9 @@ impl Translator {
                 self.awaiting_summary.store(true, Ordering::SeqCst);
                 // What was read before is in the summary at most (dedupe.rs).
                 self.dedupe.reset();
+                // The rules said before it are gone from the context: due again (path_rules.rs).
+                self.path_rules.reset();
+                self.dir_rules.reset();
                 // Keep the cancelled boundary marker until its result; consuming it
                 // here would let that zero-turn result answer the next echoed prompt.
                 if !self.cancelled_compaction_boundary.load(Ordering::SeqCst) {
@@ -1289,6 +1333,13 @@ impl Translator {
         if let Some(effort) = effort {
             update.set("effort", json!(effort));
         }
+        // The chat's permission mode as it starts (Leo, 2026-11-22: "are their permissions/model
+        // locked right then and there?"). Claude Code runs a subagent's tool calls under its
+        // chat's permissions, so the card says which; its model above is fixed here, at spawn.
+        let mode = self.mode.lock().await.clone();
+        if !mode.is_empty() {
+            update.set("permissionMode", json!(mode));
+        }
         // It outlives a stopped turn: a client keeps it running past one.
         if background {
             update.set("background", json!(true));
@@ -1406,16 +1457,5 @@ pub(super) fn relabel_auto_background(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod relabel_tests {
-    use super::relabel_auto_background;
-
-    #[test]
-    fn an_automatic_move_is_not_called_manual() {
-        let said = "Command was manually backgrounded by user with ID: b1. Output is being written to: /t/b1.output.";
-        assert_eq!(
-            relabel_auto_background(said),
-            "Command was moved to the background (ID: b1). Output is being written to: /t/b1.output."
-        );
-        assert_eq!(relabel_auto_background("ok"), "ok");
-    }
-}
+#[path = "inbound_relabel_tests.rs"]
+mod relabel_tests;

@@ -163,13 +163,47 @@ export type TypingSample = {
   frame: number;
   paint: number;
   listener?: number;
+  /** The key's `beforeinput` reached the window (capture): its keydown and keypress handlers are done. */
+  before_input?: number;
+  /** Its `input` reached the window (capture): the engine's own edit of the DOM is done, the editor's flush not yet. */
+  edited?: number;
   work?: number;
   key?: string;
   /** Same-host epoch clock, for joining the native bench's dispatch to this after-frame callback. */
   paint_epoch_ms?: number;
   /** Shared rAF timestamp identifies keys delivered in the same display-frame callback batch. */
   frame_timestamp_ms?: number;
+  /** The prompt's length in characters once the key painted (a key into a 5,000-character draft is its own row). */
+  chars?: number;
+  /** The key's frame to the frame after it (one more rAF, then none): a long one is a frame the key's work dropped. */
+  next_frame_ms?: number;
 } & Partial<KeyPresentation>;
+
+/// The display's frame interval as the keys' own frames show it: the fastest tenth of `next_frame_ms`
+/// (a frame is never shorter than the refresh; under load most are longer), never longer than a 60 Hz frame: under
+/// CPU load even the fastest tenth stretch, and counting against a stretched interval would hide the frames it dropped.
+export function typingFrameInterval(samples: readonly TypingSample[]): number {
+  const intervals = samples.flatMap((sample) =>
+    sample.next_frame_ms !== undefined && sample.next_frame_ms > 1 ? [sample.next_frame_ms] : [],
+  );
+  if (!intervals.length) return 1000 / 60;
+  return Math.min(
+    1000 / 60,
+    percentile(
+      intervals.sort((a, b) => a - b),
+      0.1,
+    ),
+  );
+}
+
+/// Frames one key dropped against `nominal`: each vsync that passed between the keydown and the frame that
+/// began drawing it (`frame`), and each the key's own frame ran over (`next_frame_ms`).
+export function keyDroppedFrames(sample: TypingSample, nominal: number): number {
+  if (!(nominal > 0)) return 0;
+  const waited = Math.max(0, Math.floor(sample.frame / nominal));
+  const ranOver = sample.next_frame_ms === undefined ? 0 : Math.max(0, Math.round(sample.next_frame_ms / nominal) - 1);
+  return waited + ranOver;
+}
 /// Where a chat runs, as the page knows it: this Mac, Cloud, or another machine (a peer, remote acpmux).
 export type PerfTransport = "local" | "cloud" | "remote";
 /// One send as direct.ts starts it (its optimistic row), for the perf watch's per-send span (perfReporter.ts).
@@ -242,6 +276,8 @@ export function typingSummary(samples: TypingSample[]) {
       ),
     ),
   });
+  const nominal = typingFrameInterval(samples);
+  const dropped = samples.map((sample) => keyDroppedFrames(sample, nominal));
   return {
     keys: samples.length,
     to_frame: stages(samples.map((sample) => sample.frame)),
@@ -253,6 +289,14 @@ export function typingSummary(samples: TypingSample[]) {
     submitted_keys: samples.filter((sample) => sample.submitted !== undefined).length,
     to_listener: stages(samples.flatMap((sample) => (sample.listener === undefined ? [] : [sample.listener]))),
     to_work: stages(samples.flatMap((sample) => (sample.work === undefined ? [] : [sample.work]))),
+    to_before_input: stages(
+      samples.flatMap((sample) => (sample.before_input === undefined ? [] : [sample.before_input])),
+    ),
+    to_edited: stages(samples.flatMap((sample) => (sample.edited === undefined ? [] : [sample.edited]))),
+    frame_interval_ms: round2(nominal),
+    dropped_frames: dropped.reduce((total, frames) => total + frames, 0),
+    keys_with_drops: dropped.filter((frames) => frames > 0).length,
+    max_chars: samples.reduce((most, sample) => Math.max(most, sample.chars ?? 0), 0),
     samples: samples.map((sample) => ({ ...sample })),
   };
 }
@@ -296,6 +340,8 @@ export class AcpmuxPerf {
   mounted: MountedSpan[] = [];
   private commitWaiters: ((now: number) => void)[] = [];
   readonly typing: TypingSample[] = [];
+  /** Typing samples pushed since the page loaded (`typing` keeps the newest 4,096): the perf watch reads past its last count. */
+  typingPushed = 0;
   private agentMarks: Partial<Record<AgentMark, number>> = {};
   /// A new chat's start state as its frames show it (the New Tab chip's folder, the hero's project
   /// and its Do not work in a project check): the first one drawn, and when it last changed.
@@ -314,6 +360,12 @@ export class AcpmuxPerf {
   switchListener: ((sessionId: string, at: number, transport: () => PerfTransport) => void) | undefined;
   /// The last composer Enter's keydown time (`event.timeStamp`), while measuring.
   private lastEnterAt: number | undefined;
+
+  /** The typing samples pushed after the first `count` (`typingPushed`) that `typing` still holds, oldest first. */
+  typingAfter(count: number): TypingSample[] {
+    const fresh = Math.min(this.typing.length, Math.max(0, this.typingPushed - count));
+    return fresh ? this.typing.slice(this.typing.length - fresh) : [];
+  }
 
   /** Turns measurement on; installs the composer key listener once (the chat's and New Tab's). */
   enable(
@@ -348,20 +400,39 @@ export class AcpmuxPerf {
       // key, so `to_work` read the wait for the frame, not the work (goal typing-latency). `to_frame` keeps the frame.
       const input = () => queueMicrotask(() => (sample.work ??= performance.now() - start));
       page.addEventListener("input", input, { once: true });
+      // Where `to_work` goes (goal typing-latency): the window's capture listeners run before every other one, so
+      // `before_input` ends the key's keydown and keypress handlers and `edited` the engine's edit (WebKit's insert,
+      // its style and layout), before the editor's flush, which runs after the first `input` handler.
+      const view = (page as Partial<Document>).defaultView;
+      const beforeInput = () => (sample.before_input ??= performance.now() - start);
+      const edited = () => (sample.edited ??= performance.now() - start);
+      view?.addEventListener("beforeinput", beforeInput, { once: true, capture: true });
+      view?.addEventListener("input", edited, { once: true, capture: true });
       requestAnimationFrame((timestamp) => {
         const frame = performance.now();
         // A trace's handle on the key's frame callback and its paint (bench/keyFrameTrace.ts).
         performance.mark?.("acpmux:key-frame");
         sample.frame_timestamp_ms = timestamp;
         page.removeEventListener("input", input);
+        view?.removeEventListener("beforeinput", beforeInput, true);
+        view?.removeEventListener("input", edited, true);
         afterFrame(() => {
           performance.mark?.("acpmux:key-paint");
           sample.frame = frame - start;
           const painted = performance.now();
           sample.paint = painted - start;
           sample.paint_epoch_ms = performance.timeOrigin + painted;
+          // Read after the paint mark, so the read is not in the key's time.
+          const field = element.closest?.('[contenteditable="true"], textarea, input') ?? element;
+          const value = (field as { value?: unknown }).value;
+          sample.chars = typeof value === "string" ? value.length : (field.textContent?.length ?? 0);
           this.typing.push(sample);
+          this.typingPushed += 1;
           if (this.typing.length > 4096) this.typing.shift();
+          // One more frame, then none: whether the key's own frame ran long.
+          requestAnimationFrame((next) => {
+            sample.next_frame_ms = next - timestamp;
+          });
         });
       });
     };

@@ -34,6 +34,46 @@ use serde_json::{Map, Value};
 
 use crate::codex_cloud_auth::{Inputs, PLACEHOLDER_KEY};
 
+/// Persisted in the session env by the owner start RPC, separate from a profile's team preference.
+pub(crate) const REQUIRED_TEAM: &str = "ACPMUX_CLAUDE_TEAM_REQUIRED";
+
+/// The session env key naming a start's explicit Claude auth choice (`own` or `team`).
+pub(crate) const AUTH: &str = "CMUX_CLAUDE_AUTH";
+
+/// The session env a start's explicit Claude auth choice asks (`claudeMachineLogin` or
+/// `claudeTeamRoute` in its `_meta.acpmux`), checked as `session/new` checks it. One reader for
+/// `session/new` and `_acpmux/prewarm`, so a Cloud chat's warmed agent keys as its start does.
+pub(crate) fn requested_env(
+    meta: Option<&Value>,
+    credential: bool,
+) -> Result<BTreeMap<String, String>, crate::rpc::RpcError> {
+    use crate::rpc::RpcError;
+    let flag = |k: &str| meta.and_then(|m| m.get(k)) == Some(&Value::Bool(true));
+    let (own, team) = (flag("claudeMachineLogin"), flag("claudeTeamRoute"));
+    if (own || team) && credential {
+        return Err(RpcError::invalid_params(
+            "an explicit Claude auth choice cannot carry a delivered credential",
+        ));
+    }
+    if own && team {
+        return Err(RpcError::invalid_params("conflicting Claude auth choices"));
+    }
+    let mut env = BTreeMap::new();
+    if own {
+        env.insert(AUTH.to_owned(), "own".to_owned());
+    } else if team {
+        env.insert(AUTH.to_owned(), "team".to_owned());
+        env.insert(REQUIRED_TEAM.to_owned(), "1".to_owned());
+    }
+    Ok(env)
+}
+
+/// Whether a session env holds nothing beyond an explicit Claude auth choice
+/// ([`requested_env`]): such a start can take a pooled agent warmed with the same choice.
+pub(crate) fn only_auth_choice(env: &BTreeMap<String, String>) -> bool {
+    env.keys().all(|k| k == AUTH || k == REQUIRED_TEAM)
+}
+
 /// The model-plane pair to add to a Claude launch in team mode, or None (own mode, a pair already
 /// set, or not an owner Cloud image). `env` is the launch's effective env (`inputs.var` reads the
 /// same), `cwd` its project for project settings, and `resolves` answers whether the team
@@ -54,13 +94,69 @@ where
         return None;
     }
     let origin = inputs.team_origin()?;
+    let base = inputs.model_plane_var("ANTHROPIC_BASE_URL").unwrap_or_else(|| origin.clone());
+    let key =
+        inputs.model_plane_var("ANTHROPIC_API_KEY").unwrap_or_else(|| PLACEHOLDER_KEY.to_owned());
+    cloud_pair(origin, base, key, resolves).await
+}
+
+/// An explicit Cloud start uses the image's team plane even if the profile carries a personal key.
+/// Managed settings can outrank our settings flag, so refuse if they control provider selection.
+/// A refusal names its gate (`claude.team.*`), which the start's error carries as `gate`: every
+/// gate here once refused with the same `route.unavailable` and a failed probe could not say
+/// which (production probe, 2026-11-29 00:52Z).
+pub(crate) async fn required_team_pair<F, Fut>(
+    inputs: &Inputs<'_>,
+    resolves: F,
+) -> Result<[(String, String); 2], &'static str>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    if !inputs.root.join("etc/cmux/agent-auth.sh").is_file() {
+        return Err("claude.team.no_agent_auth");
+    }
+    let path = inputs.root.join("etc/cmux/model-plane.env");
+    let owner = inputs.owner_cloud_image();
+    let var = |key| {
+        if owner {
+            inputs.model_plane_var(key)
+        } else {
+            crate::codex_cloud_auth::file_var(&path, key)
+        }
+    };
+    // An owner image takes the origin as [`team_pair`] does (`team_origin`): a per-home file that
+    // kept only the OpenAI pair hides the image's origin from `model_plane_var`, and every
+    // explicit Cloud start refused with no route (production probe, 2026-11-28 07:45Z on).
+    let origin = if owner { inputs.team_origin() } else { var("CMUX_CODEROUTER_URL") }
+        .filter(|origin| origin.starts_with("https://"))
+        .ok_or(if owner { "claude.team.no_owner_origin" } else { "claude.team.no_origin" })?;
+    // A cmux Cloud image installs its edge route as managed settings (cmux-vm bake.ts
+    // `agentModelRouteFiles`) wherever the edge resolves: that is this very team route, not a
+    // provider that outranks it. Refusing it refused every explicit Cloud start on a gateway
+    // team's machine (production replies probe, 2026-11-29 00:52Z, image a41b4e66).
+    if managed_provider_override(inputs.root) && !managed_is_team_route(inputs.root, &origin) {
+        return Err("claude.team.managed_override");
+    }
+    let base = var("ANTHROPIC_BASE_URL").unwrap_or_else(|| origin.clone());
+    let key = var("ANTHROPIC_API_KEY").unwrap_or_else(|| PLACEHOLDER_KEY.to_owned());
+    cloud_pair(origin, base, key, resolves).await.ok_or("claude.team.host_unresolved")
+}
+
+async fn cloud_pair<F, Fut>(
+    origin: String,
+    base: String,
+    key: String,
+    resolves: F,
+) -> Option<[(String, String); 2]>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
     let host = origin.trim_start_matches("https://").split(['/', '?', '#']).next()?.to_owned();
     if host.is_empty() || !resolves(host).await {
         return None;
     }
-    let base = inputs.model_plane_var("ANTHROPIC_BASE_URL").unwrap_or_else(|| origin.clone());
-    let key =
-        inputs.model_plane_var("ANTHROPIC_API_KEY").unwrap_or_else(|| PLACEHOLDER_KEY.to_owned());
     Some([("ANTHROPIC_BASE_URL".to_owned(), base), ("ANTHROPIC_API_KEY".to_owned(), key)])
 }
 
@@ -103,6 +199,99 @@ pub(crate) fn joined_own_reason(
     team_or_own(inputs, env, flag, cwd, false).err()
 }
 
+/// The `--settings` flag's `env`, which Claude applies over the process env.
+fn flag_settings_env(flag: Option<&Map<String, Value>>) -> BTreeMap<String, String> {
+    // A JSON `true` or number
+    // (`"CLAUDE_CODE_USE_BEDROCK": true`) is the value Claude reads, as the launcher's check
+    // (`agent-auth.sh` `cmux_claude_settings_has`) counts it.
+    flag.and_then(|s| s.get("env"))
+        .and_then(Value::as_object)
+        .map(|e| {
+            e.iter()
+                .filter_map(|(k, v)| {
+                    let v = match v {
+                        Value::String(s) => s.clone(),
+                        Value::Bool(b) => b.to_string(),
+                        Value::Number(n) => n.to_string(),
+                        _ => return None,
+                    };
+                    Some((k.clone(), v))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Whether a launch signs in by itself without a pair in its env: a helper in its flag settings,
+/// or a sign-in or personal endpoint `claude_auth::find_in` reads (a key, token, settings env,
+/// the `.claude.json` API key or the saved login). A personal endpoint in a settings file (a
+/// proxy that signs requests itself) is the person's too, as one in the env or the flag is.
+fn saved_sign_in(
+    inputs: &Inputs<'_>,
+    env: &BTreeMap<String, String>,
+    flag_env: &BTreeMap<String, String>,
+    flag: Option<&Map<String, Value>>,
+    cwd: &Path,
+) -> bool {
+    let mut env = env.clone();
+    env.entry("HOME".to_owned()).or_insert_with(|| inputs.home.to_string_lossy().into_owned());
+    env.extend(flag_env.clone());
+    let flag_helper = flag
+        .is_some_and(|s| HELPERS.iter().any(|h| s.get(*h).is_some_and(|v| v.as_str() != Some(""))));
+    let found = crate::claude_auth::find_in(&env, cwd);
+    flag_helper || found.signed_in() || found.endpoint.is_some()
+}
+
+/// Whether a Claude session started on this machine from another one fails at create with
+/// `joined_model_plane::remote_no_sign_in` (`hub/spawn.rs` `claude_remote_joined`): a joined
+/// machine (`joined`) that is no owner Cloud image and not macOS (its keychain sign-in is never
+/// read), with no sign-in of its own in this daemon's env (`var`) or `home`. Host health publishes
+/// it (`signIn.claude.remote`), so the automatic pick leaves the host out of a Claude start
+/// (`placement::claude_signin_refusal`). `root`: the folder `etc/cmux` is read under.
+pub(crate) fn remote_sign_in_missing(
+    root: &Path,
+    home: &Path,
+    var: &(dyn Fn(&str) -> Option<String> + Sync),
+    joined: bool,
+) -> bool {
+    if cfg!(target_os = "macos") || !joined || crate::codex_cloud_auth::owner_cloud_image_at(root) {
+        return false;
+    }
+    let inputs = Inputs { root, home, var, broker: false };
+    let env = BTreeMap::from([("HOME".to_owned(), home.to_string_lossy().into_owned())]);
+    remote_joined_without_sign_in(&inputs, &env, None, home)
+}
+
+/// [`remote_sign_in_missing`] for this machine now: a few stats and the join record's read.
+pub(crate) fn remote_sign_in_missing_here() -> bool {
+    let home = dirs::home_dir().unwrap_or_default();
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    remote_sign_in_missing(Path::new("/"), &home, &var, crate::joined_model_plane::now().is_some())
+}
+
+/// Whether a remote-origin Claude launch (created over the WebSocket listener: a peer's
+/// `acpmux new --machine`, a remote device) on a joined machine has nothing to sign in with.
+/// Its sandbox reaches no loopback proxy, so the hub's route, which needs the egress proxy to
+/// fill the machine credential, is never its route, whatever `CMUX_CLAUDE_AUTH` or `cr use`
+/// chose: with no pair, key, managed credential or saved sign-in of its own it would start Direct
+/// and answer "Not logged in" every turn (2026-11-28: lane hosts started from a peer).
+pub(crate) fn remote_joined_without_sign_in(
+    inputs: &Inputs<'_>,
+    env: &BTreeMap<String, String>,
+    flag: Option<&Map<String, Value>>,
+    cwd: &Path,
+) -> bool {
+    let flag_env = flag_settings_env(flag);
+    let set = |k: &str| {
+        (inputs.var)(k).is_some_and(|v| !v.is_empty())
+            || flag_env.get(k).is_some_and(|v| !v.is_empty())
+    };
+    !set("ANTHROPIC_BASE_URL")
+        && !set("ANTHROPIC_API_KEY")
+        && !managed_credential(&inputs.root.join(MANAGED_SETTINGS))
+        && !saved_sign_in(inputs, env, &flag_env, flag, cwd)
+}
+
 /// Whether a Claude launch on a joined machine has nothing to sign in with: no
 /// `CMUX_CLAUDE_AUTH` pin, no `cr use` choice, and no sign-in of its own, the one a Cloud image
 /// would send to its team plane ([`chooses_team`]'s unchosen rule). The joined plane is opt-in,
@@ -140,26 +329,7 @@ fn team_or_own(
     unchosen_team: bool,
 ) -> Result<(), &'static str> {
     let var = |k: &str| (inputs.var)(k).filter(|v| !v.is_empty());
-    // The flag settings' env, which Claude applies over the process env. A JSON `true` or number
-    // (`"CLAUDE_CODE_USE_BEDROCK": true`) is the value Claude reads, as the launcher's check
-    // (`agent-auth.sh` `cmux_claude_settings_has`) counts it.
-    let flag_env: BTreeMap<String, String> = flag
-        .and_then(|s| s.get("env"))
-        .and_then(Value::as_object)
-        .map(|e| {
-            e.iter()
-                .filter_map(|(k, v)| {
-                    let v = match v {
-                        Value::String(s) => s.clone(),
-                        Value::Bool(b) => b.to_string(),
-                        Value::Number(n) => n.to_string(),
-                        _ => return None,
-                    };
-                    Some((k.clone(), v))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let flag_env = flag_settings_env(flag);
     let set = |k: &str| var(k).is_some() || flag_env.get(k).is_some_and(|v| !v.is_empty());
     // A pair in the launch already (the person's, or a route's) wins, as in the launcher.
     if set("ANTHROPIC_BASE_URL") {
@@ -184,17 +354,7 @@ fn team_or_own(
             Some(_) => {}
             None if !unchosen_team => return Err("no choice is recorded"),
             None => {
-                let mut env = env.clone();
-                env.entry("HOME".to_owned())
-                    .or_insert_with(|| inputs.home.to_string_lossy().into_owned());
-                env.extend(flag_env.clone());
-                let flag_helper = flag.is_some_and(|s| {
-                    HELPERS.iter().any(|h| s.get(*h).is_some_and(|v| v.as_str() != Some("")))
-                });
-                // A personal endpoint in a settings file (a proxy that signs requests itself)
-                // is the person's too, as one in the env or the flag is above.
-                let found = crate::claude_auth::find_in(&env, cwd);
-                if flag_helper || found.signed_in() || found.endpoint.is_some() {
+                if saved_sign_in(inputs, env, &flag_env, flag, cwd) {
                     return Err("the launch has a sign-in of its own");
                 }
             }
@@ -269,6 +429,128 @@ fn managed_credential(path: &Path) -> bool {
         || HELPERS.iter().any(|h| settings.get(*h).is_some_and(on))
 }
 
+/// Managed provider settings outrank the endpoint's launch environment.
+pub(crate) fn managed_provider_override(root: &Path) -> bool {
+    managed_credential(&root.join(MANAGED_SETTINGS))
+}
+
+/// Whether the managed settings route Claude to the team `origin` only: their
+/// `ANTHROPIC_BASE_URL` is on the origin's host, any key is the edge placeholder (as a value or
+/// the image's `printf` helper), and they set no other credential, header, provider switch or
+/// helper. The image's own managed route is exactly that; anything else outranks team mode.
+pub(crate) fn managed_is_team_route(root: &Path, origin: &str) -> bool {
+    let Ok(text) = std::fs::read_to_string(root.join(MANAGED_SETTINGS)) else { return false };
+    let Ok(Value::Object(settings)) = serde_json::from_str::<Value>(&text) else { return false };
+    let host = |url: &str| {
+        url.strip_prefix("https://")
+            .and_then(|rest| rest.split(['/', '?', '#']).next())
+            .filter(|h| !h.is_empty() && !h.contains('@'))
+            .map(str::to_ascii_lowercase)
+    };
+    let Some(team_host) = host(origin) else { return false };
+    let env = settings.get("env").and_then(Value::as_object);
+    let set = |k: &str| {
+        env.and_then(|e| e.get(k)).is_some_and(|v| {
+            !matches!(v, Value::Null) && v.as_str().is_none_or(|s| !s.trim().is_empty())
+        })
+    };
+    let base_ok = env
+        .and_then(|e| e.get("ANTHROPIC_BASE_URL"))
+        .and_then(Value::as_str)
+        .and_then(|b| host(b.trim()))
+        .is_some_and(|h| h == team_host);
+    let key_ok = env
+        .and_then(|e| e.get("ANTHROPIC_API_KEY"))
+        .is_none_or(|v| v.as_str() == Some(PLACEHOLDER_KEY));
+    let placeholder_helper = format!("printf %s '{PLACEHOLDER_KEY}'");
+    let helpers_ok = HELPERS.iter().all(|h| match settings.get(*h) {
+        None => true,
+        Some(v) => *h == "apiKeyHelper" && v.as_str() == Some(placeholder_helper.as_str()),
+    });
+    base_ok && key_ok && helpers_ok && !TEAM_CLEARS.iter().any(|k| set(k))
+}
+
+/// Keep the endpoint credential's launch independent of file and profile settings.
+pub(crate) fn isolate_endpoint_settings(argv: &mut Vec<String>) {
+    let Some((program, args)) = argv.split_first() else { return };
+    let mut isolated = vec![program.clone(), "--setting-sources".to_owned(), String::new()];
+    let (args, _) = settings_args(args);
+    let mut words = args.into_iter();
+    while let Some(word) = words.next() {
+        if word == "--setting-sources" {
+            words.next();
+        } else if word == "--" {
+            isolated.push(word);
+            isolated.extend(words);
+            break;
+        } else if !word.starts_with("--setting-sources=") {
+            isolated.push(word);
+        }
+    }
+    *argv = isolated;
+}
+
+/// Start on the CLI's machine-wide account, clearing credentials from the profile, inherited
+/// environment and Claude settings. The OAuth store remains in the same home as auth status.
+pub(crate) fn apply_machine_login(
+    env: &mut BTreeMap<String, String>,
+    argv: &mut Vec<String>,
+    mut account: BTreeMap<String, String>,
+    generated_settings: Option<&Map<String, Value>>,
+) -> bool {
+    let at = argv.iter().position(|arg| arg == "--").unwrap_or(argv.len());
+    // Claude takes only the last flag. Keep file settings in place, including policy rules,
+    // and refuse a launch that would require copying an existing flag's settings into argv.
+    if argv.iter().take(at).any(|arg| arg == "--settings" || arg.starts_with("--settings=")) {
+        return false;
+    }
+    let clears = [
+        ("ANTHROPIC_BASE_URL".to_owned(), String::new()),
+        ("ANTHROPIC_API_KEY".to_owned(), String::new()),
+    ];
+    argv.splice(at..at, ["--settings".to_owned(), team_settings(generated_settings, &clears, "")]);
+    let unset = TEAM_CLEARS
+        .into_iter()
+        .chain([
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_BASE_URL",
+            "CMUX_CLAUDE_TEAM_API_KEY",
+            "CMUX_CLAUDE_TEAM_BASE_URL",
+            "HOME",
+            "CLAUDE_CONFIG_DIR",
+            TEAM_MARKER,
+            crate::routes::NAME_KEY,
+            crate::routes::PROFILE_ROUTE_KEY,
+            crate::byo_endpoint::OWN_ENDPOINT_KEY,
+        ])
+        .chain(env.get(crate::routes::UNSET_KEY).into_iter().flat_map(|list| list.split(',')))
+        .filter(|key| !key.is_empty())
+        .map(str::to_owned)
+        .collect();
+    account.insert("CMUX_CLAUDE_AUTH".into(), "own".into());
+    crate::routes::apply(env, &crate::routes::RouteEnv { set: account, unset });
+    true
+}
+
+/// The key itself stays in the process environment. The last settings overlay
+/// pins the official origin and disables competing credential sources.
+pub(crate) fn isolate_api_key_settings(argv: &mut Vec<String>) {
+    isolate_endpoint_settings(argv);
+    let at = argv.iter().position(|arg| arg == "--").unwrap_or(argv.len());
+    argv.splice(at..at, ["--settings".to_owned(), api_key_settings(None)]);
+}
+
+pub(crate) fn api_key_settings(settings: Option<&Map<String, Value>>) -> String {
+    team_settings(
+        settings,
+        &[
+            ("ANTHROPIC_BASE_URL".to_owned(), "https://api.anthropic.com".to_owned()),
+            ("CLAUDE_CODE_USE_BEDROCK".to_owned(), String::new()),
+        ],
+        "",
+    )
+}
+
 /// The credentials and provider switches team mode must not keep, as the image's launcher clears
 /// them for a shared machine (`agent-auth.sh`): a personal token next to the pair would be sent to
 /// the team's endpoint (`ANTHROPIC_AUTH_TOKEN` outranks `ANTHROPIC_API_KEY`), and a provider switch
@@ -341,13 +623,18 @@ pub(crate) fn flag_settings(
     }
 }
 
+/// Whether the last settings flag references a file.
+pub(crate) fn has_file_flag_settings(argv: &[String]) -> bool {
+    settings_args(argv).1.is_some_and(|value| !value.trim_start().starts_with('{'))
+}
+
 /// `argv` without any `--settings` (before a `--`): the rest of its words, in order.
 pub(crate) fn without_settings(argv: &[String]) -> Vec<String> {
     settings_args(argv).0
 }
 
 /// `argv` without any `--settings` (before a `--`), and the last one's value.
-fn settings_args(argv: &[String]) -> (Vec<String>, Option<String>) {
+pub(crate) fn settings_args(argv: &[String]) -> (Vec<String>, Option<String>) {
     let mut rest = Vec::with_capacity(argv.len());
     let mut last = None;
     let mut words = argv.iter();
@@ -377,6 +664,44 @@ pub(crate) fn team_settings(
     pair: &[(String, String); 2],
     headers: &str,
 ) -> String {
+    Value::Object(team_settings_map(flag, pair, headers)).to_string()
+}
+
+/// Check only the parts of a settings file that survive the team overlay.
+pub(crate) fn team_settings_would_copy_secret(flag: &Map<String, Value>) -> bool {
+    let blank_pair = [
+        ("ANTHROPIC_BASE_URL".to_owned(), String::new()),
+        ("ANTHROPIC_API_KEY".to_owned(), String::new()),
+    ];
+    let settings = Value::Object(team_settings_map(Some(flag), &blank_pair, ""));
+    contains_settings_secret(&settings, false)
+}
+
+fn contains_settings_secret(value: &Value, sensitive: bool) -> bool {
+    match value {
+        Value::Object(fields) => fields.iter().any(|(key, value)| {
+            !crate::secret_scan::find(key).is_empty()
+                || contains_settings_secret(
+                    value,
+                    sensitive
+                        || crate::config::profiles::secret_looking(key)
+                        || key.eq_ignore_ascii_case("headers"),
+                )
+        }),
+        Value::Array(items) => items.iter().any(|item| contains_settings_secret(item, sensitive)),
+        Value::String(text) => {
+            !text.trim().is_empty() && (sensitive || !crate::secret_scan::find(text).is_empty())
+        }
+        Value::Number(_) => sensitive,
+        Value::Null | Value::Bool(_) => false,
+    }
+}
+
+fn team_settings_map(
+    flag: Option<&Map<String, Value>>,
+    pair: &[(String, String); 2],
+    headers: &str,
+) -> Map<String, Value> {
     let mut settings = flag.cloned().unwrap_or_default();
     let env = settings.entry("env").or_insert_with(|| Value::Object(Map::new()));
     if !env.is_object() {
@@ -396,7 +721,7 @@ pub(crate) fn team_settings(
     for helper in HELPERS {
         settings.insert(helper.to_owned(), Value::String(String::new()));
     }
-    Value::Object(settings).to_string()
+    settings
 }
 
 /// Put team mode in a Claude launch: the pair in the profile env, without [`TEAM_CLEARS`] there,
@@ -418,9 +743,9 @@ pub(crate) fn apply_team(
     let kept = cmux_headers(headers);
     if !remote && let Some((program, args)) = argv.split_first() {
         let mut rest = settings_args(args).0;
+        let at = rest.iter().position(|arg| arg == "--").unwrap_or(rest.len());
+        rest.splice(at..at, ["--settings".to_owned(), team_settings(flag, &pair, &kept)]);
         rest.insert(0, program.clone());
-        rest.push("--settings".to_owned());
-        rest.push(team_settings(flag, &pair, &kept));
         *argv = rest;
     }
     let mut unset: Vec<String> = env
@@ -440,6 +765,45 @@ pub(crate) fn apply_team(
     }
     env.insert(crate::routes::UNSET_KEY.to_owned(), unset.join(","));
     env.extend(pair);
+}
+
+/// The Claude pair the machine plane would fill (`cloud_model_plane::fill_*`) for an own-mode
+/// launch on a Cloud machine, put on the launch's unset list so it keeps its own sign-in. The
+/// plane resolves on any machine made with the team's edge rule, a spare readied while the team
+/// was in gateway mode too, so the fill would route a person who chose own (or whose team turned
+/// gateway mode off before they claimed it) through the gateway (cloud-journey-prod run
+/// 46180763455). As the image launcher's own mode (`cmux_agent_drop_model_plane_env`), only a
+/// name the profile does not set and whose value the launch would get is the plane's (or none).
+pub(crate) fn drop_plane_pair(
+    env: &mut BTreeMap<String, String>,
+    effective: &BTreeMap<String, String>,
+    plane: &BTreeMap<String, String>,
+) {
+    let mut unset: Vec<String> = env
+        .get(crate::routes::UNSET_KEY)
+        .map(|list| list.split(',').filter(|k| !k.is_empty()).map(str::to_owned).collect())
+        .unwrap_or_default();
+    let before = unset.len();
+    for key in ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"] {
+        let Some(planed) = plane.get(key).filter(|v| !v.is_empty()) else { continue };
+        if env.contains_key(key) || unset.iter().any(|k| k == key) {
+            continue;
+        }
+        let theirs = effective.get(key).filter(|v| !v.is_empty());
+        // The plane's value, or (a base URL) any URL on the plane's host, as a gateway-mode
+        // prime may write it with a path or a trailing slash.
+        let plane_value = |v: &String| {
+            v == planed
+                || (key == "ANTHROPIC_API_KEY" && v == crate::cloud_model_plane::PLACEHOLDER)
+                || (key == "ANTHROPIC_BASE_URL" && crate::cloud_model_plane::same_host(v, planed))
+        };
+        if theirs.is_none_or(plane_value) {
+            unset.push(key.to_owned());
+        }
+    }
+    if unset.len() != before {
+        env.insert(crate::routes::UNSET_KEY.to_owned(), unset.join(","));
+    }
 }
 
 #[cfg(test)]

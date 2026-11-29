@@ -51,7 +51,8 @@ less Rust the app links or bundles, the web ABI and files a Swift test reads), o
 tier by itself. It runs no app compile or package test tier: ci-web, the cargo jobs, the signed tree publish,
 hot-verify and the daemon tier check it. `hot_only` and `hot_layers` say so.
 
-Pushes, dispatches and pull requests labeled `full-ci` run every tier. The
+Pushes, dispatches and pull requests labeled `full-ci` run every tier (under `full-ci`, the app
+compile tiers native and mac_release only when the diff reaches them: full_ci_app_compile). The
 workflow runs the tiers picked here on every same-repository pull request; a
 fork pull request runs the heavier Mac tiers only with `full-ci`. A changed file this script cannot place selects every
 tier, so an unknown input never skips a check.
@@ -162,6 +163,8 @@ SWIFT_JOB_INPUTS = (
     "tests/test_check_app_personalities.sh",
     ".github/actions/setup-cmux-tui-rust/",
     ".github/actions/runner-cargo-home/",
+    # The warm target dir the sidebar layout reducer's cargo test sources on a self-hosted Mac (#66891).
+    "scripts/ci/fleet-rust-cache.sh",
     # check-app-ffi-pin.sh's sources (the pinned CCmuxAppFFI release) and the
     # sidebar layout reducer's cargo test.
     "cmux-tui/crates/cmux-app-ffi/",
@@ -169,6 +172,8 @@ SWIFT_JOB_INPUTS = (
     "cmux-tui/crates/cmux-cloud-start-core/",
     "cmux-tui/crates/cmux-tab-discard/",
     "cmux-tui/crates/cmux-browser-rules/",
+    "cmux-tui/crates/cmux-app-closed-tabs/",
+    "cmux-tui/crates/cmux-app-workspace-creation/",
     "cmux-tui/crates/cmux-cloud-config/",
     "cmux-tui/crates/cmux-cloud-environment/",
     "cmux-tui/crates/cmux-build-space/",
@@ -183,9 +188,11 @@ SWIFT_JOB_INPUTS = (
     "cmux-tui/crates/cmux-sign-clone-sweep/",
     "cmux-tui/crates/cmux-launch-image/",
     "cmux-tui/crates/cmux-pane-pictures/",
+    "cmux-tui/crates/cmux-design-core/",
     "cmux-tui/crates/cmux-chat-markdown/",
     "cmux-tui/crates/cmux-acpmux-remote-wire/",
     "cmux-tui/crates/cmux-screenshots/",
+    "cmux-tui/crates/cmux-screen-stream/",
     "cmux-tui/crates/cmux-local-auth/",
     "cmux-tui/crates/cmux-imessage/",
     "cmux-tui/crates/cmux-layout-reducer/",
@@ -199,6 +206,10 @@ SWIFT_JOB_INPUTS = (
     # CmuxNextAgentPane's relay policy tables are generated from it at build time (AgentPanePolicyPlugin).
     "cmux-tui/crates/cmux-agent-pane-policy/policy.json",
     "scripts/cmux-next/gen-agent-pane-policy-swift.py",
+    # CmuxNextWindowRules' FFI wire types are generated from its Rust source at build time
+    # (WindowRulesWireTypesPlugin), so a Rust type edit changes the Swift build without a repin.
+    "cmux-tui/crates/cmux-window-rules/src/",
+    "cmux-tui/bindings/codegen/swift_ffi/",
     "cmux-tui/rust-toolchain.toml",
     "scripts/cmux-next/build-app-ffi.sh",
 )
@@ -306,6 +317,8 @@ BUNDLE_INPUTS = (
     "scripts/cmux-next/build-agent-activity-web.sh",
     "scripts/cmux-next/build-optchat-inspector-web.sh",
     "scripts/cmux-next/build-web-bundles.sh", "scripts/cmux-next/web-bundle-key.py",
+    # The Node pin the bundles build on (web-bundle-key.py INPUTS).
+    ".node-version",
     # Files outside webviews/ that webviews sources import (web-bundle-key.py --inputs;
     # tests/test_web_bundle_key_inputs.sh keeps this list complete).
     "web/data/model-catalog/*", "Resources/markdown-viewer/viewer-navigation.js", "config/vite-plus/*",
@@ -314,6 +327,8 @@ BUNDLE_INPUTS = (
     "schemas/layout-grid/layout-grid.json",
     # The cloud catalog's wire types the Cloud page imports (src/pages/cloud/ops.ts).
     "clients/ts/cloud/src/generated.ts",
+    # The upstream-error vocabulary the failure card imports (src/agent-session/acpmux/failureCopy.ts, #62023).
+    "web/services/upstreamError.ts",
     "schemas/type-scale/type-scale.json",
     # The design scale the shared tooltip tokens import (src/ui/tooltipTokens.ts).
     "schemas/design-scale/design-scale.json",
@@ -410,6 +425,8 @@ NATIVE_SCRIPT_INPUTS = (
     "scripts/ci/macho_minos.py", "scripts/ci/cmux_tui_tree_key.py",
     "scripts/ci/lib/signing-runtime-guard.sh", "scripts/ci/signing-keychain.sh",
     "scripts/ci/nightly_version.py", "scripts/ci/swift_incremental_diagnostics.py",
+    # The job deadline pin-cmux-tui.sh sources for its rate-limit waits (#67214).
+    "scripts/ci/job_deadline.sh",
     # The app's daemon capability list, which a build phase checks the bundled daemon against (also a
     # daemon input), and the Rust cache helper the Chief build phase runs.
     "plans/cmux-next/daemon-capabilities.json", "scripts/ci/fleet-rust-cache.sh",
@@ -427,6 +444,8 @@ NATIVE_SCRIPT_INPUTS = (
     "scripts/ci/github_release_asset.py",
     # swiftpm-seed.sh runs this before resolving the app's binary artifacts.
     "scripts/ci/swiftpm_prefetch_binary_artifacts.py",
+    # build-screen-sharing-helper.sh reads the helper's release (and its machine channel) to bundle it.
+    "scripts/ci/screen_sharing_helper_release.py", "scripts/ci/cmux-machine-channel.py",
 )
 # The CI files that route themselves (the router reads them; the replay checks them).
 CI_SELF = (".github/workflows/cmux-next.yml", "scripts/ci/cmux_next_route.py", "scripts/ci/select_package_tests.py")
@@ -1349,6 +1368,29 @@ def hot_only_layers(root: Path, event: str, changed: list[str] | None, labels: s
     return layers
 
 
+FULL_CI_NO_APP_COMPILE_REASON = ("full-ci, but no changed file reaches an app compile (the same paths without the label"
+                                 " leave native and mac_release off): the Release compile runs after the merge, on"
+                                 " the feat-cmux-next push")
+
+
+def full_ci_app_compile(root: Path, event: str, changed: list[str], labels: set[str],
+                        base_workflow: str | None, repin: str | None, result: Route) -> None:
+    """Under full-ci, the app compile tiers (native, mac_release) follow what the diff reaches.
+
+    Leo, 2026-11-23: "de facto, im asking for 99% fewer minutes of ci time, period." `ready-to-land` adds full-ci,
+    and full-ci asked every tier, so the Mac Release compile (Xcode 26) ran on daemon-Rust-, iOS- and CI-only heads it
+    cannot change: 2026-11-27T07..13Z, 9 of its 24 pull request heads (166 of 393 runner-min). Path routing without
+    the label (path_route) is the input-reach rule every other pull request already uses: a Swift, app, web bundle,
+    app-linked Rust (FFI) or Mac Release input, the workflow's Mac jobs, or a file it cannot place keeps them on. The
+    other full-ci tiers stay. Every feat-cmux-next push still runs the Release compile (path_route: push), so the
+    merge is fully covered, as fast_tier_cargo_route.py does for the cargo fast tier under full-ci."""
+    reach = path_route(root, event, changed, labels - {"full-ci"}, base_workflow, repin)
+    if reach.full or reach.native or reach.mac_release or reach.cmuxnext_swift:
+        return
+    result.native = result.mac_release = False
+    result.reasons.append(FULL_CI_NO_APP_COMPILE_REASON)
+
+
 def path_route(root: Path, event: str, changed: list[str] | None, labels: set[str],
                base_workflow: str | None = None, repin: str | None = None) -> Route:
     """`base_workflow`: the base's cmux-next.yml, for a pull request that changes it (None: every tier).
@@ -1369,6 +1411,8 @@ def path_route(root: Path, event: str, changed: list[str] | None, labels: set[st
         return result
     if "full-ci" in labels:
         result.everything("labeled full-ci (batch integration PR): every tier")
+        if changed:
+            full_ci_app_compile(root, event, changed, labels, base_workflow, repin, result)
         return result
     if not changed:
         result.everything("the diff is unknown or empty: every tier")

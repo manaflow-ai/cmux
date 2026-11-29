@@ -298,6 +298,30 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "session undelete",
+        &[(
+            "Bring back a chat deleted with --purge in the last 7 days",
+            "acpmux session undelete api-review",
+        )],
+    ),
+    (
+        "session deleted",
+        &[
+            (
+                "List the deleted chats that can still come back, and until when",
+                "acpmux session deleted",
+            ),
+            ("The same list as JSON", "acpmux --json session deleted"),
+        ],
+    ),
+    (
+        "session last-message",
+        &[
+            ("Print coord's last agent reply", "acpmux session last-message coord"),
+            ("Print its last three replies, newest last", "acpmux session last-message coord -n 3"),
+        ],
+    ),
+    (
         "session tail",
         &[
             ("Print coord's last 50 raw events", "acpmux session tail coord"),
@@ -450,6 +474,38 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         &[
             ("Run coord in the cloud", "acpmux session place coord --on cloud"),
             ("Let acpmux pick", "acpmux session place coord --on auto --reason \"laptop asleep\""),
+        ],
+    ),
+    (
+        "session place-set",
+        &[
+            ("Run an existing chat in the cloud", "acpmux session place-set coord --mode cloud"),
+            (
+                "Move it to one of your machines",
+                "acpmux session place-set coord --mode machine --machine studio --yes",
+            ),
+            ("Move it back where it was", "acpmux session place-set coord --undo"),
+        ],
+    ),
+    (
+        "session undelete",
+        &[(
+            "Bring back a chat deleted with --purge, with its whole log",
+            "acpmux session undelete review-27310",
+        )],
+    ),
+    (
+        "session deleted",
+        &[("The deleted chats that may still come back, and until when", "acpmux session deleted")],
+    ),
+    (
+        "session last-message",
+        &[
+            ("A session's newest reply", "acpmux session last-message review-27310"),
+            (
+                "Its last three replies, newest last",
+                "acpmux session last-message review-27310 -n 3",
+            ),
         ],
     ),
 ];

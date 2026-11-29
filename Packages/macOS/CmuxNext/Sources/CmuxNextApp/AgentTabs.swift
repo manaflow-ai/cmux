@@ -202,7 +202,7 @@ final class AgentTabStore {
     var seenLive: Set<AgentTabKey> = []
     /// The tree each opened or shown tab belongs to, so a tab closed out of sight (by the CLI,
     /// another client, its pane closing) lets its view state go once that tree is live without it.
-    var tabStores: AgentTabMap<DaemonStore> = .init()
+    var tabStores: AgentTabMap<DaemonStore> = .init(); var openedInPane: AgentTabMap<PaneID> = .init() // and the pane each opened in, until a pane lists it (workspace(holding:))
     var watches: [ObjectIdentifier: Task<Void, Never>] = [:]
     /// Chats outside any pane (onboarding's first task), weakly held, so
     /// they get customization changes too.
@@ -381,9 +381,11 @@ final class AgentTabStore {
     /// The header's Terminal or Browser on chat tab `chat`'s right (``AgentChatTabActions/openTool``).
     var openTool: (@MainActor (_ chat: String, _ kind: RightColumnPlacement.Kind, _ cwd: String?) -> Bool)?
     var openToolScoped: (@MainActor (_ chat: AgentTabKey, _ kind: RightColumnPlacement.Kind, _ cwd: String?) -> Bool)?
+    /// Split Down on a Cloud chat a Mac tab shows in place: a terminal on its machine (cmux#55413); false for any other chat.
+    var openCloudTerminalScoped: (@MainActor (_ chat: AgentTabKey, _ cwd: String?) -> Bool)?
     var gitLink: (@MainActor (String) -> AgentPaneGitLink?)?
     var gitLinkScoped: (@MainActor (AgentTabKey) -> AgentPaneGitLink?)?
-    var openFiles: (@MainActor (_ chat: String, _ folder: String, _ target: String?) -> Void)?, moveToFloatingChat: (@MainActor (String) -> Bool)?
+    var openFiles: (@MainActor (_ chat: AgentTabKey, _ folder: String, _ target: String?) -> Void)?, moveToFloatingChat: (@MainActor (String) -> Bool)?
     /// Where a started chat's tab can move (the composer's and the title menu's Move to…). The page
     /// receives only the current live list; it never invents or persists machine ids.
     /// The chat's place for the header (`place`), as JSON bytes (``CloudPlaceFlows/placeJSON(session:onCloud:cloudName:)``); set by the app.
@@ -590,7 +592,10 @@ final class AgentTabStore {
             (views[tabKey], kept.customization, kept.shortcuts) = (kept, customization.current, shortcuts)
             pageSettings.apply(to: kept)
             customization.start()
-            if let turn = pendingTurns.removeValue(forKey: tabKey) { kept.revealTurn(turn) }
+            let turn = pendingTurns.removeValue(forKey: tabKey)
+            // An open on a subagent moves the kept page to it; with none, the page and its record stay as they were.
+            if let opened = AgentPaneShownSubagent(reveal: turn, session: session) { kept.model.shownSubagent = opened }
+            if let turn { kept.revealTurn(turn) }
             wire(kept.model, key: key, machine: tabKey.machine)
             track(key, in: store, machine: tabKey.machine)
             onPageBuilt?(key)
@@ -680,15 +685,15 @@ final class AgentTabStore {
         }
         model.onSessionHarness = { [weak self] session in self.map { $0.sendSession(session, for: $0.resolve(provisional, machine: scoped.machine), machine: scoped.machine) } }
         model.onTryAnotherApproach = { [weak self] throughSeq, session in
-            guard let self, let operation = self.tryAnotherApproach else { throw AgentPaneHostError.daemonStopped }
+            guard let self, let operation = self.tryAnotherApproach else { throw AgentPaneHostError.timedOut }
             return try await operation(self.resolve(provisional, machine: scoped.machine), session, throughSeq)
         }
         model.onCloudTurnRewind = { [weak self] request, session in
-            guard let self, let host = self.cloudTurnRewind else { throw AgentPaneHostError.daemonStopped }
+            guard let self, let host = self.cloudTurnRewind else { throw AgentPaneHostError.timedOut }
             return try await host.run(chat: self.resolve(provisional, machine: scoped.machine), session: session, request: request)
         }
         model.onCloudFolderAdd = { [weak self] session in
-            guard let self, let add = self.cloudFolderAdd else { throw AgentPaneHostError.daemonStopped }
+            guard let self, let add = self.cloudFolderAdd else { throw AgentPaneHostError.timedOut }
             return try await add(self.resolve(provisional, machine: scoped.machine), session)
         }
         unsentDrafts.wire(model, machine: { scoped.machine }) { [weak self] in self?.resolve(provisional, machine: scoped.machine) ?? provisional }
@@ -698,7 +703,7 @@ final class AgentTabStore {
             let key = resolve(provisional, machine: scoped.machine)
             (newTabPages[AgentTabKey(machine: scoped.machine, key: key)]?.handler ?? blankChatHandler?(AgentTabKey(machine: scoped.machine, key: key)))?.open(key, request)
         }
-        model.onRunAttach = { [weak self] request in guard let self, let runAttachScoped else { throw AgentPaneHostError.daemonStopped }; try await runAttachScoped(self.resolvedKey(scoped), request) }
+        model.onRunAttach = { [weak self] request in guard let self, let runAttachScoped else { throw AgentPaneHostError.timedOut }; try await runAttachScoped(self.resolvedKey(scoped), request) }
         model.onTypeAhead = { [weak self] text in self.map { $0.pageHandler($0.resolve(provisional, machine: scoped.machine), machine: scoped.machine)?.typeAhead($0.resolve(provisional, machine: scoped.machine), text) } }
         model.onNewTabInputReady = { [weak self] token in self.map { let key = $0.resolvedKey(scoped); $0.newTabPages[key]?.handler.inputReady(key.key, token) } }
         model.onRememberNewTab = { [weak self, weak model] pick in

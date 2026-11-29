@@ -1,14 +1,14 @@
-//! Server and client command handlers: identify, ping, server stats,
+//! Server and client command handlers: ping, server stats,
 //! daemon shutdown, config reload, client info, focus reports, client list,
 //! pairing responses, machine usage and listening ports, and window titles.
 //! Each function is one `Command` arm of `handle_command_with_cancellation`.
+//! `identify` is built in the cmux-tui binary crate (identify_reply.rs).
 
 use crate::panic_free::JsonFields;
 use anyhow::Context;
 
 use super::PROTOCOL_VERSION;
 use super::daemon_build::{stamped_build_commit, stamped_build_time, stamped_ghostty_commit};
-use super::identify_capabilities;
 use crate::platform;
 
 use super::ClientIdentityWire;
@@ -28,14 +28,14 @@ pub(super) fn server_stats(
     client: u64,
     include: Option<Vec<String>>,
 ) -> anyhow::Result<Value> {
-    if !mux.control_clients.is_unix(client) {
+    if !mux.control_clients().is_unix(client) {
         anyhow::bail!("server stats requires a trusted local connection");
     }
     Ok(serde_json::to_value(server_stats::server_stats(mux, include.as_deref()))?)
 }
 
 pub(super) fn process_census(mux: &Arc<Mux>, client: u64) -> anyhow::Result<Value> {
-    if !mux.control_clients.is_unix(client) {
+    if !mux.control_clients().is_unix(client) {
         anyhow::bail!("process census requires a trusted local connection");
     }
     #[cfg(any(unix, windows))]
@@ -49,61 +49,6 @@ pub(super) fn process_census(mux: &Arc<Mux>, client: u64) -> anyhow::Result<Valu
     }
     #[cfg(not(any(unix, windows)))]
     anyhow::bail!("process census is not available on this platform")
-}
-
-pub(super) fn identify(
-    mux: &Arc<Mux>,
-    machine_metadata: bool,
-    revisions: bool,
-) -> anyhow::Result<Value> {
-    let (registry_id, generation) = mux.registry_identity();
-    let (build_id, cli_path) = super::daemon_build::identify_build_fields();
-    let mut identity = json!({
-        "app": "cmux-tui",
-        // The npm/PyPI release (the crate version in the app and local builds).
-        "version": crate::release::distribution_version(),
-        "build_commit": stamped_build_commit(),
-        "build_id": build_id,
-        "cli_path": cli_path,
-        "ghostty_commit": stamped_ghostty_commit(),
-        "protocol": PROTOCOL_VERSION,
-        "capabilities": identify_capabilities(mux),
-        "session": mux.session,
-        "pid": std::process::id(),
-        "session_id": registry_id,
-        "machine_name": crate::machine_name::machine_name(),
-        "registry_id": registry_id,
-        "generation": generation,
-        "workspace_revision": mux.with_state(|state| state.workspace_revision),
-        "terminal_revision": mux.terminal_registry_revision()?,
-        "daemon_handoff": 1,
-        "lifecycle_ready": mux.server_lifecycle_ready(),
-        "launch_snapshot_path": mux.launch_snapshot_path(),
-    });
-    // Opt-in like machine metadata: strict pre-revision SDKs decode the
-    // default reply with deny_unknown_fields (machine_identity_reader_tests.rs).
-    if revisions {
-        insert_revision_fields(&mut identity);
-    }
-    if machine_metadata {
-        identity.insert("machine_id", json!(mux.machine_public_id));
-        identity.insert("session_resource_id", json!(mux.session_public_id));
-        identity.insert("machine_platform", crate::resource_api::machine_platform());
-        // What kind of device this machine is and the SF Symbol that kind draws
-        // (`cmux-device-kind`): the sidebar's machine header, hover card and remote headers
-        // draw the symbol by this name.
-        let device = cmux_device_kind::this_device().kind;
-        identity.insert("machine_device", json!(device.as_str()));
-        identity.insert("machine_symbol", json!(device.symbol()));
-        identity.insert("machine_capabilities", crate::resource_api::machine_capabilities());
-        // The worker's independently generated screen UUID is intentionally
-        // separate from the daemon machine ID. It is read only from the
-        // authenticated local supervisor cache and omitted from legacy
-        // identify replies.
-        identity
-            .insert("screen_device_id", json!(mux.control_clients.remote_host.screen_device_id()));
-    }
-    Ok(identity)
 }
 
 /// `identify` while the owner restores its session (server/restoring.rs):
@@ -159,6 +104,9 @@ fn insert_revision_fields(identity: &mut Value) {
     let channel = crate::release::InstallChannel::current();
     identity.insert("api_revision", json!(current));
     identity.insert("min_api_revision", json!(base));
+    // The oldest client protocol served: a client below it updates itself.
+    identity
+        .insert("min_protocol", json!(super::identify_reply::parts::MIN_CLIENT_PROTOCOL_VERSION));
     let (version, oldest) = super::api_revision_wire::identify_versions();
     identity.insert("api_version", json!(version));
     identity.insert("min_api_version", json!(oldest));
@@ -195,7 +143,7 @@ pub(super) fn shutdown_daemon(
         mux.cancel_daemon_handoff(client);
         return Err(busy);
     }
-    mux.control_clients.set_daemon_handoff_restart(client, restart);
+    mux.control_clients().set_daemon_handoff_restart(client, restart);
     // The fenced handoff reservation is held, so no second shutdown
     // can start while the hosts end. A failure releases it and keeps
     // this daemon serving.
@@ -291,7 +239,7 @@ pub(super) fn set_client_info(
     // Refuse an unsupported revision before changing anything else; the
     // refusal names the client's own update command.
     if let Some(revision) = api_revision {
-        mux.control_clients.set_api_revision(client, revision).map_err(|error| {
+        mux.control_clients().set_api_revision(client, revision).map_err(|error| {
             anyhow::anyhow!(
                 "{}",
                 super::api_revision_wire::too_old_text(
@@ -305,9 +253,9 @@ pub(super) fn set_client_info(
     let identity =
         ClientIdentityWire { user_id, display_name, device_kind, device_name, device_id };
     let identity_changed = !identity.is_empty();
-    let (name, kind) = mux.control_clients.set_info(client, name, kind, capabilities)?;
+    let (name, kind) = mux.control_clients().set_info(client, name, kind, capabilities)?;
     if identity_changed {
-        mux.control_clients.set_sizing_identity(client, identity);
+        mux.control_clients().set_sizing_identity(client, identity);
     }
     // A phone's carrier channel (`cloud-mobile-chat-v1` on a unix connection, phone_carrier.rs)
     // is a remote device whether or not it says `remote`: incognito workspaces stay off it
@@ -318,7 +266,7 @@ pub(super) fn set_client_info(
     #[cfg(not(unix))]
     let phone = false;
     if remote || phone {
-        mux.control_clients.mark_remote_device(client);
+        mux.control_clients().mark_remote_device(client);
     }
     mux.refresh_terminal_client_identity(client);
     mux.emit(MuxEvent::ClientChanged { client, name, kind });
@@ -343,7 +291,7 @@ pub(super) fn pairing_response(
     request: u64,
     approve: bool,
 ) -> anyhow::Result<Value> {
-    if !mux.control_clients.is_unix(client) {
+    if !mux.control_clients().is_unix(client) {
         anyhow::bail!("pairing decisions require a trusted local connection");
     } else if approve && !origin_gate::may_approve_pairing(mux, client) {
         anyhow::bail!(origin_gate::PAIRING_APPROVAL_NEEDS_HUMAN);

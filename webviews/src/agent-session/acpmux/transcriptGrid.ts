@@ -326,6 +326,16 @@ export function footerWorkingGapLook(): FooterWorkingGapLook {
   return set === "block" || set === "footer" ? set : "run";
 }
 
+/// Two of the person's own messages with nothing drawn between them (a steer right under the prompt or the steer
+/// before it): `turn` (32) ships, so each keeps its action row under its bubble in the gap (Leo, 2026-11-29:
+/// "these steered messages probably should just have enough space between to have the icons"); `group` (the footer
+/// gap, 8, the row beside the bubble) is the before (Leo, 2026-11-27: "potentially we can just stick the steered
+/// together"). Gallery `agent-pane.steer-group` compares them (`<html data-own-message-gap>`).
+export function ownMessagesJoin(): boolean {
+  const set = typeof document === "undefined" ? undefined : document.documentElement?.dataset.ownMessageGap;
+  return set === "group";
+}
+
 /// One gap per adjacent pair, the most specific first: the waiting rule, then turn, then block.
 /// (The composer gap is the stack's, tailGap below.) Gaps never add.
 export function transcriptGap(previous: number, next: number): number {
@@ -346,6 +356,11 @@ export function transcriptGap(previous: number, next: number): number {
   // before's "Worked for" (it sat flush): the same gap as the "Worked for" rule below.
   if ((next & MARK_HEADS_TURN) !== 0) return workedHeadGap();
   next = baseMark(next);
+  // Two of the person's own messages with nothing drawn between them (a steer right under the prompt or
+  // the steer before it) stand the turn gap apart, which holds the upper one's action row; under the `group`
+  // look (ownMessagesJoin) they stick together, the footer gap apart, and that row moves beside its bubble
+  // (conversation.css `acpmux-row--before-own-message`), so nothing overlaps.
+  if (previous === MARK_PROMPT && next === MARK_PROMPT && ownMessagesJoin()) return TRANSCRIPT_FOOTER_GAP;
   if (previous === MARK_WORKED && next !== MARK_PROMPT) return 0;
   if (previous === MARK_WORKED) previous = MARK_STEP;
   // A turn's "Working for" or "Worked for" line opens that turn's work. Right under a one-line row

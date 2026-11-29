@@ -364,6 +364,14 @@ def capture_state(spec: dict) -> dict:
     for key in ("settings", "launch_args"):
         if key in spec:
             state[key] = spec[key]
+    # A spec's harnessFixture (tour.py's, for the nightly tour) names acpmux's test agent; `cmux-ci capture`
+    # writes that agent itself from its `fakeHarness` field. Without it, `record` of a chat spec opened no chat
+    # ("the chat did not connect to acpmux within 20 s").
+    harnesses = (spec.get("harnessFixture") or {}).get("harnesses") or {}
+    fake = [name for name, h in harnesses.items()
+            if any(str(arg).endswith("fake_agent.py") for arg in (h or {}).get("argv", []))]
+    if fake:
+        state["fakeHarness"] = {"id": fake[0]}
     return state
 
 
@@ -421,6 +429,17 @@ def difference(a: bytes, b: bytes) -> float:
     if len(a) != len(b) or not a:
         return 255.0
     return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
+
+
+def warn_duration(clip_id: str, spec: dict) -> None:
+    """The cut includes the steps between the first and last clip marks, even unmarked ones.
+    Only count explicit waits. Command time, sampled frames and end holds are known at render time."""
+    marked = [i for i, step in enumerate(spec["steps"]) if step.get("clip") is True]
+    waits = [step.get("wait") for step in spec["steps"][marked[0]:marked[-1] + 1]]
+    seconds = sum(wait for wait in waits if type(wait) in (int, float))
+    if seconds >= MAX_SECONDS:
+        print(f"::warning title=What's New clip::{clip_id}: declared waits in the cut span {seconds:g} s "
+              f"(clip limit {MAX_SECONDS:g} s); check the rendered duration")
 
 
 def timeline(spec: dict, frames: list[Path], crop: str, still: bool = False) -> list[tuple[Path, float]]:
@@ -654,6 +673,29 @@ def pr_media_files(get=None) -> set[str] | None:
             if isinstance(e, dict) and e.get("type") == "blob" and isinstance(e.get("path"), str)}
 
 
+def pr_media_git_files(remote: str = f"https://github.com/{REPO}.git") -> set[str] | None:
+    """Every whats-new/ path on pr-media, read with git (a tree-only fetch of REMOTE's pr-media into a scratch
+    bare repository, then ls-tree), or None when that fails. Git over HTTPS does not spend the REST quota that
+    `gh api` does: the runners' installation token ran out on 2026-11-29 (cmux run 46235816397, "API rate
+    limit exceeded for installation"), pr_media_files read no tree, and the plan fell back to a raw HEAD per
+    clip, which rate-limits too. So the plan reads this first and pr_media_files only when it fails. The
+    scratch repository leaves the checkout's objects, refs and shallow file alone."""
+    ref = "refs/cmux-whats-new/pr-media"
+    try:
+        with tempfile.TemporaryDirectory(prefix="whats-new-pr-media-") as scratch:
+            run(["git", "init", "-q", "--bare", scratch], text=True)
+            run(["git", "-C", scratch, "fetch", "-q", "--no-tags", "--depth=1", "--filter=blob:none", remote,
+                 f"+refs/heads/{BRANCH}:{ref}"], text=True, timeout=120)
+            out = run(["git", "-C", scratch, "ls-tree", "-r", "--name-only", ref, "--", "whats-new/"],
+                      text=True).stdout
+    except Exception as error:  # ClipError (git failed), a timeout, no git: the REST tree read is next
+        print(f"::warning title=What's New clip::no pr-media tree read with git ({type(error).__name__}); "
+              "asking the REST API", file=sys.stderr)
+        return None
+    files = {line for line in out.splitlines() if line.startswith("whats-new/")}
+    return files or None
+
+
 def listed(files: set[str] | None, fallback):
     """An `exists` or `marker` reader for plan: a URL under URL_PREFIX that FILES does not list is not there
     (False, or None for a marker), one it lists (or any URL, when FILES is None) is asked through FALLBACK."""
@@ -747,6 +789,43 @@ def nightly_tips(until: int, get=None) -> list[str]:
     return list(dict.fromkeys(r["head_sha"] for r in runs if re.fullmatch(r"[0-9a-f]{40}", r["head_sha"])))
 
 
+NOTES_INDEX = "https://files-next.cmux.com/nightly-next/notes/index.json"
+
+
+def notes_tips(until: int, read=None) -> list[str]:
+    """The nightly-next tips a nightly shipped, newest first: the `head` of each build in the public notes
+    index (NOTES_INDEX; READ(url) returns its JSON), dated on or before UNTIL's day. Every one built and
+    shipped, and reading it spends no GitHub API quota. On 2026-11-29 the runners' installation token ran out
+    (cmux run 46257456787: "no nightly tips read (ClipError)"), the befores fell back to the bare parent
+    36fa69f1, which does not compile (SettingDescriptor+Palette.swift: main actor-isolated curatedThemes), and
+    run 46235816397 lost every before it planned. A failed read gives none, and the plan asks nightly_tips."""
+    import time
+    if read is None:
+        import urllib.request
+        def read(url):
+            request = urllib.request.Request(url, headers={"User-Agent": "cmux-whats-new-clips/1"})
+            with urllib.request.urlopen(request, timeout=15) as response:
+                return json.loads(response.read().decode())
+    day = time.strftime("%Y-%m-%d", time.gmtime(until))
+    try:
+        builds = read(NOTES_INDEX).get("builds") or []
+    except Exception as error:  # a network or JSON error: the REST read is next
+        print(f"::warning title=What's New clip::no notes index read ({type(error).__name__}); "
+              "asking the REST API for nightly tips")
+        return []
+    def number(build):
+        return int(build["build"]) if str(build.get("build", "")).isdigit() else 0
+    builds = sorted((b for b in builds if isinstance(b, dict) and isinstance(b.get("head"), str)
+                     and re.fullmatch(r"[0-9a-f]{40}", b["head"]) and str(b.get("date", "")) <= day),
+                    key=number, reverse=True)
+    return list(dict.fromkeys(b["head"] for b in builds))
+
+
+def shipped_tips(until: int) -> list[str]:
+    """notes_tips, else nightly_tips (the REST read) when the notes index gives none."""
+    return notes_tips(until) or nightly_tips(until)
+
+
 def plan(base: str, head: str, tours: Path, limit: int = PLAN_LIMIT, exists=published,
          root: Path = ROOT, days: int = CLIP_REANNOUNCE_DAYS, extra_befores: int = PLAN_EXTRA_BEFORES,
          app: str | None = None, marker=None, tips=None, before_only: int = PLAN_BEFORE_ONLY) -> list[dict]:
@@ -822,6 +901,7 @@ def plan(base: str, head: str, tours: Path, limit: int = PLAN_LIMIT, exists=publ
                 (tours / f"{clip_id}.json").unlink(missing_ok=True)
                 print(f"::warning title=What's New clip::{clip_id}: not a tour: {error}")
                 continue
+        warn_duration(clip_id, spec)
         row = {"id": clip_id, "category": category, "roles": roles}
         if iphone:
             row["app"] = "iphone"
@@ -1065,31 +1145,51 @@ def publish_auto(rows: list[dict], results: Path, scratch: Path, tip: str = "", 
     A clip left out gets a failure marker at failed_path ({"tip": TIP, "spec": its spec's SHA-256}), which
     the next plan reads to put that row after the ones not tried yet. A marker that cannot be written is a
     warning: the row then plans as before."""
+    outcomes = [{"id": row["id"], "role": role, "status": "unpublished",
+                 "reason": "publisher stopped before confirming this clip"}
+                for row in rows for role in row["roles"]]
+    try:
+        return _publish_clips(outcomes, results, scratch, tip, specs)
+    finally:
+        counts = {status: sum(clip["status"] == status for clip in outcomes)
+                  for status in ("published", "rejected", "no_tour", "unpublished")}
+        receipt = {"kind": "whats-new-clip-delivery", "tip": tip, "counts": {"planned": len(outcomes), **counts},
+                   "clips": outcomes}
+        # Both publish jobs tee stdout into their step summary. Keep the JSON on one log line for readback.
+        print(f"\nWhat's New clips: {counts['published']}/{len(outcomes)} planned roles published, "
+              f"{counts['rejected']} rejected, {counts['no_tour']} without a tour, "
+              f"{counts['unpublished']} unconfirmed.")
+        print("\n```json", json.dumps(receipt), "```", sep="\n")
+
+
+def _publish_clips(outcomes: list[dict], results: Path, scratch: Path, tip: str, specs: Path | None) -> list[str]:
     files, problems, failed = [], [], []
     # tour.py names a tour's folder by the slug of its file's name (40 characters at most).
     folder = tour_module().slug
-    for row in rows:
-        for role in row["roles"]:
-            local = scratch / f"{row['id']}-{role}.webp"
-            pictures = scratch / f"{row['id']}-{role}-frames"
-            tour_dir = results / role / folder(row["id"])
-            if not tour_dir.is_dir():
-                # The tour never ran: its app did not build ("no app at SHA; its befores wait") or the step
-                # ran out of time. Nothing says the spec fails, so no marker: markers put the befores of a
-                # commit that does not compile behind every other row, past PLAN_LIMIT (2026-11-16).
-                problems.append(f"{row['id']} {role}: its tour did not run (no app); it waits for the next tour")
-                continue
-            try:
-                render_tour(row["id"], tour_dir, local, pictures, role=role)
-                frames = sorted(pictures.glob("*.png"))
-                if not frames:
-                    raise ClipError("the encoder kept no frames to check")
-            except (ClipError, OSError, ValueError) as error:
-                problems.append(f"{row['id']} {role}: {error}")
-                if ID.fullmatch(row["id"]) and role in AUTO_ROLES:
-                    failed.append((row["id"], role))
-                continue
-            files.append((f"whats-new/{row['id']}/clip-auto-{role}.webp", local, row["id"], role, frames))
+    for clip in outcomes:
+        clip_id, role = clip["id"], clip["role"]
+        local = scratch / f"{clip_id}-{role}.webp"
+        pictures = scratch / f"{clip_id}-{role}-frames"
+        tour_dir = results / role / folder(clip_id)
+        if not tour_dir.is_dir():
+            # The tour never ran: its app did not build ("no app at SHA; its befores wait") or the step
+            # ran out of time. Nothing says the spec fails, so no marker: markers put the befores of a
+            # commit that does not compile behind every other row, past PLAN_LIMIT (2026-11-16).
+            clip.update(status="no_tour", reason="its tour did not run; it waits for the next tour")
+            problems.append(f"{clip_id} {role}: {clip['reason']}")
+            continue
+        try:
+            render_tour(clip_id, tour_dir, local, pictures, role=role)
+            frames = sorted(pictures.glob("*.png"))
+            if not frames:
+                raise ClipError("the encoder kept no frames to check")
+        except (ClipError, OSError, ValueError) as error:
+            clip.update(status="rejected", reason=str(error))
+            problems.append(f"{clip_id} {role}: {error}")
+            if ID.fullmatch(clip_id) and role in AUTO_ROLES:
+                failed.append((clip_id, role))
+            continue
+        files.append((f"whats-new/{clip_id}/clip-auto-{role}.webp", local, clip, frames))
     if files:
         pr_media = pr_media_module()
         if pr_media.privacy_module().ocr_binary() is None:
@@ -1097,11 +1197,16 @@ def publish_auto(rows: list[dict], results: Path, scratch: Path, tip: str = "", 
         # One check for all of them: a refusal names paths and kinds only, and uploads nothing. Each frame is
         # named under its clip's path, so a refusal says which clip and frame.
         pr_media.check_privacy([(f"{path}.frames/{frame.name}", frame)
-                                for path, _, _, _, frames in files for frame in frames], REPO)
-        for path, local, clip_id, role, _ in files:
+                                for path, _, _, frames in files for frame in frames], REPO)
+        for path, local, clip, _ in files:
+            clip_id, role = clip["id"], clip["role"]
+            data = local.read_bytes()
             pr_media.put_file(REPO, BRANCH, path, local, f"What's New clip: {clip_id} ({role}, nightly tour)",
                               checked=True)
-            print(auto_url(clip_id, role))
+            clip.pop("reason")
+            clip.update(status="published", url=auto_url(clip_id, role), sha256=hashlib.sha256(data).hexdigest(),
+                        bytes=len(data))
+            print(clip["url"])
     if failed:
         markers = {}
         for clip_id, role in failed:
@@ -1122,7 +1227,11 @@ def check(specs: Path = SPECS, highlights: Path = HIGHLIGHTS) -> list[str]:
         if not (highlights / f"{path.stem}.md").is_file():
             problems.append(f"{path.name}: no highlight {path.stem}.md")
         try:
-            problems += [f"{path.name}: {p}" for p in spec_problems(json.loads(path.read_text()))]
+            spec = json.loads(path.read_text())
+            errors = spec_problems(spec)
+            problems += [f"{path.name}: {p}" for p in errors]
+            if not errors:
+                warn_duration(path.stem, spec)
         except json.JSONDecodeError as error:
             problems.append(f"{path.name}: {error}")
     for path in sorted(highlights.glob("*.md")):
@@ -1137,6 +1246,37 @@ def check(specs: Path = SPECS, highlights: Path = HIGHLIGHTS) -> list[str]:
             problems.append(f"{path.name}: the clip lives at {URL_PREFIX}{path.stem}/SHA12.webp")
         if not (specs / f"{path.stem}.json").is_file():
             problems.append(f"{path.name}: a clip needs its spec, clips/{path.stem}.json, so the next one is recorded the same way")
+    return problems
+
+
+def pictureless(base: str, head: str = "HEAD", root: Path = ROOT) -> list[str]:
+    """The New or Improved highlights base..head adds that nothing can picture: no spec here (clips/ID.json, which
+    the nightly tour records, with its before for an Improved one), no `clip:` or `gallery:` line, and no webviews/
+    source or gallery file changed, the files whats-new-gallery.py plan infers a state from. Nothing records those
+    (workspace-row-mark-read-unread, #66177, 2026-11-28: a context menu change with none of the four reached the
+    nightly with no picture and no before/after). On 2026-11-29, 98 of origin/feat-cmux-next's 337 New or Improved
+    highlights were like it, all from before this check."""
+    git = lambda *a: run(["git", "-C", str(root), *a], text=True).stdout
+    folder = "release-notes/next/highlights"
+    added = git("diff", "--no-renames", "--diff-filter=A", "--name-only", base, head, "--", folder).split()
+    changed = git("diff", "--no-renames", "--diff-filter=AM", "--name-only", base, head, "--", "webviews").split()
+    gallery = any(n.startswith("webviews/") and (re.search(r"\.gallery\.tsx?$", n) or (
+        n.startswith("webviews/src/") and not re.search(r"\.test\.tsx?$", n))) for n in changed)
+    present = set(git("ls-tree", "-r", "--name-only", head, "--", "release-notes/next/clips").split())
+    problems = []
+    for path in sorted(added):
+        clip_id = Path(path).stem
+        if not path.endswith(".md"):
+            continue
+        meta = front_matter(git("show", f"{head}:{path}"))
+        category = meta.get("category", "new").lower() or "new"
+        if category not in {"new", "improved"} or "clip" in meta or "gallery" in meta or gallery:
+            continue
+        if f"release-notes/next/clips/{clip_id}.json" in present:
+            continue
+        problems.append(f"{clip_id}.md: {'an' if category == 'improved' else 'a'} {category.title()} highlight needs a picture: add "
+                        f"release-notes/next/clips/{clip_id}.json (the nightly tour records it"
+                        + (", and its before" if category == "improved" else "") + "), or a `gallery:` line")
     return problems
 
 
@@ -1155,7 +1295,8 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("publish")
     p.add_argument("id")
     p.add_argument("file", type=Path)
-    sub.add_parser("check")
+    k = sub.add_parser("check")
+    k.add_argument("--base", help="also: each New or Improved highlight base..HEAD adds has a picture source")
     n = sub.add_parser("plan")
     n.add_argument("--base", required=True)
     n.add_argument("--head", required=True)
@@ -1203,9 +1344,11 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(record_iphone(a.id, simctl, a.udid, a.bundle_id, a.app, a.out)))
             return 0
         if a.command == "plan":
-            files = pr_media_files()
+            files = pr_media_git_files()
+            if files is None:
+                files = pr_media_files()
             rows = plan(a.base, a.head, a.tours, a.limit, exists=listed(files, published), app=a.app,
-                        marker=listed(files, failure_marker), tips=nightly_tips)
+                        marker=listed(files, failure_marker), tips=shipped_tips)
             a.out.write_text(json.dumps(rows, indent=2) + "\n")
             print(len(rows))
             return 0
@@ -1233,7 +1376,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"::warning title=What's New clip::{problem}")
             return 0
         if a.command == "check":
-            problems = check()
+            problems = check() + (pictureless(a.base) if a.base else [])
             for problem in problems:
                 print(problem, file=sys.stderr)
             return 1 if problems else 0

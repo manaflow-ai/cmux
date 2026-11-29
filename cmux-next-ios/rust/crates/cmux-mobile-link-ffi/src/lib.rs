@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use cmux_mobile_link::api::ApiClient;
 use cmux_mobile_link::api::{HttpClient, IceCache, IceServer};
-use cmux_mobile_link::link::{ChannelReceiver, ChannelSender};
+use cmux_mobile_link::link::ChannelSender;
 use cmux_mobile_link::signaling::{AfterNetworkChange, after_network_change};
 use cmux_mobile_link::viewport::{PhoneViewport, ViewportReceiver};
 use cmux_mobile_link::{
@@ -43,14 +43,19 @@ mod pane_filter;
 mod read_store;
 mod relay_hold;
 mod row_layout;
+mod row_spill;
 mod screen;
 mod share_approval;
+mod simulation;
 mod tabs;
 mod task_composer;
 mod terminal_chat;
 mod terminal_fit;
 mod terminal_prediction;
 mod terminal_projection;
+mod terminal_sizing_view;
+mod terminal_stream;
+mod vault;
 mod vnc;
 mod window_layout;
 mod workspace_arrangement;
@@ -58,6 +63,7 @@ mod workspace_creation;
 mod workspace_groups;
 mod workspace_moves;
 mod workspace_row_actions;
+mod zstd_stream;
 
 pub use attachment_upload::{
     AttachmentUploads, ImagePlan, Timings, UploadObserver, UploadProgress, UploadSpec, UploadStage,
@@ -100,6 +106,7 @@ pub use pane_filter::{
     pane_filter_default, pane_filter_encode, pane_filter_shows,
 };
 pub use read_store::{PhoneReadKey, PhoneReadStore, PhoneReadStoreError};
+pub use row_spill::{RowSpillPages, row_spill_folder_name, row_spill_purge_runs};
 pub use share_approval::{ShareApprovalDraft, ShareAsk, share_approval_draft, share_approval_signed};
 pub use tabs::{TabsEvent, TabsMirror, TabsRow, TabsViewport};
 pub use task_composer::{
@@ -114,6 +121,7 @@ pub use terminal_fit::{
 };
 pub use terminal_prediction::{PredictedGlyph, PredictionLayout, TerminalPrediction};
 pub use terminal_projection::{ProjectionSegment, ProjectionStats, TerminalProjection};
+pub use terminal_stream::{TerminalStreamFacts, TerminalStreamPlan, terminal_stream_plan};
 pub use vnc::{VncJsonError, vnc_json};
 pub use window_layout::{WindowLayout, overview_columns, window_layout};
 pub use workspace_arrangement::{
@@ -134,6 +142,7 @@ pub use workspace_row_actions::{
     WorkspaceRowFacts, WorkspaceRowPlacement, workspace_merge_targets, workspace_new_row_anchor,
     workspace_row_placements,
 };
+pub use zstd_stream::ZstdStreamDecoder;
 
 uniffi::setup_scaffolding!();
 
@@ -1324,10 +1333,17 @@ async fn connect_on(
     let transport = request.transport;
     emit(&observer, LinkEvent::Connecting { transport });
     // The relay dial may itself come back without a socket (a dormant resume), so the race's
-    // "no socket" and the dial's fold into one.
-    let result = lan::race(&request.mac_device_id, &timeline, dial(pool, &request, &timeline))
-        .await
-        .map(|(connected, signaling)| (connected, signaling.flatten()));
+    // "no socket" and the dial's fold into one. A simulated distant network (relay only, UDP blocked,
+    // proxy only, WireGuard dropped, HTTPS relay only) dials the relayed paths alone: a LAN or tailnet
+    // link would hide the path it tests (`simulation`).
+    let relayed = dial(pool, &request, &timeline);
+    let result = if simulation::Simulation::of(&request).direct_paths_off() {
+        timeline.mark("direct_paths_off");
+        relayed.await.map(|(connected, signaling)| (connected, Some(signaling)))
+    } else {
+        lan::race(&request.mac_device_id, &timeline, relayed).await
+    }
+    .map(|(connected, signaling)| (connected, signaling.flatten()));
     let (connected, signaling) = match result {
         Ok(ok) => ok,
         Err(error) => {
@@ -1517,11 +1533,14 @@ fn media_manager(
         link_session: connected.session_id.clone(),
         signaling,
         ice,
-        options: DialOptions {
-            include_loopback: request.include_loopback,
-            relay_only: request.relay_only || std::env::var_os("CMUX_MOBILE_DEV_RELAY_ONLY").is_some(),
-            block_udp: request.block_udp || std::env::var_os("CMUX_MOBILE_DEV_BLOCK_UDP").is_some(),
-            ..DialOptions::default()
+        options: {
+            let simulated = simulation::Simulation::of(request);
+            DialOptions {
+                include_loopback: request.include_loopback,
+                relay_only: simulated.relay_only,
+                block_udp: simulated.block_udp,
+                ..DialOptions::default()
+            }
         },
         linger: cmux_mobile_link::hybrid::LINGER,
     })
@@ -2264,8 +2283,45 @@ pub async fn reset_warm_state() {
     cmux_mobile_link::dial::wireguard::dormant::forget_all();
 }
 
+/// What [`wait_for_network_return`] ended on (`cmux_mobile_link::net_return::Return`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NetworkReturn {
+    /// A probe got through after one that did not: the network is back; redial now.
+    pub back: bool,
+    /// The first probe got through: the network was not down (stop watching).
+    pub never_down: bool,
+    /// With `back`: from the first failed probe to the one that got through.
+    pub down_millis: u64,
+    pub probes: u32,
+}
+
+/// Probes the cmux service at `base_url` once a second (a TCP connect, each
+/// bounded under a second) until one gets through or `max_wait_millis`
+/// passes: the network-back signal when iOS reports no path change. The app
+/// runs it only while a link is down and the app is in front.
+#[uniffi::export]
+pub async fn wait_for_network_return(base_url: String, max_wait_millis: u64) -> NetworkReturn {
+    use cmux_mobile_link::net_return::{Return, wait_for_service};
+    let got =
+        on_runtime(async move { wait_for_service(&base_url, Duration::from_millis(max_wait_millis)).await })
+            .await;
+    match got {
+        Return::Back { down_for, probes } => NetworkReturn {
+            back: true,
+            never_down: false,
+            down_millis: u64::try_from(down_for.as_millis()).unwrap_or(u64::MAX),
+            probes,
+        },
+        Return::NeverDown => NetworkReturn { back: false, never_down: true, down_millis: 0, probes: 1 },
+        Return::StillDown { probes } => {
+            NetworkReturn { back: false, never_down: false, down_millis: 0, probes }
+        }
+    }
+}
+
 /// The dial's options for `request` (the service's ICE servers; none for a hub dial).
 fn dial_options(request: &ConnectRequest, ice_servers: Vec<IceServer>, timeline: &Timeline) -> DialOptions {
+    let simulated = simulation::Simulation::of(request);
     DialOptions {
         ice_servers,
         // cmux's WebSocket relay, on the service the phone signs in and signals
@@ -2281,24 +2337,24 @@ fn dial_options(request: &ConnectRequest, ice_servers: Vec<IceServer>, timeline:
         }),
         // Debug "Relay via cmux (HTTPS) only" (simulator:
         // SIMCTL_CHILD_CMUX_MOBILE_DEV_FORCE_RELAY=1).
-        force_relay: request.force_relay || std::env::var_os("CMUX_MOBILE_DEV_FORCE_RELAY").is_some(),
+        force_relay: simulated.force_relay,
         include_loopback: request.include_loopback,
         // The rig's relay-only and UDP-blocked runs (simulator:
         // SIMCTL_CHILD_CMUX_MOBILE_DEV_RELAY_ONLY=1, a phone on another network).
-        relay_only: request.relay_only || std::env::var_os("CMUX_MOBILE_DEV_RELAY_ONLY").is_some(),
+        relay_only: simulated.relay_only,
         // The rig's UDP-blocked runs (simulator:
         // SIMCTL_CHILD_CMUX_MOBILE_DEV_BLOCK_UDP=1) without touching app settings.
         // A proxy-only network blocks UDP too.
-        block_udp: request.block_udp
-            || std::env::var_os("CMUX_MOBILE_DEV_BLOCK_UDP").is_some()
-            || proxy_only(request),
+        block_udp: simulated.block_udp,
         // The corporate network simulations (PROTOCOL.md "Corporate networks";
         // simulator: SIMCTL_CHILD_CMUX_MOBILE_DEV_DROP_WIREGUARD=1,
         // SIMCTL_CHILD_CMUX_MOBILE_DEV_PROXY_ONLY=1, and
         // SIMCTL_CHILD_CMUX_MOBILE_DEV_PROXY=http://host:port for the proxy).
-        drop_wireguard_udp: request.drop_wireguard
-            || std::env::var_os("CMUX_MOBILE_DEV_DROP_WIREGUARD").is_some(),
-        egress: cmux_mobile_link::egress::Egress { require_proxy: proxy_only(request), ..Default::default() },
+        drop_wireguard_udp: simulated.drop_wireguard,
+        egress: cmux_mobile_link::egress::Egress {
+            require_proxy: simulated.proxy_only,
+            ..Default::default()
+        },
         video_lane: request.video_lane,
         webrtc_media: request.webrtc_media,
         ultra: request.ultra,
@@ -2446,11 +2502,6 @@ async fn dial_service(
         }
         Err(Attempt::Failed(error)) => Err(fail(pool, &socket, error).await),
     }
-}
-
-/// The debug "Proxy only" network, from the app or the rig's environment.
-fn proxy_only(request: &ConnectRequest) -> bool {
-    request.proxy_only || std::env::var_os("CMUX_MOBILE_DEV_PROXY_ONLY").is_some()
 }
 
 /// Measurement support (simulator: SIMCTL_CHILD_CMUX_MOBILE_DEV_NO_TURN=1): no

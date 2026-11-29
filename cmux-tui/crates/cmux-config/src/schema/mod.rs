@@ -24,6 +24,7 @@ use serde_json::value::RawValue;
 
 pub use accepts::{Accepted, accepts, aliased, effective_value, is_hex_color, is_search_template};
 pub use aliases::{choice_alias, choice_aliases};
+pub use app_id::MANIFEST_SCHEMA as APP_MANIFEST_SCHEMA;
 pub use backdrop::normalize_backdrop;
 pub use backdrop::{
     RECENTS_CAP, is_location as is_backdrop_location, is_memory as is_backdrop_memory,
@@ -296,6 +297,12 @@ impl Row {
     pub fn raw(&self) -> Value {
         // The text is this row's own JSON (checked in `row`), so it parses.
         serde_json::from_str(self.raw.text()).unwrap_or_default()
+    }
+
+    /// Parses one exported row (a member of the document's `rows`).
+    pub fn from_export(raw: Value) -> Result<Row, String> {
+        let compact = serde_json::to_string(&raw).map_err(|error| error.to_string())?;
+        row(raw, RowText::Owned(compact.into_boxed_str()))
     }
 }
 

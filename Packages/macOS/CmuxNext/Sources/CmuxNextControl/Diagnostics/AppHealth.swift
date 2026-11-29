@@ -51,7 +51,7 @@ public final class AppHealth: Sendable {
 
     /// What the host does to a part (the contract's `action`).
     public enum Repair: String, Sendable {
-        case reloadPage, restartRenderer, reconnect, restartConnection, restartPageHost, holdReplace, none
+        case probePage, reloadPage, restartRenderer, reconnect, restartConnection, restartPageHost, holdReplace, none
     }
 
     /// The contract's events (`event {id, event}`). `navigationStarted`: the host started loading a page's
@@ -112,7 +112,6 @@ public final class AppHealth: Sendable {
     public static let sessionDaemonID = "sessionDaemon"
     public static let acpmuxID = "acpmux"
     public static let pageHostID = "pageHost"
-    public static let rosterID = "roster"
 
     private struct Box {
         let model = Model()

@@ -100,7 +100,7 @@ extension CloudHandlers {
             answer("machine link", invocation, context, pendingAfter: answerWithin, pending: ["machine_id": .string(session.machineID)]) {
                 let rules = CloudHandlerRules()
                 var facts: [String: Any] = ["names": CloudHandlerRules.json(names), "ipv4": session.machine.address?.ipv4 as Any,
-                                            "allowsPorts": session.machine.allows(.ports)]
+                                            "allowsPorts": session.allows(.ports)]
                 if let port {
                     // A provider that opens no port links is refused before the platform makes one.
                     _ = try rules.checked("cloud_handler_machine_link_port", facts.compacted)
@@ -161,7 +161,7 @@ extension CloudHandlers {
         let (surfaces, continuation) = AsyncStream<SurfaceID?>.makeStream(bufferingPolicy: .bufferingOldest(1))
         let refusal: String?
         do throws(BrowserTabOpen.Refusal) {
-            let request = try BrowserTabOpen.request(route: pageJSON(route), machineName: names.name)
+            let request = try BrowserTabOpen.request(route: CloudPageProvider.pageJSON(route), machineName: names.name)
             refusal = try await BrowserTabOpen.open(request, services: services, background: background, reportsRefusal: true) { continuation.yield($0) }
         } catch {
             continuation.finish()
