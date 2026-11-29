@@ -173,6 +173,25 @@ jobs:
           fi
           echo "::error::Failed twice on this tip: $again"
           exit 1
+      - name: Write this leg's green verdict for the record job
+        # The record job learns which legs passed from these artifacts, not from the REST jobs list. That read went
+        # through github.token, whose REST bucket every workflow of this repository shares, and it answered HTTP 403
+        # on all 4 tries in run 46224109531 (and in 2 of 3 runs on 11-28), so no green tip was recorded and every
+        # next run routed wide. An artifact of the run is read through the run's own artifact service, not REST.
+        if: success()
+        run: |
+          mkdir -p "$RUNNER_TEMP/base-green"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/base-green/tip"
+      - name: Hand the verdict to the record job
+        if: success()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: base-green-${{ matrix.job }}
+          path: ${{ runner.temp }}/base-green/tip
+          if-no-files-found: error
+          retention-days: 1
+          # A re-run attempt of a green leg writes it again.
+          overwrite: true
       - name: Name the merges since the last green tip
         if: failure()
         timeout-minutes: 3
@@ -207,51 +226,36 @@ jobs:
     name: record the green tips
     # The table legs hold no write token while they run the base's code. This job runs none of it: it writes
     # one ref per green leg outside refs/heads, which starts no workflow. When it fails the run's legs keep their
-    # verdicts and the next run routes as it did before this job existed. It reads which legs passed from this
-    # run's own job list (a matrix leg has no output of its own).
+    # verdicts and the next run routes as it did before this job existed. It learns which legs passed from the
+    # base-green-JOB artifact each green leg writes (a matrix leg has no output of its own). It read this run's
+    # REST job list before: github.token's REST bucket is shared by every workflow of the repository, and that
+    # read answered HTTP 403 on all 4 tries in run 46224109531 and in 2 of 3 runs on 11-28 (46147369726,
+    # 46154621189), so their green tips went unrecorded and the next runs routed wider.
     needs: linux
     if: ${{ always() && github.repository_owner == 'manaflow-ai' }}
     continue-on-error: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
-    # The jobs read's retries take up to 150 s, its pushes up to 120 s each.
+    # Its pushes take up to 120 s each.
     timeout-minutes: 10
     permissions:
-      actions: read
       contents: write
     steps:
+      - name: Read the green legs' verdicts
+        # No green leg means no artifact matches, which the action may count as a failure: the next step reads none.
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: base-green-*
+          path: ${{ runner.temp }}/base-green
       - name: Write each green leg's tip under refs/cmux-ci/base-JOB-tip
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # The jobs read is retried after a refusal: on 11-28 it answered HTTP 403 in 2 of 3 runs (46147369726,
-          # 46154621189), so their green 'base web-browser' tips went unrecorded and the next runs routed wider.
-          green="$(python3 - <<'PY'
-          import json, os, sys, time, urllib.error, urllib.request
-          url = (f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/"
-                 f"{os.environ['GITHUB_RUN_ID']}/attempts/{os.environ['GITHUB_RUN_ATTEMPT']}/jobs?per_page=100")
-          request = urllib.request.Request(url, headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}",
-                                                         "Accept": "application/vnd.github+json"})
-          jobs = None
-          for wait in (0, 15, 45, 90):
-              time.sleep(wait)
-              try:
-                  with urllib.request.urlopen(request, timeout=30) as answer:
-                      jobs = json.load(answer).get("jobs") or []
-                  break
-              except urllib.error.HTTPError as error:
-                  if error.code not in (403, 429) and error.code < 500:
-                      raise
-                  print(f"jobs read answered HTTP {error.code}; trying again", file=sys.stderr)
-              except (urllib.error.URLError, TimeoutError) as error:
-                  print(f"jobs read failed ({error}); trying again", file=sys.stderr)
-          if jobs is None:
-              sys.exit("the jobs read failed 4 times; nothing recorded")
-          for job in jobs:
-              name = str(job.get("name") or "")
-              if name in ("base linux", "base web-browser") and job.get("conclusion") == "success":
-                  print(name.removeprefix("base "))
-          PY
-          )"
+          green=""
+          for job in linux web-browser; do
+            tip="$(head -c 40 "$RUNNER_TEMP/base-green/base-green-$job/tip" 2>/dev/null || true)"
+            [[ "$tip" == "$GITHUB_SHA" ]] && green="$green $job"
+          done
           [[ -n "$green" ]] || { echo "::notice::No leg passed on this tip; nothing to record."; exit 0; }
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           for job in $green; do
