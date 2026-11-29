@@ -242,7 +242,7 @@ fn start_world(
             let (up, down) = (shared.clone(), shared.clone());
             let (up_model, down_model) = (model.clone(), model.clone());
             std::thread::spawn(move || {
-                relay(client_read, server, &up_model, &up.up, Some(&up.writes_up))
+                relay(client_read, server, &up_model, &up.up, Some(&up.writes_up));
             });
             std::thread::spawn(move || relay(server_read, client, &down_model, &down.down, None));
         }
@@ -462,9 +462,9 @@ fn main() -> anyhow::Result<()> {
                 overlay = overlay.with_cache_max(u64::MAX / 2);
             }
             let mount_s = started.elapsed().as_secs_f64();
-            let mut fields = String::new();
-            let mut moved_files = 0u64;
-            let mut moved_bytes = 0u64;
+            let fields;
+            let moved_files;
+            let moved_bytes;
             match arm.as_str() {
                 "working" => {
                     let r = overlay.warm(&hot, 256, 32 * 1024 * 1024);
