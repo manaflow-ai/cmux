@@ -57,11 +57,25 @@ def module_file(file: pathlib.Path, name: str, attrs: str) -> pathlib.Path | Non
     return None
 
 
-def seam_failures(child: pathlib.Path, want: str) -> list[str] | None:
-    """None when `child` is no seam (a test fn with no shard cfg); else the fns in the wrong shard."""
+def inline_body(text: str, brace: int) -> tuple[int, int]:
+    depth = 0
+    for i in range(brace, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return brace, i
+    return brace, len(text)
+
+
+def seam_failures(child: pathlib.Path, want: str, span: tuple[int, int] | None = None) -> list[str] | None:
+    """None when the module (the file `child`, or `span` of it for an inline one) is no seam (a test fn
+    with no shard cfg); else its fns in the wrong shard."""
     text = child.read_text(encoding="utf-8")
+    lo, hi = span or (0, len(text))
     wrong = []
-    for m in TEST_ATTR.finditer(text):
+    for m in TEST_ATTR.finditer(text, lo, hi):
         before = text[: m.start()].rstrip().rsplit("\n", 1)[-1].strip()
         shard = re.fullmatch(r"#\[cfg\(acpmux_tests_(\w+)\)\]", before)
         if not shard:
@@ -99,8 +113,12 @@ def main() -> int:
             shard = re.match(r"all\(test, acpmux_tests_(\w+)\b", cond)
             want = (name if top is None else top)
             want = want if want in SHARDS else "rest"
-            child = module_file(file, name, attrs) if not shard and text[m.end() - 1] == ";" else None
-            seam = seam_failures(child, want) if child else None
+            seam = None
+            if not shard and text[m.end() - 1] == ";":
+                child = module_file(file, name, attrs)
+                seam = seam_failures(child, want) if child else None
+            elif not shard:
+                seam = seam_failures(file, want, inline_body(text, m.end() - 1))
             if seam is not None:
                 failures.extend(seam)
                 seams += 1
