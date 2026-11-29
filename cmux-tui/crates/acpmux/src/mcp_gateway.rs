@@ -361,11 +361,13 @@ struct Chat {
     inflight: AtomicUsize,
     /// The gateway's start answers by launch shape.
     shared: Arc<Shared>,
-    /// Its server said its tool list changed (`notifications/tools/list_changed`, which the
-    /// gateway cannot pass on: it has no stream to the client): the kept and shared lists are
-    /// stale, and the next `tools/list` asks the server.
-    list_changed: Arc<AtomicBool>,
+    /// Bumped each time its server says its tool list changed: a list asked before the bump is
+    /// never kept nor shared after it ([`Chat::forget_list`]).
+    list_gen: AtomicU64,
 }
+
+/// What a server's reader calls when the server says its tool list changed.
+type ListChanged = Arc<dyn Fn() + Send + Sync>;
 
 /// Set on the `cmux mcp serve` the gateway starts: no notice of the server's reaches the client
 /// through the gateway, so `serve` never answers from a stored list it would have to correct with
@@ -972,7 +974,7 @@ impl Chat {
             used: gateway.used.clone(),
             inflight: AtomicUsize::new(0),
             shared: gateway.shared.clone(),
-            list_changed: Arc::default(),
+            list_gen: AtomicU64::new(0),
         }
     }
 
@@ -1068,10 +1070,6 @@ impl Chat {
     /// [`Chat::kept_answer`], else another chat's of the same shape ([`Shared`]), which is then
     /// this chat's own kept answer too (its wakes get the same list).
     fn start_answer(&self, method: &str, params: &Value) -> Option<Value> {
-        if method != "initialize" && self.list_changed.swap(false, Ordering::SeqCst) {
-            self.forget_list();
-            return None;
-        }
         if let Some(own) = self.kept_answer(method, params) {
             return Some(own);
         }
@@ -1100,9 +1098,11 @@ impl Chat {
         let _ = crate::agent_tools::write_private(&self.file, &bytes);
     }
 
-    /// Drops the chat's kept list and its shape's shared one (its server said the list changed):
-    /// the next `tools/list` is the server's, kept and shared again.
+    /// Drops the chat's kept list and its shape's shared one, as its server says the list changed
+    /// (on the file too, so a daemon restart never serves it): the next `tools/list` is the
+    /// server's, kept and shared again. A list asked before it is not kept after it.
     fn forget_list(&self) {
+        self.list_gen.fetch_add(1, Ordering::SeqCst);
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let launch = kept.launch.clone();
         if let Some(answers) = kept.answers.as_mut() {
@@ -1140,13 +1140,19 @@ impl Chat {
 
     /// The running server, or a new one. A server started for anything but `initialize` gets the
     /// harness's kept `initialize` first.
-    async fn server(&self, for_initialize: bool) -> Result<Arc<Server>> {
+    async fn server(self: &Arc<Self>, for_initialize: bool) -> Result<Arc<Server>> {
         let mut slot = self.server.lock().await;
         if let Some(server) = slot.as_ref().filter(|s| s.live()) {
             return Ok(server.clone());
         }
         let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        let server = Arc::new(Server::spawn(&kept.launch, &self.scope, self.list_changed.clone()).with_context(|| {
+        let chat = Arc::downgrade(self);
+        let on_list_changed: ListChanged = Arc::new(move || {
+            if let Some(chat) = chat.upgrade() {
+                chat.forget_list();
+            }
+        });
+        let server = Arc::new(Server::spawn(&kept.launch, &self.scope, on_list_changed).with_context(|| {
             format!("starting {} for {}", kept.launch.command.display(), self.id)
         })?);
         if !for_initialize {
@@ -1181,7 +1187,7 @@ impl Server {
     fn spawn(
         launch: &Launch,
         scope: &cmux_scope::Scope,
-        list_changed: Arc<AtomicBool>,
+        list_changed: ListChanged,
     ) -> Result<Self> {
         let mut command = Command::new(&launch.command);
         command
@@ -1278,14 +1284,14 @@ async fn read_answers(
     stdout: tokio::process::ChildStdout,
     waiting: Arc<Mutex<HashMap<String, Waiter>>>,
     alive: Arc<AtomicBool>,
-    list_changed: Arc<AtomicBool>,
+    list_changed: ListChanged,
 ) {
     let mut lines = BufReader::new(stdout).lines();
     while let Ok(Some(line)) = lines.next_line().await {
         let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
         if message.get("method").and_then(Value::as_str) == Some("notifications/tools/list_changed")
         {
-            list_changed.store(true, Ordering::SeqCst);
+            list_changed();
             continue;
         }
         let waiting = &mut *waiting.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1641,6 +1647,7 @@ async fn relay_answer(chat: &Arc<Chat>, message: Value, sse: Option<&mut TcpStre
             return Reply::Json(json!({"jsonrpc": "2.0", "id": id, "result": result}));
         }
     }
+    let list_gen = chat.list_gen.load(Ordering::SeqCst);
     chat.inflight.fetch_add(1, Ordering::SeqCst);
     let sse = sse.filter(|_| message.pointer("/params/_meta/progressToken").is_some());
     let mut streamed = false;
@@ -1650,6 +1657,8 @@ async fn relay_answer(chat: &Arc<Chat>, message: Value, sse: Option<&mut TcpStre
     if let (true, Ok(result)) =
         (answered_from_kept(&method), answer.as_ref().map(|a| a.get("result")))
         && let Some(result) = result
+        // A list the server changed while it was asked is stale: neither kept nor shared.
+        && (method == "initialize" || chat.list_gen.load(Ordering::SeqCst) == list_gen)
     {
         // Only a server's own answer is shared, so the window counts from a real start.
         let launch = chat.kept.lock().unwrap_or_else(PoisonError::into_inner).launch.clone();

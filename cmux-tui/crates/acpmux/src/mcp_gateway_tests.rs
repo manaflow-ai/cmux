@@ -1315,8 +1315,10 @@ async fn a_list_changed_notice_drops_the_kept_and_shared_lists() {
     rpc(&g, "chat-l1", list(2)).await;
     let chat = g.chat("chat-l1").unwrap();
     assert!(chat.start_answer("tools/list", &json!({})).is_some(), "kept");
-    chat.list_changed.store(true, Ordering::SeqCst);
+    chat.forget_list();
     assert_eq!(chat.start_answer("tools/list", &json!({})), None, "the server is asked");
+    let file: Value = serde_json::from_slice(&std::fs::read(&chat.file).unwrap()).unwrap();
+    assert!(file.pointer("/answers/list").is_none(), "a restarted daemon never serves it");
     assert!(chat.kept.lock().unwrap().answers.as_ref().unwrap().list.is_none());
     for (_, answers) in g.shared.by_shape.lock().unwrap().values() {
         assert!(answers.list.is_none(), "no new chat takes the stale list");
@@ -1335,8 +1337,9 @@ async fn a_list_is_shared_only_with_the_same_client() {
     rpc(&g, "chat-k1", list(2)).await;
     g.keep("chat-k2", launch_for(home.path(), "chat-k2")).unwrap();
     let chat = g.chat("chat-k2").unwrap();
-    chat.kept.lock().unwrap().initialize =
-        Some(json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "codex"}}));
+    let codex = json!({"protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "codex"}});
+    chat.kept.lock().unwrap().initialize = Some(codex);
     assert_eq!(chat.start_answer("tools/list", &json!({})), None, "another client asks afresh");
     g.keep("chat-k3", launch_for(home.path(), "chat-k3")).unwrap();
     rpc(&g, "chat-k3", init(3)).await;

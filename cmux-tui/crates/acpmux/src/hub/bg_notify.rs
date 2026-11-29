@@ -59,21 +59,36 @@ pub(super) const PROMPT_PREFIX: &str = "bg-done-";
 
 impl Hub {
     /// Whether the chat is looping on `record`'s command ([`OWN_END_POLL_HOLD_MS`]): another of
-    /// its own `notify` tasks (no subagent's) with the same command ended with exit 0 less than
-    /// [`POLL_WINDOW_MS`] before it, and reached the chat (marked sent). A build then its tests, or
-    /// any chain of different short tasks, is no loop: each end wakes the chat at once (review of
+    /// its own `notify` tasks (no subagent's) with the same command ended with exit 0 and reached
+    /// the chat (its sent mark, not a handed-off drop's) less than [`POLL_WINDOW_MS`] before this
+    /// one ended. The window counts from when that end reached the chat (its mark's time), so a
+    /// loop's every end after the first waits, not every other one. A build then its tests, or any
+    /// chain of different short tasks, is no loop: each end wakes the chat at once (review of
     /// cmux#66239).
     fn bg_own_end_recently(&self, dir: &Path, record: &Record) -> bool {
         let end = record.ended_at.unwrap_or_else(crate::store::now_ms);
         self.bg_records(dir).tasks.iter().any(|t| {
             let r = &t.record;
-            r.id != record.id
-                && r.notify
-                && r.subagent.is_none()
-                && r.exit_code == Some(0)
-                && r.command == record.command
-                && r.ended_at.is_some_and(|at| at < end && end - at < POLL_WINDOW_MS)
-                && bg_run::notified_path(dir, &r.id).exists()
+            if r.id == record.id
+                || !r.notify
+                || r.subagent.is_some()
+                || r.exit_code != Some(0)
+                || r.command != record.command
+                || !r.ended_at.is_some_and(|at| at < end)
+            {
+                return false;
+            }
+            let mark = bg_run::notified_path(dir, &r.id);
+            let Ok(meta) = std::fs::metadata(&mark) else { return false };
+            if std::fs::read(&mark).is_ok_and(|held| held == super::bg_handoff::HANDED_OFF_MARK) {
+                return false;
+            }
+            let sent = meta
+                .modified()
+                .ok()
+                .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |at| u64::try_from(at.as_millis()).unwrap_or(u64::MAX));
+            end.saturating_sub(sent) < POLL_WINDOW_MS
         })
     }
 
@@ -1174,7 +1189,11 @@ mod tests {
                 subagent,
                 ..Record::default()
             };
-            std::fs::write(bg_run::notified_path(&dir, id), b"").unwrap();
+            // Its mark's time is when it reached the chat: when it ended, here.
+            let mark = bg_run::notified_path(&dir, id);
+            std::fs::write(&mark, b"").unwrap();
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_millis(now - ago);
+            std::fs::File::options().write(true).open(&mark).unwrap().set_modified(at).unwrap();
             record
         };
         bg_run::write_record(&dir, &done("old", POLL_WINDOW_MS + 60_000, None)).unwrap();
@@ -1191,6 +1210,18 @@ mod tests {
         assert_eq!(within("bg-done-p1"), Some(crate::hub::inbox::WAKE_DEBOUNCE_MS));
         assert_eq!(within("bg-done-p2"), Some(OWN_END_POLL_HOLD_MS));
         drop(inbox);
+        // An earlier end of the same command that was handed off (dropped, never shown) is no
+        // loop either.
+        std::fs::write(bg_run::notified_path(&dir, "p0"), super::super::bg_handoff::HANDED_OFF_MARK)
+            .unwrap();
+        let mut again = ended("p4", &session, 0);
+        again.ended_at = Some(now);
+        hub.bg_end_to_chat(&session, &dir, &again, None).await;
+        {
+            let inbox = session.inbox();
+            let within = inbox.items.iter().find(|i| i.prompt_id == "bg-done-p4").unwrap().within;
+            assert_eq!(within, Some(crate::hub::inbox::WAKE_DEBOUNCE_MS), "a dropped end is no loop");
+        }
         // A build, then its tests: another command, so no loop; it wakes the chat at once.
         let mut chain = ended("p3", &session, 0);
         chain.command = "cargo test".into();
