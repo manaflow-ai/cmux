@@ -114,6 +114,9 @@ mod peer_abi_range_tests;
 #[cfg(test)]
 #[path = "peer_pipeline_tests.rs"]
 mod pipeline_tests;
+#[cfg(test)]
+#[path = "peer_quiet_ping_tests.rs"]
+mod quiet_ping_tests;
 
 /// Source of `Peer::generation`.
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
