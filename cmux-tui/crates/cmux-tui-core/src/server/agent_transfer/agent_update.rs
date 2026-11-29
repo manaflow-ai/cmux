@@ -46,13 +46,14 @@
 
 use crate::panic_free::JsonFields;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+pub use crate::agent_transfer_state::AcpmuxHandoff;
 use crate::mux::Mux;
 use crate::server::agent_session_attach::agent_session_link::{AcpmuxLink, LinkError};
 use crate::server::agent_session_attach::agent_session_start;
@@ -61,10 +62,6 @@ use crate::server::{MessageWriter, Response};
 
 pub const AGENT_UPDATE_CAPABILITY: &str = "agent-update-v1";
 pub const AGENT_UPDATE_OWNER_CAPABILITY: &str = "agent-update-owner-v1";
-
-/// Replaces this machine's acpmux with the installed binary's build, keeping
-/// its agents running for the new one to adopt (blocking).
-pub type AcpmuxHandoff = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 
 const PLAN: &str = "agent-update-plan";
 const APPLY: &str = "agent-update-apply";
@@ -84,13 +81,6 @@ const RESTART_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// Programs that raise rights (acpmux `harness_health/auto.rs` ELEVATING).
 const ELEVATING: [&str; 4] = ["sudo", "doas", "su", "pkexec"];
 const THREAD_STACK_BYTES: usize = 256 * 1024;
-
-/// The binary's acpmux handoff, and whether an apply runs.
-#[derive(Default)]
-pub(crate) struct AgentUpdates {
-    handoff: Mutex<Option<AcpmuxHandoff>>,
-    applying: AtomicBool,
-}
 
 /// Holds the one apply slot until dropped (also on a panic).
 struct ApplySlot(Arc<Mux>);

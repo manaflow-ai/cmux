@@ -400,6 +400,9 @@ fn source_with(args: &DialArgs, vars: Vars<'_>) -> Result<answer::HttpSource, Fa
             || ticket(format!("name the cmux API with --cloud-api URL or {API_ENV}")),
         )?;
     let api = crate::cli::secure_cloud_origin(api.trim()).map_err(ticket)?;
+    // The person named this API (--cloud-api or the env), and it passed the origin check; a
+    // redirect off it is still checked.
+    cmux_egress::allow_named(&api);
     let credential = match (&args.token_file, vars(TOKEN_ENV)) {
         (Some(path), _) => answer::Credential::File(path.clone()),
         (None, Some(value)) => answer::Credential::Value(Zeroizing::new(value)),

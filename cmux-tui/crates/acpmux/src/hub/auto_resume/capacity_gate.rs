@@ -244,7 +244,7 @@ impl Drop for Permit {
 }
 
 fn family_of(session: &Session) -> String {
-    session.meta().family.unwrap_or_default()
+    session.read_meta(|m| m.family.clone()).unwrap_or_default()
 }
 
 impl Hub {
