@@ -82,6 +82,22 @@ def fits(want: float, what: str = "a GitHub API call", *, reset_at: float | None
     return False
 
 
+_REAL_SLEEP = time.sleep
+
+
+def sleep(want: float, what: str = "a GitHub API call", *, reset_at: float | None = None,
+          sleep: Callable[[float], None] | None = None, **kw) -> None:
+    """SLEEP(WANT) when the wait fits before the job's deadline; else the named ::error (fits) and SystemExit(1),
+    so the step fails now, naming the reset, instead of the runner cancelling it mid-sleep. SystemExit passes
+    a caller's `except Exception`. A stubbed SLEEP (a test's) is called without the check: only a real sleep
+    can run into the runner's kill."""
+    # time.sleep read now, not at import: a test that patches time.sleep gets its stub here too.
+    sleep = time.sleep if sleep is None else sleep
+    if sleep is _REAL_SLEEP and not fits(want, what, reset_at=reset_at, **kw):
+        raise SystemExit(1)
+    sleep(want)
+
+
 if __name__ == "__main__":
     # job_deadline.py WANT [WHAT [RESET_EPOCH]]: exit 0 when the wait fits, 1 (after the ::error) when not.
     args = sys.argv[1:]

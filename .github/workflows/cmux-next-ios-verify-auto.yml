@@ -93,6 +93,10 @@ jobs:
       group: cmux-ios-verify-auto-request-${{ github.event.pull_request.number }}${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id)) || '' }}
       cancel-in-progress: true
     steps:
+      - name: Record the job's deadline for rate-limit waits
+        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 70 * 60 ))" >> "$GITHUB_ENV"'
+
       # The dispatch goes out on the job's GITHUB_TOKEN first (Leo, 2026-11-29: in-repo steps such as this one use
       # the job GITHUB_TOKEN, its own per-repo bucket, not the shared App token), then on the cmux-bot App's: the
       # repository's GITHUB_TOKEN budget (1,000/h, every cmux workflow's) was spent with its reset 1719 s and 3560 s
@@ -170,6 +174,12 @@ jobs:
               [ "$wait_s" -le "$IOS_VERIFY_RESET_WAIT_S" ] \
                 || refused "rate limit spent; it resets in ${wait_s}s, past the ${IOS_VERIFY_RESET_WAIT_S}s bound"
               echo "::notice title=cmux ios verify (auto)::every token's rate limit is spent; waiting ${wait_s}s for the soonest reset, then dispatching once more"
+              # The job's deadline (JOB_END_EPOCH, scripts/ci/job_deadline.sh): a wait the runner would cut off is a named red, not a cancel.
+              if [ -n "${JOB_END_EPOCH:-}" ] && [ "${wait_s:-0}" -gt $((JOB_END_EPOCH - 90 - $(date +%s))) ]; then
+                until_z="$(date -u -d "@$(($(date +%s) + wait_s))" +%H:%MZ 2>/dev/null || date -u -r "$(($(date +%s) + wait_s))" +%H:%MZ)"
+                echo "::error title=GitHub rate limit::rate-limited until $until_z; not waiting ${wait_s}s: the job ends first (JOB_END_EPOCH). Rerun after $until_z."
+                exit 1
+              fi
               [ "$wait_s" -le 0 ] || sleep "$wait_s"
               dispatch || refused "rate limit still refused after waiting ${wait_s}s for its reset"
               requested

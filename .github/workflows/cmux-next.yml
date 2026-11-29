@@ -6995,6 +6995,10 @@ jobs:
       actions: write
       contents: read
     steps:
+      - name: Record the job's deadline for rate-limit waits
+        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 70 * 60 ))" >> "$GITHUB_ENV"'
+
       - name: Mint the handoff token
         id: handoff-token
         if: vars.GLAEDA_ROUTE_APP_ID != ''
@@ -7102,6 +7106,12 @@ jobs:
             (( wait > 3600 - waited )) && wait=$(( 3600 - waited ))
             (( wait > 0 )) || exit 1
             echo "::notice title=GitHub API budget::dispatch refused for the rate limit (try $try of 3); waiting ${wait}s for the reset"
+            # The job's deadline (JOB_END_EPOCH, scripts/ci/job_deadline.sh): a wait the runner would cut off is a named red, not a cancel.
+            if [ -n "${JOB_END_EPOCH:-}" ] && [ "${wait:-0}" -gt $((JOB_END_EPOCH - 90 - $(date +%s))) ]; then
+              until_z="$(date -u -d "@$(($(date +%s) + wait))" +%H:%MZ 2>/dev/null || date -u -r "$(($(date +%s) + wait))" +%H:%MZ)"
+              echo "::error title=GitHub rate limit::rate-limited until $until_z; not waiting ${wait}s: the job ends first (JOB_END_EPOCH). Rerun after $until_z."
+              exit 1
+            fi
             sleep "$wait"
             waited=$(( waited + wait ))
           done
@@ -7256,6 +7266,10 @@ jobs:
       # Why: note-519
       state: ${{ steps.wait.outputs.state }}
     steps:
+      - name: Record the job's deadline for rate-limit waits
+        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 58 * 60 ))" >> "$GITHUB_ENV"'
+
       - name: Mint the cmux-bot status token
         id: token
         timeout-minutes: 2
@@ -7327,6 +7341,12 @@ jobs:
                 return 1
               fi
               echo "::warning title=Compile check::GitHub refused the $1 status ($said); posting again in $pause s"
+              # The job's deadline (JOB_END_EPOCH, scripts/ci/job_deadline.sh): a wait the runner would cut off is a named red, not a cancel.
+              if [ -n "${JOB_END_EPOCH:-}" ] && [ "${pause:-0}" -gt $((JOB_END_EPOCH - 90 - $(date +%s))) ]; then
+                until_z="$(date -u -d "@$(($(date +%s) + pause))" +%H:%MZ 2>/dev/null || date -u -r "$(($(date +%s) + pause))" +%H:%MZ)"
+                echo "::error title=GitHub rate limit::rate-limited until $until_z; not waiting ${pause}s: the job ends first (JOB_END_EPOCH). Rerun after $until_z."
+                exit 1
+              fi
               sleep "$pause"
             done
           }
@@ -7464,6 +7484,10 @@ jobs:
     timeout-minutes: 58
     permissions: {}
     steps:
+      - name: Record the job's deadline for rate-limit waits
+        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 58 * 60 ))" >> "$GITHUB_ENV"'
+
       - name: Mint the cmux-bot status token
         id: token
         timeout-minutes: 2
@@ -7532,6 +7556,12 @@ jobs:
                 return 1
               fi
               echo "::warning title=Compile check::GitHub refused the $1 status ($said); posting again in $pause s"
+              # The job's deadline (JOB_END_EPOCH, scripts/ci/job_deadline.sh): a wait the runner would cut off is a named red, not a cancel.
+              if [ -n "${JOB_END_EPOCH:-}" ] && [ "${pause:-0}" -gt $((JOB_END_EPOCH - 90 - $(date +%s))) ]; then
+                until_z="$(date -u -d "@$(($(date +%s) + pause))" +%H:%MZ 2>/dev/null || date -u -r "$(($(date +%s) + pause))" +%H:%MZ)"
+                echo "::error title=GitHub rate limit::rate-limited until $until_z; not waiting ${pause}s: the job ends first (JOB_END_EPOCH). Rerun after $until_z."
+                exit 1
+              fi
               sleep "$pause"
             done
           }
