@@ -12,7 +12,8 @@ Xcode pin (pr_runner_pool.gui_label(), `glaeda-gui-<class>-xcode-<version>`),
 one per mini, the runner that holds the mini's console session. The tour
 needs the logged-in session but not the console gui token, so where the pool's
 session label (pr_runner_pool.session_label(), `glaeda-session-<class>-xcode-<version>`,
-glaeda#1530) has runners in CI_OWNED_POOL_SLOTS it takes that instead and runs
+glaeda#1530) has runners online in the CI_RUNNER_STATE census (else in
+CI_OWNED_POOL_SLOTS, when the census cannot be read) it takes that instead and runs
 beside a console GUI job. Each mini's console gui runner carries it too, and
 with `guiRunners` 2 a session runner carries only it. Until the slots name a
 session count the tour keeps the gui label: a label no runner carries would
@@ -29,7 +30,8 @@ as it was, so the tour never skips for want of the paths. --force-mac (the
 
 Rules, in order: a change with nothing to tour gets nothing; a fork head gets nothing (owned Macs run trusted code only);
 CI_PR_POOL_OWNED must be 1; the first owned pool class whose gui label has
-machines in CI_OWNED_POOL_SLOTS wins, its session label first.
+runners online in the CI_RUNNER_STATE census (else machines in CI_OWNED_POOL_SLOTS,
+when the census cannot be read) wins, its session label first.
 
 --idle-now (the nightly visual gate, docs/ci/nightly-next-visual-gate.md)
 places the job only on a runner that is online and idle now, read live from
@@ -94,8 +96,14 @@ def read_paths(path: Path | None) -> list[str] | None:
 
 
 def pick(*, same_repo: bool, owned: str | None, owned_slots: str | None,
-         pr_xcode_app: str | None) -> tuple[str, str]:
-    """(label, reason); the label is "" when the tour should not run."""
+         pr_xcode_app: str | None, runners: list | None = None) -> tuple[str, str]:
+    """(label, reason); the label is "" when the tour should not run.
+
+    With `runners` (the CI_RUNNER_STATE census, census_runners()), a label counts the runners online and
+    carrying it, busy or idle (live_online()), as pr_runner_pool.routing_slots() does for every other owned
+    job; the hand-set CI_OWNED_POOL_SLOTS is only the fallback when the census cannot be read. The variable
+    named only xcode-26.6 labels after the lane's Xcode pin moved to 27.2, so from 2026-11-28 every nightly
+    tour was skipped ("no owned pool has session or gui runners") with 27.2 session and gui runners online."""
     if not same_repo:
         return "", "a fork head never runs on an owned Mac"
     if (owned or "").strip() != "1":
@@ -103,15 +111,20 @@ def pick(*, same_repo: bool, owned: str | None, owned_slots: str | None,
     pools = pr_runner_pool.owned_pools(pr_xcode_app)
     if not pools:
         return "", f"no owned pool for the lane's Xcode pin ({pr_xcode_app or 'unset'})"
-    slots = pr_runner_pool.slots(owned_slots, pr_xcode_app)
+    if runners is not None:
+        labels = [label for pool in pools
+                  for label in (pr_runner_pool.session_label(pool), pr_runner_pool.gui_label(pool)) if label]
+        slots, source = pr_runner_pool.live_online(runners, labels), "online now"
+    else:
+        slots, source = pr_runner_pool.slots(owned_slots, pr_xcode_app), "in CI_OWNED_POOL_SLOTS"
     for pool in pools:
         session = pr_runner_pool.session_label(pool)
         if session and slots.get(session, 0) > 0:
-            return session, f"{slots[session]} session runner(s) on {pool}"
+            return session, f"{slots[session]} session runner(s) on {pool} {source}"
         gui = pr_runner_pool.gui_label(pool)
         if gui and slots.get(gui, 0) > 0:
-            return gui, f"{slots[gui]} gui runner(s) on {pool}"
-    return "", "no owned pool has session or gui runners in CI_OWNED_POOL_SLOTS"
+            return gui, f"{slots[gui]} gui runner(s) on {pool} {source}"
+    return "", f"no owned pool has session or gui runners {source}"
 
 
 def pick_idle(*, same_repo: bool, owned: str | None, pr_xcode_app: str | None,
@@ -148,6 +161,30 @@ def read_runners(token: str, repo: str) -> list[dict] | None:
         return None
 
 
+# The census's age the tour pick accepts. Run 46217839956 (2026-11-29 02:53Z) read a census 576 s old against the
+# pool's 5 min, so census() returned None, the pick fell back to the stale CI_OWNED_POOL_SLOTS, and the tour was
+# skipped as before #66137. The pick counts runners online, busy or idle, which change on the scale of a mini's
+# reboot, not a job; nightly_next_signer_pick.py takes 50 min for the same reason (runs 44990363506 et al.).
+CENSUS_MAX_AGE_SECONDS = 50 * 60
+
+
+def census(env, *, now=None) -> list | None:
+    """The runners of a complete CI_RUNNER_STATE census at most CENSUS_MAX_AGE_SECONDS old, or None to fall back
+    to the slots variable."""
+    try:
+        document = pr_runner_pool.runner_state(env.get("GITHUB_REPOSITORY", ""), raw=env.get("CI_RUNNER_STATE", ""),
+                                               now=now, max_age_seconds=CENSUS_MAX_AGE_SECONDS)
+        if not document:
+            print(f"runner census missing, incomplete or over {CENSUS_MAX_AGE_SECONDS // 60} min old; "
+                  "using CI_OWNED_POOL_SLOTS", file=sys.stderr)
+            return None
+        return list(pr_runner_pool.census_runners(document))
+    except Exception as error:  # noqa: BLE001 - an unreadable census falls back to the variable
+        print(f"runner census unreadable ({type(error).__name__}: {error}); using CI_OWNED_POOL_SLOTS",
+              file=sys.stderr)
+        return None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--same-repo", required=True, choices=("true", "false"))
@@ -161,11 +198,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.gui_only and not args.idle_now:
         parser.error("--gui-only needs --idle-now")
     skip = None if args.force_mac else scope_reason(read_paths(args.paths_file))
+    pr_xcode_app, drift = pr_runner_pool.routable_xcode_app(os.environ.get("PR_XCODE_APP"),
+                                                            os.environ.get("OWNED_SLOTS"))
+    if drift:
+        print(f"::warning title={pr_runner_pool.PR_XCODE_VARIABLE}::{drift}", file=sys.stderr)
     if args.idle_now:
         label, reason = pick_idle(
             same_repo=args.same_repo == "true",
             owned=os.environ.get("POOL_OWNED"),
-            pr_xcode_app=os.environ.get("PR_XCODE_APP"),
+            pr_xcode_app=pr_xcode_app,
             runners=read_runners(os.environ.get("ROUTE_TOKEN", ""), os.environ.get("GITHUB_REPOSITORY", "")),
             gui_only=args.gui_only,
         )
@@ -176,7 +217,8 @@ def main(argv: list[str] | None = None) -> int:
             same_repo=args.same_repo == "true",
             owned=os.environ.get("POOL_OWNED"),
             owned_slots=os.environ.get("OWNED_SLOTS"),
-            pr_xcode_app=os.environ.get("PR_XCODE_APP"),
+            pr_xcode_app=pr_xcode_app,
+            runners=census(os.environ),
         )
     lines = [f"runs_on={label}", f"reason={reason}"]
     print("\n".join(lines))

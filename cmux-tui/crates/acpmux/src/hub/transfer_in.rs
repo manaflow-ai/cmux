@@ -6,9 +6,10 @@
 //! - `_acpmux/transfer_preflight {manifest}`: the same question with nothing begun, for a dry
 //!   run and for a move before it freezes the chat. Answers `{takes: true}` or that refusal.
 //! - `_acpmux/transfer_write {receiveId, path, offset, data}`: one page (base64), in order.
-//! - `_acpmux/transfer_finish {receiveId, cwd?, name?, from?}`: the chat is imported (its history,
-//!   draft and agent store), in `cwd` when its folder has another path here, and its queue runs
-//!   here at once, held prompts still held. Answers the session summary.
+//! - `_acpmux/transfer_finish {receiveId, cwd?, sameFolder?, name?, from?}`: the chat is imported
+//!   (its history, draft and agent store), in `cwd` when its folder has another path here, and its
+//!   queue runs here at once, held prompts still held. `sameFolder`: the move made `cwd` the
+//!   chat's own folder, so its namespace manifest rebinds to it. Answers the session summary.
 //! - `_acpmux/transfer_forget {transferId, sessionId}`: the source's question about a move whose
 //!   client went away (`transfer_watch.rs`): any receive of the move is dropped and a later
 //!   one refused (`transfers/forgot-<transferId>`, swept like the rest), so a late
@@ -30,9 +31,17 @@ use super::transfer_out::{
 use super::*;
 use cmux_json::JsonSet as _;
 
+/// What a start here would lack of the env a move asks about (RFD 0181 B7).
+#[path = "transfer_env_ask.rs"]
+mod env_ask;
+
 /// Held by a receive, a finish and a forget, so a forget either sees the move landed or drops its
 /// receive before the finish reads it, and no receive of it starts after.
 static RECEIVES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// How long a finish waits for its receipt's journal sync (`Hub::receipt_durable`) before it fails
+/// the move, which the source then keeps: as long as a seq's sync waits (`sync_log_through`).
+const RECEIPT_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn recovery_owner(root: &Path, agent_id: &str, outer_id: &str) -> bool {
     if !super::transfer::is_plain_id(agent_id) || !super::transfer::is_plain_id(outer_id) {
@@ -167,7 +176,7 @@ impl Hub {
         if session.status() != SessionStatus::Closed {
             return false;
         }
-        if session.meta().moved_to.is_some() {
+        if session.read_meta(|m| m.moved_to.clone()).is_some() {
             return true;
         }
         // A move only begun is not: a stopped chat is closed for its whole move.
@@ -414,9 +423,11 @@ impl Hub {
     /// `_acpmux/transfer_preflight {manifest, guard?}`: whether this daemon would take the chat
     /// the manifest describes, asked before the source freezes or copies anything. The manifest
     /// is what the source knows by then (`schema`, `sessionId`, `session.harness`, and `epoch`,
-    /// `approvedWaiting`, `files` when it has them); the answer is `transfer_receive`'s own
-    /// ([`Self::receive_admission`]): `{takes: true}`, or the refusal the receive would give,
-    /// code and text. Nothing is written and no receive begins.
+    /// `approvedWaiting`, `files`, and the recorded `env` names with its `preset` when it has
+    /// them); the answer is `transfer_receive`'s own ([`Self::receive_admission`]):
+    /// `{takes: true}` with `envLacking`, the names a start here would lack
+    /// (`transfer_env_ask.rs`), or the refusal the receive would give, code and text. Nothing is
+    /// written and no receive begins.
     pub(super) async fn transfer_preflight(&self, params: &Value) -> Result<Value, RpcError> {
         let manifest = params.get("manifest").cloned().unwrap_or(Value::Null);
         manifest_epoch(&manifest)?;
@@ -426,7 +437,14 @@ impl Hub {
         };
         let as_harness = as_harness_of(params);
         self.receive_admission(&manifest, guard.as_ref(), as_harness, true).await?;
-        Ok(json!({"takes": true, "sessionId": manifest["sessionId"]}))
+        let mut answer = json!({"takes": true, "sessionId": manifest.get("sessionId")});
+        // The recorded env a start here would lack, said before the source freezes anything
+        // (`transfer_env_ask.rs`): a statement, never a refusal.
+        let lacking = self.env_lacking_here(&manifest, as_harness).await;
+        if !lacking.is_empty() {
+            answer.set("envLacking", json!(lacking));
+        }
+        Ok(answer)
     }
 
     /// Every refusal this daemon can give a chat from its manifest alone, before one byte of the
@@ -677,6 +695,28 @@ impl Hub {
         wrote.map_err(|e| RpcError::internal(format!("transfer: {e}")))
     }
 
+    /// The finish's `transferred_in` receipt, and the import before it, durable before the finish
+    /// answers: the source withdraws its copy once it does. A journaled store's lines are durable
+    /// once their records are (a replay writes a lost log line again), and a new chat's folder once
+    /// its entry in `sessions/` is synced: the outbound gate's durable watch passes both, at the
+    /// journal's next group sync, which this asks for at once. Not `flush_session`, whose syncs of
+    /// the log, its folders and `session.json`, the log's under the store's writer lock, were the
+    /// finish's longest step under the freeze on a busy disk (super-highway 2026-11-29 07:41Z
+    /// window: receipt p95 530 ms of a 1744 ms freeze). A store that journals nothing flushes.
+    async fn receipt_durable(&self, id: &str) -> anyhow::Result<()> {
+        let (Some(durability), Some(lsn)) = (self.store.durability(), self.store.appended_lsn())
+        else {
+            return self.store.flush_session(id);
+        };
+        (durability.ask)(lsn);
+        let mut durable = durability.durable;
+        match tokio::time::timeout(RECEIPT_WAIT, durable.wait_for(|at| *at >= lsn)).await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(_)) => anyhow::bail!("the event journal's writer ended"),
+            Err(_) => anyhow::bail!("the event journal did not sync within {RECEIPT_WAIT:?}"),
+        }
+    }
+
     /// Imports the received chat and runs its queue here.
     pub(super) async fn transfer_finish(
         self: &Arc<Self>,
@@ -687,11 +727,20 @@ impl Hub {
         // machine has none of: held on the chat before its queue runs, so the turn the move
         // continues starts signed in. Never recorded; a bad one fails the finish before anything.
         let credential = crate::agent_credentials::requested(Some(params))?;
+        // Env values the target said it lacks, offered by the person moving the chat (RFD 0181
+        // B7 step 9): its chat secrets here (`chat_secrets.rs`), in memory only, never recorded.
+        let on = crate::chat_secrets::move_offers_on();
+        let offered = crate::chat_secrets::Offered::from_finish(on, params)
+            .map_err(|refused| transfer_error("secrets", refused))?;
         let mut steps = super::transfer_out::transfer_live::MoveSteps::new("finish");
         let _receives = RECEIVES.lock().await;
         steps.step("lock");
         let dir = receive_dir(text("receiveId").unwrap_or(""))?;
         let (manifest, files) = receive_manifest(&dir)?;
+        // Only names a start here lacks, by the finish's `envAsk` (step 10,
+        // `transfer_secrets.rs`): a name this daemon does not lack, or no `envAsk`, is not set.
+        let offered = self.offers_lacking(offered, params, &manifest).await;
+        let secrets_set: Vec<String> = offered.names().map(str::to_owned).collect();
         let incoming_epoch = manifest_epoch(&manifest)?;
         let incoming_floor = incoming_epoch.unwrap_or(0);
         require_epoch(incoming_floor, parse_epoch(params.get("epoch"))?)?;
@@ -733,6 +782,9 @@ impl Hub {
         if let Some(credential) = &credential {
             self.credential_serves(&bundle_meta.harness, credential).await?;
         }
+        // Set before the import, so the start the move continues has them; dropped again on
+        // any refusal below.
+        let planted = offered.plant(id).map_err(|refused| transfer_error("secrets", refused))?;
         let old = self.session_get(id);
         let old = old.filter(|s| self.moved_away(s));
         steps.step("moved_away");
@@ -776,7 +828,8 @@ impl Hub {
         steps.step("fence");
         let mut replace_native = false;
         if let Some(g) = &guard {
-            let replaceable = old.as_ref().and_then(|o| o.meta().agent_session_id);
+            let replaceable =
+                old.as_ref().and_then(|o| o.read_meta(|m| m.agent_session_id.clone()));
             let (meta, replace) =
                 self.guard_session(&bundle, g, text("cwd"), &from, replaceable.as_deref()).await?;
             replace_native = replace;
@@ -786,26 +839,33 @@ impl Hub {
                 return Err(transfer_error("schema", "session.json names another chat"));
             }
         }
-        // Its folder may have another path here (a remote machine's checkout).
-        if guard.is_none()
-            && let Some(cwd) = text("cwd")
+        // Its folder may have another path here (a remote machine's checkout). Its namespace
+        // manifest rebinds to it only when the move's folder plan says it is the chat's own
+        // folder (`sameFolder`, `cli/session_move_plan.rs` `same_folder`); a guarded receive's
+        // only for the person's own move. Any other keeps the old folder, which a start here
+        // reads as no record, so it records anew (`session_manifest.rs`).
+        let same_folder = params.get("sameFolder") == Some(&Value::Bool(true))
+            && guard.as_ref().is_none_or(|g| g.owner);
+        // One read and one write of session.json for every edit here: each write is a
+        // durable replace (a sync), and two of them sat in the freeze.
         {
             let path = bundle.join("session.json");
             let edited = std::fs::read(&path).map_err(anyhow::Error::from).and_then(|raw| {
                 let mut meta: Value = serde_json::from_slice(&raw)?;
-                meta.set("cwd", json!(cwd));
-                // The same branch checked out here: the same namespace (`session_manifest.rs`).
-                crate::session_manifest::rebind(&mut meta, cwd);
-                Ok(crate::home_fs::write(&path, serde_json::to_vec_pretty(&meta)?)?)
-            });
-            edited.map_err(|e| RpcError::internal(format!("transfer: {e}")))?;
-        }
-        // Its agent memory follows it (`memory_follow.rs`): after the guard, which clears the
-        // env a bundle brings, the move's own answer says whether the chat had memory.
-        {
-            let path = bundle.join("session.json");
-            let edited = std::fs::read(&path).map_err(anyhow::Error::from).and_then(|raw| {
-                let mut meta: Value = serde_json::from_slice(&raw)?;
+                if guard.is_none() || same_folder {
+                    // A guarded receive set its folder already (`guard_session`).
+                    if guard.is_none()
+                        && let Some(cwd) = text("cwd")
+                    {
+                        meta.set("cwd", json!(cwd));
+                    }
+                    if same_folder && let Some(cwd) = meta["cwd"].as_str().map(str::to_owned) {
+                        crate::session_manifest::rebind(&mut meta, &cwd);
+                    }
+                }
+                // Its agent memory follows it (`memory_follow.rs`): after the guard, which
+                // clears the env a bundle brings, the move's own answer says whether the chat
+                // had memory.
                 crate::memory_follow::apply_to_meta(&mut meta, &manifest);
                 Ok(crate::home_fs::write(&path, serde_json::to_vec_pretty(&meta)?)?)
             });
@@ -814,7 +874,7 @@ impl Hub {
         steps.step("meta_edits");
         if let Some(old) = old.as_ref() {
             if let Some(g) = &guard
-                && g.folder(&old.meta().cwd.to_string_lossy()).await.is_none()
+                && g.folder(&old.read_meta(|m| m.cwd.clone()).to_string_lossy()).await.is_none()
             {
                 return Err(transfer_error(
                     "exists",
@@ -890,10 +950,13 @@ impl Hub {
                     None,
                 );
                 let stored = appended
-                    && self.store.flush_session(&session.id).map(|()| true).unwrap_or_else(|error| {
-                        tracing::warn!(session = %session.id, "sync transferred_in receipt: {error:#}");
-                        false
-                    });
+                    && match self.receipt_durable(&session.id).await {
+                        Ok(()) => true,
+                        Err(error) => {
+                            tracing::warn!(session = %session.id, "sync transferred_in receipt: {error:#}");
+                            false
+                        }
+                    };
                 if !stored {
                     if source_store_backup.is_none() {
                         self.recover_staged_replacements();
@@ -957,12 +1020,21 @@ impl Hub {
             self.append(&session, "mux", "transfer_guarded", g.to_value());
         }
         // Its queue (back since the import) runs here now; the source withdraws it on commit.
-        self.resume_queues();
+        self.resume_queue_of(&session);
         steps.step("queues");
         let _ = crate::home_fs::remove_dir_all(&dir);
         steps.step("cleanup");
-        let summary = self.session_summary(&session);
+        let mut summary = self.session_summary(&session);
         steps.step("summary");
+        let mut split = steps.split();
+        if let Some(import) = super::transfer_out::transfer_live::take_import_steps(&session.id) {
+            split.set("importSteps", import);
+        }
+        summary.set("finishSteps", split);
+        if !secrets_set.is_empty() {
+            summary.set(super::transfer_secrets::SET_FIELD, json!(secrets_set));
+        }
+        planted.keep();
         Ok(summary)
     }
 

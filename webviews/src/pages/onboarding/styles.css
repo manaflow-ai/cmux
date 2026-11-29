@@ -1652,6 +1652,7 @@ img.onb-make-tile-image {
     transparent
   );
   /* one-material-allow: a pane of the Make cmux Yours step's drawn miniature window (a picture of NEXT's panes), not a floating surface */
+  /* glass-raw-blur-allow: the miniature's pane is a picture of glass at the miniature's scale, not a glass surface */
   backdrop-filter: blur(4px);
 }
 /* The sidebar sits on the window's glass, as NEXT's does: the painting shows through it. */
@@ -1727,4 +1728,38 @@ img.onb-make-tile-image {
   .onb-make-segment {
     transition: none;
   }
+}
+
+/* [taste] Label fit, gallery variants only (data-onb-labels is set by the gallery fixture, never by the shipped
+   page): the segment and chip names that the nowrap + ellipsis above cut short. */
+[data-onb-labels="wrap"] :is(.onb-make-segment, .onb-make-chip) {
+  height: auto;
+  min-height: var(--ds-control-compact);
+  padding-block: var(--grid-half-step);
+  white-space: normal;
+  text-align: center;
+}
+[data-onb-labels="wrap"] :is(.onb-make-segment, .onb-make-chip) > span {
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+[data-onb-labels="tight"] :is(.onb-make-segment, .onb-make-chip) {
+  padding-inline: var(--grid-half-step);
+  font-size: calc(var(--text-caption) * 0.9);
+}
+[data-onb-labels="tight"] :is(.onb-make-segments, .onb-make-chips) {
+  padding: var(--grid-half-step);
+}
+[data-onb-labels="fit"] :is(.onb-make-segment, .onb-make-chip) {
+  height: auto;
+  min-height: var(--ds-control-compact);
+  padding-inline: var(--grid-half-step);
+  font-size: calc(var(--text-caption) * 0.9);
+  white-space: normal;
+  text-align: center;
+}
+[data-onb-labels="fit"] :is(.onb-make-segment, .onb-make-chip) > span {
+  overflow: visible;
+  text-overflow: clip;
 }

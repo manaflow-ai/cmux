@@ -126,6 +126,39 @@ async fn a_per_home_file_that_kept_only_the_openai_pair_still_routes_claude() {
     assert_eq!(pair(&m, &[], true).await, None);
 }
 
+/// The 2026-11-28 production probe rows from 07:45Z ("Claude's model route isn't available on
+/// that machine"): an explicit Cloud start requires the team pair, and the same origin-less
+/// per-home file hid the image's origin from it, so the start refused instead of routing.
+#[tokio::test]
+async fn a_required_team_start_routes_past_a_per_home_file_without_the_origin() {
+    let m = machine("owner");
+    std::fs::write(
+        m.root.join("etc/cmux/model-plane.env"),
+        "export OPENAI_BASE_URL='https://coderouter.cmux.internal/v1'\n\
+         export CMUX_CODEROUTER_URL='https://coderouter.cmux.internal'\n",
+    )
+    .unwrap();
+    let dir = m.home.join(".config/cmux");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("model-plane.env"),
+        "export OPENAI_BASE_URL='https://coderouter.cmux.internal/v1'\n\
+         export OPENAI_API_KEY='cmux-vm-edge-placeholder'\n",
+    )
+    .unwrap();
+    let var = |_: &str| None;
+    let inputs = Inputs { root: &m.root, home: &m.home, var: &var, broker: false };
+    let got = required_team_pair(&inputs, |_| async { true }).await.expect("team");
+    assert_eq!(
+        got[0],
+        ("ANTHROPIC_BASE_URL".to_owned(), "https://coderouter.cmux.internal".to_owned())
+    );
+    assert_eq!(got[1], ("ANTHROPIC_API_KEY".to_owned(), PLACEHOLDER_KEY.to_owned()));
+    // Another plane's per-home file still gets no team route from the image.
+    std::fs::write(dir.join("model-plane.env"), "export OPENAI_BASE_URL='https://x/v1'\n").unwrap();
+    assert!(required_team_pair(&inputs, |_| async { true }).await.is_err());
+}
+
 #[tokio::test]
 async fn a_sign_in_a_choice_or_a_persons_pair_keeps_own() {
     let m = machine("owner");
@@ -336,4 +369,60 @@ async fn only_an_owner_cloud_image_with_a_team_plane() {
     )
     .unwrap();
     assert_eq!(pair(&m, &[], true).await, None);
+}
+
+fn plane_pair() -> BTreeMap<String, String> {
+    BTreeMap::from([
+        ("ANTHROPIC_BASE_URL".to_owned(), "https://coderouter.cmux.internal".to_owned()),
+        ("ANTHROPIC_API_KEY".to_owned(), crate::cloud_model_plane::PLACEHOLDER.to_owned()),
+        ("OPENAI_BASE_URL".to_owned(), "https://coderouter.cmux.internal/v1".to_owned()),
+    ])
+}
+
+fn unset_of(env: &BTreeMap<String, String>) -> Vec<&str> {
+    env.get(crate::routes::UNSET_KEY).map(|l| l.split(',').collect()).unwrap_or_default()
+}
+
+#[test]
+fn own_launch_drops_the_plane_claude_pair() {
+    let mut env = BTreeMap::new();
+    drop_plane_pair(&mut env, &BTreeMap::new(), &plane_pair());
+    assert_eq!(unset_of(&env), ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"]);
+}
+
+#[test]
+fn own_launch_drops_an_inherited_plane_value_and_keeps_unset_list() {
+    let mut env = BTreeMap::from([(crate::routes::UNSET_KEY.to_owned(), "FOO".to_owned())]);
+    let effective = plane_pair();
+    drop_plane_pair(&mut env, &effective, &plane_pair());
+    assert_eq!(unset_of(&env), ["FOO", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"]);
+}
+
+#[test]
+fn own_launch_keeps_its_own_pair() {
+    let mut env = BTreeMap::from([("ANTHROPIC_API_KEY".to_owned(), "sk-mine".to_owned())]);
+    let effective = BTreeMap::from([
+        ("ANTHROPIC_BASE_URL".to_owned(), "https://proxy.example".to_owned()),
+        ("ANTHROPIC_API_KEY".to_owned(), "sk-mine".to_owned()),
+    ]);
+    drop_plane_pair(&mut env, &effective, &plane_pair());
+    assert!(!env.contains_key(crate::routes::UNSET_KEY));
+}
+
+#[test]
+fn no_plane_drops_nothing() {
+    let mut env = BTreeMap::new();
+    drop_plane_pair(&mut env, &BTreeMap::new(), &BTreeMap::new());
+    assert!(env.is_empty());
+}
+
+#[test]
+fn own_launch_drops_a_plane_host_base_url_in_another_form() {
+    let mut env = BTreeMap::new();
+    let effective = BTreeMap::from([
+        ("ANTHROPIC_BASE_URL".to_owned(), "https://coderouter.cmux.internal/".to_owned()),
+        ("ANTHROPIC_API_KEY".to_owned(), crate::cloud_model_plane::PLACEHOLDER.to_owned()),
+    ]);
+    drop_plane_pair(&mut env, &effective, &plane_pair());
+    assert_eq!(unset_of(&env), ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"]);
 }
