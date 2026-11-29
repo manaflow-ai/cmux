@@ -582,6 +582,31 @@ class Builder:
 # ---------------------------------------------------------------- swapping
 
 
+def executable_of(pid: int) -> Path | None:
+    """The file process `pid` runs, or None. Linux: /proc. macOS: libproc's proc_pidpath, a system call
+    (lsof, the fallback, took seconds on a loaded fleet Mac: it walks every open file of the process)."""
+    try:
+        # Linux names a file renamed over since the process started "PATH (deleted)", as an app's
+        # owner's is right after a swap renames the new build over it; the owner still runs PATH's.
+        exe = Path(os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)"))
+    except OSError:
+        exe = None
+        if sys.platform == "darwin":
+            try:
+                libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+                buf = ctypes.create_string_buffer(4096)  # PROC_PIDPATHINFO_MAXSIZE
+                if libproc.proc_pidpath(int(pid), buf, ctypes.sizeof(buf)) > 0:
+                    exe = Path(os.fsdecode(buf.value))
+            except (AttributeError, OSError):
+                exe = None
+        if exe is None:
+            # lsof names the process's executable (its "txt" file) by full path.
+            out = run(["lsof", "-a", "-p", str(pid), "-d", "txt", "-Fn"])
+            names = [line[1:] for line in out.stdout.splitlines() if line.startswith("n/")]
+            exe = Path(names[0]) if names else None
+    return exe if exe and exe.is_absolute() and exe.is_file() else None
+
+
 class Swapper:
     """Swaps a session's running daemons for new builds, keeping their work."""
 
@@ -627,7 +652,15 @@ class Swapper:
 
     def owner(self, cli: Path, timeout: float = 60) -> tuple[int, Path] | None:
         """The running owner's pid and executable, from `server status`; None when none answers in
-        `timeout` seconds."""
+        `timeout` seconds. Once the owner's socket is known (`owner_sock`), its own `identify` names the pid,
+        a millisecond: `server status` is a CLI start of a debug cmux-tui, and on macOS the executable then
+        came from lsof, together 2.7 s of a 7.1 s swap p50 (dev-loop-ceiling step 2e5202168283826e8d6f9ade,
+        a fleet Mac at load 12.6)."""
+        if self.owner_sock:
+            pid = self.identify_pid(self.owner_sock, min(timeout, 1.0))
+            exe = executable_of(pid) if pid else None
+            if pid and exe:
+                return pid, exe
         try:
             # JSON: the text form pads its columns (`pid         4242`), and its layout is not a contract.
             status = self.cli(cli, "--json", "server", "status", timeout=max(timeout, 0.1))
@@ -642,16 +675,8 @@ class Swapper:
             sock = sock.group(1) if sock else self.sock
             if sock and self.identify_pid(sock, 1.0) == int(pid):
                 self.owner_sock = sock
-        try:
-            # Linux names a file renamed over since the process started "PATH (deleted)", as an app's
-            # owner's is right after a swap renames the new build over it; the owner still runs PATH's.
-            exe = Path(os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)"))
-        except OSError:
-            # macOS has no /proc: lsof names the process's executable (its "txt" file) by full path.
-            out = run(["lsof", "-a", "-p", pid, "-d", "txt", "-Fn"])
-            names = [line[1:] for line in out.stdout.splitlines() if line.startswith("n/")]
-            exe = Path(names[0]) if names else Path("")
-        return (int(pid), exe) if exe.is_absolute() and exe.is_file() else None
+        exe = executable_of(int(pid))
+        return (int(pid), exe) if exe else None
 
     @staticmethod
     def identify_pid(sock: str, timeout: float) -> int | None:
