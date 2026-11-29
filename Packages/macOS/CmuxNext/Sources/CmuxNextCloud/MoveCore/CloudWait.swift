@@ -320,7 +320,9 @@ extension CloudWait {
     public static func retriedThroughRestart<T>(_ start: () async throws -> T, closed: (any Error) -> Bool,
                                                 relinkAfter relink: (any Error) async -> Bool,
                                                 clock: any Clock<Duration> = ContinuousClock()) async throws -> T {
-        let once = { try await retriedOnce(start, closed: { closed($0) && restartPauses($0).isEmpty }, relinkAfter: relink) }
+        func once() async throws -> T {
+            try await retriedOnce(start, closed: { closed($0) && restartPauses($0).isEmpty }, relinkAfter: relink)
+        }
         do {
             return try await once()
         } catch where !Task.isCancelled {
