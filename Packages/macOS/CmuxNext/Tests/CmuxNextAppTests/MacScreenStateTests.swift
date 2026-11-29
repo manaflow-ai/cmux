@@ -222,6 +222,8 @@ struct MacScreenStateControlTests {
         #expect(idle["window_id"] == CmuxNextSettings.JSONValue.null && idle["window_pid"] == CmuxNextSettings.JSONValue.null)
         #expect(idle["window_on_primary_display"]?.boolValue == false)
         #expect(idle["hub_session"] == CmuxNextSettings.JSONValue.null && idle["session_scope"] == CmuxNextSettings.JSONValue.null)
+        // Nothing asked the hub: no answer says how it approved.
+        #expect(idle["hub_approval"] == CmuxNextSettings.JSONValue.null)
 
         let start = ContinuousClock.now
         session.timings.connectStarted(at: Date(timeIntervalSince1970: 1_700_000_000), start)
@@ -229,6 +231,7 @@ struct MacScreenStateControlTests {
         let counter = MacScreenFrameCounter()
         session.frameCounter = counter
         let ms: UInt64 = 1_000_000
+        counter.sampledLuma(812.34)
         _ = counter.tick(frame: 1)
         _ = counter.tick(frame: 4, releasedAtNanos: 10 * ms, decodedAtNanos: 13 * ms)
         counter.shown(RemoteViewerFrameTimes(frame: 4, releasedAtNanos: 10 * ms, decodedAtNanos: 13 * ms, presentedAtNanos: 21 * ms))
@@ -242,7 +245,10 @@ struct MacScreenStateControlTests {
         session.reach(.frame)
         session.framePresented(size: CGSize(width: 1920, height: 1080))
 
+        // The hub's answer said a stored permission approved the request (no one on the host acted).
+        pages.tab("a")?.pane?.model.hub?.hubApproval = "permission"
         let live = try #require(try rows(pages, tab: "a").first)
+        #expect(live["hub_approval"]?.stringValue == "permission")
         #expect(live["phase"]?.stringValue == "ended", "a connect began: the phase is the session's")
         #expect(live["connect_started_at"]?.stringValue == "2023-11-14T22:13:20Z")
         // A picture showed: the read names the stage it reached and when each stage before it ended.
@@ -265,6 +271,8 @@ struct MacScreenStateControlTests {
         #expect(live["decode_present_ms"]?.objectValue?["p50"]?.doubleValue == 11)
         #expect(live["decode_present_ms"]?.objectValue?["count"]?.doubleValue == 1)
         #expect(live["unpresented_frames"]?.doubleValue == 1)
+        // The first frame's picture had content: the probe reads it as not flat.
+        #expect(live["first_luma_variance"]?.doubleValue == 812.3 && live["luma_variance"]?.doubleValue == 812.3)
         #expect(try rows(pages, tab: "other").isEmpty)
         pages.tabClosed("a")
         pages.tabClosed("home")
