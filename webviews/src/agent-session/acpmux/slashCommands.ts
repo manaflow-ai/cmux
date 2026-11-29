@@ -7,6 +7,7 @@
 
 import { useRef } from "react";
 import type { StringKey } from "./i18n";
+import { intl } from "../../ui/intl";
 
 export type SlashCommand = {
   name: string;
@@ -405,6 +406,16 @@ export function slashTrigger(before: string, lead: number | undefined): SlashTri
 /// built-in or a command that runs only at the start; for another harness the list cannot tell a
 /// skill from a built-in. So every untagged command stays start-of-prompt only.
 export const goesAsText = (command: SlashCommand) => command.source === "skill" || command.source === "prompt";
+
+/// The menu's order (Lucas 2026-11-25): the skills and prompts first, A to Z by the name the menu
+/// shows, then every other command in its own order.
+export function skillsFirst(commands: readonly SlashCommand[]): SlashCommand[] {
+  const skills = commands.filter((command) => command.source === "skill" || command.source === "prompt");
+  if (skills.length === 0) return [...commands];
+  const byName = intl.Collator(undefined, { sensitivity: "base", numeric: true });
+  skills.sort((a, b) => byName.compare(shownName(a), shownName(b)));
+  return [...skills, ...commands.filter((command) => command.source !== "skill" && command.source !== "prompt")];
+}
 
 /// The menu's rows for `trigger`: every command at the prompt's start, the ones that go as text
 /// (and an extension's, which write their text) mid-prompt.

@@ -21,6 +21,9 @@ pub(super) mod agent_session_children;
 mod agent_session_folders;
 #[path = "agent_session_home_pull.rs"]
 pub(super) mod agent_session_home_pull;
+#[path = "agent_session_host_call.rs"]
+pub(super) mod host_call;
+pub use host_call::AGENT_SESSION_HOST_CALL_CAPABILITY;
 #[cfg(all(test, unix))]
 #[path = "agent_session_kin_parity_tests.rs"]
 mod agent_session_kin_parity_tests;
@@ -30,6 +33,7 @@ pub(super) mod agent_session_link;
 pub(super) mod agent_session_observe;
 #[path = "agent_session_start.rs"]
 pub(super) mod agent_session_start;
+pub(crate) use agent_session_start::ENDPOINT_HARNESS_CAPABILITIES;
 #[path = "agent_session_trust.rs"]
 mod agent_session_trust;
 #[path = "agent_session_bad_field.rs"]
@@ -204,6 +208,8 @@ pub(crate) struct AgentSessions {
     /// `agent-session-side-v1`: the side chats this daemon opened or saw tagged. The owner's
     /// alone: no teammate attaches to one, and the team list leaves them out.
     pub(crate) sides: side_known::SideSessions,
+    /// `agent-session-host-call-v1`: calls an agent here made to the app that shows its chat.
+    host_calls: host_call::HostCalls,
 }
 
 #[derive(Default)]
@@ -918,6 +924,18 @@ pub(super) fn try_handle(
         _ => return None,
     };
     let id = object.remove("id");
+    // An agent's call to the app that shows its chat, and that app's answer (cmux#66086): never
+    // a teammate's, guest's or member's link.
+    if cmd == "agent-session-host-call" || cmd == "agent-session-host-reply" {
+        if author.is_some() {
+            return Some(refuse(writer, id, Refusal::NotTrusted));
+        }
+        return Some(if cmd == "agent-session-host-call" {
+            host_call::call(mux, client, id, object, writer)
+        } else {
+            host_call::reply(mux, client, id, object, writer)
+        });
+    }
     if cmd == "agent-session-start" {
         return Some(start(mux, client, id, object, writer));
     }
@@ -1896,7 +1914,20 @@ fn submit_steering_prompt(
     // marker is inserted by the typed agent-session path, never accepted from
     // the phone or forwarded as arbitrary ACP metadata.
     if attachment.cloud_mobile {
-        params["_meta"]["acpmux"]["via"] = json!("cloud-mobile");
+        if let Some(meta) = params.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut) {
+            meta.insert("via".to_owned(), json!("cloud-mobile"));
+            // The phone the Cloud link's owner check admitted (owner_phone.rs): acpmux treats it as
+            // the owner's own phone under D13, never with Full access (RFD 0135 gate 4).
+            #[cfg(unix)]
+            if let Some(device) =
+                attachment.mux.upgrade().and_then(|mux| mux.owner_phone(attachment.client))
+            {
+                meta.insert(
+                    "ownerPhone".to_owned(),
+                    json!({"device": device, "fullAccess": false}),
+                );
+            }
+        }
     }
     // Only the owner and team members steer. Even a Drive invite submits ordinary prompts.
     let guest = attachment.author.as_ref().is_some_and(proxy::is_guest);
@@ -2059,6 +2090,10 @@ fn refusal_text(refusal: Refusal, data: &Value) -> String {
             out
         }
         (Refusal::BadRequest, _, Some(field)) => format!("{} (field: {field})", refusal.message()),
+        // The phase acpmux went away or went quiet in (the start's `data.step`).
+        (Refusal::Unavailable | Refusal::Timeout, _, _) if text("step").is_some() => {
+            format!("{} at {}", refusal.message(), text("step").unwrap_or_default())
+        }
         _ => refusal.message().to_string(),
     }
 }

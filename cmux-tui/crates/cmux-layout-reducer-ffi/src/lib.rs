@@ -229,6 +229,12 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 serde_json::to_vec(&sidebar_list_rules::respond(&request))
                     .map_err(|_| ERR_INVALID)?
             }
+            b"sidebar_model" => {
+                use cmux_layout_reducer::sidebar_model;
+                let request: sidebar_model::Request =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_model::respond(request)).map_err(|_| ERR_INVALID)?
+            }
             b"sidebar_row_layout" => {
                 use cmux_layout_reducer::sidebar_row_layout;
                 let request: sidebar_row_layout::Request =
@@ -262,6 +268,20 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 let request: sidebar_nav::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
                 serde_json::to_vec(&sidebar_nav::respond(&request)).map_err(|_| ERR_INVALID)?
+            }
+            b"sidebar_layout_engine" => {
+                use cmux_layout_reducer::sidebar_layout_engine;
+                let request: sidebar_layout_engine::Request =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_layout_engine::respond(&request))
+                    .map_err(|_| ERR_INVALID)?
+            }
+            b"sidebar_layout_fold" => {
+                use cmux_layout_reducer::sidebar_layout_fold;
+                let request: sidebar_layout_fold::Request =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_layout_fold::respond(&request))
+                    .map_err(|_| ERR_INVALID)?
             }
             b"sidebar_section_customization" => {
                 let request: cmux_layout_reducer::sidebar_section_customization::Request =
@@ -375,6 +395,14 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
                 serde_json::to_vec(&approval_answer::next_remembered(&request))
                     .map_err(|_| ERR_INVALID)?
+            }
+            // Settings → Cloud → Spending's overage save: the next session call to make, or the outcome
+            // (cmux-cloud-start-core spending_write; cmux-api `usage.cap.set {overage_usd}`).
+            b"cloud_spending_set_next" => {
+                use cmux_cloud_start_core::spending_write;
+                let request: spending_write::Request =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&spending_write::next(&request)).map_err(|_| ERR_INVALID)?
             }
             b"cloud_capability_drop" => {
                 cmux_cloud_start_core::capability::forget();

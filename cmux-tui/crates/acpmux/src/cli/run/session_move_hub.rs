@@ -271,7 +271,9 @@ async fn steps(
     // Pre-copied when the target takes a stage over the hub: the freeze then carries only the
     // log's tail. A target that lost the stage refuses the move as unstaged: made again in full.
     let staged = precopy(src, &id, daemon).await;
-    let moving = Moving { src, id: &id, args, home: &home, home_text: &home_text, cwd: &cwd };
+    let lane = super::lane_of(&o.name);
+    let lane = lane.as_deref();
+    let moving = Moving { src, id: &id, lane, args, home: &home, home_text: &home_text, cwd: &cwd };
     let (sent, answer, timing) = match moving.run(daemon, host, staged.as_ref()).await {
         Err(e) if staged.is_some() && refused_as(&e, "transfer.unstaged") => {
             moving.run(daemon, host, None).await?
@@ -294,7 +296,21 @@ async fn steps(
     )
     .await?;
     let commit_ms = elapsed_ms(timing.started);
-    o.timings = Some(timing.value(commit_ms));
+    let mut timings = timing.value(commit_ms);
+    // The freeze ended; the move ends once the target's heartbeat lists the chat, so `HOST/NAME`
+    // resolves the moment this returns (a target that listed it before answering says no
+    // `listPending`). A failed ask leaves the next timed heartbeat to list it.
+    if moved.get("listPending") == Some(&Value::Bool(true)) {
+        let ask = json!({"listed": field(&sent, "transferId"), "daemonId": daemon});
+        let listed = src.request("_acpmux/transfer_hub", ask).await;
+        if let Some(out) = timings.as_object_mut() {
+            out.insert("listedAfterMs".into(), json!(elapsed_ms(timing.started)));
+            if let Some(ms) = listed.as_ref().ok().and_then(|l| l.get("listedMs")) {
+                out.insert("listedMs".into(), ms.clone());
+            }
+        }
+    }
+    o.timings = Some(timings);
     o.moved = true;
     o.cwd = moved["cwd"].as_str().map(str::to_owned);
     o.there = moved["sessionId"].as_str().map(str::to_owned);
@@ -306,6 +322,8 @@ async fn steps(
 struct Moving<'a> {
     src: &'a Client,
     id: &'a str,
+    /// The chat's lane, its pushes name ([`super::lane_of`]).
+    lane: Option<&'a str>,
     args: &'a MoveArgs,
     home: &'a Path,
     home_text: &'a str,
@@ -344,7 +362,16 @@ impl Timing {
             "carriedRunningTurn": self.carried,
         });
         if let (Some(out), Some(target)) = (value.as_object_mut(), self.target.as_object()) {
-            for key in ["dialMs", "pages", "pageBytes", "pagesMs", "finishMs", "listedMs", "via"] {
+            for key in [
+                "dialMs",
+                "pages",
+                "pageBytes",
+                "pagesMs",
+                "finishMs",
+                "finishSteps",
+                "listedMs",
+                "via",
+            ] {
                 if let Some(value) = target.get(key) {
                     out.insert(key.to_owned(), value.clone());
                 }
@@ -381,7 +408,7 @@ impl Moving<'_> {
         host: &str,
         staged: Option<&Staged>,
     ) -> Result<(Value, Value, Timing)> {
-        let Moving { src, id, args, home, home_text, cwd } = *self;
+        let Moving { src, id, lane, args, home, home_text, cwd } = *self;
         let (id, leave_dirty) = (id.to_owned(), args.leave_dirty);
         let started = std::time::Instant::now();
         let started_at = crate::store::now_ms();
@@ -403,7 +430,7 @@ impl Moving<'_> {
         let made = async {
             // Read again now that the chat is frozen: it may have changed before the freeze.
             let checkout = checkout_unless_named(cwd, args, &Source::Here).await?;
-            let folder = plan::plan_folder(
+            let mut folder = plan::plan_folder(
                 cwd,
                 home,
                 checkout.as_ref(),
@@ -412,22 +439,45 @@ impl Moving<'_> {
                 args.cwd.as_deref(),
             )
             .map_err(|e| anyhow!(e))?;
+            // The target lists the chat on the mesh after this commits (`listAfter`): the
+            // freeze holds no hub round trip for its address book.
             let mut sent = json!({"sessionId": id, "transferId": begun.transfer_id,
                                   "epoch": begun.epoch, "manifest": begun.begin,
                                   "folder": folder_value(&folder, home, args.cwd.is_some())?,
-                                  "host": host});
+                                  "host": host, "listAfter": true});
             if let Some(stage_id) = &begun.stage_id {
                 sent.set("stageId", json!(stage_id));
             }
-            if let (Folder::Worktree { branch, dirty, .. }, Some(c)) = (&folder, &checkout) {
-                let commit = tokio::task::spawn_blocking({
-                    let (top, branch) = (c.top.clone(), branch.clone());
-                    move || push_branch(&top, &branch)
+            // No files and no uncommitted changes go over the hub: only a clean checkout is the
+            // chat's own folder there, which its namespace manifest rebinds to.
+            if plan::same_folder(&folder, args.cwd.is_some(), false, false) {
+                sent.set("sameFolder", json!(true));
+            }
+            if let (Folder::Worktree { branch, dirty, .. }, Some(c)) = (&mut folder, &checkout) {
+                let (dest, commit) = tokio::task::spawn_blocking({
+                    let (top, dest, lane) =
+                        (c.top.clone(), format!("refs/heads/{branch}"), lane.map(str::to_owned));
+                    let prefix = branch_prefix();
+                    move || {
+                        push_or_prefixed(&dest, prefix.as_deref(), |to| {
+                            push_branch(&top, to, lane.as_deref())
+                        })
+                    }
                 })
                 .await??;
+                // Origin took it only under ACPMUX_MOVE_BRANCH_PREFIX: the target checks that out.
+                if let Some(lane_branch) =
+                    dest.strip_prefix("refs/heads/").filter(|b| *b != branch.as_str())
+                {
+                    sent.set("pushedAs", json!(lane_branch));
+                    *branch = lane_branch.to_owned();
+                }
+                let branch = branch.clone();
+                let dirty = *dirty;
+                sent.set("folder", folder_value(&folder, home, args.cwd.is_some())?);
                 sent.set("branch", json!(branch));
                 sent.set("commit", json!(commit));
-                if *dirty {
+                if dirty {
                     sent.set("uncommittedLeftOn", json!(crate::pairing::machine_name()));
                 }
             }

@@ -16,7 +16,7 @@
  * Slots are written through to storage, since the object may be evicted while a create holds one, and each slot is a
  * lease: a Worker that dies mid-create gives its slot back once `leaseMs` passes. Waiters live in memory only; a
  * waiter's call is pending, which keeps the object alive, and a lost waiter (the object restarted) fails its RPC,
- * which the caller treats as "admission unavailable" and sends anyway.
+ * which the caller treats as a retryable admission failure.
  *
  * A background create (a spare the platform makes ahead of anyone asking, `x-cmux-create-priority: background`) waits
  * behind every person's create: it joins the queue after them, and background creates hold at most `cap - 1` slots, so
@@ -91,6 +91,22 @@ export interface CreateAdmissionSettings {
   readonly leaseMs: number;
 }
 
+/** Who may not take the customer address reserve (limits/address-reserve.ts), and its share of the network. */
+export interface AddressReserveSettings {
+  readonly internalTenants: ReadonlySet<string>;
+  readonly ratio: number;
+  /**
+   * INTERNAL_CREATES_BACKGROUND (A5, default off): our own tenants' creates and starts queue as background, so with
+   * spares and agent keys they hold at most `cap - 1` slots and the last one is kept for a customer's person-started
+   * create, start or AutoCloud takeover. Leo: "We should ensure new users can start Cloud chats reliably even when
+   * we're running hundreds of agents ourselves."
+   */
+  readonly internalBackground?: boolean;
+}
+
+/** INTERNAL_CREATES_BACKGROUND: "1" or "true" turns it on; anything else (unset included) keeps it off. */
+export const parseInternalBackground = (value: string | undefined): boolean => /^(1|true)$/iu.test(value?.trim() ?? "");
+
 export const CreateAdmitted = Schema.Struct({
   admitted: Schema.Literal(true),
   waitedMs: Schema.Number,
@@ -99,8 +115,12 @@ export const CreateAdmitted = Schema.Struct({
 });
 export const CreateRefused = Schema.Struct({
   admitted: Schema.Literal(false),
-  /** queue_full: the wait ahead was already past the budget; wait_expired: queued, and no slot came in time. */
-  reason: Schema.Literal("queue_full", "wait_expired"),
+  /**
+   * queue_full: the wait ahead was already past the budget; wait_expired: queued, and no slot came in time;
+   * address_reserve: ours or a spare, and the network's free addresses are down to the customer reserve
+   * (limits/address-reserve.ts).
+   */
+  reason: Schema.Literal("queue_full", "wait_expired", "address_reserve"),
   waitedMs: Schema.Number,
   inFlight: Schema.Number,
   queued: Schema.Number,
@@ -110,7 +130,7 @@ export const CreateRefused = Schema.Struct({
 export const CreateAdmission = Schema.Union(CreateAdmitted, CreateRefused);
 export type CreateAdmission = typeof CreateAdmission.Type;
 
-const Slot = Schema.Struct({ startedMs: Schema.Number, untilMs: Schema.Number, background: Schema.optional(Schema.Boolean) });
+const Slot = Schema.Struct({ startedMs: Schema.Number, untilMs: Schema.Number, background: Schema.optional(Schema.Boolean), tenant: Schema.optional(Schema.String) });
 const isSlot = Schema.is(Slot);
 type Slot = typeof Slot.Type;
 const PREFIX = "create-slot:";
@@ -135,6 +155,7 @@ const quietly = (write: Promise<unknown>) => { write.catch(() => undefined); };
 interface Waiter {
   readonly holder: string;
   readonly background: boolean;
+  readonly tenant: string | undefined;
   readonly arrivedMs: number;
   readonly settings: CreateAdmissionSettings;
   readonly answer: (outcome: CreateAdmission) => void;
@@ -164,23 +185,25 @@ export class CreateAdmissionQueue {
    * `background` create waits behind every person's create and holds at most `cap - 1` slots with the other background
    * creates (`backgroundCap`).
    */
-  async admit(holder: string, settings: CreateAdmissionSettings, background = false): Promise<CreateAdmission> {
+  async admit(holder: string, settings: CreateAdmissionSettings, background = false, tenant?: string): Promise<CreateAdmission> {
     const slots = await this.load();
     // From here to the end of this step nothing awaits: the check and the take see the same slots.
     const now = this.clock.now();
     this.expire(slots, now);
     const held = slots.get(holder);
     if (held !== undefined) {
-      this.take(slots, holder, held.startedMs, now, settings);
+      this.take(slots, holder, held.startedMs, now, settings, held.background === true, held.tenant);
       return { admitted: true, waitedMs: 0, inFlight: slots.size, queued: this.waiters.length };
     }
     // Past its deadline (less the margin, queueWaitFor): no create sent now could finish, so nothing is sent.
     if (settings.queueWaitMs < 0) {
       return { admitted: false, reason: "queue_full", waitedMs: 0, inFlight: slots.size, queued: this.waiters.length, retryAfterMs: 0 };
     }
+    // Serve eligible older waiters first. A tenant at its share cannot block other tenants.
+    this.pump(slots, now);
     const ahead = background ? this.waiters.length : this.foregroundWaiting();
-    if (ahead === 0 && slots.size < settings.cap && (!background || backgroundHeld(slots) < backgroundCap(settings.cap))) {
-      this.take(slots, holder, now, now, settings, background);
+    if (this.canTake(slots, settings, background, tenant)) {
+      this.take(slots, holder, now, now, settings, background, tenant);
       return { admitted: true, waitedMs: 0, inFlight: slots.size, queued: this.waiters.length };
     }
     const estimate = this.estimateMs(ahead + 1, slots, now, settings);
@@ -188,7 +211,7 @@ export class CreateAdmissionQueue {
       return { admitted: false, reason: "queue_full", waitedMs: 0, inFlight: slots.size, queued: this.waiters.length, retryAfterMs: estimate };
     }
     return new Promise<CreateAdmission>((answer) => {
-      const waiter: Waiter = { holder, background, arrivedMs: now, settings, answer, cancel: () => {} };
+      const waiter: Waiter = { holder, background, tenant, arrivedMs: now, settings, answer, cancel: () => {} };
       waiter.cancel = this.clock.after(settings.queueWaitMs, () => {
         const index = this.waiters.indexOf(waiter);
         if (index < 0) return;
@@ -235,8 +258,17 @@ export class CreateAdmissionQueue {
     return first < 0 ? this.waiters.length : first;
   }
 
-  private take(slots: Map<string, Slot>, holder: string, startedMs: number, now: number, settings: CreateAdmissionSettings, background = false) {
-    const slot: Slot = background ? { startedMs, untilMs: now + settings.leaseMs, background: true } : { startedMs, untilMs: now + settings.leaseMs };
+  /** Protect the same lane from both speculative work and a single tenant's burst. This is a transient
+   * provider-operation limit, independent of how many running machines a team is entitled to hold. */
+  private canTake(slots: Map<string, Slot>, settings: CreateAdmissionSettings, background: boolean, tenant?: string): boolean {
+    if (slots.size >= settings.cap) return false;
+    if (background && backgroundHeld(slots) >= backgroundCap(settings.cap)) return false;
+    if (tenant !== undefined && [...slots.values()].filter((slot) => slot.tenant === tenant).length >= backgroundCap(settings.cap)) return false;
+    return true;
+  }
+
+  private take(slots: Map<string, Slot>, holder: string, startedMs: number, now: number, settings: CreateAdmissionSettings, background = false, tenant?: string) {
+    const slot: Slot = { startedMs, untilMs: now + settings.leaseMs, ...(background ? { background: true } : {}), ...(tenant === undefined ? {} : { tenant }) };
     slots.set(holder, slot);
     quietly(this.storage.put(`${PREFIX}${holder}`, slot));
   }
@@ -256,13 +288,12 @@ export class CreateAdmissionQueue {
   private pump(slots: Map<string, Slot>, now: number) {
     this.expire(slots, now);
     for (;;) {
-      const next = this.waiters[0];
-      if (next === undefined || slots.size >= next.settings.cap) break;
-      if (next.background && backgroundHeld(slots) >= backgroundCap(next.settings.cap)) break;
-      const waiter = this.waiters.shift();
+      const index = this.waiters.findIndex((next) => this.canTake(slots, next.settings, next.background, next.tenant));
+      if (index < 0) break;
+      const [waiter] = this.waiters.splice(index, 1);
       if (waiter === undefined) break;
       waiter.cancel();
-      this.take(slots, waiter.holder, now, now, waiter.settings, waiter.background);
+      this.take(slots, waiter.holder, now, now, waiter.settings, waiter.background, waiter.tenant);
       waiter.answer({ admitted: true, waitedMs: now - waiter.arrivedMs, inFlight: slots.size, queued: this.waiters.length });
     }
     this.armLeaseTimer(slots);
@@ -308,28 +339,37 @@ const backgroundHeld = (slots: Map<string, Slot>) => {
 
 /** What a provider create asks before it sends (live-create.ts); null in UpstreamConfig means no queue. */
 export interface CreateAdmissionClient {
-  /** `deadlineAt` (epoch ms): when the caller stops waiting for this create; the wait for a slot spans it (queueWaitFor). */
-  readonly admit: (holder: string, background?: boolean, deadlineAt?: number) => Promise<CreateAdmission>;
+  /** `tenant`: whose share the slot counts against. `deadlineAt` (epoch ms): when the caller stops waiting for this create; the wait for a slot spans it (queueWaitFor). */
+  /**
+   * `takes`: what new address this asks for: a `create` (a spare made ahead of anyone asking: `spare`). A spare, or our
+   * own tenant's create, may not take the customer address reserve; a start of an existing VM names none.
+   */
+  readonly admit: (holder: string, background?: boolean, tenant?: string, deadlineAt?: number, takes?: "create" | "spare") => Promise<CreateAdmission>;
   readonly release: (holder: string) => Promise<void>;
 }
 
 /** A queue in this isolate (tests, and any host with one process). */
 export const localCreateAdmission = (queue: CreateAdmissionQueue, settings: CreateAdmissionSettings): CreateAdmissionClient => ({
-  admit: (holder, background, deadlineAt) =>
-    queue.admit(holder, { ...settings, queueWaitMs: queueWaitFor(settings, deadlineAt, Date.now()) }, background === true),
+  admit: (holder, background, tenant, deadlineAt) =>
+    queue.admit(holder, { ...settings, queueWaitMs: queueWaitFor(settings, deadlineAt, Date.now()) }, background === true, tenant),
   release: (holder) => queue.release(holder),
 });
 
 interface CreateQueueStub {
-  admitCreate(holder: string, cap: number, queueWaitMs: number, leaseMs: number, background?: boolean): Promise<unknown>;
+  admitCreate(holder: string, cap: number, queueWaitMs: number, leaseMs: number, background?: boolean, tenant?: string, internal?: boolean, reserveRatio?: number): Promise<unknown>;
   releaseCreate(holder: string): Promise<unknown>;
 }
 
 /** Live: the environment's one queue object. The answer crosses an RPC boundary, so it is decoded. */
-export const durableObjectCreateAdmission = (stubOf: () => CreateQueueStub, settings: CreateAdmissionSettings): CreateAdmissionClient => ({
-  admit: async (holder, background, deadlineAt) => Schema.decodeUnknownSync(CreateAdmission)(
-    await stubOf().admitCreate(holder, settings.cap, queueWaitFor(settings, deadlineAt, Date.now()), settings.leaseMs, background === true),
-  ),
+export const durableObjectCreateAdmission = (stubOf: () => CreateQueueStub, settings: CreateAdmissionSettings, reserve?: AddressReserveSettings): CreateAdmissionClient => ({
+  admit: async (holder, background, tenant, deadlineAt, takes) => {
+    const ours = tenant !== undefined && reserve?.internalTenants.has(tenant) === true;
+    const internal = takes === "spare" || (takes === "create" && ours);
+    const queuedBehind = background === true || (ours && reserve?.internalBackground === true);
+    return Schema.decodeUnknownSync(CreateAdmission)(
+      await stubOf().admitCreate(holder, settings.cap, queueWaitFor(settings, deadlineAt, Date.now()), settings.leaseMs, queuedBehind, tenant, internal, reserve?.ratio ?? 0),
+    );
+  },
   release: async (holder) => { await stubOf().releaseCreate(holder); },
 });
 

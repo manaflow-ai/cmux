@@ -15,8 +15,8 @@ use super::client::{
 };
 use super::contract::{
     Failure, Phase, PhaseTimes, PhasesOf, StdinLine, Step, Vmk, answer_line, connected_line,
-    detail_code, failure_line, parse_deadline, phases_line, route_line, served_line, serving_line,
-    stdin_line,
+    detail_code, failure_line, parse_deadline, phases_line, phases_line_on, route_line,
+    served_line, serving_line, stdin_line,
 };
 use super::{
     DialArgs, DialService, ServeArgs, open_failure, parse, parse_key, parse_serve, public_key_line,
@@ -151,6 +151,27 @@ fn detail_codes_are_short_tokens_and_never_the_text() {
         ("could not start ssh: No such file or directory", "ssh_spawn"),
         ("link transport failed: link closed during handshake", "handshake_closed"),
         ("link is closed", "link_closed"),
+        ("link transport failed: the daemon closed the link before its welcome", "no_welcome"),
+        ("link transport failed: the daemon closed the link before link-ready", "no_link_ready"),
+        ("link transport failed: the ssh link ended (ssh exit 255)", "exit_255"),
+        (
+            "the ssh link ended (ssh exit 255); ssh stderr: 'Error: wireguard hub /h: socks reply \
+             0x04 (host unreachable): no WireGuard handshake with the VM (CONNECT to \
+             [fd00::7]:22) Connection closed by UNKNOWN port 65535'",
+            "wg_no_handshake",
+        ),
+        (
+            "the ssh link ended (ssh exit 255); ssh stderr: 'Error: wireguard hub /h: socks reply \
+             0x06 (TTL expired): TCP connect timed out after the WireGuard handshake (CONNECT \
+             to [fd00::7]:22)'",
+            "wg_connect_timeout",
+        ),
+        (
+            "the ssh link ended (ssh exit 255); ssh stderr: 'Connection timed out during banner \
+             exchange'",
+            "exit_255",
+        ),
+        ("link transport failed: the ssh link ended (ssh signal 9)", "signal_9"),
         ("opening lane interactive on ssh://h did not finish within 15000 ms", "open_timeout"),
         ("network changed", "network_changed"),
         ("link protocol failed: bad frame", "link_protocol"),
@@ -199,19 +220,33 @@ fn the_phases_line_is_pinned_and_never_a_route_line() {
         mux: ms(30),
         lanes: 3,
     };
-    let line = phases_line(VM, PhasesOf::Attempt(Phase::Connect), None, times, ms(760));
+    let line = phases_line_on(
+        VM,
+        PhasesOf::Attempt(Phase::Connect),
+        None,
+        times,
+        ms(760),
+        "wifi",
+        Some("relay.cmux.example"),
+    );
     assert_eq!(
         line,
         format!(
-            "carrier.phases machine={VM} phase=connect carrier=relay:0 outcome=ok ticket_ms=310 relay_ms=42 parked_ms=120 handshake_ms=250 mux_ms=30 lanes=3 ms=760\n"
+            "carrier.phases machine={VM} phase=connect carrier=relay:0 outcome=ok ticket_ms=310 relay_ms=42 parked_ms=120 handshake_ms=250 mux_ms=30 lanes=3 ms=760 net=wifi region=relay.cmux.example\n"
         )
     );
+    // No relay host (a stream on a held session) or one a reader could not split: unknown.
+    let bare = phases_line(VM, PhasesOf::Attempt(Phase::Connect), None, times, ms(760), None);
+    assert!(bare.contains(" region=unknown\n") && bare.contains(" net="), "{bare}");
+    let odd = phases_line_on(VM, PhasesOf::Stream, None, times, ms(1), "unknown", Some("a b"));
+    assert!(odd.ends_with(" net=unknown region=unknown\n"), "{odd}");
     let stream = phases_line(
         VM,
         PhasesOf::Stream,
         None,
         PhaseTimes { mux: ms(4), ..PhaseTimes::default() },
         ms(4),
+        None,
     );
     assert!(stream.contains(" phase=stream "), "{stream}");
     let failed = phases_line(
@@ -220,11 +255,12 @@ fn the_phases_line_is_pinned_and_never_a_route_line() {
         Some(Step::Parked),
         PhaseTimes::default(),
         ms(9),
+        None,
     );
     assert!(failed.contains(" phase=reconnect ") && failed.contains(" outcome=parked_timeout "));
     // cmuxterm-hq's start matrix fails a row on any cloud.connect line that
     // is not exactly a route line.
-    for line in [line, stream, failed] {
+    for line in [line, bare, stream, failed] {
         assert!(!line.contains("cloud.connect"), "{line}");
     }
 }

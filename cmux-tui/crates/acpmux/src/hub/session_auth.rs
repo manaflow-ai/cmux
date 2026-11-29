@@ -225,10 +225,8 @@ impl Facts {
         let mut out = self.answer();
         out.detail = one_sentence(&out.detail);
         if matches!(out.state, State::SignedOut | State::Expired | State::RouteAuthNeeded) {
-            // The route's kind names the party before the error's words do: a 401 on the cmux
-            // model router is the cmux account whatever the agent printed.
+            // The route's kind names the party before the error's words do.
             out.credential = match route_kind {
-                Some(routes::RouteKind::CmuxRouter) => Some(Credential::Cmux),
                 Some(routes::RouteKind::DirectApiKey) => Some(Credential::ApiKey),
                 _ if out.state == State::RouteAuthNeeded => None,
                 _ => out.credential.or(Some(Credential::Login)),
@@ -776,7 +774,7 @@ fn route_of(
     profile_env: &BTreeMap<String, String>,
 ) -> Result<Option<(routes::Route, &'static str)>, String> {
     let workspace = meta.session_env.get("CMUX_WORKSPACE_ID").map(String::as_str);
-    let chosen = routes::spawn_route(dir, bindings, &meta.id, workspace, family, profile_env);
+    let chosen = routes::spawn_route(bindings, &meta.id, workspace, family, profile_env);
     spawn_route_for(dir, chosen, family)
 }
 
@@ -795,7 +793,7 @@ fn target_route(
         None => {
             let mut bindings = bindings.clone();
             bindings.chats.clear();
-            routes::spawn_route(dir, &bindings, "", None, family, profile_env)
+            routes::spawn_route(&bindings, "", None, family, profile_env)
         }
     };
     spawn_route_for(dir, chosen, family).map_err(RpcError::invalid_params)

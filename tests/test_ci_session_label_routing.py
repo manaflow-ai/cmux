@@ -8,8 +8,9 @@ action-exports job need a logged-in session but not the console gui token, so
 they take it. A job asking for a label no online runner carries queues forever,
 so until the fleet carries it each job must evaluate to the label it takes today.
 
-The tour's picker (cmux_next_media_runner.py) reads CI_OWNED_POOL_SLOTS, so the
-session label wins only with a count there. The autofix jobs never take it: on
+The tour's picker (cmux_next_media_runner.py) counts the runners online in the
+CI_RUNNER_STATE census (CI_OWNED_POOL_SLOTS only when the census cannot be read), so the
+session label wins only while a runner carries it. The autofix jobs never take it: on
 2026-10-29 cmux#24295's daemon tests waited 90 minutes, twice, on a session label
 whose online runners were all busy while the gui label moved. They take the gui
 label only from their own idle read (mac_runner: cmux_next_media_runner.py
@@ -83,6 +84,57 @@ class MediaTourRunner(unittest.TestCase):
         self.assertEqual(pick(slots, same_repo=False), "")
         self.assertEqual(pick(slots, owned="0"), "")
         self.assertEqual(pick(slots, pr_xcode_app=""), "")
+
+
+class MediaTourRunnerReadsTheCensus(unittest.TestCase):
+    """cmux-next-media.yml run 46210841329 (2026-11-29 01:22Z), and every nightly tour from 2026-11-28: the lane's
+    Xcode pin was 27.2, CI_OWNED_POOL_SLOTS named only xcode-26.6 labels, and the tour was skipped ("no owned
+    pool has session or gui runners in CI_OWNED_POOL_SLOTS") while the census held 27.2 session and gui runners
+    online. The census decides; the variable is only its fallback."""
+
+    PIN = "/Applications/Xcode_27.2.app"
+    SLOTS = ('{"glaeda-std-xcode-26.6": 60, "glaeda-light-xcode-26.6": 23, "glaeda-root-std-xcode-26.6": 23, '
+             '"glaeda-root-light-xcode-26.6": 7, "glaeda-ios-sim": 36, "glaeda-gui-std-xcode-26.6": 10}')
+
+    @staticmethod
+    def runner(labels, status="online", busy=True):
+        return {"id": 1, "name": "r", "os": "macOS", "status": status, "busy": busy,
+                "labels": [{"name": label} for label in ["self-hosted", "macOS", *labels]]}
+
+    def pick(self, runners):
+        return media.pick(same_repo=True, owned="1", owned_slots=self.SLOTS, pr_xcode_app=self.PIN, runners=runners)
+
+    def test_the_stale_variable_alone_skips_the_tour(self):
+        label, reason = self.pick(None)
+        self.assertEqual(label, "")
+        self.assertIn("CI_OWNED_POOL_SLOTS", reason)
+
+    def test_an_online_session_runner_on_the_pin_takes_the_tour(self):
+        busy_session = self.runner(["glaeda-session-std-xcode-27.2", "glaeda-gui-std-xcode-27.2"])
+        label, reason = self.pick([busy_session])
+        self.assertEqual(label, "glaeda-session-std-xcode-27.2")
+        self.assertIn("online now", reason)
+
+    def test_a_gui_runner_without_a_session_label_takes_it(self):
+        self.assertEqual(self.pick([self.runner(["glaeda-gui-light-xcode-27.2"])])[0], "glaeda-gui-light-xcode-27.2")
+
+    def test_offline_or_other_pin_runners_never_count(self):
+        runners = [self.runner(["glaeda-session-std-xcode-27.2"], status="offline"),
+                   self.runner(["glaeda-session-std-xcode-26.6", "glaeda-gui-std-xcode-26.6"])]
+        label, reason = self.pick(runners)
+        self.assertEqual(label, "")
+        self.assertIn("online now", reason)
+
+    def test_the_cli_reads_the_census_from_the_environment(self):
+        import base64, gzip, os, subprocess  # noqa: E401
+        script = ROOT / "scripts" / "ci" / "cmux_next_media_runner.py"
+        sentinel = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "POOL_OWNED": "1", "PR_XCODE_APP": self.PIN,
+                    "OWNED_SLOTS": self.SLOTS, "GITHUB_REPOSITORY": "manaflow-ai/cmux", "CI_RUNNER_STATE": "not-a-census"}
+        done = subprocess.run([sys.executable, str(script), "--same-repo", "true", "--force-mac"],
+                              capture_output=True, text=True, timeout=60, env=sentinel)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("runs_on=\n", done.stdout)  # an unreadable census falls back to the variable
+        self.assertIn("in CI_OWNED_POOL_SLOTS", done.stdout)
 
 
 class AutofixActionExports(unittest.TestCase):

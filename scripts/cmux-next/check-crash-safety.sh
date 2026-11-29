@@ -23,6 +23,10 @@
 #                      local in the do/catch and return once, or return a struct.
 #                      Heuristic: a catch that returns the tuple through a call
 #                      (`return try await retry()`) is not seen.
+#   raw KVC:           check-raw-kvc.py: no setValue/value forKey(Path): in
+#                      CmuxNext's sources outside CheckedKVC (an unresolved key
+#                      raises NSUnknownKeyException, manaflow-ai/cmux#65913);
+#                      crash-allow does not waive it.
 #   ratchet:           crash_ratchet.py (plans/cmux-next/crash-elimination.md):
 #                      no module or crate gains a force unwrap, as!, fatalError,
 #                      precondition, assumeIsolated, unowned, implicitly
@@ -154,4 +158,5 @@ if failures:
     sys.exit(1)
 print("check-crash-safety: ok")
 PY
+python3 -I "$here/check-raw-kvc.py" "$root"
 python3 "$here/crash_ratchet.py" --repo "$(cd "$root/../../.." && pwd)"

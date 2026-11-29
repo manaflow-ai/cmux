@@ -9,16 +9,16 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  backgroundRunRemapped,
   createSimulation,
   runSimulation,
-  type RowProbe,
   type SimResult,
+  type RowProbe,
+  backgroundRunRemapped,
 } from "../src/agent-session/acpmux/sim/run";
 import { parseRecords, sanitizeRecords, scrubText } from "../src/agent-session/acpmux/sim/sanitize";
 import { replayScenario, SIM_SESSION } from "../src/agent-session/acpmux/sim/script";
 import { SCENARIOS, longRun, FORK_MID_STREAM, forkMidStream } from "../src/agent-session/acpmux/sim/scenarios";
-import { TRANSCRIPT_BLOCK_GAP, TRANSCRIPT_LIVE_STEP_GAP } from "../src/agent-session/acpmux/transcriptGrid";
+import { TRANSCRIPT_LIVE_STEP_GAP, TRANSCRIPT_RUN_GAP } from "../src/agent-session/acpmux/transcriptGrid";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "chat-sim");
 const broken = (result: SimResult, prefix: string) =>
@@ -78,7 +78,9 @@ for (const name of ["incoming-notice-turn", "incoming-message-turn"])
     const { rows, at } = openedTurn(name);
     const head = rows[at - 1]!;
     expect(head.id).toBe(`worked-${rows[at]!.id}`);
-    expect(head.gap).toBe(TRANSCRIPT_BLOCK_GAP);
+    // Under the turn before's reply footer: the run gap (FOOTER_WORKING_GAP_LOOKS, default "run"; the
+    // block gap stays for a turn that opens right under a reply with no footer row between).
+    expect(head.gap).toBe(TRANSCRIPT_RUN_GAP);
     expect(rows[at]!.gap).toBe(0);
     expect(rows[at + 1]!.gap).toBe(TRANSCRIPT_LIVE_STEP_GAP);
     expect(broken(runSimulation(SCENARIOS[name]!()), "d-")).toEqual([]);
@@ -139,6 +141,11 @@ test("chat simulator: a sanitized replay of a recorded lane chat keeps rule b", 
 test("chat simulator: a sanitized replay of a recorded lane chat keeps rule a", () => {
   expect(broken(replayed(), "a-")).toEqual([]);
 });
+// A background turn's late row in this chat (a subagent it started, done after the next turn began)
+// drew a second "Worked for" under the first one's key before cmux#61614 (cmux#59809).
+test("chat simulator: a sanitized replay of a recorded lane chat draws no two rows under one key", () => {
+  expect(broken(replayed(), "d-row-key")).toEqual([]);
+});
 
 // Leo, 2026-11-22 22:10Z, on the six minutes from 22:05 to 22:11Z this fixture replays (his acpmux
 // chat on cosmic-gray, sanitized): "IMMENSE BULLSHIT JUST HAPPENED. ENTIRE THING FUCKING BLANKED AND
@@ -167,6 +174,7 @@ describe("chat simulator: Leo's 22:05-22:11Z subagent burst keeps rule d", () =>
     "d-shift",
     "d-action-only",
     "d-steer-order",
+    "d-row-key",
     "b-",
   ])
     test(rule, () => expect(broken(whole, rule)).toEqual([]));
@@ -405,15 +413,18 @@ test("chat simulator: think-then-answer: the live line under a thought stands th
   const result = runSimulation(SCENARIOS["think-then-answer"]!());
   const live = new Set<number>();
   const reply = new Set<number>();
-  // The first turn's work is the one thought (the second runs a command between its thoughts).
+  // The first turn's work is the one thought (the second runs a command between its thoughts). A thought
+  // folds under the turn's "Worked for" line (no activity row draws it: #56293, #56965), so the rows
+  // the live line and the reply stand under are that line.
   for (const trace of result.traces.filter((trace) => trace.turn === 1)) {
     const rows = trace.rows ?? [];
     rows.forEach((row, at) => {
-      if (at === 0 || rows[at - 1]!.kind !== "activity") return;
+      if (at === 0 || rows[at - 1]!.kind !== "worked") return;
       if (row.live && row.kind === "thinking") live.add(row.gap);
       if (row.kind === "assistant" && rows.at(-1)?.live) reply.add(row.gap);
     });
   }
   expect(reply.size).toBe(1);
+  expect(live.size).toBe(1);
   expect([...live]).toEqual([...reply]);
 });

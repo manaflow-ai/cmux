@@ -467,6 +467,13 @@ impl Upstream {
         &self.spec.name
     }
 
+    /// What decides this server's tool list ([`super::upstream_listing::key`]): its command's
+    /// file, args and env names, its shared launch or HTTP path; `None` when its command cannot
+    /// be read.
+    pub(super) fn listing_key(&self) -> Option<String> {
+        super::upstream_listing::key(&self.spec)
+    }
+
     /// The tools under their cmux names: the stored list from an earlier
     /// start, else the server's own, starting it. `taken` holds names already
     /// in use; a clash is left out.

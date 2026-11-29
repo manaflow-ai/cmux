@@ -82,6 +82,10 @@ export type CloudStartProgress = {
   /// The environment selected for this start. Kept separately from `environmentId` because a failed
   /// plan may not have returned the resolved id yet; Retry must still name the same target.
   environment?: string;
+  /// When the person's Send began the start (or its sign-in came back), ms since epoch: the quiet line's one
+  /// clock counts from it across every stage, so it never drops back to 0s when the host names the next stage
+  /// (cmux#66059: "starting cloud machine - 6s and then goes back to starting cloud machine - 0s").
+  startedAt?: number;
   /// Client-side timing for the machine and harness phases. Milliseconds since epoch.
   machineStartedAt?: number;
   machineFinishedAt?: number;
@@ -117,6 +121,9 @@ export type CloudStartProgress = {
   /// The folder needs a larger machine than the plan includes (`cloud_size_locked`): the card names the size and
   /// offers the plan that includes it (none: the largest plan already), This Mac and Retry.
   sizeLocked?: CloudSizeLocked;
+  /// This page did not send the start: an earlier page of this pane did, and this one was built again while it ran
+  /// (the host's `cloudStartResume`, cloudStartResume.ts). No answer comes to this page; the host's `ended` push ends it.
+  resumed?: true;
   /// The host opened the chat on its machine (`cloud.startChat` answered ok) while this page carries it (a start in
   /// place re-homes the page, cmux-cloud-start-core `one_pane`): the card, with the sent prompt, stays until the
   /// Cloud chat's first page is drawn, so the pane never blanks between the two (cloudStartOpened.ts).
@@ -275,6 +282,7 @@ export function cloudStartBegun(
   cloudSetup?: CloudSetupNeed,
   pick?: CloudStartPick,
   environment?: string,
+  startedAt?: number,
 ): CloudStartProgress {
   const whole = cwd?.replace(/\/+$/, "");
   const folder = whole?.split("/").pop();
@@ -289,6 +297,10 @@ export function cloudStartBegun(
     ...(cloudSetup ? { cloudSetup } : {}),
     ...(environment ? { environment } : {}),
     ...(pick ? { pick } : {}),
+    // The machine step is what the Send waits on first (the host's preflight and readiness reads run before its
+    // `machine` push): its row and the quiet line count from the Send, not from that push. A start waiting on a
+    // sign-in counts once it comes back (cloudStartSignedIn).
+    ...(startedAt !== undefined && !signingIn ? { startedAt, machineStartedAt: startedAt } : {}),
   };
 }
 
@@ -309,10 +321,11 @@ export function heldCloudSetup(start: CloudStartProgress | undefined): CloudSetu
 export function cloudStartSignedIn(
   current: CloudStartProgress | undefined,
   key: string,
+  now: number = Date.now(),
 ): CloudStartProgress | undefined {
   if (current?.key !== key || !current.signingIn) return current;
   const { signingIn: _signedIn, cloudSetup: _cloudSetup, ...started } = current;
-  return started;
+  return { ...started, startedAt: started.startedAt ?? now, machineStartedAt: started.machineStartedAt ?? now };
 }
 
 /// Text the card shows from the host: one line, at most `max` characters.
