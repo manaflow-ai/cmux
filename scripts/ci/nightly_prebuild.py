@@ -160,6 +160,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"::error title=nightly prebuild::{outputs['reason']}")
             return 1
         return 0
+    shutil.rmtree(STAGING, ignore_errors=True)  # a cancelled run's leftover would make install's rename fail
     verdict, why = take_wait(api_fetch, repo, run_id)
     if verdict == "ready":
         download = Path(args.workdir)
