@@ -518,6 +518,9 @@ impl Hub {
             }
             // Before the session is published, so its first spawn already has it; memory only.
             *session.credential.lock().unwrap_or_else(|e| e.into_inner()) = credential;
+            // Kept from now on (`kept_credential.rs`): a daemon that ends before the first start
+            // carries it (cmux#57418).
+            self.keep_held_credential(&session);
             *session.fork_from.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                 fork_from.clone();
             // In its meta too, written below: a restart before its first start forks it still.
