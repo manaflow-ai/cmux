@@ -66,31 +66,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Terminals keep the Mac's columns by default. Re-wrap on Phone leaves the Mac as is; Fit to Phone resizes it. Applies to new terminals."
+            "value": "Terminals keep the Mac's columns by default. Re-wrap on Phone adapts text without resizing the Mac. Fit to Phone resizes the Mac. Applies to terminals opened next."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Terminals behalten standardmäßig die Mac-Spalten. „Auf dem iPhone umbrechen“ lässt die Mac-Größe unberührt, „An iPhone anpassen“ ändert sie. Gilt für neue Terminals."
+            "value": "Terminals behalten standardmäßig die Spalten des Mac. „Auf dem iPhone umbrechen“ passt Text an, ohne die Mac-Größe zu ändern. „An iPhone anpassen“ ändert die Größe am Mac. Gilt für neu geöffnete Terminals."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Par défaut, les terminaux conservent les colonnes du Mac. Le reformatage laisse le Mac intact ; l’ajustement à l’iPhone le redimensionne. S’applique aux nouveaux terminaux."
+            "value": "Par défaut, les terminaux conservent les colonnes du Mac. Le reformatage adapte le texte sans redimensionner le Mac. L’ajustement à l’iPhone redimensionne le Mac. S’applique aux prochains terminaux ouverts."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تحتفظ الطرفيات بأعمدة Mac افتراضيًا. الالتفاف على iPhone لا يغيّر حجم Mac؛ الملاءمة مع iPhone تغيّره. يسري على الطرفيات الجديدة."
+            "value": "تحتفظ الطرفيات بأعمدة Mac افتراضيًا. تعيد ميزة الالتفاف تنسيق النص دون تغيير حجم طرفية Mac. تغيّر ميزة الملاءمة مع iPhone حجم طرفية Mac. يسري على الطرفيات التي تفتح لاحقًا."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Los terminales conservan las columnas del Mac por defecto. Reajustar deja el Mac igual; Ajustar al iPhone lo redimensiona. Se aplica a terminales nuevos."
+            "value": "Los terminales conservan las columnas del Mac por defecto. El reajuste adapta el texto sin cambiar el tamaño en el Mac. Ajustar al iPhone cambia el tamaño en el Mac. Se aplica a los terminales que abras después."
           }
         },
         "zh-Hant": {
