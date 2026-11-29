@@ -25,12 +25,20 @@ def produced_transports():
     return set(re.findall(r'\btransportCarrier\s*=\s*"([^"]+)"', session))
 
 
-def accepted_transports():
+def live_transports(name):
     tree = ast.parse(LIVE.read_text())
     for node in tree.body:
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "VALID_TRANSPORTS" for t in node.targets):
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == name for t in node.targets):
             return set(ast.literal_eval(node.value.args[0]))
     return set()
+
+
+def accepted_transports():
+    return live_transports("VALID_TRANSPORTS")
+
+
+def refused_transports():
+    return live_transports("REFUSED_TRANSPORTS")
 
 
 class ObserverRigTests(unittest.TestCase):
@@ -105,7 +113,7 @@ raise SystemExit
                    "STATE": str(state), "RECEIPT": json.dumps(receipt), "TRIGGER": trigger,
                    # The pane row carries what the Swift producer emits, never an invented carrier.
                    "PANE_TRANSPORT": json.dumps({} if transport is False else
-                                                {"transport": transport or sorted(produced_transports() - {"replay"})[0]})}
+                                                {"transport": transport or sorted(produced_transports())[0]})}
             argv = ["python3", str(LIVE), "--tag", "test", "--host", "host", "--viewer", "viewer",
                     "--out", str(out), "--source-readiness", str(readiness), "--seconds", "0"]
             if motion:
@@ -126,11 +134,10 @@ raise SystemExit
     def test_producer_emits_a_transport_the_rig_accepts(self):
         produced = produced_transports()
         self.assertTrue(produced, "MacScreenDebug.row must emit session.transportCarrier as `transport`")
-        # A replay pane (#64138) plays a recording with no host peer: the session sets `replay`, which a live
-        # benchmark must never attest, so the rig keeps rejecting it and every live carrier must be accepted.
-        self.assertIn("replay", produced)
-        self.assertNotIn("replay", accepted_transports())
-        self.assertLessEqual(produced - {"replay"}, accepted_transports())
+        # Every carrier the pane can report is classified: accepted, or refused on purpose
+        # (a replay has no host peer), so a new carrier fails here until live.py decides it.
+        self.assertLessEqual(produced, accepted_transports() | refused_transports())
+        self.assertFalse(accepted_transports() & refused_transports())
 
     def test_pane_without_transport_stays_unready(self):
         # A row with only the diagnostic `path` (no carrier) never passes the attestation.
