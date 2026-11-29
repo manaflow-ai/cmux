@@ -98,13 +98,13 @@ fn clean(line: &str) -> String {
 pub async fn run(command: &str, cwd: &Path, input: &Value) -> Result<String, String> {
     let (command, cwd) = (command.to_owned(), cwd.to_owned());
     let body = serde_json::to_vec(input).unwrap_or_default();
-    tokio::task::spawn_blocking(move || run_blocking(&command, &cwd, body))
+    tokio::task::spawn_blocking(move || run_blocking(&command, &cwd, &body))
         .await
         .map_err(|e| format!("the status line command did not run: {e}"))?
 }
 
 #[cfg(unix)]
-fn run_blocking(command: &str, cwd: &Path, body: Vec<u8>) -> Result<String, String> {
+fn run_blocking(command: &str, cwd: &Path, body: &[u8]) -> Result<String, String> {
     use std::io::{Read as _, Write as _};
     use std::os::fd::AsRawFd as _;
     let started = std::time::Instant::now();
@@ -121,14 +121,18 @@ fn run_blocking(command: &str, cwd: &Path, body: Vec<u8>) -> Result<String, Stri
     // Dropped at the end of this function, it ends the command's group (`cmux_process::Child`).
     let mut child =
         cmd.spawn().map_err(|e| format!("could not start the status line command: {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        // On a thread of its own, so a command that never reads a body bigger than the pipe's
-        // buffer cannot hold the read below past TIMEOUT: ending the group closes the pipe and the
-        // write returns. A command that exits without reading is no failure.
-        std::thread::spawn(move || {
-            let _ = stdin.write_all(&body);
-        });
+    // Written without blocking, in turn with the reads below, so a command that never reads a body
+    // bigger than the pipe's buffer cannot hold the answer past TIMEOUT. A command that exits
+    // without reading closes the pipe: that is no failure.
+    let mut stdin = child.stdin.take();
+    if let Some(pipe) = &stdin {
+        // SAFETY: fcntl on a descriptor this function owns.
+        unsafe {
+            let fd = pipe.as_raw_fd();
+            libc::fcntl(fd, libc::F_SETFL, libc::fcntl(fd, libc::F_GETFL) | libc::O_NONBLOCK);
+        }
     }
+    let mut sent = 0usize;
     let mut stdout = child.stdout.take().ok_or("the status line command has no stdout")?;
     let mut out = Vec::new();
     let mut buf = [0u8; 4096];
@@ -140,17 +144,40 @@ fn run_blocking(command: &str, cwd: &Path, body: Vec<u8>) -> Result<String, Stri
                 TIMEOUT.as_secs()
             ));
         }
-        let mut fd = libc::pollfd { fd: stdout.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-        // SAFETY: one pollfd for a descriptor this function owns, for at most `left`.
-        let ready =
-            unsafe { libc::poll(&mut fd, 1, left.as_millis().clamp(1, i32::MAX as u128) as i32) };
+        let mut fds = [
+            libc::pollfd { fd: stdout.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+            libc::pollfd {
+                fd: stdin.as_ref().map_or(-1, |pipe| pipe.as_raw_fd()),
+                events: libc::POLLOUT,
+                revents: 0,
+            },
+        ];
+        // SAFETY: two pollfds for descriptors this function owns (-1 is skipped), for at most `left`.
+        let ready = unsafe {
+            libc::poll(fds.as_mut_ptr(), 2, left.as_millis().clamp(1, i32::MAX as u128) as i32)
+        };
         if ready < 0 {
             if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
                 continue;
             }
             break;
         }
-        if ready == 0 {
+        let [read_end, write_end] = fds;
+        if write_end.revents != 0
+            && let Some(pipe) = stdin.as_mut()
+        {
+            match pipe.write(body.get(sent..).unwrap_or_default()) {
+                Ok(n) => sent += n,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => sent = body.len(),
+            }
+            if sent >= body.len() {
+                // Closed once all of it is in: the command sees the end of its input.
+                stdin = None;
+            }
+        }
+        if read_end.revents == 0 {
             continue;
         }
         let n = match stdout.read(&mut buf) {

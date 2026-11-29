@@ -203,7 +203,7 @@ import { liveToolOutput } from "./liveToolOutput";
 import { liveThought } from "./liveThought";
 import { remoteComposer } from "./remoteEditing";
 import { type ComposerHandle, type ComposerRelay, type ComposerWake } from "./Composer";
-import { useComposerStatusLine } from "./ComposerStatusLine";
+import { useComposerStatusLine } from "./useComposerStatusLine";
 import { noteStartRefused, takeExternalInto } from "./composer/externalAttach";
 import {
   FolderContinuation,
