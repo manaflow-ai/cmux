@@ -106,6 +106,13 @@ function fresh(early: EarlyOpen | undefined, now: number, since = early?.at): ea
   return !!early && since !== undefined && now - since <= EARLY_OPEN_FRESH_MS;
 }
 
+/// Whether the boot's `ready` is there for the bundle to take now (`takeEarlyReady` would give it):
+/// the page's client may then start before the pane renders (pane/earlyClient.ts).
+export function earlyReadyWaits(): boolean {
+  const early = (self as unknown as Record<string, EarlyOpen | undefined>)[EARLY_OPEN_GLOBAL];
+  return !!early && fresh(early, early.now()) && !early.readyTaken;
+}
+
 /// The boot's `ready` answer for the bundle's first handshake, once, when it is fresh and the host
 /// took it; undefined otherwise (the bundle asks itself). A refusal is not taken: the bundle asks
 /// again, as its retries do, and the open that rode it is never taken either.

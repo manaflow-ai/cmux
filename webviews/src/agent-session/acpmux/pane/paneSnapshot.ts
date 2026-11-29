@@ -58,6 +58,7 @@ import { setComputerUsePreviewControls } from "../computerUse/computerUsePreview
 import { setPromptSurfaces } from "../surfaces/promptSurface";
 import { preparedMockTransport } from "../mockTransport";
 import { BridgeSocket } from "../bridgeSocket";
+import { type EarlyHandshake, takeEarlyHandshake } from "./earlyClient";
 import { createAcpmuxDebug } from "../debug";
 import { type AutomationCompose, pageAction } from "../automation";
 import { acpWire } from "../wire";
@@ -1083,6 +1084,7 @@ export function paneSnapshotEffect({
     reconnectingRef.current = true;
     cloudTypingPrewarm.reset();
     let requestedSession: string | undefined;
+    let early: EarlyHandshake | undefined;
     // A `reconnect` only looks for a daemon; after its definite refusal this ask starts one (`startOnAsk`).
     const asksReconnect = reconnect && !startOnAsk;
     startOnAsk = false;
@@ -1090,7 +1092,9 @@ export function paneSnapshotEffect({
       acpmuxPerf.markAgent("handshakeStart");
       acpmuxPerf.markLaunch("handshakeStart");
       acpWire.lifecycle("handshake", { reconnect: asksReconnect });
-      const answered = await callNative<{
+      // The page's first handshake, asked before the pane rendered (earlyClient.ts), when there is one.
+      early = asksReconnect ? undefined : takeEarlyHandshake();
+      type Answered = {
         protocolVersion: number;
         transport?: string;
         /// Only the browser dev slot (devHost.ts) sends these; the app never does.
@@ -1143,7 +1147,10 @@ export function paneSnapshotEffect({
         sandboxState?: unknown;
         /// The tab this page is (AgentPaneHandshake `tab`); an older app sends none.
         tab?: unknown;
-      }>("ready", asksReconnect ? { reconnect: true } : {})
+      };
+      const answered = await (
+        early ? (early.ready as Promise<Answered>) : callNative<Answered>("ready", asksReconnect ? { reconnect: true } : {})
+      )
         // The host cleared its toast box for this handshake: it hears the mounted composer's again.
         .finally(resendToastAvoidance);
       if (cancelled) return;
@@ -1355,7 +1362,10 @@ export function paneSnapshotEffect({
         : (host as AcpmuxHostConfig);
       let connectingClient: AcpmuxDirectClient | undefined;
       acpmuxPerf.markLaunch("connectStart");
-      const client = await AcpmuxDirectClient.connect(
+      // The client that started on this handshake's answer before the pane rendered, when it did
+      // (earlyClient.ts): the same connect, already under way. Else a client built now, as before.
+      const earlyClient = !mock && bridge && !carriedChat ? early?.clientFor(host) : undefined;
+      const client = await (earlyClient ?? AcpmuxDirectClient).connect(
         config,
         (given) => {
           const next = chrome.keep(snapshotRef.current ?? firstShown.current, given);
@@ -3225,6 +3235,8 @@ export function paneSnapshotEffect({
       }
     } finally {
       connecting = false;
+      // An early client this attempt did not take is closed; a cancelled effect leaves it to a remount.
+      early?.settle(cancelled);
       // The Retry this attempt ran for (`retryNow`) has its answer.
       setRetryQueued(false);
       if (retryPending) {
