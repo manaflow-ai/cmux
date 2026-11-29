@@ -22,6 +22,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from datetime import datetime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, "scripts", "ci", "cmux-tui-point-channel.sh")
@@ -73,6 +74,8 @@ if name == "completion.json":
         "cmux-tui-acpmux-x86_64-unknown-linux-musl": "1" * 64,
         "cmux-tui-acpmux-aarch64-unknown-linux-musl": "2" * 64,
         "cmux-tui-x86_64-unknown-linux-musl": "3" * 64,
+        "cmux-tui-rd-x86_64-unknown-linux-gnu": "6" * 64,
+        "cmux-tui-rd-notices-x86_64-unknown-linux-gnu.md": "7" * 64,
     }})
     open(out, "w").write(body)
     sys.exit(0)
@@ -150,7 +153,9 @@ def run(current=None, race=None, channel="feat-cmux-next", **env):
         full = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", STATE=state, GITHUB_SHA=SHA,
                     GITHUB_RUN_ID="5", GITHUB_API_URL="https://api.github.invalid",
                     GITHUB_REPOSITORY="manaflow-ai/cmux", GH_TOKEN="x", R2_ENDPOINT="https://r2.invalid",
-                    FAKE_ORDER=",".join(ORDER), CHANNEL=channel, **env)
+                    FAKE_ORDER=",".join(ORDER), CHANNEL=channel, POINT_COMPARE_RETRY_SLEEP="0",
+                    POINT_GIT_DIR=tmp)
+        full.update(env)
         result = subprocess.run(["bash", script, channel, KEY], env=full, capture_output=True,
                                 text=True, timeout=60)
         path = os.path.join(state, "object")
@@ -167,6 +172,14 @@ def commit_of(text):
         return None
 
 
+def same_instant(at, want):
+    """git 2.45+ prints a UTC committer time as "Z", older git as "+00:00"; both are the same instant."""
+    try:
+        return datetime.fromisoformat(str(at).replace("Z", "+00:00")) == datetime.fromisoformat(want)
+    except ValueError:
+        return False
+
+
 def main():
     # No pointer yet: the first write, which must not replace one another run wrote.
     result, after, uploads = run()
@@ -174,8 +187,27 @@ def main():
     _check(uploads == ["write-once cmux-tui/channels/feat-cmux-next.json"], f"the first write is write-once: {uploads}")
     channel = json.loads(after or "{}")
     _check(channel.get("key") == KEY and sorted(channel.get("binaries", {})) == [
-        "cmux-tui-acpmux-aarch64-unknown-linux-musl", "cmux-tui-acpmux-x86_64-unknown-linux-musl"],
-        f"the pointer names the tree and only its acpmux binaries: {after}")
+        "cmux-tui-acpmux-aarch64-unknown-linux-musl", "cmux-tui-acpmux-x86_64-unknown-linux-musl",
+        "cmux-tui-rd-x86_64-unknown-linux-gnu"],
+        f"the pointer names the tree, its acpmux and cmux-rd binaries, and no notices: {after}")
+
+    # The commit's committer time rides along as "committed_at", so lane hosts can
+    # take the newer of this file and the controller's marker; when git cannot
+    # read the commit the field is left out, never guessed.
+    _check("committed_at" not in channel, f"no committed_at when git cannot read the commit: {after}")
+    with tempfile.TemporaryDirectory() as repo:
+        git_env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+                       GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid",
+                       GIT_AUTHOR_DATE="2026-11-28T23:00:00+00:00", GIT_COMMITTER_DATE="2026-11-29T04:10:00+00:00")
+        subprocess.run(["git", "init", "-q", repo], check=True, env=git_env)
+        subprocess.run(["git", "-C", repo, "commit", "-q", "--allow-empty", "-m", "x"], check=True, env=git_env)
+        head = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], check=True, env=git_env,
+                              capture_output=True, text=True).stdout.strip()
+        result, after, _ = run(GITHUB_SHA=head, POINT_GIT_DIR=repo)
+        timed = json.loads(after or "{}")
+        _check(result.returncode == 0 and timed.get("commit") == head and
+               same_instant(timed.get("committed_at"), "2026-11-29T04:10:00+00:00"),
+               f"the pointer carries the commit's committer time: {after} {result.stderr}")
 
     # An older commit: moved, by a swap on the bytes that were compared.
     result, after, uploads = run(pointer(OLD))
@@ -223,6 +255,33 @@ def main():
     result, after, uploads = run(None, race=pointer(NEWER))
     _check(result.returncode == 0 and commit_of(after) == NEWER,
            f"a first write that loses the race compares again: {after} {result.stdout}{result.stderr}")
+
+    # The compare API never answers: asked three times, then git answers from the
+    # branch's history. An ancestor moves the pointer; anything else leaves it.
+    with tempfile.TemporaryDirectory() as repo:
+        git = lambda *a: subprocess.run(["git", "-C", repo, *a], check=True, capture_output=True, text=True).stdout.strip()
+        git("init", "-q")
+        git("config", "user.email", "ci@invalid")
+        git("config", "user.name", "ci")
+        git("commit", "-q", "--allow-empty", "-m", "base")
+        base = git("rev-parse", "HEAD")
+        git("commit", "-q", "--allow-empty", "-m", "this push")
+        head = git("rev-parse", "HEAD")
+        git("checkout", "-q", "-b", "side", base)
+        git("commit", "-q", "--allow-empty", "-m", "elsewhere")
+        side = git("rev-parse", "HEAD")
+        git("checkout", "-q", "--detach", head)
+        git("remote", "add", "origin", repo)
+        for mode in ("fail", "junk"):
+            result, after, uploads = run(pointer(base), FAKE_COMPARE=mode, GITHUB_SHA=head, POINT_GIT_DIR=repo)
+            _check(result.returncode == 0 and commit_of(after) == head and uploads == ["replace cmux-tui/channels/feat-cmux-next.json"],
+                   f"a compare that answers {mode} falls back to git, which finds the ancestor: {uploads} {result.stdout}{result.stderr}")
+        result, after, uploads = run(pointer(side), FAKE_COMPARE="fail", GITHUB_SHA=head, POINT_GIT_DIR=repo)
+        _check(result.returncode == 0 and commit_of(after) == side and not uploads,
+               f"git does not find a diverged commit among the ancestors: left as it is: {uploads} {result.stdout}{result.stderr}")
+        result, after, uploads = run(pointer(head), FAKE_COMPARE="fail", GITHUB_SHA=base, POINT_GIT_DIR=repo)
+        _check(result.returncode == 0 and commit_of(after) == head and not uploads,
+               f"git does not move the pointer back to an ancestor: {uploads} {result.stdout}{result.stderr}")
 
     # A tree that is not daemon-tested is not pointed at.
     result, after, uploads = run(pointer(OLD), FAKE_MARKER="0")

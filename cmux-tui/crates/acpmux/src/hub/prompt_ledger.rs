@@ -184,7 +184,7 @@ impl Hub {
                 }
                 // A compacted old failure can retain only lastTurn. Once no matching turn
                 // can still finish, preserve that failure instead of returning a success.
-                if let Some(last) = session.meta().last_turn.filter(|last| {
+                if let Some(last) = session.read_meta(|m| m.last_turn.clone()).filter(|last| {
                     last.get("promptId").and_then(Value::as_str) == Some(prompt_id)
                         && last.get("status").and_then(Value::as_str) == Some("failed")
                 }) {
@@ -258,7 +258,7 @@ impl Hub {
         let mut closed_window = false;
         let mut prompt_hash = None::<String>;
         let mut permissions = HashSet::<String>::new();
-        let scanned = self.store.scan_strict(&session.id, 0, &mut |rec| {
+        let scanned = self.scan_strict_off(&session.id, 0, &mut |rec| {
             let field = |key: &str| rec.msg.get(key).and_then(Value::as_str);
             let mux = rec.dir == "mux";
             // Only daemon-authored admission records bind a delivery. A human prompt
@@ -703,7 +703,7 @@ impl Hub {
         session: &Session,
         prompt_id: &str,
     ) -> Option<(Result<Value, RpcError>, Option<Value>)> {
-        let last = session.meta().last_turn;
+        let last = session.read_meta(|m| m.last_turn.clone());
         let last = last.filter(|l| l.get("promptId").and_then(Value::as_str) == Some(prompt_id))?;
         let result = json!({
             "stopReason": last.get("stopReason").cloned().unwrap_or(Value::Null),
@@ -728,6 +728,16 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::sync::Arc;
+
+    /// A resend's keyed scans read held heads only for kinds the store holds heads of
+    /// (`store/kind_heads.rs` `KEYED_KINDS`); any other kind reads the chat's log.
+    #[test]
+    fn a_resends_kinds_are_keyed() {
+        for kind in PROMPT_STATE_KINDS.iter().chain(super::super::inbox::INBOX_ANSWER_KINDS) {
+            assert!(crate::store::KEYED_KINDS.contains(kind), "{kind}");
+            assert!(crate::store::INDEXED_KINDS.contains(kind), "{kind}");
+        }
+    }
 
     fn chat() -> (Arc<Hub>, Arc<Session>) {
         let mut cfg = crate::config::Config::default();
@@ -775,7 +785,7 @@ mod tests {
         let unknown = hub.prompt_outcome(&session, "unknown").await.unwrap_err();
         assert_eq!(unknown.data.unwrap()["reason"], "prompt_outcome_unknown");
         assert_eq!(session.prompts.lock().unwrap().len(), 1);
-        assert_eq!(session.meta().turn_count, 0);
+        assert_eq!(session.read_meta(|m| m.turn_count), 0);
         hub.shutdown_all().await;
     }
 
@@ -814,7 +824,7 @@ mod tests {
             () = tokio::task::yield_now() => {}
         }
         *session.turn.lock().unwrap() = None;
-        hub.set_status(&session, crate::store::SessionStatus::Running);
+        hub.set_status(&session, crate::hub::NotWaiting::Running);
         assert_eq!(session.status(), crate::store::SessionStatus::Running);
         tokio::select! {
             biased;
@@ -844,7 +854,7 @@ mod tests {
         hub.append(&session, "mux", "turn_started", json!({"promptId": "p", "turnId": "t"}));
         // finish_turn has taken TurnInfo and recorded lastTurn, but has not appended
         // turn_result yet. A reconnect must wait for its original code and error data.
-        hub.set_status(&session, crate::store::SessionStatus::Running);
+        hub.set_status(&session, crate::hub::NotWaiting::Running);
         assert_eq!(session.status(), crate::store::SessionStatus::Running);
         session.meta.lock().unwrap().last_turn = Some(json!({
             "promptId": "p", "turnId": "t", "status": "failed", "errorText": "summary only",
@@ -912,7 +922,7 @@ mod tests {
             "turn_started",
             json!({"promptId": "other", "turnId": "other-turn"}),
         );
-        hub.set_status(&session, crate::store::SessionStatus::Running);
+        hub.set_status(&session, crate::hub::NotWaiting::Running);
         assert_eq!(session.status(), crate::store::SessionStatus::Running);
         let orphan = tokio::time::timeout(
             std::time::Duration::from_secs(1),

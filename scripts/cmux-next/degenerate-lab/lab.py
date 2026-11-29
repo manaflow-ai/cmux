@@ -38,6 +38,8 @@ nightly report's `--god-small` reads: {"rows": [{"name", "small_p95", "god_p95"}
 
     lab.py matrix --out /tmp/lab [--preset nightly|full] [--profile]
     lab.py daemon --scale 0.1 --load cpu --churn 600 --out /tmp/lab
+    lab.py plan --preset nightly                  # the CI matrix: one job per part, scale and load
+    lab.py merge --out /tmp/lab /tmp/jobs/*       # every job's results.json into one run's outputs
 """
 
 from __future__ import annotations
@@ -59,7 +61,7 @@ TUI = ROOT / "cmux-tui"
 WEBVIEWS = ROOT / "webviews"
 
 PRESETS = {
-    # The nightly: every part at 0.1x and 1x, idle and loaded, about an hour on a 16-core runner.
+    # The nightly: every part at 0.1x and 1x, idle and loaded; one CI job per part, scale and load (`plan`).
     "nightly": {"scales": [0.1, 1.0], "loads": ["idle", "cpu", "mem"], "churn": 300, "tps": "50,500"},
     # The slope: 0.1x, 1x and 3x (3x writes about 7 GB of fixtures).
     "full": {"scales": [0.1, 1.0, 3.0], "loads": ["idle", "cpu", "mem"], "churn": 900, "tps": "50,500"},
@@ -112,8 +114,17 @@ class Load:
             p.stdout.readline()
             self.procs.append(p)
             self.detail.update({"heldBytes": hold, "availableBefore": avail, "swapTotal": swap})
-        if self.procs:
-            time.sleep(5)  # let the load reach its level
+        if self.procs and self.kind == "cpu":
+            # The load reaches its level: the machine's CPUs are as busy as the load asks (the mem hog said
+            # "held" above once it held its pages).
+            want = 0.8 * min(self.cpu_load, os.cpu_count() or 1) / (os.cpu_count() or 1)
+            deadline = time.monotonic() + 30
+            busy = cpu_busy(0.25)
+            while busy < want and time.monotonic() < deadline:
+                busy = cpu_busy(0.25)
+            if busy < want:
+                log(f"cpu load: CPUs {busy:.0%} busy after 30 s, under the {want:.0%} the load asks")
+            self.detail["cpuBusyAtStart"] = round(busy, 3)
         self.detail["loadavg1"] = os.getloadavg()[0]
 
     def stop(self) -> None:
@@ -124,6 +135,18 @@ class Load:
                 pass
             p.wait()
         self.procs.clear()
+
+
+def cpu_busy(window: float) -> float:
+    """The fraction of all CPUs' time that was busy over `window` seconds (/proc/stat)."""
+    def sample() -> tuple[int, int]:
+        fields = [int(x) for x in Path("/proc/stat").read_text().splitlines()[0].split()[1:]]
+        idle = fields[3] + (fields[4] if len(fields) > 4 else 0)
+        return sum(fields), idle
+    total0, idle0 = sample()
+    time.sleep(window)  # sleep-ok: the sampling window of the CPU busy fraction
+    total1, idle1 = sample()
+    return 1 - (idle1 - idle0) / max(1, total1 - total0)
 
 
 def meminfo(field: str) -> int:
@@ -150,22 +173,126 @@ def run_logged(cmd: list[str], env: dict, cwd: Path, out: Path, timeout: int) ->
     return code, out.read_text(errors="replace")
 
 
+# How much of a failed run's log its result carries: the panic and the lines before the exit.
+FAIL_TAIL = 30
+PANIC = re.compile(r"panicked at|^thread '|assertion|^failures:|^---- |FAILED|error(\[E\d+\])?:")
+DIED = re.compile(r"(process didn't exit successfully): `(\S+).*?`\s*(\((?:signal|exit status)[^)]*\))\s*$")
+
+
+def failure_lines(code: int, text: str) -> list[str]:
+    """A failed run's cause, from its log: every panic and assertion line, then the log's last lines.
+    The log itself is an artifact uploaded at the end of the job, which a runner shut down
+    mid-job never reaches; these go into the job's own log as `LAB-FAIL` lines."""
+    if code == 0:
+        return []
+    lines = text.splitlines()
+    picked = [line for line in lines if PANIC.search(line)][:40]
+    tail = [line for line in lines[-FAIL_TAIL:] if line not in picked]
+    # cargo's "process didn't exit successfully: `rustc ...` (signal: 9, SIGKILL: kill)" is a
+    # several-KiB line whose cause sits at its end, past LOG_LINE (runs 46145570589, 46148652685).
+    died = [f"{m.group(1)}: {Path(m.group(2)).name} {m.group(3)}" for line in lines if (m := DIED.search(line))]
+    return [f"exit {code}" + (" (timed out)" if code == 124 else ""), *died, *picked, *tail]
+
+
 def cargo_env(args) -> dict:
     env = dict(os.environ)
     env.setdefault("CARGO_PROFILE_RELEASE_DEBUG", "line-tables-only")
+    # The shipping profile's thin LTO over one codegen unit makes the acpmux lib (and its test
+    # harness) one rustc whose peak outgrew a cmux-linux pool slot's MemoryMax: the kernel killed
+    # it 8 min in, no compiler error, both legs, two runs in a row (46145570589, 46148652685; the
+    # same build passed at 06:39Z, before the slots got a cap). The lab measures bytes, waits and
+    # memory at scale, not codegen, so its build skips LTO and splits the crate.
+    env.setdefault("CARGO_PROFILE_RELEASE_LTO", "off")
+    env.setdefault("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "16")
     if args.target_dir:
         env["CARGO_TARGET_DIR"] = args.target_dir
-    # The store refuses a state folder under a writable, non-sticky shared folder: a private TMPDIR.
-    tmp = Path(args.out) / "tmp"
+    env["TMPDIR"] = str(private_tmp(Path(args.out)))
+    return env
+
+
+def ancestor_refused(path: Path) -> str | None:
+    """Why acpmux's private store would refuse a state folder under `path`, by the rule of its
+    `validate_private_state_ancestors` (config.rs): every ancestor is this user's or root's, and a
+    writable one is sticky. None when it would take it."""
+    uid = os.getuid()
+    for p in [path, *path.parents, *path.resolve().parents]:
+        st = p.lstat()
+        if st.st_uid not in (uid, 0):
+            return f"{p} is owned by uid {st.st_uid}, not {uid} or root"
+        if p.is_dir() and st.st_mode & 0o022 and not st.st_mode & 0o1000:
+            return f"{p} is a non-sticky writable folder"
+    return None
+
+
+def private_tmp(out: Path) -> Path:
+    """A private TMPDIR the store takes. Under the run's out folder when its ancestors pass; a
+    shared self-hosted runner puts the workspace under another user's home (runner28 in
+    /home/runner/work), which the store refuses, so then a private folder in /tmp."""
+    tmp = out / "tmp"
     tmp.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp.chmod(0o700)
-    env["TMPDIR"] = str(tmp)
-    return env
+    why = ancestor_refused(tmp)
+    if why is None:
+        return tmp
+    import tempfile
+
+    tmp = Path(tempfile.mkdtemp(prefix="degenerate-lab-", dir="/tmp"))
+    print(f"[lab] TMPDIR {tmp}: {why}", file=sys.stderr, flush=True)
+    return tmp
 
 
 def missing(path: Path, what: str) -> str | None:
     """Why a part cannot run on this tree: its harness is not in it yet (lane W0's, cmux#41882, #41833)."""
     return None if path.exists() else f"{what} is not in this tree ({path.relative_to(ROOT)})"
+
+
+# `cmux-tui/Cargo.toml` pins `codegen-units = 1` per package (`[profile.release.package.acpmux]`,
+# cmux-tui-core, cmux-tui), and a package override beats `CARGO_PROFILE_RELEASE_CODEGEN_UNITS`:
+# with the environment's 16 set, rustc still built the acpmux test library as one unit and the
+# slot's MemoryMax killed it 8 min in (signal 9, chat-x0.02-idle, run 46174754908). A `--config`
+# on the command line beats the manifest's package overrides, so these split those crates too.
+SPLIT_PACKAGES = ("acpmux", "cmux-tui-core", "cmux-tui")
+
+
+def split_units() -> list[str]:
+    """`--config` arguments giving each of [`SPLIT_PACKAGES`] the lab build's 16 codegen units."""
+    out = []
+    for package in SPLIT_PACKAGES:
+        out += ["--config", f'profile.release.package."{package}".codegen-units=16']
+    return out
+
+
+def cargo_test(args, part: str) -> list[str]:
+    """The `cargo test` a cargo part runs, up to its harness arguments."""
+    cargo = ["cargo", *split_units(), "test", "-p", "acpmux", "--release"]
+    if part == "daemon":
+        features = ["--features", "dhat-heap"] if args.heap else []
+        return [*cargo, *features, "--test", "god_daemon"]
+    return [*cargo, "--lib", "stress::god_chat"]
+
+
+def prebuild(args, part: str, out_root: Path) -> dict | None:
+    """Builds `part`'s test binary before any load starts and outside its run's timeout. A cold
+    release build of acpmux on a loaded runner took most of the hour `--timeout` gives one run, so
+    the nightly's x1 jobs died at exit 124 still compiling, the god run never started. The run
+    after this finds the build fresh (same command, same env) and its timeout times the test."""
+    if part not in ("daemon", "chat"):
+        return None
+    out = out_root / f"{part}-build"
+    out.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    # Two jobs: rustc's codegen units and the lib/test crates take jobserver tokens, so this bounds
+    # the build's peak under a pool slot's MemoryMax; with all cores the base-merged acpmux lib was
+    # SIGKILLed mid-build on both legs (run 46180367461). Fingerprints ignore the job count, so the
+    # timed run still finds this build fresh.
+    env = cargo_env(args)
+    env.setdefault("CARGO_BUILD_JOBS", str(args.build_jobs))
+    code, text = run_logged([*cargo_test(args, part), "--no-run"], env, TUI, out / "build.log",
+                            args.build_timeout)
+    log(f"{part} build: exit {code} in {time.monotonic() - started:.0f}s")
+    if code == 0:
+        return None
+    return {"part": part, "scale": 0, "load": "build", "exit": code, "failure": failure_lines(code, text)}
 
 
 def part_daemon(args, scale: float, load: str, out: Path) -> dict:
@@ -176,10 +303,9 @@ def part_daemon(args, scale: float, load: str, out: Path) -> dict:
     env.update({"ACPMUX_GOD_SHAPES": "small,god", "ACPMUX_GOD_SCALE": str(min(scale, 1.0)),
                 "ACPMUX_GOD_CHURN_SECS": str(args.churn), "ACPMUX_GOD_FLAP_SECS": str(args.flap),
                 "ACPMUX_GOD_STREAMS": str(args.streams)})
-    features = ["--features", "dhat-heap"] if args.heap else []
     if args.heap:
         env["ACPMUX_GOD_DHAT"] = "1"
-    cmd = ["cargo", "test", "-p", "acpmux", "--release", *features, "--test", "god_daemon", "--", "--ignored", "--nocapture"]
+    cmd = [*cargo_test(args, "daemon"), "--", "--ignored", "--nocapture"]
     perf = start_perf_watch(args, out) if args.profile else None
     code, text = run_logged(cmd, env, TUI, out / "daemon.log", args.timeout)
     if perf:
@@ -189,7 +315,7 @@ def part_daemon(args, scale: float, load: str, out: Path) -> dict:
     churn = [json.loads(m) for m in re.findall(r"^CHURN (\{.*\})$", text, re.M)]
     return {"part": "daemon", "scale": scale, "load": load, "exit": code, "runs": runs,
             "ratio": json.loads(ratio[-1]) if ratio else None, "churnSamples": churn,
-            "perf": perf.detail if perf else None}
+            "perf": perf.detail if perf else None, "failure": failure_lines(code, text)}
 
 
 def part_chat(args, scale: float, load: str, out: Path) -> dict:
@@ -198,10 +324,11 @@ def part_chat(args, scale: float, load: str, out: Path) -> dict:
         return {"part": "chat", "scale": scale, "load": load, "exit": 0, "skipped": why}
     env = cargo_env(args)
     env["ACPMUX_STRESS_GOD_MB"] = str(max(8, int(1024 * scale)))
-    cmd = ["cargo", "test", "-p", "acpmux", "--release", "--lib", "stress::god_chat", "--", "--ignored", "--nocapture"]
+    cmd = [*cargo_test(args, "chat"), "--", "--ignored", "--nocapture"]
     code, text = run_logged(cmd, env, TUI, out / "chat.log", args.timeout)
     rows = [line for line in text.splitlines() if line.startswith("STRESS")]
-    return {"part": "chat", "scale": scale, "load": load, "exit": code, "stress": rows}
+    return {"part": "chat", "scale": scale, "load": load, "exit": code, "stress": rows,
+            "failure": failure_lines(code, text)}
 
 
 def part_webview(args, scale: float, load: str, out: Path) -> dict:
@@ -210,9 +337,10 @@ def part_webview(args, scale: float, load: str, out: Path) -> dict:
     cmd = [bun, "bench/degenerate-chat-frames.bench.ts", "--tps", args.tps, "--out", str(report)]
     if args.profile:
         cmd += ["--trace", str(out / "traces")]
-    code, _ = run_logged(cmd, dict(os.environ), WEBVIEWS, out / "webview.log", args.timeout)
+    code, text = run_logged(cmd, dict(os.environ), WEBVIEWS, out / "webview.log", args.timeout)
     data = json.loads(report.read_text()) if report.exists() else None
-    return {"part": "webview", "scale": scale, "load": load, "exit": code, "report": data}
+    return {"part": "webview", "scale": scale, "load": load, "exit": code, "report": data,
+            "failure": failure_lines(code, text)}
 
 
 def part_fixtures(args, scale: float, out: Path) -> dict:
@@ -330,14 +458,78 @@ def run_part(args, part: str, scale: float, load: str, out_root: Path) -> list[d
         if held and phase == load:
             r["loadDetail"] = r_load
         (out / "result.json").write_text(json.dumps(r, indent=1))
+        print_result(r)
         results.append(r)
     return results
 
 
+# A CI log cuts a line at 400 characters; the rows go out under that.
+LOG_LINE = 380
+
+
+def result_lines(r: dict) -> list[str]:
+    """`r` as `LAB-RESULT` lines a log keeps whole: a run cut before its artifacts upload (a runner
+    shut down mid-matrix, as every nightly to 2026-11-25 was) still leaves each finished phase's rows."""
+    head = {k: r.get(k) for k in ("part", "scale", "load", "exit", "skipped") if r.get(k) is not None}
+    rows = [*(r.get("runs") or []), *([r["ratio"]] if r.get("ratio") else []), *(r.get("churnSamples") or []),
+            *(r.get("stress") or [])]
+    if r.get("part") == "webview" and r.get("report"):
+        rows.extend(r["report"].get("rows") or [])
+    lines = []
+    for row in rows or [{}]:
+        text = json.dumps({**head, "row": row}, separators=(",", ":"))
+        while len(text) > LOG_LINE:
+            lines.append("LAB-RESULT+ " + text[:LOG_LINE])
+            text = text[LOG_LINE:]
+        lines.append("LAB-RESULT " + text)
+    tag = f"LAB-FAIL {r.get('part')} x{r.get('scale', 0):g} {r.get('load')}: "
+    for line in r.get("failure") or []:
+        lines.append((tag + line)[:LOG_LINE])
+    return lines
+
+
+def print_result(r: dict) -> None:
+    for line in result_lines(r):
+        print(line, flush=True)
+
+
+def plan(preset: dict) -> list[dict]:
+    """The matrix as separate CI jobs, one per part, scale and load (a loaded run's `recovered`
+    phase stays in its job). Run serially it was about four hours, and every nightly's one job was
+    shut down before it ended (the 2026-11-25 23:18Z run was cut at 83 min, still at 0.1x)."""
+    jobs = [{"part": "fixtures", "scale": s, "load": "idle"} for s in preset["scales"]]
+    for part in ("daemon", "chat", "webview"):
+        for scale in (preset["scales"] if part != "webview" else preset["scales"][:1]):
+            jobs += [{"part": part, "scale": scale, "load": load} for load in preset["loads"]]
+    for j in jobs:
+        j["name"] = f"{j['part']}-x{j['scale']:g}-{j['load']}"
+    return jobs
+
+
+def merge(dirs: list[str], out_root: Path) -> list[dict]:
+    """Every job's `results.json` under `dirs`, in plan order, as one run's."""
+    results: list[dict] = []
+    for d in dirs:
+        for f in sorted(Path(d).rglob("results.json")):
+            results.extend(json.loads(f.read_text()))
+    order = {"fixtures": 0, "daemon": 1, "chat": 2, "webview": 3}
+    results.sort(key=lambda r: (order.get(r.get("part"), 9), r.get("scale", 0)))
+    return results
+
+
+def write_outputs(results: list[dict], out_root: Path) -> None:
+    rows = god_small_rows(results)
+    (out_root / "results.json").write_text(json.dumps(results, indent=1))
+    (out_root / "god-small.json").write_text(json.dumps({"rows": rows}, indent=1))
+    (out_root / "summary.md").write_text(summary_md(results, rows))
+    print((out_root / "summary.md").read_text())
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["matrix", "fixtures", "daemon", "chat", "webview"])
-    ap.add_argument("--out", required=True)
+    ap.add_argument("command", choices=["matrix", "fixtures", "daemon", "chat", "webview", "plan", "merge"])
+    ap.add_argument("dirs", nargs="*", help="merge: folders holding each job's results.json")
+    ap.add_argument("--out", help="output folder (every command but plan)")
     ap.add_argument("--preset", choices=sorted(PRESETS), default="nightly")
     ap.add_argument("--scale", type=float, action="append", help="scales (repeatable); default: the preset's")
     ap.add_argument("--load", action="append", choices=["idle", "cpu", "mem"], help="loads (repeatable); default: the preset's")
@@ -352,16 +544,31 @@ def main() -> int:
     ap.add_argument("--fixtures", default=os.environ.get("DEGENERATE_LAB_FIXTURES", "/tmp/degenerate-lab-fixtures"))
     ap.add_argument("--target-dir", default=os.environ.get("CARGO_TARGET_DIR"))
     ap.add_argument("--timeout", type=int, default=3600, help="seconds any one run may take")
-    args = ap.parse_args()
+    ap.add_argument("--build-timeout", type=int, default=3600, help="seconds a part's test build may take")
+    ap.add_argument("--build-jobs", type=int, default=2, help="cargo jobs a part's test build may use")
+    args = ap.parse_intermixed_args()
     # acpmux refuses a state folder under a group- or world-writable one, and tempfile folders take the umask.
     os.umask(0o022)
     preset = PRESETS[args.preset]
+    if args.command == "plan":
+        print(json.dumps({"include": plan(preset)}, separators=(",", ":")))
+        return 0
+    if not args.out:
+        ap.error("--out is required")
     scales = args.scale or preset["scales"]
     loads = args.load or preset["loads"]
     args.churn = preset["churn"] if args.churn is None else args.churn
     args.tps = args.tps or preset["tps"]
     out_root = Path(args.out)
     out_root.mkdir(parents=True, exist_ok=True)
+    if args.command == "merge":
+        results = merge(args.dirs, out_root)
+        write_outputs(results, out_root)
+        for r in results:
+            for line in result_lines(r):
+                if line.startswith("LAB-FAIL"):
+                    print(line)
+        return 0 if results and all(r.get("exit", 0) == 0 for r in results) else 1
     Path(args.fixtures).mkdir(parents=True, exist_ok=True)
 
     parts = ["daemon", "chat", "webview"] if args.command == "matrix" else [args.command]
@@ -370,14 +577,14 @@ def main() -> int:
         for scale in scales:
             results.append(part_fixtures(args, scale, out_root))
     for part in (p for p in parts if p != "fixtures"):
+        if failed := prebuild(args, part, out_root):
+            print_result(failed)
+            results.append(failed)
+            continue
         for scale in (scales if part != "webview" else scales[:1]):
             for load in loads:
                 results.extend(run_part(args, part, scale, load, out_root))
-    rows = god_small_rows(results)
-    (out_root / "results.json").write_text(json.dumps(results, indent=1))
-    (out_root / "god-small.json").write_text(json.dumps({"rows": rows}, indent=1))
-    (out_root / "summary.md").write_text(summary_md(results, rows))
-    print((out_root / "summary.md").read_text())
+    write_outputs(results, out_root)
     return 0 if all(r.get("exit", 0) == 0 for r in results) else 1
 
 

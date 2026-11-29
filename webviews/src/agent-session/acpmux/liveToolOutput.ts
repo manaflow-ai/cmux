@@ -17,6 +17,7 @@ import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "./model";
 import { outputShapesRows } from "./conversation/toolGroups";
 import { stripAnsi } from "./conversation/toolOutputModel";
 import { oneRowChangeFrom } from "./rowChanges";
+import { settledRead, whenSettled } from "./paneSettle";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
@@ -39,8 +40,10 @@ let seq = 0;
 let epoch = 0;
 
 function notify(id: string): void {
-  const set = listeners.get(id);
-  if (set) for (const listener of set) listener();
+  whenSettled(`tool:${id}`, () => {
+    const set = listeners.get(id);
+    if (set) for (const listener of set) listener();
+  });
 }
 
 export const liveToolOutput = {
@@ -118,7 +121,7 @@ export function useLiveToolRow(row: AcpmuxRow, active: boolean): AcpmuxRow {
   const read = useMemo(
     () =>
       ids.length
-        ? () => {
+        ? settledRead(() => {
             // An entry counts only while the row holds the output it moved on from.
             let newest = 0;
             for (const item of items!) {
@@ -126,7 +129,7 @@ export function useLiveToolRow(row: AcpmuxRow, active: boolean): AcpmuxRow {
               if (entry && entry.drawn === item.tool!.output) newest = Math.max(newest, entry.seq);
             }
             return newest;
-          }
+          })
         : zero,
     [ids, items],
   );
@@ -345,12 +348,49 @@ function sameExcept(previous: object, next: object, except: ReadonlySet<string>)
   return count === 0;
 }
 
+/// The streamed record kinds `connection` names while the link is up (direct.ts `emitInFrame`).
+const STREAMED: ReadonlySet<string> = new Set([
+  "tool_call",
+  "tool_call_update",
+  "agent_thought_chunk",
+  "agent_message_chunk",
+  // A subagent's progress (claude_stdio task_progress, acpmux subagent_progress): 23 records a replay
+  // window under load whose only change was this name (bench replay-under-load RENDERS=1).
+  "claude.system.task_progress",
+  "subagent_progress",
+]);
+
 /// Every field of the two snapshots is the same object, except `rows`.
 export function sameButRows(drawn: AcpmuxSnapshot, next: AcpmuxSnapshot): boolean {
   const before = drawn as unknown as Record<string, unknown>;
   const after = next as unknown as Record<string, unknown>;
   const keys = Object.keys(after);
   if (keys.length !== Object.keys(before).length) return false;
-  for (const key of keys) if (key !== "rows" && !Object.is(before[key], after[key])) return false;
+  for (const key of keys) {
+    if (key === "rows") continue;
+    if (Object.is(before[key], after[key])) continue;
+    // `direct.ts` projects this metadata from its settled view on every snapshot. The wrapper
+    // object is new each time, while `lastSeq` and `forkSeqs` remain the same. Treat that
+    // value-equivalent projection as unchanged so row-local streams stay on their fast path.
+    if (key === "settled" && sameSettled(before[key], after[key])) continue;
+    // `connection` is why the client emitted: the link's state, or the kind of the streamed
+    // record that moved a row (direct.ts `emitInFrame(event.kind)`). A run of calls alternates
+    // "tool_call" and "tool_call_update", so one record to the next it read as a change and every
+    // row-local bypass fell through. Two streamed record kinds are the same link state: only the
+    // link states (model.ts) change what the pane draws.
+    if (key === "connection" && STREAMED.has(before[key] as string) && STREAMED.has(after[key] as string)) continue;
+    return false;
+  }
   return true;
+}
+
+function sameSettled(before: unknown, after: unknown): boolean {
+  if (!before || !after || typeof before !== "object" || typeof after !== "object") return false;
+  const left = before as { lastSeq?: unknown; forkSeqs?: unknown };
+  const right = after as { lastSeq?: unknown; forkSeqs?: unknown };
+  if (left.lastSeq !== right.lastSeq || left.forkSeqs === right.forkSeqs) return left.lastSeq === right.lastSeq;
+  const leftSeqs = left.forkSeqs;
+  const rightSeqs = right.forkSeqs;
+  if (!Array.isArray(leftSeqs) || !Array.isArray(rightSeqs)) return false;
+  return leftSeqs.length === rightSeqs.length && leftSeqs.every((value, index) => value === rightSeqs[index]);
 }

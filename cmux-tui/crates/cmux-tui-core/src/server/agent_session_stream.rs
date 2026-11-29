@@ -173,6 +173,8 @@ pub(super) fn connect_and_attach(
         permissions: Mutex::default(),
         prompts: Mutex::default(),
         children: Mutex::default(),
+        person: !read_only && super::super::activity::is_chat_person(&mux, client),
+        echo_key: NEXT_ECHO_KEY.fetch_add(1, Ordering::Relaxed),
     });
     if attachment.author.is_none()
         && let Ok(watched) = &watched
@@ -208,6 +210,11 @@ pub(super) fn connect_and_attach(
     }
     let replied = ok(&writer, id, page);
     drop(shared);
+    // A person's chat attached: a new attach whose first echo the Cloud agent times
+    // (`activity::ECHO_CAPABILITY`), as a person's terminal attach is.
+    if replied && attachment.person {
+        mux.activity.note_chat_attach();
+    }
     {
         // The held notifications go out after the reply, in order, before
         // any later one (the reader waits on this lock meanwhile).
@@ -225,6 +232,9 @@ pub(super) fn connect_and_attach(
         attachment.end(None);
     }
 }
+
+/// Each attachment's key in the daemon's echo marks.
+static NEXT_ECHO_KEY: AtomicU64 = AtomicU64::new(0);
 
 /// `page` with at most [`MAX_PAGE_BYTES`] of records: a newest-first page
 /// drops its oldest records, a forward page its newest; `hasMore` then says
@@ -371,6 +381,8 @@ pub(super) fn deliver(attachment: &Attachment, inbound: Inbound) {
             // overflow text), and the client replays from what it holds.
             if attachment.writer.send_stream(&event, &attachment.outbound).is_err() {
                 attachment.end_unsent();
+            } else {
+                attachment.note_streamed();
             }
         }
         "_acpmux/permission_pending" if same_session => {
@@ -401,10 +413,9 @@ pub(super) fn deliver(attachment: &Attachment, inbound: Inbound) {
             }
         }
         // Who is in the chat: acpmux sends the whole set on every change, to a client that asked.
-        // Not to a teammate yet: the set names who else has the chat open.
-        "_acpmux/presence"
-            if same_session && attachment.author.is_none() && attachment.wants_presence() =>
-        {
+        // To a teammate only when its bind asked for presence (`labs.chatMultiplayer`): the set
+        // names who else has the chat open.
+        "_acpmux/presence" if same_session && attachment.hears_presence() => {
             let event = json!({"event": "agent-session-presence", "surface": attachment.surface, "presence": params});
             if attachment.writer.send_stream(&event, &attachment.outbound).is_err() {
                 attachment.end_unsent();
@@ -424,31 +435,5 @@ pub(super) fn deliver(attachment: &Attachment, inbound: Inbound) {
 }
 
 #[cfg(test)]
-mod draft_tests {
-    use super::*;
-
-    #[test]
-    fn a_teammate_page_keeps_every_record_but_drafts() {
-        let page = json!({"events": [{"seq": 1, "kind": "user_message"},
-            {"seq": 2, "kind": "composer", "msg": {"text": "secret"}}, {"seq": 3, "kind": "queued"}]});
-        let kept = without_drafts(page);
-        let seqs: Vec<u64> =
-            kept["events"].as_array().unwrap().iter().map(|e| e["seq"].as_u64().unwrap()).collect();
-        assert_eq!(seqs, vec![1, 3]);
-        assert!(is_draft(&json!({"kind": "composer"})));
-        let page = json!({"events": [], "session": {"sessionId": "s", "name": "chat",
-            "status": "running", "cwd": "/Users/owner/secret", "parentId": "p", "startedBy": "p",
-            "spawnedBy": "p", "children": 2, "tags": {"lane": "x"}, "tools": [{"name": "Bash"}],
-            "rules": true, "mcpServers": [], "pullRequests": ["https://example.com/1"],
-            "agentSessionId": "thread", "peer": "other", "turn": {"turnId": "t"}}});
-        let session = &without_drafts(page)["session"];
-        assert_eq!(
-            session,
-            &json!({"sessionId": "s", "name": "chat", "status": "running", "turn": {"turnId": "t"}})
-        );
-        assert!(!is_draft(&json!({"kind": "user_message"})));
-        let page = json!({"events": [], "presence": {"sessionId": "s", "participants": [
-            {"id": "tailnet:other@example.com", "name": "Other"}]}});
-        assert_eq!(without_drafts(page), json!({"events": []}), "no one's presence");
-    }
-}
+#[path = "agent_session_stream_draft_tests.rs"]
+mod draft_tests;
