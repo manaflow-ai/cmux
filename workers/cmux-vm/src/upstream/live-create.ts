@@ -7,7 +7,7 @@ import { upstreamIdOf } from "../proofs/tenant-owns-resource.ts";
 import { vmImageEvidenceOf } from "../proofs/vm-image.ts";
 import { initialNetworkBody } from "./initial-network.ts";
 import { makeUpstreamHttp, type CallTrail } from "./live-http.ts";
-import { CREATE_EDGE_RULE_MISSING, CREATE_EDGE_RULE_PENDING, CREATE_QUEUE_FULL, resourceFloorsReached, UpstreamError, UpstreamVm, type SizeRequest, type UpstreamClientService } from "./client.ts";
+import { CREATE_EDGE_RULE_MISSING, CREATE_EDGE_RULE_PENDING, CREATE_PAST_DEADLINE, CREATE_QUEUE_FULL, resourceFloorsReached, UpstreamError, UpstreamVm, type SizeRequest, type UpstreamClientService } from "./client.ts";
 import type { UpstreamConfig } from "./live.ts";
 import { pendingVmCreationEvidenceOf, cancellingVmCreationEvidenceOf, type VmCreationEvidence } from "../proofs/vm-creation.ts";
 import { upstreamName } from "./naming.ts";
@@ -109,7 +109,7 @@ export const admitSend = (admission: CreateAdmissionClient | undefined, holder: 
           phases["admission"] = outcome.reason;
           phases["admitRetryAfterMs"] = Math.round(outcome.retryAfterMs);
         }
-        return Effect.fail(new UpstreamError({ operation: CREATE_QUEUE_FULL, status: null }));
+        return Effect.fail(new UpstreamError({ operation: outcome.reason === "past_deadline" ? CREATE_PAST_DEADLINE : CREATE_QUEUE_FULL, status: null }));
       },
     }),
   );
