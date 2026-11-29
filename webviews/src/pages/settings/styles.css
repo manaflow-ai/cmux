@@ -63,8 +63,17 @@ select {
 }
 
 :disabled {
-  opacity: 0.5;
+  /* The design system's disabled level (controls.css): at 0.5 a disabled button's label read 2.2:1 on Rose Pine
+     Dawn's paper, under the 2.5:1 a disabled control holds; 0.6 reads 2.7:1. */
+  opacity: var(--ds-disabled-opacity, 0.6);
   cursor: default;
+}
+
+/* The fieldset that disables a card's row controls while a change is in flight (cardWindow.ts
+   cardBusy, ProviderAccounts' BusyControls): no box of its own, so the rows and controls in it lay
+   out as its parent's children. */
+.card-busy {
+  display: contents;
 }
 
 .icon {
@@ -2434,10 +2443,25 @@ mark {
   background: var(--accent-soft);
   font-size: var(--density-body);
   white-space: nowrap;
+  /* A tab gives up width before its neighbour is cut off: the label ends in an ellipsis. */
+  min-width: 0;
+}
+
+/* The sample labels grow with the density while the tile does not, so a label that no longer fits
+   ends in an ellipsis instead of being cut mid-letter by the tile's edge. */
+.density-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .density-tab:not([data-on]) {
   background: transparent;
+}
+
+/* The selected tab keeps its short label whole; the tab after it is the one that gives up width. */
+.density-tab[data-on] {
+  flex: none;
 }
 
 .density-list {
@@ -3523,18 +3547,6 @@ button.menu-disclosure {
   visibility: hidden;
 }
 
-:root[data-reduce-transparency] .models-dialog-backdrop {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  .models-dialog-backdrop {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-}
-
 .models-dialog-content,
 .models-form {
   display: grid;
@@ -4144,6 +4156,12 @@ button.menu-disclosure {
   text-align: left;
 }
 
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS OVER A PICTURE): a tile's name read 3.9:1 on the busy picture. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .font-tile {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing);
+}
+
 .font-tile[data-on] {
   border-color: var(--text);
 }
@@ -4593,6 +4611,13 @@ button.menu-disclosure {
   border-color: var(--border);
   background: var(--accent-soft);
   color: var(--text);
+}
+
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS OVER A PICTURE): a picked slot read #fff on #868686; it lays the field's underlay under its fill. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .ui-button.row-layout-slot[aria-pressed="true"] {
+  background:
+    linear-gradient(var(--accent-soft), var(--accent-soft)),
+    var(--ui-input-glass-underlay);
 }
 
 .row-layout-slot-check {
