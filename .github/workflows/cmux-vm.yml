@@ -1528,7 +1528,10 @@ jobs:
                 rolled_back: ($rollback == "pushed"),
                 rollback: (if $outcome != "rollback" then null else {result: (if $rollback == "" then "failed" else $rollback end), commit: $rollback_sha, at: $now} end)}' \
               | bash images/cmux-vm/image-roll-record.sh "$ROLL" || echo "::warning title=Image roll record::the record was not written"
-            case "$OUTCOME" in green|superseded) exit 0 ;; esac
+            # retry: the deploy was skipped (an unrelated red), the settle dispatched another and it started (a failed
+            # dispatch is rollback_failed above). Nothing is broken yet, so no "rollback: failed" error or issue comment
+            # (run 46253957860 said "rollback: failed" with no rollback tried), as the rollback branch's verified|retry.
+            case "$OUTCOME" in green|superseded|retry) exit 0 ;; esac
             what="${IMAGE} was not green in production (${seen}); rollback: ${ROLLBACK:-failed}"
           else
             jq -n --arg now "$now" --arg run "$RUN_URL" --arg commit "$GITHUB_SHA" --arg deploy "$DEPLOY" --arg product "${PRODUCT:-}" \
