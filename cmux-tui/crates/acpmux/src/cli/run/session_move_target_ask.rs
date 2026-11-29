@@ -51,9 +51,10 @@ pub(super) fn manifest(id: &str, info: &Value) -> Value {
     }
     // The env names its first start had that it does not carry, and its preset: the target
     // names those a start there would lack (RFD 0181 B7, `session_manifest::env_to_ask`).
-    if let Some(env) = info.get("manifestEnv").filter(|e| e["names"].is_array()) {
-        manifest.set("env", env["names"].clone());
-        if let Some(preset) = env["preset"].as_str() {
+    let env = info.get("manifestEnv");
+    if let Some(names) = env.and_then(|e| e.get("names")).filter(|n| n.is_array()) {
+        manifest.set("env", names.clone());
+        if let Some(preset) = env.and_then(|e| e.get("preset")).and_then(Value::as_str) {
             manifest.set("preset", json!(preset));
         }
     }
@@ -91,8 +92,9 @@ pub(super) async fn ask(
 
 /// The preflight answer's `envLacking` names.
 fn lacking(answer: &Value) -> Vec<String> {
-    answer["envLacking"]
-        .as_array()
+    answer
+        .get("envLacking")
+        .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
         .unwrap_or_default()
 }
