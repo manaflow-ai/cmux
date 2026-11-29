@@ -27,6 +27,7 @@ enum EgressHosts {
         "app.slack.com",
         "auth.kimi.ai",
         "auth.kimi.com",
+        "auth.openai.com",
         "auth.x.ai",
         "avatars.githubusercontent.com",
         "calendar.google.com",
