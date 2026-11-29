@@ -109,7 +109,13 @@ async function until(check: () => boolean, what: string, within = 15_000) {
 async function mountRebuilt(answering: () => boolean, pending = false) {
   const { WORKED_SESSION } = await import("../src/agent-session/acpmux/mockFixture");
   Object.assign(dom.window, { __cmuxRestoredChat: WORKED_SESSION, __cmuxChatSnapshot: null });
-  const ready = { protocolVersion: 1, transport: "mock", sessionId: WORKED_SESSION, sessionMustExist: true, machineName: "Mac" };
+  const ready = {
+    protocolVersion: 1,
+    transport: "mock",
+    sessionId: WORKED_SESSION,
+    sessionMustExist: true,
+    machineName: "Mac",
+  };
   const stalled = {
     code: "host_unavailable",
     message: "The agent service did not answer in time.",

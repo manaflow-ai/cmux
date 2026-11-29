@@ -6,7 +6,9 @@ import { importWithDom } from "../../../test/support/importWithDom";
 
 const { SWAP_HANDOFF_KEY } = await importWithDom(() => import("../../pages/shared/swapHandoff"));
 const { drawnAwayScript } = await importWithDom(() => import("../../../test/support/drawnAwayScript"));
-const { installHiddenRebuild, LAST_REBUILD_KEY, noteWireFrame, resetHiddenRebuild } = await importWithDom(() => import("./hiddenRebuild"));
+const { installHiddenRebuild, LAST_REBUILD_KEY, noteWireFrame, resetHiddenRebuild } = await importWithDom(
+  () => import("./hiddenRebuild"),
+);
 
 const page = (body = "") => {
   const view = new JSDOM(`<!doctype html><head></head><body>${body}</body>`, {

@@ -13,7 +13,9 @@ import type { AttachmentIntakeOptions } from "../src/agent-session/acpmux/compos
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { useAttachmentIntake } = await importWithDom(() => import("../src/agent-session/acpmux/composer/attachmentIntakeModel"));
+const { useAttachmentIntake } = await importWithDom(
+  () => import("../src/agent-session/acpmux/composer/attachmentIntakeModel"),
+);
 const { shownForDrop } = await importWithDom(() => import("../src/agent-session/acpmux/composer/dropOverlayState"));
 
 const scope = globalThis as Record<string, unknown>;

@@ -174,4 +174,3 @@ test("a spare that took a chat acpmux does not answer for says it opens that cha
   expect(opening(), "the opening line left with the rows").toBeNull();
   expect(showsNewChat()).toBe(false);
 }, 60_000);
-
