@@ -27,6 +27,9 @@ ONLY_IN_BIN = {
     ("dependencies", "", "cmux-tui-lib"),
     ("dev-dependencies", "", "cmux-tui-test-modules"),
     ("dependencies", "", "cmux-build-identity"),
+    # The musl allocator is the binary's (#[global_allocator] in src/bin/cmux-tui.rs, #67625); the lib
+    # compiles cmux-tui/src but not src/bin, so it has no use for it.
+    ("dependencies", 'cfg(all(target_os = "linux", target_env = "musl"))', "mimalloc"),
 }
 TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 
@@ -50,13 +53,18 @@ def main() -> int:
     except (OSError, tomllib.TOMLDecodeError) as err:
         print(f"check-cmux-tui-lib-deps: cannot read the manifests: {err}", file=sys.stderr)
         return 2
-    missing = sorted(set(bin_deps) - set(lib_deps) - ONLY_IN_BIN)
+    # A lib entry with no target covers the binary's entry of the same table under any target: the lib
+    # builds it everywhere the binary does (cmux-live-sync: cfg(unix) in cmux-tui, plain in the lib, #63887).
+    covered = {(t, target, n) for (t, target, n) in bin_deps if target and (t, "", n) in lib_deps}
+    missing = sorted(set(bin_deps) - set(lib_deps) - ONLY_IN_BIN - covered)
     for table, target, name in missing:
         where = f"[target.{target!r}.{table}]" if target else f"[{table}]"
         print(f"::error file=cmux-tui/crates/cmux-tui-lib/Cargo.toml::{name} is in cmux-tui's {where} "
               f"but not cmux-tui-lib's; cmux-tui-lib compiles cmux-tui/src, add it there too")
-    short = sorted((key, bin_deps[key] - lib_deps[key]) for key in set(bin_deps) & set(lib_deps)
-                   if bin_deps[key] - lib_deps[key])
+    def lib_of(key):
+        return lib_deps.get(key, lib_deps.get((key[0], "", key[2])))
+    short = sorted((key, bin_deps[key] - lib_of(key)) for key in (set(bin_deps) & set(lib_deps)) | covered
+                   if bin_deps[key] - lib_of(key))
     for (table, target, name), features in short:
         where = f"[target.{target!r}.{table}]" if target else f"[{table}]"
         print(f"::error file=cmux-tui/crates/cmux-tui-lib/Cargo.toml::{name} in cmux-tui's {where} turns on "
