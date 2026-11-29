@@ -305,7 +305,7 @@ extension CloudWait {
     }
 
     /// A start's failure as Rust's `wait::StartFailure` reads it.
-    private struct StartFailure: Encodable {
+    struct StartFailure: Encodable {
         var kind: String, code: Int32?, what: String?, reason: String?
         init(_ error: any Error) {
             reason = nil
