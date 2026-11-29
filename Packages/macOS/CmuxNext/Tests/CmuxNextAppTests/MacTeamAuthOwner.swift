@@ -37,8 +37,8 @@ actor MacTeamAuthOwner: InstallAuthTransport {
             guard bearer == "test-session" else { throw Failure.invalidRequest }
             if body["op"] as? String == "user.ensure" { return try reply(["ok": true, "value": ["id": user, "stack_user_id": "stack_1"]]) }
             guard body["op"] as? String == "install.register", let params = body["params"] as? [String: Any],
-                  let jwk = params["public_jwk"] as? [String: String], let x = jwk["x"].flatMap(Self.base64URL),
-                  let y = jwk["y"].flatMap(Self.base64URL) else { throw Failure.invalidRequest }
+                  let jwk = params["public_jwk"] as? [String: String], let x = jwk["x"].flatMap({ Self.base64URL($0) }),
+                  let y = jwk["y"].flatMap({ Self.base64URL($0) }) else { throw Failure.invalidRequest }
             let point = Data([4]) + x + y
             if refusesKnownKeys, !knownKeys.insert(point).inserted {
                 return try reply(["ok": false, "error": ["code": "validation.invalid", "message": "this public key is already registered"]])
@@ -59,7 +59,7 @@ actor MacTeamAuthOwner: InstallAuthTransport {
         }
         guard path == "/v1/auth/token", let nonce = body["nonce"] as? String,
               let context = contexts.removeValue(forKey: nonce), body["install"] as? String == context.install,
-              let key = keys[context.install], let signature = (body["signature"] as? String).flatMap(Self.base64URL) else { throw Failure.invalidRequest }
+              let key = keys[context.install], let signature = (body["signature"] as? String).flatMap({ Self.base64URL($0) }) else { throw Failure.invalidRequest }
         let proof = signature.count == 64 ? try P256.Signing.ECDSASignature(rawRepresentation: signature) : try P256.Signing.ECDSASignature(derRepresentation: signature)
         guard key.isValidSignature(proof, for: Data((context.prefix + nonce).utf8)) else { throw Failure.invalidRequest }
         if let team = context.team, denied.contains(team) { return try reply(["code": "auth.forbidden"], status: 403) }
