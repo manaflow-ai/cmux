@@ -16,6 +16,7 @@
 import path from "node:path";
 import { chromium, type Page } from "playwright";
 import { servePane } from "./composer-arms";
+import { devHighlightWorker } from "../test/support/devHighlightWorker";
 import {
   addRenderCountProbe,
   formatRenderCounts,
@@ -163,7 +164,9 @@ export async function roundTrip(
   const turns = options.turns ?? TURNS;
   const steps = options.steps ?? STEPS;
   const step = options.step ?? STEP;
-  const port = await servePane(webviews, { unminified: true }, releases);
+  // The pane served over http starts no highlight worker (usesHighlightWorker): Pierre's own worker stands in,
+  // so code cards highlight as in the app and `plain` counts frames a card drew before its highlight.
+  const port = await servePane(webviews, { unminified: true, plugins: [devHighlightWorker()] }, releases);
   const browser = await chromium.launch({ headless: true });
   releases.push(() => browser.close());
   const page = await (await browser.newContext({ viewport: { width: 1200, height: 800 } })).newPage();
