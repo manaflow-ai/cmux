@@ -86,8 +86,9 @@ fn nullable_results_are_marked_and_nulling_one_breaks_readers() {
 #[test]
 fn an_enum_with_a_catch_all_value_stays_an_enum() {
     // schemars writes `#[serde(other)] Other` beside the named values as `oneOf[enum, const]`
-    // (HereDeviceKind, #67458): the same string enum on the wire, one value wider.
-    let old = ir(p(json!({})), r());
+    // (HereDeviceKind, #67458): the same string enum on the wire, with the same values.
+    let mut old = ir(p(json!({})), r());
+    old["types"]["R"]["properties"]["state"]["enum"] = json!(["on", "off", "other"]);
     let mut new = old.clone();
     new["types"]["R"]["properties"]["state"] = json!({ "oneOf": [
         { "enum": ["on", "off"], "type": "string" },
