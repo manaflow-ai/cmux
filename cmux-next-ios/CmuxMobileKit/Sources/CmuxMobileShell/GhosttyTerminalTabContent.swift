@@ -499,7 +499,9 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
                 guard let indicator else { return }
                 if case .offline = state { indicator.update(offline: true); continue }
                 indicator.update(offline: false)
-                if case .reattaching = state { indicator.update(reattaching: true) } else { indicator.update(reattaching: false) }
+                // Any outage (a reattach, a first connect, a failure) says so in
+                // the pill past the quiet bound: the page has no status row.
+                indicator.update(reattaching: !state.isAttached)
             }
         }
     }
@@ -534,17 +536,16 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     }
 
     /// A read (no host is created): the tab's pill says "Reattaching…" (or
-    /// "Connecting…", "Can't connect", "Mac offline") only once its outage has
-    /// lasted `QuietStatusGate.threshold`; before that the tab shows its last
-    /// frame and says nothing. The only place a terminal tab shows its
-    /// connection: no row by the composer (Leo, 2026-11-17: "The reconnect
-    /// takes an extra line").
+    /// "Connecting…", "Can't connect") while its outage has lasted
+    /// `QuietStatusGate.threshold` or more, "Mac offline" at once. The only
+    /// place a terminal tab shows its connection: no row by the composer
+    /// (Leo, 2026-11-17: "The reconnect takes an extra line").
     func statusSubtitle(for tab: WorkspaceTab) -> String? {
         let indicator = indicator(tab.id)
-        guard indicator.isShown else { return nil }
         let model = hosts[tab.id]?.model
         // With the saved copy's age: "Mac offline · updated 3 min ago" (Leo, 2026-11-25).
         if indicator.isOffline { return model?.offlineSubtitle(String(localized: "Mac offline")) ?? String(localized: "Mac offline") }
+        guard indicator.isShown else { return nil }
         return model.flatMap { $0.offlineSubtitle($0.connectionState.pillSubtitle) } ?? "Reattaching…"
     }
 

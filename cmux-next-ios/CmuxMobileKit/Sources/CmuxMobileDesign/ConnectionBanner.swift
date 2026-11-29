@@ -37,14 +37,13 @@ public struct ConnectionBannerState: Sendable, Hashable {
         return showsSpinner ? String(localized: "Reconnecting to \(macName)…") : String(localized: "\(macName) is offline")
     }
 
-    /// A redial past the quiet bound. No link path posts it any more (the chip waits out the bound and
-    /// then says Offline); it stays for the flap-dismissal rule's spinner window and its tests.
     public static func reconnecting(to mac: String, identity: String? = nil) -> Self { Self(symbol: nil, showsSpinner: true, text: "Reconnecting…", identity: identity ?? mac, chipKind: .reconnecting, macName: mac) }
     /// This iPhone has no network. No Retry: there is nothing to retry until the network comes
     /// back, and then the links redial by themselves (`LiveCoordinator.networkPathChanged`).
     public static let offline = Self(symbol: "wifi.slash", showsSpinner: false, text: "Offline", chipKind: .offline)
-    /// Presence says the Mac is offline (asleep, cmux quit): known, so it shows at once.
     public static func macOffline(_ mac: String, identity: String? = nil) -> Self { Self(symbol: "moon.zzz", showsSpinner: false, text: "Offline", identity: identity ?? mac, chipKind: .macOffline, macName: mac) }
+    public static let connected = Self(symbol: "checkmark", showsSpinner: false, text: "Connected")
+    public static func connecting(to mac: String, identity: String? = nil) -> Self { Self(symbol: nil, showsSpinner: true, text: "Reconnecting…", identity: identity ?? mac, chipKind: .reconnecting, macName: mac) }
     /// The account's session was revoked: nothing reconnects until the person
     /// signs in again, which the banner's one button starts.
     // retry-prompt-ok: signing in again is the person's step; nothing reconnects without it
