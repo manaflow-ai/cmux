@@ -9,7 +9,9 @@
 //! (a NaN on the left passes through), so a value crosses the FFI and back
 //! bit for bit.
 
-use cmux_motion::{SpringParameters, advance_spring};
+/// The spring parameters the ghost takes, re-exported for the C ABI.
+pub use cmux_motion::SpringParameters;
+use cmux_motion::advance_spring;
 
 /// A screen-space rect (bottom-left origin).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
