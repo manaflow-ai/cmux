@@ -46,10 +46,7 @@ fn scan_finds_the_build_two_folders_down_and_plans_its_runs() {
         .runs
         .iter()
         .map(|r| {
-            (
-                r.executable.file_name().unwrap().to_string_lossy().into_owned(),
-                r.arguments.clone(),
-            )
+            (r.executable.file_name().unwrap().to_string_lossy().into_owned(), r.arguments.clone())
         })
         .collect();
     assert_eq!(
@@ -106,9 +103,8 @@ fn scan_without_the_build_is_none_and_no_executable_means_no_app_runs() {
 
 #[test]
 fn describe_exit_reads_a_helpers_255_as_loaded() {
-    let helper = Path::new(
-        "/A.app/Contents/Frameworks/A Helper (GPU).app/Contents/MacOS/A Helper (GPU)",
-    );
+    let helper =
+        Path::new("/A.app/Contents/Frameworks/A Helper (GPU).app/Contents/MacOS/A Helper (GPU)");
     assert_eq!(describe_exit(helper, 255), "exit 255 (framework loaded)");
     assert_eq!(describe_exit(helper, 1), "exit 1");
     assert_eq!(describe_exit(Path::new("/A.app/Contents/MacOS/A"), 255), "exit 255");
