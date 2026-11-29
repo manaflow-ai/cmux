@@ -634,7 +634,7 @@ class WorkflowTest(unittest.TestCase):
         hosted = job["steps"][0]
         self.assertIn("hosted Mac", hosted["name"])
         self.assertIn("startsWith(runner.name, 'blacksmith')", hosted["if"])
-        self.assertIn("CI_IOS_FAST_SPARSE_CHECKOUT", hosted["if"])
+        self.assertIn("vars.CI_IOS_FAST_SPARSE_CHECKOUT) == '1'", hosted["if"])
         self.assertEqual(owned["if"], "${{ !(" + hosted["if"][4:-3] + ") }}")
         self.assertEqual(hosted["with"]["filter"], "blob:none")
         self.assertEqual(hosted["with"]["sparse-checkout"].split(), ["/*", "!/cmux-next-ios/verify/"])

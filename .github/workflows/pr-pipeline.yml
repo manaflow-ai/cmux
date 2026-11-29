@@ -1040,9 +1040,10 @@ jobs:
       # (about 490 of 1,451 MB, PNG and MP4 proof media) and no build input reads it: ios_fast_verdict.py plans
       # nothing for a verify/ change. So a hosted Mac fetches blobless and leaves it out; ios-fast-verdict-seed.yml
       # checks out the same way, so the seed's recorded directory listings match. An owned Mac reuses one
-      # workspace across every job, so it keeps the full checkout. CI_IOS_FAST_SPARSE_CHECKOUT=0 turns this off.
+      # workspace across every job, so it keeps the full checkout. Off unless CI_IOS_FAST_SPARSE_CHECKOUT=1: measured slower,
+      # 85 and 91 s (runs 46202123221, 46203614708) against 64 s full (46196460406), as the checkout fetches blobs lazily.
       - name: Checkout the merge commit (hosted Mac, without verify/ media)
-        if: ${{ format('{0}', vars.CI_IOS_FAST_SPARSE_CHECKOUT) != '0' && (startsWith(runner.name, 'blacksmith') || runner.environment == 'github-hosted') }}
+        if: ${{ format('{0}', vars.CI_IOS_FAST_SPARSE_CHECKOUT) == '1' && (startsWith(runner.name, 'blacksmith') || runner.environment == 'github-hosted') }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ inputs.ref }}
@@ -1055,7 +1056,7 @@ jobs:
             !/cmux-next-ios/verify/
           sparse-checkout-cone-mode: false
       - name: Checkout the merge commit
-        if: ${{ !(format('{0}', vars.CI_IOS_FAST_SPARSE_CHECKOUT) != '0' && (startsWith(runner.name, 'blacksmith') || runner.environment == 'github-hosted')) }}
+        if: ${{ !(format('{0}', vars.CI_IOS_FAST_SPARSE_CHECKOUT) == '1' && (startsWith(runner.name, 'blacksmith') || runner.environment == 'github-hosted')) }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ inputs.ref }}
