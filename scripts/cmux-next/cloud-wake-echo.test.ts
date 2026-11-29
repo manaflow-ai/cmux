@@ -225,6 +225,11 @@ test("a pause held shows a gap of the hold since the arm; run 46176743563 cycle 
   // Run 46208581520 (120 s hold): the guest ran again 3.4 s after it stopped; the probe names the flow that got data then.
   const woken = JSON.stringify({ resumed_wall: armedAt + 3_000, wall_gap: 3_362, woke_by: [{ peer: "10.0.0.1:443", proc: 'users:(("cmuxd",pid=7,fd=9))', rcv_after_resume_ms: -40 }] });
   expect(pauseHeld(woken, armedAt, 119_500)).toContain('data in at the resume: 10.0.0.1:443 users:(("cmuxd",pid=7,fd=9)) -40 ms');
+  // The sniffer's line for that resume: an inbound packet ahead of the guest's first send is the waker.
+  const sniffed = JSON.stringify({ resumed_wall: armedAt + 3_100, gap_ms: 3_300, pkts: [[0, "in", "tcp 1.2.3.4:443>10.0.0.2:5000 len 60 P eth0"], [1, "out", "tcp 10.0.0.2:5000>1.2.3.4:443 len 52 eth0"]] });
+  expect(pauseHeld([woken, sniffed].join("\n"), armedAt, 119_500)).toContain("in before any out: tcp 1.2.3.4:443>10.0.0.2:5000 len 60 P eth0");
+  const own = JSON.stringify({ resumed_wall: armedAt + 3_100, gap_ms: 3_300, pkts: [[0, "out", "tcp 10.0.0.2:5000>169.254.169.254:80 len 60 S eth0"]] });
+  expect(pauseHeld([woken, own].join("\n"), armedAt, 119_500)).toContain("none in before the guest's first send");
 });
 
 test("no-wake cycles do not count toward the failure streak; a long run of them still stops", () => {
