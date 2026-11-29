@@ -137,7 +137,9 @@ pub(super) async fn queue(
     let target = match crate::hub::inbox::address_of_shown(&target) {
         Some(address) if hub.resolve(&target).is_err() => {
             let address = address.to_owned();
-            request["sessionId"] = json!(address);
+            if let Some(slot) = request.get_mut("sessionId") {
+                *slot = json!(address);
+            }
             address
         }
         _ => target,

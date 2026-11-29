@@ -158,14 +158,14 @@ impl Hub {
                 tracing::warn!(delivery = %d.id, "a dead letter was not written: {e}");
             }
         }
-        tracing::warn!(delivery = %d.id, target = %d.target, reason = %entry["reason"], "bounced");
+        let reason = entry.get("reason").and_then(Value::as_str).unwrap_or("failed");
+        tracing::warn!(delivery = %d.id, target = %d.target, reason, "bounced");
         let Some(session) = d.caller.as_deref().and_then(|c| self.session_get(c)) else { return };
         let notice = json!({
             "sender": "acpmux",
             "severity": "warn",
             "title": format!("your message to {} was not delivered", d.target),
         });
-        let reason = entry["reason"].as_str().unwrap_or("failed");
         let listed = self.listed_as(&d.target);
         let asked = d.relay_post.as_ref().map(|post| &post.to);
         let body = format!(
@@ -173,7 +173,7 @@ impl Hub {
             d.target,
             d.id,
             advice(reason, &d.target, asked, listed.as_deref()),
-            entry["text"].as_str().unwrap_or_default(),
+            entry.get("text").and_then(Value::as_str).unwrap_or_default(),
         );
         let text = crate::prompt_provenance::notice_text(&notice, &body);
         let mut provenance = crate::prompt_provenance::notice(&notice, &session.id);
