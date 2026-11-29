@@ -98,7 +98,6 @@ async function until(check: () => boolean, what: string, within = 15_000) {
   expect(check(), what).toBe(true);
 }
 
-
 const newTab = { template: "default", cwd: "/tmp/stalled-project", projects: ["/tmp/stalled-project"] };
 const painted: unknown[] = [];
 
@@ -173,4 +172,3 @@ test("a spare that took a chat acpmux does not answer for says it opens that cha
   expect(opening(), "the opening line left with the rows").toBeNull();
   expect(showsNewChat()).toBe(false);
 }, 60_000);
-
