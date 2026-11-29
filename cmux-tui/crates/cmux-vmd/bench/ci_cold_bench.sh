@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run cold_bench.py end to end on one Linux runner with /dev/kvm, sudo and docker (a cmux-ci runner):
-#   cmux-ci test --timeout 60 --artifact /tmp/cold-bench-out -- bash cmux-tui/crates/cmux-vmd/bench/ci_cold_bench.sh
+#   cmux-ci test --timeout 80 --artifact /tmp/cold-bench-out -- bash cmux-tui/crates/cmux-vmd/bench/ci_cold_bench.sh
 # The store is a LOCAL STAND-IN: MinIO on loopback, not R2 (the numbers say so). "Another host" is a second
 # cmux-vmd on a fresh, empty --root started after the first one stops: nothing local survives, only the store.
 # Two daemons cannot run side by side on one host (slots share netns names), so A stops before B starts.
@@ -8,7 +8,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../../../.." && pwd)"
-OUT="${OUT:-/tmp/cold-bench-out}"; WORK="$(mktemp -d /tmp/cold-bench.XXXXXX)"
+OUT="${OUT:-${FAST_CHECKS_OUT:-/tmp/cold-bench-out}}"; WORK="$(mktemp -d /tmp/cold-bench.XXXXXX)"
 mkdir -p "$OUT"
 N="${N:-20}"; MEM_MIB="${MEM_MIB:-2048}"; DIRTY_MIB="${DIRTY_MIB:-1024}"
 pid=""; ctr="cold-bench-minio-$$"
@@ -27,7 +27,8 @@ t0=$(date +%s)
 (cd "$repo/cmux-tui" && cargo build --release -q -p cmux-vmd --bin cmux-vmd --bin cmux-vmd-guest)
 echo "build_s=$(( $(date +%s) - t0 ))"
 bins="$WORK/bins"; mkdir -p "$bins"
-cp "$repo/cmux-tui/target/release/cmux-vmd" "$repo/cmux-tui/target/release/cmux-vmd-guest" "$bins/"
+tdir="$(cd "$repo/cmux-tui" && cargo metadata --format-version 1 --no-deps | jq -r .target_directory)"
+cp "$tdir/release/cmux-vmd" "$tdir/release/cmux-vmd-guest" "$bins/"
 
 echo "== guest image (Firecracker CI ubuntu-24.04 + cmux-vmd-guest, the host-artifacts.sh recipe)"
 curl -fsSL --retry 5 -o "$WORK/ubuntu.squashfs" \
