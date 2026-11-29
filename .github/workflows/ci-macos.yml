@@ -1737,6 +1737,8 @@ jobs:
         if: ${{ !cancelled() && steps.detect-node.outputs.found == 'false' }}
         shell: bash
         continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 22.23.4 || true
 
       - name: Install node (runner image has none)
@@ -1749,6 +1751,8 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - name: Set up Bun for Pi extension dispatch regression
