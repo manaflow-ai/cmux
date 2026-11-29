@@ -270,13 +270,18 @@ test("an idle page with more kept chats than it keeps folded folds each once, th
   earlier.client.close();
   const { client } = await connect(daemon, A);
   const folds: string[] = [];
-  const stop = client.onWarmed((warmed) => folds.push(warmed.sessionId));
+  let fourth: () => void = () => undefined;
+  const folded = new Promise<void>((resolve) => (fourth = resolve));
+  const stop = client.onWarmed((warmed) => {
+    folds.push(warmed.sessionId);
+    if (folds.length === 4) fourth();
+  });
   try {
-    // ends: 40 checks of 50 ms, past the idle slots of every chat listed
-    for (let check = 0; check < 40; check += 1) await new Promise((resolve) => setTimeout(resolve, 50));
-    // Six chats it could fold, four it keeps: four folds, each a different chat, then none.
+    await folded;
+    // Six chats it could fold, four it keeps: four folds, each a different chat, and none is left to
+    // fold (before, the fifth evicted the first, which came back as the next to fold, forever).
     expect(new Set(folds).size).toBe(4);
-    expect(folds.length).toBe(4);
+    expect((client as unknown as { nextToWarm(): string | undefined }).nextToWarm()).toBeUndefined();
   } finally {
     stop();
     client.close();
