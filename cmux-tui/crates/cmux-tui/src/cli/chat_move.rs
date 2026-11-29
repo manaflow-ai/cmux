@@ -132,7 +132,15 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     };
     let mut command = Command::new(executable);
     command.arg0("cmux");
-    let command = joined::acp_command(command, &refs);
+    let mut command = joined::acp_command(command, &refs);
+    // The chat runs in the acpmux the app's chats use (`agent.acpmux`), which `chat new` starts
+    // it in; where that is not the one `cmux acp` reaches from here (a side copy's long HOME, a
+    // Chief turn's own home), the move asks the app's. Asking the other one found no chat
+    // there, started a daemon of its own and failed with a bare "Permission denied (os error
+    // 13)" (chat-move readback runs 46238963454, 46240282204, 46241551416).
+    if let Some(socket) = super::agents::chat::app_acpmux(&global) {
+        command.env("ACPMUX_SOCKET", socket);
+    }
     match joined::run_acp(command, &refs, None, MOVE_DEADLINE) {
         Ok(value) => Some(wire::print_local_success(&value, global.output)),
         Err(error) => Some(wire::print_local_error(&error, global.output, 1)),

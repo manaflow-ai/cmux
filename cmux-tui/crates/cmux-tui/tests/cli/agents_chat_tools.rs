@@ -1031,6 +1031,18 @@ fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
     assert_eq!(code, Some(0), "{state}");
     assert_eq!(state["result"]["chat"], started.as_str(), "{state}");
 
+    // `chat move` asks the acpmux the chat runs in, the app's, not the caller's own (none
+    // listens there): a chat started here reads local (chat-move readback run 46238963454).
+    let output =
+        chief().args(["chat", "move", &started, "--on", "local", "--json"]).output().unwrap();
+    let moved: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|_| {
+        json!({"stdout": String::from_utf8_lossy(&output.stdout),
+               "stderr": String::from_utf8_lossy(&output.stderr)})
+    });
+    assert_eq!(output.status.code(), Some(0), "{moved}");
+    let status = moved.get("result").unwrap_or(&moved)["status"].clone();
+    assert_eq!(status, "already", "{moved}");
+
     let (code, sent) = chat_json(chief(), &["send", &started, "--", "and one more"]);
     assert_eq!(code, Some(0), "{sent}");
     assert_eq!(sent["result"]["state"], "delivered", "{sent}");
