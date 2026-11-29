@@ -976,6 +976,40 @@ cargo test --locked -p cmux-mobile-link --test wire_lockstep || rc=1
 exit "$rc"
 '''
 
+# cmux-tui-spec.yml's api-compat job is Tier A of pull_request_skip, so a pull request into feat-cmux-next
+# never ran it and the snapshots went stale on the base instead: #65208 added record-notification-delivery to
+# spec/sdk-schema.json without spec/api-compat.surface.json, and api-compat was red on feat-cmux-next until
+# #65700 refreshed it. Seven base commits from 2026-11-22 to 11-28 refreshed a snapshot whose inputs they did
+# not touch. The base autofix's window repairs at most one run per window, so it is a backstop, not the gate.
+# The checker builds one crate (serde, serde_json): about 20 s cold, 4 s warm. This runs the same two commands
+# on the pull request that changes the snapshot's inputs, so the stale surface fails there.
+[step.api-compat-surface]
+job = "linux"
+timeout = 600
+title = "daemon and acpmux protocol compat snapshots are current"
+about = "api-compat-check and api-compat-check --acpmux: every protocol break has a compat rule and spec/api-compat.surface.json and acpmux-abi.surface.json match the committed schema"
+needs = ["rust"]
+inputs = [
+  "cmux-tui/spec/sdk-schema.json",
+  "cmux-tui/spec/api-compat.json",
+  "cmux-tui/spec/api-compat-fixtures.json",
+  "cmux-tui/spec/api-compat.surface.json",
+  "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
+  "cmux-tui/crates/acpmux/spec/acpmux-abi.compat.json",
+  "cmux-tui/crates/acpmux/spec/acpmux-abi.surface.json",
+  "cmux-tui/crates/cmux-api-compat/**",
+]
+ignore = [
+  "cmux-tui/crates/cmux-api-compat/**/*.md",
+]
+run = '''
+rc=0
+cd cmux-tui
+cargo run --locked -q -p cmux-api-compat --bin api-compat-check || rc=1
+cargo run --locked -q -p cmux-api-compat --bin api-compat-check -- --acpmux || rc=1
+exit "$rc"
+'''
+
 # cmux-tui-windows-check (cargo check --target x86_64-pc-windows-gnu) runs only in the post-merge
 # batch, so a unix-only use in acpmux reached feat-cmux-next three times (batches 45693869119,
 # 45720080410, 45726394764; fixed forward by #54573). This names the same uses on the PR in seconds.
