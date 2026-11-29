@@ -139,5 +139,5 @@ pub(crate) fn current_thread_qos() -> u32 {
 }
 
 #[cfg(test)]
-#[path = "input_qos_from_app_tests.rs"]
+#[path = "input_qos_tests.rs"]
 mod from_app_tests;

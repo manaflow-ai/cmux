@@ -30,8 +30,8 @@ fn the_pruned_head_does_not_scan_a_large_cleanup_history() {
     db.execute_batch(PRUNED_RANGES_SCHEMA).unwrap();
     db.execute_batch(
         "WITH RECURSIVE n(i) AS (
-               VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < 100000
-             ) INSERT INTO journal_pruned_ranges SELECT i * 3, i * 3 + 1 FROM n;",
+           VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < 100000
+         ) INSERT INTO journal_pruned_ranges SELECT i * 3, i * 3 + 1 FROM n;",
     )
     .unwrap();
     let steps = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));

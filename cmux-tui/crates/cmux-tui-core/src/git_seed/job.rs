@@ -755,5 +755,5 @@ fn new_id() -> String {
 }
 
 #[cfg(test)]
-#[path = "job_wait_tests.rs"]
+#[path = "job_tests.rs"]
 mod wait_tests;

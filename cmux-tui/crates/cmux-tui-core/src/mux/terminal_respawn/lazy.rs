@@ -631,5 +631,5 @@ impl Mux {
 }
 
 #[cfg(test)]
-#[path = "lazy_setting_tests.rs"]
+#[path = "lazy_tests.rs"]
 mod setting_tests;

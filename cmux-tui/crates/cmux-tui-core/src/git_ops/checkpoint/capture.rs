@@ -649,5 +649,5 @@ fn os(path: &[u8]) -> OsString {
 }
 
 #[cfg(test)]
-#[path = "capture_index_lock_tests.rs"]
+#[path = "capture_tests.rs"]
 mod index_lock_tests;

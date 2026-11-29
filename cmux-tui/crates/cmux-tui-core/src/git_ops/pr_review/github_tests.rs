@@ -51,8 +51,8 @@ fn hunks_cover_their_lines_on_each_side() {
 #[test]
 fn splits_a_whole_diff_by_file() {
     let diff = "diff --git a/a.rs b/a.rs\nindex 1..2 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,3 @@\n x\n+y\n\
-                    diff --git a/old.rs b/new.rs\nsimilarity index 90%\n--- a/old.rs\n+++ b/new.rs\n@@ -5 +5 @@\n-a\n+b\n\
-                    diff --git a/gone.rs b/gone.rs\ndeleted file mode 100644\n--- a/gone.rs\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-a\n-b\n";
+                diff --git a/old.rs b/new.rs\nsimilarity index 90%\n--- a/old.rs\n+++ b/new.rs\n@@ -5 +5 @@\n-a\n+b\n\
+                diff --git a/gone.rs b/gone.rs\ndeleted file mode 100644\n--- a/gone.rs\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-a\n-b\n";
     let files = file_hunks(diff);
     assert_eq!(files.keys().collect::<Vec<_>>(), ["a.rs", "gone.rs", "new.rs"]);
     assert!(files["a.rs"].covers(Side::Additions, 1, 3));
@@ -65,8 +65,8 @@ fn splits_a_whole_diff_by_file() {
 #[test]
 fn reads_names_with_spaces_and_quoted_names() {
     let diff = "diff --git a/has space.txt b/has space.txt\n--- a/has space.txt\t\n+++ b/has space.txt\t\n@@ -1 +1 @@\n-a\n+b\n\
-                    diff --git \"a/q\\\"uote.txt\" \"b/q\\\"uote.txt\"\n--- \"a/q\\\"uote.txt\"\n+++ \"b/q\\\"uote.txt\"\n@@ -1 +1 @@\n-a\n+b\n\
-                    diff --git a/caf\\303\\251 b/caf\\303\\251\n--- \"a/caf\\303\\251\"\n+++ \"b/caf\\303\\251\"\n@@ -1 +1 @@\n-a\n+b\n";
+                diff --git \"a/q\\\"uote.txt\" \"b/q\\\"uote.txt\"\n--- \"a/q\\\"uote.txt\"\n+++ \"b/q\\\"uote.txt\"\n@@ -1 +1 @@\n-a\n+b\n\
+                diff --git a/caf\\303\\251 b/caf\\303\\251\n--- \"a/caf\\303\\251\"\n+++ \"b/caf\\303\\251\"\n@@ -1 +1 @@\n-a\n+b\n";
     let files = file_hunks(diff);
     assert_eq!(files.keys().collect::<Vec<_>>(), ["caf\u{e9}", "has space.txt", "q\"uote.txt"]);
 }
