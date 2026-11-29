@@ -283,7 +283,7 @@ import Testing
 
         // The page's ask runs once this test yields; the answer given now stays for it.
         answers.answer(true)
-        while CEFHostView.trackerStats.commitWaitsAnswered == before.commitWaitsAnswered { await Task.yield() }
+        await page.commitWait?.answerTask?.value // the wait's own answer, noted (review of 3b4cdacd: no spin)
         #expect(answers.asked == [CGSize(width: 880 * scale, height: 300 * scale)], "the page was not asked for its layout at the zoomed size")
         #expect(CEFHostView.trackerStats.commitWaitsAtBound == before.commitWaitsAtBound, "an answered layout is counted at its bound")
 
