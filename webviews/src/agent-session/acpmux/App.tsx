@@ -473,7 +473,7 @@ import {
   withAnswered,
 } from "./conversation/waitingAskStore";
 import { turnPreviewUrl, turnServedUrl } from "./conversation/previewUrl";
-import { canFork, forksAnyTurn, latestForkSeq, canForkTurn } from "./conversation/messageMenu";
+import { canFork, forksAnyTurn, forkRefusal, latestForkSeq, canForkTurn } from "./conversation/messageMenu";
 import { callChipHost } from "./chips/host";
 import { type SaveDocument } from "./conversation/ArtifactPanel";
 import { useArtifactCoversPane } from "./conversation/artifactPanelModel";
@@ -1811,6 +1811,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A turn end of the settled view acpmux opened the chat from stands in until the rows hold one
   // (cmuxterm-hq#9655): the fork is offered from the chat's first settled frame.
   const forkSeq = latestForkSeq(snapshot.rows) ?? newestSettledForkSeq(snapshot.settled);
+  /// Whether `/side` and `/fork` can fork the chat into a new tab where no side chat opens beside it:
+  /// Fork Conversation's rule (`forkRefusal`), a working chat as it is now and an idle one through its
+  /// latest finished turn (`forkSeq`: the settled view's turn end stands in, cmuxterm-hq#9655).
+  const tabForkable = forkRefusal(snapshot) !== "unavailable" && (snapshot.isWorking || forkSeq !== undefined);
   const forkAny = forksAnyTurn(snapshot);
   const tryAnotherApproachInFlight = useRef<Promise<void> | undefined>(undefined);
   // One machine rewind at a time: a second while one runs is refused, so its button says so.
@@ -6775,9 +6779,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   trayChat.current = shownSessionId;
   const trayEnters = shownSessionId !== undefined && trayAbsentIn.current === shownSessionId;
   // Absence counts only once the chat's own rows are read: a partial snapshot during a slow switch
-  // would make a tray it already had look new.
+  // would make a tray it already had look new. A tucked hat (the dock placement only) is also absent
+  // from the dock, so untucking it plays the same smooth entrance rather than snapping into place.
   // A subagent shown in place hides the chat's hat without its work ending: it counts as no absence.
-  if (!hasTray && snapshot.chatRead === true && shownSubagentId === undefined) trayAbsentIn.current = shownSessionId;
+  if (
+    (!hasTray || (trayTucked && trayPlacement === "tray")) &&
+    snapshot.chatRead === true &&
+    shownSubagentId === undefined
+  )
+    trayAbsentIn.current = shownSessionId;
   // A chat switch, a subagent shown in place or back, or the tray moving to another placement
   // (another host), is not the tray leaving: its kept copy goes before the frame paints.
   useLayoutEffect(() => settleTrayExit(), [shownSessionId, shownSubagentId, trayPlacement]);
@@ -7849,8 +7859,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (snapshot.sessionId && !quick) enabledCmuxActions.add("rename");
     if (!quick) enabledCmuxActions.add("cd");
     // /side and /fork (one action, cmux#65863) are listed in every started chat, whatever its
-    // fork state: a chat that cannot fork right now (no finished turn yet, reconnecting, Quick
-    // Chat's panel) says why when either is sent (cmuxCommandRefusal), instead of the menu
+    // fork state: a chat that cannot fork right now (no finished turn yet, reconnecting) says why
+    // when either is sent (cmuxCommandRefusal), instead of the menu
     // reading "No matching commands" for a command the person knows. A working chat forks as it
     // is now (#38042).
     if (snapshot.sessionId) enabledCmuxActions.add("side");
@@ -8531,6 +8541,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     summary: !fresh && !!snapshot.summary,
     sideFork: sideChatRefusal(snapshot, sidePlace, forkSeq),
     sideAvailable: !fresh && sidePlace !== undefined,
+    tabForkable: !fresh && tabForkable,
     canContinue: !fresh && canContinue,
     sideSessions: opensSideSessions,
     session: !fresh && !!snapshot.sessionId,
