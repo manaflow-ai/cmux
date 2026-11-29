@@ -29,12 +29,12 @@ import {
   shown,
   statusDueAt,
   statusWordsKey,
+  withPauseReason,
   worstLevel,
   type FooterFact,
   type HostRecovery,
   type StatusAction,
   type StatusItem,
-  withPauseReason,
 } from "./composerStatusModel";
 import { useHostRecovery } from "./composerStatusStore";
 import { relativeTime } from "./conversation/relativeTime";
