@@ -1,5 +1,5 @@
 import type { Env } from "../../env.ts"
-import type { MadeMachine, SandboxProvider } from "../../hand-providers.ts"
+import { probeOf, type MadeMachine, type SandboxProvider } from "../../hand-providers.ts"
 
 /**
  * Hand sandboxes on E2B (hand-providers.ts): the hands-only key HAND_E2B_API_KEY, the template
@@ -55,6 +55,8 @@ export const connectExitCode = (bytes: Uint8Array): number | null => {
 
 export const e2bHands: SandboxProvider = {
   id: "e2b",
+  keyVar: "HAND_E2B_API_KEY",
+  probe: async (env) => probeOf(await e2b(env, "GET", "/v2/sandboxes?limit=1")),
   ready: (env) => Boolean(env.HAND_E2B_API_KEY),
   canManage: (env) => Boolean(env.HAND_E2B_API_KEY),
   async create(env, input) {

@@ -1,5 +1,5 @@
 import type { Env } from "../../env.ts"
-import type { MadeMachine, SandboxProvider } from "../../hand-providers.ts"
+import { probeOf, type MadeMachine, type SandboxProvider } from "../../hand-providers.ts"
 import { freestyleCustomer } from "./customer.ts"
 import { freestyleIdleSeconds } from "../../auto-pause.ts"
 import { BACKGROUND_AFTER, settleBackground } from "./background.ts"
@@ -17,6 +17,8 @@ const freestyle = (env: Env, method: string, path: string, body?: unknown, ms = 
 /** Hand sandboxes on Freestyle (hand-providers.ts): only HAND_FREESTYLE_API_KEY and HAND_SANDBOX_SNAPSHOT. */
 export const freestyleHands: SandboxProvider = {
   id: "freestyle",
+  keyVar: "HAND_FREESTYLE_API_KEY",
+  probe: async (env) => probeOf(await freestyle(env, "GET", "/v5/vms?limit=1")),
   ready: (env) => Boolean(env.HAND_FREESTYLE_API_KEY && env.HAND_SANDBOX_SNAPSHOT),
   canManage: (env) => Boolean(env.HAND_FREESTYLE_API_KEY),
   async create(env, input) {

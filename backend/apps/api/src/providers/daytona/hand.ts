@@ -1,5 +1,5 @@
 import type { Env } from "../../env.ts"
-import type { MadeMachine, SandboxProvider } from "../../hand-providers.ts"
+import { probeOf, type MadeMachine, type SandboxProvider } from "../../hand-providers.ts"
 
 /**
  * Hand sandboxes on Daytona (hand-providers.ts): the hands-only key HAND_DAYTONA_API_KEY, an optional
@@ -39,6 +39,8 @@ const waitStarted = async (env: Env, id: string, boundMs: number, stepMs: number
 
 export const daytonaHands: SandboxProvider & { startStepMs: number } = {
   id: "daytona",
+  keyVar: "HAND_DAYTONA_API_KEY",
+  probe: async (env) => probeOf(await daytona(env, "GET", "/sandbox")),
   startStepMs: 2000,
   ready: (env) => Boolean(env.HAND_DAYTONA_API_KEY),
   canManage: (env) => Boolean(env.HAND_DAYTONA_API_KEY),
