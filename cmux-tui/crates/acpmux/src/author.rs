@@ -138,7 +138,8 @@ pub fn origin_refused() -> RpcError {
 
 /// The author of a `session/prompt`, checked before it runs here or goes to a peer
 /// (`server/peer_forward.rs`, where `mark_forwarded` drops the provenance): a prompt is a
-/// person's or another sender's (`_meta.acpmux.provenance`), never both.
+/// person's or another sender's (`_meta.acpmux.provenance`), never both, and under owner-only
+/// chats ([`owner_only_chats`]) a person's that would run unapproved is refused.
 pub fn of_prompt(params: &Value) -> Result<Option<Author>, RpcError> {
     let author = author(params)?;
     if author.is_some() && crate::prompt_provenance::present(params.pointer("/_meta/acpmux")) {
@@ -147,6 +148,8 @@ pub fn of_prompt(params: &Value) -> Result<Option<Author>, RpcError> {
             "a prompt names its author or a provenance, never both".into(),
         ));
     }
+    // Under AutoCloud only the owner drives their own sign-in ([`owner_login`]).
+    owner_login(author.as_ref())?;
     Ok(author)
 }
 
