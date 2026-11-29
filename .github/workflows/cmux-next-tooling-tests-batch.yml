@@ -299,6 +299,7 @@ jobs:
           python3 tests/test_cmux_next_fast_gates.py
           python3 tests/test_ci_entry_logs.py
           python3 tests/test_ci_check_huge_files.py
+          python3 tests/test_ci_check_test_struct_literals.py
           python3 tests/test_ci_palette_coverage_gate.py
 
       - name: A scheduled dispatch runs the whole Swift suite on the feat-cmux-next tip
@@ -450,6 +451,11 @@ jobs:
         id: tt-ios-sim-create
         if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-sim-create ')) }}
         run: python3 -I tests/test_ios_sim_create.py
+
+      - name: test ui= with no kit tests builds the app once, the UI tests' build-for-testing (ios_sim_one_build)
+        id: tt-ios-sim-one-build
+        if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-sim-one-build ')) }}
+        run: python3 -I tests/test_ios_sim_one_build.py
 
       - name: Fast gates run side by side; only the two bun gates share a lane (cmux_next_fast_gates.py)
         id: tt-fast-gates-lanes

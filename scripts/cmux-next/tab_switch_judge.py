@@ -47,8 +47,8 @@ SCHEMA = "tab-switch/v1"
 SCENARIOS = ("chat-long-return", "terminal-return", "chromium-return", "new-tab", "close-tab")
 # Beside the defaults (scenarios=all): a WebKit page's return, workspaces opened, switched and closed, and rapid
 # sequences whose animations retarget mid-flight (tab_switch_frames.py's docstring says what each drives).
-MORE_SCENARIOS = ("webkit-return", "new-workspace", "switch-workspace", "close-workspace", "rapid-open-5",
-                  "rapid-close-3", "open-while-close", "browser-split")
+MORE_SCENARIOS = ("webkit-return", "chat-chat-return", "new-workspace", "switch-workspace", "close-workspace",
+                  "rapid-open-5", "rapid-close-3", "open-while-close", "browser-split")
 ALL_SCENARIOS = SCENARIOS + MORE_SCENARIOS
 LOADS = ("idle", "cpu", "agents")
 

@@ -511,6 +511,7 @@ cmux agent worktree list                       # this machine's worktrees and th
 cmux agent ls --archived                       # archived chats, newest archive first, and who archived each
 cmux agent archive NAME OTHER                  # take chats off the lists (--json says what changed)
 cmux agent unarchive NAME                      # bring an archived chat back
+cmux agent restore NAME                        # an archived or deleted chat back, its log fetched again if offloaded
 cmux agent pr-wait 1234 --sha $(git rev-parse HEAD) --timeout 1800  # block until a PR's checks finish, one shared poller
 cmux agent ci wait run 45363996714 --timeout 1800  # wait for a workflow run (or `ci wait pr N`) at no quota while nothing changes
 ```
@@ -528,7 +529,8 @@ switch, remove, list; `account readiness` says which still need installing or a
 sign-in), `harness`, `capabilities`,
 `machine-auth`, `hand`, `share-host`, `router`, `web`, `board`, `attach`, `resume-here`,
 `stdio`, `cli-agent`, `uniichat-agent`, `pr-wait` and `ci` (wait on a pull request's checks or a
-workflow run with one shared poller), `scorecard` (tokens and steering per settled pull request),
+workflow run with one shared poller), `gh-read` (one GitHub read through that poller), `gh-write` (one GitHub write, metered with every other agent's here), `care`
+(keep this machine's disk under budget: `care status`, `care why`, `care clean`), `scorecard` (tokens and steering per settled pull request),
 `fetch` (one large download over parallel ranges), `channel` (named byte channels to an agent on
 another machine: `channel listen SERVICE`, `channel open PEER SERVICE`), `listen` (read a
 teammate's agent address while its grant lets you), `memory` (the memory mount shared by your machines, ~/.cmux/memory), `succeed`

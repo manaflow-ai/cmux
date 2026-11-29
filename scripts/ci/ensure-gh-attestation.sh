@@ -48,6 +48,10 @@ ensure_gh_attestation() {
   gh attestation verify --help >/dev/null 2>&1
 }
 
+# The job's deadline (JOB_END_EPOCH): no rate-limit wait sleeps into the runner's kill.
+[ -f "$(dirname "${BASH_SOURCE[0]}")/job_deadline.sh" ] && . "$(dirname "${BASH_SOURCE[0]}")/job_deadline.sh"
+type job_deadline_fits >/dev/null 2>&1 || job_deadline_fits() { return 0; }
+
 # gh_waiting_out_rate_limit ARGS...: `gh ARGS...`, run again after the reset when GitHub refuses it for
 # rate limit. A job's GITHUB_TOKEN shares one per-repository installation budget with every other workflow
 # of the repository; when it is spent, `gh attestation verify` fails "HTTP 403: API rate limit exceeded for
@@ -84,6 +88,10 @@ gh_waiting_out_rate_limit() {
     fi
     if (( now + wait - started > budget )); then
       echo "::error::gh $1 stayed rate-limited; the reset is ${wait}s away, past the ${budget}s wait (CMUX_GH_RATE_LIMIT_WAIT_S)" >&2
+      rm -f "$out" "$err"
+      return "$status"
+    fi
+    if ! job_deadline_fits "$wait" "gh $1" "$((now + wait))"; then
       rm -f "$out" "$err"
       return "$status"
     fi
