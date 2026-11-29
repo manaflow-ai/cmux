@@ -1581,6 +1581,23 @@ export function devboxSettleBeforeSnapshotCommand(): string {
 }
 
 /**
+ * The bake's Claude state reset, run in `clean` after the daemon is parked and
+ * before claude-onboarding seeds both homes again. It removes each home's
+ * `~/.claude.json` and the whole `~/.config/cmux/claude-team` dir. Anything
+ * the daemon ran during the bake can start Claude in team mode before that point:
+ * agent-auth.sh seeds the team config, then Claude rewrites it with ids
+ * unique to that one install (firstStartTime, machineID, userID), drops
+ * `theme`, and writes its own state beside it. claude-onboarding.py never
+ * overwrites a file that exists, so a file left here would ship in every
+ * clone (rebake 46248413354: the work user's team config had a machineID
+ * from 10:08:27, during the websocket smoke). Removing the dir resets that
+ * whole class of change, whichever daemon path starts Claude next.
+ */
+export function devboxClaudeBakeStateResetCommand(homes: readonly string[] = ["/root", DEVBOX_WORK_HOME]): string {
+  return `rm -f ${homes.map((h) => `${h}/.claude.json`).join(" ")} && rm -rf ${homes.map((h) => `${h}/.config/cmux/claude-team`).join(" ")}`;
+}
+
+/**
  * The seeded Claude team config (`<home>/.config/cmux/claude-team/.claude.json`,
  * claude-onboarding.py) is still the seed in every home: onboarding done, the
  * dark theme, "/" trusted, the placeholder key approved, mode 0600. A Claude

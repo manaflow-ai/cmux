@@ -126,8 +126,16 @@ const CHECKS: readonly string[] = [
   // Quiet resume (cmux-devbox-boot park/re-arm, build-devbox-freestyle.ts
   // "snapshot-resume-quiet"): this clone's resume killed no service by
   // watchdog, fired no parked housekeeping timer, printed no workqueue
-  // lockup, and scheduled the delayed re-arm (or already ran it).
-  "! journalctl -b --no-pager 2>/dev/null | grep -qE 'Watchdog timeout|workqueue lockup|Starting (logrotate|man-db|dpkg-db-backup)\\.service' && { [ ! -e /sys/module/workqueue/parameters/watchdog_thresh ] || [ \"$(cat /sys/module/workqueue/parameters/watchdog_thresh)\" = 0 ]; } && { systemctl list-timers --all --no-pager | grep -q cmux-housekeeping-rearm || [ \"$(systemctl show -p ServiceWatchdogs --value)\" = yes ]; } && echo snapshot-resume-quiet-ok",
+  // lockup, and scheduled the delayed re-arm (or already ran it). Each clause
+  // that fails prints its own name and what it saw (rebakes 46277568098 and
+  // 46288672116 failed here with exit=1 and no line saying which clause).
+  "m=\"$(journalctl -b --no-pager -o short-monotonic 2>/dev/null | grep -E 'Watchdog timeout|workqueue lockup|Starting (logrotate|man-db|dpkg-db-backup)\\.service' | head -20)\"; " +
+    "t=\"$(cat /sys/module/workqueue/parameters/watchdog_thresh 2>/dev/null || echo absent)\"; " +
+    "w=\"$(systemctl show -p ServiceWatchdogs --value)\"; " +
+    "if [ -n \"$m\" ]; then printf 'resume-journal-noisy:\\n%s\\n' \"$m\"; false; " +
+    "elif [ \"$t\" != absent ] && [ \"$t\" != 0 ]; then echo \"resume-watchdog-thresh=$t (want 0)\"; false; " +
+    "elif ! systemctl list-timers --all --no-pager | grep -q cmux-housekeeping-rearm && [ \"$w\" != yes ]; then echo \"resume-rearm-missing: no cmux-housekeeping-rearm timer and ServiceWatchdogs=$w\"; systemctl list-timers --all --no-pager | head -20; false; " +
+    "else echo snapshot-resume-quiet-ok; fi",
   // Chrome + managed policy + browser/computer-use drivers.
   "google-chrome-stable --version",
   "jq -e '.DefaultSearchProviderSearchURL | test(\"duckduckgo\")' /etc/opt/chrome/policies/managed/cmux.json >/dev/null && echo chrome-ddg-policy-ok",

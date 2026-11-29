@@ -106,7 +106,7 @@ class MergeCommitFixture(unittest.TestCase):
         output = self.temp / "github_output"
         output.write_text("")
         full = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "GH_LOG": str(self.gh_log),
-                "RUNNER_TEMP": str(self.temp), "GITHUB_OUTPUT": str(output), **env}
+                "RUNNER_TEMP": str(self.temp), "GH_TOKEN": "test-token", "GITHUB_OUTPUT": str(output), **env}
         result = subprocess.run(["bash", "-e", "-c", step(name)["run"]], cwd=self.clone, env=full,
                                 capture_output=True, text=True)
         outputs = dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)

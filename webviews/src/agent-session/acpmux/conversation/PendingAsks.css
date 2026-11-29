@@ -37,6 +37,12 @@
   font: inherit;
   cursor: default;
 }
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
+   OVER A PICTURE): Open's glyph read 2.78:1. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .acpmux-pending-ask__dismiss {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing);
+}
 /* A sub-session's Open (subagents/ChildAsk.tsx) carries an icon for the narrow line (cardFit.css). */
 .acpmux-pending-ask__actions > .acpmux-pending-ask__dismiss {
   display: inline-flex;

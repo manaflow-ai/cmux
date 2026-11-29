@@ -249,6 +249,7 @@ class CloudChatProofTests(unittest.TestCase):
 
             with patch.object(sys, "argv", argv), patch("subprocess.run", side_effect=run), \
                     patch.dict(os.environ, token_env), \
+                    patch.object(claude_login_cache, "probe", return_value=("ok", "HTTP 200")), \
                     patch("subprocess.Popen", side_effect=popen), \
                     patch.object(codex_chatgpt_import, "Import", FakeCodexImport), \
                     patch("time.monotonic", side_effect=lambda: clock), \
@@ -380,7 +381,8 @@ class CloudChatProofTests(unittest.TestCase):
                 code, evidence, calls = self.run_proof(backend_name=backend_name, grant=True, login="pass", cache=True)
                 self.assertEqual(code, 0, evidence)
                 self.assertEqual(evidence["claude_login"], {"consent_granted": True, "login": "pass", "cached": True,
-                                                             "connection": True})
+                                                             "connection": True,
+                                                             "rotation": ["slot 0 of 1 ok (HTTP 200)"]})
                 entries = [claude_login_cache.name("stack-user-1", "team-1"),
                            claude_login_cache.name("stack-user-1", None)]
                 self.assertEqual([words[3] for words in calls if words[:3] == ["cloud", "secret", "set"]], entries)
@@ -443,6 +445,19 @@ class CloudChatProofTests(unittest.TestCase):
         self.assertEqual(code, 0, evidence)
         self.assertEqual(evidence["codex_import"]["connection"]["kind"], "chatgpt-plan")
         self.assertIn("import codex chatgpt connection", [step["step"] for step in evidence["steps"]])
+
+    def test_a_codex_proof_never_picks_a_claude_login(self):
+        # Run 46278387862: the workflow passes --cache-claude-login to every agent, and the codex prod proof stopped at
+        # "pick claude login" (the shared Claude login spent, HTTP 429) before its Codex chat. Codex takes no Claude login.
+        spent = Mock(return_value=("spent", "HTTP 429"))
+        with patch.object(claude_login_cache, "pick", side_effect=lambda env, ask=None: ("", ["slot 0 of 1 spent (HTTP 429)"])) as pick, \
+                patch.object(claude_login_cache, "probe", spent):
+            code, evidence, calls = self.run_proof(agent="codex", grant=True, login="pass", cache=True)
+        self.assertEqual(code, 0, evidence)
+        pick.assert_not_called()
+        self.assertEqual(evidence["claude_login"]["cached"], False)
+        self.assertNotIn("pick claude login", [step["step"] for step in evidence["steps"]])
+        self.assertFalse(any(words[:3] == ["cloud", "secret", "set"] for words in calls))
 
     def test_a_refused_codex_import_fails_before_the_launch(self):
         code, evidence, calls = self.run_proof(agent="codex", codex_import={
