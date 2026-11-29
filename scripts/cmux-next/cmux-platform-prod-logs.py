@@ -507,11 +507,14 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  # cloud.rows.scan_large (cmux-platform#2511, AllRows.ts eachRow): the table a scan walked, rows it
                  # read and kept; its `at` frames are kept only as function names (scan_callers). cmux-platform#2546
                  # adds the call site (the shared `site` above) and the pages it read.
-                 "table": TOKEN, "rows": INT, "yielded": INT, "pages": INT}
+                 "table": TOKEN, "rows": INT, "yielded": INT, "pages": INT,
+                 # cloud.machine.exec_wake (cmux-platform#2791, CloudDO.ts execWake): the wake's budget, the machine's
+                 # status before and after, and where it ended (running, a refusal step, or timeout:STEP).
+                 "budget_ms": INT, "from": TOKEN, "to": TOKEN, "ended": TOKEN}
 # Booleans a kept line may keep, only as true or false (cloud.spare.gateway_read, cmux-platform#1629: what a spare
 # claim's gateway check read: the shared route, a gateway host here, and whether the team's creates lack a rule;
 # cloud.machine.start_overdue and power_overdue: whether the machine's create or call was still running).
-PUBLIC_BOOLS = ("lacks", "shared", "host", "create_running", "call_running", "recycled", "found")
+PUBLIC_BOOLS = ("lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok")
 
 # The step names a create or start trace marks (cmux-platform CloudCore.ts `trace.mark("...")`), each kept with its
 # ms. Any other name is dropped, so a step a newer platform adds prints nothing until it is listed here.
