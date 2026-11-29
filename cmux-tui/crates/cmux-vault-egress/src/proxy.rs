@@ -568,7 +568,7 @@ fn fill(
                 return Err(Box::new(status(
                     StatusCode::BAD_GATEWAY,
                     "a vault value is not a valid header value\n",
-                ));
+                )));
             };
             new.set_sensitive(true);
             rewritten.push((name.clone(), value.clone(), new));
