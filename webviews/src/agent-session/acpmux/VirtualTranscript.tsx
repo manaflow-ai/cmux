@@ -1087,7 +1087,11 @@ function TranscriptView({
   // Debug measurement (acpmuxPerf): off until the first debug call.
   const renderStart = acpmuxPerf.enabled ? performance.now() : 0;
   acpmuxPerf.span("vt.renders", 1);
-  if (acpmuxPerf.enabled) acpmuxPerf.render("transcript");
+  // Each render pass this body starts, a pass React then throws away (an interrupted transition) too:
+  // `transcript` (useCountedRender above) counts the commits. Both under one name counted every commit
+  // twice, so `transcript_per_stream_event` read 2.6 for a transcript that committed about 1.25 times a
+  // streamed event (composer-typing.bench.ts).
+  if (acpmuxPerf.enabled) acpmuxPerf.render("transcript:body");
   const scrollRef = useRef({ top: 0, delta: 0 });
   /// What the last committed render drew from the scroll offset (`scrollDrawsAt` below): a scroll
   /// frame whose offset draws the same skips the transcript's render (`scrollUnchanged`).
