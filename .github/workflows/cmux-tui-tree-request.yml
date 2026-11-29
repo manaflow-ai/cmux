@@ -264,7 +264,7 @@ jobs:
                   continue
                 fi
                 (( lookups-- > 0 )) || return 0
-                found="$(run_of "$c")"
+                found="$(run_of "$c")" || return 1
                 if [[ -n "$found" ]]; then
                   printf '%s\t%s\n' "$c" "$found"
                   return 0
