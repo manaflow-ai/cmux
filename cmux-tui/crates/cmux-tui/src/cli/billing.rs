@@ -207,10 +207,10 @@ pub(super) fn run(global: &GlobalArgs, invocation: Invocation) -> i32 {
 
 fn plan_name(id: &str) -> String {
     match id {
-        "pro" | "next_pro" => "Pro".into(),
-        "max" | "next_max" => "Max".into(),
+        "pro" => "Pro".into(),
+        "max" => "Max".into(),
         "team" => "Team".into(),
-        "go" | "plus" | "next_plus" => "Plus".into(),
+        "go" | "plus" => "Plus".into(),
         other => other.to_owned(),
     }
 }
@@ -252,9 +252,7 @@ fn status_text(value: &Value, messages: &BillingMessages) -> String {
         return messages.status_signed_out.to_owned();
     }
     let field = |key: &str| value.get(key).and_then(Value::as_str);
-    // `planId` is the legacy two-value field ("pro" for every paid plan, kept for old clients); the exact
-    // personal plan is `subscriptionPlanId`, so a Plus or Max subscriber is not shown as Pro.
-    let plan = field("subscriptionPlanId").or_else(|| field("planId")).unwrap_or("free");
+    let plan = field("planId").unwrap_or("free");
     let mut text = messages.status_plan.replace("{plan}", &plan_name(plan));
     if let Some(source) = field("billingSource").filter(|source| *source != "none") {
         text.push_str(&messages.status_source.replace("{source}", source));
