@@ -223,6 +223,19 @@ extension CEFSparePageSuites {
                 try await settle()
                 #expect(SpareSpy.loads.map(\.url) == [other.absoluteString], "only the user's own load")
             }
+            SpareSpy.reset()
+            do { // the browser closed before the thaw's answer: nothing loads into it, then or later
+                let (runtime, root) = try Rig.runtime()
+                defer { Rig.tearDown(runtime, root) }
+                runtime.usePageSpareWindow(profile: profile)
+                let pages = try #require(runtime.pageSpareWindow)
+                defer { pages.drop(runtime: runtime) }
+                _ = try Self.secondNewTab(runtime, pages, profile, placeholder: 101, commitBudget: budget)
+                runtime.handle(.beforeClose(browser: 101))
+                for _ in 0..<50 { await Task.yield() }
+                try await settle()
+                #expect(SpareSpy.loads.isEmpty, "a closed page loads nothing: \(SpareSpy.log)")
+            }
         }
 
         /// A page whose open ended before it joined (it closed): the window is the pages' spare again,

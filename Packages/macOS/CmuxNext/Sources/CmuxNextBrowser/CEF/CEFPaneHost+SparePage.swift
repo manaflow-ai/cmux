@@ -56,13 +56,16 @@ extension CEFPaneHost {
         // thaw and load more after `adoptedCommitBudget` (CMUX-1004)
         Task { @MainActor [weak self, weak tab] in
             _ = try? await thaw()
-            guard let self, let tab, tab.browserID == browser, !tab.isClosed, !url.isEmpty, tab.navigation == navigation else { return }
+            // Still this tab's live browser: a thaw that failed because the browser closed meanwhile loads nothing.
+            guard let self, let tab, self.runtime.tabsByBrowser[browser] === tab, tab.browserID == browser, !tab.isClosed,
+                  !url.isEmpty, tab.navigation == navigation else { return }
             self.runtime.shim?.loadURL(browser, url)
             // The safety net: a first navigation that never committed loads once more, so the worst case is a slow
             // open, never an empty tab. Once only, never after a commit, never over another address the tab was
             // sent to meanwhile: no second load of a page that opened.
             try? await Task.sleep(for: budget)
-            guard tab.browserID == browser, !tab.isClosed, tab.committedURL == nil, Self.isSameAddress(tab.state.url, url) else { return }
+            guard self.runtime.tabsByBrowser[browser] === tab, tab.browserID == browser, !tab.isClosed, tab.committedURL == nil,
+                  Self.isSameAddress(tab.state.url, url) else { return }
             CEFPageFreeze.devTools.thaw(browser, runtime: self.runtime)
             self.runtime.shim?.loadURL(browser, url)
         }
