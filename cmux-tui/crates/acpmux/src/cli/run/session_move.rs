@@ -76,6 +76,13 @@ mod preflight;
 use link::SLOW_COPY;
 #[path = "session_move_files.rs"]
 mod files;
+#[path = "session_move_lane.rs"]
+mod lane;
+#[cfg(test)]
+use lane::prefixed_branch;
+pub(crate) use lane::{branch_prefix, lane_of, push_or_prefixed, push_refusal};
+#[path = "session_move_secret_offer.rs"]
+mod secret_offer;
 #[path = "session_move_snapshot.rs"]
 pub(crate) mod snapshot;
 #[path = "session_move_target_ask.rs"]
@@ -355,6 +362,8 @@ pub(crate) struct MoveArgs {
     pub from_snapshot: bool,
     /// `--as HARNESS`: the chats land on the target's harness HARNESS, one for the same agent.
     pub as_harness: Option<String>,
+    /// `--send-env NAME`: offered to a target lacking it (`session_move_secret_offer.rs`).
+    pub send_env: Vec<String>,
 }
 
 /// Where the chats being moved live: this machine, or (`--from`) a peer this machine reaches
@@ -421,6 +430,8 @@ struct Outcome {
     /// What the move interrupts, as the chat's daemon answered (`session_move_interrupts.rs`);
     /// None from a daemon older than the question.
     interrupts: Option<Value>,
+    /// The recorded env names a start on the target would lack (`target_ask`, RFD 0181 B7).
+    env_lacking: Vec<String>,
 }
 
 impl Outcome {
@@ -441,6 +452,7 @@ impl Outcome {
             error_code: None,
             preflight: preflight::Preflight::default(),
             interrupts: None,
+            env_lacking: Vec::new(),
         }
     }
 }
@@ -526,12 +538,7 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
         }
         // The hub's own reason goes in the message: "not listed" and "not read yet" need
         // different next steps, and `{}` of a context shows only the outer line.
-        Some(hub::resolve(&src, &args.host).await.map_err(|e| {
-            anyhow!(
-                "{} is neither an ssh peer of this daemon nor a machine the team hub lists ({e:#})",
-                args.host
-            )
-        })?)
+        Some(hub::resolve(&src, &args.host).await.map_err(|e| hub::unlisted(&args.host, &e))?)
     } else {
         None
     };
@@ -551,6 +558,11 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
     } else {
         None
     };
+    let from_holder = holders.iter().any(Option::is_some);
+    if let Some(why) = secret_offer::refusal(&args.send_env, from_holder, |k| std::env::var(k).ok())
+    {
+        bail!(why);
+    }
     let mut outcomes = Vec::new();
     let mut rows = Vec::new();
     let mut hub_outcomes = Vec::new();
@@ -573,6 +585,11 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
         }
         let outcome = row.into_outcome();
         if !json_out {
+            let host = outcome.host.as_deref().unwrap_or_default();
+            if let Some(line) = target_ask::lacking_text(&outcome.name, host, &outcome.env_lacking)
+            {
+                eprintln!("{line}");
+            }
             print_outcome(&outcome, args.dry_run);
         }
         hub_outcomes.push(outcome);
@@ -588,7 +605,7 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
                 json!({"sessionId": o.session, "name": o.name, "host": o.host, "cwd": o.cwd,
                        "moved": o.moved, "dryRun": args.dry_run, "carried": o.carried,
                        "error": o.error, "errorCode": o.error_code,
-                       "preflight": o.preflight, "interrupts": o.interrupts, "targetSessionId": o.there, "reachable": o.reachable})
+                       "preflight": o.preflight, "interrupts": o.interrupts, "envLacking": o.env_lacking, "targetSessionId": o.there, "reachable": o.reachable})
             })
             .collect();
         rows.splice(0..0, local_rows);
@@ -769,6 +786,7 @@ pub(crate) async fn move_auto(src: &Client, id: &str, resume_there: bool) -> Res
         slow_ok: false,
         from_snapshot: false,
         as_harness: None,
+        send_env: Vec::new(),
     };
     let peers = src.request("_acpmux/peers", json!({})).await?;
     let mut targets = Targets::new(&args.host, &peers)?;
@@ -972,8 +990,21 @@ async fn move_steps(
         waiting(&o.name, "opening the target's daemon", target_ask::open(&target, &remote)).await?;
     let ask = target_ask::ask(&opened.dst, &id, &info, args.as_harness.as_deref());
     let asked = waiting(&o.name, "asking the target to take it", ask).await;
+    let mut offer = crate::chat_secrets::Offered::default();
     let answer = match asked {
-        Ok(answer) => answer,
+        Ok(answer) => {
+            if let target_ask::Answer::Takes { lacking } = &answer {
+                if let Some(line) = target_ask::lacking_text(&o.name, &target.name, lacking) {
+                    eprintln!("{line}");
+                }
+                o.env_lacking = lacking.clone();
+                let env = |k: &str| std::env::var(k).ok();
+                let (sent, refused) = secret_offer::offered(&args.send_env, Some(lacking), env);
+                refused.iter().for_each(|r| eprintln!("{}: {r}", o.name));
+                offer = sent;
+            }
+            answer
+        }
         Err(e) => {
             o.error_code = target_ask::refusal_code(&e);
             opened.close().await;
@@ -1060,7 +1091,12 @@ async fn move_steps(
             return Err(e);
         }
     };
-    let there = record.get("cwd").and_then(Value::as_str).map(str::to_owned);
+    let (record, same_folder) = record;
+    let there = record.get("cwd").and_then(Value::as_str).map(|cwd| super::transfer::There {
+        cwd: cwd.to_owned(),
+        same_folder,
+        offer,
+    });
     let finished = waiting(
         &name,
         "copying the chat to the target",
@@ -1113,7 +1149,7 @@ async fn move_steps(
 
 /// The frozen chat's folder made on the target: the checkout read again (it may have changed
 /// before the freeze), its branch pushed, the folder made there. Returns the move's record
-/// (`movedTo`). The client of the target's daemon is `target_ask::open`'s, from before the freeze.
+/// (`movedTo`) and whether the folder there is the chat's own (`plan::same_folder`). The client of the target's daemon is `target_ask::open`'s, from before the freeze.
 async fn prepare(
     cwd: &Path,
     home: &Path,
@@ -1122,9 +1158,9 @@ async fn prepare(
     args: &MoveArgs,
     source: &Source,
     o: &mut Outcome,
-) -> Result<Value> {
+) -> Result<(Value, bool)> {
     let checkout = checkout_unless_named(cwd, args, source).await?;
-    let folder = plan::plan_folder(
+    let mut folder = plan::plan_folder(
         cwd,
         home,
         checkout.as_ref(),
@@ -1138,6 +1174,8 @@ async fn prepare(
     let mut at = None;
     let mut bundle = None;
     let mut packed: Option<Vec<u8>> = None;
+    // The folder's files went (`packed` is moved into the unpack below).
+    let mut packed_files = false;
     // The commit the target's folder is made at, whether the folder has uncommitted work, and
     // its checkout's top folder on the source.
     let mut base: Option<(String, bool, PathBuf)> = None;
@@ -1166,6 +1204,7 @@ async fn prepare(
             match read {
                 files::Packed::Files(bytes) => {
                     record.set("filesCopied", json!(bytes.len()));
+                    packed_files = true;
                     packed = Some(bytes);
                 }
                 files::Packed::TooBig(n) => bail!(
@@ -1177,18 +1216,28 @@ async fn prepare(
             }
         }
     }
-    if let (Folder::Worktree { branch, dirty, snapshot, .. }, Some(c)) = (&folder, &checkout) {
+    if let (Folder::Worktree { branch, dirty, snapshot, .. }, Some(c)) = (&mut folder, &checkout) {
         // A shared branch (main, master, origin's HEAD) is never pushed: its HEAD goes under a ref
         // of this move's own, and the target checks that commit out detached.
         let dest = if *snapshot { snapshot_ref() } else { format!("refs/heads/{branch}") };
-        let commit = tokio::task::spawn_blocking({
+        let (dest, commit) = tokio::task::spawn_blocking({
             let (top, dest, ssh) = (c.top.clone(), dest.clone(), source.ssh().map(str::to_owned));
-            move || match ssh {
-                None => push_branch(&top, &dest),
-                Some(ssh) => push_branch_on(&ssh, &top, &dest),
+            let lane = lane_of(&o.name);
+            let prefix = branch_prefix();
+            move || {
+                push_or_prefixed(&dest, prefix.as_deref(), |to| match &ssh {
+                    None => push_branch(&top, to, lane.as_deref()),
+                    Some(ssh) => push_branch_on(ssh, &top, to, lane.as_deref()),
+                })
             }
         })
         .await??;
+        if let Some(lane_branch) =
+            dest.strip_prefix("refs/heads/").filter(|b| *b != branch.as_str())
+        {
+            record.set("pushedAs", json!(lane_branch));
+            *branch = lane_branch.to_owned();
+        }
         record.set("branch", json!(branch));
         record.set("commit", json!(commit));
         if *snapshot {
@@ -1250,10 +1299,10 @@ async fn prepare(
     .await;
     if let Some((dest, _, top)) = at {
         // The target has the commit (or failed to): the move's own ref is not left on origin.
-        let ssh = source.ssh().map(str::to_owned);
+        let (ssh, lane) = (source.ssh().map(str::to_owned), lane_of(&o.name));
         let _ = tokio::task::spawn_blocking(move || match ssh {
-            None => drop_ref(&top, &dest),
-            Some(ssh) => drop_ref_on(&ssh, &top, &dest),
+            None => drop_ref(&top, &dest, lane.as_deref()),
+            Some(ssh) => drop_ref_on(&ssh, &top, &dest, lane.as_deref()),
         })
         .await;
     }
@@ -1269,7 +1318,8 @@ async fn prepare(
     }
     o.cwd = Some(there.clone());
     record.set("cwd", json!(there));
-    Ok(record)
+    let same = plan::same_folder(&folder, args.cwd.is_some(), packed_files, args.carry_changes);
+    Ok((record, same))
 }
 
 /// The checkout `cwd` is in, unless `--cwd` names the folder there (no checkout is carried).
@@ -1362,29 +1412,47 @@ fn checkout_on(ssh: &str, cwd: &Path) -> Result<Option<Checkout>> {
     parse_checkout(&out.stdout)
 }
 
-/// The fixed script that pushes HEAD on a source machine, never forced: the checkout and the
-/// full ref it goes to (`refs/heads/BRANCH`, or a [`SNAPSHOT_REFS`] one) on stdin; prints the
-/// commit pushed.
-pub(crate) const PUSH_SCRIPT: &str = r#"read -r top; read -r dest
+/// The move's git writes for the chat name its lane ([`lane_of`]); lane-gh's service identity is
+/// not the lane's, so it is dropped (as `lane_move_rescue.py` does for its push).
+fn named(command: &mut StdCommand, lane: Option<&str>) {
+    if let Some(lane) = lane {
+        command.env("LANE_GH_LANE", lane).env_remove("LANE_GH_SERVICE");
+    }
+}
+
+/// The stdin of [`PUSH_SCRIPT`] and [`DROP_REF_SCRIPT`]: the checkout, the ref, the lane.
+fn script_input(top: &Path, dest: &str, lane: Option<&str>) -> String {
+    format!("{}\n{dest}\n{}\n", top.display(), lane.unwrap_or_default())
+}
+
+/// The fixed script that pushes HEAD on a source machine, never forced: the checkout, the
+/// full ref it goes to (`refs/heads/BRANCH`, or a [`SNAPSHOT_REFS`] one) and the chat's lane
+/// ([`lane_of`], may be empty or absent) on stdin; prints the commit pushed.
+/// Its third line names the lane (see [`named`]); a lane of any other characters is refused.
+pub(crate) const PUSH_SCRIPT: &str = r#"read -r top; read -r dest; read -r lane || lane=""
+case "$lane" in "") ;; *[!A-Za-z0-9._-]*) exit 2;; *) LANE_GH_LANE=$lane; export LANE_GH_LANE; unset LANE_GH_SERVICE;; esac
 case "$dest" in refs/heads/*|refs/acpmux/moves/*) ;; *) exit 2;; esac
 head=$(git -C "$top" rev-parse HEAD) || exit 2
 git -C "$top" push --quiet origin "HEAD:$dest" || exit 3
 printf '%s\n' "$head""#;
 
-/// The fixed script that deletes a move's own [`SNAPSHOT_REFS`] ref on origin, best effort.
-const DROP_REF_SCRIPT: &str = r#"read -r top; read -r dest
+/// The fixed script that deletes a move's own [`SNAPSHOT_REFS`] ref on origin, best effort; its
+/// stdin as [`PUSH_SCRIPT`]'s.
+const DROP_REF_SCRIPT: &str = r#"read -r top; read -r dest; read -r lane || lane=""
+case "$lane" in "") ;; *[!A-Za-z0-9._-]*) exit 2;; *) LANE_GH_LANE=$lane; export LANE_GH_LANE; unset LANE_GH_SERVICE;; esac
 case "$dest" in refs/acpmux/moves/*) ;; *) exit 2;; esac
 git -C "$top" push --quiet origin ":$dest""#;
 
-/// Deletes the snapshot ref `dest` from origin, from the checkout `top` here; best effort.
-fn drop_ref(top: &Path, dest: &str) {
-    let input = format!("{}\n{dest}\n", top.display());
+/// Deletes the snapshot ref `dest` from origin, from the checkout `top` here, as `lane`; best
+/// effort.
+fn drop_ref(top: &Path, dest: &str, lane: Option<&str>) {
+    let input = script_input(top, dest, lane);
     let _ = run_here(DROP_REF_SCRIPT, input.as_bytes());
 }
 
 /// [`drop_ref`] on the ssh host `ssh`.
-fn drop_ref_on(ssh: &str, top: &Path, dest: &str) {
-    let input = format!("{}\n{dest}\n", top.display());
+fn drop_ref_on(ssh: &str, top: &Path, dest: &str, lane: Option<&str>) {
+    let input = script_input(top, dest, lane);
     let _ = crate::cli::hosts::Remote::exec(
         &crate::cli::hosts::SshRemote(ssh),
         DROP_REF_SCRIPT,
@@ -1393,9 +1461,9 @@ fn drop_ref_on(ssh: &str, top: &Path, dest: &str) {
 }
 
 /// [`push_branch`] on the ssh host `ssh`.
-fn push_branch_on(ssh: &str, top: &Path, dest: &str) -> Result<String> {
+fn push_branch_on(ssh: &str, top: &Path, dest: &str, lane: Option<&str>) -> Result<String> {
     let branch = dest.strip_prefix("refs/heads/").unwrap_or(dest);
-    let input = format!("{}\n{dest}\n", top.display());
+    let input = script_input(top, dest, lane);
     let out = crate::cli::hosts::Remote::exec(
         &crate::cli::hosts::SshRemote(ssh),
         PUSH_SCRIPT,
@@ -1403,8 +1471,8 @@ fn push_branch_on(ssh: &str, top: &Path, dest: &str) -> Result<String> {
     )?;
     let head = out.stdout.lines().last().unwrap_or_default().trim().to_owned();
     if !out.ok || head.len() < 40 {
-        let last = out.stderr.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").trim();
-        bail!("pushing {branch} to origin on {ssh} failed (it may have moved on there): {last}");
+        let why = push_refusal(&out.stderr);
+        bail!("pushing {branch} to origin on {ssh} failed (it may have moved on there): {why}");
     }
     Ok(head)
 }
@@ -1597,23 +1665,31 @@ fn checkout_of(cwd: &Path) -> Result<Option<Checkout>> {
     Ok(Some(Checkout { top, branch, origin, dirty: !status.is_empty(), default_branch }))
 }
 
+/// `before` (a [`checkout_of`] answer) with its branch and its uncommitted changes read again,
+/// the two that can change while a chat runs: two git calls in place of [`checkout_of`]'s six.
+fn checkout_refreshed(before: Checkout) -> Result<Checkout> {
+    let top = &before.top;
+    let branch = git(top, &["symbolic-ref", "-q", "--short", "HEAD"]).filter(|b| !b.is_empty());
+    let status = git(top, &["status", "--porcelain", "--untracked-files=normal"])
+        .ok_or_else(|| anyhow!("git status failed in {}", top.display()))?;
+    Ok(Checkout { branch, dirty: !status.is_empty(), ..before })
+}
+
 /// Pushes HEAD of `top` to the full ref `dest` on `origin` (`refs/heads/BRANCH`, or a
 /// [`SNAPSHOT_REFS`] one), never forced: a branch that moved on there refuses the move rather
-/// than losing either side. Returns the commit pushed.
-fn push_branch(top: &Path, dest: &str) -> Result<String> {
+/// than losing either side. The push names the chat's lane `lane` ([`named`]). Returns the
+/// commit pushed.
+fn push_branch(top: &Path, dest: &str, lane: Option<&str>) -> Result<String> {
     let branch = dest.strip_prefix("refs/heads/").unwrap_or(dest);
     let head = git(top, &["rev-parse", "HEAD"]).ok_or_else(|| anyhow!("no HEAD commit"))?;
-    let out = StdCommand::new("git")
-        .arg("-C")
-        .arg(top)
-        .args(["push", "--quiet", "origin"])
-        .arg(format!("HEAD:{dest}"))
-        .output()
-        .context("git push")?;
+    let mut push = StdCommand::new("git");
+    push.arg("-C").arg(top).args(["push", "--quiet", "origin"]).arg(format!("HEAD:{dest}"));
+    named(&mut push, lane);
+    let out = push.output().context("git push")?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
-        let last = err.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").trim();
-        bail!("pushing {branch} to origin failed (it may have moved on there): {last}");
+        let why = push_refusal(&err);
+        bail!("pushing {branch} to origin failed (it may have moved on there): {why}");
     }
     Ok(head)
 }
@@ -1936,13 +2012,13 @@ impl Targets {
         if let Some(t) = &self.here {
             return Ok(t.clone());
         }
-        // A machine a person works at is never a target: moving there is what a move off one
-        // avoids (`server/place.rs`). A named one is the caller's choice.
+        // A machine a person works at is never a target: a move off one avoids it
+        // (`server/place.rs`). A named one is the caller's choice.
         let observer = self.observer.as_deref().unwrap_or(src);
         let verdict = observer
             .request(
                 "_acpmux/place",
-                json!({"work": "agent", "offInteractive": true, "outdatedOk": true}),
+                json!({"work":"agent","offInteractive":true,"outdatedOk":true,"harness":harness}),
             )
             .await?;
         let hosts = verdict.get("hosts").and_then(Value::as_array).cloned().unwrap_or_default();

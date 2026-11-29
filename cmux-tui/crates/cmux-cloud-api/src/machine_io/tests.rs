@@ -130,6 +130,7 @@ fn request(origin: &str, cache: &std::path::Path, op: Op) -> Request {
         app_version: None,
         local_only: false,
         max_bytes: None,
+        answer_within_ms: None,
     }
 }
 
@@ -1340,7 +1341,7 @@ fn a_paused_machine_is_resumed_and_the_read_and_the_send_then_answer() {
         let started = std::time::Instant::now();
         let (route, answer) =
             runtime.block_on(perform_with(&client(), &req, || T0, policy, &move |step| {
-                log.lock().unwrap().push(step.to_owned())
+                log.lock().unwrap().push(step.to_owned());
             }));
         assert_eq!((route, answer.status), (Route::Proxy, 200), "{op:?}: {answer:?}");
         assert!(started.elapsed() < std::time::Duration::from_secs(20));
@@ -1370,4 +1371,78 @@ fn a_machine_that_stays_paused_ends_as_the_refusal_after_the_budget() {
     };
     let (_, answer) = runtime.block_on(perform_with(&client(), &req, || T0, policy, &|_| {}));
     assert_eq!(answer.status, 409);
+}
+
+/// A machine still waking when the caller's wait ends: the platform's exec route holds the ask
+/// for the wake, then refuses "not running". The resume and its asks again stop when the next ask
+/// could not answer inside `answer_within_ms`, so the app gets that refusal (which its callers
+/// resume on) before its own bound, never "cmux did not answer" ("Couldn't reach cmux Cloud",
+/// `chat.settings_refused`, hq#39915).
+#[test]
+fn a_machine_still_waking_answers_its_refusal_inside_the_callers_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, seen) = fake(|s| {
+        if s.line.contains("/resume ") {
+            return (200, json!({"id": VM, "status": "starting"}).to_string());
+        }
+        // The route's wake hold.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        (
+            409,
+            json!({"ok": false, "error": {"code": "vm_not_running",
+                "message": "the machine is not running; start it first"}})
+            .to_string(),
+        )
+    });
+    let req = Request {
+        route: RouteChoice::Proxy,
+        command: Some("echo hi".into()),
+        answer_within_ms: Some(1_000),
+        ..request(&origin, dir.path(), Op::Exec)
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let policy = Resume {
+        budget: std::time::Duration::from_secs(150),
+        poll: std::time::Duration::from_millis(100),
+    };
+    let started = std::time::Instant::now();
+    let (_, answer) = runtime.block_on(perform_with(&client(), &req, || T0, policy, &|_| {}));
+    assert_eq!(answer.status, 409, "{answer:?}");
+    assert!(machine_asleep(&answer), "the machine's own refusal: {answer:?}");
+    // Well inside the app's own bound past `answer_within_ms` (its 30 s margin; 2 s here).
+    assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.iter().filter(|s| s.line.contains("/resume ")).count(), 1);
+    // The first ask (300 ms), one more that fits (100 ms + 300 ms), none that would end past 1 s.
+    assert_eq!(seen.iter().filter(|s| !s.line.contains("/resume ")).count(), 2);
+}
+
+/// With room in the caller's wait, a paused machine is still woken and the exec answers.
+#[test]
+fn a_machine_that_wakes_inside_the_callers_wait_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let asks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::clone(&asks);
+    let (origin, _seen) = fake(move |s| {
+        if s.line.contains("/resume ") {
+            return (200, json!({"id": VM, "status": "starting"}).to_string());
+        }
+        if count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 2 {
+            return proxy_reply();
+        }
+        (409, json!({"error": {"code": "vm_not_running", "message": "start it first"}}).to_string())
+    });
+    let req = Request {
+        route: RouteChoice::Proxy,
+        command: Some("echo hi".into()),
+        answer_within_ms: Some(10_000),
+        ..request(&origin, dir.path(), Op::Exec)
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let policy = Resume {
+        budget: std::time::Duration::from_secs(150),
+        poll: std::time::Duration::from_millis(20),
+    };
+    let (_, answer) = runtime.block_on(perform_with(&client(), &req, || T0, policy, &|_| {}));
+    assert_eq!(answer.status, 200, "{answer:?}");
 }

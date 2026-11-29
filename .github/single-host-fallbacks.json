@@ -78,21 +78,51 @@
     "glaeda-trusted-next-nightly"
   ],
   "variables": {
+    "CI_IOS_SIM_LOOP_SLOT": {
+      "fallback": "unset (the default), the iOS simulator screenshot loop takes its own Mac labels exactly as before (CI_SIDE_LANE_LABELS, CI_LIGHT_LANE_RUNNER, MACOS_RUNNER_26, RUNNER_POOLS.macos_26); set, it names a runner-slot label served by several slots on a Linux controller host (cmuxterm-hq build-fleet/runner-slots, RFD 0030), which grant the job's steps to any Mac with 6 free cores. An operator deletes it when no slot takes a queued loop job within 10 minutes, which puts new runs back on the Mac labels",
+      "after_minutes": 10,
+      "note": "Read by ios-sim-screenshot-loop.yml's loop job only; the job is continue-on-error and gates nothing. Leo, 2026-11-29: single-label runners must not take over whole machines (mac-runner-forward, Leo-Ask-Trace ask-ec6d939bba)."
+    },
+    "CI_FAST_TIER_FLEET_MAC_ON_LINUX": {
+      "fallback": "unset or any value but 0 (the default), cmux-next fast tier (build fleet Mac)'s waiter runs on the Linux gateway (vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux') and its Mac work is one ledger-admitted cmux-ci run step; an operator sets it to 0 to put the waiter back on the macos-placement gateway runner exactly as before, when no Linux gateway runner takes the job within 10 minutes",
+      "after_minutes": 10,
+      "note": "Read by cmux-next.yml's fast-tier-fleet-mac job only. Leo, 2026-11-29: single-label runners must not take over whole machines (mac-runner-forward)."
+    },
+    "CI_GENERATED_FILES_SLOT": {
+      "fallback": "unset (the default), cmux-next generated files (Mac fallback) takes the macos-placement runner exactly as before; set, it names a runner-slot label served by several slots on a Linux controller host (cmuxterm-hq build-fleet/runner-slots, RFD 0030), which grant the job's steps to any Mac with 6 free cores. An operator deletes the variable to put the job back on its own Mac labels when no slot takes a job within 10 minutes.",
+      "after_minutes": 10,
+      "note": "Read by cmux-next.yml's generated-files (Mac fallback) job only; the Linux generated-files job runs first and this one runs only when it gives no verdict. Leo, 2026-11-29: single-label runners must not take over whole machines (mac-runner-forward, Leo-Ask-Trace ask-ec6d939bba)."
+    },
+    "CI_OVERFLOW_LINUX": {
+      "fallback": "unset by default, so the job runs on the cmux-linux pool (vars.CI_OVERFLOW_LINUX || 'cmux-linux'); an operator sets it to move Linux jobs to an overflow label and deletes it to put them back",
+      "after_minutes": 5,
+      "note": "Read by cmux-next-ios-verify-requeue.yml requeue and cmux-tui-artifacts.yml's Linux jobs (scripts/ci/one_linux_label.py)."
+    },
     "CI_FORK_LINUX_RUNNER": {
       "fallback": "ubuntu-24.04 when unset; the selector keeps fork pull requests on the untrusted hosted runner",
       "after_minutes": 5
+    },
+    "CI_OVERFLOW_LINUX": {
+      "fallback": "an overflow switch, not a host: unset (the default), own-branch Linux jobs take cmux-linux, the label on the shared Linux runners (vars.CI_OVERFLOW_LINUX || 'cmux-linux'); an operator or the watchdog sets it only during an outage of those runners and deletes it after, which puts new runs back on cmux-linux",
+      "after_minutes": 5,
+      "note": "Read by cmux-next-ios-verify-requeue.yml and cmux-tui-artifacts.yml (scripts/ci/one_linux_label.py)."
     },
     "CI_OVERFLOW_MAC": {
       "fallback": "an overflow switch, not a host: unset (the default), every own-branch Mac job that needs only a plain Mac with Xcode 26.6 takes cmux-mac, the label on the 60 shared Mac runners (vars.CI_OVERFLOW_MAC || 'cmux-mac'); an operator or the watchdog sets it to a bare Blacksmith macOS label only during an outage of those runners and deletes it after, which puts new runs back on cmux-mac",
       "after_minutes": 5,
       "note": "docs/design/ci-v2.md, \"Blacksmith is a switch, not a route\". Leo, 2026-11-21: \"unfuck the labels. idk why you guys named them such stupid things in the first place\" (ask c-ab6690acae)."
     },
+    "CI_OVERFLOW_LINUX": {
+      "fallback": "an overflow switch, not a host: unset (the default), the Linux jobs that read it take cmux-linux, the shared Linux pool label (vars.CI_OVERFLOW_LINUX || 'cmux-linux'); an operator sets it only during an outage of that pool and deletes it after, which puts new runs back on cmux-linux",
+      "after_minutes": 5,
+      "note": "Read by cmux-next-ios-verify-requeue.yml's requeue job and cmux-tui-artifacts.yml's daemon-test pool (scripts/ci/one_linux_label.py); the Linux twin of CI_OVERFLOW_MAC."
+    },
     "CI_FORK_LINUX_RUNNER": {
       "fallback": "unset by default, so a fork pull_request's Linux job (pinned-files-mirror.yml mirror, swift-linux-packages.yml linux-targets) takes GitHub-hosted ubuntu-24.04 in the same runs-on (`vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04'`); it is read only on a pull_request from a fork, never on a push or a same-repository pull_request, which take cmux-linux. Clearing it puts fork runs back on ubuntu-24.04",
       "after_minutes": 5
     },
     "CI_OVERFLOW_LINUX": {
-      "fallback": "unset by default, so every job on the ci-v2 one-label form (pr-pipeline's linux job, the PR checks moved in hq#13994 step 8) runs on cmux-linux, the label every owned Linux pool host carries (many hosts, not one); the overflow switch sets it to an overflow label while cmux-linux starts nothing, and deletes it to put the jobs back",
+      "fallback": "an overflow switch, not a host: unset (the default), the Linux jobs that read it take cmux-linux, the shared Linux pool label (vars.CI_OVERFLOW_LINUX || 'cmux-linux'; scripts/ci/one_linux_label.py); an operator sets it to a Blacksmith Linux label only during a pool outage and deletes it after, which puts new runs back on cmux-linux",
       "after_minutes": 5
     },
     "CI_RELEASE_PIN_SLOT": {
@@ -199,6 +229,14 @@
       "fallback": "the route-defined owned-pool or Blacksmith fallback",
       "after_minutes": 5
     },
+    "CI_SWIFT_MAC_FALLBACK_STEP": {
+      "fallback": "a switch, not a host: unset (the default), swift-linux-packages.yml's mac-fallback job runs on cmux-linux and sends each handed row to the build-fleet controller (cmux-ci run --kinds mac); 0 puts it back on the owned macOS 15 pool label (RUNNER_POOLS.macos_15), which runs the rows itself",
+      "after_minutes": 5
+    },
+    "CMUX_FLEET_CONTROLLER": {
+      "fallback": "the build-fleet controller's URL, not a host: set, swift-linux-packages.yml's mac-fallback job takes cmux-linux; empty, it takes the owned macOS 15 pool label (RUNNER_POOLS.macos_15) and runs the rows itself",
+      "after_minutes": 5
+    },
     "CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY": {
       "fallback": "the route-defined owned-pool or Blacksmith fallback",
       "after_minutes": 5
@@ -234,10 +272,6 @@
     },
     "LINUX_ARM64_RUNNER": {
       "fallback": "unset or empty, fromJSON(vars.RUNNER_POOLS).linux_arm64, the declared Blacksmith arm64 Linux pool; cmux-browser-host-release.yml's aarch64 build leg reads it through matrix.runs_on",
-      "after_minutes": 5
-    },
-    "LINUX_RUNNER_DARWIN_CROSS": {
-      "fallback": "the route-defined owned-pool or Blacksmith fallback",
       "after_minutes": 5
     },
     "MACOS_RUNNER_15": {
@@ -306,10 +340,6 @@
       "fallback": "unset by default, so the no-kernel Linux gates (cmux ci.yml macos-admission-gate, linux-preflight and ci-status; ci-web.yml react-apps-check-shard, react-apps-base-check and react-apps-check) take fromJSON(vars.RUNNER_POOLS).linux or their Blacksmith literal in the same runs-on (cmux#30435). An operator sets it only during a Blacksmith backlog, and cmux scripts/ci/runner_label_policy.py holds it to the side-lane rule: an owned glaeda-side-<class>-xcode-<version> pool label, never one host, and it is read only on a push or a same-repository pull_request. Nothing moves a job queued there automatically (ci-owned-pool-rescue only alarms on an active PR run); clearing the variable puts new runs back on the Blacksmith route. after_minutes is the side-lane rescue window, as for CI_SIDE_LANE_RUNNER",
       "after_minutes": 5
     },
-    "CI_REACT_SHARD_RUNNER": {
-      "fallback": "unset by default, so the React shards (cmux ci-web.yml react-apps-check-shard, react-apps-base-early and react-apps-base-check) take the one owned cmux-linux label in the same runs-on (`vars.CI_REACT_SHARD_RUNNER || 'cmux-linux'`), as every own-branch Linux job does. Its one intended value is cmux-freestyle-react, a label of no single host: the Freestyle runner rung makes a one-job VM per queued job (hq freestyle_runners.py REACT_LABEL), from the react class template when it exists, else the plain template. It is read only on a push or a same-repository pull_request. Nothing moves a job queued there automatically; clearing the variable puts new runs back on the earlier route. after_minutes is the side-lane rescue window, as for CI_LINUX_GATE_OWNED_RUNNER",
-      "after_minutes": 5
-    },
     "CI_NIGHTLY_MINI": {
       "fallback": "none automatic while it is set, by design: it is the one-mini switch and the rollback (Lawrence, 2026-11-04: \"we need to just make nightlies build on a single mac mini\"). When set, every job of cmux nightly.yml takes it first, except glaeda's eight exclusive-class jobs (vars.CI_NIGHTLY_SIGN_RUNNER) and build-nightly-app (vars.CI_NIGHTLY_MINI_BUILDER); cmux tests/test_nightly_one_mini.py. Its only allowed value, glaeda-nightly-mini, is on cmux15's nightly-only-3..7 and cmux7s-mac-mini's nightly-only-3..5, the two minis dedicated to the nightly (build-fleet/nightly_mini_policy_test.py; signing stays on cmux15). Clearing it puts every job back on its earlier route in the same runs-on. after_minutes is the 25-minute nightly freshness budget an operator works to, as for CI_NIGHTLY_SIGN_RUNNER",
       "after_minutes": 25
@@ -363,10 +393,10 @@
       "after_minutes": 10,
       "served_by": "owned Mac runners carrying cmux-mac"
     },
-    "xcode-27.0": {
+    "xcode-27.2": {
       "fallback": "blacksmith-6vcpu-macos-26 after the owned Xcode 27 pool is unavailable",
       "after_minutes": 10,
-      "served_by": "owned Mac runners carrying Xcode 27.0"
+      "served_by": "owned Mac runners carrying Xcode 27.2 (cmux#64672 moved the iOS INTERNAL archive to it)"
     },
     "glaeda-gateway-xcode-26.6": {
       "fallback": "the gateway job is skipped when its CI_*_GATEWAY variable is unset; an operator restores the gateway pool before enabling it again",
@@ -429,25 +459,25 @@
       "fallback": "ci-owned-pool-rescue watches attempt 1 of every nightly-next push run; a job still waiting on an owned pool past CI_OWNED_POOL_RESCUE_SECONDS plus one QUEUE_ROUND_SECONDS (owned_pool_rescue.py: 90 + 900 s by default, 600 + 900 s at most) gets the run cancelled and re-run. Attempt 2 never reads the owned output, so the job takes pick-nightly-sign-runner.runner, then vars.MACOS_RUNNER_26, then blacksmith-6vcpu-macos-26",
       "after_minutes": 25,
       "served_by": "the owned std Macs (every std runner, CI_OWNED_POOL_SLOTS)",
-      "note": "nightly.yml verify-signed-nightly and verify-final-dmg-nightly on attempt 1 of a nightly-next push run only (pick-nightly-sign-runner.owned, cmux#25783); they hold no secret."
+      "note": "nightly.yml verify-signed-nightly and verify-final-dmg-nightly took this label on attempt 1 of a nightly-next push run only, through pick-nightly-sign-runner.owned (cmux#25783), which is retired: nightly-next-one signs nightly-next. They hold no secret."
     },
     "glaeda-light-xcode-26.6": {
       "fallback": "ci-owned-pool-rescue watches attempt 1 of every nightly-next push run; a job still waiting on an owned pool past CI_OWNED_POOL_RESCUE_SECONDS plus one QUEUE_ROUND_SECONDS (owned_pool_rescue.py: 90 + 900 s by default, 600 + 900 s at most) gets the run cancelled and re-run. Attempt 2 never reads the owned output, so the job takes pick-nightly-sign-runner.runner, then vars.MACOS_RUNNER_26, then blacksmith-6vcpu-macos-26",
       "after_minutes": 25,
       "served_by": "the owned light Macs (every light runner, CI_OWNED_POOL_SLOTS)",
-      "note": "nightly.yml verify-signed-nightly and verify-final-dmg-nightly on attempt 1 of a nightly-next push run only (pick-nightly-sign-runner.owned, cmux#25783); they hold no secret."
+      "note": "nightly.yml verify-signed-nightly and verify-final-dmg-nightly took this label on attempt 1 of a nightly-next push run only, through pick-nightly-sign-runner.owned (cmux#25783), which is retired: nightly-next-one signs nightly-next. They hold no secret."
     },
     "glaeda-root-std-xcode-26.6": {
       "fallback": "ci-owned-pool-rescue watches attempt 1 of every nightly-next push run; a job still waiting on an owned pool past CI_OWNED_POOL_RESCUE_SECONDS plus one QUEUE_ROUND_SECONDS (owned_pool_rescue.py: 90 + 900 s by default, 600 + 900 s at most) gets the run cancelled and re-run. Attempt 2 never reads the owned output, so the job takes pick-nightly-sign-runner.runner, then vars.MACOS_RUNNER_26, then blacksmith-6vcpu-macos-26",
       "after_minutes": 25,
       "served_by": "the owned std Macs' root runners (CI_OWNED_POOL_SLOTS)",
-      "note": "nightly.yml verify-signed-nightly and verify-final-dmg-nightly on attempt 1 of a nightly-next push run only (pick-nightly-sign-runner.owned, cmux#25783); they hold no secret."
+      "note": "nightly.yml verify-signed-nightly and verify-final-dmg-nightly took this label on attempt 1 of a nightly-next push run only, through pick-nightly-sign-runner.owned (cmux#25783), which is retired: nightly-next-one signs nightly-next. They hold no secret."
     },
     "glaeda-root-light-xcode-26.6": {
       "fallback": "ci-owned-pool-rescue watches attempt 1 of every nightly-next push run; a job still waiting on an owned pool past CI_OWNED_POOL_RESCUE_SECONDS plus one QUEUE_ROUND_SECONDS (owned_pool_rescue.py: 90 + 900 s by default, 600 + 900 s at most) gets the run cancelled and re-run. Attempt 2 never reads the owned output, so the job takes pick-nightly-sign-runner.runner, then vars.MACOS_RUNNER_26, then blacksmith-6vcpu-macos-26",
       "after_minutes": 25,
       "served_by": "the owned light Macs' root runners (CI_OWNED_POOL_SLOTS)",
-      "note": "nightly.yml verify-signed-nightly and verify-final-dmg-nightly on attempt 1 of a nightly-next push run only (pick-nightly-sign-runner.owned, cmux#25783); they hold no secret."
+      "note": "nightly.yml verify-signed-nightly and verify-final-dmg-nightly took this label on attempt 1 of a nightly-next push run only, through pick-nightly-sign-runner.owned (cmux#25783), which is retired: nightly-next-one signs nightly-next. They hold no secret."
     },
     "glaeda-side-std-xcode-26.6": {
       "fallback": "ci-owned-pool-rescue watches attempt 1 of every nightly-next push run; a job still waiting on an owned pool past CI_OWNED_POOL_RESCUE_SECONDS plus one QUEUE_ROUND_SECONDS (owned_pool_rescue.py: 90 + 900 s by default, 600 + 900 s at most) gets the run cancelled and re-run. Attempt 2 never reads the owned output, so build-nightly-app takes pick-nightly-build-runner.blacksmith, then blacksmith-6vcpu-macos-26",
@@ -526,16 +556,6 @@
       "constrained_by": "cmux scripts/ci/side_lane_placement.py (cmux#27429 on feat-cmux-next, cmux#27449 on main), run with SIDE_LABEL = vars.CI_SIDE_LANE_RUNNER on a trusted run: `runner` is route_label(), the side label itself or the same label on a wider class while it has more live room (compatible_labels(); std is the widest), else pool_label() of it, the owned pool label, while no compatible side runner is online. CI_SIDE_LANE_RUNNER names glaeda-side-std-xcode-26.6 today, which has no wider class, and its owned pool label at the 26.6 pin is glaeda-std-xcode-26.6; a light value would add its std forms. Empty when the runners cannot be read or SIDE_LABEL is empty (a fork, owned pools off).",
       "empty_falls_back_to": "vars.CI_SIDE_LANE_RUNNER, then vars.MACOS_RUNNER_26, then the literal blacksmith-6vcpu-macos-26, in the same runs-on expression; the smoke reads the owned route only when vars.CI_PR_POOL_OWNED is 1 and on attempt 1, and the place step is continue-on-error, so a failed pick reads as empty."
     },
-    "nightly.yml:pick-nightly-sign-runner.owned": {
-      "labels": [
-        "glaeda-std-xcode-26.6",
-        "glaeda-light-xcode-26.6",
-        "glaeda-root-std-xcode-26.6",
-        "glaeda-root-light-xcode-26.6"
-      ],
-      "constrained_by": "cmux nightly.yml's `owned` step runs scripts/ci/e2e_runner_pool.py --requested auto and keeps its answer only when it matches glaeda-*, else writes empty. auto_runner() returns choice.root_runner or choice.runner; the owned candidates are pr_runner_pool.owned_pools(vars.CMUX_CI_XCODE_APP_PR, vars.CI_PR_POOL_ORDER): glaeda-std and glaeda-light at the lane's Xcode pin (26.6 today), and their root labels (root_label()). A namespaced family (glaeda-aws-*) is emitted only when CI_PR_POOL_ORDER names it, and CI_PR_POOL_ORDER is unset; moving the Xcode pin changes the version, and this list with it. The step runs only on attempt 1 of a nightly-next push run, the scope ci-owned-pool-rescue watches.",
-      "empty_falls_back_to": "needs.pick-nightly-sign-runner.outputs.runner, then vars.MACOS_RUNNER_26, then the literal blacksmith-6vcpu-macos-26, in the same runs-on expression; a re-run (attempt 2 on) never reads the owned output."
-    },
     "nightly.yml:pick-nightly-build-runner.trusted": {
       "labels": [
         "vars.CI_NIGHTLY_NEXT_TRUSTED_POOL"
@@ -543,15 +563,6 @@
       "array_pin": "glaeda-runner-",
       "constrained_by": "cmux scripts/ci/nightly_build_runner.py trusted_route(): the JSON runs-on array [vars.CI_NIGHTLY_NEXT_TRUSTED_POOL, vars.CI_NIGHTLY_NEXT_TRUSTED_RUNNER], the dedicated NEXT builder named by its pool label and its own runner label, emitted only on a nightly-next push while the routing API lists an online, idle runner carrying both; empty when either variable is unset, on any other event or ref, when the runner list is unread, or when no such runner is idle. The pin adds no host the pool label does not already name.",
       "empty_falls_back_to": "needs.pick-nightly-build-runner.outputs.owned, then needs.pick-nightly-build-runner.outputs.blacksmith, then the literal blacksmith-6vcpu-macos-26, in build-nightly-app's runs-on; the job reads trusted only when pick-nightly-build-runner.outputs.attempt is the run's own attempt, and the picker job is continue-on-error, so a failed pick reads as empty."
-    },
-    "nightly.yml:pick-nightly-sign-runner.sign_owned": {
-      "labels": [
-        "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER",
-        "vars.CI_SIDE_LANE_RUNNER"
-      ],
-      "array_pin": "glaeda-runner-",
-      "constrained_by": "cmux scripts/ci/signing_runner.py owned (cmux#26944, cmux#27113): drained_runner() prints the JSON runs-on array [\"<pool label>\", \"glaeda-runner-<name>\"] for an idle runner on a mini none of whose runners is busy or offline, where the pool label is one of OWNED_LABELS (vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, then vars.CI_SIDE_LANE_RUNNER) that nightly_build_runner.owned_label() accepts, unwidened, and the pin is that runner's own glaeda label. Empty unless vars.CI_SIGN_OWNED is 1 and vars.CI_PR_POOL_OWNED is 1, on attempt 1 of a nightly-next push or dispatch, with the owned runners read live. The pin adds no host the pool label does not already name; glaeda then holds the whole mini for the signing job (the exclusive class) or refuses it within 300 s.",
-      "empty_falls_back_to": "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, then vars.CI_SIDE_LANE_RUNNER, in the same runs-on expression (cmux#28802: the legacy-identity sign no longer falls to a Blacksmith label, where every one queued behind a busy blacksmith-6vcpu-macos-26); a re-run reads sign_owned only when pick-nightly-sign-runner.outputs.attempt is the run's own attempt. A pick left queued on its pinned runner is a job on an owned pool label, which ci-owned-pool-rescue cancels and re-runs (a push run on attempt 1, or a dispatch through the owned-pool watch marker pick-nightly-sign-runner writes)."
     },
     "nightly.yml:pick-nightly-build-runner.owned": {
       "labels": [
@@ -625,11 +636,11 @@
         "vars.MACOS_RUNNER_26",
         "blacksmith-6vcpu-macos-26",
         "cmux-mac",
-        "xcode-27.0"
+        "xcode-27.2"
       ],
       "array_pin": "glaeda-runner-",
       "constrained_by": "ios-internal-nightly.yml's picker emits the fallback only when no idle dedicated mini is available; the fallback is the configured Blacksmith macOS 26 route.",
-      "empty_falls_back_to": "the picker emits the fleet capability array [cmux-mac, xcode-27.0] when a live Xcode 27 runner exists."
+      "empty_falls_back_to": "the picker emits the fleet capability array [cmux-mac, xcode-27.2] when a live Xcode 27 runner exists."
     },
     "nightly.yml:route-visual-gate-nightly.runs_on": {
       "labels": [
@@ -640,14 +651,6 @@
       ],
       "constrained_by": "cmux scripts/ci/cmux_next_media_runner.py pick_idle() (--idle-now, cmux#28190): the session role first, then the gui role, each over pr_runner_pool.owned_pools(vars.CMUX_CI_XCODE_APP_PR) called with no CI_PR_POOL_ORDER (glaeda-std, then glaeda-light, at the lane's Xcode pin, 26.6 today); the first role label with an online, idle runner carrying it, read live with the route App token; else empty. A namespaced family is never emitted, since no order is passed; moving the Xcode pin changes the version, and this list with it.",
       "empty_falls_back_to": "nothing runs: visual-gate-nightly and visual-gate-nightly-verdict are both skipped on an empty runs_on (their `if`), the route job reports verdict `unavailable`, and publish-nightly goes ahead unchecked."
-    },
-    "nightly.yml:pick-nightly-sign-runner.sign_owned_pool": {
-      "labels": [
-        "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER",
-        "vars.CI_SIDE_LANE_RUNNER"
-      ],
-      "constrained_by": "cmux scripts/ci/signing_runner.py owned (cmux#30098): owned_pool_label() of the sign-owned pick, the first element of its [\"<pool label>\", \"glaeda-runner-<name>\"] array, so one of OWNED_LABELS (vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, then vars.CI_SIDE_LANE_RUNNER), the same pool labels as pick-nightly-sign-runner.sign_owned without its per-runner pin. Today main() withholds it (owned_pool is always empty: \"shared owned-pool publication route withheld until the controller supplies hook evidence\"), so it emits nothing until that lands. Same marker and attempt rules as sign_owned.",
-      "empty_falls_back_to": "the Blacksmith Linux literal (blacksmith-16vcpu-ubuntu-2404 when vars.LINUX_RUNNER names it, else blacksmith-32vcpu-ubuntu-2404) in the same runs-on of publish-nightly, publish-nightly-next-github and publish-nightly-next-github-names; they read sign_owned_pool only when pick-nightly-sign-runner.outputs.attempt is the run's own attempt, and the pick is continue-on-error, so a failed pick reads as empty."
     },
     "nightly.yml:find-nightly-next-recovery.sign_owned": {
       "labels": [

@@ -108,6 +108,7 @@ pub(crate) mod sizing_fast_path;
 use client_sizing_state::AppliedClientSize;
 use client_sizing_state::ClientResizeRequest;
 pub(crate) use client_sizing_state::ClientSizeRollback;
+pub(crate) use client_sizing_state::ClientSizeUpdate;
 pub(crate) use client_sizing_state::ClientSizingIdentity;
 use client_sizing_state::ClientSizingRollbackToken;
 use client_sizing_state::ClientSizingState;
@@ -277,9 +278,9 @@ pub use events::{
 mod notification_types;
 mod notifications;
 pub use notification_types::{
-    NOTIFICATION_DESKTOP_CAPABILITY, NOTIFICATION_REPLY_CAPABILITY, NotificationEvent,
-    NotificationPost, NotificationPoster, NotificationSource, ResourceNotification,
-    SurfaceNotification,
+    DELIVERY_REASONS, NOTIFICATION_DESKTOP_CAPABILITY, NOTIFICATION_REPLY_CAPABILITY,
+    NotificationDelivery, NotificationDesktopOutcome, NotificationEvent, NotificationPost,
+    NotificationPoster, NotificationSource, ResourceNotification, SurfaceNotification,
 };
 pub(crate) use notifications::NotificationClearScope;
 mod notification_level;
@@ -921,19 +922,19 @@ pub struct Mux {
     daemon_shutdown_waker: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     pub(crate) control_clients: crate::server::ClientRegistry,
     /// One whole-tree `list-workspaces` build for concurrent readers.
-    pub(crate) tree_reply_flight: crate::server::tree_reply_flight::TreeReplyFlight,
+    pub(crate) tree_reply_flight: crate::tree_reply_flight::TreeReplyFlight,
     /// The ring of changed workspace ids for `list-workspaces {since}`
-    /// (server/list_workspaces_delta.rs).
-    pub(crate) workspace_delta: crate::server::list_workspaces_delta::WorkspaceDelta,
+    /// (workspace_delta.rs; the request side is server/list_workspaces_delta.rs).
+    pub(crate) workspace_delta: crate::workspace_delta::WorkspaceDelta,
     /// Guarded chat moves (`agent-transfer-v1`, server/agent_transfer.rs).
     #[cfg(unix)]
-    pub(crate) agent_transfers: crate::server::agent_transfer::AgentTransfers,
+    pub(crate) agent_transfers: crate::agent_transfer_state::AgentTransfers,
     /// A Cloud machine's agents' requests for files of the person's Mac
     /// (`access-request-v1`, server/agent_transfer/access_requests.rs).
     #[cfg(unix)]
-    pub(crate) access_requests: crate::server::agent_transfer::access_requests::AccessRequests,
+    pub(crate) access_requests: crate::access_request_store::AccessRequests,
     /// VM activity facts for `subscribe-activity` (server/activity.rs).
-    pub(crate) activity: crate::server::activity::ActivityStream,
+    pub(crate) activity: crate::activity_stream::ActivityStream,
     idle_close: Mutex<idle_close::IdleCloseTracker>,
     /// Wakes the idle-close reaper when a policy changes.
     idle_close_waker: Mutex<Option<std::sync::mpsc::Sender<idle_close::ReaperMessage>>>,
@@ -951,7 +952,7 @@ pub struct Mux {
     /// The launch snapshot file while its writer runs (`launch-snapshot-v1`).
     launch_snapshot_path: Mutex<Option<std::path::PathBuf>>,
     /// Immediate-write requests to that writer (`flush-launch-snapshot`).
-    launch_snapshot_flush: Mutex<Option<Arc<crate::server::LaunchSnapshotFlush>>>,
+    launch_snapshot_flush: Mutex<Option<Arc<crate::launch_snapshot_flush::LaunchSnapshotFlush>>>,
     /// The settings owner (the settings file), started on first use or at
     /// daemon start (mux/settings.rs).
     settings: settings::SettingsSlot,
@@ -969,7 +970,8 @@ pub struct Mux {
     pub(crate) shell_runs: crate::shell_runs::ShellRuns,
     /// The history module's session state: journal folds and revision.
     pub(crate) history: crate::history_ops::HistoryHost,
-    pub(crate) surface_operation_admission: Arc<crate::server::ServerSurfaceOperationAdmission>,
+    pub(crate) surface_operation_admission:
+        Arc<crate::worker_admission::ServerSurfaceOperationAdmission>,
     pairing: PairingBroker,
     #[cfg(test)]
     test_surface_runtime: bool,

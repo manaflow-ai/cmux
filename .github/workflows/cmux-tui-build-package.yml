@@ -140,6 +140,17 @@ on:
         required: false
         default: false
         type: boolean
+      # cmux-tui.yml focused runs only: the macOS-on-Linux leg builds with LTO off and 16 codegen units (the
+      # Windows test binary's and the thin legs' settings), not the release profile's one unit. A focused run's
+      # artifact is a lane's own dogfood download (scripts/verify-cmux-tui-hosted.sh), never shipped: a lane
+      # branch has no warm target, so its cold release-profile build took 60m08s of a 61 min step (job
+      # 141282724003, 2026-11-29: acpmux 961 s, acpmux-standalone 665 s plus 591 s waiting on it). Leo,
+      # 2026-11-29: "de facto, im asking for 99% fewer minutes of ci time, period."
+      dev_profile:
+        description: "macOS-on-Linux leg: LTO off and 16 codegen units (cmux-tui.yml focused dogfood only; never a shipped artifact)"
+        required: false
+        default: false
+        type: boolean
       # MACOS-CROSS-COMPILE-ON-LINUX. `mac` builds the two macOS targets on
       # macOS runners. `linux` builds them on a Linux runner without an Apple
       # SDK (scripts/ci/macos-cross.sh: Zig's darwin headers and libSystem stub,
@@ -147,7 +158,7 @@ on:
       # the macOS runner queue. `mac` stays the fallback: the cmux-tui-artifacts
       # shadow job compares both builds of every commit.
       darwin_builder:
-        description: "Where the macOS targets build: mac (macOS runners) or linux (cross-compiled, no Apple SDK)"
+        description: "Where the macOS targets build: mac (macOS runners), linux (cross-compiled, no Apple SDK) or mac-arm64 (aarch64-apple-darwin on a Mac, x86_64-apple-darwin cross-compiled on Linux; npm, PyPI and the agent plugin still build)"
         required: false
         default: "mac"
         type: string
@@ -209,6 +220,27 @@ jobs:
           DARWIN_BUILDER: ${{ inputs.darwin_builder }}
           MACOS_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-15' || (inputs.macos_runner != '' && inputs.macos_runner || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS).macos_15) }}
           LINUX_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+          # The shipped fat-LTO musl legs of the nightly path (nightly_runner: feat-cmux-next pushes, nightly-next,
+          # dispatches) take the one-job nightly VM on attempt 1 too, not a cmux-linux pool slot: under a slot's
+          # memory.max 14 GiB (hq#36694, 2026-11-28 11:58Z) the acpmux lib's rustc alone was SIGKILLed by the
+          # kernel on both musl legs, every attempt, so no cmux-tui tree published (cmux-tui-artifacts runs
+          # 46161165035 and 46161772976). Attempt 2 already moved them there (linux_retry_runner).
+          # The Cloud machine channel cargo seed's thin legs (lto thin, feat-cmux-next pushes) go there too: on a slot
+          # the acpmux lib's rustc alone still lost to the 14 GiB cap at CARGO_BUILD_JOBS=1, nothing else running
+          # (cmux-machine-channel-cargo-seed run 46176740958, aarch64 job 141077770866, OOM rerun 19:03-19:19Z),
+          # so neither the giant lock (#65281) nor a lone rerun fits it in a slot.
+          # The thin legs take cmux-gcp-build-jit-x64 (cmuxterm-hq runner_pool.py BUILD_JIT_LABEL): a VM of their own, never a
+          # one-shot. On cmux-gcp-nightly-jit-x64 the runner pool ran them as one-shots beside a busy pool VM's slots when no
+          # nj VM was spare: 32-35 min a leg against 17 on an nj VM (cmux-machine-channel, 2026-11-29 04:39-05:19Z), and the
+          # Cloud machine channel fell 64 min behind (goal fix-running-cloud-channel, bound 60).
+          # The fat legs (both musl targets and the macOS cross legs, on the nightly path) take it too, for the same
+          # reason: as one-shots on cmux-gcp-nightly-jit-x64 cmux-tui-artifacts run 46250330728 (nightly-next 6e5f123e,
+          # 2026-11-29) built x86_64 musl's cargo group 1 in 2329 s on cmux-oneshot-w1c-0232 against 1503 s for
+          # aarch64 musl on its own nj VM, and the aarch64-apple-darwin cross leg was still building 70 min in on
+          # cmux-oneshot-c1a-0179. The NIGHTLY signer waits for that tree: nightly-next trees took 77-117 min
+          # (05:23-09:54Z, 9 runs), and NIGHTLY 46250330635 failed waiting on it. Detector:
+          # tests/test_ci_tui_fat_legs_never_one_shot.py.
+          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-build-jit-x64' || '' }}
           LINUX_ARM64_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04-arm' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404-arm' || (inputs.linux_arm64_runner != '' && inputs.linux_arm64_runner || vars.LINUX_ARM64_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_arm64) }}
           VERIFY_LINUX_ARM64: ${{ inputs.verify_linux_arm64 }}
           LTO: ${{ inputs.lto }}
@@ -239,7 +271,7 @@ jobs:
               {
                   "target": "x86_64-unknown-linux-musl",
                   "build_target": "x86_64-unknown-linux-musl",
-                  "runner": os.environ["LINUX_RUNNER"],
+                  "runner": os.environ["LINUX_FAT_RUNNER"] or os.environ["LINUX_RUNNER"],
                   "cross": True,
                   "ext": "",
                   "compatibility_target": "x86_64-unknown-linux-gnu",
@@ -247,14 +279,14 @@ jobs:
               {
                   "target": "aarch64-unknown-linux-musl",
                   "build_target": "aarch64-unknown-linux-musl",
-                  "runner": os.environ["LINUX_RUNNER"],
+                  "runner": os.environ["LINUX_FAT_RUNNER"] or os.environ["LINUX_RUNNER"],
                   "cross": True,
                   "ext": "",
                   "compatibility_target": "aarch64-unknown-linux-gnu",
               },
           ]
           darwin_builder = os.environ["DARWIN_BUILDER"] or "mac"
-          if darwin_builder not in ("mac", "linux"):
+          if darwin_builder not in ("mac", "linux", "mac-arm64"):
               raise SystemExit(f"unsupported darwin_builder: {darwin_builder!r}")
           if darwin_builder == "linux":
               # The Linux path builds the raw binaries only: no npm/PyPI
@@ -265,12 +297,24 @@ jobs:
                   raise SystemExit("darwin_builder=linux does not build npm or PyPI packages")
               if os.environ["BUILD_AGENT_PLUGIN"] == "true":
                   raise SystemExit("darwin_builder=linux does not build the agent plugin")
+          # mac-arm64: the full hosted gate (cmux-tui.yml) keeps a real-SDK Mac build and its npm/PyPI
+          # packaging on aarch64-apple-darwin, and cross-compiles only x86_64-apple-darwin on Linux. The
+          # Intel leg was a cold ~37 min compile on a hosted Mac on every full run (13 runs, 13 distinct
+          # cmux-tui trees on 2026-11-28, so no cache would hit): ~184 of 200 Intel-Mac min/day. The
+          # Linux leg stamps CMUX_TUI_NPM_BOOTSTRAP_VERSION and builds the detector itself
+          # (the cross script's one-command build). The release workflow keeps darwin_builder mac.
           for target in targets:
-              target["darwin_on_linux"] = (
-                  darwin_builder == "linux" and target["target"].endswith("-apple-darwin")
+              target["darwin_on_linux"] = target["target"].endswith("-apple-darwin") and (
+                  darwin_builder == "linux"
+                  or (darwin_builder == "mac-arm64" and target["target"] == "x86_64-apple-darwin")
               )
               if target["darwin_on_linux"]:
-                  target["runner"] = os.environ["LINUX_RUNNER"]
+                  # The darwin cross leg compiles the same fat-LTO acpmux lib as the musl legs, so on the nightly
+                  # path it takes LINUX_FAT_RUNNER on attempt 1 too: on a cmux-linux slot (memory.max 14 GiB) the
+                  # kernel SIGKILLed that rustc every hour, so no cmux-tui tree published from 11-27 23:02Z on and
+                  # nightly-next could not promote (cmux-tui-artifacts run 46173475162, job 141071546232, groups 2
+                  # and 10). Leo: "YOU CANNOT HAVE A SINGLE LANE THAT IS UNRELIABLE FOR NIGHTLIES."
+                  target["runner"] = os.environ["LINUX_FAT_RUNNER"] or os.environ["LINUX_RUNNER"]
                   target["cross"] = True
 
           target_set = os.environ["TARGET_SET"]
@@ -368,7 +412,20 @@ jobs:
     # 60 fit the 16 vCPU Blacksmith legs with a warm sticky disk; a 4 vCPU
     # GitHub-hosted runner builds every fat-LTO cargo group cold (see "Make
     # room on a GitHub-hosted Linux runner").
-    timeout-minutes: 120
+    # FEAT_BUILD_HUNG_SLOT: a feat-cmux-next push's first attempt builds in the one feat-push group (one running,
+    # one pending), so a build whose runner died (outside shutdown signal, job still 'in_progress') holds the
+    # channel's only build slot until this timeout. 2026-11-29: run 46213756130 (window 02:00Z) sat in its three
+    # build jobs (141193163998, 141193164034, 141196300186) past 100 min while that branch's builds end in 5-10
+    # min; the cli channel stayed on b18fd87 (deploy_lag cli 108 min over 60). The first attempt gets 90 min;
+    # a re-run (attempt > 1, retry runners) and every other ref keep 120.
+    # 90, not 40: a fat-LTO musl leg on an 8-core runner builds heavy cargo groups 1 and 5 one at a time (29 GiB
+    # holds one 16 GiB group), 15-25 min each, with a warm workspace delta. 2026-11-29 windows: 02:00Z x86
+    # 141193163998 60 min, aarch64 141193164034 82 min; 03:00Z x86 141207511991 40m02s, aarch64 141207511954
+    # 47 min; 04:00Z both legs (141221334699, 141221334566) killed at 40 min mid group 5, no tui tree published,
+    # and the nightly tick refused the window. 90 covers the slowest measured leg and still frees a hung slot
+    # before 120 (tests/test_ci_tui_build_first_attempt_cap.py). #66725's 75 read only 40-47 min legs (run 46218316524);
+    # the 82-min 02:00Z aarch64 leg would still be killed at 75.
+    timeout-minutes: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1) && 90 || 120 }}
     permissions:
       contents: read
     strategy:
@@ -501,6 +558,8 @@ jobs:
       - name: Restore pinned Node 24.22.1 from the CI cache bucket
         shell: bash
         continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
 
       - name: Set up Node for the shipped browser pane
@@ -986,10 +1045,18 @@ jobs:
           profile=""
           if [[ "$LTO" == thin ]]; then
             export CARGO_PROFILE_RELEASE_LTO=off
-            export CARGO_PROFILE_RELEASE_INCREMENTAL=true
-            for pkg in cmux-tui cmux-tui-core acpmux; do
+            # acpmux gets 8 codegen units and no debuginfo, and incremental is on only where the leg has
+            # 24 GiB (scripts/ci/thin-incremental.sh): under a 14 GiB pool slot's memory.max the acpmux
+            # lib's rustc was SIGKILLed even alone (cmux#65149, run 46164056465 job 141037923342);
+            # incremental's dep-graph and 16 live LLVM modules are its peak. Off everywhere (#65225), a
+            # merge on an uncapped 31 GiB nj leg took 21m10s in cargo group 1 with the workspace delta
+            # hit (run 46223423911 job 141227249227): the reuse measured above, lost.
+            CARGO_PROFILE_RELEASE_INCREMENTAL="$(../scripts/ci/thin-incremental.sh || echo false)"
+            export CARGO_PROFILE_RELEASE_INCREMENTAL CARGO_PROFILE_RELEASE_DEBUG=0
+            for pkg in cmux-tui cmux-tui-core; do
               profile+=" --config profile.release.package.$pkg.codegen-units=16"
             done
+            profile+=" --config profile.release.package.acpmux.codegen-units=8"
           fi
           profile+=" --timings"
           # One cargo per package, all at once, each in its own target directory
@@ -1012,9 +1079,6 @@ jobs:
           [[ "$LTO" != thin ]] || disk=/home/runner/machine-channel-warm
           ../scripts/ci/machine-channel-warm-target.sh restore "$disk" "$t" \
             || echo "warning: warm target restore failed; building as is" >&2
-          # The shipping features (hub carrier) for acpmux-standalone, which passes them to acpmux.
-          # The script prints one `--features=...` argument or nothing.
-          acpmux_features="$(../scripts/ci/acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml "$t")"
           # With build_cmux_rd, cmux-rd (its own Cargo workspace) is one more group: a glibc
           # binary for the leg's gnu triple (it loads Cisco's OpenH264 with dlopen) with the
           # release features, and its notices (crates/cmux-rd-host/scripts/build-channel.sh).
@@ -1024,28 +1088,31 @@ jobs:
           if [[ "$BUILD_CMUX_RD" == true ]]; then
             rd=("?cmux-rd ?cmux-rd-notices.md" "CARGO_ZIGBUILD_CACHE_DIR=$RUNNER_TEMP/cargo-zigbuild-7 crates/cmux-rd-host/scripts/build-channel.sh $t || echo '::warning title=no cmux-rd::the cmux-rd build failed (its cargo group log above); this leg stages no cmux-rd'")
           fi
-          # lto=thin (the machine channel): acpmux-standalone builds in group 1, with cmux-tui, so the
-          # acpmux crate compiles once. In its own group it compiled twice at once on the same cores,
-          # 491.5 s in group 1 and 515.8 s in group 5, and the leg waited on both (job 139694138575,
-          # run 45755061586, x86_64, 2026-11-26). One cargo unifies features: cmux-tui's resolution is
-          # unchanged (cargo tree -e features, alone vs both: 0 packages differ), and acpmux-standalone
-          # gets cmux-tui's additive dependency features, the same acpmux build that cmux-tui's own
-          # `acpmux` multicall name runs. The fat legs (the shipped bytes) keep their own group 5.
-          lead_bins="cmux-tui cmux-tui-hook cmux-tui-host"
+          # acpmux-standalone builds in group 1, with cmux-tui, so the acpmux crate compiles once, thin and fat.
+          # Thin: in its own group it compiled twice at once on the same cores, 491.5 s in group 1 and 515.8 s in
+          # group 5 (job 139694138575, run 45755061586, x86_64, 2026-11-26). Fat (the shipped musl legs): its own
+          # group 5 compiled acpmux a second time, and as a second fat-LTO giant it ran after group 1 on a
+          # few tokens: x86_64 job 141207511991 group 1 1003 s then group 5 931 s (acpmux 606 s + its bin 251 s),
+          # aarch64 job 141193164034 group 1 1805 s then group 5 2338 s at CARGO_BUILD_JOBS=1, 82 min in all, and at
+          # 04:00Z both legs died at the 40-min cap mid group 5 (2026-11-29), so no tree published. One cargo unifies
+          # features: cmux-tui's resolution is unchanged (cargo tree -e normal,build, x86_64 musl, alone vs both:
+          # 0 of 748 packages differ) and the acpmux lib keeps exactly hub-carrier; acpmux-standalone takes
+          # cmux-tui's additive dependency features (32 of 638 packages, e.g. clap env), the same acpmux build that
+          # cmux-tui's own `acpmux` multicall name runs. Fat legs lock the two bins' fat-LTO rustc
+          # (GIANT_LOCK_ON_REQUEST in scripts/ci/cargo-groups.sh), so they never link at once.
+          lead_bins="cmux-tui cmux-tui-hook cmux-tui-host acpmux-standalone"
           lead="$(zb 1) -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host"
-          acpmux_group=("acpmux-standalone" "$(zb 5) -p acpmux-standalone --bin acpmux-standalone $acpmux_features")
-          if [[ "$LTO" == thin ]]; then
-            lead_bins+=" acpmux-standalone"
-            # In the combined command the features are package-qualified (cargo picks them per package).
-            lead+=" -p acpmux-standalone --bin acpmux-standalone $(../scripts/ci/acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml "$t" acpmux-standalone)"
-            acpmux_group=()
+          # In the combined command the features are package-qualified (cargo picks them per package).
+          lead+=" -p acpmux-standalone --bin acpmux-standalone $(../scripts/ci/acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml "$t" acpmux-standalone)"
+          # Fat legs: group 1 is the one fat-LTO giant group (cmux-tui, acpmux, cmux-tui-core, both bins).
+          if [[ "$LTO" != thin ]]; then
+            export CARGO_GROUPS_HEAVY="1" CARGO_GROUPS_LOCK_GIANTS=1 CARGO_GROUPS_GIANTS="cmux_tui acpmux_standalone"
           fi
           ../scripts/ci/cargo-groups.sh "$PWD/target" "$t" \
             "$lead_bins" "$lead" \
             "cmux-app-host" "$(zb 2) -p cmux-app-host --bin cmux-app-host" \
             "cmux-relay" "$(zb 3) -p cmux-relay --bin cmux-relay" \
             "chatmux-relay" "$(zb 4) -p chatmux-relay --bin chatmux-relay" \
-            ${acpmux_group[@]+"${acpmux_group[@]}"} \
             "cmux-agent-screen-detection" "$(zb 6) --manifest-path bindings/examples/rust-agent-screen-detection/Cargo.toml" \
             ${rd[@]+"${rd[@]}"}
           # acpmux-standalone is the acpmux program with its build id stamped in the binary
@@ -1172,6 +1239,7 @@ jobs:
         if: matrix.darwin_on_linux
         env:
           CMUX_TUI_DISTRIBUTION_VERSION: ${{ inputs.version }}
+          PACKAGE_NPM: ${{ inputs.package_npm }}
           XC_TARGETS: ${{ matrix.build_target }}
           XC_CARGO_TARGET_DIR: ${{ github.workspace }}/cmux-tui/target
           XC_SDK_VERSION: ${{ steps.darwin-cross.outputs.sdk }}
@@ -1185,13 +1253,24 @@ jobs:
           # An exact R2 hit (its key holds the toolchain stamp) seeds a new pool tree as built.
           MACHINE_CHANNEL_WARM_SEED_EXACT: ${{ steps.r2-cargo-target.outputs.cache-hit == 'true' }}
           MACOS_STUBS_REF: ${{ inputs.macos_stubs_ref }}
+          DEV_PROFILE: ${{ inputs.dev_profile }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           unset CMUX_GHOSTTY_SRC
+          # dev_profile (focused dogfood only, see the input): every group compiles its crates in parallel.
+          if [[ "$DEV_PROFILE" == "true" ]]; then
+            export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+            echo "dev_profile: LTO off, 16 codegen units (a lane's dogfood artifact, never shipped)"
+          fi
           sha="$(git rev-parse HEAD)"
           ghostty="$(git -C ghostty-next rev-parse HEAD)"
+          # The same npm bootstrap stamp the Mac legs set (darwin_builder mac-arm64 packages npm);
+          # cargo-groups.sh runs every group in this environment.
+          if [[ "$PACKAGE_NPM" == "true" ]]; then
+            export CMUX_TUI_NPM_BOOTSTRAP_VERSION="$CMUX_TUI_DISTRIBUTION_VERSION"
+          fi
           # DARWIN_STUBS_FROM_BASE: a retry of a link that failed on a symbol the base branch's stubs
           # already hold. Merge them over this tree's (the build's output is unchanged: stubs only name symbols).
           if [[ -n "${MACOS_STUBS_REF:-}" ]]; then
@@ -1211,7 +1290,8 @@ jobs:
           ./scripts/ci/macos-cross.sh all "$sha" "$ghostty" "$CMUX_TUI_DISTRIBUTION_VERSION"
 
       - name: Build agent screen-detection plugin
-        if: inputs.build_agent_plugin && runner.os != 'Windows'
+        # A macOS leg built on Linux already built it into the target directory (macos-cross.sh all).
+        if: inputs.build_agent_plugin && runner.os != 'Windows' && !matrix.darwin_on_linux
         env:
           AGENT_PLUGIN_CROSS: ${{ matrix.cross }}
           AGENT_PLUGIN_TARGET: ${{ matrix.build_target }}

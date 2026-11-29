@@ -23,6 +23,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,7 +54,13 @@ class Store:
             def log_message(self, *a):
                 pass
 
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        class Server(http.server.ThreadingHTTPServer):
+            # socketserver's listen backlog is 5 and fetch() opens up to 16 connections at once: on a loaded runner
+            # whose accept thread falls behind, the kernel can drop the extra SYNs and a client retries only after
+            # its 1 s SYN timeout (bench-relevance-map once read "20 areas took 1039 ms"). A real store has no such cap.
+            request_queue_size = 64
+
+        self.server = Server(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -205,6 +212,56 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("unreachable", res.stderr)
 
+    def test_other_machine_class_compares_with_base_on_this_runner(self):
+        """cmux#65157: a baseline from another CPU in the same pool is never the yardstick. A pull request on a
+        machine class the nightly did not record finds no baseline, runs the bench at --base-ref on its own runner
+        and compares with that: slower than base is a notice and exits 0, never a red."""
+        rec = self.cli("baselines", "record", "--out", str(self.store), "--map", str(self.map), values="0.5,0.5,0.5")
+        self.assertEqual(rec.returncode, 0, rec.stderr)
+        # Recorded under test-class; this run is another CPU.
+        self.env["CMUX_BENCH_MACHINE_CLASS"] = "test-class-other-cpu"
+        args = ("for-paths", "--stdin", "--map", str(self.map), "--run", "--repeats", "3", "--baselines",
+                str(self.store), "--base-ref", "HEAD")
+        # Head repeats come first (2 s each), then the base's (1 s each): the 0.5 s cross-host value is not used.
+        slow = self.cli(*args, values="2,2,2,1,1,1", stdin="fake/x.py\n")
+        self.assertEqual(slow.returncode, 0, slow.stdout + slow.stderr)
+        self.assertIn("slower-than-base", slow.stdout)
+        self.assertIn("at base, this runner", slow.stdout)
+        self.assertIn("::notice title=Bench vs base::", slow.stderr)
+        self.assertNotIn("0.500", slow.stdout)
+        same = self.cli(*args, values="1,1,1,1,1,1", stdin="fake/x.py\n")
+        self.assertEqual(same.returncode, 0, same.stdout + same.stderr)
+        self.assertIn("within-baseline", same.stdout)
+        # Without --base-ref it is the old fail-open warning, still no cross-host compare.
+        bare = self.cli(*args[:-2], values="2,2,2", stdin="fake/x.py\n")
+        self.assertEqual(bare.returncode, 0, bare.stdout + bare.stderr)
+        self.assertIn("no baseline recorded", bare.stderr)
+
+    def test_unknown_base_ref_fails_open(self):
+        res = self.cli("for-paths", "--stdin", "--map", str(self.map), "--run", "--repeats", "3", "--baselines",
+                       str(self.store), "--base-ref", "no-such-ref-xyz", values="9,9,9", stdin="fake/x.py\n")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("no worktree at no-such-ref-xyz", res.stderr)
+
+
+class MachineClass(unittest.TestCase):
+    def test_cpu_model_is_in_the_key(self):
+        """One pool label hands out different CPUs: the key carries the model, so two CPUs never share a baseline."""
+        env = {k: v for k, v in os.environ.items() if k != "CMUX_BENCH_MACHINE_CLASS"}
+        with unittest.mock.patch.dict(os.environ, env, clear=True):
+            with unittest.mock.patch.object(bl, "cpu_model", return_value="AMD EPYC 9454P 48-Core Processor"):
+                a = bl.machine_class()
+            with unittest.mock.patch.object(bl, "cpu_model", return_value="Intel(R) Xeon(R) Platinum 8375C"):
+                b = bl.machine_class()
+            with unittest.mock.patch.object(bl, "cpu_model", return_value=""):
+                c = bl.machine_class()
+        self.assertNotEqual(a, b)
+        self.assertIn("amd-epyc-9454p", a)
+        self.assertTrue(c.endswith("-cpu-unknown"), c)
+        for k in (a, b, c):
+            self.assertEqual(len(bl.slug(k)), len(k))  # object_path does not truncate it (48 chars)
+            self.assertLessEqual(len(k), 48)
+
 
 class MacFleetLog(unittest.TestCase):
     """record-mac-fleet: SidebarChiefLagTests run 3 times in one fleet step; its log lines become the sidebar
@@ -242,6 +299,105 @@ class MacFleetLog(unittest.TestCase):
                                   str(Path(tmp) / "out")], capture_output=True, text=True)
             self.assertEqual(got.returncode, 1)
             self.assertFalse((Path(tmp) / "out").exists())
+
+
+STUB_CURL = r"""#!/usr/bin/env bash
+# GET serves $STORE/<object key>; PUT --upload-file copies the file there (the R2 bucket as a directory).
+up="" url=""
+while [ $# -gt 0 ]; do
+  case "$1" in --upload-file) up="$2"; shift ;; --config|-H|-o|-w|--max-time|--retry|--retry-delay|--aws-sigv4|-X) shift ;;
+    http*) url="$1" ;; esac
+  shift
+done
+key="${url%%\?*}"; key="${key##*/bench-baselines/}"
+if [ -n "$up" ]; then mkdir -p "$(dirname "$STORE/$key")"; cp "$up" "$STORE/$key"; cat /dev/stdin >/dev/null; printf 200; exit 0; fi
+[ -f "$STORE/$key" ] && cat "$STORE/$key" || exit 22
+"""
+
+STUB_CLIENT = r"""#!/usr/bin/env bash
+echo "$*" >> "$STORE/calls"
+case "$1" in
+  run) echo "cmux-ci: step 0123456789abcdef01234567 (light, key k) detached; check run \"x\" on r@abc carries its verdict" >&2
+       echo '{"id": "0123456789abcdef01234567", "log_url": "u", "report_check": {}}' ;;
+  status) cat "$STORE/status.json" ;;
+  log) cat "$STORE/step.log" ;;
+esac
+"""
+
+
+class MacFleetDetached(unittest.TestCase):
+    """baselines-mac-fleet.sh: the Mac step is submitted detached (never --background, which the light queue starved:
+    every run cancelled unrun at 1200 s) and its id kept in R2; a later run records its log once it ended."""
+
+    PENDING = "v1/macos-arm64-fleet-light/_pending.json"
+
+    def run_script(self, store: Path):
+        bindir = store / "bin"
+        bindir.mkdir(exist_ok=True)
+        (bindir / "curl").write_text(STUB_CURL)
+        (bindir / "cmux-ci").write_text(STUB_CLIENT)
+        for f in ("curl", "cmux-ci"):
+            (bindir / f).chmod(0o755)
+        out = store / "gh_output"
+        out.write_text("")
+        env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "STORE": str(store),
+               "CMUX_CI_CLIENT": str(bindir / "cmux-ci"), "CI_CACHE_R2_PUBLIC_URL": "https://x/bench-baselines",
+               "CI_CACHE_R2_ENDPOINT": "https://r2", "CI_CACHE_R2_BUCKET": "bench-baselines",
+               "AWS_ACCESS_KEY_ID": "a", "AWS_SECRET_ACCESS_KEY": "s", "CMUX_BENCH_MACHINE_CLASS": "macos-arm64-fleet-light",
+               "GITHUB_SHA": "f" * 40, "GITHUB_OUTPUT": str(out), "RUNNER_TEMP": str(store)}
+        got = subprocess.run(["bash", str(ROOT / "scripts/bench/baselines-mac-fleet.sh")], capture_output=True,
+                             text=True, env=env, cwd=ROOT)
+        calls = (store / "calls").read_text() if (store / "calls").exists() else ""
+        return got, out.read_text(), calls
+
+    def test_no_pending_step_submits_one_detached_and_keeps_its_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp)
+            got, out, calls = self.run_script(store)
+            self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+            self.assertIn("--detach", calls)
+            self.assertIn("--report-check", calls)
+            self.assertNotIn("--background", calls)
+            self.assertEqual(json.loads((store / self.PENDING).read_text())["id"], "0123456789abcdef01234567")
+            self.assertNotIn("log=", out)
+
+    def test_a_queued_step_keeps_its_place(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp)
+            (store / self.PENDING).parent.mkdir(parents=True)
+            (store / self.PENDING).write_text('{"id": "aaaaaaaaaaaa", "sha": "abc"}')
+            (store / "status.json").write_text('{"id": "aaaaaaaaaaaa", "state": "queued"}')
+            got, out, calls = self.run_script(store)
+            self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+            self.assertNotIn("run ", calls)
+            self.assertIn("is queued", got.stdout)
+            self.assertNotIn("log=", out)
+
+    def test_an_ended_step_hands_its_log_and_sha_on_and_clears_the_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp)
+            (store / self.PENDING).parent.mkdir(parents=True)
+            (store / self.PENDING).write_text('{"id": "aaaaaaaaaaaa", "sha": "' + "b" * 40 + '"}')
+            (store / "status.json").write_text('{"id": "aaaaaaaaaaaa", "state": "done", "exit_code": 0}')
+            (store / "step.log").write_text(MacFleetLog.LINES + "\n")
+            got, out, calls = self.run_script(store)
+            self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+            self.assertNotIn("run ", calls)
+            self.assertIn(f"log={store / 'mac-bench.log'}", out)
+            self.assertIn("sha=" + "b" * 40, out)
+            self.assertIn("SIDEBAR-CHIEF-LAG", (store / "mac-bench.log").read_text())
+            self.assertEqual(json.loads((store / self.PENDING).read_text())["id"], "")
+
+    def test_a_cancelled_step_is_submitted_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp)
+            (store / self.PENDING).parent.mkdir(parents=True)
+            (store / self.PENDING).write_text('{"id": "aaaaaaaaaaaa"}')
+            (store / "status.json").write_text('{"id": "aaaaaaaaaaaa", "state": "cancelled"}')
+            got, out, calls = self.run_script(store)
+            self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+            self.assertIn("--detach", calls)
+            self.assertEqual(json.loads((store / self.PENDING).read_text())["id"], "0123456789abcdef01234567")
 
 
 if __name__ == "__main__":
