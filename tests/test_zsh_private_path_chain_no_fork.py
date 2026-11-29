@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The zsh private-dir check resolves paths in-process (no $(...) fork).
 
-2026-11-29: orphaned `-/bin/zsh` login shells (PPID 1, revoked tty, 11 h to
-6 d old) spun at ~100% CPU on both fleet ultras. `sample` put every one in
+Orphaned `-/bin/zsh` login shells (PPID 1, revoked tty, 11 h to
+6 d old) spun at ~100% CPU on macOS build hosts. `sample` put every one in
 run_init_scripts -> cmux-zsh-integration.zsh -> _cmux_private_dirs ->
 _cmux_private_path_chain -> getoutput ($(...)) -> _cmux_resolve_path ->
 hasprocs, with /usr/bin/realpath a zombie child. The fix resolves with zsh's
