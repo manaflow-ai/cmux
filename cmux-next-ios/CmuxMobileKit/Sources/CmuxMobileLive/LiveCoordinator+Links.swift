@@ -424,6 +424,11 @@ extension LiveCoordinator {
         if session.link.phase.isConnected, let servedLink = session.servedLink, store.macData[macID]?.source != .live {
             store.handleMacData(.connecting, macID: macID)
             bindWorkspaces(session, servedLink)
+        } else if case .connecting = session.link.phase, session.link.lastFailure != nil {
+            // A retry dial is in flight after a failure (Connect your Mac's "Can't reach" row):
+            // `.foreground` does nothing mid-dial, and the dial may wait out its 25 s timeout. The
+            // person asked now: start over (`.target(nil)` then the target again).
+            redial(session)
         } else {
             session.link.send(.foreground)
         }

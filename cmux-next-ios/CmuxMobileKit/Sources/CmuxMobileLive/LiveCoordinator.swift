@@ -120,6 +120,11 @@ public final class LiveCoordinator {
             // The same proof fails again on any link: only removing the Mac in Settings helps.
             case "mac_identity_changed":
                 .failed(LinkPairing.identityChanged, canRetry: false)
+            // Asking again on this link can't change these (`LinkPairing.retryDelay`): another
+            // host answered, or the exchange was malformed. No Try Again.
+            case "bad_mac_proof", "wrong_mac", "bad_request", "unpaired":
+                .failed(String(localized: "This Mac didn't prove it's yours, so this iPhone won't connect to it. Check that cmux is up to date on your Mac."),
+                        canRetry: false)
             default:
                 .failed(error.errorDescription ?? LinkPairing.pairingFailed, canRetry: true)
             }

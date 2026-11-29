@@ -34,6 +34,15 @@ import Testing
         // A changed Mac key fails the same proof on any link: no Try Again, only the Settings way out.
         #expect(LiveCoordinator.MacAccess.failure(LinkError(code: "mac_identity_changed", message: ""))
             == .failed(LinkPairing.identityChanged, canRetry: false))
+        // Every code pairing never asks again on the same link gets no Try Again either.
+        for code in ["bad_mac_proof", "wrong_mac", "bad_request", "unpaired"] {
+            #expect(LinkPairing.retryDelay(after: code, attempt: 0) == nil)
+            guard case .failed(let text, let canRetry) = LiveCoordinator.MacAccess.failure(LinkError(code: code, message: "")) else {
+                Issue.record("\(code) is a failure"); continue
+            }
+            #expect(!canRetry, "\(code)")
+            #expect(text.first?.isUppercase == true && text.hasSuffix("."), "\(code): \(text)")
+        }
     }
 }
 #endif

@@ -39,6 +39,9 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
             throw LinkError(code: LinkError.unauthorized, message: "signaling connect failed: 401 Unauthorized")
         }
         if unreachable.contains(mac) {
+            // A real unreachable dial waits out its timeout before it fails; an instant throw left
+            // `.connecting` for microseconds, too short for a test to see a redial.
+            try await Task.sleep(for: .milliseconds(200)) // test: stands in for the dial timeout
             throw LinkError(code: "timeout", message: "the Mac didn't answer")
         }
         let screen = screens[mac] ?? mac
@@ -424,6 +427,28 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
             if case .connecting? = live.sessions["m1"]?.link.phase, dialer.dialCount("m1") > dials { true } else { false }
         }
         #expect(live.linkTrouble(macID: "m1") == .unreachable)
+        // Try Again mid-dial starts the dial over at once (`.foreground` did nothing while connecting).
+        let before = dialer.dialCount("m1")
+        live.retry(macID: "m1")
+        await settle { dialer.dialCount("m1") > before }
+        #expect(dialer.dialCount("m1") > before)
+    }
+
+    /// The Mac goes offline after failing: when it comes back, its first dial is "Connecting…",
+    /// not "Can't reach" from before (third review of cmux#45856).
+    @Test func aFailureBeforeTheMacWentOfflineIsForgotten() async {
+        let key = "cmuxMobile.live.mac.t-multimac"
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let store = emptyStore()
+        let dialer = PerMacDialer(unreachable: ["m1"])
+        let live = coordinator(store: store, dialer: dialer)
+        defer { live.stop() }
+        await settle { live.linkTrouble(macID: "m1") == .unreachable }
+        live.sessions["m1"]?.link.send(.target(LinkMachine.Target(macID: "m1", name: "Aziz's MacBook Pro", isOnline: false)))
+        await settle { live.sessions["m1"]?.link.phase == .macOffline }
+        #expect(live.sessions["m1"]?.link.lastFailure == nil)
+        #expect(live.linkTrouble(macID: "m1") == nil)
     }
 
     /// The account's session ended (the service refuses even a fresh token): the row says to sign in

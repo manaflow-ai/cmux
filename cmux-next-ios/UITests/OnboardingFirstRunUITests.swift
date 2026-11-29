@@ -118,7 +118,6 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         unreachable.terminate()
 
         let failed = launch(Self.at("pairMac", Self.approval("failed")))
-        defer { failed.terminate() }
         XCTAssertTrue(failed.buttons["setup.pair-mac.cta"].waitForExistence(timeout: 20))
         XCTAssertTrue(C.label(failed, contains: "Couldn't connect to").waitForExistence(timeout: 5), "a failure is not a refusal")
         XCTAssertTrue(C.label(failed, contains: "identity changed").exists, "the failure's reason shows\n\(failed.debugDescription)")
