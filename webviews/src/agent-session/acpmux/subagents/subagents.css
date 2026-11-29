@@ -3015,3 +3015,15 @@ button.cv-subagent > :last-child {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* A subagent line's words (SubagentStartedLine.tsx, SubagentDoneLine.tsx): their clip box reaches into
+   the gap after the icon and a half step over and under the line, with nothing moved, so a name chip
+   whose pad hangs into that gap draws its whole pill and a sender icon's badge its whole corner. The
+   right edge stays the words' own (started-line-no-jump-browser.test.ts). Only these lines: a row
+   with a shimmer copy laid over its words keeps its box (conversation/RowShimmer.tsx). */
+:is(.cv-subagent-started, .cv-subagent-done) > .cv-agent-activity__sentence {
+  padding-block: var(--grid-half-step);
+  padding-inline-start: var(--cv-disclosure-gap);
+  margin-block: calc(-1 * var(--grid-half-step));
+  margin-inline-start: calc(-1 * var(--cv-disclosure-gap));
+}
