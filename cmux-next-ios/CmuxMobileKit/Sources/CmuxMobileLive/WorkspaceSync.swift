@@ -32,6 +32,10 @@ public final class WorkspaceSync {
     @ObservationIgnored var onErrorChanged: (@MainActor () -> Void)?
 
     @ObservationIgnored public var onTree: (@MainActor (DaemonTree) -> Void)?
+    /// A delta that changed membership or order (a workspace or tab added, closed or moved), with
+    /// the workspaces it changed: consumers redo their per-tab work for those only (RFD 0227
+    /// fix 5a). Unset, the delta reaches ``onTree``. Snapshots and rearranges always use ``onTree``.
+    @ObservationIgnored public var onTopology: (@MainActor (DaemonTree, Set<String>) -> Void)?
     /// Metadata-only changes; consumers can update just these workspace rows.
     @ObservationIgnored public var onRows: (@MainActor (DaemonTree, Set<String>, Bool) -> Void)?
     /// A notification was posted on the Mac (terminal agents, `cmux notify`).
@@ -597,6 +601,8 @@ public final class WorkspaceSync {
         lastError = nil
         if !update.topology, let onRows {
             onRows(update.tree, update.changedWorkspaceIDs, agentChanged)
+        } else if update.topology, let onTopology {
+            onTopology(update.tree, update.changedWorkspaceIDs)
         } else {
             onTree?(update.tree)
         }
