@@ -31,7 +31,7 @@
 // trees in one run, interleaved A B B A for `--rounds` rounds (default 6) with a base-against-base noise floor, and
 // prints each arm's median and spread (composer-arms.ts).
 //   bun bench/composer-typing.bench.ts [--lengths 60,1500,6000] [--keys 60] [--gap 80] [--modes idle,stream,reply] [--reply-words 2000,20000] [--dev] [--profile]
-//     [--arms A=.,B=../webviews-b] [--rounds 6] [--no-floor] [--queue 10] [--engine webkit] [--cold] [--draft 20000] [--frames] [--phases] [--probe FILE]
+//     [--arms A=.,B=../webviews-b] [--rounds 6] [--no-floor] [--queue 10] [--engine webkit] [--cold] [--draft 20000] [--frames] [--phases] [--probe FILE] [--layout-watch]
 // With --frames, a Chromium trace splits each key's keydown-to-paint by what it waited on (keyFrameTrace.ts;
 // `KEY-FRAMES` lines): the key's own task, work queued before its frame, the display tick, the frame's callbacks and rendering.
 // With --queue N the chat has N prompts waiting in its queue above the composer (ComposerQueue), which a key
@@ -98,6 +98,8 @@ const FRAMES = argv.includes("--frames");
 /// With --phases: each key's time by phase (keydown, the engine's default action, the editor's input, to its frame)
 /// from the page's own event timestamps, the WebKit run (keyPhases.ts; `KEY-PHASES` lines).
 const PHASES = argv.includes("--phases");
+/// --layout-watch: keep the layout watcher on, as perf alone would (off by default: it ships off).
+const LAYOUT_WATCH = argv.includes("--layout-watch");
 /// With --probe FILE: a script the page runs before its own code, for a question no flag answers yet; after the keys,
 /// whatever its `window.__probe()` returns prints as one `PROBE` JSON line. The pane builds unminified, so the
 /// probe's stacks and function names read as source.
@@ -196,6 +198,7 @@ function longTaskProbe() {
 }
 
 type CpuProfile = {
+  startTime: number;
   nodes: {
     id: number;
     callFrame: { functionName: string; url: string; lineNumber: number; columnNumber: number };
@@ -204,6 +207,46 @@ type CpuProfile = {
   samples: number[];
   timeDeltas: number[];
 };
+
+/// One long task's samples (its start and end in the trace's µs clock, which the profile's sample times share): the
+/// functions it spent its time in, ms, inclusive and self (`LONG-PROFILE` lines).
+function printProfileSlice(label: string, profile: CpuProfile, task: { start: number; end: number }) {
+  const byId = new Map(profile.nodes.map((node) => [node.id, node]));
+  const parent = new Map<number, number>();
+  for (const node of profile.nodes) for (const child of node.children ?? []) parent.set(child, node.id);
+  const name = (id: number) => {
+    const frame = byId.get(id)!.callFrame;
+    const file = frame.url.split("/").pop()?.split("?")[0] ?? "";
+    return `${frame.functionName || "(anon)"} ${file ? mapUrl(file, frame.lineNumber, frame.columnNumber) : ":0"}`;
+  };
+  const inclusive = new Map<string, number>();
+  const self = new Map<string, number>();
+  let at = profile.startTime;
+  profile.samples.forEach((id, index) => {
+    at += profile.timeDeltas[index] ?? 0;
+    if (at < task.start || at > task.end) return;
+    const ms = (profile.timeDeltas[index + 1] ?? 0) / 1000;
+    const fn = byId.get(id)?.callFrame.functionName;
+    if (fn === "(idle)" || fn === "(program)") return;
+    self.set(name(id), (self.get(name(id)) ?? 0) + ms);
+    const seen = new Set<string>();
+    for (let node: number | undefined = id; node !== undefined; node = parent.get(node)) {
+      const key = name(node);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      inclusive.set(key, (inclusive.get(key) ?? 0) + ms);
+    }
+  });
+  const top = (map: Map<string, number>, count: number) =>
+    [...map.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, count)
+      .map(([key, ms]) => `  ${ms.toFixed(1)} ms  ${key}`)
+      .join("\n");
+  const ms = ((task.end - task.start) / 1000).toFixed(1);
+  console.log(`LONG-PROFILE ${label} ${ms}ms task, inclusive:\n${top(inclusive, 45)}`);
+  console.log(`LONG-PROFILE ${label} ${ms}ms task, self:\n${top(self, 20)}`);
+}
 
 /// Per key, ms: each function's inclusive time (once per sample however deep it recurses) and self time.
 function printProfile(length: number, profile: CpuProfile) {
@@ -312,6 +355,16 @@ async function measure(
     // unrelated suites see stable motion. This bench measures typing under that load, so run what ships,
     // as send-pop-frames / send-paint-probe / send-motion-pass do.
     await page.addInitScript(() => Object.assign(window, { cmuxFrameBudget: "on" }));
+    // The perf counters this bench reads would also start the layout watcher (layoutWatch.ts), a row scan
+    // every frame that ships off (perf watch is off by default); --layout-watch measures with it on.
+    if (!LAYOUT_WATCH)
+      await page.addInitScript(() => {
+        try {
+          localStorage.setItem("cmux.layoutWatch", "0");
+        } catch {
+          // No storage: the watcher runs as with perf on.
+        }
+      });
     if (mode.startsWith("L") || engine === "webkit") {
       const canonical = mode === "idle" ? "L0" : mode === "stream" ? "L1" : mode;
       // One renderer runs the focused page and L2's documents, so its profile is what every key waits behind.
@@ -359,6 +412,8 @@ async function measure(
     }
     await page.addInitScript(longTaskProbe);
     await page.addInitScript(frameWorkProbe);
+    // --probe in the Chromium idle, stream and reply modes too, not only in the runs runComposerLoad takes.
+    if (PROBE) await page.addInitScript({ path: path.resolve(PROBE) });
     const rows = await openChat(page, port, Math.max(1, Math.round(length / 3)));
     // WebKit returned above (runComposerLoad): this run is Chromium's, with its DevTools session.
     const cdp = await page.context().newCDPSession(page);
@@ -468,15 +523,26 @@ async function measure(
         () => (window as unknown as { __longTasks?: { at: number; ms: number }[] }).__longTasks ?? [],
       )) as { at: number; ms: number }[]
     ).filter((task) => task.at + task.ms >= since && task.at <= until);
+    // Where each long task falls: its start from the window's start, against the typing run's length.
+    if (long.length)
+      console.log(
+        `LONG-TASKS ${mode} ${length}: ${long.map((task) => `${Math.round(task.ms)}ms at +${Math.round(task.at - since)}ms`).join(", ")} (keys typed over ${Math.round(typedMs)} ms)`,
+      );
+    let cpuProfile: CpuProfile | undefined;
     if (PROFILE) {
       const { profile } = (await cdp.send("Profiler.stop")) as { profile: CpuProfile };
       printProfile(length, profile);
+      cpuProfile = profile;
     }
     const { renders, typing } = (await page.evaluate(() => {
       const debug = (window as any).cmuxAcpmuxDebug;
       return { renders: debug.renders(), typing: debug.typingStats() };
     })) as { renders: Record<string, number>; typing: Record<string, any> };
     await streaming;
+    if (PROBE)
+      console.log(
+        `PROBE ${JSON.stringify({ mode, length, probe: await page.evaluate(() => (window as any).__probe?.()) })}`,
+      );
     if (typedEvents) {
       await cdp.send("DOM.getDocument", { depth: 0 });
       await reportTrace(`${mode}-typing ${rows}rows`, typedEvents, { keys: KEYS }, mapUrl, cdp);
@@ -484,7 +550,11 @@ async function measure(
         `STYLE-TRACE ${mode}-typing ${rows}rows WINDOW ${JSON.stringify({ keys: KEYS, window_ms: Math.round(typedMs) })}`,
       );
     }
-    if (frameEvents) reportFrames(`${mode}-typing ${rows}rows`, frameEvents, mapUrl);
+    if (frameEvents) {
+      const { longTasks } = reportFrames(`${mode}-typing ${rows}rows`, frameEvents, mapUrl);
+      // --profile --frames: each long task's own samples, the functions it spent its time in (inclusive and self).
+      if (cpuProfile) for (const task of longTasks) printProfileSlice(`${mode} ${rows}rows`, cpuProfile, task);
+    }
     if (TRACE && mode === "stream") {
       let run: Record<string, any> = {};
       const events = await traceWindow(browser, page, async () => {
