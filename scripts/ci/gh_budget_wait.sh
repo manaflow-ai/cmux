@@ -169,11 +169,24 @@ log_refusal() {
   fi
 }
 
+# Seconds this job may still wait: its total, and (when the job set JOB_END_EPOCH from its
+# timeout-minutes) the time to 90 s before the runner cancels it. Inline, not sourced from
+# job_deadline.sh: --install copies this file alone. A wait past the job's end is not a wait,
+# it is a cancel with no verdict.
+room_left() {
+  local left=$((max_total - $(waited_so_far))) end="${JOB_END_EPOCH:-}"
+  case "$end" in '' | *[!0-9]*) ;; *)
+    end=$((end - ${JOB_DEADLINE_LEAVE_SECONDS:-90} - $(date +%s)))
+    [ "$end" -ge "$left" ] || left="$end" ;;
+  esac
+  echo "$left"
+}
+
 # Sleep for $1 seconds within this job's total, logging why. Fails when the total is spent.
 wait_for_budget() {
   local want="$1" why="$2" spent remaining
   spent="$(waited_so_far)"
-  remaining=$((max_total - spent))
+  remaining="$(room_left)"
   [ "$remaining" -gt 0 ] || return 1
   [ "$want" -le "$remaining" ] || want="$remaining"
   # Reserved before sleeping, so a caller's timeout that kills this mid-wait still leaves it counted.
@@ -262,11 +275,12 @@ while :; do
     [ "$try" -lt "$attempts" ] || { gave_up="$gave_up on all $attempts tries"; break; }
     log_refusal "$@"
     read -r want kind <<<"$(seconds_to_reset "$try")"
-    remaining=$((max_total - $(waited_so_far)))
+    remaining="$(room_left)"
     # A budget that resets later than this job may still wait gains nothing from a partial
-    # wait: fail now, naming the reset, instead of sleeping into the same refusal.
+    # wait: fail now, naming the reset, instead of sleeping into the same refusal (or the runner's cancel).
     if [ "$kind" = reset ] && [ "$want" -gt "$remaining" ]; then
-      gave_up="$gave_up; the budget resets in ${want}s, past this job's ${remaining}s left to wait (GH_BUDGET_WAIT_MAX_SECONDS=$max_total)"
+      until_z="$(date -u -d "@$(( $(date +%s) + want ))" +%H:%MZ 2>/dev/null || date -u -r "$(( $(date +%s) + want ))" +%H:%MZ 2>/dev/null || echo "in ${want}s")"
+      gave_up="$gave_up; rate-limited until $until_z, past this job's ${remaining}s left to wait (GH_BUDGET_WAIT_MAX_SECONDS=$max_total, JOB_END_EPOCH=${JOB_END_EPOCH:-unset}). Rerun after $until_z"
       break
     fi
     wait_for_budget "$want" "gh ${1:-} ${2:-} $gave_up (try $try of $attempts)" ||
