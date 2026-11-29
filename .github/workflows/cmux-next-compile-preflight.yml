@@ -82,6 +82,14 @@ on:
 permissions:
   contents: read
 
+# Its own registration push keys on its sha (tests/test_ci_workflow_concurrency.py). A call is held by its caller's
+# group (pr-router.yml queues same-head handoffs on purpose) and one caller run may call it twice at once (ci-web.yml's
+# head and base bundles), so a call keys on the caller's run and its artifact_prefix, which each producer in a run
+# sets apart; a dispatch names its own target. In a call github.workflow is the caller's name.
+concurrency:
+  group: cmux-next-compile-preflight-${{ github.workflow == 'cmux-next compile preflight' && github.event_name == 'push' && github.sha || format('{0}-{1}-{2}', github.run_id, github.run_attempt, inputs.artifact_prefix) }}
+  cancel-in-progress: false
+
 jobs:
   web:
     name: web bundle build
