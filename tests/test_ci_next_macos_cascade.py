@@ -28,6 +28,17 @@ SCRIPTS = ROOT / "scripts/ci"
 WORKFLOWS = ROOT / ".github/workflows"
 WORKFLOW = WORKFLOWS / "cmux-next.yml"
 LARGE, SMALL, HOSTED = "blacksmith-12vcpu-macos-26", "blacksmith-6vcpu-macos-26", "macos-26"
+
+
+def large_slot(context: dict) -> str:
+    """The label a job the placement put in its large slot runs on: the context's macos_26_large pool.
+
+    .github/runners.json dropped that pool's 12 vCPU member on purpose (it starved), so the pool, not LARGE, is
+    the slot's label; LARGE stays the cascade's own name for the 12 vCPU queue.
+    """
+    return json.loads(context["vars"]["RUNNER_POOLS"])["macos_26_large"]
+
+
 MACOS_15 = "blacksmith-6vcpu-macos-15"
 SIDE = "glaeda-side-light-xcode-26.6"
 GUI = "glaeda-gui-std-xcode-26.6"
@@ -1374,10 +1385,8 @@ class Rerun(unittest.TestCase):
         runs_on = runs_on_of(jobs["cmux-scheme-compile"])
         wiring = Wiring()
         self.assertEqual(evaluate(runs_on, wiring.context("2", BOT, small=" cmux-scheme-compile ", runner="")), SMALL)
-        # The large slot is the macos_26_large pool, whatever label it holds: .github/runners.json dropped its
-        # 12 vCPU member on purpose (it starved), so the pool, not LARGE, is the fresh slot's label.
         large = wiring.context("2", BOT, large=" cmux-scheme-compile ", runner="")
-        self.assertEqual(evaluate(runs_on, large), json.loads(large["vars"]["RUNNER_POOLS"])["macos_26_large"])
+        self.assertEqual(evaluate(runs_on, large), large_slot(large))
         # No slot and no overflow: the owned side label, where an idle mini (or the queue) takes it.
         self.assertEqual(evaluate(runs_on, wiring.context("2", BOT, runner="")), SIDE)
 
@@ -2043,7 +2052,8 @@ class SaturatedOwnedPool(unittest.TestCase):
                         self.assertIn(name, declared,
                                       f"{name} can take the side label but the cascade never places it off it")
                         self.assertEqual(evaluate(runs_on, wiring.context(attempt, actor, small=f" {name} ")), SMALL)
-                        self.assertEqual(evaluate(runs_on, wiring.context(attempt, actor, large=f" {name} ")), LARGE)
+                        large = wiring.context(attempt, actor, large=f" {name} ")
+                        self.assertEqual(evaluate(runs_on, large), large_slot(large))
         self.assertTrue(set(cascade.CASCADE_JOBS) <= set(found), found)
 
     def side_outputs(self, runners, counts, **extra: str) -> dict:
