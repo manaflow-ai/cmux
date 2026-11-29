@@ -6324,8 +6324,9 @@ class SideLinuxRequestTests(unittest.TestCase):
             state["side_asks"][part]["answered_at"] = cron.iso(t)
             state["part_stored"][part] = {"sha": self.TIP, "at": cron.iso(t), "rows": 1}
             asked.append(part)
-        self.assertEqual(asked, ["web-ui-ladder", "web-ui-flat", "web-ui-flat-grown", "web-ui-god", "web-ui-fidelity"],
-                         "73dd2afd's goal part second, not behind web-ui-god's 145-minute job")
+        # web-ui-ladder's 45-minute run cap (its noisy tabs rungs read up to 180 s of windows) ties web-ui-flat's 55.
+        self.assertEqual(asked, ["web-ui-flat", "web-ui-ladder", "web-ui-flat-grown", "web-ui-god", "web-ui-fidelity"],
+                         "73dd2afd's goal part first, not behind web-ui-god's 145-minute job")
         self.assertEqual(cur["parts_todo"], self.MAC_TODO, "the Mac pass keeps its parts")
         self.assertEqual(cur["host"], "cmux20-bench", "...and its host")
 
@@ -6375,7 +6376,7 @@ class SideLinuxRequestTests(unittest.TestCase):
         self.assertEqual(sorted(set(asked)), sorted(goal))
         self.assertTrue(all(asked.count(p) == cron.LINUX_REQUESTS_MAX for p in goal), asked)
         self.assertNotIn("web-ui-memory", asked, "not a goal part: waits for the next tip measurement")
-        self.assertEqual(cron.side_linux_pick(state, "f" * 40, t, True, True), "web-ui-ladder", "a newer tip asks again")
+        self.assertEqual(cron.side_linux_pick(state, "f" * 40, t, True, True), "web-ui-flat", "a newer tip asks again")
 
     def test_the_answer_stores_rows_at_the_tip_and_leaves_the_mac_pass_alone(self):
         state = self.state()
@@ -6425,14 +6426,14 @@ class SideLinuxRequestTests(unittest.TestCase):
 
     def test_a_yielded_answer_is_asked_again(self):
         state = self.state()
-        cron.side_ask(state, "web-ui-ladder", self.TIP, self.NOW)
+        cron.side_ask(state, "web-ui-flat", self.TIP, self.NOW)
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "result.json"), "w") as f:
                 json.dump({"state": "yielded", "sha": self.TIP, "step_id": "y"}, f)
             with contextlib.redirect_stdout(io.StringIO()):
-                self.assertTrue(cron.store_side(state, "web-ui-ladder", d, "u", self.NOW))
-        self.assertEqual(state["part_stored"]["web-ui-ladder"]["sha"], self.CDF)
-        self.assertEqual(cron.side_linux_pick(state, self.TIP, self.NOW, True, True), "web-ui-ladder")
+                self.assertTrue(cron.store_side(state, "web-ui-flat", d, "u", self.NOW))
+        self.assertEqual(state["part_stored"]["web-ui-flat"]["sha"], self.CDF)
+        self.assertEqual(cron.side_linux_pick(state, self.TIP, self.NOW, True, True), "web-ui-flat")
 
     def test_each_side_answer_notes_its_outcome_at_the_side_sha(self):
         def answer(state, result, report=None):
