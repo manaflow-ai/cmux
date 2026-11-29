@@ -1033,8 +1033,7 @@ const autoCloudSnapshot = () => autoCloudOn;
 export const useAutoCloudKey = (): boolean => useSyncExternalStore(subscribe, autoCloudSnapshot, autoCloudSnapshot);
 /// AutoCloud's share of this Mac (LOCAL_SHARE_KEY) as the slider draws it: a whole percent 1-99, 50
 /// while the file has none or before the host's first `display` value.
-export const localShareOf = (value: unknown): number =>
-  clampShare(typeof value === "number" ? value : Number.NaN);
+export const localShareOf = (value: unknown): number => clampShare(typeof value === "number" ? value : Number.NaN);
 const localShareSnapshot = () => localShareOf(pickedDisplayValue(LOCAL_SHARE_KEY));
 export const useLocalShare = (): number => useSyncExternalStore(subscribe, localShareSnapshot, localShareSnapshot);
 /// The slider moved: shows at once, and writes the host once the drag rests (changeChatDisplay).
