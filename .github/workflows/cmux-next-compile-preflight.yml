@@ -82,6 +82,14 @@ on:
 permissions:
   contents: read
 
+# Its own registration push keys on its sha (tests/test_ci_workflow_concurrency.py). A call is held by its caller's
+# group (pr-router.yml queues same-head handoffs on purpose) and one caller run may call it twice at once (ci-web.yml's
+# head and base bundles), so a call keys on the caller's run and its artifact_prefix, which each producer in a run
+# sets apart; a dispatch names its own target. In a call github.workflow is the caller's name.
+concurrency:
+  group: cmux-next-compile-preflight-${{ github.workflow == 'cmux-next compile preflight' && github.event_name == 'push' && github.sha || format('{0}-{1}-{2}', github.run_id, github.run_attempt, inputs.artifact_prefix) }}
+  cancel-in-progress: false
+
 jobs:
   web:
     name: web bundle build
@@ -104,7 +112,9 @@ jobs:
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
       CMUX_WEB_BUN_VERSION: "1.4.4"
       CMUX_WEB_NODE_VERSION: "24.22.1"
-      WEB_SOURCE_ROOT: ${{ inputs.source_ref != '' && format('{0}/web-source', github.workspace) || github.workspace }}
+      # publish false (pr-router.yml when no job reads the bundles): the live base is the one build, so the root
+      # checkout is the source and the web-source worktree is not written (see that step).
+      WEB_SOURCE_ROOT: ${{ inputs.source_ref != '' && (inputs.publish || inputs.source_ref != github.sha) && format('{0}/web-source', github.workspace) || github.workspace }}
     steps:
       # The merge commit (pull_request's default ref) and its first parent, the base it merged onto.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -136,8 +146,12 @@ jobs:
       # per 2 h (all web bundle build jobs, 2026-11-28 20-22Z) and was the slow half of 30 cancelled runs (150-312 s).
       # Leo, 2026-11-28: "de facto, im asking for 99% fewer minutes of ci time, period."
       # It is added before the live-base merge below, so web-source stays at source_ref while the root moves.
+      # Not with publish false: nothing reads the consumer tree then (the live-base merge in the root is the build and
+      # its source key), yet writing its ~69k files took 120-263 s on a VM runner guest's disk, and it was the step
+      # running when 8 of 13 web bundle build jobs hit the 8 min timeout (2026-11-29 00-03Z, after the double
+      # build went in #66400). Leo: "stop waiting on ci to get these fucking things in".
       - name: The requested bundle source is the root checkout (a worktree, no second fetch)
-        if: inputs.source_ref != '' && inputs.source_ref == github.sha && steps.touched-early.outputs.web != 'false'
+        if: inputs.source_ref != '' && inputs.source_ref == github.sha && inputs.publish && steps.touched-early.outputs.web != 'false'
         env:
           SOURCE_REF: ${{ inputs.source_ref }}
         run: |
@@ -393,7 +407,7 @@ jobs:
           if [ -d "$RUNNER_TEMP/web-bundles-out" ]; then mv "$RUNNER_TEMP/web-bundles-out" "$RUNNER_TEMP/consumer-web-bundles-out"; fi
           mv "$RUNNER_TEMP/live-web-bundles-out" "$RUNNER_TEMP/web-bundles-out"
       - name: Cache the web bundles under this source key
-        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
         timeout-minutes: 3
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
