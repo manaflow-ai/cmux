@@ -55,6 +55,7 @@ jobs:
             /scripts/ci/fleet_client_fetch.py
             Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarChiefLagTests.swift
             Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ChiefFaceFlushBenchTests.swift
+            .gitmodules
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client

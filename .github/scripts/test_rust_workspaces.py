@@ -480,6 +480,20 @@ class RustWorkspacesTests(unittest.TestCase):
             ("own", "test --locked --workspace --doc"),
         ])
 
+    def test_with_nextest_a_test_jobs_entry_runs_nextest_as_is(self) -> None:
+        # cmux-next-ios/rust (test_jobs = 4) asked nextest for --no-run --message-format=json-render-diagnostics,
+        # which nextest refuses (post-merge batch run 46246862008, job 141296532519).
+        listed = self.repo / ".github/rust-workspaces.toml"
+        listed.write_text(listed.read_text().replace('root = "ws/crates/own"\nrun = true\n',
+                                                     'root = "ws/crates/own"\nrun = true\ntest_jobs = 4\n', 1))
+        result = self.script("run", "ws/crates/own", env={**self.env, "FAKE_NEXTEST": "1"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [
+            ("own", "clippy --locked --workspace --all-targets -- -D warnings"),
+            ("own", "nextest run --locked --workspace --no-tests=pass"),
+            ("own", "test --locked --workspace --doc"),
+        ])
+
     def test_run_is_locked_when_the_workspace_tracks_a_lockfile(self) -> None:
         result = self.script("run", "ws/crates/own")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

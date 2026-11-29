@@ -701,7 +701,10 @@ impl Hub {
         // No folder named, no pooled agent: never the home folder or `/` by
         // default (LAUNCH-NO-TCC-PROMPTS).
         let Some(cwd) = req.cwd.clone().or_else(|| {
-            self.sessions().into_iter().find(|s| !s.meta().remote_origin).map(|s| s.meta().cwd)
+            self.sessions()
+                .into_iter()
+                .find(|s| !s.read_meta(|m| m.remote_origin))
+                .map(|s| s.read_meta(|m| m.cwd.clone()))
         }) else {
             return Ok(json!({"accepted": false, "reason": "no folder to prewarm in"}));
         };
@@ -1208,7 +1211,7 @@ impl Hub {
             "hostPid": p.record.host_pid,
             "hostBuild": p.record.host_build.clone()
         });
-        if session.meta().remote_origin {
+        if session.read_meta(|m| m.remote_origin) {
             started.set("remoteEnvPolicy", crate::agent::REMOTE_ENV_POLICY_ID.into());
         }
         self.append(session, "mux", "host_started", started);

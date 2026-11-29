@@ -140,6 +140,17 @@ on:
         required: false
         default: false
         type: boolean
+      # cmux-tui.yml focused runs only: the macOS-on-Linux leg builds with LTO off and 16 codegen units (the
+      # Windows test binary's and the thin legs' settings), not the release profile's one unit. A focused run's
+      # artifact is a lane's own dogfood download (scripts/verify-cmux-tui-hosted.sh), never shipped: a lane
+      # branch has no warm target, so its cold release-profile build took 60m08s of a 61 min step (job
+      # 141282724003, 2026-11-29: acpmux 961 s, acpmux-standalone 665 s plus 591 s waiting on it). Leo,
+      # 2026-11-29: "de facto, im asking for 99% fewer minutes of ci time, period."
+      dev_profile:
+        description: "macOS-on-Linux leg: LTO off and 16 codegen units (cmux-tui.yml focused dogfood only; never a shipped artifact)"
+        required: false
+        default: false
+        type: boolean
       # MACOS-CROSS-COMPILE-ON-LINUX. `mac` builds the two macOS targets on
       # macOS runners. `linux` builds them on a Linux runner without an Apple
       # SDK (scripts/ci/macos-cross.sh: Zig's darwin headers and libSystem stub,
@@ -147,7 +158,7 @@ on:
       # the macOS runner queue. `mac` stays the fallback: the cmux-tui-artifacts
       # shadow job compares both builds of every commit.
       darwin_builder:
-        description: "Where the macOS targets build: mac (macOS runners) or linux (cross-compiled, no Apple SDK)"
+        description: "Where the macOS targets build: mac (macOS runners), linux (cross-compiled, no Apple SDK) or mac-arm64 (aarch64-apple-darwin on a Mac, x86_64-apple-darwin cross-compiled on Linux; npm, PyPI and the agent plugin still build)"
         required: false
         default: "mac"
         type: string
@@ -222,7 +233,14 @@ jobs:
           # one-shot. On cmux-gcp-nightly-jit-x64 the runner pool ran them as one-shots beside a busy pool VM's slots when no
           # nj VM was spare: 32-35 min a leg against 17 on an nj VM (cmux-machine-channel, 2026-11-29 04:39-05:19Z), and the
           # Cloud machine channel fell 64 min behind (goal fix-running-cloud-channel, bound 60).
-          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' && 'cmux-gcp-nightly-jit-x64' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && 'cmux-gcp-build-jit-x64') || '' }}
+          # The fat legs (both musl targets and the macOS cross legs, on the nightly path) take it too, for the same
+          # reason: as one-shots on cmux-gcp-nightly-jit-x64 cmux-tui-artifacts run 46250330728 (nightly-next 6e5f123e,
+          # 2026-11-29) built x86_64 musl's cargo group 1 in 2329 s on cmux-oneshot-w1c-0232 against 1503 s for
+          # aarch64 musl on its own nj VM, and the aarch64-apple-darwin cross leg was still building 70 min in on
+          # cmux-oneshot-c1a-0179. The NIGHTLY signer waits for that tree: nightly-next trees took 77-117 min
+          # (05:23-09:54Z, 9 runs), and NIGHTLY 46250330635 failed waiting on it. Detector:
+          # tests/test_ci_tui_fat_legs_never_one_shot.py.
+          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-build-jit-x64' || '' }}
           LINUX_ARM64_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04-arm' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404-arm' || (inputs.linux_arm64_runner != '' && inputs.linux_arm64_runner || vars.LINUX_ARM64_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_arm64) }}
           VERIFY_LINUX_ARM64: ${{ inputs.verify_linux_arm64 }}
           LTO: ${{ inputs.lto }}
@@ -268,7 +286,7 @@ jobs:
               },
           ]
           darwin_builder = os.environ["DARWIN_BUILDER"] or "mac"
-          if darwin_builder not in ("mac", "linux"):
+          if darwin_builder not in ("mac", "linux", "mac-arm64"):
               raise SystemExit(f"unsupported darwin_builder: {darwin_builder!r}")
           if darwin_builder == "linux":
               # The Linux path builds the raw binaries only: no npm/PyPI
@@ -279,9 +297,16 @@ jobs:
                   raise SystemExit("darwin_builder=linux does not build npm or PyPI packages")
               if os.environ["BUILD_AGENT_PLUGIN"] == "true":
                   raise SystemExit("darwin_builder=linux does not build the agent plugin")
+          # mac-arm64: the full hosted gate (cmux-tui.yml) keeps a real-SDK Mac build and its npm/PyPI
+          # packaging on aarch64-apple-darwin, and cross-compiles only x86_64-apple-darwin on Linux. The
+          # Intel leg was a cold ~37 min compile on a hosted Mac on every full run (13 runs, 13 distinct
+          # cmux-tui trees on 2026-11-28, so no cache would hit): ~184 of 200 Intel-Mac min/day. The
+          # Linux leg stamps CMUX_TUI_NPM_BOOTSTRAP_VERSION and builds the detector itself
+          # (the cross script's one-command build). The release workflow keeps darwin_builder mac.
           for target in targets:
-              target["darwin_on_linux"] = (
-                  darwin_builder == "linux" and target["target"].endswith("-apple-darwin")
+              target["darwin_on_linux"] = target["target"].endswith("-apple-darwin") and (
+                  darwin_builder == "linux"
+                  or (darwin_builder == "mac-arm64" and target["target"] == "x86_64-apple-darwin")
               )
               if target["darwin_on_linux"]:
                   # The darwin cross leg compiles the same fat-LTO acpmux lib as the musl legs, so on the nightly
@@ -533,6 +558,8 @@ jobs:
       - name: Restore pinned Node 24.22.1 from the CI cache bucket
         shell: bash
         continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
 
       - name: Set up Node for the shipped browser pane
@@ -1212,6 +1239,7 @@ jobs:
         if: matrix.darwin_on_linux
         env:
           CMUX_TUI_DISTRIBUTION_VERSION: ${{ inputs.version }}
+          PACKAGE_NPM: ${{ inputs.package_npm }}
           XC_TARGETS: ${{ matrix.build_target }}
           XC_CARGO_TARGET_DIR: ${{ github.workspace }}/cmux-tui/target
           XC_SDK_VERSION: ${{ steps.darwin-cross.outputs.sdk }}
@@ -1225,13 +1253,24 @@ jobs:
           # An exact R2 hit (its key holds the toolchain stamp) seeds a new pool tree as built.
           MACHINE_CHANNEL_WARM_SEED_EXACT: ${{ steps.r2-cargo-target.outputs.cache-hit == 'true' }}
           MACOS_STUBS_REF: ${{ inputs.macos_stubs_ref }}
+          DEV_PROFILE: ${{ inputs.dev_profile }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           unset CMUX_GHOSTTY_SRC
+          # dev_profile (focused dogfood only, see the input): every group compiles its crates in parallel.
+          if [[ "$DEV_PROFILE" == "true" ]]; then
+            export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+            echo "dev_profile: LTO off, 16 codegen units (a lane's dogfood artifact, never shipped)"
+          fi
           sha="$(git rev-parse HEAD)"
           ghostty="$(git -C ghostty-next rev-parse HEAD)"
+          # The same npm bootstrap stamp the Mac legs set (darwin_builder mac-arm64 packages npm);
+          # cargo-groups.sh runs every group in this environment.
+          if [[ "$PACKAGE_NPM" == "true" ]]; then
+            export CMUX_TUI_NPM_BOOTSTRAP_VERSION="$CMUX_TUI_DISTRIBUTION_VERSION"
+          fi
           # DARWIN_STUBS_FROM_BASE: a retry of a link that failed on a symbol the base branch's stubs
           # already hold. Merge them over this tree's (the build's output is unchanged: stubs only name symbols).
           if [[ -n "${MACOS_STUBS_REF:-}" ]]; then
@@ -1251,7 +1290,8 @@ jobs:
           ./scripts/ci/macos-cross.sh all "$sha" "$ghostty" "$CMUX_TUI_DISTRIBUTION_VERSION"
 
       - name: Build agent screen-detection plugin
-        if: inputs.build_agent_plugin && runner.os != 'Windows'
+        # A macOS leg built on Linux already built it into the target directory (macos-cross.sh all).
+        if: inputs.build_agent_plugin && runner.os != 'Windows' && !matrix.darwin_on_linux
         env:
           AGENT_PLUGIN_CROSS: ${{ matrix.cross }}
           AGENT_PLUGIN_TARGET: ${{ matrix.build_target }}
