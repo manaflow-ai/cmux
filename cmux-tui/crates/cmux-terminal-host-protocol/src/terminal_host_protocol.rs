@@ -15,7 +15,53 @@ use serde::{Deserialize, Serialize};
 pub const MAGIC: [u8; 4] = *b"CMTH";
 pub const HEADER_LEN: usize = 32;
 pub const PROTOCOL_VERSION: u16 = 4;
+/// The oldest terminal-host protocol a host of this build still serves (hq RFD 0224, "a protocol
+/// range on every link"). A host outlives the daemon that started it, so after an update rolls
+/// back (`acpmux.prev`), the older daemon adopts the newer build's hosts. It reaches them only
+/// when those hosts still serve its version. The floor never passes `PROTOCOL_VERSION - 1`, so
+/// version N-1 and N+1 always overlap. Raising it is its own change, made once the inventory shows
+/// no daemon below it.
+pub const PROTOCOL_MIN_VERSION: u16 = 3;
+const _: () = assert!(PROTOCOL_MIN_VERSION >= 1 && PROTOCOL_MIN_VERSION < PROTOCOL_VERSION);
+/// The typed error kind for a handshake whose two ranges share no version. Every RFD 0224 link
+/// uses the same kind (acpmux's `recovery::kind::VERSION_INCOMPATIBLE`).
+pub const VERSION_INCOMPATIBLE: &str = "version.incompatible";
+
+/// The versions a host of this build serves, oldest first.
+pub const fn served_versions() -> std::ops::RangeInclusive<u16> {
+    PROTOCOL_MIN_VERSION..=PROTOCOL_VERSION
+}
 pub const LAUNCH_ACTIVATION_PROTOCOL_VERSION: u16 = 4;
+/// The first protocol each feature exists at. A feature gates on its hello flag (or the record's
+/// `supports_*` bit) plus this floor, never on `== PROTOCOL_VERSION`: with an equality, the next
+/// protocol bump would turn the feature off for every peer still on this version, and refuse PTY
+/// custody outright, so an update would drop the live sessions it should adopt (hq RFD draft
+/// `compat-rules-capabilities`, rules 2 and 7; Leo, 2026-11-29: "ok well we need to add better
+/// gracefulness for all our various version changes like how rex laid out their designs and shit").
+pub const TERMINAL_METADATA_PROTOCOL_VERSION: u16 = 4;
+/// Receipted input (`InputAck`) and a nonzero input `request_id`.
+pub const INPUT_ACK_PROTOCOL_VERSION: u16 = 4;
+/// `CapabilityRights::CLIPBOARD_READ` for a surface owner.
+pub const CLIPBOARD_READ_PROTOCOL_VERSION: u16 = 4;
+/// Authenticated provenance markers on a snapshot's spawn cwd.
+pub const SPAWN_CWD_MARKER_PROTOCOL_VERSION: u16 = 4;
+/// `FLAG_PTY_CUSTODY`: a replacement owner takes the PTY master of a live host.
+pub const PTY_CUSTODY_PROTOCOL_VERSION: u16 = 4;
+const _: () = assert!(
+    TERMINAL_METADATA_PROTOCOL_VERSION <= PROTOCOL_VERSION
+        && INPUT_ACK_PROTOCOL_VERSION <= PROTOCOL_VERSION
+        && CLIPBOARD_READ_PROTOCOL_VERSION <= PROTOCOL_VERSION
+        && SPAWN_CWD_MARKER_PROTOCOL_VERSION <= PROTOCOL_VERSION
+        && PTY_CUSTODY_PROTOCOL_VERSION <= PROTOCOL_VERSION
+        && PTY_CUSTODY_PROTOCOL_VERSION >= PROTOCOL_MIN_VERSION
+);
+
+/// The versions PTY custody runs at on this build: a host serves custody to an owner at any of
+/// them, and an owner takes custody from a host at any of them, so an owner one build older or
+/// newer than the host still adopts its live session.
+pub const fn pty_custody_versions() -> std::ops::RangeInclusive<u16> {
+    PTY_CUSTODY_PROTOCOL_VERSION..=PROTOCOL_VERSION
+}
 pub const MAX_FRAME_PAYLOAD: usize = 16 * 1024 * 1024;
 pub const MAX_KITTY_IMAGE_ALIASES: usize = 4_096;
 pub const KITTY_IMAGE_ALIAS_COUNT_LEN: usize = size_of::<u16>();
@@ -911,7 +957,7 @@ impl FrameDecoder {
 }
 
 mod frame_batch;
-pub use frame_batch::{MAX_BATCH_BYTES, MAX_BATCH_FRAMES, write_frames};
+pub use frame_batch::{MAX_BATCH_BYTES, MAX_BATCH_FRAMES, write_frames, write_frames_at_version};
 
 #[cfg(test)]
 mod tests;

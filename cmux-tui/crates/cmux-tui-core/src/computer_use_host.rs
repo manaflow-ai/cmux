@@ -239,7 +239,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// The daemon's view of its Computer Use worker.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct ComputerUseHost {
     inner: Arc<Inner>,
 }
@@ -331,6 +331,32 @@ impl ComputerUseHost {
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
+    }
+
+    /// The running worker's socket and secret; `None` while none is ready.
+    /// Never starts a worker.
+    #[cfg(unix)]
+    fn ready_endpoint(&self) -> Option<(String, String)> {
+        match &*lock(&self.inner.phase) {
+            Phase::Ready { socket, secret, .. } => Some((socket.clone(), secret.clone())),
+            _ => None,
+        }
+    }
+
+    /// An agent's turn ended: the worker's `session/idle` ends `session`'s
+    /// cmux Computer Use (or, with `prefix`, every session whose key starts
+    /// with it), so its cursor hides and its preview turns done. A turn end
+    /// never starts a worker; with none running there is no cursor to hide.
+    /// Blocks on the worker's answer: call it off the mux's threads.
+    #[cfg(unix)]
+    pub(crate) fn turn_ended(&self, session: &str, prefix: bool) -> std::io::Result<Value> {
+        let Some((socket, secret)) = self.ready_endpoint() else {
+            return Ok(json!({"ended": []}));
+        };
+        let request =
+            json!({"id": 1, "method": "session/idle", "session": session, "prefix": prefix});
+        let answer = cmux_computer_use::client::request(&socket, &secret, &request)?;
+        Ok(answer.get("result").cloned().unwrap_or(Value::Null))
     }
 
     /// State for status (never starts the worker; no secret).

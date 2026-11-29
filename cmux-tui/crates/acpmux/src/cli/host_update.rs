@@ -107,6 +107,50 @@ impl Remote for ServiceEnv<'_> {
 /// `--json daemon status` (or the last reply, from none).
 const AWAIT_DAEMON: &str = r#"i=0; while :; do s=$(~/.local/bin/acpmux --json daemon status 2>/dev/null); case "$s" in *'"pid":'*) break;; esac; [ "$i" -ge 30 ] && break; i=$((i+1)); sleep 1; done; printf '%s\n' "$s""#;
 
+/// How long after its first answer a restarted daemon on a pushed build must still answer, as
+/// the same process, for the update to keep the build ([`settle_verdict`]). 2026-11-28: every
+/// channel build for hours answered its first `daemon status` and then parked all its runtime
+/// workers 2 to 9 s later (its inbox restore took a std mutex its caller held), so the check
+/// passed, every host kept the build, and each next build did the same: placement was dead
+/// fleet-wide. A build that fails this is rolled back and marked, as one that never answered.
+const SETTLE_SECS: u64 = 30;
+/// Sets [`SETTLE_SECS`] for one run (0: off).
+pub(crate) const SETTLE_ENV: &str = "ACPMUX_UPDATE_SETTLE_SECS";
+
+/// [`SETTLE_ENV`], else [`SETTLE_SECS`]; tests run with none unless they set it.
+fn settle_secs() -> u64 {
+    std::env::var(SETTLE_ENV).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(if cfg!(test) {
+        0
+    } else {
+        SETTLE_SECS
+    })
+}
+
+/// Waits `secs`, then prints the daemon's `--json daemon status` (a wedged daemon's CLI gives up
+/// on its hello and prints `"running": false`).
+fn settle_script(secs: u64) -> String {
+    format!("sleep {secs}; ~/.local/bin/acpmux --json daemon status 2>/dev/null")
+}
+
+/// Why the daemon that answered `first` did not answer as the same process `secs` later, in
+/// `again`; None when it did.
+fn settle_verdict(first: &str, again: &str, secs: u64) -> Option<String> {
+    let pid = |s: &str| {
+        serde_json::from_str::<Value>(s.trim())
+            .ok()
+            .and_then(|v| v.get("pid").and_then(Value::as_u64))
+    };
+    match (pid(first), pid(again)) {
+        (Some(a), Some(b)) if a == b => None,
+        (Some(a), Some(b)) => Some(format!(
+            "the restarted daemon (pid {a}) was gone {secs} s after its first answer (pid {b} answers)"
+        )),
+        _ => Some(format!(
+            "the restarted daemon answered, then did not {secs} s later (a wedged runtime answers nothing)"
+        )),
+    }
+}
+
 /// Separates the parts of [`probe_script`]'s output, on a line of its own
 /// (after an empty one: a part need not end its last line).
 const PROBE_SPLIT: &str = "ACPMUX_PROBE";
@@ -401,7 +445,7 @@ fn answering_build(status: &str) -> Option<String> {
 /// a session list. The turn of the session `caller` (the one this command
 /// runs in, on this daemon) does not count: it runs the update and never
 /// ends first. A permission it waits on still does.
-fn busy_sessions(ls: &str, caller: Option<&str>) -> Option<Vec<String>> {
+pub fn busy_sessions(ls: &str, caller: Option<&str>) -> Option<Vec<String>> {
     let v: Value = serde_json::from_str(ls.trim()).ok()?;
     let busy = v
         .get("sessions")?
@@ -916,7 +960,9 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
         );
         return up.end(Outcome::Current, SAME_BUILD_SILENT, why);
     }
-    // From here on the peer changes.
+    // From here on the peer changes; the host first learns who asks (`update_caller.rs`).
+    let asker = crate::update_caller::of(remote.host(), (&probe.build, &binary_build));
+    let _ = run(remote, &asker.stamp_script());
     let running = probe.build.as_deref().and_then(build_commit);
     let version = match push_update(remote, &binary, running, opts.allow_downgrade, opts.now) {
         Ok(version) => version,
@@ -963,9 +1009,8 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
             format!("this Mac's daemon runs the cmux app's acpmux {held}; it updates with the app");
         return up.end(Outcome::Current, APP_HELD_REASON, why);
     }
-    // A turn may have started while the binary was copied: read the
-    // sessions again right before the restart, and put the binary back
-    // rather than restart under it.
+    // A turn may have started while the binary was copied: read the sessions again right
+    // before the restart, and put the binary back rather than restart under it.
     if opts.if_idle {
         let again = match remote.exec(&probe_script(true, opts.now), None) {
             Ok(out) => Some(out),
@@ -993,11 +1038,11 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
     let linux = probe.uname.starts_with("Linux");
     let restart = if linux { linux_restart(false, true) } else { launchd_restart() };
     let restarted = restart_checked(remote, &restart, pushed.as_deref());
-    // The daemon was stopped (a refusal stops nothing): the window starts
-    // now, whether it came back on the new build, needs a rollback, or the
-    // link dropped. A stamp that cannot be written only loses the window.
+    // The daemon was stopped (a refusal stops nothing): the window starts now, whether it came
+    // back on the new build, needs a rollback, or the link dropped; the host's ledger names who
+    // asked. A stamp or row that cannot be written only loses the window or the row.
     if !restarted.refused {
-        let _ = run(remote, &stamp_restart());
+        let _ = run(remote, &asker.after_restart(remote.host(), stamp_restart()));
     }
     let (reason, why) = match restarted.result {
         Ok(status) => {
@@ -1015,11 +1060,10 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
     if reason == "lockLost" {
         return up.end(Outcome::Failed, &reason, why);
     }
-    // The ssh link dropped under the restart (`Connection to UNKNOWN port
-    // 65535 timed out`: a keepalive timeout through a ProxyJump, huge-blue
-    // 2026-11-06), which says nothing about the new daemon. Ask again on a
-    // new connection: a daemon on the pushed build is updated, and a host
-    // that still does not answer is unreachable, never rolled back blind.
+    // The ssh link dropped under the restart (`Connection to UNKNOWN port 65535 timed out`: a
+    // keepalive timeout through a ProxyJump, huge-blue 2026-11-06), which says nothing about the
+    // new daemon. Ask again on a new connection: a daemon on the pushed build is updated, and a
+    // host that still does not answer is unreachable, never rolled back blind.
     if restarted.link_lost {
         match remote.exec(AWAIT_DAEMON, None) {
             Ok(out) if out.ok => {
@@ -1247,6 +1291,26 @@ fn restart_checked(remote: &dyn Remote, script: &str, want: Option<&str>) -> Res
     }
     if let Some(why) = abi_gap(&status) {
         return failed(migrating, false, "abiIncompatible", why);
+    }
+    // A pushed build answers once more after it settles ([`settle_secs`]); a rollback's old
+    // build is not held to it, so a rollback stays as quick as it was.
+    let settle = if want.is_some() { settle_secs() } else { 0 };
+    if settle > 0 {
+        let again = match remote.exec(&settle_script(settle), None) {
+            Ok(out) if !out.ok && lost_the_host_text(&out.stderr) => {
+                return lost(failed(migrating, false, "noAnswer", out.stderr.trim().to_owned()));
+            }
+            Ok(out) => out.stdout,
+            Err(e) if !e.is::<LockLost>() && lost_the_host(&e) => {
+                return lost(failed(migrating, false, "noAnswer", e.to_string()));
+            }
+            Err(e) => {
+                return failed(migrating, false, lock_lost_or(&e, "noAnswer"), e.to_string());
+            }
+        };
+        if let Some(why) = settle_verdict(&status, &again, settle) {
+            return failed(migrating, false, "noAnswer", why);
+        }
     }
     let auto_update_off = take_auto_update_off(&out.stdout).1;
     let in_place = out.stdout.lines().find_map(|l| l.strip_prefix(IN_PLACE)).map(str::to_owned);
