@@ -1229,6 +1229,11 @@ fn project_servers_at_head(env: &BTreeMap<String, String>, cwd: &Path) -> Map<St
         tracing::warn!("agent tools: no cmux-tui beside acpmux; project MCP servers start at once");
         return Map::new();
     };
+    // A cmux-tui with no `repo mcp-lazy` (acpmux updated without it): the servers start at once,
+    // as with none beside (`peer_verbs.rs`, which logs the missing verb once).
+    if !crate::peer_verbs::served(&cmux, crate::peer_verbs::REPO_MCP_LAZY) {
+        return Map::new();
+    }
     project_mcp::wrapped(cwd, &project_mcp::Claude::of(env, cwd), &cmux, project_mcp::filling)
 }
 
