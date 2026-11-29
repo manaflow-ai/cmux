@@ -92,7 +92,7 @@ cmux-tui/crates/acpmux/src/hub/live_name.rs	1
 cmux-tui/crates/acpmux/src/hub/media_handles.rs	1
 cmux-tui/crates/acpmux/src/hub/memory_inbox.rs	1
 cmux-tui/crates/acpmux/src/hub/mod.rs	1
-cmux-tui/crates/acpmux/src/hub/model_probe.rs	3
+cmux-tui/crates/acpmux/src/hub/model_probe.rs	2
 cmux-tui/crates/acpmux/src/hub/offer_results.rs	1
 cmux-tui/crates/acpmux/src/hub/peer_snapshot/warm.rs	2
 cmux-tui/crates/acpmux/src/hub/peers.rs	1
