@@ -80,7 +80,7 @@ ab_make_tree() {
     if [[ -f "$root/$f" ]]; then mkdir -p "$(dirname "$tree/$f")" && cp "$root/$f" "$tree/$f"; fi
   done
   for f in "$root"/scripts/cmux-next/rj_*.py; do
-    if [[ -f "$f" ]]; then cp "$f" "$tree/scripts/cmux-next/"; fi
+    if [[ -f "$f" ]]; then mkdir -p "$tree/scripts/cmux-next" && cp "$f" "$tree/scripts/cmux-next/"; fi
   done
   echo "$tree"
 }
@@ -130,6 +130,13 @@ except Exception: print("{}"); sys.exit(0)
 print(json.dumps({k: m.get(k) for k in ("geometry_frames","pixel_frames","first_frame_is_final","shift_score","settled_match_ms")}, separators=(",",":")))' "$1"
 }
 
+# ab_cleanup: the EXIT trap: the two arm worktrees and the scratch folder go.
+ab_cleanup() {
+  local t
+  for t in "$scratch"/before "$scratch"/after; do git -C "$ab_root" worktree remove --force "$t" >/dev/null 2>&1; done
+  rm -rf "$scratch"
+}
+
 main() {
   local root plan before merge=() bench=() out arm sha tree b status=0 summary=()
   root="$(git rev-parse --show-toplevel)" || return 2
@@ -143,7 +150,8 @@ main() {
   out="$root/artifacts/relaunch-shift-ab"
   mkdir -p "$out"
   scratch="$(mktemp -d "${TMPDIR:-/tmp}/rshift-ab.XXXXXX")"
-  trap 'for t in "$scratch"/before "$scratch"/after; do git -C "$root" worktree remove --force "$t" >/dev/null 2>&1; done; rm -rf "$scratch"' EXIT
+  ab_root="$root"
+  trap ab_cleanup EXIT
   if [[ -z "$before" ]]; then
     ab_fetch_branch "$root" feat-cmux-next || return 1
     before="$(git merge-base HEAD refs/ab/feat-cmux-next 2>/dev/null || git rev-parse HEAD)"
