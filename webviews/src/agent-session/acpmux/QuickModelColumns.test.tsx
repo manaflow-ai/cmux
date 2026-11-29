@@ -1136,18 +1136,44 @@ const cardWho = () => {
   };
 };
 const openCard = () => click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
-const onSr2 = { family: "claude-sr2", current: "claude-sr2-Opus", signIn: "SR2 token (sr2 claude)" };
+const onSr2 = { family: "claude-sr2", current: "claude-sr2-Opus", signIn: "SR2 account pool (sr2 claude)" };
 
-test("a chat on SR2 names the SR2 sign-in acpmux reports, not CLI login, and its harness by name (#63167)", async () => {
+test("a chat on SR2 names its harness, not CLI login nor the launcher's pool, and the tab under it (#63167, #66547)", async () => {
   await openMenu([claudeCode, sr2, codex], "medium", undefined, { ...onSr2, accounts: noRoutes });
   const avatar = popup().querySelector<HTMLElement>(".acpmux-cols-profile")!;
   expect(avatar.getAttribute("aria-label")).not.toContain("CLI login");
   await openCard();
   const who = cardWho();
-  expect(who.name).toBe("SR2 token");
-  expect(who.detail).toBe("Claude Code (sr2 internal)");
+  expect(who.name).toBe("Claude Code (sr2 internal)");
+  expect(who.detail).toBe("Claude Code");
   expect(who.rows).not.toContain("CLI login");
 });
+
+// cmux#66547: a chat Chief started with `cmux agents chat new --harness claude-sr2` read "SR2 token"
+// (a Cloud-only account to the person) while their own new chat on the same harness read "Claude
+// Code (sr2 internal)". Both run the same launcher: whatever a launcher harness reports, the card
+// names the account exactly as the composer does before any sign-in is reported.
+// The first case is the composer's default: a new chat on the harness, nothing reported yet.
+const sr2Default = { name: "Claude Code (sr2 internal)", detail: "Claude Code" };
+for (const signIn of [
+  undefined,
+  "SR2 token (sr2 claude)",
+  "SR2 account pool (sr2 claude)",
+  "Subrouter account pool (sr claude proxy)",
+]) {
+  test(`a chat on a launcher harness reporting ${signIn ?? "nothing"} shows the composer's default account (#66547)`, async () => {
+    await openMenu([claudeCode, sr2, codex], "medium", undefined, {
+      family: "claude-sr2",
+      current: "claude-sr2-Opus",
+      accounts: noRoutes,
+      ...(signIn ? { signIn } : {}),
+    });
+    await openCard();
+    const who = cardWho();
+    expect({ name: who.name, detail: who.detail }).toEqual(sr2Default);
+    expect(`${who.name} ${who.detail} ${who.rows.join(" ")}`).not.toMatch(/token|pool/i);
+  });
+}
 
 test("a Claude Code chat with no route bound names its reported subscription (#63167)", async () => {
   await openMenu([claudeCode, codex], "medium", undefined, {
