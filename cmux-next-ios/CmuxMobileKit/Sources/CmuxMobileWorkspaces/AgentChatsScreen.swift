@@ -244,7 +244,6 @@ struct AgentChatsScreen: View {
     let source: WorkspaceTabsSource
     @State private var model: AgentChatsModel
     @State private var confirmingStopAll = false
-    @State private var showsUpdating = false
     /// A failed first page is read again on its own (no Try Again): the spinner stays, and the
     /// failure shows only past the quiet bound, without a button.
     @State private var autoRetry = AutoRetry()
@@ -269,18 +268,6 @@ struct AgentChatsScreen: View {
         @Bindable var model = model
         content
             .navigationTitle(model.scope == .archived ? "Archived Chats" : "Agent Chats")
-            // Like the Workspaces list: a reopen's refresh of the kept rows says "Updating…" here,
-            // and only once it is slow, instead of a row that pushes every chat down and back up.
-            // placeholder-ok: a subtitle over the kept rows, never instead of them.
-            .navigationSubtitle(showsUpdating && model.refreshing && !model.reconnecting ? "Updating…" : "")
-            .task(id: model.refreshing) {
-                guard model.refreshing else {
-                    showsUpdating = false
-                    return
-                }
-                try? await Task.sleep(for: .seconds(1.5))
-                if !Task.isCancelled { showsUpdating = true }
-            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.visible, for: .navigationBar)
             .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search chats")
@@ -364,9 +351,12 @@ struct AgentChatsScreen: View {
     private var list: some View {
         let rows = model.visible
         return List {
-            // The kept rows show while the Mac's newest page loads; "Updating…" is the nav bar
-            // subtitle (see body) and a dropped link draws nothing over them (it redials on its
-            // own), so no row is inserted above them and nothing shifts.
+            // The kept rows show while the Mac's newest page loads (a pull to refresh has its own);
+            // a dropped link draws nothing over them (it redials on its own).
+            if model.refreshing, !model.reconnecting {
+                ListStatusRow(model.stale ? .stale : .updating)
+                    .accessibilityIdentifier("agentChats.updating")
+            }
             ForEach(rows) { chat in
                 row(chat)
             }
