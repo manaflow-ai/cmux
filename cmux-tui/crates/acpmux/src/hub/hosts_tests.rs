@@ -881,9 +881,8 @@ async fn a_new_hosts_adoption_resumed_from_the_unstarted_folds_matches_a_whole_r
 }
 
 /// A checkpoint saved with no host running (a daemon's load of the log) is resumed by the
-/// adoption of any host the log did not start at or before it (one started after it, or never),
-/// as a fold of the whole log reads it, and never by a host that started at or before it: its
-/// unstarted folds are every such host's (#58064).
+/// adoption of a host whose start the log holds after it (or nowhere), as a fold of the whole log
+/// reads it, and never by a host that started at or before it.
 #[tokio::test]
 async fn a_checkpoint_saved_with_no_host_serves_the_hosts_started_after_it() {
     let incarnations = ["inc", "old", "gone", "next"];
@@ -914,6 +913,9 @@ async fn a_checkpoint_saved_with_no_host_serves_the_hosts_started_after_it() {
             for (incarnation, whole) in incarnations.iter().zip(&whole) {
                 hub.store.save_adoption_checkpoint("chat0", bytes.clone()).unwrap();
                 let inputs = hub.fold_inputs(&session);
+                // Its folds are every host's that had not started by it (#58064): a host whose
+                // start the log holds after it, or none at all, resumes from it; one that started
+                // at or before it never does.
                 let started_through = log.records.iter().any(|r| {
                     r.kind == "host_started"
                         && r.seq <= point.seq

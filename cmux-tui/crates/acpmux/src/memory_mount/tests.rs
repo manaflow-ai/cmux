@@ -502,22 +502,15 @@ async fn an_idle_pass_reads_no_file_and_writes_no_state() {
     assert_eq!(a.hashed_reads, 200);
     a.pass().await.unwrap(); // takes in the store's echo of our own puts (`last_seq` moves)
     assert_eq!(a.hashed_reads, 200);
-    // A pass saves as a `state.log` line and `state.json` only at a compaction (#65315), so a
-    // fresh engine may hold no `state.json` yet: read both files and the engine's byte count.
-    let dir = state_dir(a_root.path(), Scope::Team);
-    let stamp = |name: &str| {
-        std::fs::metadata(dir.join(name)).ok().map(|m| (m.len(), m.modified().unwrap()))
-    };
-    let saved_at = (stamp("state.json"), stamp("state.log"));
-    assert!(saved_at != (None, None), "the passes saved their state");
+    // A pass appends its change to `state.log` and writes `state.json` only to compact (#65315),
+    // so the bytes the engine wrote to either say whether a pass saved anything.
     let written = a.state_bytes_written;
+    assert!(written > 0, "the first passes saved their state");
 
     // Nothing new: no file read, no state written.
-    std::thread::sleep(std::time::Duration::from_millis(20));
     assert_eq!(a.pass().await.unwrap(), engine::Report::default());
     assert_eq!(a.hashed_reads, 200);
-    assert_eq!(a.state_bytes_written, written, "an idle pass wrote state");
-    assert_eq!((stamp("state.json"), stamp("state.log")), saved_at);
+    assert_eq!(a.state_bytes_written, written);
 
     // A same-length edit with an old mtime is still seen (ctime moved).
     put_file(a_root.path(), "notes/n7.md", "NOTE 7\n");

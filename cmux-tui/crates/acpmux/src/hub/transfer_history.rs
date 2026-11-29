@@ -320,15 +320,14 @@ impl Hub {
         Ok((cut, digest, stamp))
     }
 
-    /// Where the chat's folder notes the history it awaits, to write there: the folder as files
-    /// (`session_dir`, which writes a fork's history into it first).
     fn pending_note(&self, id: &str) -> Option<PathBuf> {
         Some(self.store.session_dir(id)?.join(PENDING_FILE))
     }
 
-    /// The same note, to read: only its path (`session_path`), so Session Info of a fork of a
-    /// long chat copies none of the chat's history into the fork to look for it
-    /// (`long_chat_tests`, a regression of #63562's `historyFollowing`).
+    /// [`Hub::pending_note`]'s path for a read only: `session_path`, which writes nothing. Session
+    /// Info reads it for every chat, and `session_dir` writes a fork's referenced history into
+    /// its folder first (`store/fork_view.rs`), so opening a fork's Session Info copied the
+    /// whole chat it was forked from.
     fn pending_note_to_read(&self, id: &str) -> Option<PathBuf> {
         Some(self.store.session_path(id)?.join(PENDING_FILE))
     }
@@ -831,7 +830,7 @@ impl Hub {
         let Some(staged) = read_json(&stage.join("staged.json")) else {
             return Err(RpcError::not_found(format!("transfer.unknown: no stage {stage_id:?}")));
         };
-        if session.meta().moved_to.is_some() {
+        if session.read_meta(|m| m.moved_to.clone()).is_some() {
             return Err(transfer_error("history", "the chat moved away from here"));
         }
         let Some((after, digest)) = self.history_awaited(&session.id) else {
