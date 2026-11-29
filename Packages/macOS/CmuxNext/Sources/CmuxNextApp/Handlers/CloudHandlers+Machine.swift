@@ -26,7 +26,7 @@ extension CloudHandlers {
                 show(try await firstWorkspace(on: session, context), context)
             }
         }
-        bindConfirmingEffect("cloudOpenDesktop", registry, context, reason: reason) { invocation, session in
+        CloudMachineConfirm.bindEffect("cloudOpenDesktop", registry, context, reason: reason) { invocation, session in
             registry.trackedWorkEffect(cancellationFailure: ActionWorkFailure(refusal: .unavailable, reason: CloudStrings.notConnected)) {
                 runTracked("open Cloud desktop", context) {
                     // A paused machine resumes through the same user-owned attach
@@ -39,7 +39,7 @@ extension CloudHandlers {
                 return nil
             }
         }
-        bindConfirmingEffect("cloudSetupDesktop", registry, context, reason: reason) { invocation, session in
+        CloudMachineConfirm.bindEffect("cloudSetupDesktop", registry, context, reason: reason) { invocation, session in
             registry.trackedWorkEffect(cancellationFailure: ActionWorkFailure(refusal: .unavailable, reason: CloudStrings.notConnected)) {
                 runTracked("set up Cloud desktop", context) {
                     try await attached(session, invocation, waitsForLink: true)
@@ -258,9 +258,7 @@ extension CloudHandlers {
         }
         // Not only for Cloud: an own machine needs no sign-in (deliverSecrets checks it for a Cloud machine).
         // An id no Cloud machine has is an own machine (an acpmux peer) named without `--names`: say that, as before.
-        bind("cloudDeliverSecrets", registry, context, reason: { nil }, gone: { _ in CloudStrings.secretNamesRequired }) { invocation in
-            try deliverSecrets(invocation, context)
-        }
+        bind("cloudDeliverSecrets", registry, context, reason: { nil }, gone: { _ in CloudStrings.secretNamesRequired }) { invocation in try deliverSecrets(invocation, context) }
         // One chat only, in acpmux's memory (CloudHandlers+ChatSecrets); no sign-in, this Mac's own daemon.
         bind("agentPane.deliverSecrets", registry, context, reason: { nil }) { invocation in try deliverSecretsToChat(invocation, context) }
         bind("palette.cloud.status", registry, context, reason: reason) { invocation in
@@ -448,14 +446,10 @@ extension CloudHandlers {
         // An own machine (an SSH machine or an acpmux peer) over ssh, with the names the person gives
         // (CloudHandlers+OwnMachineSecrets).
         if let target = invocation.target, target.kind == .machine, !isCloudMachine(target.id, context) {
-            if names != nil || sshMachine(target.id, context) != nil {
-                return try deliverSecretsToOwnMachine(target.id, names: names, repo: repo, context)
-            }
-            // No names and no SSH machine by that id is a Cloud machine's call (an own machine needs names) that
-            // the app does not hold yet: the bind confirms it by its own record and runs again
-            // (``confirmingRun``), never the own-machine route's "unknown machine" for a running machine.
-            context.services.cloud.machineMiss = target.id
-            throw ActionFailure.notFound(CloudStrings.unknownMachine(target.id))
+            if names != nil || sshMachine(target.id, context) != nil { return try deliverSecretsToOwnMachine(target.id, names: names, repo: repo, context) }
+            // No names and no SSH machine by that id is a Cloud machine the app does not hold yet: the bind confirms it by its own
+            // record and runs again (``CloudMachineConfirm/run(_:_:_:gone:body:_:)``), never the own-machine route's "unknown machine".
+            throw context.services.cloud.confirm.missed(target.id, .notFound(CloudStrings.unknownMachine(target.id)))
         }
         // A Cloud machine's names are the ones its machine config declares.
         guard names == nil else { throw ActionFailure(message: CloudStrings.secretNamesOnCloudMachine) }

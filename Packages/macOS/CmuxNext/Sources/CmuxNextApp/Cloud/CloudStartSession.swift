@@ -71,11 +71,7 @@ struct CloudStartSession {
         let services = context.services, start = CloudStartSession(services: services), runs = services.cloud.startSessionRuns
         guard request.machineID != nil || request.name != nil || request.agent == "claude" else { throw ActionFailure(message: CloudStartSessionStrings.needsMachine(agent: request.agent)) }
         let shown = request.machineID.flatMap { services.machines.session($0)?.machine.title }
-        if let id = request.machineID, shown == nil {
-            // Not refused yet: the bind confirms `id` by its own record first and asks again (``CloudHandlers/confirmingRun``).
-            services.cloud.machineMiss = id
-            throw ActionFailure(message: CloudStartSessionStrings.noSuchMachine(id: id, agent: request.agent), isNotFound: true)
-        }
+        if let id = request.machineID, shown == nil { throw services.cloud.confirm.missed(id, ActionFailure(message: CloudStartSessionStrings.noSuchMachine(id: id, agent: request.agent), isNotFound: true)) }
         let named = shown ?? request.name ?? "Cloud"
         let asked = request.asked(machine: named)
         // As the person's Start would: the person delegated agents' starts (only they set it).
@@ -438,7 +434,7 @@ struct CloudStartSession {
             if !cloud.hasLoadedCurrentMachines { await cloud.refresh() }
             try Self.checked(account, now: cloud.account, request.asked(machine: id))
             guard cloud.hasLoadedCurrentMachines else { throw ActionFailure(message: CloudStartSessionStrings.targetUnread(request.asked(machine: id))) }
-            guard let session = await cloud.confirmedSession(id, listed: true) else { throw ActionFailure(message: CloudStartSessionStrings.noSuchMachine(id: id, agent: request.agent)) }
+            guard let session = await cloud.confirm.session(id, listed: true) else { throw ActionFailure(message: CloudStartSessionStrings.noSuchMachine(id: id, agent: request.agent)) }
             return (session, false)
         }
         let name = request.destinationName

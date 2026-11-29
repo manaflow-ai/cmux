@@ -61,8 +61,8 @@ extension CloudStartChat {
         try await importKeptSends(cli)
         try Self.checkAccount(account, now: cloud.account, listCurrent: cloud.hasLoadedCurrentMachines)
         var listed = cloud.listedMachineIDs
-        // A pinned machine this list lacks is read by its own record before the send refuses it (``CloudService/confirmedSession(_:listed:)``).
-        if let id = start.machine, !listed.contains(id), await cloud.confirmedSession(id, listed: true) != nil { listed = cloud.listedMachineIDs }
+        // A pinned machine this list lacks is read by its own record before the send refuses it (``CloudMachineConfirm/session(_:listed:)``).
+        if let id = start.machine, !listed.contains(id), await cloud.confirm.session(id, listed: true) != nil { listed = cloud.listedMachineIDs }
         let ensureProject = CloudStartCore().ensuresProject(account: account, platform: cloud.configuration.artifactsAPIBaseURL(), production: cloud.auth.configuration.isProductionAuth)
         let reserved = start.machine == nil && start.environment == nil && start.reservationKey != nil
         async let installRead = { @MainActor in ensureProject || reserved ? try await cloud.installIdentity.installToken() : nil }()
