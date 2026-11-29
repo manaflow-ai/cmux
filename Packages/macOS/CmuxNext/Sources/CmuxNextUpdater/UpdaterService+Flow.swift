@@ -176,7 +176,7 @@ extension UpdaterService {
             stagedRefresh.beforeInstall(updater: self) { [weak self] in self?.installStagedNow() }
         case .download:
             log.append("gate: downloading the available update")
-            acceptAvailable()
+            if let acceptAvailableByPerson { acceptAvailableByPerson() } else { acceptAvailable() }
         case .quit:
             break
         }
