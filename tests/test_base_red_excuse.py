@@ -1,7 +1,9 @@
 """gh-merge-green excuses a red check only when the base branch's latest completed run has the same failures."""
 import ast
+import base64
 import contextlib
 import copy
+import gzip
 import hashlib
 import inspect
 import io
@@ -201,6 +203,252 @@ class FakeGitHub:
 
     def log(self, repo, job):
         return frame_legacy(job, self.logs[job["id"]])
+
+
+STALE_TESTED_BASE = "c" * 40
+
+
+class StaleTestedBaseGitHub(FakeGitHub):
+    """The 2026-11-29 shape (base_red_excuse.stale_tested_base): the head's run merged it into STALE_TESTED_BASE (its checkout's merge-ref line), red there;
+    the base's newest verdict, run 20 at NEW_BASE_SHA (after both that and the merge-base), passed."""
+
+    def __init__(self, merge_line=True):
+        super().__init__()
+        self.jobs[2] = {**failed_job(2, 20, NEW_BASE_SHA), "conclusion": "success"}
+        for step in self.jobs[2]["steps"]:
+            step["conclusion"] = "success"
+        self.base_runs = [{"id": 20, "event": "push", "head_branch": "feat-cmux-next", "status": "completed",
+                           "conclusion": "success", "head_sha": NEW_BASE_SHA}]
+        checkout = [f"HEAD is now at 74bb99d Merge {HEAD} into {STALE_TESTED_BASE}"] if merge_line else []
+        self.logs = {1: log(SWIFT, TEST_STEP, *checkout, ISSUE, "##[error]1 red tests: writesTheRequest()"),
+                     2: log(SWIFT, TEST_STEP, "all tests passed")}
+
+    def json(self, route, *, paginate=False):
+        if f"/compare/{STALE_TESTED_BASE}...{NEW_BASE_SHA}" in route:
+            self.routes.append(route)
+            return {"status": "ahead"}  # the base's pass is at a commit after the one the head's run tested
+        return super().json(route, paginate=paginate)
+
+
+class StaleTestedBase(unittest.TestCase):
+    """A head red whose run tested an older base than the base pass it is compared with is refused as a stale test
+    merge (merge the base and rerun), not as the head's own red, and is never excused."""
+
+    def test_a_red_on_an_older_tested_base_than_the_green_base_pass_is_a_stale_test_merge(self):
+        gh = StaleTestedBaseGitHub()
+        with self.assertRaises(excuse.Refused) as refused:
+            excuse.judge(REPO, "feat-cmux-next", HEAD, [10], gh)
+        said = str(refused.exception)
+        self.assertIn(f"'{SWIFT}' tested a stale base: its run 10 merged this head into {STALE_TESTED_BASE[:12]}, "
+                      f"behind {NEW_BASE_SHA[:12]}, the commit base run 20 passed it at", said)
+        self.assertIn("merge the feat-cmux-next base and rerun", said)
+        self.assertNotIn("is not red on", said)
+
+    def test_a_run_whose_log_names_no_merge_ref_keeps_the_heads_own_red(self):
+        with self.assertRaisesRegex(excuse.Refused, f"'{SWIFT}' is not red on feat-cmux-next run 20"):
+            excuse.judge(REPO, "feat-cmux-next", HEAD, [10], StaleTestedBaseGitHub(merge_line=False))
+
+    def test_the_merge_ref_line_names_the_tested_base_of_this_head_only(self):
+        line = f"2026-11-29T04:32:56.98Z HEAD is now at 74bb99df Merge {HEAD} into {STALE_TESTED_BASE}"
+        self.assertEqual(excuse.tested_base_of(line, HEAD), STALE_TESTED_BASE)
+        self.assertIsNone(excuse.tested_base_of(line, BASE_SHA))
+        self.assertIsNone(excuse.tested_base_of("HEAD is now at 74bb99df Some commit", HEAD))
+
+
+class StaleTestedBaseIsWordingOnly(unittest.TestCase):
+    """stale_tested_base changes only a refusal's text: every input gives the same excused/refused outcome as the code
+    before it (stale_tested_base always None), including when its compare read fails or is unreadable."""
+
+    @staticmethod
+    def outcome(gh, before):
+        """('excused', lines) or ('refused', text) for judge on GH; BEFORE: as the code was without stale_tested_base."""
+        patch = (unittest.mock.patch.object(excuse, "stale_tested_base", lambda *a: None) if before
+                 else unittest.mock.patch.object(excuse, "stale_tested_base", excuse.stale_tested_base))
+        with patch:
+            try:
+                return "excused", excuse.judge(REPO, "feat-cmux-next", HEAD, [10], gh)
+            except excuse.Refused as refused:
+                return "refused", str(refused)
+
+    @staticmethod
+    def compare_answers(answer):
+        """A StaleTestedBaseGitHub whose compare of the tested base with the base pass returns or raises ANSWER."""
+        gh = StaleTestedBaseGitHub()
+        json = gh.json
+
+        def answered(route, *, paginate=False):
+            if f"/compare/{STALE_TESTED_BASE}...{NEW_BASE_SHA}" in route:
+                if isinstance(answer, BaseException):
+                    raise answer
+                return answer
+            return json(route, paginate=paginate)
+        gh.json = answered
+        return gh
+
+    CASES = {
+        "stale tested base": lambda: StaleTestedBaseGitHub(),
+        "no merge-ref line": lambda: StaleTestedBaseGitHub(merge_line=False),
+        "compare refused": lambda: StaleTestedBaseIsWordingOnly.compare_answers(excuse.Refused("REST quota spent")),
+        "compare errors": lambda: StaleTestedBaseIsWordingOnly.compare_answers(RuntimeError("HTTP 502")),
+        "compare not a dict": lambda: StaleTestedBaseIsWordingOnly.compare_answers(["unreadable"]),
+        "compare no status": lambda: StaleTestedBaseIsWordingOnly.compare_answers({}),
+        "compare behind": lambda: StaleTestedBaseIsWordingOnly.compare_answers({"status": "behind"}),
+        "excused red (FakeGitHub)": lambda: FakeGitHub(),
+    }
+
+    def test_every_case_keeps_its_verdict_and_only_the_stale_one_changes_its_words(self):
+        for name, make in self.CASES.items():
+            before, after = self.outcome(make(), before=True), self.outcome(make(), before=False)
+            with self.subTest(case=name):
+                self.assertEqual(before[0], after[0])
+                if name == "stale tested base":
+                    self.assertEqual(after[0], "refused")
+                    self.assertIn("tested a stale base", after[1])
+                    self.assertIn("is not red on", before[1])
+                else:
+                    self.assertEqual(before, after)
+
+    def test_a_failed_compare_keeps_the_old_refusal(self):
+        for name in ("compare refused", "compare errors", "compare not a dict", "compare no status"):
+            with self.subTest(case=name):
+                verdict, said = self.outcome(self.CASES[name](), before=False)
+                self.assertEqual(verdict, "refused")
+                self.assertIn(f"'{SWIFT}' is not red on feat-cmux-next run 20", said)
+
+RED_BEFORE_SHA = "e" * 40  # the base commit whose verdict, before the tested base, was red (run 30)
+FIX_SHA = "f" * 40  # the base commit after the tested base whose verdict is the first green one (run 32)
+TESTED_AT = "2026-11-29T02:40:01Z"
+
+
+class FixedAfterTestedBaseGitHub(StaleTestedBaseGitHub):
+    """Another repo's PR, 2026-11-29 (fixed_after_tested_base): the head's run merged it into STALE_TESTED_BASE
+    (committed 02:40:01). The base's newest verdict at or before it (run 30, at RED_BEFORE_SHA) failed with the head's
+    failure; the tested base's own run 31 was cancelled with no verdict; the first verdict after it (run 32, at
+    FIX_SHA, the commit that fixed it) passed, and so did the newest (run 20). RED: run 30's conclusion and log;
+    AFTER: run 32's job conclusion; FIX_STATUS: the compare of the tested base with FIX_SHA."""
+
+    def __init__(self, red="failure", red_log=None, after="success", fix_status="ahead", commit_time=TESTED_AT):
+        super().__init__()
+        self.commit_time, self.fix_status = commit_time, fix_status
+        self.base_runs[0]["created_at"] = "2026-11-29T05:00:00Z"
+        self.jobs[3] = {**failed_job(3, 30, RED_BEFORE_SHA), "conclusion": red}
+        self.jobs[4] = {**failed_job(4, 32, FIX_SHA), "conclusion": after}
+        for job in (3, 4):
+            if self.jobs[job]["conclusion"] == "success":
+                for step in self.jobs[job]["steps"]:
+                    step["conclusion"] = "success"
+        self.logs[3] = red_log or log(SWIFT, TEST_STEP, ISSUE, "##[error]1 red tests: writesTheRequest()")
+        self.logs[4] = log(SWIFT, TEST_STEP, "all tests passed")
+
+    @staticmethod
+    def run(run_id, sha, at, conclusion):
+        return {"id": run_id, "event": "push", "head_branch": "feat-cmux-next", "status": "completed",
+                "conclusion": conclusion, "head_sha": sha, "created_at": at}
+
+    def json(self, route, *, paginate=False):
+        if route == f"repos/{REPO}/commits/{STALE_TESTED_BASE}":
+            self.routes.append(route)
+            if self.commit_time is None:
+                raise RuntimeError("HTTP 502")
+            return {"sha": STALE_TESTED_BASE, "commit": {"committer": {"date": self.commit_time}}}
+        if f"/compare/{RED_BEFORE_SHA}...{STALE_TESTED_BASE}" in route:
+            self.routes.append(route)
+            return {"status": "ahead"}
+        if f"/compare/{STALE_TESTED_BASE}...{FIX_SHA}" in route:
+            self.routes.append(route)
+            return {"status": self.fix_status}
+        if "/check-suites/" in route:
+            # A cancelled run's suite holds no check run of the name (fixed_after_tested_base's REST hint).
+            self.routes.append(route)
+            assert "check_name=" in route, route
+            return {"total_count": 0, "check_runs": []}
+        if "/actions/workflows/7/runs?" in route and ("head_sha=" in route or "created=" in route):
+            self.routes.append(route)
+            assert "branch=feat-cmux-next" in route, route
+            cancelled = {**self.run(31, STALE_TESTED_BASE, "2026-11-29T02:40:05Z", "cancelled"),
+                         "check_suite_id": 3100}
+            if f"head_sha={STALE_TESTED_BASE}" in route:
+                return {"workflow_runs": [cancelled]}
+            if "head_sha=" in route:
+                return {"workflow_runs": []}
+            query = urllib.parse.unquote(route.split("created=", 1)[1].split("&", 1)[0])
+            if query.startswith("<="):
+                return {"workflow_runs": [self.run(30, RED_BEFORE_SHA, "2026-11-29T02:35:47Z", self.jobs[3]["conclusion"])]}
+            return {"workflow_runs": [copy.deepcopy(self.base_runs[0]),
+                                      self.run(32, FIX_SHA, "2026-11-29T02:43:21Z", self.jobs[4]["conclusion"]),
+                                      cancelled]}
+        return super().json(route, paginate=paginate)
+
+
+class FixedAfterTestedBase(unittest.TestCase):
+    """A head red on a stale tested base is excused when the base was red there with the same failure and the first
+    base verdict after it is green at a commit ahead of it, whose sha the receipt names; every other shape keeps the
+    stale-base refusal (merge the base and rerun)."""
+
+    def judged(self, gh):
+        try:
+            return "excused", excuse.judge(REPO, "feat-cmux-next", HEAD, [10], gh)
+        except excuse.Refused as refused:
+            return "refused", str(refused)
+
+    def test_a_red_the_base_had_at_its_tested_base_and_fixed_after_it_is_excused_naming_the_fix(self):
+        verdict, said = self.judged(FixedAfterTestedBaseGitHub())
+        self.assertEqual(verdict, "excused", said)
+        line = "\n".join(said)
+        self.assertIn(f"excused '{SWIFT}': red on its tested base, fixed after it (fix in {STALE_TESTED_BASE}..{FIX_SHA}: "
+                      f"feat-cmux-next run 32 at {FIX_SHA} is the first verdict after the tested base, green; red at "
+                      "or before it in run 30", line)
+
+    def test_the_time_after_the_tested_base_is_read_forward_in_slices(self):
+        # The newest base verdict came 7 h later (the live case's reread): a window up to it would hold more runs than
+        # one page (the live base ran 187 in the hour after), and GitHub lists newest first, so the first verdict after
+        # the tested base would go unread.
+        gh = FixedAfterTestedBaseGitHub()
+        gh.base_runs[0]["created_at"] = "2026-11-29T09:40:00Z"
+        verdict, said = self.judged(gh)
+        self.assertEqual(verdict, "excused", said)
+        spans = [urllib.parse.unquote(route.split("created=", 1)[1].split("&", 1)[0])
+                 for route in gh.routes if "created=" in route and "<=" not in urllib.parse.unquote(route)]
+        # Ten-minute slices, oldest first, stopping at the slice that holds the first verdict (run 32, 02:43:21).
+        self.assertEqual(spans, [f"{TESTED_AT}..2026-11-29T02:50:01Z"])
+
+    def test_a_cancelled_run_whose_suite_holds_no_such_check_costs_no_job_list(self):
+        gh = FixedAfterTestedBaseGitHub()
+        verdict, said = self.judged(gh)
+        self.assertEqual(verdict, "excused", said)
+        self.assertIn(f"repos/{REPO}/check-suites/3100/check-runs?check_name={urllib.parse.quote(SWIFT, safe='')}"
+                      "&filter=all&per_page=100", gh.routes)
+        self.assertFalse(any("/actions/runs/31/jobs" in route for route in gh.routes))
+
+    def test_a_read_that_never_happened_is_the_timed_retry_not_the_stale_refusal(self):
+        gh = FixedAfterTestedBaseGitHub()
+        json = gh.json
+
+        def cut(route, *, paginate=False):
+            if route == f"repos/{REPO}/commits/{STALE_TESTED_BASE}":
+                raise excuse.JobBudgetCut(24, SWIFT)
+            return json(route, paginate=paginate)
+        gh.json = cut
+        verdict, said = self.judged(gh)
+        self.assertEqual(verdict, "refused")
+        self.assertIn(excuse.INCOMPLETE, said)
+        self.assertNotIn("tested a stale base", said)
+
+    def test_every_other_shape_keeps_the_stale_base_refusal(self):
+        cases = {
+            "base green at or before the tested base": dict(red="success"),
+            "the head's failure is not the base's": dict(red_log=log(SWIFT, TEST_STEP, OTHER,
+                                                                     "##[error]1 red tests: palette()")),
+            "first verdict after it red": dict(after="failure"),
+            "fix not ahead of the tested base": dict(fix_status="behind"),
+            "commit time unread": dict(commit_time=None),
+        }
+        for case, kwargs in cases.items():
+            with self.subTest(case=case):
+                verdict, said = self.judged(FixedAfterTestedBaseGitHub(**kwargs))
+                self.assertEqual(verdict, "refused")
+                self.assertIn(f"'{SWIFT}' tested a stale base", said)
+                self.assertIn("not fixed after its tested base", said)
 
 
 class TwoWorkflowGitHub(FakeGitHub):
@@ -989,16 +1237,22 @@ class GlaedaKeptLog(unittest.TestCase):
     # nothing (cmux#41244's replay: about 150 reads, stopped at 51 runs).
     UNCACHED_LOG_READERS = {
         "base_red_checks.py": "runs in the push workflow with the Actions token (urllib), where no glaeda-gh is",
+        "cmux_tui_artifacts_retry.py": "not switched yet (#64998 reads a failed build leg's log before a rerun): "
+                                       "follow-up to the glaeda job-log cache",
         "ci_receipt.py": "verifies a receipt: it reads the log of a passed job, and glaeda-gh keeps the logs of "
                          "failed jobs only; GitHub is the signer, so the log must come from the Actions API itself",
         "cmux_next_tree_notify.py": "not switched yet: follow-up to the glaeda job-log cache",
         "cmux_tui_tree_handoff.py": "not switched yet: follow-up to the glaeda job-log cache",
+        "cmux_tui_artifacts_retry.py": "not switched yet: follow-up to the glaeda job-log cache",
+        "cmux_tui_channel_heal.py": "not switched yet (cmux#64931 reads a failed run's job logs as "
+                                    "cmux_tui_tree_handoff does): follow-up to the glaeda job-log cache",
         "nightly_ghostty_helper_reuse.py": "not switched yet: follow-up to the glaeda job-log cache",
         "package_bisect.py": "not switched yet: follow-up to the glaeda job-log cache",
         "web_test_failure_census.py": "not switched yet: follow-up to the glaeda job-log cache",
         "cmux_tui_tree_request_rerun.py": "not switched yet: follow-up to the glaeda job-log cache",
         "ios_kit_base_red.py": "not switched yet: follow-up to the glaeda job-log cache",
         "nightly_next_retry_exhausted.py": "not switched yet: follow-up to the glaeda job-log cache",
+        "post_merge_batch.py": "not switched yet: follow-up to the glaeda job-log cache",
     }
 
     def test_every_job_log_reader_asks_glaeda_gh_first(self):
@@ -1137,6 +1391,24 @@ class SettledEvidence(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ, {excuse.JOBS_CACHE_ENV: "off"}):
             first = self.judge()
             self.assertEqual(self.judge(), first)
+
+    def test_a_one_attempt_run_serves_both_filters_from_one_kept_list(self):
+        # last_real_jobs reads filter=all, base_run_jobs filter=latest: with one attempt they are the same jobs, so
+        # one kept list answers both (forge-land-no-github-read, 2026-11-28); a run re-run since reads live again.
+        state = excuse.completed_state(self.state)
+        kept = [{"total_count": 1, "jobs": [{"id": 3, "run_id": 20, "run_attempt": 1, "status": "completed"}]}]
+        both = {f: f"repos/{REPO}/actions/runs/20/jobs?filter={f}&per_page=100" for f in ("all", "latest")}
+        for wrote, asked in (("all", "latest"), ("latest", "all")):
+            with self.subTest(wrote=wrote):
+                for route in both.values():
+                    path = excuse.settled_file(route, state)
+                    if path.exists():
+                        path.unlink()
+                excuse.settled_put(both[wrote], kept, state)
+                self.assertEqual(excuse.settled_answer(both[asked]), kept)
+        self.glaeda["runs"][f"run:{REPO}/20"].update(run_attempt=2, updated_at="2026-11-17T09:00:00Z")
+        self.hold()
+        self.assertIs(excuse.settled_answer(both["all"]), excuse.NOT_KEPT)
 
     def test_an_unfinished_job_is_never_served_from_the_store(self):
         route = f"repos/{REPO}/actions/jobs/5"
@@ -3002,6 +3274,37 @@ class StatusOnlyChecks(unittest.TestCase):
         lines = excuse.judge(REPO, "feat-cmux-next", HEAD, [], self.gh, checks=[excuse.FAST_GATES_STATUS])
         self.assertTrue(any(line.startswith(f"excused '{excuse.FAST_GATES_STATUS}': its newest status on {HEAD} "
                                             "is success") for line in lines), lines)
+        self.assertFalse([r for r in self.gh.routes if r.endswith("/actions/runs/10")])  # the status decides
+
+    def test_a_dispatch_run_named_for_the_head_tested_the_head_before_and_after(self):
+        """cmux#63955 at 3bf87e15 (2026-11-28): cmux-next-hot-verify.yml's result run is a workflow_dispatch on the
+        feat-cmux-next tip, so its head_sha is the tip, and its run name names the head it looked at. Before: tested
+        the tip ("which tested 62a30cd0, not" the head, on every base merge). After: the named head; another
+        event's name is never read for it."""
+        run = {"event": "workflow_dispatch", "head_sha": BASE_SHA,
+               "display_title": f"cmux-next hot verify PR 63955 {HEAD} result"}
+        self.assertEqual(excuse.tested_sha(run), HEAD)
+        self.assertEqual(excuse.tested_sha(dict(run, display_title=f"cmux-next hot verify PR 63955 {HEAD} merge")),
+                         HEAD)
+        self.assertEqual(excuse.tested_sha(dict(run, event="pull_request")), BASE_SHA)
+        self.assertEqual(excuse.tested_sha(dict(run, display_title="cmux-next fast gates")), BASE_SHA)
+        self.assertEqual(excuse.tested_sha(dict(run, display_title="cmux-next · " + "c" * 40)), "c" * 40)
+
+    def test_a_ui_proof_red_is_the_heads_own_never_compared_by_the_dispatch_head(self):
+        """A `cmux/ui-proof` failure is a look's verdict or no look ("UI look could not run: ... look queue was
+        full"): refused as the head's own, naming the look, before any run is read (cmux#63955)."""
+        self.status = {"context": excuse.UI_PROOF_STATUS, "state": "failure",
+                       "target_url": f"https://github.com/{REPO}/actions/runs/10",
+                       "description": "UI look could not run: step 4054f392 cancelled: the fleet's look queue was full"}
+        self.head_run = {"id": 10, "workflow_id": 7, "head_sha": BASE_SHA, "event": "workflow_dispatch",
+                         "display_title": f"cmux-next hot verify PR 63955 {HEAD} result"}
+        with self.assertRaises(excuse.Refused) as refused:
+            excuse.judge(REPO, "feat-cmux-next", HEAD, [], self.gh, checks=[excuse.UI_PROOF_STATUS])
+        why = str(refused.exception)
+        self.assertIn("never a base red", why)
+        self.assertIn("look queue was full", why)
+        self.assertIn("cmux-ci hot-verify N --look --record", why)
+        self.assertNotIn("which tested", why)
         self.assertFalse([r for r in self.gh.routes if r.endswith("/actions/runs/10")])  # the status decides
 
     def test_a_status_whose_run_has_no_such_job_is_refused_with_its_description(self):
@@ -8691,6 +8994,31 @@ class RiskEvidenceQuotaMarker(unittest.TestCase):
                                        "##[warning]risk evidence: ungraded, GitHub rate limit (not a verdict on this pull request)"))
         self.assertIsNone(self.case(self.MARKER, "##[warning]an unrelated warning"))
 
+    def test_reset_past_the_wait_is_still_the_quota_verdict(self):
+        """cmux#64468 run 46145858015 and #64465 run 46145944548: risk-tier.yml's own warning for a reset past
+        RATE_LIMIT_WAIT_S ended the grade step, and the classifier refused the quota red as a real failure."""
+        past = ("##[warning]risk evidence: ungraded, the soonest budget reset (12:51:43Z) is past the 420s wait; "
+                "rerun after it")
+        comments = self.MARKER.replace("pulls/7/files?per_page=100", "issues/7/comments?per_page=100")
+        captured = (
+            "gh api 'repos/o/r/issues/7/comments?per_page=100&page=1' exited 1 (GitHub API quota: structured "
+            "refusal; endpoint repos/o/r/issues/7/comments?per_page=100&page=1, HTTP 403)",
+            comments, "## Risk tier: ungraded", "",
+            "GitHub's API budget refused `repos/o/r/issues/7/comments?per_page=100&page=1` with HTTP 403; the reset "
+            "boundary is in the machine-readable marker below.",
+            "That is not a verdict on this pull request. The next push, edit or label regrades it, or rerun this job.",
+            "", "Policy: docs/ci/risk-tiers.md",
+            "##[warning]risk evidence: ungraded, GitHub rate limit (not a verdict on this pull request)",
+            "##[warning]the glaeda-route App's read failed; grading on GITHUB_TOKEN",
+            self.MARKER, "## Risk tier: ungraded",
+            "##[warning]risk evidence: ungraded, GitHub rate limit (not a verdict on this pull request)",
+            past, "##[error]Process completed with exit code 1.")
+        self.assertIn("HTTP 403", self.case(*captured) or "")
+        self.assertIn("HTTP 403", self.case(self.MARKER, past) or "")
+        for wrong in (past.replace("(12:51:43Z)", "(soon)"), past + " and a real failure"):
+            with self.subTest(wrong=wrong):
+                self.assertIsNone(self.case(self.MARKER, wrong))
+
     def test_any_malformed_marker_rejects_even_beside_a_valid_one(self):
         for payload in ('[]', 'null', '{bad}', '{"graded":false}',
                         '{"endpoint":"repos/o/r/pulls/7","graded":true,"reset":1800000000,"status":403}'):
@@ -8813,6 +9141,126 @@ jobs:
             raise excuse.Refused(f"{repo}@{ref}: {path} unread")
         return self.files[(ref, path)]
 
+
+
+class PushBranchGitHub(FakeGitHub):
+    """cmux#61489 at b5a5a3ad: "cmux-next degenerate lab" runs on pull requests and on pushes to nightly-next alone.
+    Its pull_request run 10 failed job 1; feat-cmux-next has no run of the workflow; nightly-next's push run 20 failed
+    the same job (job 2, FakeGitHub's base red)."""
+
+    PATH = ".github/workflows/cmux-next-degenerate-lab.yml"
+    WORKFLOW = """name: cmux-next degenerate lab
+on:
+  push:
+    branches:
+      - nightly-next
+  pull_request:
+    paths:
+      - scripts/cmux-next/degenerate-lab/**
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: python3 -I scripts/cmux-next/degenerate-lab/lab.py
+"""
+
+    def __init__(self, *, workflow=WORKFLOW, push_conclusion="failure"):
+        super().__init__()
+        self.files = {("feat-cmux-next", self.PATH): workflow}
+        self.run_record = {"id": 10, "workflow_id": 7, "event": "pull_request", "path": self.PATH, "head_sha": HEAD,
+                           "name": "cmux-next degenerate lab", "status": "completed", "conclusion": "failure"}
+        self.push_runs = [{"id": 20, "event": "push", "head_branch": "nightly-next", "status": "completed",
+                           "conclusion": push_conclusion, "head_sha": BASE_SHA, "path": self.PATH,
+                           "name": "cmux-next degenerate lab"}]
+        if push_conclusion != "failure":
+            self.jobs[2] = dict(self.jobs[2], conclusion=push_conclusion)
+            self.jobs[2]["steps"] = [dict(step, conclusion="success") for step in self.jobs[2]["steps"]]
+            self.logs[2] = log(SWIFT, TEST_STEP, "all tests passed")
+
+    def json(self, route, *, paginate=False):
+        if route.endswith("/actions/runs/10"):
+            self.routes.append(route)
+            return copy.deepcopy(self.run_record)
+        if "/actions/workflows/7/runs?" in route:
+            self.routes.append(route)
+            if "branch=nightly-next" in route:
+                runs = copy.deepcopy(self.push_runs)
+                if "&event=" in route:
+                    event = route.split("&event=", 1)[1].split("&", 1)[0]
+                    runs = [run for run in runs if run.get("event") == event]
+                return {"workflow_runs": runs}
+            assert "branch=feat-cmux-next" in route, route
+            return {"workflow_runs": []}
+        if "/pulls?head=" in route:
+            self.routes.append(route)
+            return []
+        if f"/compare/nightly-next...{HEAD}" in route:
+            self.routes.append(route)
+            return {"merge_base_commit": {"sha": BASE_SHA}, "files": []}
+        return super().json(route, paginate=paginate)
+
+    def run(self, args):
+        raise excuse.Refused("GraphQL refused (the broker's mark)")
+
+    def blob(self, repo, ref, path):
+        if (ref, path) not in self.files:
+            raise excuse.Refused(f"{repo}@{ref}: {path} unread")
+        return self.files[(ref, path)]
+
+
+class PushBranchIsTheBase(unittest.TestCase):
+    """A workflow that never runs on the PR's base is judged against the branches it runs on pushes to (its literal
+    `on.push.branches`, push_branch_verdicts): cmux#61489's degenerate-lab reds were refused as "no feat-cmux-next run
+    of its workflow has a verdict for it to compare with" while nightly-next's push runs failed the same jobs."""
+
+    def judge(self, github):
+        return "\n".join(excuse.judge(REPO, "feat-cmux-next", HEAD, [10], github))
+
+    def test_cmux_61489_a_red_shared_with_the_push_branch_is_excused(self):
+        github = PushBranchGitHub()
+        said = self.judge(github)
+        self.assertIn("base for 'cmux-next swift test': workflow 'cmux-next degenerate lab' "
+                      "(cmux-next-degenerate-lab.yml) never runs on feat-cmux-next (no feat-cmux-next run has a "
+                      "verdict for it) but runs on pushes to nightly-next", said)
+        self.assertIn("excused 'cmux-next swift test'", said)
+        self.assertIn("nightly-next run 20", said)
+        self.assertTrue(any("branch=nightly-next" in route for route in github.routes))
+
+    def test_a_pass_on_the_push_branch_is_the_heads_own_red(self):
+        with self.assertRaisesRegex(excuse.Refused, "is not red on nightly-next run 20"):
+            self.judge(PushBranchGitHub(push_conclusion="success"))
+
+    def test_no_verdict_on_the_push_branch_names_it_in_the_refusal(self):
+        github = PushBranchGitHub()
+        github.push_runs = []
+        with self.assertRaisesRegex(excuse.Refused, r"no feat-cmux-next run of its workflow has a verdict for it .*"
+                                                    r"nor on its push branches \(nightly-next\)"):
+            self.judge(github)
+
+    def test_only_literal_push_branches_other_than_the_base_are_read(self):
+        for branches, expected in (("[nightly-next]", ["nightly-next"]),
+                                   ("[feat-cmux-next, nightly-next]", ["nightly-next"]),
+                                   ("['release/*', '!x', nightly-next]", ["nightly-next"]),
+                                   ("[feat-cmux-next]", [])):
+            with self.subTest(branches=branches):
+                workflow = PushBranchGitHub.WORKFLOW.replace("    branches:\n      - nightly-next",
+                                                             f"    branches: {branches}")
+                github = PushBranchGitHub(workflow=workflow)
+                self.assertEqual(excuse.push_branches(REPO, "feat-cmux-next", github.run_record, github), expected)
+        no_push = PushBranchGitHub.WORKFLOW.replace("  push:\n    branches:\n      - nightly-next\n", "")
+        github = PushBranchGitHub(workflow=no_push)
+        self.assertEqual(excuse.push_branches(REPO, "feat-cmux-next", github.run_record, github), [])
+        with self.assertRaisesRegex(excuse.Refused, "no feat-cmux-next run of its workflow has a verdict"):
+            self.judge(github)
+
+    def test_the_pr_heads_copy_never_picks_the_branch_compared_with(self):
+        # A pull request that adds `on.push.branches` to its own copy chooses no base: only BASE's copy is read.
+        github = PushBranchGitHub()
+        github.files = {(HEAD, PushBranchGitHub.PATH): PushBranchGitHub.WORKFLOW}
+        self.assertEqual(excuse.push_branches(REPO, "feat-cmux-next", github.run_record, github), [])
+        with self.assertRaisesRegex(excuse.Refused, "no feat-cmux-next run of its workflow has a verdict"):
+            self.judge(github)
+        self.assertFalse(any("branch=nightly-next" in route for route in github.routes))
 
 
 class RedFromTheOldBaseAfterRetarget(unittest.TestCase):
@@ -8974,6 +9422,9 @@ class WsCheckGitHub:
                 return [{"jobs": copy.deepcopy(self.jobs[run_id])}]
         if route == f"repos/{self.REPO}/commits?sha=main&per_page={excuse.WS_CHECK_COMMITS}":
             return [{"sha": sha} for sha in self.base_commits]
+        if route.startswith(f"repos/{self.REPO}/commits/") and "/check-runs?" in route:
+            sha = route.split("/commits/", 1)[1].split("/", 1)[0]
+            return {"check_runs": copy.deepcopy(getattr(self, "check_runs", {}).get(sha, []))}
         if route == f"repos/{self.REPO}/compare/main...{HEAD}":
             return {"merge_base_commit": {"sha": self.MERGE_BASE}, "files": [{"filename": f} for f in self.pr_files]}
         if route.startswith(f"repos/{self.REPO}/compare/main...{HEAD}"):
@@ -9305,6 +9756,37 @@ class WsCheckPerTest(unittest.TestCase):
                     self.judge()
                 except excuse.Refused as error:
                     self.assertNotIn("does not match", str(error))
+
+    def test_the_long_discounted_status_form_is_read(self):
+        # 2026-11-26: leo-workspace#11671 (49929317b9) writes a discounted status too long for 139 characters as
+        # "N failed after discounting K on main SHA8: UNIT"; lw#10849 and lw#11409 were refused "names no failed steps"
+        # for it instead of having their own red named.
+        main8 = self.gh.TIP[:8]
+        for description in (f"1 failed after discounting 1 on main {main8}: test_b.py",
+                            f"1 failed after discounting 1 on main {main8}: test_",
+                            f"1 failed after discounting 1 on main {main8}: test_b.py, test_c.py",  # more units
+                            f"1 failed after discounting 1 on main {main8}: test_b.py cmux-cp-1; log x"):  # a host
+            with self.subTest(description=description):
+                self.discounted_red(description)
+                with self.assertRaisesRegex(excuse.Refused, "test_b"):  # read, and test_b is the head's own red
+                    self.judge()
+                try:
+                    self.judge()
+                except excuse.Refused as error:
+                    self.assertNotIn("does not match", str(error))
+                    self.assertNotIn("names no failed steps", str(error))
+
+    def test_a_long_discounted_status_the_log_does_not_bear_out_is_refused(self):
+        main8 = self.gh.TIP[:8]
+        for description in (f"2 failed after discounting 1 on main {main8}: test_b.py",  # own count
+                            f"1 failed after discounting 2 on main {main8}: test_b.py",  # discounted count
+                            f"1 failed after discounting 1 on main {'0' * 8}: test_b.py",  # main
+                            f"1 failed after discounting 1 on main {main8}: test_c.py",  # unit
+                            f"1 failed after discounting 1 on main {main8}: test_b.pyc"):  # not the unit
+            with self.subTest(description=description):
+                self.discounted_red(description)
+                with self.assertRaisesRegex(excuse.Refused, "does not match run 1's WS_CHECK_RESULT"):
+                    self.judge()
 
     def test_a_discounted_status_that_the_log_does_not_bear_out_is_refused(self):
         own = f"{self.DEPLOY} [test_b.py]"
@@ -10095,6 +10577,58 @@ class WsCheckLocalRun(unittest.TestCase):
         self.TREE = "1" * 40
         self.keep()
         with self.assertRaisesRegex(excuse.Refused, "it tested another base or head"):
+            self.judge()
+
+
+class WsCheckLaneVerdictLines(unittest.TestCase):
+    """2026-11-26: land-judge refused lw#11366 and lw#8853 "its status links nothing": a lane VM ran their ws-check in
+    place, and its log was kept only on the host that judged it. A red lane run now publishes its verdict lines as a
+    check run by the statuses App (leo-workspace tools/ws-check publish_lane_verdict), read wherever land-judge runs."""
+    VM = "gcp-agent-lane-15"
+    RED, SNAPSHOT, TREE, RUN = WsCheckLocalRun.RED, WsCheckLocalRun.SNAPSHOT, WsCheckLocalRun.TREE, WsCheckLocalRun.RUN
+
+    def setUp(self):
+        WsCheckLocalRun.setUp(self)  # HEAD red, main red the same way, the status linking nothing, no kept record
+        status = self.gh.statuses[HEAD][0]
+        status["description"] += f" [{self.VM}; log lane-logs/{HEAD[:8]}.log]"  # lane_tag's suffix
+
+    def publish(self, *, slug="quota-goblin-9000", sha=HEAD, state="failure", rev=None, lines=None, name=None):
+        body = {"sha": sha, "rev": rev or self.SNAPSHOT, "tree": self.TREE, "main": self.gh.TIP, "vm": self.VM,
+                "state": state, "lines": base64.b64encode(gzip.compress("\n".join(
+                    self.lines if lines is None else lines).encode())).decode()}
+        self.gh.check_runs = {HEAD: [{"id": 5, "name": name or excuse.WS_CHECK_LANE_CHECK, "head_sha": HEAD,
+                                      "status": "completed", "conclusion": "neutral",
+                                      "completed_at": "2026-11-26T10:00:00Z", "app": {"slug": slug},
+                                      "output": {"text": json.dumps(body)}}]}
+
+    def judge(self):
+        return excuse.judge(self.gh.REPO, "main", HEAD, [], self.gh)
+
+    def test_published_verdict_lines_are_read_and_a_base_red_excused(self):
+        self.publish()
+        self.assertIn(f"excused 'ws-check': every failure on {HEAD[:12]} is red on main too", self.judge()[0])
+        self.assertIn((HEAD, self.gh.TIP, True), self.squashed, "held to the whole merge the VM tested")
+
+    def test_none_published_is_refused_naming_the_check(self):
+        with self.assertRaisesRegex(excuse.Refused, "nor did a lane VM publish its verdict lines"):
+            self.judge()
+
+    def test_a_check_run_not_held_to_the_app_head_and_verdict_is_not_read(self):
+        for kwargs in ({"slug": "someone-else"}, {"sha": "b" * 40}, {"state": "success"},
+                       {"name": "ws-check"}):
+            with self.subTest(**kwargs):
+                self.publish(**kwargs)
+                with self.assertRaisesRegex(excuse.Refused, "nor did a lane VM publish"):
+                    self.judge()
+
+    def test_lines_naming_another_merge_are_refused(self):
+        self.publish(rev="4" * 40)
+        with self.assertRaisesRegex(excuse.Refused, "name another head"):
+            self.judge()
+
+    def test_a_published_own_red_is_still_refused(self):
+        self.publish(lines=[line.replace("test_a", "test_b") for line in self.lines])
+        with self.assertRaisesRegex(excuse.Refused, r"1 failure\(s\) not on main: .*test_b"):
             self.judge()
 
 
@@ -14266,7 +14800,7 @@ VIEW_COMPARATORS = frozenset({
     "ratchet_unmatched", "package_tests", "guard_tests", "fixed_on_base", "guard_group", "guard_group_truncated", "quarantined_only",
     "journey",
     "ffi_pin_step_a", "validate_guard_routes", "judge", "view_text", "fixed_on_base_by_step", "step_evidence",
-    "owned_unnamed", "cited_red", "compile_errors_verdict", "setup_errors"})
+    "owned_unnamed", "cited_red", "compile_errors_verdict", "setup_errors", "fixed_after_tested_base"})
 # The only readers of step_owners: failed_view (every comparator's) and failed_steps_log (what a comment shows, never
 # compared).
 STEP_OWNERS_READERS = frozenset({"failed_view", "failed_steps_log"})
@@ -14285,6 +14819,8 @@ RAW_LOG_READERS = {
     "unplaced_signature": "an unplaced log's whole-log signature, compared only on identity (UnplacedSignature)",
     "refused_at_setup": "a gate: only refuses",
     "machine_fault": "a gate: a `##[error]` line tagged `[cmux-ci machine: KIND]`; only refuses, for a rerun",
+    "tested_base_of": "the base the head's run tested, off actions/checkout's merge-ref line; only refuses "
+                      "(stale_tested_base), compares and excuses nothing",
     "checkout_death": "a gate: a checkout that died before any step of the change ran (test_reds.died_in_checkout); "
                       "only refuses, for a rerun",
     "no_verdict": "a gate: a no-verdict compile is ignored only on another pass's proof (compile_pass_at)",
@@ -18150,6 +18686,8 @@ SCANNERS = {
     "base_red_excuse.failing_annotations": lambda f: excuse.failing_annotations(f.log),
     "base_red_excuse._sub_shas": lambda f: excuse._sub_shas(f.log, []),
     "base_red_excuse.mask_shas": lambda f: excuse.mask_shas(f.log),
+    # The merge ref a head's run tested, read off actions/checkout's "HEAD is now at ... Merge X into Y" line.
+    "base_red_excuse.tested_base_of": lambda f: excuse.tested_base_of(f.log, "a" * 40),
     "base_red_excuse.normalise_error": lambda f: excuse.normalise_error(f.log),
     # A ws-check head's new failure lines, looked through for a path the PR changes (at most COMPARE_FILES_CAP).
     # A ws-check run's own base pass (tools/ws-check discount_base_reds), read off the log's lines before AT.
@@ -18189,6 +18727,7 @@ SCANNERS = {
     "base_red_excuse.summary_red": lambda f: excuse.summary_red(f.log),
     "base_red_excuse.summary_no_verdict": lambda f: excuse.summary_no_verdict(f.log),
     "base_red_excuse.generated_no_verdict": lambda f: excuse.generated_no_verdict(f.log),
+    "base_red_excuse.test_compile_head_red": lambda f: excuse.test_compile_head_red(f.log),
     "base_red_excuse.ratchet_red": lambda f: excuse.ratchet_red(f.view),
     "base_red_excuse.crash_signals": lambda f: excuse.crash_signals(f.view),
     "base_red_excuse.refused_at_setup": lambda f: excuse.refused_at_setup(f.job, f.log),
@@ -18920,7 +19459,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-next-media.yml", "cmux-next-hot-verify.yml", "cmux-next-motion-golden.yml", "cmux-next-remote-daemon.yml",
             "cmux-next-shell-integration.yml", "cmux-next-shim-cpp.yml", "cmux-tui-sdks.yml", "cmux-tui-spec.yml",
             "cmux-tui-windows-check.yml", "cmux-vm-clients.yml", "cmux-vm-cloud.yml", "cmux-vm.yml", "cmux-vnc.yml",
-            "fleet-rd-host-macos.yml", "gallery-advisory.yml",
+            "fleet-test-compile.yml", "fleet-rd-host-macos.yml", "gallery-advisory.yml",
             "gallery-health.yml",
             "ios-e2e.yml", "ios-reliability-matrix.yml", "ios-review-gate.yml", "iroh-v2.yml", "mux.yml",
             "nightly-next-canary.yml", "nightly-next-launch-smoke.yml",
@@ -18929,10 +19468,17 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "terminal-hang-diagnostics.yml", "test-ios.yml", "web-complexity.yml",
             "web-validation.yml", "cmux-next-ios-kit.yml", "cmux-actions.yml",
             "agent-brands.yml",
+            # The Cloud VM image canary (#65993): bakes and boots a PR's image payload; a red is the image's own.
+            "cloud-vm-image-canary.yml",
+            # The browser-host release (cmux#65808): on PRs only its version job runs, generating the Linux
+            # notices the build packages; a red reads the crate graph and its licenses.
+            "cmux-browser-host-release.yml",
             # React Doctor (da29cd0a): a ratchet over the React projects' own code.
             "cmux-next-react-doctor.yml",
             # The tab switch check: a display Mac measures the pull request head's tab switches (advisory).
             "cmux-next-tab-switch.yml",
+            # The scale fixture gate (#63279): a display Mac times main-thread blocks at 1,100 workspaces (advisory).
+            "cmux-next-scale-fixture.yml",
             # iPhone DEV built ahead (#51721): an advisory fleet build per PR head; never a required check.
             "cmux-next-ios-try-ahead.yml",
             # cmux ios verify per iOS PR head (ask-292c9fdd30): dispatches the protected-branch run that posts the
@@ -18944,11 +19490,15 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "measure-swift-typecheck.yml",
             # The Nightly auto-update e2e (#62005): a PR touching it runs it against the live Nightly feed.
             "nightly-next-update-e2e.yml",
+            # Its stable-channel twin (ask-3683): the same harness, --channel stable, against the live Stable feed.
+            "stable-next-update-e2e.yml",
             # The chat-size ladder (#63929): the 1 MB and 1 GB chats' ratio, base vs head in one job (advisory).
             "chat-size-ladder.yml",
             # iOS product UI on a fleet simulator: the gesture-conflict suite (#52373) and the composer and terminal
             # keyboard screenshot loop (#62182).
             "cmux-next-ios-gestures.yml", "ios-sim-screenshot-loop.yml",
+            # The vault proven on staging with no Mac (cmux#56893): a product end-to-end run, not a guard.
+            "vault-e2e.yml",
             # Push-only checks that also run, advisory and path-gated, on PRs into feat-cmux-next (#47445): the
             # acpmux simulator sweep, Chief's evals, the mobile FFI, the cmux-next terminal and the Windows RD host.
             "acpmux-sim-sweep.yml", "chief-evals.yml", "cmux-mobile-ffi.yml", "cmux-next-terminal.yml",
@@ -20745,6 +21295,127 @@ class CalledWorkflowStepNames(unittest.TestCase):
         name = " / ".join(["pr pipeline"] * 12 + ["linux"])
         names = excuse.workflow_step_names(REPO, self.job(name), ".github/workflows/caller.yml", self.github(loop), {})
         self.assertIs(names, excuse.STEP_NAMES_UNKNOWN)
+
+
+
+class TestCompileBaseVerdict(unittest.TestCase):
+    """2026-11-29 (lane ci-wall-resource-signal; cmux#66643 made fleet/test-compile a PR-only job): fleet/test-compile was
+    red on cmux PRs that touch none of the failing test files (cmux#64269: LaunchSnapshotKeepsModelsTests.swift:57:23,
+    fixed by cmux#66621), and with no feat-cmux-next run of the workflow every one was refused as having no base verdict.
+    test_compile_base_verdict reads the same pool's compile of the same packages at the merge-base. The head text is
+    cmux#64269's run's failed step (job 141248764836), trimmed."""
+
+    HEAD = "a07bde0100584554b92607e4602dac64c531e54a"
+    BASE = "be5826ec06b" + "0" * 29
+    FILE = "Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/LaunchSnapshotKeepsModelsTests.swift"
+    ERROR = (f"/home/cmux/lanes/pool/cmux/{FILE}:57:23: error: mutation of captured var 'changed' in concurrently-"
+             "executing code [#SendableClosureCaptures]")
+    WORKFLOW = {"path": ".github/workflows/fleet-test-compile.yml@refs/pull/64269/merge"}
+
+    def text(self, more=14, packages="CmuxNext"):
+        return "\n".join([
+            "2026-11-29T06:02:50.9868592Z \x1b[36;1m    echo \"::error title=fleet test-compile::A test target this "
+            "change reaches does not compile: ${why:-no reason given}\"\x1b[0m",
+            f"2026-11-29T06:02:50.9902662Z   REF: {self.HEAD}",
+            f"2026-11-29T06:02:50.9903146Z   PACKAGES: {packages}",
+            "2026-11-29T06:03:56.9862757Z ##[error]A test target this change reaches does not compile: tip check fail: "
+            f"build fleet job 3675c00073215ac8a770d154: {self.ERROR} (and {more} more)",
+            "2026-11-29T06:03:56.9874097Z ##[error]Process completed with exit code 1."])
+
+    def github(self, changed=("scripts/ci/x.py",)):
+        case = self
+
+        class Fake:
+            def json(self, route):
+                case.assertEqual(route, f"repos/{excuse.HOME_REPO}/compare/feat-cmux-next...{case.HEAD}")
+                return {"files": [{"filename": name} for name in changed], "commits": [{"sha": case.HEAD}],
+                        "total_commits": 1, "merge_base_commit": {"sha": case.BASE}}
+        return Fake()
+
+    class Evidence:
+        def merge_base(self, sha):
+            return TestCompileBaseVerdict.BASE
+
+    def reader(self, word, reason=""):
+        calls = []
+
+        def read(repo, sha, packages):
+            calls.append((repo, sha, packages))
+            return word, reason
+        return read, calls
+
+    def verdict(self, read, *, text=None, changed=("scripts/ci/x.py",), name="fleet/test-compile",
+                base="feat-cmux-next", workflow=None):
+        return excuse.test_compile_base_verdict(
+            excuse.HOME_REPO, base, self.HEAD, name, workflow or self.WORKFLOW, self.text() if text is None else text,
+            self.github(changed), self.Evidence(), read=read)
+
+    def base_fail(self, error=None, more=14):
+        return f"tip check fail: build fleet job 9f: {error or self.ERROR} (and {more} more)"
+
+    def test_parses_the_real_failed_step(self):
+        packages, error = excuse.test_compile_head_red(self.text())
+        self.assertEqual(packages, ["CmuxNext"])
+        self.assertEqual((error["path"], error["line"], error["col"], error["more"]), (self.FILE, 57, 23, 14))
+
+    def test_same_red_at_the_merge_base_is_excused(self):
+        read, calls = self.reader("fail", self.base_fail())
+        excused, why = self.verdict(read)
+        self.assertTrue(excused, why)
+        self.assertIn(self.FILE, why)
+        self.assertEqual(calls, [(excuse.HOME_REPO, self.BASE, ["CmuxNext"])])
+
+    def test_merge_base_that_compiles_refuses(self):
+        read, _ = self.reader("pass", "tip check pass")
+        with self.assertRaisesRegex(excuse.Refused, "merge-base be5826ec06b0 compiles"):
+            self.verdict(read)
+
+    def test_pr_changing_the_failing_file_refuses_without_a_read(self):
+        read, calls = self.reader("fail", self.base_fail())
+        with self.assertRaisesRegex(excuse.Refused, "this PR changes"):
+            self.verdict(read, changed=(self.FILE,))
+        self.assertEqual(calls, [])
+
+    def test_more_errors_than_the_merge_base_refuses(self):
+        read, _ = self.reader("fail", self.base_fail(more=3))
+        with self.assertRaisesRegex(excuse.Refused, "15 compiler errors"):
+            self.verdict(read)
+
+    def test_fewer_errors_than_the_merge_base_is_excused(self):
+        read, _ = self.reader("fail", self.base_fail(more=20))
+        self.assertTrue(self.verdict(read)[0])
+
+    def test_another_first_error_has_no_verdict(self):
+        other = self.ERROR.replace(":57:23:", ":12:5:")
+        read, _ = self.reader("fail", self.base_fail(error=other))
+        excused, why = self.verdict(read)
+        self.assertFalse(excused)
+        self.assertIn("not the head's first error", why)
+
+    def test_no_record_yet_has_no_verdict(self):
+        for word in ("pending", "none", "down"):
+            read, _ = self.reader(word, "no record")
+            excused, why = self.verdict(read)
+            self.assertFalse(excused)
+            self.assertIn("no verdict yet", why)
+
+    def test_other_jobs_and_bases_are_untouched(self):
+        read, calls = self.reader("fail", self.base_fail())
+        self.assertEqual(self.verdict(read, name="fleet/build")[1], "not a fleet/test-compile red")
+        self.assertEqual(self.verdict(read, base="main")[1], "not a fleet/test-compile red")
+        self.assertEqual(self.verdict(read, workflow={"path": ".github/workflows/ci.yml"})[1],
+                         "not a fleet/test-compile red")
+        self.assertEqual(calls, [])
+
+    def test_unreadable_log_has_no_verdict(self):
+        read, calls = self.reader("fail", self.base_fail())
+        self.assertFalse(self.verdict(read, text="##[error]Process completed with exit code 1.")[0])
+        self.assertEqual(calls, [])
+
+    def test_judge_asks_before_the_peer_heuristics(self):
+        source = inspect.getsource(excuse.judge)
+        self.assertLess(source.index("test_compile_base_verdict("), source.index("other_pr_setup_verdict("))
+        self.assertLess(source.index("retargeted_red("), source.index("test_compile_base_verdict("))
 
 
 if __name__ == "__main__":

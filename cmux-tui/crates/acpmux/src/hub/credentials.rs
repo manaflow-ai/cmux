@@ -2,8 +2,10 @@
 //! replaces the Cloud credential of one of this daemon's own sessions (`agent_credentials.rs`), a
 //! refreshed ChatGPT access token about ten minutes before the last one expires. Its agent then
 //! restarts on the new credential and resumes the same conversation (Codex `thread/resume`, Claude
-//! `--resume`), as a route switch does (`route_switch.rs` `restart_harnesses`): between turns now,
-//! in a turn when the turn ends, never cancelled.
+//! `--resume`), after the idle gates and process census find it quiet. A refresh never cuts work; an already
+//! quiet agent is restarted immediately, while busy work keeps the mark until the next quiet boundary.
+//! Delivery is acknowledged only once a live agent carries it: a pending refresh is a retryable
+//! error, so the Mac redelivers it if this daemon hands off before the quiet restart.
 //!
 //! A withdrawal is recorded without the credential, so a guest restart cannot reopen the chat on
 //! its old key.
@@ -39,6 +41,40 @@ impl Hub {
         };
         let names: Vec<&str> = credential.names().collect();
         tracing::info!(session = %session.id, ?names, "the adopted agent's launch credential is held again");
+        *held = Some(credential);
+        true
+    }
+
+    /// A hibernating chat's held credential, kept in the kernel's user keyring while it sleeps
+    /// (`kept_credential.rs`): a daemon that ends without a handoff no longer takes it along.
+    /// None for a withdrawn credential or the machine's Claude login. Names only are logged.
+    pub(crate) fn keep_hibernated_credential(&self, session: &Session) {
+        if session.read_meta(|meta| meta.credential_withdrawn || uses_claude_machine_login(meta)) {
+            return;
+        }
+        let held = session.credential.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(credential) = held {
+            crate::kept_credential::keep(&session.id, &credential);
+        }
+    }
+
+    /// A chat loaded hibernated after a daemon restart: the credential its last daemon kept for
+    /// it while it slept (`keep_hibernated_credential`), held again for its wake. One held
+    /// already stays; a withdrawn one or the machine's Claude login takes none. Whether one was.
+    pub(crate) fn restore_kept_credential(&self, session: &Session, hibernated_at: u64) -> bool {
+        if hibernated_at == 0
+            || session
+                .read_meta(|meta| meta.credential_withdrawn || uses_claude_machine_login(meta))
+        {
+            return false;
+        }
+        let mut held = session.credential.lock().unwrap_or_else(|e| e.into_inner());
+        if held.is_some() {
+            return false;
+        }
+        let Some(credential) = crate::kept_credential::read(&session.id) else { return false };
+        let names: Vec<&str> = credential.names().collect();
+        tracing::info!(session = %session.id, ?names, "a hibernated chat's kept launch credential is held again");
         *held = Some(credential);
         true
     }
@@ -100,19 +136,30 @@ impl Hub {
         true
     }
 
-    /// Whether `session` (meta `m`) holds a launch credential that this daemon's memory alone keeps
-    /// (its summary's `credentialOnlyHere`): one is held and its agent is hibernated, so no running
-    /// agent carries it in its env for the next daemon to read back ([`Self::recover_credential`]).
-    /// A machine update wakes such a session before it restarts this daemon (cmux-host
-    /// `updater/credential_wake.rs`); without that, the chat's next start after the restart runs
-    /// on the machine's own route ("Claude is not signed in here"). False for a closed or watched
-    /// chat, which `session wake` does not start: its credential is still lost with the daemon.
+    /// Whether a live agent carries this exact token across a daemon handoff. A child slot
+    /// being changed is not evidence of delivery; the next resend can prove it after the change.
+    fn credential_carried(&self, session: &Session, credential: &AgentCredential) -> bool {
+        let Ok(child) = session.child.try_lock() else { return false };
+        if child.is_none() || self.waking(session) {
+            return false;
+        }
+        let launch = session.launch_env.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(env) = launch.as_ref() else { return false };
+        let pairs: Vec<_> = env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        crate::agent_credentials::recovered_from_launch(&pairs)
+            .is_some_and(|launched| credential.launches_as(&launched))
+    }
+
+    /// A hibernated agent, or an old live agent waiting for quiet, does not carry the newest
+    /// held credential. Such a credential would be lost in a daemon handoff. The machine
+    /// updater sees this marker; the Mac also retains its refresh for redelivery until the
+    /// update RPC succeeds with a host carrying that exact credential.
     pub(super) fn credential_only_here(&self, session: &Session, m: &SessionMeta) -> bool {
-        self.waking(session)
-            && m.status != SessionStatus::Closed
-            && m.watching.is_none()
-            && !m.credential_withdrawn
-            && session.credential.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+        if m.status == SessionStatus::Closed || m.watching.is_some() || m.credential_withdrawn {
+            return false;
+        }
+        let credential = session.credential.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        credential.as_ref().is_some_and(|credential| !self.credential_carried(session, credential))
     }
 
     /// Named connections remain assigned even while their token awaits redelivery.
@@ -297,8 +344,9 @@ impl Hub {
         legacy_refresh: bool,
     ) -> Result<Value, RpcError> {
         let session = self.credential_session(id)?;
-        self.credential_serves(&session.meta().harness, &credential).await?;
-        let changed = {
+        self.credential_serves(&session.read_meta(|m| m.harness.clone()), &credential).await?;
+        let stops = session.stops.load(std::sync::atomic::Ordering::SeqCst);
+        {
             let _spawn = session.spawn_lock.lock().await;
             let meta = session.meta();
             if uses_claude_machine_login(&meta) {
@@ -333,26 +381,38 @@ impl Hub {
             if changed && credential.family() == Family::Copilot {
                 crate::agent::copilot_auth::remove_session(&session.id);
             }
-            *held = Some(credential);
-            changed
+            *held = Some(credential.clone());
         };
-        if !changed || session.child.lock().await.is_none() {
-            // The next start runs on it.
+        if !session.read_meta(|m| m.owner_credential) {
+            session.meta.lock().unwrap_or_else(|e| e.into_inner()).owner_credential = true;
+            self.save_meta(&session);
+        }
+        if self.credential_carried(&session, &credential) {
             return Ok(json!({"sessionId": session.id, "restart": "none"}));
         }
-        let only = std::collections::BTreeSet::from([session.id.clone()]);
-        let out = self.restart_harnesses(None, Some(&only)).await;
-        if let Some((_, error)) = out.failed.first() {
-            return Err(RpcError::internal(format!("the agent did not start again: {error}")));
-        }
-        let restart = if out.now > 0 {
-            "now"
-        } else if out.after_turn > 0 {
-            "afterTurn"
-        } else {
-            "none"
+        // An identical resend is still pending if the old child has not taken it yet. Returning
+        // success here would make the Mac forget to resend after a daemon handoff/adoption.
+        self.respawn_when_quiet_required(&session);
+        let pending = || {
+            RpcError::new(-32000, "the refreshed credential is waiting for a quiet agent")
+                .with_data(json!({"reason": "credentials.pending", "retryable": true}))
         };
-        Ok(json!({"sessionId": session.id, "restart": restart}))
+        let has_child = session.child.lock().await.is_some();
+        if has_child && !self.end_quiet_stale(&session, "credential-refresh", None).await {
+            return Err(pending());
+        }
+        // A hibernated agent carries nothing either. Start on the held credential before
+        // acknowledging delivery, with the ordinary Stop fence and spawn failure handling.
+        if session.status() == SessionStatus::Closed
+            || session.read_meta(|m| m.watching.clone()).is_some()
+        {
+            return Err(pending());
+        }
+        self.child_for_since(&session, stops).await?;
+        if !self.credential_carried(&session, &credential) {
+            return Err(pending());
+        }
+        Ok(json!({"sessionId": session.id, "restart": "now"}))
     }
 
     /// Name and presence of an owner's stored launch connection, for reattachment.
@@ -373,6 +433,9 @@ impl Hub {
         bindings: &std::collections::BTreeSet<&str>,
     ) -> Result<Value, RpcError> {
         self.wait_startup().await;
+        // Agents warmed for these bindings (a Cloud chat's prewarm) end first: none is served to
+        // a start after the withdrawal.
+        self.pool_withdraw_bindings(bindings);
         let matching = self.session_handles().into_iter().filter_map(|session| {
             let binding = session.read_meta(|meta| {
                 meta.credential_connection
@@ -400,7 +463,7 @@ impl Hub {
         binding: Option<&str>,
     ) -> Result<Value, RpcError> {
         #[cfg(unix)]
-        let family = self.credential_family(&session.meta().harness).await;
+        let family = self.credential_family(&session.read_meta(|m| m.harness.clone())).await;
         let _spawn = session.spawn_lock.lock().await;
         let meta = session.meta();
         if binding.is_some() && meta.credential_connection.as_deref() != binding {
@@ -422,6 +485,7 @@ impl Hub {
         // and live-child reuse read this under the same spawn lock. Try the other leases without
         // waiting because their holders may be waiting for the spawn lock.
         self.set_credential_withdrawn(&session, meta.credential_withdrawn, true)?;
+        crate::kept_credential::forget(&session.id);
         let _turn = session.turn_lock.try_lock().map_err(|_| withdrawal_pending())?;
         let _using = session.harness_use.try_write().map_err(|_| withdrawal_pending())?;
         if unverified_host {
@@ -537,7 +601,7 @@ pub(super) fn claude_login_needs_restart(meta: &SessionMeta) -> bool {
 
 pub(super) fn claude_login_busy() -> RpcError {
     RpcError::invalid_params(
-        "This chat is moving to this machine's Claude sign-in. Send again when its background work ends.",
+        "Switching to this machine's Claude sign-in. Resend after background work ends.",
     )
     .with_data(json!({"reason": "credentials.claude_login_busy"}))
 }

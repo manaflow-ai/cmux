@@ -40,7 +40,8 @@
 #                         live with only the production Stack project (never with --upload)
 #   --unsigned            no distribution identity needed: archive unsigned and run the
 #                         binary checks only (no export, no validation)
-#   --skip-validate       skip `altool --validate-app`
+#   --skip-validate       skip `altool --validate-app` (with --upload: --internal-only only;
+#                         the upload validates the same)
 #   --upload              upload the validated IPA to cmux INTERNAL (off by default)
 #   --no-asc              build host without App Store Connect access: skip every ASC
 #                         call; needs --unsigned, --marketing-version and --build-number
@@ -139,8 +140,15 @@ while [[ $# -gt 0 ]]; do
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-if [[ $upload == 1 && ( $allow_backend_down == 1 || $unsigned == 1 || $skip_validate == 1 ) ]]; then
-  echo "error: --upload cannot be combined with --allow-backend-down, --unsigned or --skip-validate" >&2
+if [[ $upload == 1 && ( $allow_backend_down == 1 || $unsigned == 1 ) ]]; then
+  echo "error: --upload cannot be combined with --allow-backend-down or --unsigned" >&2
+  exit 2
+fi
+# `altool --upload-app` runs Apple's same validation and refuses an invalid IPA, so an internal
+# upload may skip the separate --validate-app pass (41-64 s of the signer, runs 46232340084 and
+# 46218004146, 2026-11-29). A build App Review may take still validates first.
+if [[ $upload == 1 && $skip_validate == 1 && $internal_only != true ]]; then
+  echo "error: --upload --skip-validate needs --internal-only (a submittable build validates first)" >&2
   exit 2
 fi
 # production: the production Worker (its address may be overridden with
@@ -436,8 +444,12 @@ else
 log "cmux-next-ios $config archive $sha -> $out"
 
 # --- Source (the commit only) ----------------------------------------------
+# A Swift package plugin's repo inputs (Plugins/*/*.swift `repo.appending`) belong here too:
+# #43444's device-glyph generator reads scripts/ and webviews/ files, and every INTERNAL archive
+# failed on them (run 46235967832). tests/test_ios_archive_inputs.py checks this list and ARCHIVE_PATHS.
 paths=(cmux-next-ios Packages vendor/stack-auth-swift-sdk-prerelease AppIcon.icon
-       cmux-tui schemas backend/catalog backend/packages plans/cmux-next skills mux samples)
+       cmux-tui schemas backend/catalog backend/packages plans/cmux-next skills mux samples
+       scripts/cmux-next/gen-device-glyph-swift.py webviews/src/ui/deviceGlyphKinds.json)
 if [[ ${CMUX_INTERNAL_SPARSE_ARCHIVE:-0} == 1 ]]; then
   # git archive can prefetch excluded blobs in a partial clone. Materialize
   # the tracked build inputs from this commit, even if the worktree is dirty.
@@ -458,12 +470,49 @@ key=$(printf '%s\n' "$(git -C "$repo" rev-parse "$sha:cmux-next-ios/rust")" \
   "$(git -C "$repo" rev-parse "$sha:cmux-tui/vendor/smoltcp")" | shasum | cut -c1-16)
 xcf_dest="$work/src/cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework"
 mkdir -p "$(dirname "$xcf_dest")"
+# The R2 seed (2026-11-29, Leo: "and faster testflight publishes?"). Every INTERNAL archive on a runner without
+# this cache built the xcframework cold, 255 s of the archive job (run 46206375568), though
+# ios-link-ffi-cache-seed.yml had already put the build of the same inputs in R2: every feat-cmux-next push seeds
+# cmux-next-ios-link-ffi-xcf-fleet-v1-<scripts/ci/ios_link_ffi_key.py>, the git object ids of every input
+# build-xcframework.sh reads, the checked-in Swift bindings among them, computed here at $sha. Only that workflow's
+# r2 job writes there (feat-cmux-next pushes, the next-cache-writer environment); the read is the public URL. A
+# missing object, a slow download (past 150 s) or any failure builds as before. CMUX_MOBILE_FFI_SEED=0 skips it.
+seed_ffi() {
+  local dest=$1 py=python3 narrow url tmp started=$SECONDS
+  [[ ${CMUX_MOBILE_FFI_SEED:-1} != 0 ]] || return 1
+  command -v zstd >/dev/null 2>&1 || { log "xcframework: no zstd for the R2 seed"; return 1; }
+  # ios_link_ffi_key.py needs tomllib (3.11+); a Mac's python3 may be the system 3.9 beside Homebrew's.
+  python3 -I -c 'import tomllib' 2>/dev/null || py=/opt/homebrew/bin/python3
+  # The key script as of $sha (scripts/ is not in the archived source).
+  git -C "$repo" show "$sha:scripts/ci/ios_link_ffi_key.py" >"$private/ios_link_ffi_key.py" 2>/dev/null || return 1
+  narrow=$(cd "$repo" && "$py" -I "$private/ios_link_ffi_key.py" --ref "$sha" 2>/dev/null) || narrow=""
+  [[ $narrow =~ ^[0-9a-f]{32}$ ]] || { log "xcframework: no R2 seed key"; return 1; }
+  url="${CMUX_MOBILE_FFI_SEED_URL:-https://ci-cache-next.cmux.com/v1/any/objects}/cmux-next-ios-link-ffi-xcf-fleet-v1-$narrow.tar.zst"
+  tmp=$(mktemp -d "$private/ffi-seed.XXXXXX")
+  if curl --fail --silent --show-error --location --max-time 150 -o "$tmp/seed.tar.zst" "$url" 2>"$tmp/curl.err" &&
+      mkdir "$tmp/xcf" && zstd -q -dc "$tmp/seed.tar.zst" | tar -xf - -C "$tmp/xcf" &&
+      [[ -f "$tmp/xcf/Info.plist" ]] &&
+      [[ -z $(find "$tmp/xcf" ! -type f ! -type d -print -quit) ]]; then
+    rm -rf "$dest"
+    mv "$tmp/xcf" "$dest"
+    rm -rf "$tmp"
+    log "xcframework: R2 seed hit $narrow in $((SECONDS - started)) s"
+    notes+=("CmuxMobileLinkFFI.xcframework came from the R2 seed $narrow (ios-link-ffi-cache-seed.yml's build of the same inputs).")
+    return 0
+  fi
+  log "xcframework: no R2 seed $narrow ($(head -c 200 "$tmp/curl.err" 2>/dev/null)); building"
+  rm -rf "$tmp"
+  return 1
+}
 if [[ -n "${CMUX_MOBILE_XCFRAMEWORK:-}" ]]; then
   cp -R "$CMUX_MOBILE_XCFRAMEWORK" "$xcf_dest"
   notes+=("CmuxMobileLinkFFI.xcframework came from CMUX_MOBILE_XCFRAMEWORK, not built from this SHA.")
 elif [[ -d "$cache/xcframework/$key/CmuxMobileLinkFFI.xcframework" ]]; then
   echo "xcframework: cache hit $key"
   cp -R "$cache/xcframework/$key/CmuxMobileLinkFFI.xcframework" "$xcf_dest"
+elif seed_ffi "$xcf_dest"; then
+  rm -rf "$cache/xcframework/$key"; mkdir -p "$cache/xcframework/$key"
+  cp -R "$xcf_dest" "$cache/xcframework/$key/"
 else
   log "xcframework: building (key $key)"
   mkdir -p "$cache/cmux-mobile-rust-target"
@@ -822,6 +871,7 @@ open(sys.argv[1],"w").write(k if k.endswith("\n") else k+"\n")' "$private/AuthKe
     echo "validation: $validated"
   else
     validated="skipped (--skip-validate)"
+    [[ $upload == 0 ]] || validated="by the upload (--skip-validate, internal only)"
   fi
 
   if [[ $upload == 1 ]]; then
@@ -831,7 +881,8 @@ open(sys.argv[1],"w").write(k if k.endswith("\n") else k+"\n")' "$private/AuthKe
       --p8-file-path "$private/AuthKey_$asc_key_id.p8" --output-format json > "$out/logs/upload.json" 2>&1 \
       || { tail -30 "$out/logs/upload.json"; die "upload failed"; }
     log "wait for App Store Connect to process $build_number"
-    asc_ builds wait --app "$app_id" --build-number "$build_number" --platform IOS --fail-on-invalid --timeout 45m --output json > "$out/logs/process.json" 2>&1 \
+    # 5 s, not asc's 30 s default: processing is 2.5-3 min, and the old poll ended up to 30 s late.
+    asc_ builds wait --app "$app_id" --build-number "$build_number" --platform IOS --fail-on-invalid --timeout 45m --poll-interval 5s --output json > "$out/logs/process.json" 2>&1 \
       || { tail -20 "$out/logs/process.json"; die "build $build_number did not finish processing"; }
     if [[ -n "$what_to_test" ]]; then
       # App Store Connect makes the en-US entry on processing: update it.

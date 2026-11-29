@@ -104,6 +104,9 @@ pub(super) fn finish(home: &Path, exit_status: i32) {
         super::stop_causes::EXIT_TASK_PANIC => {
             StopCause::SelfStop("a supervised task could not go on (70)".into())
         }
+        super::stop_causes::EXIT_RUNTIME_STALL => {
+            StopCause::SelfStop("the runtime ran no task past the stall exit's bound (72)".into())
+        }
         #[cfg(unix)]
         super::stop_causes::EXIT_HANDOFF_FAILED => {
             StopCause::SelfStop("a restart's exec in place failed (71)".into())

@@ -33,6 +33,7 @@ agentPane.display.inspector.placement
 agentPane.display.layout.composer
 agentPane.display.layout.header
 agentPane.display.layout.messages
+agentPane.display.liveLineTokens
 agentPane.display.minimap
 agentPane.display.modelChipIcon
 agentPane.display.modelPickerOrder
@@ -71,6 +72,7 @@ agentPane.display.thinking.jumpButton
 agentPane.display.thinking.shimmer
 agentPane.display.thinking.shimmerBand
 agentPane.display.thinking.shimmerPeriod
+agentPane.display.thinking.shimmerSteps
 agentPane.display.transcriptLook
 agentPane.display.transcriptTokens
 agentPane.display.transcriptView
@@ -352,6 +354,7 @@ appearance.wallpaperLighting
 appearance.wallpaperTint
 browser.agentMouse.maxMoveMs
 browser.agentMouse.motion
+browser.agents.openSignedOut
 browser.builtInAdBlocker
 browser.customSearchEngine.search
 browser.customSearchEngine.suggest
@@ -532,6 +535,7 @@ experiments.attachmentTypeIcons
 experiments.browserProfileCard
 experiments.chatInstantUnderLoad
 experiments.chatWidgets
+experiments.chat_render_pipeline
 experiments.cloudDiskBar
 experiments.cloudToggle
 experiments.compactionThresholdInsight
@@ -541,6 +545,7 @@ experiments.composerHatGroups
 experiments.composerV2
 experiments.eventsAsToolCalls
 experiments.expandedEditsEstimate
+experiments.feed
 experiments.foldSummaryCounts
 experiments.forum
 experiments.forumCallCard
@@ -605,6 +610,7 @@ imessage.automationSkipped
 imessage.enabled
 labs.agentCustomization
 labs.appStore
+labs.automations
 labs.bundledCodexAppServer
 labs.chatMultiplayer
 labs.classicHome
@@ -670,6 +676,7 @@ markdown.theme
 media.pictureInPicture.enabled
 mobile.allowIPhoneConnections
 mobile.autoApprovePhones
+mobile.siteDataHandoff
 mobile.terminalSizing
 mobile.terminalSizingOrder
 models.spreadUsage
@@ -1005,6 +1012,7 @@ ui.reducedBackgrounds
 updates.automatic
 updates.channel
 updates.checkAutomatically
+updates.checkExtensions
 updates.checkIntervalSeconds
 updates.daemon
 updates.downloadAutomatically

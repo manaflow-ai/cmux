@@ -39,15 +39,22 @@ count: a base already over its row is the base's red, and the change is red
 only for hits it adds. A base run that did not finish excuses nothing.
 
 --untouched-is-base --diff-base SHA (cmux-tui-clippy-changed.py --compare-base, before it lints the base):
-a deny count over the baseline whose every hit is in a file `git diff SHA HEAD` does not name is the
+a deny count over the baseline with no hit on a line `git diff -U0 SHA HEAD` adds or edits is the
 base's red, the same rule a base run that did not finish already uses. The base's standing drift (crates
-that merged over their row, or with no row) then costs no second lint of the base; only a count with a hit
-in a file the change touched still needs the base run to judge.
+that merged over their row, or with no row, including old hits in files the change edits) then costs no
+second lint of the base; only a count with a hit on a changed line still needs the base run to judge.
 
 --record-base writes each checked crate's row as this run's counts, every lint, up or down: the run must
 be the same command on the tip of feat-cmux-next (cmux-tui.yml's whole-workspace step), so the baseline
 says what the base has. Rows for crates the run did not check stay. A PR judged against a baseline the
 base is over lints the base a second time; recording the base is what keeps that from happening.
+
+--name-merges SINCE (or PANIC_RATCHET_NAME_MERGES; ci/steps.toml's next-rust-panic-ratchet-base on the
+feat-cmux-next tip): when a crate is over its row, `git blame --first-parent SINCE..HEAD` names the merge that
+added each hit line, so a base red says whose landing it was. The PR side never sets it, so what a pull request's
+check refuses does not change. Why: the PR check charges a change only the hits on its own lines (#60657), so a
+count that merged over its row on the base was every later PR's base red and nobody's: acpmux indexing_slicing
+reached 881 against 869 with no run naming the 5 merges that added hits after the row was written.
 
 --cargo-log is the same run's cargo stderr. When a run did not finish because
 cargo refused to update a stale Cargo.lock under --locked, the ratchet names the
@@ -59,6 +66,7 @@ import collections
 import functools
 import json
 import os
+import posixpath
 import re
 import sys
 from pathlib import Path
@@ -309,12 +317,128 @@ def changed_files(root):
     return frozenset(line.split("cmux-tui/", 1)[-1] for line in out.splitlines())
 
 
+@functools.cache
+def changed_lines(root):
+    """{cmux-tui-relative file: frozenset of the lines this change added or edited, numbered as in HEAD}, from
+    `git diff -U0` against the same base changed_files uses; None when git cannot say."""
+    import re
+    import subprocess
+    against = [DIFF_BASE, "HEAD"] if DIFF_BASE else ["refs/remotes/origin/feat-cmux-next...HEAD"]
+    try:
+        done = subprocess.run(["git", "-C", root, "diff", "-U0", "--no-color", "--no-ext-diff", *against],
+                              capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    lines = collections.defaultdict(set)
+    current = None
+    for line in done.stdout.splitlines():
+        if line.startswith("+++ "):
+            path = line[4:]
+            current = None if path == "/dev/null" else path.split("/", 1)[-1].split("cmux-tui/", 1)[-1]
+        elif current is not None and line.startswith("@@ "):
+            match = re.match(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@", line)
+            if match:
+                start, count = int(match.group(1)), int(match.group(2) or 1)
+                lines[current].update(range(start, start + count))
+    return {name: frozenset(numbers) for name, numbers in lines.items()}
+
+
+def _diff_path(name):
+    """A hit's file as git diff names it, cmux-tui-relative. The cmux-tui-lib package (#60340) builds sources it
+    reaches through `../cmux-tui/src`, so clippy prints `crates/cmux-tui-lib/../cmux-tui/src/x.rs`; git says
+    `crates/cmux-tui/src/x.rs`. Unnormalized, a lib hit never matched a changed file or line and every new lib
+    hit read as the base's."""
+    return posixpath.normpath(name.replace("\\", "/")).split("cmux-tui/", 1)[-1]
+
+
+def _on_changed_line(loc, lines):
+    name, _, rest = loc.partition(":")
+    line = rest.split(":", 1)[0]
+    return line.isdigit() and int(line) in lines.get(_diff_path(name), ())
+
+
 def untouched_by_change(root, locations):
-    """True when the change touched files and none of these hit locations is in one: with no base run to
-    compare, a count over the baseline in files the change never touched is the base's, not the change's
-    (a base that does not compile charged every PR, its own fix too, with the whole workspace's drift)."""
+    """True when the change touched files and none of these hits is on a line it added or edited: with no base
+    run to compare, a count over the baseline the change added nothing to is the base's, not the change's (a
+    base that does not compile charged every PR, its own fix too, with the whole workspace's drift). Judged per
+    changed line, not per file: a PR that edits a file pays only for its own lines, not for the hits the file
+    already had (#63818 touched acpmux protocol/mod.rs and was charged its existing :840 unwrap). Without
+    git's line ranges it falls back to the file rule."""
     changed = changed_files(root)
-    return bool(changed) and not any(loc.split(":", 1)[0].split("cmux-tui/", 1)[-1] in changed for loc in locations)
+    if not changed:
+        return False
+    lines = changed_lines(root)
+    if lines is None:
+        return not any(_diff_path(loc.split(":", 1)[0]) in changed for loc in locations)
+    return not any(_on_changed_line(loc, lines) for loc in locations)
+
+
+def merges_adding(root, since, locations):
+    """({merge sha: (subject, [locations])}, [locations from before SINCE], [locations git cannot place]) for the
+    hit LOCATIONS, by `git blame --first-parent SINCE..HEAD` on each hit's line. A line blamed on a shallow root
+    the checkout did not fetch past is unplaced, not charged to that commit."""
+    import subprocess
+    shallow = set()
+    try:
+        path = subprocess.run(["git", "-C", root, "rev-parse", "--git-path", "shallow"], capture_output=True,
+                              text=True, timeout=30).stdout.strip()
+        if path:
+            path = path if os.path.isabs(path) else os.path.join(root, path)
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as handle:
+                    shallow = {line.strip() for line in handle if line.strip()}
+    except (OSError, subprocess.SubprocessError):
+        pass
+    merges, before, unplaced = {}, [], []
+    for loc in locations:
+        name, _, rest = loc.partition(":")
+        line = rest.split(":", 1)[0]
+        rel = "cmux-tui/" + name.split("cmux-tui/", 1)[-1]
+        if not line.isdigit():
+            unplaced.append(loc)
+            continue
+        try:
+            done = subprocess.run(["git", "-C", root, "blame", "--porcelain", "--first-parent", "-L", f"{line},{line}",
+                                   f"{since}..HEAD", "--", rel], capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            unplaced.append(loc)
+            continue
+        out = done.stdout.splitlines() if done.returncode == 0 else []
+        if not out:
+            unplaced.append(loc)
+            continue
+        sha = out[0].split(" ", 1)[0]
+        fields = dict(l.split(" ", 1) if " " in l else (l, "") for l in out[1:] if not l.startswith("\t"))
+        if "boundary" in fields:
+            before.append(loc)
+        elif sha in shallow:
+            unplaced.append(loc)
+        else:
+            merges.setdefault(sha, (fields.get("summary", ""), []))[1].append(loc)
+    return merges, before, unplaced
+
+
+def name_merges(root, since, over):
+    """Print one ::error per (crate, lint, count, allowed, locations) in OVER naming the merges since SINCE that
+    added its hits, and the same lines to the step summary."""
+    lines = []
+    for crate, lint, got, allowed, locations in over:
+        merges, before, unplaced = merges_adding(root, since, locations)
+        named = "; ".join(f"{sha[:12]} {subject} ({len(locs)} hit(s): {', '.join(locs[:3])})"
+                          for sha, (subject, locs) in sorted(merges.items(), key=lambda kv: -len(kv[1][1])))
+        text = (f"{crate}: clippy::{lint} {got} > baseline {allowed} on the base. Hits added since {since[:12]} by: "
+                f"{named or 'no merge in the range'}; {len(before)} hit(s) from before {since[:12]}"
+                + (f"; {len(unplaced)} git could not place" if unplaced else "")
+                + ". The merge named fixes forward (a typed error, or a reviewed allow); never raise the baseline.")
+        lines.append(text)
+        print(f"::error title=rust panic ratchet (base over its row)::{text}", file=sys.stderr)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary and lines:
+        with open(summary, "a", encoding="utf-8") as handle:
+            handle.write("### Rust panic ratchet: the base is over its baseline\n\n")
+            handle.writelines(f"- {line}\n" for line in lines)
 
 
 def load_baseline():
@@ -397,6 +521,8 @@ def main():
     parser.add_argument("--diff-base", help="the commit the change's touched files are diffed against")
     parser.add_argument("--record-base", action="store_true",
                         help="this run is the base: write each checked crate's row as its counts")
+    parser.add_argument("--name-merges", metavar="SINCE", default=os.environ.get("PANIC_RATCHET_NAME_MERGES") or None,
+                        help="the base tip a green run last saw: name the merges since it that added the hits of a red")
     parser.add_argument("--cargo-log",
                         help="the same run's cargo stderr: a stale Cargo.lock there is named as the cause")
     args = parser.parse_args()
@@ -441,6 +567,7 @@ def main():
         return record_base(args.repo, baseline, checked, counts)
 
     failures = []
+    over = []
     warnings = []
     base_reds = []
     lowered = {}
@@ -461,11 +588,12 @@ def main():
                         and untouched_by_change(args.repo, hits.get((crate, lint), []))):
                     why = "the base clippy run did not finish" if base_broken else "the base was not linted"
                     base_reds.append(f"{crate}: clippy::{lint} {got} > {where}, {why}, "
-                                     "and no hit is in a file this change touched: the base's red, not this change's")
+                                     "and no hit is on a line this change added or edited: the base's red, not this change's")
                     continue
                 # Tracked lints warn only: an added `x + 1` must not block a landing.
                 (failures if lint in DENY_LINTS else warnings).append(f"{crate}: clippy::{lint} {got} > {where}")
                 if lint in DENY_LINTS:
+                    over.append((crate, lint, got, allowed, hits.get((crate, lint), [])))
                     for loc in _changed_first(args.repo, hits.get((crate, lint), []),
                                               None if base_hits is None else base_hits.get((crate, lint), []))[:20]:
                         failures.append(f"    {loc}")
@@ -509,6 +637,8 @@ def main():
         print(f"::warning title=rust panic ratchet (tracked lint)::{line}", file=sys.stderr)
     for line in base_reds:
         print(f"::warning title=rust panic ratchet (base red)::{line}", file=sys.stderr)
+    if over and args.name_merges:
+        name_merges(args.repo, args.name_merges, over)
     if failures:
         print("rust-panic-ratchet: RED", file=sys.stderr)
         for line in failures:

@@ -113,6 +113,11 @@ final class CEFLayerHosting {
     nonisolated static let liveResizeSyncOverrideMs = Int32(ProcessInfo.processInfo.environment["CMUX_CEF_LIVE_RESIZE_SYNC_MS"] ?? "") ?? 0
     nonisolated static let dragResizeSyncOverrideMs = Int32(ProcessInfo.processInfo.environment["CMUX_CEF_DRAG_RESIZE_SYNC_MS"] ?? "") ?? 0
     nonisolated static let resizeFenceTimeoutOverrideMs = Int32(ProcessInfo.processInfo.environment["CMUX_CEF_RESIZE_FENCE_MS"] ?? "") ?? 0
+    /// `CMUX_CEF_DRAG_KEEP_ATTACHED=1` keeps a hosted page attached through a pane motion (a divider drag), so the
+    /// page follows its pane every frame instead of freezing detached and jumping once at the landing (an A/B on one
+    /// build for split_scale divider_drag; off, the default, detaches as before). A window's live resize still detaches.
+    nonisolated static let dragKeepsAttached = ProcessInfo.processInfo.environment["CMUX_CEF_DRAG_KEEP_ATTACHED"] == "1"
+
     /// `CMUX_CEF_RESIZE_SYNC_REAPPLY=1` (default off, instant-splits close_* stall): re-send the pre-commit
     /// resize-sync deadline when the window's browser set changes or a commit resize becomes owed, instead of
     /// only when the deadline value changes, so a surviving sibling does not sit out Chromium's 500 ms wait.
@@ -449,6 +454,8 @@ final class CEFLayerHosting {
     /// The hosted page's window is headless and off screen (``cmux_browser_set_detached_hosting``): a resize of the
     /// view moves no window. Only during a resize motion of the view (``resizeMotion(active:)``, a window live resize).
     private(set) var isDetached = false
+    /// Runs before the fork is asked to attach the detached page again (the host view's owed geometry post).
+    var willAttach: (() -> Void)?
     /// Resize motions of the view that have begun and not ended: a person's divider drag of its pane, told by each tab
     /// container of the pane (``CEFTabContentView``). A key resize keeps the page attached (``CEFTabContentView/holdPage(for:)``).
     private(set) var motionHolders = 0
@@ -495,6 +502,7 @@ final class CEFLayerHosting {
         if inResizeMotion {
             // A live resize nobody drives (a display change's frame adjustment) moves the page once: no detach.
             motionKeepsAttached = holdsFocus() || (motionHolders == 0 && !liveResizeByPerson)
+                || (Self.dragKeepsAttached && !inLiveResize)
             if !motionKeepsAttached { setDetached(true) }
         } else {
             motionKeepsAttached = false
@@ -644,6 +652,7 @@ final class CEFLayerHosting {
     private func setDetached(_ on: Bool) -> Bool {
         guard on != isDetached else { return true }
         if !on {
+            willAttach?()
             // A page parked away stays detached (``isParkedAway``), whatever ends: read afresh, as the view may have
             // come back with no post yet.
             isParkedAway = Self.liesOutsideWindow(view)
@@ -655,12 +664,6 @@ final class CEFLayerHosting {
         isDetached = on
         if on { CEFHostView.trackerStats.detaches += 1 } else { CEFHostView.trackerStats.attaches += 1 }
         return true
-    }
-
-    /// The page window over `view` is the app's key window.
-    static func pageWindowIsKey(over view: NSView?) -> Bool {
-        guard let view, let owner = view.window, let key = NSApp.keyWindow, key.parent === owner else { return false }
-        return CEFTab.frame(key.frame, isPlacedAt: owner.convertToScreen(view.convert(view.bounds, to: nil)))
     }
 
     /// The view goes away (DevTools closed) or its page window closed: turns

@@ -988,6 +988,8 @@ impl Translator {
                 // The turn's cache misses by cause (RFD 0158 §1); the hub drops them when the
                 // alarm is off (`hub/cache_alarm.rs`).
                 let cache_misses = self.cache.take_turn_misses().to_json();
+                // Its calls' cache rebuilds (`hub/cache_rebuild.rs`).
+                let cache_rebuilds = self.cache.take_turn_rebuilds();
                 // Hitting the turn limit is a normal stop, not a failure.
                 let answer = if (sub.starts_with("error") || is_error)
                     && !cancelled
@@ -1012,6 +1014,7 @@ impl Translator {
                     }
                     if calls > 0 {
                         claude.set("modelCalls", json!(calls));
+                        claude.set("cacheRebuild", cache_rebuilds.to_json());
                     }
                     if let Some(next) = &carried {
                         claude.set("carried", next.clone());
@@ -1454,16 +1457,5 @@ pub(super) fn relabel_auto_background(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod relabel_tests {
-    use super::relabel_auto_background;
-
-    #[test]
-    fn an_automatic_move_is_not_called_manual() {
-        let said = "Command was manually backgrounded by user with ID: b1. Output is being written to: /t/b1.output.";
-        assert_eq!(
-            relabel_auto_background(said),
-            "Command was moved to the background (ID: b1). Output is being written to: /t/b1.output."
-        );
-        assert_eq!(relabel_auto_background("ok"), "ok");
-    }
-}
+#[path = "inbound_relabel_tests.rs"]
+mod relabel_tests;
