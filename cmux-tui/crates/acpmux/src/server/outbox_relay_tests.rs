@@ -403,7 +403,9 @@ async fn an_outbox_enospc_answers_busy_disk_full() {
     let dir = tempfile::tempdir().unwrap();
     hub.outbox.open(&dir.path().join("outbox.json"));
     // No reserve to write from: the full disk is the sender's to retry.
-    let _ = std::fs::remove_file(crate::hub::outbox::reserve_path(&dir.path().join("outbox.json")));
+    let _ = std::fs::remove_file(crate::hub::outbox_reserve::reserve_path(
+        &dir.path().join("outbox.json"),
+    ));
     *hub.outbox.next_write_error.lock().unwrap() =
         Some(std::io::Error::from_raw_os_error(libc::ENOSPC));
 
@@ -433,13 +435,14 @@ async fn an_outbox_enospc_writes_again_from_its_reserve() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("outbox.json");
     hub.outbox.open(&path);
-    let reserve = crate::hub::outbox::reserve_path(&path);
+    let reserve = crate::hub::outbox_reserve::reserve_path(&path);
     assert!(reserve.exists(), "the outbox keeps a reserve once it is on disk");
     *hub.outbox.next_write_error.lock().unwrap() =
         Some(std::io::Error::from_raw_os_error(libc::ENOSPC));
 
-    let queued =
-        call(&hub, method::MUX_SEND_QUEUE, request("huge-blue/lane", "from-reserve")).await.unwrap();
+    let queued = call(&hub, method::MUX_SEND_QUEUE, request("huge-blue/lane", "from-reserve"))
+        .await
+        .unwrap();
     assert!(queued["deliveryId"].is_string(), "{queued}");
     assert!(!reserve.exists(), "the reserve was given back to write");
     assert_eq!(hub.outbox.list(None, 10).0.len(), 1);
