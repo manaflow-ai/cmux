@@ -110,6 +110,7 @@ on:
       - release-notes/next/highlights/**
       # Why: note-414
       - web/data/model-catalog/**
+      - web/services/upstreamError.ts
       - Resources/markdown-viewer/viewer-navigation.js
       - clients/ts/cloud/src/generated.ts
       - config/vite-plus/**
@@ -506,6 +507,7 @@ on:
       - release-notes/next/highlights/**
       # Why: 2026-11-24-paths-7.md
       - web/data/model-catalog/**
+      - web/services/upstreamError.ts
       - Resources/markdown-viewer/viewer-navigation.js
       - clients/ts/cloud/src/generated.ts
       - config/vite-plus/**
