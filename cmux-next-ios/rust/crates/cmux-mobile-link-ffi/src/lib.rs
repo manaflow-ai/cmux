@@ -32,7 +32,6 @@ mod feed_list_edit;
 mod follow_camera;
 mod harness_tuck;
 mod lan;
-mod last_place;
 mod link_progress;
 mod link_side;
 pub mod local_link;
@@ -90,7 +89,6 @@ pub use composer_outbox::{
     ComposerOutbox, ComposerSendAnswer, ComposerSendDone, ComposerSendOutcome, ComposerSendRequest,
 };
 pub use follow_camera::{FollowCamera, FollowCameraMode, FollowRect};
-pub use last_place::{LastPlaceAnchor, LastPlaceRecord, LastPlaceScreen, LastPlaceStore};
 pub use link_progress::{HeldKeysExpiryReason, LinkProgressClock, held_keys_expiry};
 pub use link_side::{LinkOpenSide, link_open_side};
 pub use mac_reachability::{
