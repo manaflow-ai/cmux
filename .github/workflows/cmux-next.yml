@@ -192,6 +192,7 @@ on:
       - scripts/cmux-next/browser-auth-flows-fixture/**
       - scripts/cmux-next/build_names.py
       - scripts/cmux-next/rj_update.py
+      - scripts/cmux-next/rj_seed.py
       - scripts/cmux-next/hot-verify-ci.py
       - schemas/build-identity/vectors.json
       - scripts/measure/screen-stream-eval/wifi-away-holds.json
@@ -589,6 +590,7 @@ on:
       - scripts/cmux-next/browser-auth-flows-fixture/**
       - scripts/cmux-next/build_names.py
       - scripts/cmux-next/rj_update.py
+      - scripts/cmux-next/rj_seed.py
       - scripts/cmux-next/hot-verify-ci.py
       - schemas/build-identity/vectors.json
       - scripts/measure/screen-stream-eval/wifi-away-holds.json
@@ -846,7 +848,7 @@ concurrency:
 jobs:
   # Why: 2026-11-24-workflow-1.md
   pure-checks-coalesce:
-    # A foreign label event skips it (its dependents test `!= 'false'`, so a skip reads as run).
+    # Why: 2026-11-29-label-skip.md
     if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # Why: 2026-11-29-at-land-2.md
     permissions:
@@ -918,7 +920,7 @@ jobs:
       actions: read
       contents: read
       pull-requests: read
-      # head_tier.py's land carry rule reads the previous head's cmux/land-tier status.
+      # Why: 2026-11-29-land-carry.md
       statuses: read
     outputs:
       native: ${{ steps.route.outputs.native }}
@@ -1614,7 +1616,7 @@ jobs:
           # Why: 2026-11-24-checks-1.md
           JOB_TIMEOUT_MINUTES: 20
           # Why: 2026-11-24-checks-2.md
-          AFFECTED_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+          AFFECTED_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || steps.prev.outputs.affected_base || '' }}
           # Why: check-exemption-ratchet.py reads an `exemption-raise:` line from it
           PR_BODY: ${{ github.event.pull_request.body }}
         run: bash -e scripts/ci/cmux-next-steps/start-slow-checks.sh
@@ -1882,7 +1884,7 @@ jobs:
         continue-on-error: true
         run: python3 -I scripts/cmux-next/check-surface-roles.py
 
-      # Leo 2026-11-22: "we need to prevent this once and for all". The Swift copies of design-scale.json.
+      # Why: 2026-11-29-design-scale.md
       - name: Design scale parity
         id: design-scale-parity
         continue-on-error: true
@@ -2431,7 +2433,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
-      # Why: note-177 (a re-run reads the tree's publish record)
+      # Why: note-177
       - name: Report the unavailable same-tree cmux-tui
         id: unavailable
         if: ${{ (inputs.same_tree_sha != '' && inputs.same_tree_state || needs.path_route.outputs.tree_state) == 'failed' }}
@@ -2836,7 +2838,7 @@ jobs:
           path: ${{ runner.temp }}/cmux-pool-snapshot
           key: cmux-pool-snapshot-${{ steps.pool-snapshot-fetched.outputs.fetched }}
 
-  # Why: note-560 (fast-tier-fleet reads the verdict from Linux)
+  # Why: note-560
   fast-tier-fleet:
     needs: [macos-placement, fast-tier-rerun-placement, path_route, push-head-preflight, pure-checks-coalesce]
     # Why: note-556
@@ -2874,7 +2876,7 @@ jobs:
           FFI_REPIN: ${{ needs.path_route.outputs.ffi_repin }}
         run: bash -e scripts/ci/cmux-next-steps/fast-tier-fleet-verdict.sh
 
-  # Why: note-4 (fast-tier-fleet-mac, the old gateway client)
+  # Why: note-4
   fast-tier-fleet-mac:
     needs: [fast-tier-fleet, macos-placement, fast-tier-rerun-placement, path_route]
     # Why: note-560
@@ -3496,7 +3498,7 @@ jobs:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          # An inline step, not a local action: a stale merge commit may predate both.
+          # Why: 2026-11-29-inline-step.md
           if grep -qs merge-live-base scripts/ci/compile_preflight.py; then
             python3 -I scripts/ci/compile_preflight.py merge-live-base . "$BASE_REF" "$PR_NUMBER"
           else
@@ -3510,7 +3512,7 @@ jobs:
       # Why: note-208
       - name: Install Linux build dependencies
         run: |
-          # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
+          # Why: 2026-11-29-apt-skip.md
           if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config: already installed"
           else
@@ -3641,16 +3643,18 @@ jobs:
         if: ${{ steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' }}
         run: |
           bash scripts/ci/tests/cargo-target-delta.test.sh
-          # The delta with rustc's incremental state is over a single PUT's 5 GiB (seed run 45982767555).
+          # Why: 2026-11-29-r2-put.md
           bash scripts/ci/tests/r2-cache-multipart.test.sh
           # Why: 2026-11-29-cargo-restore-timeout.md
           bash scripts/ci/tests/r2-cache-restore.test.sh
           # Why: 2026-11-29-at-land-2.md
           bash scripts/ci/tests/cargo-groups-memory.test.sh
-          # The same cap for a single cargo build (repro-capsule journey job 140983092431).
+          # Why: 2026-11-29-cargo-cap.md
           bash scripts/ci/tests/cargo-mem-jobs.test.sh
           # Why: 2026-11-29-at-land-2.md
           bash scripts/ci/tests/cargo-mem-env.test.sh
+          # Why: 2026-11-29-thin-incremental.md
+          bash scripts/ci/tests/thin-incremental.test.sh
           # Why: 2026-11-29-acpmux-tui-core-memory.md
           bash scripts/ci/tests/rustc-heavy-lock.test.sh
 
@@ -4128,10 +4132,22 @@ jobs:
         working-directory: cmux-tui
         run: rustup target add aarch64-apple-darwin
 
+      # Why: 2026-11-29-reducer-cache.md
       - name: Test sidebar layout reducer
         if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'feat-cmux-next') && steps.reuse.outputs.hit != 'true' }}
         working-directory: cmux-tui
-        run: cargo test -p cmux-layout-reducer --locked
+        env:
+          WARM_TARGET: ${{ runner.environment == 'self-hosted' && github.event_name != 'pull_request' && '1' || '' }}
+        run: |
+          if [ -n "$WARM_TARGET" ]; then
+            # shellcheck disable=SC1091
+            source ../scripts/ci/fleet-rust-cache.sh
+            if dir="$(fleet_rust_target_dir layout-reducer-tip "" "$PWD")"; then
+              mkdir -p "$dir" && export CARGO_TARGET_DIR="$dir"
+              echo "layout reducer: warm target dir $dir"
+            fi
+          fi
+          cargo test -p cmux-layout-reducer --locked
 
       # Why: note-50
       - name: Script tests (bundle-server-helper)
@@ -4561,7 +4577,7 @@ jobs:
         if: ${{ (!contains(runner.name, '-glaeda') || steps.spm-root.outputs.seed == '1') && steps.reuse.outputs.hit != 'true' }}
         continue-on-error: true
         env:
-          # The seed's key holds the path it was built at: the seed root on an owned mini.
+          # Why: 2026-11-29-seed-key.md
           CMUX_FAST_CACHE_WORKSPACE: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/fast-tier-cache-key.sh "$CMUX_FAST_CACHE_WORKSPACE" >> "$GITHUB_OUTPUT"
 
@@ -4895,7 +4911,7 @@ jobs:
           sparse-checkout: scripts/ci
       - name: Mint a read token with its own quota
         id: base-red-token
-        # The repository's GITHUB_TOKEN quota answers 403 under load; this app token is read when it does.
+        # Why: 2026-11-29-app-token-403.md
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
         continue-on-error: true
         timeout-minutes: 1
@@ -5502,7 +5518,7 @@ jobs:
     runs-on: mac-gateway # frozen-label: CI_EVAL_STEP_GATEWAY
     timeout-minutes: 90
     permissions: { contents: read }
-    outputs: { ran: "${{ steps.fleet.outputs.ran }}", patch: "${{ steps.fleet.outputs.patch }}" }
+    outputs: { ran: "${{ steps.fleet.outputs.ran }}" }
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with: { sparse-checkout: scripts/ci/cmux-next-steps, persist-credentials: false }
@@ -5606,7 +5622,7 @@ jobs:
           GATEWAY: ${{ !(needs.compile-status.result == 'success' && needs.compile-status.outputs.handoff == '') && needs.macos-placement.outputs.gateway_attempt == format('{0}', github.run_attempt) && needs.macos-placement.outputs.gateway_runner || '' }}
           # Why: note-283
           RESULTS: https://gh-events.cmux.com/compile-checks/v1
-          # Why: note-64 (none: compile-status already waited 40 min for nothing)
+          # Why: note-64
           SEEN: ${{ needs.compile-status.outputs.state }}
           # Why: note-554
           SUPERSEDED_GATE: ${{ vars.CMUX_NEXT_SUPERSEDED_COMPILE_GATE || '1' }}
