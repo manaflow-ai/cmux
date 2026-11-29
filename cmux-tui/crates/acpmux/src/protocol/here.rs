@@ -16,7 +16,9 @@ pub enum HereDeviceKind {
     Vm,
     Phone,
     Web,
-    /// Also any kind a newer client sends that this daemon doesn't know.
+    // Also any kind a newer client sends that this daemon doesn't know. A plain comment, not a
+    // doc comment: a described variant makes schemars emit a oneOf, which the ABI gate reads as a
+    // retype of the enum (protocol_abi_breaks_have_rules); an added value stays additive.
     #[serde(other)]
     Other,
 }
