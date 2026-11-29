@@ -91,7 +91,7 @@ async fn old_and_new_peers_initialize_and_status_counts_them() {
 
 /// The detector for the class: every hello this crate builds for itself (a `clientInfo` with this
 /// build's `crate::hub::VERSION`) carries the ABI hello, so no in-tree client reads `pre-hello` in
-/// `abi.peers` and none is left out of a compat downgrade. On hetzner-2 at beeabbc27 the mesh
+/// `abi.peers` and none is left out of a compat downgrade. On a lane machine at beeabbc27 the mesh
 /// read, outbox, watchdog and `acpmux-ls-paged` clients were 3708 of 20k hellos, all `pre-hello`.
 #[test]
 fn every_in_tree_hello_carries_the_abi() {
