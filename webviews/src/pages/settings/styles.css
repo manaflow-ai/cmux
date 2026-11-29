@@ -63,8 +63,17 @@ select {
 }
 
 :disabled {
-  opacity: 0.5;
+  /* The design system's disabled level (controls.css): at 0.5 a disabled button's label read 2.2:1 on Rose Pine
+     Dawn's paper, under the 2.5:1 a disabled control holds; 0.6 reads 2.7:1. */
+  opacity: var(--ds-disabled-opacity, 0.6);
   cursor: default;
+}
+
+/* The fieldset that disables a card's row controls while a change is in flight (cardWindow.ts
+   cardBusy, ProviderAccounts' BusyControls): no box of its own, so the rows and controls in it lay
+   out as its parent's children. */
+.card-busy {
+  display: contents;
 }
 
 .icon {

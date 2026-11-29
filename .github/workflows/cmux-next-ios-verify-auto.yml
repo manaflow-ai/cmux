@@ -439,6 +439,15 @@ jobs:
             # from the run summaries (an ios-live slot run carries slot_wait_s; a fleet run, its step id).
             python3 -I scripts/ci/ios_verify_routes.py "$RUNNER_TEMP/ios-verify-record.json" >> "$GITHUB_STEP_SUMMARY" || true
           fi
+          # 4 (STALE_TOOLING_EXIT): feat-cmux-next fixed the simulator tooling after this head forked, and the steps run
+          # the head's copy, so ios_verify.py refused before running anything (#65866). That is the PR's state, not a
+          # broken base: red here put this workflow on NOW as a base red (run 46237383819, PR #66797). Nothing is
+          # posted, cmux/ios-fast stays pending, and the next request at a head with the base merged in verifies it.
+          if [[ "$rc" == 4 ]]; then
+            echo "::warning title=cmux ios verify (auto)::#$PR at ${SHA:0:12} predates a feat-cmux-next fix to the simulator tooling; merge the base into the PR, nothing was verified or posted"
+            echo "### cmux ios verify #$PR at ${SHA:0:12}: base-merge first (stale simulator tooling); nothing verified, cmux/ios-fast stays pending" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           [[ "$rc" == 76 ]] && { echo "::notice title=cmux ios verify (auto)::steps detached in the fleet queue; their check runs dispatch this verify again when they end, which posts the record (cmux/ios-fast stays pending)"; echo "steps detached in the fleet queue: the record posts when they end" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
           [[ "$rc" == 75 ]] && { echo "::error title=cmux ios verify (auto)::a step was still queued for a simulator worker at 60 min; no verdict, nothing posted, cmux/ios-fast stays pending"; exit 75; }
           # 5: the proof was made and GitHub refused its post even after retries; ios_verify.py kept it on this runner
