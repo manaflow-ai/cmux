@@ -40,7 +40,16 @@ final class AppControl {
         },
         layoutCounters: { DebugLayoutCounters.handle($0) },
         tabSwitch: { DebugTabSwitch.timer.handle($0, key: "switches") },
-        workspaceSwitch: { DebugWorkspaceSwitch.timer.handle($0, key: "switches") })
+        workspaceSwitch: { DebugWorkspaceSwitch.timer.handle($0, key: "switches") },
+        inputLatency: { [probe = inputLatencyProbe] in
+            CmuxNextSettings.JSONValue(foundation: probe.handle(action: $0["action"]?.stringValue)) ?? .null
+        },
+        driveScroll: { [driver = PerfScrollDriver()] in
+            CmuxNextSettings.JSONValue(foundation: driver.handle(action: $0["action"]?.stringValue, pxPerSecond: $0["px_per_s"]?.doubleValue,
+                                                                  seconds: $0["seconds"]?.doubleValue, x: $0["x"]?.doubleValue, y: $0["y"]?.doubleValue)) ?? .null
+        })
+    /// `perf.input_latency`'s recorder: the input monitor hands it each key (one Bool read while no run is on).
+    private let inputLatencyProbe = PerfInputLatencyProbe()
     #if DEBUG || CMUX_BENCH_HOOKS
     /// `debug.key` sequences' player (one sequence at a time), owned here, not by a static.
     private let keySequencePlayer = DebugKeySequencePlayer()
@@ -76,8 +85,12 @@ final class AppControl {
         // Input explains CPU use to the busy watchdog (one atomic add per event).
         inputMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown,
                                                                    .leftMouseDragged, .rightMouseDragged, .scrollWheel,
-                                                                   .mouseMoved, .magnify, .swipe]) { event in
+                                                                   .mouseMoved, .magnify, .swipe]) { [inputLatency = inputLatencyProbe] event in
             ExpectedActivity.shared.note(.input)
+            if event.type == .keyDown {
+                let time = event.timestamp
+                MainActor.assumeIsolated { inputLatency.noteKey(eventTime: time) } // main-proof: a local event monitor runs on the main thread
+            }
             return event
         }
     }
