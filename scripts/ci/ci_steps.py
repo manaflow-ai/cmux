@@ -32,6 +32,11 @@ per merged PR, rolling 24 h to 11-29 01:00Z, its longest jobs 10.5-13 of their 1
 (jobs 141146873013, 141190367779). A blocking step's red (not in the post-merge batch) stops a remote wait still
 running (a skip with a notice, as an alone step's): the job is red already. Leo: "de facto, im asking for 99% fewer minutes of ci
 time, period."
+A blocking step that runs past its timeout while other steps share the machine runs once more, alone, after the
+others (up to CONTENDED_RETRY_MAX of them a job, none once a step failed on its own): a timeout under contention
+measures the neighbours, not the step. webviews-typecheck ran past its 360 s beside six steps and went green on a
+rerun, 6 of 215 false reds in NOW's rolling 24 h to 11-29 14Z (jobs 141297814681, 141217465638, 141123081239).
+One that passes is a warning; one that runs past its timeout alone too is red.
 `--label NAME` says the event is a label change of NAME;
 then only the steps that list NAME in `labels` run. `--only NAMES` (comma or space separated)
 runs only those of the routed steps; empty means every routed step. A name the table does
@@ -132,6 +137,8 @@ ALONE_MIN_LEFT = 600
 # of its own (setsid, a daemon) is outside the group, outlives the kill and can hold the output pipe open forever:
 # batch 46231028589's linux job sat 3 h+ in an unbounded read after its step's timeout, under a 2880 min ceiling.
 DRAIN_TIMEOUT = 30
+# Blocking steps a job runs again alone after they ran past their timeout beside others (see the module's doc).
+CONTENDED_RETRY_MAX = 2
 # The pipeline's own definition: a change to any of them routes every step, so the change runs what it moved.
 CONTROLLER = "http://100.89.225.106:18765"
 PUBLIC_CONTROLLER = "https://gh-events.cmux.com"  # the controller's public listener (hq build-fleet/cmd/controller)
@@ -643,6 +650,28 @@ def run_step(step: Step, env: dict[str, str] | None = None, stop: threading.Even
     return Result(step, code, time.monotonic() - start, out or "")
 
 
+def contended_retries(results: list[Result], run, out=sys.stdout) -> list[Result]:
+    """RESULTS with each blocking step that ran past its timeout beside others run once more by RUN, alone: up to
+    CONTENDED_RETRY_MAX of them, and none once a blocking step failed by exiting (the job is red on its own)."""
+    timed_out = [r for r in results if r.code is None and r.step.blocks and not r.skipped]
+    if not timed_out or any(r.code not in (0, None) and r.step.blocks and not r.skipped for r in results):
+        return results
+    again = {id(r) for r in timed_out[:CONTENDED_RETRY_MAX]}
+    kept = []
+    for r in results:
+        if id(r) not in again:
+            kept.append(r)
+            continue
+        second = run(r.step)
+        print_log(second, out)
+        if second.ok:
+            print(f"::warning title=Step table::step {r.step.name} ran past its {r.step.timeout} s beside other "
+                  f"steps, then passed alone in {second.seconds:.0f} s: the machine was contended, not the step",
+                  file=out)
+        kept.append(second)
+    return kept
+
+
 def drain(proc: subprocess.Popen) -> str:
     """What a killed step printed, read for at most DRAIN_TIMEOUT: a pipe still held by a process outside the step's
     group is closed with what came, and the log says so, instead of blocking the job to its ceiling."""
@@ -850,6 +879,8 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                         return Result(step, 0, 0.0, "", skipped=True)
                     result = run_step(step, env)
                     print_log(result, out)
+                    if contended and result.code is None and result.step.blocks and not step.alone:
+                        return result  # judged after the batch: it may run again alone (contended_retries)
                     if fail_fast and not result.ok and result.step.blocks and not red.is_set():
                         red_name.append(result.step.name)
                         red.set()
@@ -859,10 +890,19 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                 # compiles they wait on began only after every other step ended, and ended the linux job 10 to 25 min
                 # after the batch (11-28/29; #66590, lane ci-wall-resource-signal).
                 parallel = [s for s in local if not s.alone]
+                contended = limit > 1 and len(parallel) > 1
                 if fail_fast:
                     # The cheap steps first, so the likeliest reds (guards, lints) come before a heavy step starts.
                     parallel.sort(key=lambda s: s.timeout)
                 results += pool.map(run_and_print, parallel)
+                if contended:
+                    results = contended_retries(results, lambda s: run_step(s, env), out)
+                    for r in results:
+                        if r.code is None and r.step.blocks:
+                            if fail_fast and not red.is_set():
+                                red_name.append(r.step.name)
+                                red.set()
+                            stop_on_red(r)
             # An `alone` step takes the whole machine: it runs by itself, after the others, in table order.
             # Once a blocking step failed the job is red, and the re-run runs every step again: an alone step
             # (the long ones: 15 to 65 minutes) would only spend the machine, so it is skipped. `alone_on_red`
