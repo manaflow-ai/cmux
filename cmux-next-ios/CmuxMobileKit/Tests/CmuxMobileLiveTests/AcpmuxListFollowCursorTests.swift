@@ -17,7 +17,7 @@ extension AcpmuxListFollowTests {
         mac.remove("s7")
         mac.forget()
         await hub.bind(Channel(mac))
-        #expect(await hub.waitUntilReady(timeout: Self.wait, clock: ContinuousClock()))
+        #expect(await hub.waitUntilReady(timeout: Self.wait, clock: ScheduledTimeClock()))
         await hub.restOfList?.value
         #expect(mac.methods.first(where: { $0 != "initialize" }) == "_acpmux/watch")
         #expect(mac.methods.contains("_acpmux/sessions"), "the rest is read after a reset")
@@ -27,7 +27,7 @@ extension AcpmuxListFollowTests {
         mac.forget()
         mac.change("s8")
         await hub.bind(Channel(mac))
-        #expect(await hub.waitUntilReady(timeout: Self.wait, clock: ContinuousClock()))
+        #expect(await hub.waitUntilReady(timeout: Self.wait, clock: ScheduledTimeClock()))
         #expect(mac.methods == ["initialize", "_acpmux/watch"])
         #expect(hub.sessions["s8"]?.status == "running")
     }
@@ -40,7 +40,7 @@ extension AcpmuxListFollowTests {
         let (hub, _) = await Self.hubHoldingTheList(of: mac)
         mac.forget()
         await hub.bind(Channel(mac))
-        #expect(await hub.waitUntilReady(timeout: Self.wait, clock: ContinuousClock()))
+        #expect(await hub.waitUntilReady(timeout: Self.wait, clock: ScheduledTimeClock()))
         await hub.restOfList?.value
         #expect(mac.methods.filter { $0 == "_acpmux/sessions" }.count >= 1)
         #expect(hub.sessions.count == 250)
