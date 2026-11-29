@@ -424,6 +424,22 @@ def queue_timeout(environ=os.environ) -> int | None:
     return int(raw) if raw.isdigit() and int(raw) > 0 else None
 
 
+def step_queue_bound(steps: list[dict], reused: dict, flag: int | None, environ=os.environ) -> int:
+    """Seconds an unsigned step may wait in the fleet queue before it parks (0: no bound).
+
+    No signed-in step: --queue-timeout, else IOS_VERIFY_QUEUE_TIMEOUT_S. A signed-in pair-e2e step needs this client
+    to follow it to the end (cmux-ci --sign-in) and is never parked (dispatch_step), so its run keeps the others
+    waiting longer than the short flag, but still to IOS_VERIFY_QUEUE_TIMEOUT_S, never unbounded: run 46229212428
+    (11-29 05:27Z) held a gateway Mac 150 min to its timeout-minutes, cancelled with nothing posted, while one unsigned
+    shard sat 130 min in the fleet queue and the signed step had already been refused at 05:28. Parked, the head's
+    next run reuses each step that ran by its key.
+    """
+    fallback = queue_timeout(environ) or 0
+    if any(sign_in(s) for s in steps if s["name"] not in reused):
+        return fallback
+    return fallback if flag is None else max(flag, 0)
+
+
 def detach_on(environ=os.environ) -> bool:
     """IOS_VERIFY_DETACH=1: steps without --sign-in go detached (DETACHED_EXIT); unset: the client waits as before."""
     return (environ.get("IOS_VERIFY_DETACH") or "").strip() == "1"
@@ -1328,10 +1344,7 @@ def main(argv: list[str] | None = None) -> int:
                   file=sys.stderr, flush=True)
             return UNSIGNED_EXIT
         leased = set() if a.pin_strict or not workers or reused else leased_hosts()
-        # A signed-in pair-e2e step needs this client to follow it to the end (cmux-ci --sign-in), so a run that has
-        # one waits as before; parking the others would only queue it again after they ran.
-        queue_s = 0 if any(sign_in(s) for s in steps if s["name"] not in reused) else (
-            queue_timeout() or 0 if a.queue_timeout is None else max(a.queue_timeout, 0))
+        queue_s = step_queue_bound(steps, reused, a.queue_timeout)
         with cf.ThreadPoolExecutor(max_workers=len(steps) + len(selection["scripts"]) or 1) as pool:
             futs = [pool.submit(lambda r: r, reused[s["name"]]) if s["name"] in reused else
                     pool.submit(run_step, s, head, int(view["number"]), a.pin_strict, a.attempt, workers, leased,

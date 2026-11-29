@@ -770,6 +770,7 @@ import {
   swapChatSnapshot,
   watchChatSnapshot,
 } from "./chatSnapshot/live";
+import { SNAPSHOT_TRANSIENT_ATTRIBUTE } from "./chatSnapshot/shared";
 import { snapshotDraft } from "./chatSnapshot/restoredDraft";
 import { watchLaunchSettle } from "./launchSettle";
 import { watchLaunchInputEcho } from "./launchInputEcho";
@@ -2952,7 +2953,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (chatView !== "normal" || chatPresentation === "messages" || warmed.sessionId === shownSessionId) return;
     if (chatFolds.has(warmed.sessionId) || leftChatTurns.current.has(warmed.sessionId)) return;
     const expanded = new Set<string>();
-    shapeAhead(warmed, {
+    const live = shapeAhead(warmed, {
       expanded,
       doneLines: doneLines.current,
       workflowLabsEnabled,
@@ -2964,7 +2965,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // Its rows as the transcript draws them (`turnRowsShownFrom`: no shell run or ask is known yet), measured
     // ahead in an idle slot (transcriptKeptLayouts.ts `layoutAhead`).
     const shaped = leftChatTurns.current.get(warmed.sessionId);
-    if (shaped) layoutAhead(warmed.sessionId, shaped.subagents.rows);
+    // A turn still running draws its live rows (turns.ts `warmLiveTurn`), not its folded shape: they are
+    // measured too, after the rest, so a row of both takes its live height (settled-page bench, chat_switch
+    // stream: its live rows' text was prepared in the switch).
+    if (shaped) layoutAhead(warmed.sessionId, shaped.subagents.rows, live);
     // ends: each pass deletes the oldest key, so the map holds no more chats than turns kept ahead
     while (aheadFolds.current.size > 8) aheadFolds.current.delete(aheadFolds.current.keys().next().value!);
   };
@@ -6683,6 +6687,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       store: new RunElsewhereStore(),
       client: {
         plan: (command) => call<RunPlan>((c) => c.planRunElsewhere(runChat, command)),
+        offerNow: (command) =>
+          call<{ offerNow?: boolean }>((c) => c.peekRunElsewhere(runChat, command)).then((r) => r.offerNow === true),
         start: (command, machine, digest, send) =>
           call<{ task: { id: string } }>((c) => c.startRunElsewhere(runChat, command, machine, digest, send)).then(
             (r) => r.task,
@@ -10862,6 +10868,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const pinnedDrawn = useLeavingAsks(pinnedAsks, shownSessionId);
   const bottomStack = bottomAsks(liveBottomAsk, pinnedAsks.length, trustFold.present || pinnedDrawn.leaving.size > 0);
   const hasBottomAsk = bottomStack.holdsKeys;
+  // The folder question the next launch's first frame won't draw (one only this page's memory holds, or
+  // one folding away): the relaunch copy leaves it out, and the whole stack when it is the stack's only
+  // card, so the copy's dock is the live page's at the swap (it drew a 91 px ask the live page did not).
+  const trustTransient = trustFold.present && (!trustOpen || !trustAsk.drawnAtLaunch);
+  const trustOnlyTransient =
+    trustTransient &&
+    pinnedDrawn.asks.length === 0 &&
+    !hasPermissionGroups &&
+    !individualPermission &&
+    !childAsk &&
+    !secret &&
+    toolCards.length === 0;
   // A folder confirmation can be pending while the New Tab stays mounted. Keep the same ask in
   // that surface too: the regular composer is deliberately hidden behind the New Tab, so leaving
   // the ask there would strand the prompt with no Use or Cancel action.
@@ -10933,6 +10951,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     <div
       className="acpmux-permission acpmux-asks-stack"
       data-leaving={bottomStack.leaving || undefined}
+      /* Only the folder question, and the next launch won't draw it: the relaunch copy leaves the stack out. */
+      {...(trustOnlyTransient ? { [SNAPSHOT_TRANSIENT_ATTRIBUTE]: "" } : {})}
       /* Its card's tooltips open above it, over the transcript, not over the question (#56534). */
       data-tooltip-escape=""
     >
@@ -10949,7 +10969,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         />
       )}
       {trustFold.present && trustShown && (
-        <div ref={trustFold.ref} className="cv-fold acpmux-trust-fold" inert={!trustOpen || undefined}>
+        <div
+          ref={trustFold.ref}
+          className="cv-fold acpmux-trust-fold"
+          inert={!trustOpen || undefined}
+          /* The next launch's first frame won't draw this question (useFolderTrustAsk askDrawnAtLaunch):
+             the relaunch copy leaves it out, as the live page will (chatSnapshot/shared.ts). */
+          {...(trustTransient ? { [SNAPSHOT_TRANSIENT_ATTRIBUTE]: "" } : {})}
+        >
           <TrustAsk
             ask={trustShown}
             agent={snapshot.summary?.harness ? agentName(snapshot.summary.harness) : t("trust.agent")}
