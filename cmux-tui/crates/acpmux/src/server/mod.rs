@@ -26,7 +26,7 @@ use tokio::sync::{Semaphore, broadcast, mpsc};
 /// Windows: the daemon socket is `cmux::local_socket` (AF_UNIX with its
 /// same-user checks), in `windows_socket.rs`.
 #[cfg(windows)]
-pub use windows_socket::{UnixListener, bind_unix, router_admin, serve_unix};
+pub use windows_socket::{UnixListener, bind_unix, serve_unix};
 
 // One module per line, in alphabetical order (with its attributes above it), so two pull
 // requests that each add a module touch different lines and merge without a conflict.
@@ -94,6 +94,9 @@ mod fanout;
 #[cfg(test)]
 #[path = "fanout_encode_tests.rs"]
 mod fanout_encode_tests;
+#[cfg(test)]
+#[path = "fanout_row_tests.rs"]
+mod fanout_row_tests;
 // Which connections a hub event wakes, and what that costs at 4, 16 and 64 connections.
 #[cfg(test)]
 #[path = "fanout_interest_tests.rs"]
@@ -147,6 +150,8 @@ pub(crate) mod machine_enroll;
 mod machine_files_relay;
 pub(crate) mod machine_health;
 mod machine_join_ssh;
+mod machine_ports_relay;
+mod machine_relays;
 #[cfg(feature = "hub-carrier")]
 mod machine_routes;
 mod machine_tunnel;
@@ -1301,6 +1306,7 @@ impl Conn {
         true
     }
     /// This daemon's own chats this connection is attached to.
+    #[allow(dead_code)]
     fn local_attached_ids(&self) -> Vec<String> {
         let subs = self.subs.lock_or_recover();
         subs.iter().filter(|(_, opts)| !opts.remote).map(|(id, _)| id.clone()).collect()
