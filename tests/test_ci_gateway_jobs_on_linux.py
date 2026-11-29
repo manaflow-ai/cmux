@@ -45,10 +45,12 @@ GATEWAY_MAC = frozenset({
     "chat-move-nightly-readback.yml#readback-fleet",  # #65798; the bare `readback` was refused (run 46199736166)
     "chief-evals.yml#fleet-ab",
     "cloud-mvp-nightly-readback.yml#readback-fleet",  # #65798, as chat-move
+    "acpmux-harness-parity-nightly.yml#parity-fleet",  # #66051: one fleet step per harness, the same shape as readback-fleet
     "cmux-next-agent-conn-chaos.yml#chaos-fleet",
     "cmux-next-scale-fixture.yml#measure-fleet",  # #63279: same shape as split-table's measure-fleet
     "cmux-next-sidebar-bench.yml#bench-fleet",
     "cmux-next-split-table.yml#measure-fleet",
+    "cmux-next-ui-shells.yml#build-fleet",
     "cmux-next-tip-test-compile.yml#compile-fleet",
     "cmux-next-ios-verify-auto.yml#verify-fleet",  # #63833 put it on the pool after #64245 moved the rest
     "nightly-interaction-latency.yml#benches-fleet",
@@ -70,6 +72,7 @@ MOVED = {
     "chief-evals.yml#fleet-ab": "scripts/measure/chief-evals.sh",
     "cmux-next-tip-test-compile.yml#compile-fleet": "scripts/ci/tip-test-compile.sh",
     "cmux-next-sidebar-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
+    "cmux-next-ui-shells.yml#build-fleet": "CMUX_CI_CLIENT",
 }
 
 
