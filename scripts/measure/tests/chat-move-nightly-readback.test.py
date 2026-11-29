@@ -94,5 +94,30 @@ class NoChatVerdict(unittest.TestCase):
         self.assertIn("no app answered", receipt["app_health"])
 
 
+class StartRetry(unittest.TestCase):
+    def test_a_retry_never_reuses_a_name_an_earlier_try_may_have_taken(self):
+        # Run 46223607912: the first try made its chat but answered no id; every retry under the same
+        # name read `session name "chat-move-readback" is taken` until the deadline.
+        taken, names = set(), []
+
+        def fake_call(cli, env, words, timeout=660):
+            name = words[words.index("--name") + 1]
+            names.append(name)
+            if name in taken:
+                return 1, {}, f'cannot start the chat: session name "{name}" is taken'
+            taken.add(name)
+            if len(names) == 1:
+                return 124, {}, "timed out after 120s"
+            return 0, {"session_id": "s-1"}, json.dumps({"session_id": "s-1"})
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(cmv, "call", fake_call), \
+                mock.patch.object(cmv.time, "sleep"):
+            sid = cmv.start_chat("cmux", {}, tmp, Path(tmp))
+            kept = sorted(p.name for p in Path(tmp).glob("start.*.json"))
+        self.assertEqual(sid, "s-1")
+        self.assertEqual(len(set(names)), len(names), names)
+        self.assertEqual(kept, ["start.1.json", "start.2.json"])
+
+
 if __name__ == "__main__":
     unittest.main()
