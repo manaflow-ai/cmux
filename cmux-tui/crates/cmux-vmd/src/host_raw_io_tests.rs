@@ -71,9 +71,9 @@ fn older_guest(conn: &mut std::os::unix::net::UnixStream, files: &Files) {
     };
     let mut files = files.lock().unwrap();
     let reply = match req {
-        OldRequest::ReadFile { path } => GuestResponse::File {
-            data: B64.encode(files.get(&path).cloned().unwrap_or_default()),
-        },
+        OldRequest::ReadFile { path } => {
+            GuestResponse::File { data: B64.encode(files.get(&path).cloned().unwrap_or_default()) }
+        }
         OldRequest::WriteFile { path, data } => {
             files.insert(path, B64.decode(data).unwrap());
             GuestResponse::Ok

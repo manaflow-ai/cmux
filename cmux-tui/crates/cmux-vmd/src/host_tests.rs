@@ -46,11 +46,7 @@ fn a_full_host_writes_out_the_longest_paused_in_memory_machine_first() {
         machine("older-tie-first", RunState::Paused, false, 10, 3),
     ];
     assert_eq!(eviction_candidate(&ms).as_deref(), Some("older-tie-first"));
-    assert_eq!(
-        eviction_candidate(&ms[..2]),
-        None,
-        "running and on-disk machines never qualify"
-    );
+    assert_eq!(eviction_candidate(&ms[..2]), None, "running and on-disk machines never qualify");
 }
 
 #[test]
@@ -217,10 +213,7 @@ pub(super) async fn fake_machine(
                 let n = s.read(&mut chunk).await.unwrap();
                 buf.extend_from_slice(&chunk[..n]);
                 if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                    break (
-                        String::from_utf8_lossy(&buf[..i]).to_string(),
-                        buf[i + 4..].to_vec(),
-                    );
+                    break (String::from_utf8_lossy(&buf[..i]).to_string(), buf[i + 4..].to_vec());
                 }
             };
             let len: usize = head
