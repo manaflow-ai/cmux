@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46315404873",
+  "recorded_at": "2026-11-29T22:28:18Z",
+  "reason": "cmux-tui 98d08c922f3b changes the image's cmux-tui (pinned c173873d320c)",
+  "dry_run": false,
+  "cmux_tui": "98d08c922f3b1925d75ff0e2601237874602aff2",
+  "fixes": [
+    {
+      "sha": "64263e3b6821a89cedb918f4b32334ca93f7073d",
+      "mergedAt": "2026-11-29T21:17:01Z",
+      "subject": "acpmux: peers indexes the fleet registry once, not per row (#68111)"
+    },
+    {
+      "sha": "cd5dc480d4d739bbe946b7714065c2218e517e13",
+      "mergedAt": "2026-11-29T21:07:13Z",
+      "subject": "acpmux: a sub-agent's harness starts on the agent VM, never on a work VM (#68382)"
+    },
+    {
+      "sha": "69b0247ce62cb4cf7260459bf7be3f4be575c37c",
+      "mergedAt": "2026-11-29T21:04:58Z",
+      "subject": "acpmux: a gateway's pool-exhausted 429 is capacity, waited out, not a terminal turn failure (#68322)"
+    },
+    {
+      "sha": "cce91d71d66de9c8435e9b535966dae8e8cfab53",
+      "mergedAt": "2026-11-29T20:55:10Z",
+      "subject": "acpmux: pin minion-code's acp to 0.7.1-0.8.x, the range it imports from (#68340)"
+    },
+    {
+      "sha": "b69b209167874c8c2809d4c5cfd23082373c9466",
+      "mergedAt": "2026-11-29T20:50:09Z",
+      "subject": "acpmux: help examples for the newer commands (#66376)"
+    },
+    {
+      "sha": "dbbe04b23159681105e51b357d0552c11aad6842",
+      "mergedAt": "2026-11-29T20:47:58Z",
+      "subject": "acpmux gh-write: cmux PR target check and daemon-side private-repo list (slice 3b) (#68151)"
+    },
+    {
+      "sha": "0c5b915973b6260140220504c120833585c9f930",
+      "mergedAt": "2026-11-29T20:46:41Z",
+      "subject": "Cloud start: wait out the machine's acpmux restart instead of retrying into it (#67692)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-29T22:28:18Z",
+    "snapshot_id": "sh-3663106d44624802a86aa8a305976313",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46315404873): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "512731a2975a91b11d005a7398059f08c877df25",
+    "image": "cloud-native-auto-98d08c92-46315404873-1",
+    "revision": "ci-46315404873-1",
+    "at": "2026-11-29T22:28:18Z"
+  },
+  "rolled_back": false
+}
