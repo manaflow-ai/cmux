@@ -340,10 +340,10 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     const known = this.order.has(id);
     const previous = this.get(id);
     const unchanged = known && previous === row;
-    if (!unchanged && pullRequestRowKey(previous) !== pullRequestRowKey(row))
+    if (!unchanged && pullRequestRowKey(previous) !== pullRequestRowKey(row, true, previous)) {
       this.pullRequestActivityVersion = Symbol();
-    if (!unchanged && row.kind === "activity" && pullRequestRowKey(previous) !== pullRequestRowKey(row))
-      this.pullRequestCommandVersion = Symbol();
+      if (row.kind === "activity") this.pullRequestCommandVersion = Symbol();
+    }
     if (!unchanged && (!known || summaryChanged)) this.transcriptSummaryVersion = {};
     if (!unchanged) this.snapshot = undefined;
     if (!known) {
@@ -985,7 +985,12 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
       if (typeof this.changedSlot === "number" && from && from.length === this.snapshot.length)
         markOneRowChange(this.snapshot, from, this.changedSlot);
       if (from && this.firstChanged !== MANY_SLOTS)
-        noteKeptPrefix(this.snapshot, from, Math.min(this.firstChanged ?? Infinity, from.length, this.snapshot.length));
+        noteKeptPrefix(
+          this.snapshot,
+          from,
+          Math.min(this.firstChanged ?? Infinity, from.length, this.snapshot.length),
+          true,
+        );
       this.published = this.snapshot;
       this.changedSlot = undefined;
       this.firstChanged = undefined;
