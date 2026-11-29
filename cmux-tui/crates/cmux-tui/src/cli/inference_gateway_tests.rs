@@ -510,6 +510,23 @@ fn interactive_calls_pass_when_background_used_the_unreserved_share() {
     assert!(PASS_HEADERS.contains(&PRIORITY_HEADER), "the priority goes upstream too");
 }
 
+/// The cmux API and the upstream the person names pass the egress gate in enforce mode;
+/// a host nobody named is still refused.
+#[test]
+fn the_named_api_and_upstream_pass_the_gate() {
+    cmux_egress::set_mode(cmux_egress::Mode::Enforce);
+    let (api_host, up_host) =
+        ("api-inference-gateway-test.org", "upstream-inference-gateway-test.org");
+    assert!(cmux_egress::check(api_host, "test").is_err());
+    assert!(cmux_egress::check(up_host, "test").is_err());
+    let (api, upstream) = (format!("https://{api_host}"), format!("https://{up_host}/v1/"));
+    let words = args(&["--api", &api, "--upstream", &upstream, "--token-file", "/t"]);
+    assert!(parse(&words, &no_env).is_ok());
+    assert!(cmux_egress::check(api_host, "test").is_ok());
+    assert!(cmux_egress::check(up_host, "test").is_ok());
+    assert!(cmux_egress::check("unrelated-inference-gateway-test.org", "test").is_err());
+}
+
 /// The 11-23 and 11-24 "at its call limit" bursts: the API's Worker never fires `request.signal` (its
 /// compatibility date predates request-signal-by-default), so a machine that walks away from a call (a timeout, an
 /// interrupt, a retry) never sends `cancel`, and the gateway still runs that call. Calls nobody cancels fill the
@@ -829,8 +846,17 @@ async fn seeded_codex_login_rides_only_where_chatgpt_needs_it() {
     std::fs::write(&auth, login.to_string()).unwrap();
     let http = cmux_egress::client_builder("cmux_tui::cli::inference_gateway").build().unwrap();
     let provider = Provider::new(Upstream::Codex { auth }, http);
+    // Its own machine id: capture is one per test process, and other seeded tests (inference setup,
+    // gateway admin) send the shared `pending` one to the cmux API where it belongs.
+    let machine = "SEEDgatewayCodexMachine-41c7";
+    let mut call = pending("/v1/responses", r#"{"model":"m"}"#);
+    for (name, value) in &mut call.headers {
+        if name == "x-cmux-machine" {
+            *value = machine.to_owned();
+        }
+    }
     let (tx, mut rx) = mpsc::channel(32);
-    answer(&provider, "c1", pending("/v1/responses", r#"{"model":"m"}"#), &tx).await;
+    answer(&provider, "c1", call, &tx).await;
     let _ = frames(&mut rx).await;
     let sent = cmux_egress::capture::requests_to("chatgpt.com");
     assert!(sent.iter().any(|r| r.target == "/backend-api/codex/responses"), "{sent:?}");
@@ -841,7 +867,7 @@ async fn seeded_codex_login_rides_only_where_chatgpt_needs_it() {
         assert!(!places.is_empty(), "{secret}: {sent:?}");
         assert!(places.iter().all(|p| p.ends_with(place)), "{secret}: {places:?}");
     }
-    for secret in [refresh, id_token, "vm_abcdefghij0123456789"] {
+    for secret in [refresh, id_token, machine] {
         assert_eq!(cmux_egress::capture::leaks(secret), Vec::<String>::new(), "{secret}");
     }
 }

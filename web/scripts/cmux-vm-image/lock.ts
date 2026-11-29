@@ -171,7 +171,13 @@ export type InputsLock = {
       readonly signedBy: string;
       /** Role -> exact closure installed on first use (relative to the baked set); never baked. */
       readonly firstUse: Readonly<Record<string, Readonly<Record<string, string>>>>;
-      /** `name=version` -> its .deb, for every pin in packages, firstUse and devTree.apt (apt-debs.ts writes it). */
+      /**
+       * The exact closure of graduated.json's apt names (graduate.ts), relative to the set baked before them
+       * (packages, the agent tools' first-use roles, the base): installed by content in the agents layer, so the
+       * graduated step reads no apt index (image roll 46259851140: its live apt update and install hit 542 s).
+       */
+      readonly graduated?: Readonly<Record<string, string>>;
+      /** `name=version` -> its .deb, for every pin in packages, firstUse, graduated and devTree.apt (apt-debs.ts writes it). */
       readonly debs: Readonly<Record<string, AptDeb>>;
     };
     readonly pgdg: AptRepo & { readonly suite: string; readonly keyUrl: string; readonly keySha256: string; readonly keyFingerprint: string };
@@ -479,6 +485,11 @@ function checkApt(raw: unknown, problems: string[]): void {
   if (!Array.isArray(ubuntu.suites) || ubuntu.suites.length === 0) problems.push("apt.ubuntu.suites: missing");
   checkDebianPackages("apt.ubuntu.packages", ubuntu.packages, problems);
   checkFirstUse(ubuntu.firstUse, isRec(ubuntu.packages) ? ubuntu.packages : {}, problems);
+  if (ubuntu.graduated !== undefined) {
+    checkDebianPackages("apt.ubuntu.graduated", ubuntu.graduated, problems);
+    const baked = isRec(ubuntu.packages) ? ubuntu.packages : {};
+    if (isRec(ubuntu.graduated)) for (const name of Object.keys(ubuntu.graduated)) if (name in baked) problems.push(`apt.ubuntu.graduated: ${name} is also baked in apt.ubuntu.packages`);
+  }
   const pgdg = raw.pgdg;
   if (!str(pgdg.uri)?.startsWith("https://")) problems.push("apt.pgdg.uri: must be https");
   if (typeof pgdg.keySha256 !== "string" || !SHA256.test(pgdg.keySha256)) problems.push("apt.pgdg.keySha256: missing or not 64 lowercase hex");
@@ -559,10 +570,10 @@ function checkDevTree(raw: unknown, apt: unknown, problems: string[]): void {
   checkArtifact("devTree.rustupInit", raw.rustupInit, problems);
 }
 
-/** Every Ubuntu pin the bake or a first-use install fetches: `name=version` from packages, the first-use closures and devTree.apt. */
+/** Every Ubuntu pin the bake or a first-use install fetches: `name=version` from packages, the first-use closures, the graduated closure and devTree.apt. */
 export function ubuntuPins(apt: unknown, devTree: unknown): string[] {
   const ubuntu = isRec(apt) && isRec(apt.ubuntu) ? apt.ubuntu : {};
-  const sets = [ubuntu.packages, ...(isRec(ubuntu.firstUse) ? Object.values(ubuntu.firstUse) : []), isRec(devTree) ? devTree.apt : undefined];
+  const sets = [ubuntu.packages, ...(isRec(ubuntu.firstUse) ? Object.values(ubuntu.firstUse) : []), ubuntu.graduated, isRec(devTree) ? devTree.apt : undefined];
   const pins = new Set<string>();
   for (const set of sets) if (isRec(set)) for (const [name, version] of Object.entries(set)) pins.add(`${name}=${String(version)}`);
   return [...pins].sort();
@@ -923,6 +934,12 @@ export const APT_DEB_FETCH_BOUNDS: AptDebFetchBounds = { connectSec: 10, stallSe
  * - Two rounds over the mirrors, so a blip on both is retried in the step.
  * - The step stops itself at `budgetSec` and prints its per-URL log (status, remote IP, connect and total time, rate),
  *   so the bake's run again starts from the verified .debs and a red names the host instead of printing nothing.
+ *
+ * Every .deb is asked of our own edge bucket first, by its sha256 (`PINNED_MIRROR/<sha256>`, the copy
+ * scripts/ci/pinned_files_mirror.py keeps for every lock entry, these .debs included), so a bake does not depend on
+ * Ubuntu's mirrors answering at all. A missing edge copy (404) falls through per file to the archive and the snapshot;
+ * an edge that fails on the network is marked like a mirror and asked last. CMUX_PINNED_MIRROR="" on the guest turns
+ * the edge off, CMUX_PINNED_MIRROR=URL points it elsewhere (pinnedFetchCommand reads the same variable).
  */
 export function aptDebFetchCommand(debs: Readonly<Record<string, AptDeb>>, pins: readonly string[], snapshotUri: string, dir: string, bounds: AptDebFetchBounds = APT_DEB_FETCH_BOUNDS): string {
   const log = "/tmp/apt-deb-fetch.log";
@@ -933,8 +950,10 @@ export function aptDebFetchCommand(debs: Readonly<Record<string, AptDeb>>, pins:
     `if printf '%s  %s\\n' "$sha" "$f" | sha256sum -c --quiet - >/dev/null 2>&1; then kept=$((kept+1)); return 0; fi;`,
     // $1 is the archive URL, $2 the snapshot's: a stalled archive (and a snapshot that answers) puts the snapshot first.
     `if [ -e ${sq(`${mark}archive`)} ] && [ ! -e ${sq(`${mark}snapshot`)} ]; then set -- "$2" "$1"; fi;`,
+    // Our edge copy by sha256 goes first, or last once it has failed on the network in this build.
+    `e=; if [ -n "\${CMUX_PINNED_MIRROR-x}" ]; then e="\${CMUX_PINNED_MIRROR:-${PINNED_MIRROR}}/$sha"; if [ -e ${sq(`${mark}edge`)} ]; then set -- "$@" "$e"; else set -- "$e" "$@"; fi; fi;`,
     'for round in 1 2; do for u in "$@"; do',
-    `case "$u" in ${UBUNTU_ARCHIVE}*) m=archive;; *) m=snapshot;; esac;`,
+    `case "$u" in "$e") m=edge;; ${UBUNTU_ARCHIVE}*) m=archive;; *) m=snapshot;; esac;`,
     `left=$((t0 + ${budgetSec} - $(date +%s))); if [ "$left" -le 2 ]; then return 2; fi;`,
     `mt=$((${connectSec + stallSec} + size / 32768)); if [ "$mt" -gt "$left" ]; then mt=$left; fi;`,
     'rm -f "$f.part"; rc=0;',
@@ -951,14 +970,14 @@ export function aptDebFetchCommand(debs: Readonly<Record<string, AptDeb>>, pins:
     const stopped = sq(`stopped at the ${budgetSec} s budget before ${pin}; a run again keeps the verified .debs`);
     return `fetch_deb ${sq(aptDebFile(dir, deb))} ${deb.sha256} ${deb.size} ${urls} || { rc=$?; tail -20 ${log}; if [ "$rc" = 2 ]; then echo ${stopped}; else echo ${sq(`no mirror served ${pin} with its locked sha256`)}; fi; exit 1; }`;
   });
-  const stalled = `stalled=; for m in archive snapshot; do if [ -e "$mark$m" ]; then stalled="$stalled $m"; fi; done`;
+  const stalled = `stalled=; for m in edge archive snapshot; do if [ -e "$mark$m" ]; then stalled="$stalled $m"; fi; done`;
   return [
     `mkdir -p ${sq(`${dir}/partial`)}`,
-    `kept=0; archive=0; snapshot=0; t0=$(date +%s); mark=${sq(mark)}`,
+    `kept=0; edge=0; archive=0; snapshot=0; t0=$(date +%s); mark=${sq(mark)}`,
     fetchDeb,
     ...calls,
     stalled,
-    `echo "debs ${pins.length}: kept $kept, archive $archive, snapshot $snapshot\${stalled:+, stalled mirror:$stalled}"`,
+    `echo "debs ${pins.length}: kept $kept, edge $edge, archive $archive, snapshot $snapshot\${stalled:+, stalled mirror:$stalled}"`,
   ].join("; ");
 }
 

@@ -362,6 +362,10 @@ refuse_dirty_source() {
   exit 1
 }
 
+# The job's deadline (JOB_END_EPOCH): no rate-limit wait sleeps into the runner's kill.
+[ -f "$(dirname "${BASH_SOURCE[0]}")/../ci/job_deadline.sh" ] && . "$(dirname "${BASH_SOURCE[0]}")/../ci/job_deadline.sh"
+type job_deadline_fits >/dev/null 2>&1 || job_deadline_fits() { return 0; }
+
 # GitHub API rate limits wait instead of failing. The installation's REST
 # budget is shared by every workflow; when it hit 0 (2026-10-30, 06:48Z to
 # 07:25Z), every feat-cmux-next push's path routing read the artifacts runs as
@@ -444,7 +448,7 @@ github_get() {
       spare_at=$(( spare_at + 1 ))
       continue
     fi
-    if (( $(date +%s) + wait > rate_limit_deadline )); then
+    if (( $(date +%s) + wait > rate_limit_deadline )) || ! job_deadline_fits "$wait" "GitHub read ${url%%\?*}"; then
       echo "note: GitHub API rate limit (HTTP $status) on ${url%%\?*}: it resets in ${wait}s, past this check's rate-limit wait (CMUX_TUI_TREE_RATE_LIMIT_WAIT_SECONDS=$rate_limit_budget)" >&2
       rm -f "$headers"; return 4
     fi
@@ -665,10 +669,13 @@ tree_publisher() {
   fi
 }
 
-# Succeeds when every cmux-tui artifacts run of <sha> ended success because it was coalesced:
-# its coalesce job (base-coalesce.yml, "coalesce / coalesce") succeeded and its tree preflight was
-# skipped, so it built and published nothing by design (cmux-tui-artifacts.yml builds one
-# feat-cmux-next tree per window). Fails on any other run, or when a runs or jobs list is unreadable.
+# Succeeds when every cmux-tui artifacts run of <sha> ended because it was coalesced: its coalesce
+# job (base-coalesce.yml, "coalesce / coalesce") succeeded and its tree preflight was skipped, so it
+# built and published nothing by design (cmux-tui-artifacts.yml builds one feat-cmux-next tree per
+# window). Such a run may end cancelled as well as success: its "keep the feat-cmux-next channel"
+# job shares a concurrency group with the next push's, and GitHub cancels the pending one (run
+# 46270917871 at dff8aab4, 2026-11-29 14:06Z: coalesced, ended cancelled, and the tip's same-tree
+# cmux-tui went red). Fails on any other run, or when a runs or jobs list is unreadable.
 artifacts_runs_coalesced() {
   local sha="$1" api runs ids id jobs
   api="${GITHUB_API_URL:-https://api.github.com}/repos/${GITHUB_REPOSITORY:-manaflow-ai/cmux}"
@@ -676,7 +683,7 @@ artifacts_runs_coalesced() {
   ids="$(python3 -c '
 import json, sys
 runs = json.loads(sys.stdin.read())["workflow_runs"]
-if not runs or any(r.get("status") != "completed" or r.get("conclusion") != "success" for r in runs):
+if not runs or any(r.get("status") != "completed" or r.get("conclusion") not in ("success", "cancelled") for r in runs):
     sys.exit(1)
 for r in runs:
     print(int(r["id"]))
@@ -1847,7 +1854,7 @@ resolve_channel_tree() {
   [[ "${commit:-}" =~ ^[0-9a-f]{40}$ && "${key:-}" =~ ^[0-9a-f]{40}$ ]] \
     || { echo "channel $channel: no commit and key; no channel fallback" >&2; return 1; }
   if ! git cat-file -e "$commit^{commit}" 2>/dev/null; then
-    git fetch -q --no-tags --depth=1 origin "$commit" 2>/dev/null || true
+    git fetch --no-recurse-submodules -q --no-tags --depth=1 origin "$commit" 2>/dev/null || true
   fi
   rev_time="$(git log -1 --format=%ct "$commit" 2>/dev/null)" \
     || { echo "channel $channel: commit ${commit:0:12} is not readable here; no channel fallback" >&2; return 1; }
@@ -1911,7 +1918,7 @@ resolve_newest_published_tree() {
   # this commit's history: a bare `fetch --deepen` deepens every branch of
   # origin, which outlasted path routing's 5 minutes (#18698).
   if [[ "$(git rev-parse --is-shallow-repository)" == true ]] && (( $(git rev-list --count HEAD) < limit )); then
-    git fetch -q --no-tags --deepen="$limit" origin "$tip" 2>/dev/null \
+    git fetch --no-recurse-submodules -q --no-tags --deepen="$limit" origin "$tip" 2>/dev/null \
       || echo "warning: could not deepen the shallow checkout; searching the history it has" >&2
   fi
   temp_dir="$(mktemp -d "${TMPDIR:-/tmp}/cmux-tui-tree.XXXXXX")"
@@ -2370,10 +2377,10 @@ PY
       fallback_refs+=("$(git -C "$repo_root" rev-parse HEAD)")
       [[ -z "$(git -C "$repo_root" rev-parse -q --verify "$fallback_base^{commit}")" ]] \
         || fallback_refs+=("+refs/heads/${fallback_base#origin/}:refs/remotes/$fallback_base")
-      git -C "$repo_root" fetch -q --no-tags --depth="$fallback_depth" "$fallback_remote" "${fallback_refs[@]}" \
+      git -C "$repo_root" fetch --no-recurse-submodules -q --no-tags --depth="$fallback_depth" "$fallback_remote" "${fallback_refs[@]}" \
         || echo "fallback-key: could not deepen the shallow checkout; using the history it has" >&2
     elif (( ${#fallback_refs[@]} )); then
-      git -C "$repo_root" fetch -q --no-tags "$fallback_remote" "${fallback_refs[@]}" \
+      git -C "$repo_root" fetch --no-recurse-submodules -q --no-tags "$fallback_remote" "${fallback_refs[@]}" \
         || echo "fallback-key: could not fetch $fallback_base" >&2
     fi
     if ! fallback_rev="$(git -C "$repo_root" merge-base HEAD "$fallback_base" 2>/dev/null)"; then
