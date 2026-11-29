@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46206832053",
+  "recorded_at": "2026-11-29T00:47:39Z",
+  "reason": "cmux-tui a41b4e66418b changes the image's cmux-tui (pinned abc24123ced0)",
+  "dry_run": false,
+  "cmux_tui": "a41b4e66418bad7ed43a8a31923253797cec46be",
+  "fixes": [
+    {
+      "sha": "76e41fca42867e7e16c46b318a1022c874c96258",
+      "mergedAt": "2026-11-28T23:25:40Z",
+      "subject": "acpmux: every carrier dial rides the kept circuit or waits out a relay capacity refusal (#65130)"
+    },
+    {
+      "sha": "e4dad5e30dd4abd5995d1cbc0fd7c05cde13ae8f",
+      "mergedAt": "2026-11-28T23:17:49Z",
+      "subject": "fix(acpmux): preserve cold batch deadline after compacted restart [c-8abeb4c457] (#64774)"
+    },
+    {
+      "sha": "0d150176eafa3ac0620990ab3fca0332a81ad788",
+      "mergedAt": "2026-11-28T23:15:03Z",
+      "subject": "acpmux dedupe: count its regret (RFD 0147) (#65529)"
+    },
+    {
+      "sha": "61130e2a8ae51ccef0dd589c83739a54c59fe3b9",
+      "mergedAt": "2026-11-28T23:08:33Z",
+      "subject": "diff comments: chase a thread the agent took and never answered (#65372)"
+    },
+    {
+      "sha": "7dd192707dc6a7e92171441d5f748f2e47205f45",
+      "mergedAt": "2026-11-28T23:07:21Z",
+      "subject": "Cloud chat first output: pushed turn keeps when the prompt reached the agent and Claude Code's system/init (#65719)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-29T00:47:39Z",
+    "snapshot_id": "sh-6ab5cbaf5ae248b6b8e50401c4d262b1",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46206832053): 35 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "83cd77564fd76cf7bb0cf198111508c2438702b0",
+    "image": "cloud-native-auto-a41b4e66-46206832053-1",
+    "revision": "ci-46206832053-1",
+    "at": "2026-11-29T00:47:39Z"
+  },
+  "rolled_back": false
+}
