@@ -842,7 +842,7 @@ fn class_media_reads_the_peers_loss_report() {
 fn the_lossy_report_has_hysteresis() {
     let script = Script { inbox: VecDeque::new(), sent: Arc::default() };
     let mut ultra = UltraUnderlay::new(Box::new(script), UltraMode::Off, Arc::default());
-    let mut add = |ultra: &mut UltraUnderlay, lost, received| {
+    let add = |ultra: &mut UltraUnderlay, lost, received| {
         ultra.window.add(LossSample { lost, received, ..LossSample::default() });
         ultra.trade_loss(false)
     };
