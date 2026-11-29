@@ -132,10 +132,10 @@ public struct ChiefComputerWiring {
                 logger.error("computer screen: capture exited \(ran.exitCode, privacy: .public)")
                 return nil
             }
-            pointer.point = HomeChiefComputerRoute.machinePointer(ran.stdout)
-            if let frame = HomeChiefComputerRoute.machineFrame(ran.stdout), let image = await HomeChiefComputerRoute.image(base64: frame) {
-                return image
-            }
+            // The output carries a frame of a megabyte or more: it is split and decoded off the main thread.
+            let capture = await HomeChiefComputerRoute.machineCapture(ran.stdout)
+            pointer.point = capture.pointer
+            if let image = capture.image { return image }
             let file = try await api.readFile(machine, path: HomeChiefComputerRoute.machineScreenFile)
             return await HomeChiefComputerRoute.image(base64: file.dataBase64)
         } catch {
