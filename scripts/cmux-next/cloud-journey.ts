@@ -188,6 +188,9 @@ export function defaultSizeVerdict(atRunning: SizeRow, now: SizeRow): { problem:
 export const COLD_CREATE_SIZE = Object.freeze({ cpu: 4, memory_mb: 8192, disk_mb: 32768 });
 /** The guest reads a little under the size asked: the kernel keeps some memory, the filesystem some disk (16203 of 16384 MiB, 64328 of 65536 MiB at 4/16/64). */
 const SIZE_READ_SLACK = 0.06;
+// The Cloud guest image's agent-auth choice folder (agent-auth.sh writes one file per agent there): a path on the
+// guest VM, read and written by the journey's guest commands, not a cmux NEXT state root on this machine.
+const GUEST_AGENT_AUTH_DIR = "/home/cmux/.config/cmux/agent-auth";
 
 /**
  * Null when a guest's `cpu=N mem_mib=N disk_mib=N` reading (the "first exec" command) is the size asked: the CPU count
@@ -2499,6 +2502,7 @@ sel.register(p.stdout, selectors.EVENT_READ)
 begun = time.monotonic()
 end = begun + float(sys.argv[3])
 seen = False
+refollows = 0
 buf = b''
 discarding = False
 started = False
@@ -2509,11 +2513,16 @@ try:
         if not sel.select(max(0, end - time.monotonic())):
             break
         data = os.read(p.stdout.fileno(), 65536)
-        if not data and not seen:
+        if not data and refollows < 600:
             # Started beside the agent's start, the session may not exist yet (acp tail exits 4, no stdout): follow it
-            # again once it does, for as long as the start's own exec may run.
-            if time.monotonic() > begun + 150:
+            # again once it does, for as long as the start's own exec may run. A stream that ended after some records
+            # but before any text is followed again too, to the budget: with the prompt sent with the start, runs
+            # 46177960997 (2026-11-28) and 46235291578 (2026-11-29) replied "I'm on Earth." while this tail had ended
+            # early, so a real reply read as having no first text. --since 0 replays what came in the gap; turn_at stays
+            # the first stream's, and a text that landed in the ~0.1 s gap is marked late by that much at most.
+            if not seen and time.monotonic() > begun + 150:
                 break
+            refollows += 1
             sel.unregister(p.stdout)
             p.wait()
             time.sleep(0.1)
@@ -4583,7 +4592,7 @@ export const CREDENTIAL_PROCESSES_PROGRAM =
  */
 export const STUB_BYPASS_PROGRAM =
   `[ -e /etc/cmux/model-plane.env ] && echo "model-plane.env present" || echo "model-plane.env absent"; ` +
-  `echo "vm-kind $(head -c 32 /etc/cmux/vm-kind 2>/dev/null | tr -d '[:space:]'), claude choice $(head -c 16 /home/cmux/.config/cmux/agent-auth/claude 2>/dev/null | tr -d '[:space:]')"; ` +
+  `echo "vm-kind $(head -c 32 /etc/cmux/vm-kind 2>/dev/null | tr -d '[:space:]'), claude choice $(head -c 16 ${GUEST_AGENT_AUTH_DIR}/claude 2>/dev/null | tr -d '[:space:]')"; ` +
   `echo "settings.json base URL host: $(grep -oE '"ANTHROPIC_BASE_URL": *"[a-z]+://[^/"]+' /home/cmux/.claude/settings.json 2>/dev/null | sed -E 's#.*://##')"; ` +
   `n=0; for d in /proc/[0-9]*; do [ -O "$d" ] || continue; ` +
   `c=$(tr '\\0\\n' '  ' < "$d/cmdline" 2>/dev/null | cut -c1-60); ` +
@@ -4824,6 +4833,38 @@ export const WARM_HOME_COMMAND =
 /** The guest-side read of tickets consumed by an app-style home start. */
 export const CLAIMED_MARKERS_COMMAND =
   'for f in "$HOME"/chats/.claimed-*; do [ -f "$f" ] && basename "$f"; done | sort';
+
+/** The guest acpmux's hidden pre-started agents (hub status `pool`, hub/pool/mod.rs pool_view_json). */
+export const POOL_VIEW_COMMAND = '"$c" acp --json daemon status 2>/dev/null';
+
+/**
+ * One line per pooled agent from `acp --json daemon status`: harness, roles, state, and where its folder is
+ * (`reserved` for ~/chats/r<32 hex>, `chat` for another ~/chats folder, `other`), never the path itself. The
+ * journey reads it before and after the reserved home start: run 46237665735 took the reserved folder
+ * (reserved_hit=true) and still paid session_new 4787 ms, run 46233778444 missed it and paid 312 ms, and
+ * neither said which pooled agent the start found. Null when the answer has no pool.
+ */
+export function poolViewLine(stdout: string): string | null {
+  let status: any = null;
+  const lines = stdout.split(/\r?\n/);
+  for (let i = 0; i < lines.length && status === null; i++) {
+    if (!lines[i].trim().startsWith("{")) continue;
+    try { status = JSON.parse(lines.slice(i).join("\n")); } catch { /* not the answer's first line */ }
+  }
+  const entries = status?.pool?.entries ?? status?.data?.pool?.entries;
+  if (!Array.isArray(entries)) return null;
+  if (!entries.length) return "no pooled agents";
+  const where = (cwd: unknown) => {
+    const base = typeof cwd === "string" ? cwd.replace(/\/+$/, "") : "";
+    if (/\/chats\/r[0-9a-f]{32}$/.test(base)) return "reserved";
+    return /\/chats\/[^/]+$/.test(base) ? "chat" : "other";
+  };
+  return entries.map((e: any) => {
+    const roles = Array.isArray(e?.roles) && e.roles.length ? e.roles.join("+") : "plain";
+    const state = typeof e?.state === "string" ? e.state : JSON.stringify(e?.state ?? null);
+    return `${String(e?.harness ?? "?")}${e?.preset ? `/${e.preset}` : ""} ${roles} ${state} in ${where(e?.cwd)}`;
+  }).join("; ");
+}
 
 /** Claimed marker names, excluding unrelated output and duplicate lines. */
 export function parseClaimedMarkers(stdout: string): string[] {
@@ -6734,7 +6775,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       // Port 0: the stub binds a free port and writes it to the ready file.
       const point = provider === "codex"
         ? `python3 - "$port" <<'PY'\n${CODEX_STUB_CONFIG}\nPY`
-        : `python3 - "$port" <<'PY'\nimport json, pathlib, sys\np = pathlib.Path('/home/cmux/.claude/settings.json')\nc = json.loads(p.read_text()) if p.exists() else {}\nc.setdefault('env', {})['ANTHROPIC_BASE_URL'] = 'http://127.0.0.1:' + sys.argv[1]\nif not pathlib.Path('/home/cmux/.claude/.credentials.json').exists(): c['env'].setdefault('ANTHROPIC_API_KEY', 'journey-stub')\np.write_text(json.dumps(c))\nd = pathlib.Path('/home/cmux/.config/cmux/agent-auth')\nd.mkdir(parents=True, exist_ok=True)\n(d / 'claude').write_text('own\\n')\nprint('stub-ready')\nPY`;
+        : `python3 - "$port" ${shq(GUEST_AGENT_AUTH_DIR)} <<'PY'\nimport json, pathlib, sys\np = pathlib.Path('/home/cmux/.claude/settings.json')\nc = json.loads(p.read_text()) if p.exists() else {}\nc.setdefault('env', {})['ANTHROPIC_BASE_URL'] = 'http://127.0.0.1:' + sys.argv[1]\nif not pathlib.Path('/home/cmux/.claude/.credentials.json').exists(): c['env'].setdefault('ANTHROPIC_API_KEY', 'journey-stub')\np.write_text(json.dumps(c))\nd = pathlib.Path(sys.argv[2])\nd.mkdir(parents=True, exist_ok=True)\n(d / 'claude').write_text('own\\n')\nprint('stub-ready')\nPY`;
       const r = await run(
         `rm -f ${shq(stubLog)} ${shq(ready)} ${shq(pidFile)}; (nohup python3 ${shq(file)} --port 0 --script ${shq(script)} --nonce ${shq(nonce)} --log ${shq(stubLog)} --ready-file ${shq(ready)} >${shq(stubLog)}.out 2>&1 & echo $! >${shq(pidFile)}); ` +
           `for i in $(seq 50); do [ -s ${shq(ready)} ] && break; sleep 0.2; done; ` +
@@ -7642,7 +7683,22 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // An agent with no login to pass (OpenCode on its free Zen models) gets the later turns with --lifecycle.
     const lifecycle = (provider || argv.includes("--lifecycle")) && !gatewayAny && !only.has("chat") && !only.has("lifecycle") && startVia !== "app" && homeChat !== "reserved";
     await markerBaseline;
+    // The guest's pooled agents (poolViewLine), read before the reserved start and again at its marker read.
+    // Report only: a read that fails is a skip, never the journey's fail.
+    const poolRead = async (step: string) => {
+      const t0 = Date.now();
+      try {
+        const r = await exec(`${GUEST}${POOL_VIEW_COMMAND}`, 30_000);
+        const line = poolViewLine(r.stdout);
+        J.record(line === null
+          ? { step, status: "skip", ms: Date.now() - t0, detail: `no pool in acp daemon status (exit ${r.code})` }
+          : { step, status: "pass", ms: Date.now() - t0, detail: line });
+      } catch (error) {
+        J.record({ step, status: "skip", ms: Date.now() - t0, detail: `pool read failed: ${String((error as Error)?.message ?? error).slice(0, 240)}` });
+      }
+    };
     const recordReservedMarker = async () => {
+      await poolRead("pool after start");
       const markerStarted = Date.now();
       try {
         if (claimedBefore === null) {
@@ -7675,7 +7731,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       // As the acp start below: until /etc/cmux/vm-kind reads owner, agent-auth.sh runs claude in team mode
       // (shared-machine), over settings.json's stub endpoint (run 45791887919: the stub leg's turn answered
       // "No cmux inference gateway is online"). Before session_start, so the send window does not carry it.
-      await ownerKindStep();
+      // Beside the owner read, before session_start: which pooled agent the start can take (poolViewLine).
+      await Promise.all([ownerKindStep(), poolRead("pool before start")]);
       J.firstText.mark("session_start");
       let reservedChat: ChatClient | null = null;
       let started = false;

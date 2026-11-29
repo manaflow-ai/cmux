@@ -379,6 +379,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_GITHUB_PR_STATE, Request),
         untyped(method::MUX_GITHUB_PR_WAIT, Request),
         untyped(method::MUX_GITHUB_READ, Request),
+        untyped(method::MUX_GITHUB_WRITE, Request),
         untyped(method::MUX_WORKTREE_REPORT, Request),
         untyped(method::MUX_WORKTREE_CLEAN, Request),
         untyped(method::MUX_WORKTREE_RESTORE, Request),
