@@ -33,6 +33,7 @@ import { vmApiTenantOf, type VmApiTenant, type VmApiTenantPurpose } from "./team
 import { ensurePersonalTenant, personalTenantTarget, type EnsurePersonalTenantReply } from "./team-vm-api-personal.ts"
 import { PersonalTenantStore } from "./team-vm-api-personal-store.ts"
 import { personalTenantStack, type PersonalTenantStack } from "./team-vm-api-personal-stack.ts"
+import { PersonalTenantSolo, personalTenantStep } from "./team-vm-api-personal-solo.ts"
 import { personalTeamIdFor, stackTeamIdFor, userIdFor } from "./domains/user.ts"
 import { listMembers } from "./domains/team-members.ts"
 import type { SshPresence } from "./team-ssh-presence.ts"
@@ -44,13 +45,11 @@ import { authorizeNativeDial, recheckNativeDial, type NativeDialDeps, type Nativ
 import { vmReceiverPeers, type VmReceiverPeerTarget } from "./cloud-vm-receiver-peers.ts"
 import { cleanupRemovedMembers, revokeMemberCertsNow } from "./team-member-cleanup.ts"
 import { HostReplicaDrops, hostsLeavingOwner } from "./team-host-replica-drop.ts"
-import { PersonalTenantSolo, personalTenantStep } from "./team-vm-api-personal-read.ts"
 
 /** TeamDO: membership cache and the account directory of hosts (U2). */
 export type { SignInRules } from "./team-sign-in-rules.ts"
 /** The principal of the plain member view in event effects (no user: no own devices). */
 const MEMBER_VIEW: Principal = { identity: "view:member", kind: "session" }
-
 
 export class TeamDO extends OwnerDO<TeamState> {
   constructor(ctx: DurableObjectState, raw: RawEnv) {
@@ -215,12 +214,9 @@ export class TeamDO extends OwnerDO<TeamState> {
     const mirror = this.env.TEAM_DO.get(this.env.TEAM_DO.idFromName(canonical))
     const status = await personalTenantStep(entity, "mirrorState", () => mirror.vmApiTenantState(canonical))
     if (status !== "unknown" && status !== "active") return null
-    // Solo membership is re-read (briefly cached), not trusted from provisioning: anyone added to the
-    // tenant's Stack team could otherwise reach the owner's personal VMs through the VM API.
-    return (await personalTenantStep(entity, "stackMembers", () => this.personalSolo.check(target.tenant, intent.marker.stack_user))) ? target : null
+    return (await personalTenantStep(entity, "stackMembers", () => this.personalSolo.solo(target.tenant, intent.marker.stack_user))) ? target : null
   }
 
-  /** Solo membership of a personal tenant, re-read through Stack (briefly cached, one read per burst). */
   private readonly personalSolo = new PersonalTenantSolo(() => this.personalStack ?? personalTenantStack(this.env))
 
   private readonly personalTenantStore = new PersonalTenantStore(this.sqlStore)

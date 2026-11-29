@@ -1,6 +1,7 @@
-// TeamDO.vmApiTenant's personal-tenant reads: the step timer and the solo-membership check (split from team-do.ts).
 import type { PersonalTenantStack } from "./team-vm-api-personal-stack.ts"
 
+/** How long one confirmed solo-membership read of a personal VM tenant is reused. */
+const PERSONAL_SOLO_CACHE_MS = 30_000
 /**
  * A personal tenant read's inner step slower than this is logged by name. cmux-platform gives the whole read 10 s
  * (OwnerRpc.ts TEAM_TENANT_READ_TIMEOUT_MS) and answers "TeamDO's tenant read did not answer" past it, which never
@@ -9,8 +10,10 @@ import type { PersonalTenantStack } from "./team-vm-api-personal-stack.ts"
  */
 const PERSONAL_TENANT_STEP_SLOW_MS = 2_000
 
+export type PersonalTenantStep = "stackUser" | "mirrorState" | "stackMembers"
+
 /** One inner step of a personal tenant read: a throw or a slow answer is logged with its step and time, then kept. */
-export async function personalTenantStep<T>(team: string, step: "stackUser" | "mirrorState" | "stackMembers", read: () => Promise<T>): Promise<T> {
+export const personalTenantStep = async <T>(team: string, step: PersonalTenantStep, read: () => Promise<T>): Promise<T> => {
   const startedAt = Date.now()
   try {
     const answer = await read()
@@ -23,20 +26,17 @@ export async function personalTenantStep<T>(team: string, step: "stackUser" | "m
   }
 }
 
-/** How long one confirmed solo-membership read of a personal VM tenant is reused. */
-const PERSONAL_SOLO_CACHE_MS = 30_000
-
 /**
- * Whether `stackUser` is the only member of the tenant's Stack team. Re-read (briefly cached), not trusted from
- * provisioning: anyone added to the tenant's Stack team could otherwise reach the owner's personal VMs.
+ * Whether a personal tenant's Stack team still has the owner as its only member. Solo membership is re-read (briefly
+ * cached), not trusted from provisioning: anyone added to the tenant's Stack team could otherwise reach the owner's
+ * personal VMs through the VM API. A burst of creates shares the one member-list read in flight, never a past answer.
  */
 export class PersonalTenantSolo {
   constructor(private readonly stackOf: () => PersonalTenantStack | undefined) {}
   checked: { readonly key: string; readonly at: number } | undefined
-  /** The member-list read in flight, by key: a burst of creates shares one Stack call, and never a past answer. */
   private reading: { readonly key: string; readonly answer: Promise<boolean> } | undefined
 
-  async check(tenant: string, stackUser: string): Promise<boolean> {
+  async solo(tenant: string, stackUser: string): Promise<boolean> {
     const key = `${tenant}\n${stackUser}`, now = Date.now()
     if (this.checked?.key === key && now - this.checked.at < PERSONAL_SOLO_CACHE_MS) return true
     this.checked = undefined
