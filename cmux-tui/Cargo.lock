@@ -3015,6 +3015,7 @@ dependencies = [
 name = "cmux-rd-proto"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "proptest",
  "serde",
  "serde_json",
@@ -4372,19 +4373,29 @@ dependencies = [
  "async-trait",
  "axum",
  "base64",
+ "bytes",
  "chrono",
  "cmux-egress",
  "cmux-process",
  "cmux-scope",
  "cmux-tui-machine-protocol",
+ "cmux-vault-egress",
+ "futures-util",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "libc",
+ "rcgen",
  "reqwest",
  "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tokio",
+ "tokio-rustls",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
