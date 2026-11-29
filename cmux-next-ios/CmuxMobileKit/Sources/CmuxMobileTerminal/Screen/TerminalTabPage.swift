@@ -149,6 +149,9 @@ public struct TerminalTabPage: View {
                                             heldFrame: model.coldFrame != nil)
                 let stage = cover ? TerminalLoadWatch.stage(model.connectionState, waited: coverOverdue ? TerminalLoadWatch.bound : .zero)
                     : .loading
+                // A saved copy (the Mac's screen text or the page's last still) stays up past the
+                // bound; the title pill says the Mac is offline and how old it is.
+                let hasSavedCopy = model.cardScreenText?.isEmpty == false || model.coldFrame != nil
                 Group {
                     if cover {
                         // One view from connecting to live (R2-5): a tab back from the warm
@@ -156,18 +159,23 @@ public struct TerminalTabPage: View {
                         // frame stays until the live rows are drawn, then goes in one frame: a
                         // cut, never a fade over live rows at other positions (R3-4). A warm
                         // surface keeps its own rows: only a kept frame goes over them. Its rows
-                        // are laid out for the page as it is now (keyboard up or down). Past its
-                        // bound it draws no gray bars: words and Retry instead.
-                        TerminalConnectingView(topInset: insets.top, lastFrame: model.coldFrame,
-                                               showsPlaceholder: !warm && stage == .loading,
+                        // are laid out for the page as it is now (keyboard up or down).
+                        // This draws the Mac's screen text, else the page's last still, and keeps
+                        // drawing it past the bound (Leo, 2026-11-25: "be able to still like
+                        // interact with the rest of the app with that saved copy"). Only with no
+                        // saved copy at all does the page, past its bound, draw no gray bars:
+                        // words and Retry instead.
+                        TerminalConnectingView(topInset: insets.top,
+                                               lastFrame: model.cardScreenText == nil ? model.coldFrame : nil,
+                                               showsPlaceholder: !warm && (stage == .loading || hasSavedCopy),
                                                screenText: model.cardScreenText,
                                                rowsLift: rowsLift)
                             .ignoresSafeArea()
                             .padding(.bottom, insets.bottom)
                             .transition(.identity)
                             .placeholderBound("terminal.page.connecting", .milliseconds(2000))
-                        if stage == .stalled {
-                            TerminalLoadStalledPanel(state: model.connectionState) { retryAttach() }
+                        if stage == .stalled, !hasSavedCopy {
+                            TerminalLoadStalledPanel(state: model.connectionState, linkStatus: model.linkStatus?()) { retryAttach() }
                                 .padding(.top, insets.top)
                                 .padding(.bottom, insets.bottom + rowsLift)
                         }
@@ -228,10 +236,14 @@ extension TerminalTabPage {
 public struct TerminalTabCard: View {
     let model: TerminalModel
     let insets: EdgeInsets
+    /// A picture of the tab from elsewhere (the Mac's thumbnail, kept across launches), drawn in place
+    /// of the labeled placeholder: a card never blanks while any picture of its tab is known.
+    let fallback: UIImage?
 
-    public init(model: TerminalModel, insets: EdgeInsets) {
+    public init(model: TerminalModel, insets: EdgeInsets, fallback: UIImage? = nil) {
         self.model = model
         self.insets = insets
+        self.fallback = fallback
     }
 
     public var body: some View {
@@ -240,7 +252,7 @@ public struct TerminalTabCard: View {
         cardContent.accessibilityHidden(true)
     }
 
-    /// What the card draws.
+    /// What the card draws: also read by the UI tests' face probe (`TabCardFaceRecord`).
     public var content: TerminalCardContent {
         let started = model.controller?.started == true
         return TerminalCardContent.choose(sessionStarted: started,
@@ -285,20 +297,29 @@ public struct TerminalTabCard: View {
                         .opacity(content.isCurrent ? 1 : 0.55)
                     }
                 case .placeholder:
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("\(model.programName) — \(model.title)")
-                            .foregroundStyle(Color.white.opacity(0.45))
-                        HStack(spacing: 0) {
-                            Text("$ ")
-                            Rectangle().fill(Color.white.opacity(0.85)).frame(width: 8, height: 15)
+                    // A picture of the tab from elsewhere (the Mac's thumbnail) when there is one,
+                    // else the labeled placeholder.
+                    if let fallback {
+                        Image(uiImage: fallback).resizable().interpolation(.medium)
+                            .frame(width: geo.size.width, height: geo.size.width * fallback.size.height / max(1, fallback.size.width))
+                            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+                            .clipped()
+                    } else {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("\(model.programName) — \(model.title)")
+                                .foregroundStyle(Color.white.opacity(0.45))
+                            HStack(spacing: 0) {
+                                Text("$ ")
+                                Rectangle().fill(Color.white.opacity(0.85)).frame(width: 8, height: 15)
+                            }
                         }
+                        .font(.system(size: 13, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.9))
+                        .padding(.horizontal, 12)
+                        .padding(.top, insets.top + 8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .placeholderBound("tabgrid.terminal.placeholder", .milliseconds(1000))
                     }
-                    .font(.system(size: 13, design: .monospaced))
-                    .foregroundStyle(Color.white.opacity(0.9))
-                    .padding(.horizontal, 12)
-                    .padding(.top, insets.top + 8)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .placeholderBound("tabgrid.terminal.placeholder", .milliseconds(1000))
                 }
             }
         }
