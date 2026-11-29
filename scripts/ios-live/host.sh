@@ -697,7 +697,14 @@ except Exception: print(0)' "$root/state.json")" ;;
     echo "$ref" >"$tdir/ref"; echo "$owner" >"$tdir/owner"; now_ms >"$tdir/queued_ms"
     # Runs older than a day go (their evidence was fetched or is not wanted).
     find "$root/tests" -mindepth 1 -maxdepth 1 -type d -mtime +1 -exec rm -rf {} + 2>/dev/null || true
-    ( nohup bash "$self" _test-run "$tdir" </dev/null >"$tdir/run.log" 2>&1 & )
+    # Its own session (setsid, then a second fork), so the end of this reach session does not take it with it.
+    python3 -I -c 'import os, sys
+if os.fork(): sys.exit(0)
+os.setsid()
+if os.fork(): sys.exit(0)
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+os.dup2(os.open(os.devnull, os.O_RDONLY), 0); os.dup2(fd, 1); os.dup2(fd, 2)
+os.execvp("bash", ["bash"] + sys.argv[2:])' "$tdir/run.log" "$self" _test-run "$tdir"
     echo "$id" ;;
   _test-run)  # one test run at a time per slot (lease/test.lock), in $root/test-src with $root/test-dd
     tdir="${1:?}"

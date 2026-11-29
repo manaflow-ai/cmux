@@ -341,14 +341,14 @@ case "$cmd" in
       ref="$(git -C "$top" rev-parse HEAD)"
     fi
     if [[ -z "$ref" ]]; then tmp="$(mktemp)"; ref="$(make_patch "$tmp")"; [[ -s "$tmp" ]] || { rm -f "$tmp"; tmp=""; }; fi
-    id="$(host_sh ${tmp:+--patch "$tmp"} test-start "$owner" "$ref" "$@" | tail -n 1 | tr -d '[:space:]')" \
+    id="$(host_sh ${tmp:+--patch "$tmp"} test-start "$owner" "$ref" "$@" | grep . | tail -n 1 | tr -d '[:space:]')" \
       || { rm -f "${tmp:-/nonexistent}"; die "test-start failed on $host/${slot:-$person}"; }
     rm -f "${tmp:-/nonexistent}"
     [[ "$id" =~ ^[0-9TZ-]+$ ]] || die "test-start gave no run id ($id)"
     echo "ios-live: test $id on $host/${slot:-$person} at ${ref:0:12}${tmp:+ + your change}: $*"
     while :; do
       sleep "${IOS_LIVE_TEST_POLL:-20}"
-      st="$(host_sh test-status "$id" | tail -n 1)" || st="unreachable"
+      st="$(host_sh test-status "$id" | grep . | tail -n 1)" || st="unreachable"
       case "$st" in done*) break ;; esac
       # Hold the slot for as long as the run takes.
       host_sh lease beat "$owner" 30 >/dev/null 2>&1 || true
