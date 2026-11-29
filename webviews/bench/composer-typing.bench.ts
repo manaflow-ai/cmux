@@ -462,14 +462,10 @@ async function measure(
       debug.resetTyping();
       debug.renders();
     });
-    // The page's clock when the profile started: a long task the observer saw (`long`, the page's clock) maps into
-    // the profile's (µs from its startTime) to within the protocol's round trip, a few ms of a 50+ ms task.
-    let profiledAt = 0;
     if (PROFILE) {
       await cdp.send("Profiler.enable");
       await cdp.send("Profiler.setSamplingInterval", { interval: 100 });
       await cdp.send("Profiler.start");
-      profiledAt = await page.evaluate(() => performance.now());
     }
     // Stream mode: a reply streams in for the whole typing run (no scrolling), a tool call every 30 deltas.
     // Reply mode: one reply of `replyWords` words is on screen, and the same stream appends to it with no tool call
@@ -544,14 +540,6 @@ async function measure(
       const { profile } = (await cdp.send("Profiler.stop")) as { profile: CpuProfile };
       printProfile(length, profile);
       cpuProfile = profile;
-      // --tail-ms: each long task the observer saw, by the page's clock, so the one after the last key's paint (the
-      // trace's window ends there) is sliced too.
-      if (TAIL_MS > 0)
-        for (const task of long)
-          printProfileSlice(`${mode} ${rows}rows observer +${Math.round(task.at - since)}ms`, profile, {
-            start: profile.startTime + (task.at - profiledAt) * 1000,
-            end: profile.startTime + (task.at - profiledAt + task.ms) * 1000,
-          });
     }
     const { renders, typing } = (await page.evaluate(() => {
       const debug = (window as any).cmuxAcpmuxDebug;
@@ -570,7 +558,7 @@ async function measure(
       );
     }
     if (frameEvents) {
-      const { longTasks } = reportFrames(`${mode}-typing ${rows}rows`, frameEvents, mapUrl);
+      const { longTasks } = reportFrames(`${mode}-typing ${rows}rows`, frameEvents, mapUrl, TAIL_MS);
       // --profile --frames: each long task's own samples, the functions it spent its time in (inclusive and self).
       if (cpuProfile) for (const task of longTasks) printProfileSlice(`${mode} ${rows}rows`, cpuProfile, task);
     }
