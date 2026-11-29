@@ -79,6 +79,10 @@ impl Hub {
         if let Some(checkpoint) = self.fold_checkpoint(session, incarnation, settled) {
             let _ = self.save_adoption_checkpoint(session, checkpoint);
         }
+        // A long log's fold freed what it read; its pages go back once, not kept for reuse.
+        if settled > crate::hub::processes::FOLD_WINDOW {
+            crate::heap_return::return_freed();
+        }
     }
 
     /// [`Self::save_checkpoint_now`] for a live host at a turn's end, off the executor, so the
@@ -396,10 +400,17 @@ impl Hub {
             folded = folded.max(head.seq);
             true
         });
-        if bound.is_some() && kept.is_none() {
-            kept = Some((folded, None, folds.clone(), unstarted.clone()));
-        }
-        let (mut work, host_seq_at) = folds.work.finish(scanned.is_err());
+        // Kept at the end (the usual adoption: no record past the settled one): the folds move
+        // into the checkpoint and only the work fold, which `finish` takes, is copied. The
+        // whole copy (the subagent tree is MBs in a long chat) was the restart's peak.
+        let work_fold = if bound.is_some() && kept.is_none() {
+            let work_fold = folds.work.clone();
+            kept = Some((folded, None, folds, unstarted));
+            work_fold
+        } else {
+            folds.work
+        };
+        let (mut work, host_seq_at) = work_fold.finish(scanned.is_err());
         work.processes = resumed_processes;
         // A line cut short showed it: the whole records decide, as before.
         if let Some(seq) = host_seq_at
@@ -806,7 +817,7 @@ impl WorkFold {
             ("in", "tool_call" | "tool_call_update" | "plan")
                 if current && work.turn.is_some() && !subagents_own =>
             {
-                work.doing.note(&e.msg["params"]["update"]);
+                work.doing.note(&e.msg["params"]["update"], e.at);
             }
             ("in", "compaction") if current && work.turn.is_some() && !subagents_own => {
                 match e.msg.pointer("/params/update/state").and_then(Value::as_str) {
