@@ -441,6 +441,7 @@ export {
   appendThought,
 } from "./direct/toolItems";
 import { unknownParamRefused, withoutParam } from "./relaySkew";
+import { inputPending } from "./inputPending";
 export { permissionFromMessage, permissionDiffs, permissionPlan } from "./direct/permissions";
 export {
   queuedMessage,
@@ -1296,6 +1297,10 @@ export class AcpmuxDirectClient {
   private otherChatsLive?: (sessions: readonly AcpmuxSessionEntry[]) => boolean;
   /// Pending frame; one, cancelled on close.
   private frameRequest?: { cancel?: () => void };
+  /// Every event since the last snapshot only grew the streaming text (`emitInFrame`).
+  private frameStreamOnly = false;
+  /// The waiting snapshot already gave one frame to input; the next frame draws it (`emitInFrame`).
+  private frameYielded = false;
   private socket?: WebSocket;
   private browserIdentity?: BrowserDeviceIdentity;
   private browserDeviceReady = false;
@@ -8790,6 +8795,8 @@ export class AcpmuxDirectClient {
     if (!schedule) return this.emit(connection);
     const scheduled = this.frameSnapshot !== undefined;
     this.frameSnapshot = connection;
+    // Only the streaming text grew since the last snapshot: that frame may wait for a typed key.
+    this.frameStreamOnly = (scheduled ? this.frameStreamOnly : true) && streamGrew;
     // Hidden pages publish on visibility's first frame; no 50 ms timer or frame wakes the renderer.
     if (!pageShown()) {
       this.observeWorking();
@@ -8815,12 +8822,24 @@ export class AcpmuxDirectClient {
     if (scheduled || this.frameRequest) return;
     const request: { cancel?: () => void } = {};
     this.frameRequest = request;
-    request.cancel =
-      schedule(() => {
-        if (this.frameRequest === request) this.frameRequest = undefined;
-        const pending = this.frameSnapshot;
-        if (pending !== undefined && !this.closed) this.emit(pending);
-      }) ?? undefined;
+    const draw = () => {
+      // A frame whose snapshot only grows the streaming text gives way to a key or pointer event
+      // that waits or just ran: it draws in the next frame instead, so the key's own frame does not
+      // also re-render the whole pane and transcript for the stream (2.5 pane renders a key typed
+      // under a stream, none typed idle: bench/composer-typing.bench.ts --modes stream). Once in a
+      // row, so a stream under steady typing still draws every other frame; anything else (a row
+      // added, a turn's end, an ask) draws in its frame as before.
+      if (this.frameStreamOnly && !this.frameYielded && this.frameSnapshot !== undefined && inputPending()) {
+        this.frameYielded = true;
+        request.cancel = schedule(draw) ?? undefined;
+        return;
+      }
+      this.frameYielded = false;
+      if (this.frameRequest === request) this.frameRequest = undefined;
+      const pending = this.frameSnapshot;
+      if (pending !== undefined && !this.closed) this.emit(pending);
+    };
+    request.cancel = schedule(draw) ?? undefined;
   }
 
   /// Drawn tail's open turn awaits acpmux run status: same selection generation, no attach answer, no idle listing.
