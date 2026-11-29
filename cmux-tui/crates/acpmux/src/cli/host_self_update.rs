@@ -275,6 +275,7 @@ impl Source {
 }
 
 /// Which build a self-update follows and why the marker was not used.
+#[derive(Debug)]
 pub(super) struct Picked {
     pub(super) source: Source,
     /// Why the controller's marker was skipped, when the R2 channel decided.

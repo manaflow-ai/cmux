@@ -22,6 +22,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from datetime import datetime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, "scripts", "ci", "cmux-tui-point-channel.sh")
@@ -171,6 +172,14 @@ def commit_of(text):
         return None
 
 
+def same_instant(at, want):
+    """git 2.45+ prints a UTC committer time as "Z", older git as "+00:00"; both are the same instant."""
+    try:
+        return datetime.fromisoformat(str(at).replace("Z", "+00:00")) == datetime.fromisoformat(want)
+    except ValueError:
+        return False
+
+
 def main():
     # No pointer yet: the first write, which must not replace one another run wrote.
     result, after, uploads = run()
@@ -197,7 +206,7 @@ def main():
         result, after, _ = run(GITHUB_SHA=head, POINT_GIT_DIR=repo)
         timed = json.loads(after or "{}")
         _check(result.returncode == 0 and timed.get("commit") == head and
-               timed.get("committed_at") == "2026-11-29T04:10:00+00:00",
+               same_instant(timed.get("committed_at"), "2026-11-29T04:10:00+00:00"),
                f"the pointer carries the commit's committer time: {after} {result.stderr}")
 
     # An older commit: moved, by a swap on the bytes that were compared.
