@@ -433,9 +433,8 @@ impl Peer {
         Some((t.destination, t.port))
     }
 
-    /// Open a stream to the peer's WebSocket port: a channel of the host's master, else an
-    /// `ssh -W` stdio channel (`spawn_tunnel`). The WebSocket handshake itself says whether it
-    /// works.
+    /// Open a stream to the peer's WebSocket port (`spawn_tunnel`). The WebSocket handshake
+    /// itself says whether it works.
     pub(super) async fn open_tunnel(
         &self,
     ) -> Result<(crate::peer::carriers::BoxDuplex, u16, ssh_errors::Capture), String> {
@@ -458,13 +457,8 @@ impl Peer {
         Ok((stream, remote_port, errors))
     }
 
-    /// A stream to the peer's WebSocket port and what carries it, owned by the caller (it ends
-    /// when dropped). `open_tunnel` keeps the link's in `tunnel`; a path probe keeps its own.
-    ///
-    /// A loopback IPv4 port rides the host's master as a channel, with no ssh process of its own
-    /// (`peer_ssh_channel.rs`); anything else, or a master that cannot, is an `ssh -W` client. A
-    /// failed login gives no carrier and a stream that ends at once, with the login's stderr as
-    /// its failure class, so the caller reports it as it reports a failed `-W`.
+    /// A stream to the peer's WebSocket port and its carrier (a master channel, else `ssh -W`),
+    /// owned by the caller (it ends when dropped). `open_tunnel` keeps the link's in `tunnel`.
     #[allow(clippy::type_complexity)]
     pub(super) async fn spawn_tunnel(
         &self,
@@ -475,18 +469,8 @@ impl Peer {
         let (host, url_port) = self.ssh_parts().ok_or_else(|| "not an ssh peer".to_owned())?;
         let to = tunnel_target(url_port, *self.remote_listen.lock_or_recover());
         let remote_port = to.port();
-        if to.ip() == std::net::IpAddr::from([127, 0, 0, 1]) {
-            match self.open_channel(remote_port).await {
-                Some(wanted::ChannelOpened::Stream(carrier, stream, errors)) => {
-                    return Ok((Some(carrier), stream, remote_port, errors));
-                }
-                Some(wanted::ChannelOpened::LoginFailed(errors)) => {
-                    let ended: crate::peer::carriers::BoxDuplex =
-                        Box::new(tokio::io::join(tokio::io::empty(), tokio::io::sink()));
-                    return Ok((None, ended, remote_port, errors));
-                }
-                None => {}
-            }
+        if let Some((carrier, stream, errors)) = self.channel_tunnel(to).await {
+            return Ok((carrier, stream, remote_port, errors));
         }
         let mut command = self.ssh_command();
         command
