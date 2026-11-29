@@ -1,7 +1,7 @@
 #if DEBUG
 import AppKit
 import CmuxNextActions
-import enum CmuxNextDaemon.DaemonChurnFixture
+import struct CmuxNextDaemon.DaemonChurnFixture
 import CmuxNextDesign
 import CmuxNextRemote
 import CmuxNextSettings
