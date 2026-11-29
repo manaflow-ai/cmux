@@ -30,6 +30,31 @@ import { keyframeKinds } from "./keyframeKinds";
 
 export const PIN_LIVE_ATTR = "data-pin-live";
 
+/// Where this placement pass set each mounted row (tailGlide.ts `PlacedRows`: a row's top is its
+/// `offsetTop`, its height its own). The pass hands it over so taking the pin reads no layout: the
+/// rows were just written, and the first `offsetTop` after that laid the whole thread out again, once
+/// a streamed token (131 forced layouts in 15 s, bench/orchestrator-16.bench.ts ORCH_LAYOUT=1). Only
+/// for the pass it came with: a later draw (a glide's end) reads the page.
+export type PinPlaced = {
+  indexOf(id: string): number;
+  topAt(index: number): number;
+  heightAt(index: number): number;
+};
+
+/// A row's layout top and bottom in the thread: from the pass's placement when it holds the row,
+/// rounded as the page rounds `offsetTop` and `offsetHeight` (so the two readings compare equal);
+/// else read from the page.
+function boxOf(row: HTMLElement, placed?: PinPlaced): { top: number; height: number } {
+  const id = placed ? row.dataset.rowId : undefined;
+  const index = id !== undefined ? placed!.indexOf(id) : -1;
+  if (index >= 0) {
+    const at = placed!.topAt(index);
+    const top = Math.round(at);
+    return { top, height: Math.round(at + placed!.heightAt(index)) - top };
+  }
+  return { top: row.offsetTop, height: row.offsetHeight };
+}
+
 type Pinned = {
   live: HTMLElement;
   /// The rows over the live line read so far (`reachAbove`), nearest first, with their layout bottoms:
@@ -94,20 +119,23 @@ function rowsAbove(live: HTMLElement, reach: number): { row: HTMLElement; bottom
 }
 
 /// Whether the nearest row over `live` is the one `rows` was taken under, ending where it did. O(1).
-function sameAbove(rows: Pinned, live: HTMLElement): boolean {
+function sameAbove(rows: Pinned, live: HTMLElement, placed?: PinPlaced): boolean {
   let at = live.previousElementSibling;
   while (at && !(at instanceof HTMLElement && at.classList.contains("acpmux-row"))) at = at.previousElementSibling;
   if (at !== rows.first) return false;
-  return !at || (at as HTMLElement).offsetTop + (at as HTMLElement).offsetHeight === rows.firstBottom;
+  if (!at) return true;
+  const box = boxOf(at as HTMLElement, placed);
+  return box.top + box.height === rows.firstBottom;
 }
 
 /// The row over `from` (it, or its nearest earlier sibling row) as the next one `reachAbove` reads.
-function stepUp(rows: Pinned, from: Element | null): void {
+function stepUp(rows: Pinned, from: Element | null, placed?: PinPlaced): void {
   for (let at = from; at; at = at.previousElementSibling)
     if (at instanceof HTMLElement && at.classList.contains("acpmux-row")) {
+      const box = boxOf(at, placed);
       rows.next = at;
-      rows.nextHeight = at.offsetHeight;
-      rows.nextBottom = at.offsetTop + rows.nextHeight;
+      rows.nextHeight = box.height;
+      rows.nextBottom = box.top + box.height;
       return;
     }
   rows.next = null;
@@ -118,12 +146,12 @@ function stepUp(rows: Pinned, from: Element | null): void {
 /// row in view. A streamed token holds the line back by a line at most, so a pass reads a row or two;
 /// a pass over 60 rows in view read all 60, 3 layout reads each (Leo, 2026-11-04: "never ...
 /// acceptable ... linear time growth degradation").
-function reachAbove(rows: Pinned, px: number): void {
+function reachAbove(rows: Pinned, px: number, placed?: PinPlaced): void {
   const floor = rows.top - Math.min(Math.max(px, 0), rows.reach);
   while (rows.next && rows.nextBottom >= floor) {
     const row = rows.next;
     const [bottom, height] = [rows.nextBottom, rows.nextHeight];
-    stepUp(rows, row.previousElementSibling);
+    stepUp(rows, row.previousElementSibling, placed);
     if (height > 0 && !rows.listed.has(row)) {
       rows.above.push({ row, bottom });
       rows.listed.add(row);
@@ -183,7 +211,7 @@ function playingOn(thread: HTMLElement, rows: Pinned): Map<Element, Animation[]>
 /// Draws the pinned live line of `thread` against the thread's offset `x`: the chase's frame calls
 /// it with the thread's translate. Each row over it is clipped where it would pass the line's drawn
 /// top. Nothing pinned: nothing drawn.
-export function drawPinned(thread: HTMLElement, x: number): void {
+export function drawPinned(thread: HTMLElement, x: number, placed?: PinPlaced): void {
   const rows = pinned.get(thread);
   if (!rows || rows.held) return;
   rows.cap = Math.max(0, Math.min(rows.cap, x));
@@ -192,7 +220,7 @@ export function drawPinned(thread: HTMLElement, x: number): void {
   const held = x - rows.cap;
   // Read every gliding offset before changing any row's translate or clip: first the rows the held
   // place reaches, then any row farther up that a glide draws down.
-  reachAbove(rows, held);
+  reachAbove(rows, held, placed);
   const playing = playingOn(thread, rows);
   const above = rows.above.map(({ row, bottom }) => {
     const own = playing.get(row) ?? NONE;
@@ -233,8 +261,9 @@ export function pinnedLiveRow(thread: HTMLElement | null): HTMLElement | undefin
 }
 
 /// A placement pass started or retargeted tail glides after taking the pin: update its clips before paint.
-export function refreshPinned(thread: HTMLElement | null): void {
-  if (thread) drawPinned(thread, threadY(thread));
+/// `placed`: that pass's placement (`PinPlaced`), never an earlier one's.
+export function refreshPinned(thread: HTMLElement | null, placed?: PinPlaced): void {
+  if (thread) drawPinned(thread, threadY(thread), placed);
 }
 
 /// The placement pass begins: what the pin holds the line back by now is what the reader sees. A
@@ -270,7 +299,12 @@ function translatingOf(animations: readonly Animation[]): Animation[] {
 /// `hold`: the reader took the view. What the pin draws holds where it is (as the chase and the row
 /// glides hold, tailGlide `hold`), never played home under the reader's own scroll; the pin draws on
 /// once the view follows again.
-export function pinLiveLine(thread: HTMLElement | null, pin: boolean, hold = false): PinCarry | undefined {
+export function pinLiveLine(
+  thread: HTMLElement | null,
+  pin: boolean,
+  hold = false,
+  placed?: PinPlaced,
+): PinCarry | undefined {
   if (!thread) return undefined;
   const was = pinned.get(thread);
   if (was && !pin && hold && was.live.isConnected) {
@@ -287,12 +321,12 @@ export function pinLiveLine(thread: HTMLElement | null, pin: boolean, hold = fal
   const live = found && (was?.live === found || !moving(found)) ? found : null;
   if (live) {
     const x = threadY(thread);
-    const top = live.offsetTop;
+    const top = boxOf(live, placed).top;
     // A streamed token that leaves the line where it was, under the same row, keeps the pin: its rows
     // read, its translate and clips as drawn. Taken again each pass, every token cleared the line's
     // translate and each clip and the pass wrote them back (two style changes a row), re-read the row
     // over it and queried the thread for the line (bench/transcript-replay.bench.ts, token).
-    if (was && was.live === live && was.top === top && sameAbove(was, live)) {
+    if (was && was.live === live && was.top === top && sameAbove(was, live, placed)) {
       // Its attribute is on since it was taken (cleared only with the pin).
       was.held = undefined;
       return undefined;
@@ -319,7 +353,7 @@ export function pinLiveLine(thread: HTMLElement | null, pin: boolean, hold = fal
       first: null,
       firstBottom: 0,
     };
-    stepUp(rows, live.previousElementSibling);
+    stepUp(rows, live.previousElementSibling, placed);
     rows.first = rows.next;
     rows.firstBottom = rows.nextBottom;
     pinned.set(thread, rows);
