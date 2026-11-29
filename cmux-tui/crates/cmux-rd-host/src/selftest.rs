@@ -125,6 +125,11 @@ pub fn run(opts: &Opts) -> Res<()> {
     let (mut encode_ms, mut convert_ms, mut sizes) = (Vec::new(), Vec::new(), Vec::new());
     let (mut idrs, mut empty) = (0usize, 0usize);
     let mut structure_ok = true;
+    let rewarm_ms: Option<u64> = std::env::var("CMUX_RD_VT_REWARM_IDLE_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0);
+    let (mut scratch, mut rewarm_frames, mut rewarm_encode_ms) = (Vec::new(), 0usize, Vec::new());
     for i in 0..frames {
         let (dx, dy, dw, dh) = match workload.as_str() {
             "text" => {
@@ -138,7 +143,29 @@ pub fn run(opts: &Opts) -> Res<()> {
             }
         };
         if gap_ms > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(gap_ms));
+            // With CMUX_RD_VT_REWARM_IDLE_MS, the gap is slept in slices of the threshold and the
+            // encoder asked to re-warm after each, as a media loop would while the screen is
+            // still; the repeats are timed apart from the presses.
+            let gap = std::time::Duration::from_millis(gap_ms);
+            let start = std::time::Instant::now();
+            match rewarm_ms {
+                Some(slice) if i > 0 => loop {
+                    let left = gap.saturating_sub(start.elapsed());
+                    if left.is_zero() {
+                        break;
+                    }
+                    std::thread::sleep(left.min(std::time::Duration::from_millis(slice)));
+                    if start.elapsed() >= gap {
+                        break;
+                    }
+                    let t0 = now_ns();
+                    if enc.rewarm_if_idle(&mut scratch)? {
+                        rewarm_frames += 1;
+                        rewarm_encode_ms.push((now_ns() - t0) as f64 / 1e6);
+                    }
+                },
+                _ => std::thread::sleep(gap),
+            }
         }
         let t0 = now_ns();
         bgrx_rect_to_i420(&bgrx[..dw * dh * 4], &mut converted, dx, dy, dw, dh, convert_threads);
@@ -174,6 +201,9 @@ pub fn run(opts: &Opts) -> Res<()> {
             "gap_ms": gap_ms,
             "power_efficient": std::env::var("CMUX_RD_VT_POWER_EFFICIENT").ok(),
             "keepwarm": std::env::var("CMUX_RD_VT_KEEPWARM").ok(),
+            "rewarm_idle_ms": std::env::var("CMUX_RD_VT_REWARM_IDLE_MS").ok(),
+            "rewarm_frames": rewarm_frames,
+            "rewarm_encode_ms": pct(&mut rewarm_encode_ms),
             "cores": std::thread::available_parallelism().map_or(1, |n| n.get()),
             "threads": threads,
             "convert_threads": convert_threads,

@@ -3046,6 +3046,23 @@ function shapeTurn(
   // The chat's last turn, ended, whose GitHub call found no connection for this chat: its footer
   // draws one Connect GitHub card (githubConnect.ts), gone once a prompt follows the turn.
   const githubConnect = offers ? githubConnectNeed(body) : undefined;
+  // A failed turn with nothing to fold still says how long it ran: "Failed after 6s" over its card,
+  // as a turn with work reads (Leo, 2026-11-29: "these failed things probably still need some kind
+  // of worked for otherwise the empty thing is weird"). The line holds nothing (`foldEmpty`), so it
+  // draws no chevron and opens to nothing (c-763204aef8). It takes the running header's id, so the
+  // "Working for" that stood there swaps its words in place at the end.
+  const failedTime = workedDurationMs ?? summary.durationMs;
+  if (isFailed(summary) && failedTime !== undefined && !shaped.some((row) => row.kind === WORKED))
+    shaped.unshift({
+      id: turnHeaderId(user.id),
+      version,
+      at: user.at,
+      kind: WORKED,
+      status: summary.status,
+      durationMs: failedTime,
+      foldEmpty: true,
+      workedAlone: true,
+    });
   shaped.push({
     ...summary,
     folded,
