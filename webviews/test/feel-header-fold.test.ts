@@ -50,6 +50,8 @@ await requireBrowserLane("feel-header-fold.test.ts", async () => {
     component: "header-fold",
     viewport: { width: 860, height: 420 },
     prepare: async (page) => {
+      page.on("pageerror", (error) => console.log(`[pageerror] ${error.stack ?? error.message}`));
+      page.on("console", (m) => m.type() === "error" && console.log(`[console.error] ${m.text().slice(0, 800)}`));
       await page.waitForSelector(TOOLS);
     },
   });
@@ -59,7 +61,10 @@ await requireBrowserLane("feel-header-fold.test.ts", async () => {
     for (const width of widths) {
       // A dev-server reload mid-run (Vite re-optimizing a dependency) drops the pane for a moment:
       // wait for it to come back rather than fail the scenario on a missing element.
-      await page.waitForSelector(PANE);
+      if (!(await page.$(PANE))) {
+        const body = await page.evaluate(() => document.body.innerText.slice(0, 1500));
+        throw new Error(`the focused pane left the page at width ${width}: ${body}`);
+      }
       await page.evaluate(
         ({ pane, width }) => {
           const el = document.querySelector<HTMLElement>(pane);
