@@ -379,6 +379,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_GITHUB_PR_STATE, Request),
         untyped(method::MUX_GITHUB_PR_WAIT, Request),
         untyped(method::MUX_GITHUB_READ, Request),
+        untyped(method::MUX_GITHUB_WRITE, Request),
         untyped(method::MUX_WORKTREE_REPORT, Request),
         untyped(method::MUX_WORKTREE_CLEAN, Request),
         untyped(method::MUX_WORKTREE_RESTORE, Request),
@@ -417,6 +418,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_SCORECARD, Request),
         untyped(method::MUX_SCORECARD_REPLAY, Request),
         untyped(method::MUX_SESSION_FILES, Request),
+        untyped(method::MUX_LAST_REPLIES, Request),
         untyped(method::MUX_PAUSED_FILES, Request),
         request::<events::EventsParams, events::EventsResult>(method::MUX_EVENTS),
         keyed::<params::AttachmentParams>(method::MUX_ATTACHMENT, Request),
@@ -711,6 +713,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_CONSENT_SCREEN_AUTO, Request),
         untyped(method::MUX_MACHINE_ROUTES, Request),
         untyped(method::MUX_MACHINE_ROUTE_PROBE, Request),
+        untyped(method::MUX_MACHINE_ECHO, Request),
         untyped(method::MUX_SHARE_HOST_STATUS, Request),
         untyped(method::MUX_MACHINE_ENROLL, Request),
         untyped(method::MUX_MACHINE_JOIN_SSH, Request),
@@ -842,7 +845,8 @@ pub(crate) fn merge_mux_meta(v: &mut Value, fields: Value) {
     if !meta.is_object() {
         *meta = json!({});
     }
-    let mux = meta.as_object_mut().unwrap().entry("acpmux").or_insert_with(|| json!({}));
+    let Some(meta) = meta.as_object_mut() else { return };
+    let mux = meta.entry("acpmux").or_insert_with(|| json!({}));
     if !mux.is_object() {
         *mux = json!({});
     }

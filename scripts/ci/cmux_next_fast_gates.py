@@ -39,6 +39,9 @@ The gates, each the same invocation as its push-time job:
   protocol skew   scripts/ci/protocol_skew_check.py --base BASE --head MERGE: the merge's chat page, relay and
                   decoders against the base's and the shipped nightly's, both directions; fails on a refusal
                   that would stop a chat from opening (cmux#46563) and on a new decoder that refuses unknown fields
+  db expand/contract scripts/ci/db_expand_contract.py --base BASE --head MERGE: a new web/db or workers/cmux-vm
+                  migration declares `-- phase: expand|contract`; expand holds only additions, contract ships without
+                  the code change, and openapi.json drops only what the base already marked deprecated
   entry logs      scripts/ci/entry_logs.py check --base BASE --head MERGE: a frozen append-only log
                   (ENTRY_LOGS) grows only as one new file per entry in its directory, so two PRs never conflict on it
   huge files      scripts/ci/check_huge_files.py check --base BASE --head MERGE: no Swift or Rust source file in NOW's
@@ -507,6 +510,10 @@ def gates(repo: Path, base: str, merge: str, base_tree: Path, web: bool,
         ("webviews checks", [py, "scripts/ci/fast_gate_webviews_checks.py", "--base", base] if checks else None),
         # Every pull request: a page-only change can refuse an older relay as surely as a relay change (cmux#46563).
         ("protocol skew", [py, "scripts/ci/protocol_skew_check.py", "--base", base, "--head", merge]),
+        # Every pull request, git objects only: web/db and workers/cmux-vm migrations declare expand or contract, and a
+        # drop, rename or removed API field ships a release after the code that stopped using it (RFD draft
+        # persisted-format-migrations, Goal 3; the backend/db/migrations rule).
+        ("db expand/contract", [py, "-I", "scripts/ci/db_expand_contract.py", "--base", base, "--head", merge]),
         # Every pull request, git objects only: a frozen append-only log grows only as files in its entry directory.
         ("entry logs", [py, "-I", "scripts/ci/entry_logs.py", "check", "--base", base, "--head", merge]),
         # Every pull request, git objects only: no Swift or Rust source file newly over 100,000 bytes, none over it grows.

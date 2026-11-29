@@ -723,7 +723,7 @@ async fn a_local_claude_chat_can_switch_to_a_setup_token() {
     // A file reference, so the restart onto it resolves on any test host (a Keychain item would not).
     let token = root.path().join("setup-token");
     std::fs::write(&token, "sk-ant-oat01-fixture\n").unwrap();
-    crate::router_socket::owner_only(&token);
+    crate::private_file::owner_only(&token);
     let reference = format!("file:{}", token.display());
     let id = routes::add_claude_token(dir.as_deref(), &reference, None).unwrap().id;
     let req = || NewRequest { cwd: Some(root.path().to_owned()), ..NewRequest::default() };

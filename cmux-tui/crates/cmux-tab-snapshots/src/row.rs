@@ -3,6 +3,7 @@
 use crate::hash::{BlobHash, Mime};
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize, Serializer};
+use std::collections::HashMap;
 
 /// What a tab shows. Serialized lowercase. A kind this build does not know
 /// decodes to [`Kind::Other`], so an old phone keeps working with a new Mac.
@@ -255,14 +256,28 @@ impl RowPatch {
 /// Puts `rows` in `order`: the listed tabs first, in the listed order, then
 /// every unlisted tab in its old relative order. Unknown and repeated ids
 /// in `order` are ignored. Returns true when the order changed.
+///
+/// Linear in `rows` plus `order` (RFD 0189): each listed id is one hash
+/// lookup, not a scan of the rows. Rows sharing an id are taken first to
+/// last, as the scan took them.
 pub fn reorder<S: AsRef<str>>(rows: &mut Vec<Row>, order: &[S]) -> bool {
     let mut pending: Vec<Option<Row>> = std::mem::take(rows).into_iter().map(Some).collect();
     let before: Vec<String> = pending.iter().flatten().map(|r| r.tab_id.clone()).collect();
+    // The first untaken row of each id, and for each row the next row with
+    // its id.
+    let mut first: HashMap<&str, usize> = HashMap::with_capacity(before.len());
+    let mut next_same: Vec<Option<usize>> = vec![None; before.len()];
+    for (i, id) in before.iter().enumerate().rev() {
+        next_same[i] = first.insert(id.as_str(), i);
+    }
     let mut out = Vec::with_capacity(pending.len());
     for id in order {
-        let id = id.as_ref();
-        let slot = pending.iter_mut().find(|r| r.as_ref().is_some_and(|r| r.tab_id == id));
-        if let Some(row) = slot.and_then(Option::take) {
+        let Some(i) = first.get(id.as_ref()).copied() else { continue };
+        match next_same[i] {
+            Some(next) => first.insert(before[i].as_str(), next),
+            None => first.remove(id.as_ref()),
+        };
+        if let Some(row) = pending[i].take() {
             out.push(row);
         }
     }
@@ -271,3 +286,7 @@ pub fn reorder<S: AsRef<str>>(rows: &mut Vec<Row>, order: &[S]) -> bool {
     *rows = out;
     changed
 }
+
+#[cfg(test)]
+#[path = "row_tests.rs"]
+mod tests;
