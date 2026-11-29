@@ -29,7 +29,7 @@ test("the chat surface waits for a transcript scroller the pane draws", () => {
   const dir = "src/agent-session/acpmux/conversation";
   const drawers = fs
     .readdirSync(path.join(webviews, dir))
-    .filter((file) => /\.tsx$/.test(file) && !/\.(test|gallery)\.tsx$/.test(file))
+    .filter((file) => file.endsWith(".tsx") && !/\.(test|gallery)\.tsx$/.test(file))
     .filter((file) => drawn.test(read(`${dir}/${file}`)));
   expect(drawers).not.toEqual([]);
 });
