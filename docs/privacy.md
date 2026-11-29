@@ -277,7 +277,6 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `nytimes.com` | opens | a site the address bar suggests before it is in your history |
 | `ollama.com` | opens | a provider's download page, opened from Settings |
 | `openai.com` | opens | a site the address bar suggests before it is in your history |
-| `auth.openai.com` | opens | OpenAI sign-in, opened when you sign Codex in |
 | `developers.openai.com` | opens | setup docs for an agent, opened from onboarding |
 | `platform.openai.com` | opens | a page to get an API key, opened from Settings |
 | `www.qwant.com` | opens | a search engine, when you search with it |
