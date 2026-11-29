@@ -401,6 +401,22 @@ def pkt_summary(frame, ifname):
     return "%s %s>%s len %d %s" % (name, src, dst, len(b), ifname)
 
 
+def port_procs():
+    """Local port -> process for every TCP/UDP socket, so a packet's sender is named (run 46219768674 #0: an
+    outbound 443 send to a Cloudflare address quiet() had not closed, from a process the sniffer could not name)."""
+    out = {}
+    _, so, _ = sh(["ss", "-H", "-tuanp"], timeout=3)
+    for line in so.splitlines():
+        f = line.split()
+        if len(f) < 6 or "users:" not in line:
+            continue
+        port = f[4].rpartition(":")[2]
+        name = line[line.index("users:"):].split('"')
+        if len(name) > 1 and port.isdigit():
+            out.setdefault(port, name[1])
+    return out
+
+
 def sniff(directory):
     """Root, beside the probe: every packet in and out (AF_PACKET), and on a tick gap (the guest ran again) the
     first packets after the resume in the kernel's order, to sniff.log. A Freestyle VM wakes on any inbound packet
@@ -425,7 +441,7 @@ def sniff(directory):
             if pending is not None:
                 pending[2].append([w - pending[0], direction, pkt_summary(frame, addr[0])])
         if pending is not None and (len(pending[2]) >= 40 or w - pending[0] > 3000):
-            log.write(json.dumps({"resumed_wall": pending[0], "gap_ms": pending[1], "pkts": pending[2]}) + "\n")
+            log.write(json.dumps({"resumed_wall": pending[0], "gap_ms": pending[1], "pkts": pending[2], "procs": port_procs()}) + "\n")
             pending = None
             lw = now_ms()
 
@@ -448,8 +464,9 @@ def unquiet():
 
 
 def quiet(nethost):
-    """Closes cmux-tui's outbound 443 links (its relay) and rejects reconnects to those peers until unquiet(), so a
-    pause can hold with no peer able to send the machine a packet; the API host the probe uses stays open."""
+    """Rejects every new outbound TCP 443 connection except to the API host the probe uses, and closes the open
+    ones, until unquiet(); so a pause can hold with no peer able to send the machine a packet. Run 46219768674
+    closed only cmux-tui's flows and the guest opened 443 to other Cloudflare addresses within the hold."""
     import socket as so
     keep = set()
     try:
@@ -458,22 +475,23 @@ def quiet(nethost):
         pass
     unquiet()
     _, out, _ = sh(["ss", "-H", "-tnp", "state", "established"], timeout=5)
-    peers = set()
+    closed = []
     for line in out.splitlines():
-        if "cmux-tui" not in line:
-            continue
         f = line.split()
         if len(f) < 4:
             continue
         host, _, port = f[3].rpartition(":")
         host = host.strip("[]")
         if port == "443" and host not in keep:
-            peers.add(host)
-    for h in sorted(peers):
-        tool = "ip6tables" if ":" in h else "iptables"
-        sh([tool, "-I", "OUTPUT", "-d", h, "-p", "tcp", "--dport", "443", "-m", "comment", "--comment", QUIET_TAG, "-j", "REJECT"], timeout=5)
-        sh(["ss", "-K", "dst", h, "dport", "=", ":443"], timeout=5)
-    return sorted(peers)
+            who = line[line.index("users:"):].split('"')[1] if "users:" in line else "?"
+            closed.append(host + " " + who)
+    for tool, fam in (("iptables", 4), ("ip6tables", 6)):
+        for h in sorted(k for k in keep if (":" in k) == (fam == 6)):
+            sh([tool, "-I", "OUTPUT", "-d", h, "-p", "tcp", "--dport", "443", "-m", "comment", "--comment", QUIET_TAG, "-j", "ACCEPT"], timeout=5)
+        sh([tool, "-A", "OUTPUT", "-p", "tcp", "--dport", "443", "-m", "conntrack", "--ctstate", "NEW", "-m", "comment", "--comment", QUIET_TAG, "-j", "REJECT"], timeout=5)
+    for c in closed:
+        sh(["ss", "-K", "dst", c.split()[0], "dport", "=", ":443"], timeout=5)
+    return sorted(set(closed))
 
 
 def run(directory):

@@ -1,5 +1,25 @@
 import { expect, test } from "bun:test";
-import { acceptance, causeOf, timingInvalid, pauseHeld, streakStop, IDLE_STREAK, earlyResume, pauseWithReconciliation, phasesOf, restoreParts, restoreSplit, runWakeEcho, settle, startWithRetry, summarize, wakeEchoMarkdown, runnerNow, type WakeCycle } from "./cloud-wake-echo.ts";
+import {
+  acceptance,
+  causeOf,
+  timingInvalid,
+  pauseHeld,
+  streakStop,
+  IDLE_STREAK,
+  earlyResume,
+  pauseWithReconciliation,
+  phasesOf,
+  restoreParts,
+  restoreSplit,
+  runWakeEcho,
+  settle,
+  startWithRetry,
+  summarize,
+  wakeEchoMarkdown,
+  runnerNow,
+  type WakeCycle,
+  senderOf,
+} from "./cloud-wake-echo.ts";
 
 const cycle = (i: number, ok: boolean, marks: WakeCycle["marks_ms"]): WakeCycle => ({
   i, ok, error: ok ? "" : "boom", at: "", paused_ms: 1, answered_ms: 1, first_exec_ms: 1, offset_ms: 0, offset_rtt_ms: 1, offset_pre_ms: 0,
@@ -329,4 +349,10 @@ test("runnerNow only moves forward and sits on the epoch", () => {
   const b = runnerNow();
   expect(b).toBeGreaterThanOrEqual(a);
   expect(Math.abs(a - Date.now())).toBeLessThan(60_000);
+});
+
+test("senderOf names the process on an outbound packet's local port", () => {
+  expect(senderOf([3, "out", "tcp 169.254.77.2:34652>172.67.222.87:443 len 52 eth0"], { "34652": "cmux-tui" })).toBe(" (cmux-tui)");
+  expect(senderOf([3, "in", "tcp 172.67.222.87:443>169.254.77.2:34652 len 52 eth0"], { "34652": "cmux-tui" })).toBe("");
+  expect(senderOf([3, "out", "tcp 169.254.77.2:1>x:443"], undefined)).toBe("");
 });

@@ -180,6 +180,14 @@ export function streakStop(cycles: Pick<WakeCycle, "ok" | "error" | "guest">[], 
  */
 const signed = (ms: number) => `${ms >= 0 ? "+" : ""}${Math.round(ms)}`;
 
+/** The process on an outbound packet's local port ("out tcp 169.254.77.2:34652>..."), as the sniffer's ss read it. */
+export function senderOf(p: [number, string, string], procs?: Record<string, string>): string {
+  if (!procs || p[1] !== "out") return "";
+  const port = /:(\d+)>/.exec(p[2])?.[1];
+  const who = port ? procs[port] : undefined;
+  return who ? ` (${who})` : "";
+}
+
 export function pauseHeld(gapsLog: string, armedAt: number | null, minGapMs: number, at?: { offset: number; wakeAt: number }): string {
   if (armedAt === null) return "";
   const gaps: { resumed_wall: number; wall_gap: number; woke_by?: { peer?: string; proc?: string; rcv_after_resume_ms?: number }[] }[] = [];
@@ -192,7 +200,7 @@ export function pauseHeld(gapsLog: string, armedAt: number | null, minGapMs: num
   }
   if (gaps.some((g) => g.wall_gap >= minGapMs)) return "";
   // The sniffer's lines (sniff.log, root, beside the probe): the first packets after each resume, kernel order.
-  const sniffs: { resumed_wall: number; pkts: [number, string, string][] }[] = [];
+  const sniffs: { resumed_wall: number; pkts: [number, string, string][]; procs?: Record<string, string> }[] = [];
   for (const line of gapsLog.split("\n")) {
     if (!line.trim().startsWith("{")) continue;
     try {
@@ -214,7 +222,7 @@ export function pauseHeld(gapsLog: string, armedAt: number | null, minGapMs: num
   const firstOut = sn ? sn.pkts.findIndex((p) => p[1] === "out") : -1;
   const before = sn ? sn.pkts.slice(0, firstOut < 0 ? sn.pkts.length : firstOut).filter((p) => p[1] === "in") : [];
   const sniffed = sn
-    ? `; packets after the resume: ${before.length ? `in before any out: ${before.slice(0, 3).map((p) => p[2]).join(" | ")}` : "none in before the guest's first send"}; first: ${sn.pkts.slice(0, 4).map((p) => `${p[1]} ${p[2]}`).join(" | ") || "none in 3 s"}`
+    ? `; packets after the resume: ${before.length ? `in before any out: ${before.slice(0, 3).map((p) => p[2]).join(" | ")}` : "none in before the guest's first send"}; first: ${sn.pkts.slice(0, 4).map((p) => `${p[1]} ${p[2]}${senderOf(p, sn.procs)}`).join(" | ") || "none in 3 s"}`
     : "";
   return gaps.length
     ? `the pause did not hold: since the arm the guest's longest tick gap was ${longest} ms (${gaps.length} gaps)${where}, under the hold's ${minGapMs} ms${woke}${sniffed}`
@@ -414,7 +422,7 @@ export type WakeEchoDeps = {
   wake: (recordAttempt?: (attempt: StartAttempt) => void) => Promise<void | string[]>;
   status: (timeoutMs?: number) => Promise<string>;
   holdMs: number;
-  /** Diagnostic: close cmux-tui's outbound 443 links and reject reconnects while the machine sleeps (probe.py quiet). */
+  /** Diagnostic: close outbound 443 links and reject new ones but the API host's while the machine sleeps (probe.py quiet). */
   quiet?: boolean;
   deadlineAt?: number;
   failStreak?: number;
@@ -575,7 +583,7 @@ export async function runWakeEcho(d: WakeEchoDeps, n: number): Promise<WakeCycle
       if (d.quiet) {
         const q = await d.exec(`sudo -n python3 ${WAKE_DIR}/probe.py quiet ${d.netHost} 2>&1`, 30_000).catch((e) => ({ stdout: String(e), stderr: "" }));
         const peers = /@@quiet (\[.*\])/.exec(q.stdout)?.[1];
-        c.warnings.push(peers ? `quiet: cmux-tui 443 peers closed ${peers}` : `quiet failed: ${short(q.stdout)}`);
+        c.warnings.push(peers ? `quiet: new 443 rejected but the API host; closed ${peers}` : `quiet failed: ${short(q.stdout)}`);
       }
       const armedAtRaw = Number(/@@armed_at (\d+)/.exec(arm.stdout)?.[1]);
       const armedAt = Number.isFinite(armedAtRaw) && armedAtRaw > 0 ? armedAtRaw : null;
