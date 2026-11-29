@@ -1,8 +1,5 @@
-//! Part of `Hub`; see `hub/mod.rs`. Adopting agent hosts after a daemon
-//! restart or upgrade (plans/cmux-next/durable-sessions.md 2.5): reattach,
-//! resume the host's entries after the last one logged, wait until the
-//! replayed entries are in the log, then rebuild the turn and permission
-//! state that died with the previous daemon from that complete log.
+//! `Hub` (`hub/mod.rs`): host adoption after restart (plans/cmux-next/durable-sessions.md 2.5).
+//! Reattach, replay into the log, then rebuild turn and permission state.
 
 use super::full_access_bound::FullAccessEnd;
 use super::full_access_bound::OffLatch;
@@ -17,9 +14,8 @@ use futures_util::StreamExt;
 mod checkpoint;
 mod journal;
 
-/// How long adoption waits for the next replayed entry of one host to be logged before it recovers
-/// from the log as it is (`REPLAY_STALL`), and the most one host's replay may hold adoption and
-/// daemon startup (`REPLAY_CEILING`). A reattach's resend of unlogged answers waits the same.
+/// `REPLAY_STALL`: wait per replayed entry, then recover from the log;
+/// `REPLAY_CEILING`: one host's startup cap. Reattach resends too.
 use crate::agent::{REPLAY_CEILING, REPLAY_STALL};
 
 fn replay_stalls() -> bool {
@@ -36,107 +32,73 @@ fn replay_stalls() -> bool {
     }
 }
 
-/// What the session log says about the work in flight under one host
-/// incarnation when the previous controller stopped.
+/// Logged work in flight per host incarnation at last stop.
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct OpenWork {
-    /// `turn_started` without `turn_result`: (seq, turnId, promptId, prompt,
-    /// client, control; a Web steer's `turn_control` raises it).
+    /// Unended turn: (seq, turnId, promptId, prompt, client, control).
     turn: Option<(u64, String, String, String, String, Control)>,
     /// Whether the open turn was started by the Cloud mobile relay.
     cloud_mobile_turn: bool,
-    /// That turn's line on the summary (`turn_started` `promptLine`, `prompt_line.rs`); `None`
-    /// for an older record.
+    /// Summary line (`prompt_line.rs`); `None` if old.
     turn_line: Option<String>,
     turn_trigger: bool,
-    /// That turn went through the trust gate (`turn_started` `trustGate`; an older record's is
-    /// gated, the stricter): a continuation of it goes through it too (`auto_resume.rs`).
+    /// Trust-gated (`trustGate`; old records: yes); so are continuations (`auto_resume.rs`).
     turn_trust_gate: bool,
-    /// That turn was carried on from the turn before (`turn_started` `carried`,
-    /// `carried_turn.rs`): its prompt is the hub's own, and a steer is never it.
+    /// Carried (`carried`, `carried_turn.rs`): hub's prompt; never a steer.
     turn_carried: bool,
     /// The person's own prompt started this turn (`turn_started` `persons`).
     turn_persons: bool,
-    /// The last turn ended naming the turn it carried into (`turn_result` `carriedTo`), which
-    /// never logged its start: the restart came in between.
+    /// `carriedTo` turn whose start the restart kept unlogged.
     carry_next: Option<(String, Value)>,
-    /// A Web steer raised the turn the open one carried into, before the open one's end was
-    /// logged (`turn_control` for another turn): that turn is a Web turn (`carried_turn.rs`).
+    /// A Web steer raised the carried-into turn early: it is a Web turn (`carried_turn.rs`).
     next_raised: bool,
-    /// When that turn started and when its model last showed a sign of work
-    /// (`tap.rs` `logged_from_the_model`; 0 for none), Unix ms: the
-    /// recovered turn keeps its age and its stalled count (`stalled_turn.rs`).
+    /// Start, last model work (Unix ms; `tap.rs` `logged_from_the_model`), kept (`stalled_turn.rs`).
     turn_at: u64,
     heard_at: u64,
     /// That turn's tool calls with no end logged (`stalled_turn.rs`).
     open_tools: std::collections::HashSet<String>,
-    /// The `session/prompt` request id written to this host for that turn,
-    /// and its answer when it is already logged.
+    /// That turn's `session/prompt` id and logged answer.
     prompt_request: Option<Value>,
     prompt_response: Option<Value>,
-    /// The steers written into that turn (`_meta.steer`), by request id with
-    /// their logged answer. A Claude Code steer is answered `steered` at once
-    /// and the turn runs on; a codex-acp turn answers only its last prompt,
-    /// so a steer's answer can be the one that ends the turn
-    /// (`steer_end.rs`). Never the turn's own prompt (`prompt_request`).
+    /// Steers (`_meta.steer`) by request id, with answers. Claude Code answers `steered` at once;
+    /// codex-acp only its last prompt, so a steer may end the turn (`steer_end.rs`).
     steers: Vec<(Value, Option<Value>)>,
-    /// Of those, the hub's prompt id of each (`_meta.promptId`), by request id
-    /// (`Value::to_string`): one its agent answers `STEER_NO_TURN` goes back to the queue
-    /// (`unread_steer.rs`).
+    /// Prompt ids (`_meta.promptId`) per request; `STEER_NO_TURN` requeues (`unread_steer.rs`).
     steer_prompts: HashMap<String, String>,
-    /// Agent requests to this host with no logged answer: (id, method,
-    /// params, hostSeq).
+    /// Unanswered agent requests.
     requests: Vec<(Value, String, Option<Value>, Option<u64>)>,
-    /// `permission_request` records by agent request id: (permissionId,
-    /// request, logged decision when there is one).
+    /// Asks: (permissionId, request, logged decision).
     pub(super) permissions: HashMap<String, (String, Value, Option<Value>)>,
-    /// When each of those was first asked, and under which turn, by permissionId: the review
-    /// index takes them before the ask is reissued, so a restored ask keeps its age and turn.
+    /// First-ask time and turn by permissionId, so a reissued ask keeps its age and turn.
     pub(super) asked_at: HashMap<String, (u64, Option<String>)>,
-    /// Of those, the agent request ids whose logged decision an ancestor session gave
-    /// (`answeredBy.session`, `subsession_answer.rs`).
+    /// Asks an ancestor session answered (`subsession_answer.rs`).
     ancestor_answers: std::collections::HashSet<String>,
-    /// Of those asked (`permissions`), the agent request ids the agent withdrew, before or after
-    /// their logged decision: under MDM's off a withdrawn ancestor's answer is never asked again
-    /// (review 130 of #23322).
+    /// Withdrawn asks; MDM's off never re-asks a withdrawn ancestor answer (review 130 of #23322).
     withdrawn_asks: std::collections::HashSet<String>,
-    /// Agent request ids withdrawn before their permission request was
-    /// recorded. These are scoped to the adopted host incarnation.
+    /// Withdrawn before recorded; this incarnation only.
     pub(super) withdrawn: std::collections::HashSet<String>,
-    /// Permission records whose durable withdrawal has not yet been settled
-    /// with a `permission_decision` record.
+    /// Withdrawals without a `permission_decision` yet.
     pub(super) cancelled_permissions: std::collections::HashSet<String>,
-    /// The receipts of the fenced lines its host took (`QUEUED_METHOD`, protocol 3) that have
-    /// no receipt logged (`WRITTEN_METHOD`): its harness may not have them yet.
+    /// Queued fenced lines (`QUEUED_METHOD`, protocol 3) with no `WRITTEN_METHOD`.
     pub(super) unwritten: std::collections::BTreeSet<u64>,
-    /// `unwritten` proves nothing (fail closed): the log could not be read to its end, it has
-    /// no start of this incarnation, or one of those notes could not be read.
+    /// `unwritten` void: log or note unreadable, or no incarnation start.
     pub(super) receipts_unproven: bool,
-    /// Largest `hostSeq` logged under this incarnation. Every entry kind is
-    /// logged in entry order before its ack, so this is the logged prefix.
+    /// Max `hostSeq`; logged in order before ack, so the logged prefix.
     pub(super) last_host_seq: u64,
-    /// The remote floor's marks (`remote_floor.rs`): the turn it cancelled,
-    /// who started the last turn, and whether this harness process was given
-    /// a lasting grant ("allow always").
+    /// Floor marks (`remote_floor.rs`): cancelled turn, last starter, "allow always" grant.
     floor_cancelled: Option<String>,
     last_control: Option<Control>,
-    /// The paired device that drove the last Web turn (`turn_started`/`turn_control`
-    /// `device`), and the open turn's: a restart keeps the owner's own phone on the floor.
+    /// Last Web turn's and open turn's device: owner's phone stays on the floor.
     last_device: Option<String>,
     turn_device: Option<String>,
     harness_grant: bool,
-    /// A remote chain's Claude Code session whose current host has no
-    /// passed sandbox canary just before it started (`remote_sandbox.rs`).
+    /// Host lacked a sandbox canary at start (`remote_sandbox.rs`).
     unsandboxed: bool,
-    /// What that turn does, from its logged updates under this incarnation: its tool calls in
-    /// flight, its latest tool and its plan step (`hub/activity.rs`).
+    /// That turn's in-flight tools, latest tool, plan step (`hub/activity.rs`).
     doing: super::activity::TurnActivity,
-    /// Whether the adopted host's main Claude turn was compacting when the
-    /// previous controller stopped. Recovered from its logged `compaction`
-    /// updates so Stop keeps the prompt-first path after a restart.
+    /// Main Claude turn was compacting at stop (logged `compaction`); Stop stays prompt-first.
     compacting: bool,
-    /// The chat's process table as the adoption checkpoint keeps it (`journal.rs`
-    /// `keep_processes`): the adoption rebuilds the table from it (`recover_work`).
+    /// Checkpointed process table (`journal.rs` `keep_processes`) for `recover_work`.
     #[serde(skip)]
     pub(super) processes: Option<super::processes::SavedProcesses>,
 }
@@ -156,14 +118,12 @@ impl OpenWork {
 pub(super) struct HostRecords {
     /// Sessions whose agent host may still run (a live or unproven record).
     pub(super) live: std::collections::HashSet<String>,
-    /// Of those, the sessions whose record this build cannot read: what their host runs is not
-    /// known (#23322, review 69).
+    /// Unreadable records: host unknown (#23322, review 69).
     pub(super) unreadable: std::collections::HashSet<String>,
 }
 
 impl Hub {
-    /// Sessions whose agent host is still running, by session id. Read at
-    /// startup so their open turns are not marked lost.
+    /// Live-host sessions; startup keeps their turns.
     pub(super) fn live_host_sessions() -> std::collections::HashSet<String> {
         Self::read_live_host_sessions().unwrap_or_default()
     }
@@ -173,7 +133,7 @@ impl Hub {
         Self::read_host_records().map(|records| records.live)
     }
 
-    /// The host records as the full-access bound reads them, or `None` when they cannot be read.
+    /// Host records for the full-access bound.
     pub(super) fn read_host_records() -> Option<HostRecords> {
         let dir = agent_host::hosts_dir();
         let (good, bad) = agent_host::load_records(&dir).ok()?;
@@ -199,29 +159,23 @@ impl Hub {
         Some(HostRecords { live, unreadable })
     }
 
-    /// Reach `child`, this session's hosted agent, again over a new link when its link was lost
-    /// while its host lives (another owner took the host over, or the socket broke): at the reader's
-    /// notice (`Inbound::LinkBroken`) and when an answer was written to it (`respond_answer`), so
-    /// its open requests get their real answers (`ChildAgent::start_reader` keeps them for this).
-    /// Not under the spawn lock: a start holds that lock while it waits on one of those requests
-    /// (its `initialize`), which only this reattach answers. Two at once make one link
-    /// (`ChildAgent::reattach_if_lost`). Whether `child` is alive after it. False, and nothing
-    /// reached, for an agent that exited, whose host is dead (its live lock, bounded as `readopt`
-    /// waits for it), whose link broke because an entry could not be logged (`reach_broken_link`
-    /// retries that one with a backoff: a full disk must not loop here), that another agent took the session from,
-    /// or under MDM's off (an unheard agent ends then, `end_every_managed_full_access`).
+    /// Relink `child` (link lost, host alive) on `Inbound::LinkBroken` or `respond_answer`, so
+    /// open requests (`ChildAgent::start_reader` keeps them) get real answers. Not under the
+    /// spawn lock: a start holds it awaiting `initialize`, answered only here. Racers share one
+    /// link (`ChildAgent::reattach_if_lost`). Returns liveness; false if exited, host dead (bounded
+    /// as `readopt`), broken by a log failure (`reach_broken_link` backs off), session taken, or
+    /// MDM's off (`end_every_managed_full_access`).
     pub(super) async fn reach_lost_link(
         self: &Arc<Self>,
         session: &Arc<Session>,
         child: &Arc<ChildAgent>,
     ) -> bool {
-        // A reader that stopped on a socket that still looks open (an acknowledgement failed) is
-        // a lost link too: nothing reads its entries.
+        // A stopped reader on an open-looking socket is a lost link too.
         if child.is_alive().await && !child.is_stopped() {
             return true;
         }
         let Some(record) = child.host_record() else { return false };
-        // Ended or replaced on purpose (`ChildAgent::kill`, `terminate`, a failover): never woken.
+        // Ended on purpose (`kill`, failover): skip.
         if child.has_exited()
             || child.is_broken()
             || child.is_retired()
@@ -236,7 +190,7 @@ impl Hub {
         if !still_asked {
             return false;
         }
-        // The agent holder (`agent_host/custody.rs`): a dead host whose harness runs is replaced.
+        // Dead host swap: `agent_host/custody.rs`.
         #[cfg(unix)]
         if child.recover_host().await {
             return child.is_alive().await;
@@ -266,14 +220,10 @@ impl Hub {
         }
     }
 
-    /// Reach `child` again after its link broke on an entry the store could not log (a full disk,
-    /// F20): the reattach replays from the last logged entry, so the open turn gets its words and
-    /// its answer and the prompts queued behind it run. The next request cannot do it: it queues
-    /// behind that turn, which nothing else ends. While the store still cannot log, the replay
-    /// breaks the link again and this tries again after a backoff (250 ms doubling to 5 s), so a
-    /// full disk costs one connect and one failed write per try, never a loop. One per link
-    /// (`ChildAgent::claim_broken_retry`); it ends once the link reads clean, or the agent exits,
-    /// is replaced or ended, or the hub shuts down.
+    /// Relink `child` after a log failure (full disk, F20) broke its link; replay from the last
+    /// logged entry ends the open turn, which no new request can (it queues behind). Retries
+    /// back off 250 ms to 5 s, one connect per try. One per link (`ChildAgent::claim_broken_retry`),
+    /// until clean, the agent ends, or the hub shuts down.
     pub(super) async fn reach_broken_link(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -294,8 +244,7 @@ impl Hub {
                 || self.full_access_managed_off();
             if over || !child.is_broken() {
                 child.release_broken_retry();
-                // A break between the look and the release found this retry still claimed and
-                // started none: take it again.
+                // Lost a race to a break with none started: reclaim.
                 if over || !child.is_broken() || !child.claim_broken_retry() {
                     return;
                 }
@@ -321,30 +270,22 @@ impl Hub {
         }
     }
 
-    /// Adopt this session's running host again (its link was lost, or a
-    /// first adoption failed). Returns the adopted child.
+    /// Readopt the host (link lost or first try failed).
     pub(super) async fn readopt(
         self: &Arc<Self>,
         session: &Arc<Session>,
     ) -> Option<Arc<ChildAgent>> {
-        // A reader that stopped in this process: reconnect only. This process
-        // still holds the open requests, prompts and turn; recovery would
-        // handle them a second time.
+        // Local reader stopped: reconnect only, or recovery redoes held work.
         let current = session.child.lock().await.clone();
-        // MDM's off, read once for this re-adoption with the count of offs, so one pushed
-        // while it runs counts too (`OffLatch`, #23322 review 68).
+        // Off read once with its count (`OffLatch`, #23322 review 68).
         let off = self.off_latch();
-        // The link closed. Either the harness exited and its host is
-        // finishing (wait, bounded, for the host's lock to drop, then let the
-        // caller start a fresh agent), or the link alone was lost while the
-        // host lives on (another owner took it over and left): reconnect to
-        // it like a broken link, so the session is never locked.
+        // Link closed: harness exited (wait, bounded, for the host lock; caller starts fresh), or
+        // host lives: reconnect, so the session never locks.
         if let Some(child) =
             current.as_ref().filter(|c| c.host_record().is_some() && !c.is_broken())
             && let Some(record) = child.host_record()
         {
-            // The agent holder (`agent_host/custody.rs`): a dead host whose harness runs is
-            // replaced, and the agent is reached through the replacement.
+            // Dead host swap (`agent_host/custody.rs`), then reach the agent.
             #[cfg(unix)]
             if child.recover_host().await && child.is_alive().await {
                 return Some(child.clone());
@@ -384,10 +325,8 @@ impl Hub {
         let dir = agent_host::hosts_dir();
         let (good, _) = agent_host::load_records(&dir).ok()?;
         let (_, record) = good.into_iter().find(|(_, r)| r.session_id == session.id)?;
-        // A host that runs and was adopted before is slow on a loaded Mac, not wedged: a missed
-        // 5 s hello here ended a live agent and started a second one (cmuxterm-hq#5545). The
-        // cost: a truly wedged host holds this chat's spawn lock (its prompt, a mode change) and
-        // an MDM off's family gate for up to 30 s before it is ended.
+        // A loaded Mac's adopted host is slow, not wedged; 5 s killed a live agent
+        // (cmuxterm-hq#5545). A wedged one holds spawn lock and MDM gate up to 30 s.
         let adopted = agent_host::link::with_hello_budget(
             agent_host::link::ADOPT_HELLO_BUDGET,
             self.adopt_one(session, record, &off),
@@ -399,14 +338,9 @@ impl Hub {
         session.child.lock().await.clone().filter(|c| c.host_record().is_some())
     }
 
-    /// Ctrl-B of a chat whose agent runs in a host this daemon adopted or reached again
-    /// (`processes.rs`): what the host runs, whatever the config says now. A host that does not
-    /// answer goes by `kind`, its profile's; with no profile the chat keeps what it had.
-    ///
-    /// A host that answers after the budget (its answer sits behind the replay the inbound loop
-    /// drains, slow on a loaded Mac) decides it when the answer comes: until then the profile
-    /// does. Before, the late answer was dropped and a Claude Code chat whose profile no longer
-    /// says Claude Code hid Ctrl-B until its next prompt.
+    /// Ctrl-B for a chat on an adopted or reached host (`processes.rs`): what the host runs, not the
+    /// config. A silent host goes by its profile's `kind`; no profile keeps the old. A late answer
+    /// (behind the replay on a loaded Mac) decides on arrival; dropping it hid Ctrl-B.
     pub(super) async fn note_host_kind(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -430,9 +364,8 @@ impl Hub {
         session.backgrounds_work.store(moves, Ordering::SeqCst);
     }
 
-    /// [`Hub::note_host_kind`] for a host that answered after the budget: the answer, when it
-    /// comes, decides Ctrl-B while `child` is still the session's agent. Weak handles: a host
-    /// that never answers keeps neither alive, and its link's end drops the wait.
+    /// Late [`Hub::note_host_kind`]: sets Ctrl-B if `child` is still the agent. Weak handles;
+    /// link end drops the wait.
     fn learn_host_kind_late(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -450,17 +383,13 @@ impl Hub {
         });
     }
 
-    /// A reattached `child` under MDM's off (#23322, review 63): what its host kept while the link
-    /// was down is judged before the agent is handed out. The replay is waited for (bounded, as
-    /// adoption waits) and the session judged again from the log; an agent that runs in full
-    /// access, or whose replay did not complete, ends, and None is returned (the caller starts a
-    /// fresh agent, or refuses when the host did not end). Without MDM's off (`off`, the caller's
-    /// one read of it, with any off pushed since) it is handed out at once, and the next off judges
-    /// its replay: an earlier read of its log no longer holds (`FloorState::left_host_read`), and
-    /// until the replay is all in the log the agent counts as full access (review 1 of #26057).
-    /// The replay runs to what the host numbered before it handled this daemon's `Resume`, not to
-    /// its hello (`ChildAgent::learn_replay_end`, review 3); with MDM unset that is learned in the
-    /// background, and nothing waits on it.
+    /// A reattached `child` under MDM's off (#23322, review 63): the replay is awaited (bounded)
+    /// and the log judged again; full access or an incomplete replay ends it, returning None
+    /// (caller starts fresh, or refuses if the host lived). Without the off (`off`, plus offs
+    /// pushed since) it is handed out at once; the next off judges its replay
+    /// (`FloorState::left_host_read`), counting full access until all is logged (review 1 of
+    /// #26057). The replay ends before this daemon's `Resume`, not at the hello
+    /// (`ChildAgent::learn_replay_end`, review 3); with MDM unset, learned in the background.
     async fn judged_after_reattach(
         &self,
         session: &Arc<Session>,
@@ -468,7 +397,7 @@ impl Hub {
         off: &OffLatch,
     ) -> Option<Arc<ChildAgent>> {
         session.floor.left_host_read.store(false, Ordering::SeqCst);
-        // An agent that cannot keep the chat's policy is stopped, not reached (`policy_mode.rs`).
+        // Policy not kept: stop (`policy_mode.rs`).
         if self.refuse_unheld(session).await {
             return None;
         }
@@ -495,22 +424,16 @@ impl Hub {
         Self::live_host_sessions().contains(session_id)
     }
 
-    /// Whether the host records prove that no host for `session` runs. Records that cannot be
-    /// read prove nothing (review 66 of #23322).
+    /// Records prove no host runs; unread ones don't (#23322 review 66).
     pub(super) fn host_record_gone(session_id: &str) -> bool {
         Self::read_live_host_sessions().is_some_and(|live| !live.contains(session_id))
     }
 
-    /// Reattach every running agent host. Called once at daemon start,
-    /// before agents may spawn; a prompt to a kept session may still adopt
-    /// its host first (`readopt`).
+    /// At start, before spawns; a prompt may adopt a host first (`readopt`).
     pub async fn adopt_agent_hosts(self: &Arc<Self>) {
-        // MDM's off (start-mode.json, loaded with the hub), read once for this adoption with the
-        // count of offs, so one pushed while it runs counts too (`OffLatch`, #23322 review 68).
+        // MDM's off, read once with its push count (`OffLatch`, #23322 review 68).
         let off = self.off_latch();
-        // Debug builds only: `ACPMUX_TEST_ADOPT_HOLD_MS` holds adoption here, after it read MDM's
-        // off, so integration tests can push the off meanwhile. Bounded; release builds have no
-        // seam.
+        // Debug only: integration tests push the off during this bounded hold.
         #[cfg(debug_assertions)]
         if let Some(ms) =
             std::env::var("ACPMUX_TEST_ADOPT_HOLD_MS").ok().and_then(|v| v.parse::<u64>().ok())
@@ -529,10 +452,8 @@ impl Hub {
                 return;
             }
         };
-        // Each host has its own spawn lock, replay and recovery. A slow host must not hold
-        // every following chat behind its replay deadline. Keep at most eight in flight;
-        // this pass ends once the records are drained and owns no detached adoption tasks.
-        // A host that missed its hello is retried once below, after this pass.
+        // Per-host locks and replay: a slow host must not stall later chats. Eight at once; no
+        // detached tasks. Hosts that missed hello retry once below.
         let missed = std::sync::Mutex::new(Vec::new());
         futures_util::stream::iter(good)
             .for_each_concurrent(8, |(_, record)| {
@@ -550,9 +471,8 @@ impl Hub {
         let missed = missed.into_inner().unwrap_or_else(|e| e.into_inner());
         if !missed.is_empty() {
             let hub = self.clone();
-            // task-owner: one retry pass per daemon start, bounded by its hosts and
-            // `ADOPT_HELLO_BUDGET` each; a prompt that reaches a host first adopts it (`readopt`),
-            // and this pass then finds its child alive under the spawn lock and leaves it.
+            // task-owner: one pass per start, `ADOPT_HELLO_BUDGET` per host; one `readopt` took
+            // first is found alive and left.
             tokio::spawn(async move { hub.retry_missed_adoptions(missed).await });
         }
         for unreadable in bad {
@@ -561,8 +481,7 @@ impl Hub {
                 self.hold_unresolved(Some(&unreadable.session_id)).await;
             }
             if let Some(session) = self.session_by_id(&unreadable.session_id) {
-                // MDM forces full access off (#23322), or a cleared grant: a live host this build
-                // cannot adopt ends too (`end_unadopted_host`: its nonce proves it).
+                // MDM's off/cleared grant (#23322): even unadoptable hosts end, by nonce.
                 let ended = {
                     let _spawning = session.spawn_lock.lock().await;
                     self.ends_before_adoption(&session, off.off()).await
@@ -590,10 +509,8 @@ impl Hub {
         }
         let Some(session) = self.session_by_id(&record.session_id) else {
             if !self.purged_at_start(&record.session_id) {
-                // A chat this start could not read (its list failed, or its metadata did not
-                // parse: a value a newer build wrote). Its agent keeps running, its turn too; a
-                // start that reads the chat adopts it. Held as any host this adoption could not
-                // resolve: it may still write a line the previous daemon handed it.
+                // Unreadable chat (list failed, or newer-build metadata): agent and turn run on until a
+                // start reads it; held as unresolved, as it may still write.
                 tracing::warn!(
                     session = %record.session_id,
                     "agent host of a chat this start could not read: kept running, not adopted"
@@ -601,8 +518,7 @@ impl Hub {
                 self.hold_unresolved(Some(&record.session_id)).await;
                 return false;
             }
-            // A host for a session this daemon does not know (purged):
-            // nothing can show it, so end it.
+            // Purged session: nothing shows it, end it.
             let ended = end_host_blocking(
                 dir.to_owned(),
                 record.session_id.clone(),
@@ -617,20 +533,16 @@ impl Hub {
             }
             return false;
         };
-        // This runs after the ready line, so a prompt can reach the host
-        // first (`ensure_child` -> `readopt`, under the spawn lock). One
-        // adoption per host: a second link would replace the first
-        // child, and the requests open on it would be lost.
+        // A prompt may adopt first (`readopt`). One link per host: a second loses the first's
+        // open requests.
         let _spawning = self.spawn_lease(&session).await;
         if let Some(child) = session.child.lock().await.as_ref()
             && child.is_alive().await
         {
             return false;
         }
-        // MDM forces full access off (start-mode.json, loaded with the hub), or the chat's grant
-        // was cleared (`policy_source.rs`): its host is ended, never adopted (#23322). One whose
-        // end failed is not adopted either (review 51), and may still write a line the previous
-        // daemon handed it: held until it is proven gone (`hold_unresolved`).
+        // MDM's off or a cleared grant (`policy_source.rs`): ended, never adopted (#23322). A
+        // failed end (review 51) is held till proven gone (`hold_unresolved`).
         if self.ends_before_adoption(&session, off.off()).await {
             if !Self::host_record_gone(&session.id) {
                 self.hold_unresolved(Some(&session.id)).await;
@@ -644,11 +556,9 @@ impl Hub {
         false
     }
 
-    /// End the host of a session that has no adopted child, when one runs
-    /// (a host this build cannot adopt, or one whose link was lost).
+    /// End a running host with no adopted child (unadoptable, or link lost).
     pub(super) async fn end_unadopted_host(&self, session: &Session) {
-        // A lost home's hosts folder may be another daemon's now: its records name that daemon's
-        // agents. This daemon's own hosts end with their folder (`agent_host`), so none is read.
+        // A lost home's hosts may be another daemon's; ours ended with their folder.
         if crate::config::home_path_lost() {
             return;
         }
@@ -676,10 +586,8 @@ impl Hub {
         }
     }
 
-    /// Whether the chat `id`, which this daemon does not know, was purged: the start's list read
-    /// every chat folder (`LoadPlan::listed`) and found none for it, not one whose metadata it
-    /// could not read (`Store::unlisted`). A store this daemon could not read in full proves no
-    /// chat purged, so it ends no agent.
+    /// Unknown `id` was purged: all folders listed (`LoadPlan::listed`), and not merely
+    /// unreadable (`Store::unlisted`). A partial read purges nothing.
     fn purged_at_start(&self, id: &str) -> bool {
         self.load_plan.lock().unwrap_or_else(|e| e.into_inner()).listed
             && !self.store.unlisted().iter().any(|unread| unread == id)
@@ -695,12 +603,9 @@ impl Hub {
         self.save_meta(session);
     }
 
-    /// Adopts `record`'s host for `session`; `off` is the caller's one read of MDM's off, with any
-    /// off pushed since (`OffLatch`). The family gate is held from before the host is reached
-    /// until its log is read and what it may still write is held again (`hold_unwritten`), so no
-    /// off push returns in between. Whatever stops that short (the host can't be reached or
-    /// spoken to, or a remote one's end fails) leaves one hold that only the host's end settles
-    /// (`link::adopt_untold`): fail closed.
+    /// `off`: MDM's off read once (`OffLatch`). The family gate holds from contact until
+    /// `hold_unwritten`, so no off push returns between; any failure leaves a hold only the
+    /// host's end settles (`link::adopt_untold`).
     async fn adopt_one(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -716,12 +621,9 @@ impl Hub {
         adopted
     }
 
-    /// Runs `read`, a read of `session`'s whole log, on a blocking thread and waits for it.
-    /// Adoption reads the log four times, and on the executor each pass of a 1 GB log was a
-    /// stretch nothing could interrupt: a stop waited 583 ms (p50) for the startup task's poll to
-    /// return, against none for a small chat (`tests/stop_under_load.rs`). A caller dropped
-    /// meanwhile (a stop aborts startup) leaves the read to end unobserved; the caller applies
-    /// what it found after it.
+    /// Reads `session`'s whole log on a blocking thread. Adoption reads it four times; on the
+    /// executor a 1 GB log made a stop wait 583 ms (p50) (`tests/stop_under_load.rs`). A dropped
+    /// caller leaves the read unobserved.
     async fn read_whole_log<T: Send + 'static>(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -742,10 +644,8 @@ impl Hub {
         hold: &mut Option<super::full_access_bound::FamilyHold>,
     ) -> anyhow::Result<()> {
         let incarnation = record.incarnation.clone();
-        // A host whose agent was still starting when the last daemon stopped: the chat never
-        // learned its conversation (no agent session id), so every prompt to it would answer
-        // "no agent session". It ends, and the chat's next prompt starts its agent as the cut
-        // start would have (a fork from its chat's conversation: `fork_start.rs`; cmux#50096).
+        // Agent still starting at last stop: no agent session id, so every prompt would fail. End
+        // it; the next prompt forks from the chat (`fork_start.rs`; cmux#50096).
         if session.read_meta(|m| m.agent_session_id.clone()).is_none() {
             let dir = agent_host::hosts_dir();
             let ended = end_host_blocking(
@@ -798,11 +698,9 @@ impl Hub {
                 (hub.last_host_seq(s, &of), hub.subagents_from_log(s, &of), hub.log_turn_open(s))
             })
             .await?;
-        // The subagents the host still runs, before its first replayed line reaches the tap:
-        // a child's line is tagged with its session from the first one (`work_below.rs`).
+        // Seed subagents before replay: lines are tagged from the first (`work_below.rs`).
         self.seed_subagents(session, subagents);
-        // So is the turn its log has open: the replay's model work is that turn's, not one the
-        // person did not start, until recovery below rebuilds it (`background_turn.rs`).
+        // And its open turn owns replay work until recovery (`background_turn.rs`).
         let _adopted_turn = self.hold_adopted_turn(session, turn_open);
         let tap = self.session_tap(session);
         let caller_token = record.caller_token.clone();
@@ -818,11 +716,8 @@ impl Hub {
         let (child, adopted) = match attached {
             Attached::Ready(child, adopted, _) => (child, adopted),
             Attached::Incompatible { min, max, host_build } => {
-                // Its replay is never read, so what it kept while no daemon was attached is
-                // unknown: under MDM's off it counts as full access, now and at any later off
-                // (`unjudged_host`), and ends by its nonce. A host whose end fails stays held and
-                // is never reached (`FullAccessEnd::StillRunning`). With MDM unset it runs on,
-                // unadoptable, as before (#26337).
+                // Replay unread: under MDM's off, full access (`unjudged_host`), ended by nonce; a failed
+                // end stays held (`FullAccessEnd::StillRunning`). MDM unset: runs on unadoptable (#26337).
                 session.floor.unjudged_host.store(true, Ordering::SeqCst);
                 let ended = off.off()
                     && self.end_managed_full_access(session).await == FullAccessEnd::Ended;
@@ -838,20 +733,16 @@ impl Hub {
         };
         // Its replay is not known to be in the log until its end is learned (below).
         child.mark_replay_unknown();
-        // The owner's Cloud credential it was launched on, which no daemon restart keeps: read
-        // back from the agent's own env, so its next start runs on it again (`agent_credentials.rs`).
-        // Not from an agent that already exited: its host was reaped, so its pid may now be
-        // another agent's (another session's credential on this one).
-        // The host's own word comes first: it launched the agent, so it says the credential even
-        // when the agent's env no longer shows it (cmux#52399).
+        // Keep the owner's Cloud launch credential for the next start (`agent_credentials.rs`):
+        // the host's word first (cmux#52399), else the agent's env, unless it exited (its pid may
+        // be reused).
         if !self.hold_launch_credential(session, &adopted.launch_credential.0)
             && adopted.exited.is_none()
         {
             self.recover_credential(session, adopted.harness_pid.zip(adopted.harness_start));
         }
         let proven = self.adopt_caller_token(&session.id, caller_token, &incarnation);
-        // A fork through an adopted agent asks for the list it started with
-        // (`spawn.rs` decides it at session/new for a spawned one).
+        // A fork asks its start list (`spawn.rs`, at session/new).
         let meta = session.meta();
         let claude_recovery = super::credentials::claude_login_needs_restart(&meta)
             || self.has_saved_claude_token(session, &meta).await;
@@ -867,21 +758,19 @@ impl Hub {
             (all, profile.map(|p| p.kind))
         };
         child.all_tools.store(all, std::sync::atomic::Ordering::Relaxed);
-        // What the daemon that started it kept of its MCP servers (`hub/idle_census.rs`).
+        // Kept MCP servers (`hub/idle_census.rs`).
         self.restore_launch(session, &child, &incarnation, kind).await;
         *session.child.lock().await = Some(child.clone());
         self.wake_idle_reaper();
         self.spawn_inbound_loop(session).await;
         // Asked once the inbound loop drains the replay, which the answer comes behind.
         self.note_host_kind(session, &child, kind).await;
-        // Scan only once every entry the host had is in the log: what the
-        // previous daemon wrote or answered may still sit in its buffer.
+        // Scan once the host's buffer is all logged.
         let mut replayed = !replay_stalls()
             && child.wait_replayed(adopted.last_h, REPLAY_STALL, REPLAY_CEILING).await;
         session.floor.left_host_read.store(false, Ordering::SeqCst);
         let managed = off.off();
-        // Claude login recovery uses the rebuilt work state to decide whether it may end this
-        // host. The replay must reach the Resume boundary before that state is read.
+        // Claude login recovery reads rebuilt work; replay must reach Resume first.
         if claude_recovery || managed {
             replayed = replayed
                 && match child.learn_replay_end(REPLAY_STALL).await {
@@ -895,17 +784,11 @@ impl Hub {
         if !replayed {
             tracing::warn!(session = %session.id, "agent host replay incomplete; recovering from the partial log");
         }
-        // MDM forces full access off (#23322, review 60): what the host kept while no daemon was
-        // attached is in the log now. A mode or option it moved to then is judged before the
-        // agent is handed out (every caller holds the spawn lock, so `child_for` waits); a later
-        // report reaches `write_mode_state` live.
-        // A replay that did not complete may still hold such a report: under MDM's off the host
-        // is not known to ask, so it ends (review 61).
-        // An off pushed since adoption read the policy counts (review 68): that push may have
-        // read the log before the replay reached it. With MDM unset the agent is handed out, and
-        // the next off reads the log the replay added to: an earlier read of it no longer holds
-        // (review 2 of #26057).
-        // The Resume boundary may be past the hello's `last_h` (review 3 of #26057).
+        // MDM's off (#23322, review 60): what the host kept unattached is logged now; a mode it
+        // moved to is judged before hand-out (callers hold the spawn lock); later reports reach
+        // `write_mode_state`. An incomplete replay may hide one, so it ends (review 61). An off
+        // pushed since counts (review 68). MDM unset: handed out; the next off rereads the log
+        // (review 2 of #26057). Resume may be past `last_h` (review 3 of #26057).
         if managed || (claude_recovery && off.off()) {
             let ended = if replayed {
                 self.end_if_runs_full_access(session, true).await
@@ -928,8 +811,7 @@ impl Hub {
         );
         // Its loop's timers outlived the daemon that heard them (`agent_timer.rs`).
         super::agent_timer::note_adopted_goal(session);
-        // An agent that cannot keep the chat's policy (a build without its gate, a policy narrowed
-        // while no daemon reached it) does not run on (`policy_mode.rs`).
+        // Policy not kept (no gate, or narrowed while unreached): stop (`policy_mode.rs`).
         if self.refuse_unheld(session).await {
             hold.take();
             return Ok(());
@@ -945,8 +827,7 @@ impl Hub {
         }
         let intact = adopted.acked_h <= resume_after && !work.receipts_unproven;
         let recovery_complete = claude_recovery && replayed && intact;
-        // The retry checks the drained journal without rebuilding work. An intact prefix
-        // can be checked again even if the work it described was still open at adoption.
+        // Retry checks the drained journal only; an intact prefix can be rechecked.
         let recovery_retryable = intact;
         let changes = session.status_changes.load(Ordering::SeqCst);
         self.recover_work(session, &child, &incarnation, work).await;
@@ -956,14 +837,10 @@ impl Hub {
         if recovery_retryable {
             child.mark_recovery_replay_retryable();
         }
-        // The status after recovery, not before it: set before, `ready` was logged and shown
-        // between `host_adopted` and a turn the host still runs (an idle chat that was working).
-        // Recovery sets the turn and `running` under the spawn lock every new prompt waits on, so
-        // no prompt starts in between. When recovery wrote a status (a recovered turn, which may
-        // also have ended by now; a permission asked again), it stands. Else the status loaded from
-        // disk is replaced as a turn's end does (`turns/finish.rs` `finish_turn`): `waiting` while
-        // something still asks the person, `ready` otherwise, read under the permissions lock
-        // that an answer takes.
+        // Status after recovery: before, `ready` showed between `host_adopted` and a running turn.
+        // Recovery sets turn and `running` under the spawn lock. A status recovery wrote stands;
+        // else set as `turns/finish.rs` `finish_turn` does: `waiting` if something asks, else
+        // `ready`, under the permissions lock.
         if session.status_changes.load(Ordering::SeqCst) == changes && session.turn().is_none() {
             let state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
             match self.open_ask(session, &state) {
@@ -974,7 +851,7 @@ impl Hub {
         }
         self.restart_unproven(session, proven);
         self.save_meta(session);
-        // Adopted and recovered: a prompt to this chat waits for no other host (`wait_adopted`).
+        // Adopted: `wait_adopted` ends for this chat.
         self.chat_adopted(&session.id);
         Ok(())
     }
@@ -1006,8 +883,7 @@ impl Hub {
         Self::recover_floor(session, &work);
         session.compacting.store(work.compacting, Ordering::SeqCst);
         self.recover_processes(session, work.processes.take());
-        // A carried turn the restart cut before its prompt went out (or before it started):
-        // the agent runs it still, and it goes on (`carried_turn.rs`).
+        // Carried turn cut before its prompt: it goes on (`carried_turn.rs`).
         if let Some((turn_seq, turn_id, prompt_id, prompt, client, control)) = work.turn.clone()
             && work.turn_carried
             && work.prompt_request.is_none()
@@ -1023,7 +899,7 @@ impl Hub {
             if work.turn_at > 0 {
                 turn.started_at = work.turn_at;
             }
-            // Its continuation, should an outage cut it, goes through the gate its start did.
+            // A continuation keeps its start's gate.
             let continues = super::carried_turn::Continues {
                 trust_gate: work.turn_trust_gate,
                 trigger: work.turn_trigger,
@@ -1040,13 +916,12 @@ impl Hub {
         } else if let Some((turn_seq, turn_id, prompt_id, prompt, client, control)) =
             work.turn.clone()
         {
-            // A steer whose logged answer ended the turn settles it like the turn's own answer.
+            // A turn-ending steer answer settles it.
             let answer = work.prompt_response.clone().or_else(|| {
                 work.steers.iter().find_map(|(_, a)| a.clone().filter(steer_answer_ends_turn))
             });
             match (work.prompt_request.clone(), answer) {
-                // The prompt never reached this host (or another host ran
-                // it): nothing can answer it any more.
+                // Prompt never reached this host: no answer.
                 (None, _) => {
                     let error = "the agent host never received this turn's prompt";
                     self.append_unknown_outcome(session, json!({"status": "failed", "detail": "outcome_unknown", "turnSeq": turn_seq, "turnId": turn_id, "promptId": prompt_id, "error": error, "errorText": error, "trigger": work.turn_trigger}));
@@ -1065,16 +940,13 @@ impl Hub {
                     let ended = session.steer_end.subscribe();
                     // Its start as logged: a restart does not make it new.
                     let started_at = if work.turn_at > 0 { work.turn_at } else { now_ms() };
-                    // Its line on the summary as the turn showed it (`prompt_line.rs`); an older
-                    // record's as its client tells it.
+                    // Line as shown (`prompt_line.rs`); older: client's.
                     let line = work
                         .turn_line
                         .clone()
                         .unwrap_or_else(|| super::prompt_line::prompt_line(&prompt, &client, None));
                     self.resume_before_turn();
-                    // A daemon restart preserves whether this was the person's prompt. Keep
-                    // that waited-on protection until the restored turn's first token, just as
-                    // `auto_resume::start_turn` does for a fresh prompt.
+                    // Keep person's-prompt protection until first token (`auto_resume::start_turn`).
                     session
                         .awaiting_reply
                         .store(work.turn_persons && !work.turn_trigger, Ordering::SeqCst);
@@ -1103,13 +975,11 @@ impl Hub {
                     }
                     let device = work.turn_device.clone().filter(|_| control == Control::Web);
                     session.floor.mark_last_turn(control == Control::Web, device.clone());
-                    // A Web turn in flight in an agent the sandbox did not
-                    // start does not go on (tools that do not ask).
+                    // No Web turn in an unsandboxed agent.
                     if control == Control::Web && session.floor.unsandboxed.load(Ordering::SeqCst) {
                         self.remote_floor_cancel(session, "remote.unsandboxed_agent");
                     }
-                    // Nor one in a mode only a machine's Full-access setting allows, unless the
-                    // machine that sent it (as logged) still has it (`full_access_hold`).
+                    // Nor a Full-access mode its machine lost (`full_access_hold`).
                     if self.full_access_hold(&session.meta(), control, device.as_deref()).is_err() {
                         self.remote_floor_cancel(session, "remote.full_access_ended");
                     }
@@ -1119,20 +989,16 @@ impl Hub {
                     self.set_status(session, NotWaiting::Running);
                     // Its cap counts from its start, as logged (`turn_cap.rs`).
                     self.arm_turn_cap(session, &turn_id);
-                    // The answer is either logged already, or still to come
-                    // (`await_response` also takes one that arrived first).
+                    // Logged or awaited (`await_response` keeps early).
                     let rx = match answer {
                         Some(_) => None,
                         None => Some(child.await_response(request_id).await),
                     };
-                    // The steers still unanswered: one of them may end the turn. One its agent
-                    // answers `STEER_NO_TURN` (the turn ended before it read it) goes back to the
-                    // queue, as the daemon that wrote it would have run it (`unread_steer.rs`).
+                    // Unanswered steers may end the turn; `STEER_NO_TURN` ones requeue (`unread_steer.rs`).
                     let mut steer_answers = Vec::new();
                     for (id, logged) in &work.steers {
                         let prompt = work.steer_prompts.get(&id.to_string()).cloned();
-                        // Answered in the host's log already: the turn ended while no daemon
-                        // ran, or a shutdown cancelled the last daemon's watch of the answer.
+                        // Logged answer: turn ended unattached, or a shutdown cut the watch.
                         if let Some(logged) = logged {
                             self.steer_answered_unread(session, prompt.as_deref(), logged);
                             continue;
@@ -1158,8 +1024,7 @@ impl Hub {
                             }
                             (None, None) => Err(RpcError::internal("agent answer lost")),
                         };
-                        // Its agent ended it and runs on with steers it read after: the next turn
-                        // starts as this one ends (`carried_turn.rs`).
+                        // Steers read after: next turn starts (`carried_turn.rs`).
                         let mut carried = hub.next_carried(&s, &turn_id, &result);
                         // A Web steer raised the turn it carried into before the restart.
                         let raised = next_raised && carried.is_some();
@@ -1167,9 +1032,8 @@ impl Hub {
                             c.next.control = Control::Web;
                         }
                         let next = carried.as_deref();
-                        // A cut turn goes on by itself as a live one does (`auto_resume.rs`):
-                        // census 2026-11-24, 22 chats a 503/529/502 cut while their daemon
-                        // restarted sat idle 12 to 366 min because this end continued nothing.
+                        // Cut turns go on (`auto_resume.rs`): census 2026-11-24, 22 restart-cut 503/529/502
+                        // chats idled 12-366 min.
                         let cut_by = match &result {
                             Err(e) if carried.is_none() && goes_on => Some((
                                 super::turn_errors::continuation_error(
@@ -1234,14 +1098,9 @@ impl Hub {
                             drop(guard);
                             return;
                         }
-                        // A route switch or an update asked for a restart
-                        // during the turn (route_switch.rs): the process ends
-                        // now and the next prompt starts it again, resuming
-                        // the chat. Not started here: this task runs inside
-                        // the adoption a start itself may run.
-                        // Work below it waits for quiet (`restart_waits_for_work_below`).
-                        // A recovered Claude login moves before the next prompt, after checking
-                        // the permissions and background work this host may still hold.
+                        // Restart asked mid-turn (route_switch.rs): end now; the next prompt resumes. Not started
+                        // here (inside adoption). Work below waits (`restart_waits_for_work_below`); a recovered
+                        // Claude login moves first, after checking permissions and background work.
                         if s.route_switch.load(Ordering::SeqCst)
                             && !s.read_meta(super::credentials::claude_login_needs_restart)
                             && hub.route_child_is_idle(&s)
@@ -1250,10 +1109,8 @@ impl Hub {
                         {
                             hub.detach_child(&s).await;
                         }
-                        // A Stop ended its agent (`cancel.rs`). Not started again here, for the
-                        // reason above, nor on a task of its own: that start would run inside
-                        // this adoption's future (not `Send`). The next prompt starts it, on the
-                        // same conversation, as after any agent exit.
+                        // Stop ended it (`cancel.rs`); no restart here or on a task (not `Send`). The next
+                        // prompt resumes the conversation.
                         s.stop_respawn.store(0, Ordering::SeqCst);
                         drop(guard);
                     });
@@ -1262,13 +1119,9 @@ impl Hub {
         }
         let epoch = session.permission_epoch.load(Ordering::SeqCst);
         let turn_id = session.turn().map(|t| t.turn_id);
-        // The remote floor cancelled the recovered turn (in the log, or just
-        // now for an unsandboxed agent): its permissions are cancelled too,
-        // never answered from the log or shown again.
+        // Remote floor cancelled the turn: its permissions cancel too, never replayed.
         let floored = Self::web_turn(session) && self.remote_floor_breach(session).is_some();
-        // Every request that starts its own task is counted before the
-        // answers below are sent, so no group of them is shown while one
-        // still waits for its spawn (`AskInFlight`).
+        // Count spawning requests first so no group shows early (`AskInFlight`).
         let asks: Vec<_> = work
             .requests
             .iter()
@@ -1304,20 +1157,15 @@ impl Hub {
                     continue;
                 }
                 match decided {
-                    // An ancestor's answer that never reached the agent: checked and written
-                    // under the family gate, as a new one is (`subsession_answer.rs`). Under MDM's
-                    // off, or once an off push cut it, it is asked again, decided under the bound
-                    // now, never resent unchecked (reviews 82 and 84 of #23322; with MDM unset it
-                    // is sent as before).
+                    // Unsent ancestor answer: checked under the family gate (`subsession_answer.rs`); under
+                    // MDM's off or a cut, asked again (reviews 82 and 84 of #23322), else sent.
                     Some(outcome) if work.ancestor_answers.contains(&id.to_string()) => {
                         pause_replayed_answer("ACPMUX_TEST_PAUSE_RECOVERED_ANSWER").await;
                         let hold = self.family_hold().await;
-                        // Asked again under the epoch and turn read before the wait: a Stop
-                        // meanwhile cancels it (review 88 of #23322).
+                        // Pre-wait epoch/turn: Stop cancels (#23322 review 88).
                         if hold.bound.off {
                             drop(hold);
-                            // The agent withdrew it (before or after the answer was logged): it
-                            // is answered cancelled, never asked again (review 130 of #23322).
+                            // Withdrawn: answered cancelled (review 130 of #23322).
                             if work.withdrawn_asks.contains(&id.to_string()) {
                                 let key = super::permission_groups::AgentRequestKey::new(
                                     Some(incarnation),
@@ -1405,10 +1253,8 @@ impl Hub {
         }
     }
 
-    /// A permission prompt the previous daemon showed: keep the same id so a
-    /// client answers it as before, and answer the agent's original request.
-    /// `asked`: the permission epoch and turn its previous answer was sent under; a stop or a
-    /// new turn since cancels it instead (review 86 of #23322).
+    /// Reshow a prior prompt, same id. `asked`: its last answer's epoch and turn; a stop or
+    /// new turn since cancels it (review 86 of #23322).
     pub(super) async fn reregister_permission(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -1419,11 +1265,9 @@ impl Hub {
         incarnation: &str,
         asked: Option<(u64, Option<String>)>,
     ) {
-        // A record from a daemon without question normalization gets it here,
-        // so its answers are checked like a new ask's.
+        // Old records get question normalization for checks.
         super::questions::normalize(&mut request, Self::preview_format(session));
-        // The display line is acpmux's own, worked out again (`permissions/display.rs`): never
-        // one the record held.
+        // Display line recomputed, never the record's.
         self.stamp_permission_display(session, &mut request);
         let (tx, rx) = oneshot::channel();
         let decision_nonce = super::person::new_nonce();
@@ -1438,9 +1282,7 @@ impl Hub {
             if stopped || state.cancelled_requests.remove(&key) {
                 None
             } else {
-                // The epoch and turn it is asked under, read under the lock a Stop takes: an
-                // answer to it that is cut is asked again only while they hold (review 88 of
-                // #23322).
+                // Epoch/turn, under Stop's lock; a cut reasks only while held (#23322 review 88).
                 let asked = asked.unwrap_or_else(|| {
                     let epoch = session.permission_epoch.load(Ordering::SeqCst);
                     (epoch, session.turn().map(|t| t.turn_id))
@@ -1462,7 +1304,7 @@ impl Hub {
                 Some(asked)
             }
         };
-        // Withdrawn by the agent, or cancelled by a stop or a new turn since its previous answer.
+        // Withdrawn, or cancelled by stop/new turn.
         let Some(asked) = asked else {
             let outcome = json!({"outcome": "cancelled"});
             self.append(
@@ -1475,8 +1317,7 @@ impl Hub {
             self.finish_agent_request(session, &agent_request_id, Some(incarnation));
             return;
         };
-        // The prompt's new nonce under this daemon run, for a relayed allow
-        // (`person.rs`): clients get it as `_acpmux/permission_pending`.
+        // Relay nonce (`person.rs`): `_acpmux/permission_pending`.
         self.append(
             session,
             "mux",
@@ -1486,8 +1327,7 @@ impl Hub {
                    "agentRequestId": agent_request_id.clone()}),
         );
         self.set_waiting(session, super::WaitReason::of_request(&request));
-        // A chat restored as Waiting changes no status here, so its parent's count of asks below
-        // is decided now: a new daemon starts every count at none (`asks_below.rs`).
+        // Restored Waiting sets no status; set the parent's asks-below now (`asks_below.rs`).
         self.refresh_parent_asks_below(session);
         let hub = self.clone();
         let s = session.clone();
@@ -1495,8 +1335,7 @@ impl Hub {
         let incarnation = incarnation.to_owned();
         tokio::spawn(async move {
             let mut outcome = rx.await.unwrap_or_else(|_| json!({"outcome": "cancelled"}));
-            // Who answered, beside the outcome as an ask logs it, so the next restart knows an
-            // ancestor's answer; never sent to the agent (review 84 of #23322).
+            // Logs who answered for the next restart; never sent (review 84 of #23322).
             let answered_by = outcome.as_object_mut().and_then(|o| o.remove(ANSWERED_BY_SLOT));
             let mut decision = json!({"permissionId": permission_id, "outcome": outcome.clone()});
             if let Some(by) = answered_by {
@@ -1528,12 +1367,9 @@ impl Hub {
         });
     }
 
-    /// An ancestor's answer to the prompt `permission_id`, sent under `fence`: once an off push
-    /// cut it while queued it never reaches the agent, which still waits, so the prompt is asked
-    /// again (review 84 of #23322), unless a stop or a new turn since `again.4`, or the agent's
-    /// withdrawal, cancelled it. The agent's request stays open until the fence settles, so a
-    /// withdrawal while the answer waits is kept for the ask again (review 88, round 7); it is
-    /// finished here, or by the ask again.
+    /// An ancestor's answer under `fence`; if an off push cut it queued, ask again (review 84
+    /// of #23322) unless a stop, new turn since `again.4`, or withdrawal cancelled it; a
+    /// withdrawal meanwhile is kept (review 88, round 7).
     fn ask_again_once_cut(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -1542,13 +1378,11 @@ impl Hub {
         again: ReAsk,
     ) {
         let (hub, s, c) = (self.clone(), session.clone(), child.clone());
-        // task-owner: ends once its writer takes the answer or it is cut: only a queued one can
-        // be (review 88 of #23322).
+        // task-owner: ends once taken or cut (#23322 review 88).
         tokio::spawn(async move {
             fence.taken().await;
-            // A writer that stopped cuts what it still had: its agent is gone and asks nothing.
-            // Asked again only of the agent that asked it, while it still has the session: a
-            // failover's agent starts its request ids over (review 130 of #23322).
+            // A stopped writer's agent asks nothing. Reask only the same live agent: a failover
+            // restarts request ids (review 130 of #23322).
             let (id, permission_id, request, incarnation, asked) = again;
             let asking = s.child.lock().await.as_ref().is_some_and(|now| Arc::ptr_eq(now, &c));
             if fence.is_cut() && asking && c.is_alive().await {
@@ -1561,14 +1395,11 @@ impl Hub {
     }
 }
 
-/// A prompt to ask again (`Hub::ask_again_once_cut`): the agent's request id, the permission id,
-/// the request, its host incarnation, and the permission epoch and turn its answer was sent under.
+/// `Hub::ask_again_once_cut` input: request/permission ids, request, incarnation, epoch/turn.
 type ReAsk = (Value, String, Value, String, Option<(u64, Option<String>)>);
 
-/// Debug builds only: a test pauses a restart's resend of an ancestor's answer 3 s, right after
-/// its check (`ACPMUX_TEST_PAUSE_REPLAYED_ANSWER`, so it can push MDM's off then) or before it
-/// (`ACPMUX_TEST_PAUSE_RECOVERED_ANSWER`, so it can stop the session then): the pause writes
-/// the file `var` names first (`durable_agents.rs`). Release builds have no seam.
+/// Debug only: pause 3 s after (`ACPMUX_TEST_PAUSE_REPLAYED_ANSWER`) or before
+/// (`ACPMUX_TEST_PAUSE_RECOVERED_ANSWER`) the check, writing `var`'s file first.
 async fn pause_replayed_answer(var: &str) {
     #[cfg(debug_assertions)]
     if let Some(marker) = std::env::var_os(var) {
@@ -1579,19 +1410,13 @@ async fn pause_replayed_answer(var: &str) {
     let _ = var;
 }
 
-/// The `session/request_permission` result for a logged outcome, shaped as
-/// `handle_permission` shapes it (`_meta` lifted out of the outcome).
-/// Whether a logged steer answer (a JSON-RPC response) ended its turn: any
-/// stop reason but Claude Code's `steered` (`steer_end.rs`).
+/// Whether a logged steer answer ended its turn: any stop reason but `steered` (`steer_end.rs`).
 fn steer_answer_ends_turn(msg: &Value) -> bool {
     msg.pointer("/result/stopReason").and_then(Value::as_str).is_some_and(|r| r != "steered")
 }
 
-/// The answer that settles a recovered turn: its own prompt's, the first
-/// steer answer that ends the turn (`steered` answers do not), or the end
-/// acpmux forces on turn `turn_id` (`ended`: Stop past its grace, `cancel.rs`;
-/// a stalled turn, `stalled_turn.rs`). Without that last one Stop never ended
-/// a turn an adopted host ran whose agent did not answer the cancel.
+/// Settles a recovered turn: its prompt's answer, a turn-ending steer's, or acpmux's forced
+/// end (`ended`: `cancel.rs`, `stalled_turn.rs`) for agents ignoring cancel.
 async fn turn_answer(
     own: tokio::sync::oneshot::Receiver<Result<Value, RpcError>>,
     steers: Vec<tokio::sync::oneshot::Receiver<Result<Value, RpcError>>>,
@@ -1611,8 +1436,7 @@ async fn turn_answer(
         })
         .collect::<futures::stream::FuturesUnordered<_>>()
         .filter_map(std::future::ready);
-    // acpmux ended this turn itself: Stop past its grace, or a stalled turn.
-    // The end may have come already, before this task ran.
+    // acpmux's forced end (Stop, stall); may predate this task.
     let forced = async {
         loop {
             if let Some((turn, answer)) = ended.borrow_and_update().clone()
@@ -1664,9 +1488,7 @@ pub(super) async fn end_host_blocking(
     nonce: Option<String>,
     host_pid: Option<u32>,
 ) -> bool {
-    // Debug builds only: `ACPMUX_TEST_HOST_END_FAILS` makes every end by nonce fail (`=once`: only
-    // the first), as one does on a host that outlives its proof, so the daemon's integration
-    // tests can drive that path. Release builds have no seam.
+    // Debug only: `ACPMUX_TEST_HOST_END_FAILS` fails nonce ends (`=once`: first only).
     #[cfg(debug_assertions)]
     if let Ok(how) = std::env::var("ACPMUX_TEST_HOST_END_FAILS") {
         static FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1683,18 +1505,13 @@ pub(super) async fn end_host_blocking(
 }
 
 impl Hub {
-    /// New agents run under an `__agent-host` process, so they outlive this
-    /// daemon (durable sessions). The daemon turns this on at start
-    /// (`daemon run`; `ACPMUX_AGENT_HOSTS=0` is the one-release opt-out);
-    /// an in-process hub (tests, embedding) keeps direct children. Memory
-    /// stores keep no log to resume from, so they never use hosts.
+    /// Agents run under `__agent-host` to outlive the daemon. `daemon run` turns it on
+    /// (`ACPMUX_AGENT_HOSTS=0`: one-release opt-out); never in-process or memory stores.
     pub(crate) fn agent_hosts_enabled(&self) -> bool {
         self.store.session_path("probe").is_some() && self.agent_hosts.load(Ordering::SeqCst)
     }
 
-    /// Run new agents under agent hosts (see `agent_hosts_enabled`).
-    /// Windows: agent hosts are not ported yet, so agents stay direct
-    /// children in job objects (sessions do not outlive the daemon there).
+    /// See `agent_hosts_enabled`. Windows: not ported; agents stay job-object children.
     pub fn enable_agent_hosts(&self) {
         self.agent_hosts.store(cfg!(unix), Ordering::SeqCst);
     }
@@ -1715,8 +1532,7 @@ impl Hub {
         let codex_bridge = command_line.is_none()
             && translator.is_none()
             && crate::codex_app_server::is_profile_launch(&profile.argv);
-        // Host launches receive a complete environment snapshot. It must be
-        // current when that snapshot is made, including on credential revocation.
+        // Hosts copy the env: refresh it first (credential revocation).
         if !crate::login_env::machine_env_fresh_before_spawn().await {
             return Err(RpcError::internal(
                 "machine environment changed; login env refresh failed",
@@ -1751,8 +1567,7 @@ impl Hub {
         } else {
             crate::agent::command_env(&cmd)
         };
-        // The class it runs at once its start is over, from the harness's own env: its profile's
-        // value as resolved (`cpu_class.rs`). It starts at normal class.
+        // Normal at start, then its profile's class (`cpu_class.rs`).
         let run_class = crate::cpu_class::CpuClass::for_session(
             profile.kind,
             &profile.argv,
@@ -1790,8 +1605,7 @@ impl Hub {
                 .get(crate::chatgpt::LOCAL_EXPIRY_ENV)
                 .and_then(|v| v.parse().ok()),
         };
-        // The agent holder (`agent_host/custody.rs`): a harness that speaks ACP itself keeps its
-        // turn through a host crash. A translated one still has its translator in the host.
+        // `agent_host/custody.rs`: a native-ACP harness keeps its turn through a host crash.
         #[cfg(unix)]
         if crate::agent_host::custody::holder_on()
             && spec.translator.is_none()
@@ -1800,7 +1614,7 @@ impl Hub {
             spec.holder = Some(crate::agent_host::HolderSpec::default());
         }
         let launcher = crate::agent_host::link::HostLauncher::current().map_err(internal)?;
-        // Its MCP configs are read before it starts, never after (`hub/idle_census.rs`).
+        // Pre-start (`hub/idle_census.rs`).
         let launch = crate::agent::Launch::new(&spec.program, &spec.args, &spec.env, &spec.cwd);
         let servers =
             LaunchServers::read(&launch, meta.family.clone().unwrap_or_default(), profile.kind)
@@ -1820,9 +1634,8 @@ impl Hub {
             }
             Err(e) => e,
         };
-        // A host that started but did not answer (a wedged or dead host: its hello missed the
-        // `link::connect` budget) is ended and one fresh host takes its place, once; never for a
-        // remote-origin chain, whose sandbox canary proves only the start it preceded.
+        // Host missed `link::connect` hello: end it, retry once; never remote-origin
+        // (its canary proves only that start).
         let Some(failed) = first.started else { return Err(internal(first.error)) };
         let ended = self.end_unanswered_host(session, &failed, &first.error).await;
         if !ended || meta.remote_origin {
@@ -1871,8 +1684,7 @@ impl Hub {
         }
     }
 
-    /// Start one host for `spec` and attach to it. A failure after the host
-    /// started carries its record, so the caller can end it.
+    /// Post-start failures carry the record, to end it.
     async fn start_hosted(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -1881,21 +1693,18 @@ impl Hub {
         spec: &crate::agent_host::SpawnSpec,
         tap: crate::agent::Tap,
     ) -> Result<Arc<ChildAgent>, HostStartFailed> {
-        // A start runs only once the session's old host is gone (`ensure_child`), so a host this
-        // build could not speak to no longer counts: cleared before the new host's record is
-        // live, so no off push in between ends the new one for it (#26337).
+        // Old host gone (`ensure_child`): clear before the new record is live, or an off
+        // push may end it (#26337).
         session.floor.unjudged_host.store(false, Ordering::SeqCst);
         let record = crate::agent_host::program_wait::spawn(launcher, spec)
             .await
             .map_err(|error| HostStartFailed { error, started: None })?;
-        // Not at a background class another process set (`cpu_class.rs`, item 1). Its host reaps
-        // it: a harness that already ended leaves the pid to a process of this user at most.
+        // Undo a foreign background class (`cpu_class.rs` item 1); stale pid: ours at most.
         if let Some(pid) = record.harness_pid {
             crate::cpu_class::clear_running(pid);
         }
         self.forget_adopted_caller(&session.id, &record.incarnation);
-        // Logged before the first entry, so a later controller counts every
-        // entry of this incarnation.
+        // First, so later controllers count every entry.
         let mut started = json!({
             "incarnation": record.incarnation.clone(),
             "hostPid": record.host_pid,
@@ -1905,10 +1714,9 @@ impl Hub {
             started.set("remoteEnvPolicy", crate::agent::REMOTE_ENV_POLICY_ID.into());
         }
         self.append(session, "mux", "host_started", started);
-        // Its first adoption resumes from a checkpoint, not the whole log (`checkpoint.rs`).
+        // Skip full-log replay (`checkpoint.rs`).
         self.prime_adoption_checkpoint(session, &record.incarnation);
-        // A new host: its log is read back again under MDM's off, no end is pending for it, and
-        // none of its reports waits (`full_access_bound.rs`).
+        // New host: reset its floor flags (`full_access_bound.rs`).
         session.floor.left_host_read.store(false, Ordering::SeqCst);
         session.floor.full_access_end_pending.store(false, Ordering::SeqCst);
         session.floor.unapplied_full_access.store(0, Ordering::SeqCst);
@@ -1931,9 +1739,7 @@ impl Hub {
         }
     }
 
-    /// End a host this daemon started but could not attach to, by nonce
-    /// proof, and remove its files, so a fresh host can take the session's
-    /// socket and record. True when it no longer runs.
+    /// End an unattached host by nonce, freeing its files for a fresh host. True once gone.
     async fn end_unanswered_host(
         &self,
         session: &Session,

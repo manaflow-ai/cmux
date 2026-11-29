@@ -1,12 +1,8 @@
-//! The hub owns every session, its child agent, its event log, and the clients' fan-out channel.
-//! Method groups live in sibling files: `peers` (remote daemons), `lifecycle` (spawn, resume,
-//! fork), `permissions` (agent requests and policy), `turns` (prompt, cancel, config), `transfer`
-//! (export, import), `views` (summaries), `handoff` (a reviewed first message to another harness),
-//! `adoption` (resuming a harness's own session), `models_view` (the picker's model lists).
+//! The hub owns every session, its agent, event log and client fan-out. Groups: `peers`,
+//! `lifecycle`, `permissions`, `turns`, `transfer`, `views`, `handoff`, `adoption`, `models_view`.
 //!
-//! The `mod` declarations stay together, sorted by name, each with its own comment and attributes
-//! directly above it, so two branches that each add a module rarely touch the same lines
-//! (`scripts/merge-insertions.py` merges a branch from before the sort into this order).
+//! `mod` lines stay sorted, each with its comment above, so branches rarely conflict
+//! (`scripts/merge-insertions.py` re-sorts old branches).
 
 mod account_usage;
 mod activity;
@@ -38,13 +34,13 @@ mod asks_below;
 mod atomic_json;
 mod audit_entries;
 pub(crate) mod audit_log;
-// A foreground shell still running after five minutes goes to the background (Claude Code).
+// Shell past 5 min: background (Claude Code).
 mod auto_background;
-// Idle chats leave this machine on their own while it stays over budget (`autoEvacuate`).
+// Idle chats leave while over budget.
 pub(crate) mod auto_evacuate;
-// A holder gives a chat the person moved: its turn stopped as a move by hand stops one.
+// Gives a moved chat, stopping its turn.
 mod auto_give;
-// What Auto mode asks of a chat (`auto_session/`): its work, its record, its freeze.
+// Auto mode's demands (`auto_session/`).
 mod auto_hold;
 pub(crate) mod auto_resume;
 // Chats settle alone: a merged or closed PR, idle days
@@ -71,7 +67,7 @@ pub(crate) mod cancel;
 mod capacity_retry;
 /// A chat waiting for capacity: the one calm state every client draws.
 pub(crate) mod capacity_wait;
-// A turn ends when its agent ends it; the steers it runs on with are the next turn's.
+// Late steers carry into the next turn.
 mod carried_turn;
 mod catalog_reload;
 pub mod chat_activity;
@@ -135,7 +131,7 @@ pub mod forum;
 mod forum_held_turn_tests;
 pub mod forum_hosted;
 mod forward_wait;
-/// RFD 0158 §5: a fresh-context reviewer of a task's diff before "done" (harness magic).
+/// RFD 0158 §5: fresh diff review.
 mod fresh_review;
 pub(crate) mod full_access_bound;
 pub(crate) mod full_access_children;
@@ -156,7 +152,7 @@ mod harness_sandbox;
 mod harness_view;
 mod harness_watch;
 mod health_view;
-// What appending a held tool output snapshot costs, small chat and god chat (manual, `--ignored`).
+// Bench: held-output append cost, `--ignored`.
 #[cfg(test)]
 mod held_append_bench;
 mod held_asks;
@@ -170,8 +166,7 @@ mod host_level;
 mod host_notice_tests;
 mod hosts;
 pub(crate) mod transcript_offload;
-// Row 3b's first PR: the source, driven by tests. Its second PR (the tee at v1's append and the
-// chat registry in the daemon's v2 handle) is its first caller in the daemon.
+// Row 3b PR 1: test-driven source; PR 2 (v1 append tee, v2 chat registry) calls it.
 pub(crate) mod hub_health;
 mod hunk_summary;
 mod hybrid_hold;
@@ -310,7 +305,7 @@ pub(crate) mod session_state;
 #[cfg(any(test, feature = "test-support"))]
 mod test_sessions;
 mod wait_edges;
-// The person's prompts to a held chat wait to go in together (`person_hold.rs`).
+// Held chat: prompts batch up.
 mod person_hold;
 mod person_prompt_at;
 mod personal_stats;
@@ -328,7 +323,7 @@ mod move_interrupts;
 pub(crate) mod plan_first;
 pub(crate) mod prefetch;
 pub mod presence;
-/// `presence.live` followed into the presence table (RFD 0141 Live opt-in, off by default).
+/// `presence.live` (RFD 0141; off).
 pub(crate) mod presence_setting;
 mod processes;
 mod profile_respawn;
@@ -516,7 +511,7 @@ pub(crate) mod turn_frames_native;
 mod turn_git;
 mod turn_retry;
 mod turn_rules;
-// RFD 0158 §2: rules over whole turns that steer with no tokens: spin, done without push.
+// RFD 0158 §2: tokenless steer rules.
 mod sidecars_turn;
 pub(crate) mod turn_shots;
 mod turn_usage;
@@ -526,7 +521,7 @@ mod turns_copy_stop_tests;
 mod unattended_ask;
 pub(crate) mod unattended_presets;
 mod unread_steer;
-// What one small update costs at 100, 1,000 and 3,000 sessions (manual, `--ignored`).
+// Bench: update cost at 3,000 sessions.
 #[cfg(test)]
 #[path = "update_cost_bench.rs"]
 mod update_cost_bench;
@@ -610,12 +605,11 @@ pub use session_lifecycle::LifecycleRequest;
 pub use subagent_transcript::FEATURE as SUBAGENT_TRANSCRIPT_FEATURE;
 pub use tool_start::{ToolStart, tool_start};
 pub use transcript_offload::TranscriptOffloadRequest;
-/// Whether a prompt block is acpmux's lead mark of who wrote it (`prompt_attribution.rs`).
+/// Is `block` acpmux's author lead mark?
 pub fn prompt_attribution_lead(block: &Value) -> bool {
     prompt_attribution::is_lead(block)
 }
-/// Adds acpmux's marks of who wrote a prompt to `params` (`prompt_attribution.rs`), for tests
-/// of the readers that pick its blocks.
+/// Adds acpmux's author marks to `params`, for reader tests.
 #[cfg(test)]
 pub(crate) fn prompt_attribution_mark(
     params: &mut Value,
@@ -624,9 +618,8 @@ pub(crate) fn prompt_attribution_mark(
 ) {
     prompt_attribution::mark(params, sender, provenance);
 }
-/// A failed turn's error as auto-resume reads it, for a client that waits on the chat (`cmux cloud
-/// start-chat`): why it is continued by itself (`capacity`, `transport`), and the wait its own
-/// `retry after` names.
+/// Auto-resume's read of a failed turn: why it continues (`capacity`, `transport`), its
+/// `retry after`.
 pub use auto_resume::reset_hint::retry_after_ms;
 pub use digest::{MAX_FROM_AGENT_CHARS, declared_sender, on_peer_host};
 pub use key_store::{CliKeyStore, KeepAsk, KeyStore};
@@ -643,7 +636,7 @@ pub(crate) use transfer_out::TOOL_IN_FLIGHT;
 pub(crate) use turn_errors::is_limit_error;
 pub use turn_errors::transient_cause;
 
-/// [`Hub::withdraws`]: each withdraw's answer once its notice is accepted or refused.
+/// Answers for [`Hub::withdraws`].
 type WithdrawsInFlight =
     HashMap<(String, String), tokio::sync::watch::Receiver<Option<Result<Value, RpcError>>>>;
 pub(crate) use crate::shell_readonly;
@@ -662,16 +655,14 @@ pub(crate) use shutdown::{
     AGENT_END_BUDGET, CREATED as REFUSED_CREATED, shutting_down_before_create,
 };
 pub use spawn::expand_env_value;
-/// Debug builds only: the next `n` reads of whether a copy of `peer` is ahead fail, as a timed
-/// out or dead store would (`peer_snapshot/restore.rs`).
+/// Debug: fail `peer`'s next `n` copy-ahead reads (`peer_snapshot/restore.rs`).
 #[cfg(debug_assertions)]
 #[doc(hidden)]
 pub fn peer_snapshot_reads_fail(peer: &str, n: u32) {
     peer_snapshot::reads_fail(peer, n);
 }
 
-/// Debug builds only: each copy keeps at most `n` records from its next change on (0: the
-/// bound as built), as a turn past the bound would leave it (`peer_snapshot.rs` `bound`).
+/// Debug: cap each copy at `n` records (0: built bound) (`peer_snapshot.rs` `bound`).
 #[cfg(debug_assertions)]
 #[doc(hidden)]
 pub fn peer_snapshot_bound(n: usize) {
@@ -692,9 +683,7 @@ pub(crate) use match_cap::cap_match;
 pub use match_cap::{MAX_MATCH_BYTES, validate_match};
 
 impl Hub {
-    /// Run durable watches: the loop that reconciles them on hub events and the
-    /// `REMOTE_WORKERS` that page peer chats. The daemon starts them once at startup; a test
-    /// that needs real watch paging starts them on its own hub.
+    /// Starts the watch reconcile loop and `REMOTE_WORKERS`; daemon once, tests on demand.
     pub fn start_watches(self: &Arc<Self>) {
         watches::Watches::start(self);
     }
@@ -716,9 +705,8 @@ use anyhow::Result;
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 
-/// A status [`Hub::set_status`] writes: every [`SessionStatus`] but Waiting, which only
-/// [`Hub::set_waiting`] writes, with its [`WaitReason`]. A type of its own, so a Waiting with no
-/// reason does not compile (goal cloud-chat-waiting-always-explained).
+/// Non-Waiting statuses; Waiting needs [`Hub::set_waiting`] and a [`WaitReason`]
+/// (cloud-chat-waiting-always-explained).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NotWaiting {
     Idle,
@@ -755,15 +743,13 @@ impl NotWaiting {
 }
 
 impl WaitReason {
-    /// What a chat asked `request` (a permission request) waits for: a question when it carries
-    /// one, else a permission.
+    /// A question if `request` carries one, else a permission.
     pub(crate) fn of_request(request: &Value) -> Self {
         if is_question(request) { Self::Question } else { Self::Permission }
     }
 }
 
-/// True when a permission request is an agent's question (`questions.rs`): what tells the
-/// person about it says the agent asks, never that it needs a permission.
+/// Agent question (`questions.rs`): told as asking, not as needing permission.
 pub(crate) fn is_question(request: &Value) -> bool {
     questions::needs_person(request)
 }
@@ -778,64 +764,46 @@ use tokio::sync::{Mutex, Notify, RwLock, broadcast, mpsc, oneshot};
 
 pub use crate::build_info::VERSION;
 
-/// How long a session's harness may sit unused (no turn, nothing queued, no
-/// question waiting, no activity) before it hibernates: it exits and the
-/// session resumes on its next prompt (`idle.rs`).
+/// Unused time (no turn, queue, question or activity) before a harness hibernates (`idle.rs`).
 pub const IDLE_CHILD: std::time::Duration = std::time::Duration::from_secs(2 * 60);
 
-/// Events the hub's background readers missed because they fell behind its event ring
-/// ([`Hub::lagged_reader`]), since the daemon started.
+/// Ring events readers missed ([`Hub::lagged_reader`]) since start.
 pub(crate) static READER_LAGS: AtomicU64 = AtomicU64::new(0);
 
-/// Fan-out item: one appended record for one session, shared by every receiver, never copied.
-/// `remote` carries the peer name and the peer's summary when the session lives elsewhere.
+/// One record for one session, shared by all receivers. `remote`: peer name and summary.
 #[derive(Debug, Clone)]
 pub struct HubEvent {
     pub session_id: String,
     pub record: Arc<EventRecord>,
     pub remote: Option<RemoteRef>,
-    /// The record's `session/update` line as attached connections that read it raw get it (every
-    /// origin but a peer daemon's), built by the first connection that sends it and shared by the
-    /// rest (`server::deliver`). HOT PATH AUDIT area F, row A4: a streamed token is copied and
-    /// encoded once, not once per attached connection.
+    /// Raw `session/update` line (non-peer origins), built once and shared (`server::deliver`;
+    /// HOT PATH AUDIT F, A4): one encode per token, not per connection.
     pub update_line: Arc<Shared<String>>,
-    /// The record's `_acpmux/event` params (`server::event_value`) for an event stream of a chat
-    /// of this daemon's own, built by the first connection that sends it and shared by the rest
-    /// (`server::deliver`): a streamed token's message is copied and converted once, not once per
-    /// attached connection, and a client that asked for compact chunks reads it in place.
+    /// `_acpmux/event` params (`server::event_value`) for own-chat streams, built once and shared
+    /// (`server::deliver`); compact-chunk clients read it in place.
     pub event_params: Arc<Shared<serde_json::Value>>,
-    /// The session's row as a watcher's `_acpmux/session_changed` carries it, without and with
-    /// its tools, built by the first watching connection that sends it and shared by the rest
-    /// (`server::deliver`): one build per record, not one per watching connection. The ring
-    /// keeps no row once its watchers sent it ([`SharedRow`]). Its fan-out clock rides in the
-    /// same allocation (`gauges.fanout`).
+    /// The `_acpmux/session_changed` row, with and without tools, built once per record and
+    /// shared (`server::deliver`); dropped once sent ([`SharedRow`]). Holds `gauges.fanout`.
     pub row: Arc<EventRow>,
-    /// The list position its row change took (`row_log.rs`), stamped as it is sent; 0 for an
-    /// event that changes no row.
+    /// List position of its row change (`row_log.rs`); 0: none.
     pub list_seq: u64,
-    /// A row of one peer's burst, sent as a batch (`Events::send_remote_batch`): a watcher that
-    /// asked for batches (`peerRowBatches`, `server::deliver`) hears the burst as one
-    /// `_acpmux/peer_rows_changed` after its last row instead of each row's `session_changed`.
+    /// Part of a peer burst (`Events::send_remote_batch`): `peerRowBatches` watchers get one
+    /// `_acpmux/peer_rows_changed` after it.
     pub peer_batch: bool,
 }
 
-/// A [`HubEvent`]'s cells its receivers share: its row without its tools, with them, and with
-/// them but no time breakdown (a client that draws none: its `initialize`'s `omitTimeBreakdown`,
-/// or an attach's, `SubOpts::omit_time_breakdown`), a peer's row parsed (`peers`, indexed by
-/// [`EventRow::peer_cell`]), and the clock of its fan-out to the connections
-/// (`gauges::FanoutClock`).
+/// Shared cells: row bare, tooled, tooled without time breakdown (`omitTimeBreakdown`);
+/// peer rows ([`EventRow::peer_cell`]); fan-out clock (`gauges::FanoutClock`).
 #[derive(Debug, Default)]
 pub struct EventRow {
     pub cells: [SharedRow; 3],
-    /// A peer's row as `session_changed` carries it, parsed once per record: without and with
-    /// tools, each with and without its time breakdown.
+    /// Peer row, parsed once: ± tools, ± time breakdown.
     pub peers: [SharedRow; 4],
     pub fanout: crate::gauges::FanoutClock,
 }
 
 impl EventRow {
-    /// The cell of a peer's row for a connection that wants its `tools` and, when `lean`, no
-    /// time breakdown.
+    /// Peer cell; `lean` drops the time breakdown.
     pub fn peer_cell(&self, tools: bool, lean: bool) -> &SharedRow {
         let [full, full_lean, tooled, tooled_lean] = &self.peers;
         match (tools, lean) {
@@ -854,9 +822,8 @@ impl EventRow {
     }
 }
 
-/// How many rows, over every event, are held for receivers that have not sent them yet. A held
-/// row is a built tree (a full one carries up to 512 time spans), so the bound is a count: past
-/// it a row is shared only while a receiver sends it, as before.
+/// Global cap on held rows; a row can carry 512 time spans, so bound by count. Past it, rows
+/// aren't held.
 pub(crate) const MAX_HELD_ROWS: usize = 256;
 
 static HELD_ROWS: AtomicUsize = AtomicUsize::new(0);
@@ -866,16 +833,11 @@ pub(crate) fn held_rows() -> usize {
     HELD_ROWS.load(Ordering::Acquire)
 }
 
-/// One record's row, shared by the connections sending it. It is held until the event's last
-/// receiver takes it (`EventRow::release`, called by `server::fanout`), so one build serves all N
-/// connections, not one per connection that found it let go. The event ring keeps its last
-/// 8,192 events (`Events::new`), so a row each event kept stayed until 8,192 later records pushed
-/// it out: a full row carries up to 512 time spans, the tools and the MCP servers as `Value`s,
-/// and huge-blue's daemon grew about 1.1 GB an hour to 17 GB (cmuxterm-hq#14649); a lane VM's
-/// held 1.6 million spans in 6.4 GB after 6 hours. So the hold is bounded three ways: only for an
-/// event still owed to two or more connections, at most [`MAX_HELD_ROWS`] rows over every event,
-/// and dropped when the last receiver takes it or the event itself is dropped. A receiver that
-/// never takes it (a lag, a closed connection) keeps a slot only until the ring lets the event go.
+/// One record's row, held until the event's last receiver takes it (`EventRow::release`), so
+/// one build serves all connections. Unbounded, rows lived across the 8,192-event ring:
+/// huge-blue grew 1.1 GB/h to 17 GB (cmuxterm-hq#14649); a lane VM held 1.6M spans in 6.4 GB.
+/// So hold only for 2+ owed connections, under [`MAX_HELD_ROWS`], dropped on last take or
+/// event drop; a lagged receiver keeps it only until the ring lets go.
 #[derive(Debug, Default)]
 pub struct SharedRow(std::sync::Mutex<Slot>);
 
@@ -902,14 +864,12 @@ impl Drop for SharedRow {
 }
 
 impl SharedRow {
-    /// The row a watcher is still sending, else `build`'s, which the next one shares. Kept no
-    /// longer than a receiver sends it.
+    /// The row in flight, else `build`'s for the next to share.
     pub(crate) fn get_or_build(&self, build: impl FnOnce() -> Option<Value>) -> Option<Arc<Value>> {
         self.get_or_build_for(0, build)
     }
 
-    /// As [`SharedRow::get_or_build`], and the row is kept for the `owed` connections yet to take
-    /// the event (`FanoutClock::owed`) when two or more do and the global bound allows.
+    /// Holds the row for `owed` receivers (`FanoutClock::owed`) if 2+ and under the cap.
     pub(crate) fn get_or_build_for(
         &self,
         owed: usize,
@@ -921,7 +881,7 @@ impl SharedRow {
         }
         let row = Arc::new(build()?);
         slot.seen = Arc::downgrade(&row);
-        // `seen` upgraded to nothing, so nothing is held: a new hold takes a slot or none.
+        // Nothing held yet: claim a slot or none.
         if owed > 1 {
             if HELD_ROWS.fetch_add(1, Ordering::AcqRel) < MAX_HELD_ROWS {
                 slot.held = Some(row.clone());
@@ -938,8 +898,7 @@ impl SharedRow {
     }
 }
 
-/// One `_acpmux/message` copy in a journal: its message id, plus for a sender's copy the chat
-/// that received it and the peer holding that chat.
+/// Journal key: id, plus a sender copy's target and peer.
 fn message_key(id: &str, target: Option<&str>, peer: Option<&str>) -> String {
     match (target, peer) {
         (None, _) => id.to_owned(),
@@ -951,18 +910,13 @@ fn message_key(id: &str, target: Option<&str>, peer: Option<&str>) -> String {
 #[derive(Debug, Clone)]
 pub struct RemoteRef {
     pub peer: String,
-    /// The peer's row, packed (`peer_row.rs`), sharing its text with the table's row. The hub's
-    /// event ring holds up to 8,192 events, and an outage of a peer announces every row of it:
-    /// as a parsed `Value` each held a tree several times the row's text, and a host with ~100
-    /// sessions and peers that came and went grew about 55 MB a minute. A connection parses it
-    /// as it sends it, and frees it then.
+    /// Packed peer row (`peer_row.rs`) sharing the table's text: a peer outage fills the
+    /// 8,192-event ring, and as `Value`s ~100 sessions grew 55 MB/min. Parsed on send.
     pub summary: PeerRow,
 }
 
 impl RemoteRef {
-    /// The id this daemon's list row names the peer's session `mux_id` by (its
-    /// `qualifiedSessionId`, `Hub::remote_summary`): the one key a client matches the
-    /// peer's notices of that session to its row and to what it found by that row.
+    /// `mux_id`'s `qualifiedSessionId` (`Hub::remote_summary`): the key clients match notices by.
     pub fn qualified_id(&self, mux_id: &str) -> String {
         SessionReceipt::new(self.peer.as_str(), mux_id, None, 0).qualified_id()
     }
@@ -981,15 +935,13 @@ pub struct RemoteSession {
 pub(super) struct PendingPermission {
     pub(super) request: Value,
     pub(super) reply: oneshot::Sender<Value>,
-    /// The nonce a relayed allow's decision proof covers (`person.rs`,
-    /// cx-0q7o): new for each prompt, valid only while it is pending.
+    /// Pending prompt's allow-proof nonce (`person.rs`, cx-0q7o).
     pub(super) decision_nonce: String,
-    /// A session above may answer it (`questions::ancestor_answerable`): fixed when it was asked.
+    /// Fixed: `questions::ancestor_answerable`.
     pub(super) ancestor_may_answer: bool,
-    /// The session's status before this prompt made it Waiting (`settle_permission`).
+    /// Status before Waiting.
     pub(super) prev_status: SessionStatus,
-    /// The agent's JSON-RPC id for the request, when the agent asked. A
-    /// matching `$/cancel_request` withdraws this prompt.
+    /// Agent's request id; `$/cancel_request` withdraws it.
     pub(super) agent_request: Option<Id>,
     /// The hosted child generation that owns `agent_request`.
     pub(super) agent_host_incarnation: Option<String>,
@@ -1002,236 +954,175 @@ pub struct TurnInfo {
     pub started_at: u64,
     pub client: String,
     pub prompt_preview: String,
-    /// The line its prompt leaves on the session summary (`turn.prompt`: the sidebar's step, the
-    /// hover card's task, the sub-session tools): another agent's message as "name: first line",
-    /// never its envelope (`prompt_line.rs`), masked before its cut, so a secret across the cut
-    /// leaves no head. `prompt_preview` stays the prompt as sent, for the turn's records.
+    /// `turn.prompt` line: an agent message as "name: first line" without envelope
+    /// (`prompt_line.rs`), masked before cut. `prompt_preview` is the raw prompt.
     pub masked_preview: String,
-    /// Stable turn identifier, assigned when the prompt is accepted and
-    /// carried by `queued`, `user_message`, `turn_started` and `turn_result`.
+    /// On `queued`, `user_message`, `turn_started`, `turn_result`.
     pub turn_id: String,
     /// The client's `_meta.acpmux.promptId`, or one acpmux generated.
     pub prompt_id: String,
     /// Sequence of this turn's `turn_started` record.
     pub turn_seq: u64,
-    /// Who prompted (or steered) this turn. A Web turn never uses the chat
-    /// allowance: each eligible permission in it still asks.
+    /// Who prompted; a Web turn always asks permission.
     pub control: Control,
-    /// What the turn does right now: its latest tool call's title and its
-    /// plan's step in progress, masked (`activity.rs`).
+    /// Latest tool title and plan step, masked (`activity.rs`).
     pub doing: activity::TurnActivity,
-    /// Its prompt is acpmux's own notice of other agents' messages (an inbox notice or a
-    /// digest, `prompt_line::is_notice`), not words anyone typed: the summary's `turn.notice`.
+    /// An acpmux inbox notice or digest (`prompt_line::is_notice`): `turn.notice`.
     pub notice: bool,
-    /// Whether the person's own prompt started it (`inbox.rs` [`inbox::persons_prompt`]): no
-    /// inbox notice and no other agent's steer goes into it.
+    /// Person-started ([`inbox::persons_prompt`]): no agent notice or steer.
     pub persons: bool,
-    /// Whether its prompt is accepted: its sender heard `prompt_accepted`, when it was queued or
-    /// once every check that can refuse it has passed (`run_prompt`). Only from then on does a
-    /// second copy of the prompt hear this turn (`turns.rs` `pending_turn`).
+    /// `prompt_accepted` sent (queued or past `run_prompt` checks); then a duplicate hears
+    /// this turn (`turns.rs` `pending_turn`).
     pub accepted: bool,
-    /// The paired device that sent this Web turn, while every Web prompt and steer in it came
-    /// from that one device (`Hub::owner_phone_full_access` reads it again); None for a Local
-    /// turn, one another client touched and one recovered after a restart. Set with the turn
-    /// and narrowed beside `control`, under the turn lock (review of cmux#43251, P1-F1).
+    /// The one device that sent this Web turn (`Hub::owner_phone_full_access`); None if Local,
+    /// mixed or recovered. Narrowed with `control` (cmux#43251, P1-F1).
     pub device: Option<String>,
 }
 
 /// Options for `Hub::prompt_with`.
 #[derive(Default)]
 pub struct PromptOptions {
-    /// Internal guard checked after asynchronous prompt setup and immediately before acceptance.
-    /// Public only so callers outside the crate can build options with `..Default::default()`;
-    /// it can only refuse a prompt, never admit one.
+    /// Re-checked just before acceptance. Public only for `..Default::default()`; can only refuse.
     #[doc(hidden)]
     pub race_guard: Option<Arc<dyn Fn() -> Result<(), RpcError> + Send + Sync>>,
-    /// The prompt's admission, taken by the RPC layer before it resolves prompt uploads
-    /// (`prompt_admission.rs`: bounded both ways).
+    /// Admission taken before upload resolve (`prompt_admission.rs`).
     #[doc(hidden)]
     pub admission: Option<Arc<prompt_admission::Admission>>,
-    /// Native-prepared Cloud turn capability; held in memory until claim/finish only.
+    /// Cloud turn capability; memory only.
     pub cloud_turn: Option<crate::cloud_rewind::CloudTurnEnvelope>,
     /// Client-chosen id (`_meta.acpmux.promptId`); generated when absent.
     pub prompt_id: Option<String>,
-    /// The delivery id for a message sent through `_acpmux/send_queue`; direct prompts use the
-    /// prompt id when no separate delivery id exists.
+    /// `_acpmux/send_queue` delivery id; direct prompts use the prompt id.
     pub message_id: Option<String>,
-    /// Called once, as soon as the prompt is recorded (queued or started),
-    /// with `{sessionId, promptId, turnId, queued, position?, steer?}`, or
-    /// `{sessionId, promptId, duplicate: true}` for a prompt id seen before.
+    /// Once on record with `{sessionId, promptId, turnId, queued, position?, steer?}`, or
+    /// `duplicate: true`.
     pub on_accepted: Option<Box<dyn FnOnce(Value) + Send>>,
-    /// The client sends this prompt id again (`_meta.acpmux.resend`), for
-    /// example after its daemon connection closed: also look in the
-    /// session's log, which outlives a daemon restart.
+    /// A resend (`_meta.acpmux.resend`): also check the session log, which survives restarts.
     pub resend: bool,
     /// The rules the prompt runs under, checked again at dispatch.
     pub control: Control,
-    /// A native Cloud mobile prompt: apply the phone's asking-mode policy,
-    /// including to a prompt that waited in the queue.
+    /// Cloud mobile prompt: phone asking-mode, queued too.
     pub cloud_mobile: bool,
-    /// Whether this prompt came from a gated app/Web path and must be checked
-    /// again when a queued turn is dispatched.
+    /// Gated app/Web prompt: re-checked at queued dispatch.
     pub trust_gate: bool,
-    /// A steer that must not become a queued prompt
-    /// (`_meta.acpmux.steerOnly`): refused (`steer.unavailable`) when the
-    /// session cannot steer now (no running turn, or an agent that does not
-    /// steer).
+    /// `_meta.acpmux.steerOnly`: never queued; `steer.unavailable` when no running turn or the
+    /// agent can't steer.
     pub steer_only: bool,
-    /// A steer (`_meta.acpmux.interrupt`) that an agent which cannot steer takes as "stop the
-    /// running turn and run this next" instead of waiting behind the queue.
+    /// `_meta.acpmux.interrupt`: a non-steering agent stops its turn to run this next.
     pub interrupt: bool,
-    /// A steer read now (`_meta.acpmux.steerNow`): steered into the running turn, it stops the
-    /// agent's current step at once, as Send now does for a waiting steer (`queue_edit.rs`
-    /// `step_now`); the turn runs on. The Chief's tell (Lawrence, 2026-10-26: "interrupt by
-    /// default"). A running subagent or background shell is never stopped for it
-    /// (claude_stdio `steer_now_tests.rs`).
+    /// `_meta.acpmux.steerNow`: stops the current step, as `queue_edit.rs` `step_now`; the turn
+    /// runs on (Lawrence: "interrupt by default"). Spares subagents and shells.
     pub steer_now: bool,
-    /// With `interrupt`, the turn it was aimed at: only that turn stops. A send-now whose turn
-    /// ended before the agent took it still goes next, but a turn that began meanwhile (another
-    /// agent's message) runs on (Leo, 2026-10-21: "that might have accidentally swallowed up a
-    /// queued message").
-    /// With `steer_only`, also fences a steer to this exact turn; a completed target
-    /// never redirects a workflow nudge into a person's next prompt.
+    /// `interrupt` stops only this turn; a newer one runs on (Leo: "that might have
+    /// accidentally swallowed up a queued message"). `steer_only` fences the steer to it.
     pub interrupt_turn: Option<String>,
     /// Who sent the prompt, when not the person (`prompt_provenance.rs`).
     pub provenance: Option<Value>,
-    /// Connection proof that a person authored this prompt. A `person_message` kind alone is not
-    /// enough: local clients may supply that shape without the authenticated person handshake.
+    /// Connection-proved person author; a `person_message` kind alone is spoofable locally.
     pub human_authenticated: bool,
-    /// The owner's own terminal send (`server/requests.rs` `owner_terminal`): recorded as the
-    /// person's prompt, yet no connection proved the person, so it lifts no protected hold
-    /// (`protected_hold.rs`), as #37497 made it.
+    /// Owner terminal send (`owner_terminal`): the person's prompt, unproven, so it lifts no
+    /// protected hold (#37497).
     pub unproven_owner: bool,
-    /// The text of a prompt a connection proved the person's (`server/requests.rs`
-    /// `person_admitted`), for the prompt coach (`prompt_coach.rs`): recorded by the prompt's
-    /// id once it has one, so its own turn's end settles it.
+    /// Proved person prompt text for `prompt_coach.rs`, keyed by prompt id so its turn end
+    /// settles it.
     pub coach: Option<String>,
-    /// Sender identity carried across a peer link. Provenance is intentionally removed at that
-    /// boundary, but the additive message event still needs the sender's stable identity.
+    /// Sender identity across a peer link, where provenance is stripped.
     pub message_sender: Option<Value>,
-    /// Another agent's name when it sent the prompt with no provenance: the session a
-    /// connection proved it runs in, or `_meta.acpmux.fromAgent` (`digest.rs`).
+    /// No-provenance agent sender: proved session or `fromAgent` (`digest.rs`).
     pub agent: Option<String>,
-    /// `_meta.acpmux.class` (`prompt_class.rs`): what another agent's message asks of this chat.
-    /// Kept only on another agent's message, where none means `result`.
+    /// `_meta.acpmux.class`, agent messages only; none means `result`.
     pub class: Option<crate::prompt_class::PromptClass>,
-    /// An automatic continuation (`auto_resume.rs`): runs only while the chat still ends on
-    /// this turn, checked again once it holds the turn lock, else refused unrecorded.
+    /// Auto-resume: runs only while the chat ends on this turn, else refused unrecorded.
     pub after_turn: Option<String>,
-    /// A fired continuation's generation (`auto_resume.rs` `Pending::generation`): its turn
-    /// starts only while no Stop came since its fire, even once its mark is gone.
+    /// Fired generation (`Pending::generation`): void after any later Stop.
     pub fired: Option<u64>,
-    /// `_meta.acpmux.supersede` (`supersede.rs`): the same sender's prompts still queued under
-    /// this key leave the queue, replaced by this one.
+    /// `supersede.rs`: replaces this sender's queued prompts with this key.
     pub supersede: Option<String>,
-    /// Validated display-only metadata from the app's ordered composer. It is persisted in the
-    /// mux record and never forwarded to the agent's ACP prompt.
+    /// Composer display data: in the mux record, never sent to the agent.
     pub display_parts: Option<Value>,
-    /// The paired machine that sent it (`server/remote_guard.rs` `sending_device`). It grants
-    /// nothing by itself: each rule reads the pairing store again at dispatch, its Full-access
-    /// setting (`Hub::full_access_hold`) and whether it is the owner's own phone (D13,
-    /// `Hub::local_claude_refusal`).
+    /// Sender (`sending_device`); grants nothing, rules re-read pairing at dispatch
+    /// (`Hub::full_access_hold`; D13 `Hub::local_claude_refusal`).
     pub full_access_device: Option<String>,
-    /// A person's subagent retry (`subagent_retry_manual.rs`): refused with `retry.busy` where it
-    /// would wait (behind a turn, the queue, the turn lock or a run slot), never queued.
+    /// Subagent retry: `retry.busy` instead of waiting or queuing.
     pub no_queue: bool,
-    /// The queue took it already and it goes back in (a Send now or a steer whose turn ended
-    /// first): its room is not checked again (`queue_admission.rs`), so a prompt it accepted is
-    /// never refused for room.
+    /// Re-queued after admission (Send now, late steer): skips the room check (`queue_admission.rs`).
     pub admitted: bool,
-    /// A queued prompt sent now (`queue.rs` `steer_queued`): it steers in even past the running
-    /// turn's cap (`turn_cap.rs`).
+    /// Queued prompt sent now: steers past `turn_cap.rs`'s cap.
     pub send_now: bool,
-    /// The thread another agent's message goes in (`inbox.rs` `explicit_thread`): `pr:N` or
-    /// `topic:T`; `None` derives it.
+    /// Agent message thread: `pr:N` or `topic:T`; `None` derives.
     pub thread: Option<String>,
-    /// A plain send from another agent, on this host or forwarded by a peer daemon or the mesh
-    /// relay (`session/prompt`, `inbox::plain_send`): the chat's inbox takes it. Every other path
-    /// that prompts (reports, task cards, a paused pair's release) keeps the queue.
+    /// Another agent's plain send (local, peer or mesh, `inbox::plain_send`): goes to the inbox;
+    /// other prompts keep the queue.
     pub inbox: bool,
-    /// The sender waits for the reply (`_meta.acpmux.wakeOrFail`): a message the inbox would
-    /// hold in an idle chat that it does not wake is refused at once (`inbox.rs`
-    /// `not_woken`), never left waiting for a turn that does not come.
+    /// `_meta.acpmux.wakeOrFail`: a held message an idle chat won't wake is refused at once
+    /// (`inbox.rs` `not_woken`).
     pub wake_or_fail: bool,
-    /// The sender waits for the reply and prints it (`readsReply`, `wakeOrFail`): its
-    /// connection's end, `true` once it left. An inbox message keeps it, so a notice says
-    /// "waiting" only while that caller is still there, and a question nobody waits for gets its
-    /// reply sent back (`hub/question_replies.rs`).
+    /// `true` once the waiting sender (`readsReply`) left: "waiting" shows only before; then
+    /// the reply is sent back (`hub/question_replies.rs`).
     pub reply_reader: Option<tokio::sync::watch::Receiver<bool>>,
 }
 
 /// The outcome of one client prompt id, shared with a resend of it.
 pub(super) type PromptOutcome = Arc<tokio::sync::watch::Sender<Option<Result<Value, RpcError>>>>;
 
-/// What the agent's stream says about the current assistant message, used
-/// to record `message_superseded` and to attach streamed error text to
-/// `turn_result`.
+/// Stream state for `message_superseded` and `turn_result`'s error text.
 #[derive(Debug, Default)]
 pub(super) struct StreamState {
     capacity_retries: capacity_retry::Retries,
     /// `messageId` of the assistant message streaming now.
     pub(super) open_message: Option<String>,
-    /// Set by a harness retry signal while `open_message` was streaming:
-    /// (abandoned messageId, the retry notice text).
+    /// Retry during `open_message`: (abandoned id, notice).
     pub(super) retry_from: Option<(String, String)>,
     /// A terminal error the harness reported in-band during this turn.
     pub(super) harness_error: Option<Value>,
-    /// Text and sequences of the trailing `agent_message_chunk` records of
-    /// the current message; compared with the error text when a turn fails.
+    /// Trailing `agent_message_chunk`s, matched to a failed turn's error.
     pub(super) trailing_text: String,
     pub(super) trailing_seqs: Vec<u64>,
     pub(super) trailing_overflow: bool,
-    /// The reply segment streaming now (`stream.rs` `reply_segment`): the id stamped on each of
-    /// its `agent_message_chunk` records, until a new message or a prompt (a steer) ends it.
+    /// Streaming segment's id (`stream.rs` `reply_segment`); a new message or steer ends it.
     pub(super) reply_segment: Option<String>,
     /// Reply segments started in this turn, which numbers the next one.
     pub(super) reply_segments: u32,
-    /// Reply segments started outside any turn since the daemon started (`reply_segment_for`):
-    /// never reset, so text between turns never reuses an earlier id.
+    /// Out-of-turn segments (`reply_segment_for`); never reset, ids stay unique.
     pub(super) loose_segments: u32,
-    /// The turn `reply_segments` counts in, and the `messageId` of the segment streaming now.
+    /// The counted turn; live `messageId`.
     pub(super) segment_turn: Option<String>,
     pub(super) segment_message: Option<String>,
-    /// This turn's agent thought or called a tool (`stream.rs`), and how much reply
-    /// text it streamed (`after_agent_update`): what `unstored_turn_worked` reads.
+    /// Thought/tool use and reply chars this turn, for `unstored_turn_worked`.
     pub(super) agent_worked: bool,
     pub(super) reply_chars: usize,
 }
 
-/// An inline `/btw` side session's transcript owner: its family and the parent chat's env.
+/// Inline `/btw` owner: family, parent env.
 pub(super) type InlineBtwOwner = (String, std::collections::BTreeMap<String, String>);
 
 pub struct Hub {
     pub(super) hub_ref: std::sync::OnceLock<std::sync::Weak<Hub>>,
     pub(crate) workflow_runs: crate::workflow_runs::Service,
     pub config: RwLock<Config>,
-    /// Whether the configured retry loop is disabled (`autoResumeDelaysMs: []`).
-    /// Kept as a snapshot so synchronous idle eligibility never observes a contended,
-    /// partially updated config lock.
+    /// `autoResumeDelaysMs: []` snapshot, so idle checks never read a half-updated config.
     pub(super) auto_resume_disabled: AtomicBool,
     pub(crate) wireguard: Option<Arc<crate::wireguard::Transport>>,
-    /// The hub carrier once it starts (`hub_carrier.rs`); every peer holds this slot.
+    /// Peers' shared `hub_carrier.rs` slot.
     #[cfg(feature = "hub-carrier")]
     pub hub_carrier: crate::hub_carrier::HubCarrierSlot,
-    /// The carrier's registration the daemon's start made from the join config
-    /// (`hub_carrier::start_kept`); a sign-out's leave drops it, which unregisters.
+    /// From `hub_carrier::start_kept`; a sign-out's leave drops it to unregister.
     #[cfg(feature = "hub-carrier")]
     pub(crate) hub_carrier_serve: std::sync::Mutex<Option<crate::hub_carrier::HubServe>>,
-    /// The loopback WebSocket address the start gave the carrier, so an enroll that replaces the
-    /// join starts it again on the new join (`server/machine_enroll.rs`).
+    /// Loopback WS addr for restart on re-enroll (`server/machine_enroll.rs`).
     #[cfg(feature = "hub-carrier")]
     pub(crate) hub_carrier_websocket: std::sync::OnceLock<std::net::SocketAddr>,
-    /// A local route to each of the person's other machines' cmux-tui session (`machine_routes.rs`).
+    /// Own machines' routes (`machine_routes.rs`).
     #[cfg(feature = "hub-carrier")]
     pub(crate) machine_routes: crate::machine_routes::Routes,
-    /// Each peer's last-known-good path (`peer_last_good.rs`), beside the peer caches.
+    /// Peer paths (`peer_last_good.rs`).
     pub(crate) peer_paths: Arc<crate::peer_last_good::LastGood>,
-    /// The daemon's store, read through each fork's referenced history (`store/fork_view.rs`).
+    /// Read per fork (`store/fork_view.rs`).
     pub(super) store: Box<dyn Store>,
     pub(super) mailbox: Mailbox,
     /// The forum log (`forum.rs`, `hub/forum.rs`).
     pub(super) forum: std::sync::OnceLock<crate::forum::Forum>,
-    /// The team's hosted forum, set up from the env on first use (`hub/forum_hosted.rs`).
+    /// Lazily from env (`hub/forum_hosted.rs`).
     pub(super) forum_hosted: std::sync::OnceLock<forum_hosted::Slot>,
     pub(super) sessions: StdMutex<HashMap<String, Arc<Session>>>,
     /// The chats that left memory, each a compact row (`evict.rs`).
@@ -1239,23 +1130,19 @@ pub struct Hub {
     /// The deleted chats inside their grace, out of the map (`soft_delete.rs`).
     pub(crate) deleted: soft_delete::Deleted,
     spoken_handle_renames: StdMutex<()>,
-    /// Session ids whose metadata is still live. Closed records remain in `sessions` and on
-    /// disk for history, search, export and restore, but list/peer hot paths never walk them.
+    /// Live sessions only; closed ones stay in `sessions`, off list/peer hot paths.
     pub(super) live_session_ids: StdMutex<std::collections::HashSet<String>>,
-    /// Serialized summaries for closed sessions (`closed_rows.rs`). Metadata commits replace the
-    /// row before the next list, so no list rebuilds closed-session projections, and a list
-    /// page copies their bytes unparsed.
+    /// Closed rows' bytes (`closed_rows.rs`), replaced on commit; a list copies them unparsed.
     pub(super) closed_summary_cache: StdMutex<closed_rows::ClosedRows>,
-    /// The live sessions' last rendered rows, reused while their inputs are equal (`live_rows.rs`).
+    /// Reused while inputs match (`live_rows.rs`).
     pub(super) live_row_cache: StdMutex<live_rows::LiveRows>,
-    /// The closed sessions' chat activity, built once for every chats reader (`chat_activity.rs`).
+    /// Shared, built once (`chat_activity.rs`).
     pub(crate) chat_activity_cache: chat_activity::ActivityCache,
-    /// v2's book tee (`book_tee.rs`), when the daemon writes books: with none, v1's append is
-    /// as it was.
+    /// v2 book tee (`book_tee.rs`); none: v1 unchanged.
     pub(super) book_tee: std::sync::OnceLock<Arc<book_tee::BookTee>>,
     /// The transcript rows of the chats a client reads rows of (`rows/serve.rs`).
     pub(crate) rows: crate::rows::RowsCache,
-    /// Closed rows built anew because their cached bytes were missing or stale (tests).
+    /// Rebuilt closed rows (no fresh cache).
     #[cfg(test)]
     pub(super) closed_summary_builds: AtomicU64,
     /// Closed rows parsed back from their cached bytes (tests).
@@ -1267,21 +1154,18 @@ pub struct Hub {
     /// Session summaries built, live or closed, with tools or without (tests).
     #[cfg(test)]
     pub(crate) summaries_built: AtomicU64,
-    /// Projection-only message repairs in flight, keyed by destination and delivery id. These
-    /// retries never resend a prompt and are bounded in `message_events.rs`.
+    /// Projection repairs in flight; no resends, bounded (`message_events.rs`).
     pub(super) message_repairs: StdMutex<std::collections::HashSet<(String, String)>>,
     #[cfg(test)]
     pub(super) message_projection_failures: StdMutex<std::collections::HashSet<String>>,
     /// Where adopt looks for harness sessions.
     pub(super) harness_homes: StdMutex<crate::adopt::HarnessHomes>,
-    /// Inline `/btw` side sessions being created, by their request-unique name: the family and
-    /// parent env their transcript cleanup reads (`btw.rs` `InlineOwned`). A creation that fails
-    /// and is discarded inside `new_session` or `fork` removes that harness transcript too.
+    /// `/btw` sessions in creation, for cleanup (`btw.rs` `InlineOwned`): a failed
+    /// `new_session` or `fork` removes its transcript too.
     pub(super) inline_btw: StdMutex<HashMap<String, InlineBtwOwner>>,
-    /// Every change watchers hear of, each a list position (`list_guard.rs`, `row_log.rs`).
+    /// Events: `list_guard.rs`, `row_log.rs`.
     pub(super) events: list_guard::Events,
-    /// The v2 list stream on peer links: the v2 handle when `peers` is on, and the counters
-    /// (`link_v2.rs`).
+    /// v2 peer list stream and counters (`link_v2.rs`).
     pub(crate) link_v2: Arc<crate::link_v2::Shared>,
     /// A test's hold on list requests (`list_guard.rs`).
     pub(crate) list_guard: list_guard::ListGuard,
@@ -1289,74 +1173,62 @@ pub struct Hub {
     pub(crate) op_once: op_once::OpOnce,
     /// This daemon's rows in list order, kept as they change (`list_order.rs`).
     pub(super) list_order: list_order::ListOrder,
-    /// Client requests every connection serves now, each holding its work slot
-    /// (`server/in_flight.rs`, `Hub::requests_in_flight`).
+    /// Requests now served (`server/in_flight.rs`).
     pub(crate) requests_in_flight: Arc<std::sync::atomic::AtomicUsize>,
-    /// Each chat's spend and context as its harness recorded them (`usage_view.rs`).
+    /// Spend, context (`usage_view.rs`).
     pub(crate) usage_stats: usage_view::UsageCache,
-    /// `_acpmux/usage`'s last answer, kept by its list position (`usage_answer.rs`).
+    /// By position (`usage_answer.rs`).
     pub(crate) usage_answers: usage_answer::UsageAnswers,
-    /// What every turn here cost, indexed by day and session (`hub/ledger`, `_acpmux/ledger`).
+    /// Costs by day, session (`hub/ledger`).
     pub(crate) ledger: ledger::Ledger,
-    /// `_acpmux/models` replies now asking peers for theirs
-    /// (`server/models_fanout.rs`): a remote asker meanwhile gets this
-    /// daemon's own catalog, so mutual peers cannot ping-pong.
+    /// Running fanouts (`server/models_fanout.rs`); remote askers get ours: no ping-pong.
     pub models_fanouts: std::sync::atomic::AtomicUsize,
-    /// The sessions that may hold an ask, and those with pull requests (`review_queue.rs`).
+    /// Ask and PR sessions (`review_queue.rs`).
     pub(crate) review_index: review_queue::Index,
     /// The approvals audit trail (`audit_log.rs`).
     pub(crate) audit: audit_log::AuditLog,
     pub shutdown: Notify,
-    /// The owner of the hub's own tasks (`cmux_scope`). Every task that lives off the hub (the
-    /// idle reaper, each chat's inbound loop, pool starts, carried turns, retries, message
-    /// projections) is spawned here, never with a bare `tokio::spawn`: then the shutdown cancels
-    /// them all and joins them within a deadline (`Hub::close_owned_tasks`, after the agents),
-    /// naming any that did not end, instead of leaving them parked on a wake nobody sends with a
-    /// handle that keeps the hub alive. A connection's scope is a child of this one. New hub
-    /// code spawns through it; the spawn-owner ratchet counts the bare spawns left.
+    /// Owns every hub task (`cmux_scope`), never a bare `tokio::spawn`: shutdown cancels and
+    /// joins them by a deadline (`Hub::close_owned_tasks`, after agents), naming stragglers.
+    /// Connection scopes are children; the spawn-owner ratchet counts bare spawns left.
     pub(crate) scope: cmux_scope::Scope,
-    /// Latched daemon restart and drain shared by TCP and embedded-tailnet listeners.
+    /// Shared by TCP and tailnet listeners.
     pub(crate) ws_shutdown: crate::server::WsShutdown,
-    /// Set only by an explicit daemon restart/update handoff. Ordinary stops
-    /// close clients normally so they do not immediately reconnect to a dead daemon.
+    /// Only restart/update handoffs; else clients close and don't reconnect.
     pub(crate) restart_requested: std::sync::atomic::AtomicBool,
-    /// Raised when a supervised task cannot go on: the daemon stops for a restart
-    /// (`crate::supervise`).
+    /// Task failure: restart (`crate::supervise`).
     pub(crate) fatal: crate::supervise::Fatal,
     pub started_at: u64,
-    /// The peer registry, published as a snapshot (`peer_table.rs`): a lookup takes no lock.
+    /// Lock-free snapshot (`peer_table.rs`).
     pub(super) peers: peer_table::PeerTable,
-    /// The peers' rows, published as a snapshot (`remote_table.rs`): a reader loads it with no
-    /// lock and never holds up a writer; writers (peer notices, purges) take turns.
+    /// Lock-free snapshot (`remote_table.rs`); writers (notices, purges) take turns.
     pub(super) remote_sessions: remote_table::RemoteTable,
     pending_peer_routes: StdMutex<peer_idle::PendingRoutes>,
     /// The same person's machines and sessions the mesh hub lists (`mesh_book.rs`).
     pub(super) mesh_book: StdMutex<mesh_book::MeshBook>,
-    /// RFD 0170's team directory for the navigator, picker and Session Info (`team_directory.rs`).
+    /// RFD 0170 directory (`team_directory.rs`).
     pub(super) team_directory: team_directory::TeamDirectoryCell,
     /// RFD 0170 phase 4's customization and Slack bindings (`team_settings.rs`).
     pub(super) team_settings: team_settings::TeamSettingsCell,
-    /// The health of the machines only the mesh hub reaches, read through it (`hub_health.rs`).
+    /// Hub-only machines' health (`hub_health.rs`).
     pub(crate) hub_health: Arc<StdMutex<hub_health::HubHealth>>,
-    /// Read answers larger than one hub message, held for their asker (`mesh_read_parts.rs`).
+    /// Oversize answers (`mesh_read_parts.rs`).
     pub(crate) mesh_read_parts: crate::server::mesh_relay::read::parts::ReadParts,
-    /// Hub-routed session reads shared by callers while the same network read is in flight.
+    /// Coalesced hub-routed session reads.
     pub(crate) mesh_read_flights: crate::single_flight::SingleFlight<
         crate::server::mesh_relay::read::ReadKey,
         Result<Value, crate::rpc::RpcError>,
     >,
-    /// Each parent's children by tag, for an approval card's label (`permissions/display.rs`).
+    /// Card labels (`permissions/display.rs`).
     pub(super) child_tags: permissions::ChildTags,
-    /// Leased peers by name, with the generation of the peer each lease
-    /// started (`peer_lease.rs`); never saved. Look up a peer Arc briefly, then release this and
-    /// the `peers` lock before taking `remote_sessions` or a per-peer writer gate.
+    /// By name, with generation (`peer_lease.rs`); unsaved. Drop it and `peers` before
+    /// `remote_sessions` or a writer gate.
     pub(super) peer_leases: StdMutex<HashMap<String, PeerLease>>,
-    /// Per-peer cache writers; held through the write so removal cannot be followed by an older
-    /// snapshot landing on disk. Each holds what it last left on disk (`peer_cache_disk.rs`), so
-    /// a save writes only what changed. Entries are removed with the peer.
+    /// Held through writes so stale snapshots can't land after removal; saves diffs
+    /// (`peer_cache_disk.rs`).
     pub(super) peer_cache_writers:
         StdMutex<HashMap<String, Arc<StdMutex<peer_cache_disk::OnDisk>>>>,
-    /// Bounds concurrent cache serialization/fsync work; notice application never waits on it.
+    /// Bounds cache writes; notices never wait.
     pub(super) cache_write_gate: Arc<StdMutex<()>>,
     #[cfg(test)]
     pub(super) cache_test_writes: AtomicU64,
@@ -1377,130 +1249,103 @@ pub struct Hub {
         StdMutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
     #[cfg(test)]
     pub(super) peer_notice_projection_hook: StdMutex<Option<Arc<peers::PeerNoticeProjectionHook>>>,
-    /// Moves on with each `peer_add` (under the config lock): a reload whose file read began
-    /// before one leaves the saved peers' boundaries and GitHub lending as that add left them.
+    /// Bumped per `peer_add`: an older reload keeps its boundaries and GitHub lending.
     pub(super) peer_config_gen: std::sync::atomic::AtomicU64,
-    /// The config's `usageWarnings` thresholds, set at start and on each reload
-    /// (`catalog_reload.rs`): a summary reads them here, so a writer holding the config lock never
-    /// swaps the configured rules for the defaults (`usage_warnings.rs`).
+    /// `usageWarnings` copy (`catalog_reload.rs`): a locked config never means defaults
+    /// (`usage_warnings.rs`).
     pub(super) usage_limits: StdMutex<crate::config::UsageLimits>,
-    /// Names in the active page rule. Inbox admission can read them while config is being written.
+    /// Inbox reads these during config writes.
     page_rule_sessions: StdMutex<HashSet<String>>,
-    /// The links of Macs that lend this machine their GitHub login (`github_owner.rs`).
+    /// GitHub lenders (`github_owner.rs`).
     pub(super) github_owners: github_owner::Owners,
     /// Agent byte channels: listeners and open channels (`server/channels.rs`).
     pub(crate) channels: crate::server::channels::Channels,
     /// The cmux sign-in the app lends for App tokens (`github_app_token.rs`).
     pub(crate) github_app: Arc<crate::github_app_token::AppLease>,
-    /// Auto mode's holder loop, once this daemon started one (`auto_session::spawn_holder`):
-    /// what the Auto methods and a prompt to a chat another holder runs reach it through.
+    /// Set by `auto_session::spawn_holder`; Auto methods and foreign-held prompts use it.
     pub(crate) auto_holder: std::sync::OnceLock<crate::auto_session::HolderHandle>,
-    /// Whose turn it is to run git in an Auto chat's folder (`auto_session/turns.rs`).
+    /// Git turns (`auto_session/turns.rs`).
     pub(crate) auto_turns: crate::auto_session::turns::Turns,
-    /// Each peer session's events as this daemon saw them, kept on disk
-    /// (`peer_snapshot.rs`): a paused or offline peer's chat paints from it.
+    /// On-disk peer events (`peer_snapshot.rs`); paints offline chats.
     pub(super) peer_snapshots: peer_snapshot::PeerSnapshots,
     pub(super) peer_notices: mpsc::Sender<(String, u64, crate::peer::PeerNotice)>,
-    /// `peerWake`'s argv (config `peerWake`), handed to every peer (`Peer::wake`); a config
-    /// reload swaps it in place (`catalog_reload.rs`).
+    /// `peerWake` argv (`Peer::wake`), swapped on reload.
     pub(super) peer_wake: crate::peer::WakeHook,
     pub(super) peer_notices_rx:
         Mutex<Option<mpsc::Receiver<(String, u64, crate::peer::PeerNotice)>>>,
     pub(super) peer_notices_stop: tokio::sync::watch::Sender<bool>,
     pub(super) peer_notices_finished: AtomicBool,
     pub(super) peer_notices_done: Arc<Notify>,
-    /// A peer cache save was put off (`save_peer_cache`): the notice loop arms its one cache
-    /// deadline. With nothing put off it sets no timer (`peer_grace.rs`).
+    /// Put-off save: arm the one deadline, else no timer (`peer_grace.rs`).
     pub(super) peer_cache_kick: Notify,
     /// `SAVE_EVERY_MS` in tests that wait for a put-off save (`peer_cache.rs`).
     #[cfg(test)]
     pub(super) cache_test_save_every_ms: AtomicU64,
-    /// Every harness's model lists, ACP and live, in one tagged cache (`hub/model_lists.rs`):
-    /// the ACP lists agents advertise (a session start, a probe) and the lists of Claude Code's
-    /// and Codex's own CLIs (`hub/live_models.rs`, richer: efforts, fast). A refresh, a profile
-    /// change or a CLI update marks lists stale; a stale list is served until its probe answers.
+    /// ACP and live CLI lists (`hub/live_models.rs`: efforts, fast) in one cache. A refresh,
+    /// profile change or CLI update marks stale; stale serves until its probe answers.
     pub(super) model_lists: model_lists::ModelLists,
-    /// The ACP lists kept on disk by earlier probes (`live_models::AcpCache`), read once at
-    /// start: by harness, the profile key it was probed under and the list. Each fills
-    /// `model_lists`, stale, for a profile with the same key until its probe answers
-    /// (`model_probe.rs`).
+    /// Disk ACP lists (`live_models::AcpCache`): harness → (profile key, list). Seed stale
+    /// `model_lists` for that key until probed (`model_probe.rs`).
     pub(super) acp_cached: StdMutex<HashMap<String, (String, Vec<(String, String)>)>>,
-    /// What each ACP harness's startup probe's `session/new` answered about a new chat's choices,
-    /// by profile name: its `modes` and `configOptions`, as sent. A `_acpmux/harnesses` row's
-    /// `reported` falls back to it until a chat of the harness reports (`start_mode.rs`).
+    /// Startup probe's `session/new` `modes`, `configOptions` per profile: the `_acpmux/harnesses`
+    /// `reported` fallback (`start_mode.rs`).
     pub(super) probed_choices: StdMutex<HashMap<String, (Option<Value>, Option<Value>)>>,
-    /// Each agent's reasoning levels per model, from the level variants its model list names
-    /// (`model_catalog::variant_efforts`): the `efforts` of its rows in `_acpmux/models`.
+    /// Model efforts per agent (`model_catalog::variant_efforts`), for `_acpmux/models`.
     pub(super) known_efforts: StdMutex<HashMap<String, HashMap<String, Vec<String>>>>,
-    /// The model ids Codex chats reported that each live list lacked, by profile name, each
-    /// already probed again for once (`recheck_live_models`).
+    /// Codex ids absent from lists, reprobed once (`recheck_live_models`).
     pub(super) live_rechecks: StdMutex<HashMap<String, std::collections::HashSet<String>>>,
-    /// When each live list's probe last started (`hub/live_ages.rs`): a read probes an old one again.
+    /// Probe start times (`hub/live_ages.rs`).
     pub(super) live_ages: StdMutex<live_ages::LiveAges>,
-    /// A check of the live lists' programs is running (`revalidate_live_models`): one at a time.
+    /// One `revalidate_live_models` at a time.
     pub(super) live_binary_check: std::sync::atomic::AtomicBool,
-    /// (harness, model) pairs whose backend refused them, with its message (model_availability.rs).
+    /// Refusals (model_availability.rs).
     pub(super) refused_models: StdMutex<HashMap<(String, String), String>>,
-    /// False while the daemon finishes startup work (login environment,
-    /// launcher checks) in the background. Session creation and agent
-    /// spawns wait for it; every other request is answered at once.
+    /// False during startup work (login env, launchers); only creates and spawns wait.
     pub(super) startup_ready: tokio::sync::watch::Sender<bool>,
-    /// False from `begin_startup` until the model list is first read or `KEPT_LIST_PROBE_DEFER`
-    /// after startup: background probes of lists already served wait for it (`model_probe.rs`).
+    /// Kept-list probes wait until a first read or `KEPT_LIST_PROBE_DEFER` (`model_probe.rs`).
     pub(super) kept_list_probes: tokio::sync::watch::Sender<bool>,
-    /// The first local client reached the daemon. Deferred peer dials wait for this so remote
-    /// handshakes cannot consume the runtime while the app paints its first chat.
+    /// First local client in; deferred peer dials wait so first paint isn't starved.
     pub(super) local_ready: tokio::sync::watch::Sender<bool>,
-    /// Whether an agent may start: the login environment, the catalog, the launcher checks and
-    /// the vault are ready (`startup.rs` `prepare_spawns`). Apart from `startup_ready`: a new chat
-    /// or a chat's own start waits for this and for its own adoption only, never for every
-    /// other chat's adoption or log (`daemon.rs`).
+    /// Login env, catalog, launchers, vault ready (`startup.rs` `prepare_spawns`); a chat
+    /// waits on it and its own adoption, not others' (`daemon.rs`).
     pub(super) spawn_ready: tokio::sync::watch::Sender<bool>,
-    /// False while the daemon's startup task runs (`daemon.rs`: logs, adoption,
-    /// `finish_startup`, the chat index's start). `_acpmux/status` `loading.startupDone`.
+    /// Startup task done (`daemon.rs`); `_acpmux/status` `loading.startupDone`.
     pub(super) startup_work_done: tokio::sync::watch::Sender<bool>,
     store_load: store_load::StoreLoad,
-    /// False from a deferred start (`Hub::new_deferred`) until `load_logs` read every
-    /// chat log. A request for one chat waits for that chat's log only (`session_log`).
+    /// `Hub::new_deferred` until `load_logs` ends; one chat waits on its own log.
     pub(super) logs_ready: tokio::sync::watch::Sender<bool>,
-    /// The chats whose agent host still ran and those left waiting for a permission when the
-    /// last daemon stopped (`log_load.rs`).
+    /// Chats with live hosts or pending permissions (`log_load.rs`).
     pub(super) load_plan: StdMutex<log_load::LoadPlan>,
-    /// `resume_queues` ran: a chat whose log is read later resumes its own queue (`log_load.rs`).
+    /// `resume_queues` done; late logs self-resume.
     pub(super) queues_resumed: AtomicBool,
-    /// This start is a copied machine's first: the machine it was copied from (`clone_boot.rs`).
+    /// Cloned-from machine (`clone_boot.rs`).
     pub(super) clone_boot: std::sync::OnceLock<String>,
     /// A chat closed: wakes the log retention worker (`retention.rs`).
     pub(super) retention_wake: Arc<Notify>,
-    /// A chat closed: the lifecycle worker's pass after its grace (`session_lifecycle.rs`).
+    /// Chat closed (`session_lifecycle.rs`).
     pub(super) lifecycle_wake: Arc<Notify>,
-    /// Chats whose log the store brought back from its cold archive, whose preview is not dropped
-    /// yet, and the wake of the worker that drops it (`cold_archive.rs`).
+    /// Rehydrated chats awaiting preview drop, and wake (`cold_archive.rs`).
     pub(super) cold_rehydrated: Arc<StdMutex<std::collections::BTreeSet<String>>>,
     pub(super) cold_wake: Arc<Notify>,
-    /// When each chat came back from its cold archive lately, so the automatic passes do not
-    /// archive it again right away (`cold_archive.rs` `Recent`): bounded, oldest let go first.
+    /// Recent rehydrations auto passes skip (`cold_archive.rs` `Recent`); bounded, FIFO.
     pub(super) cold_recent: Arc<StdMutex<cold_archive::Recent>>,
-    /// Chats whose log sealed a segment since the cold segments' worker last looked, and its wake
-    /// (`cold_segments.rs`).
+    /// Newly sealed chats and wake (`cold_segments.rs`).
     pub(super) cold_sealed: Arc<StdMutex<std::collections::BTreeSet<String>>>,
     pub(super) cold_sealed_wake: Arc<Notify>,
-    /// Chats whose log grew past another 4 MiB since the pack worker last looked, its wake, and
-    /// the log stamp each chat's pack was last checked against (`pack_as_it_grows.rs`).
+    /// Chats grown another 4 MiB, wake, and last-checked stamps (`pack_as_it_grows.rs`).
     pub(super) pack_grown: Arc<StdMutex<std::collections::BTreeSet<String>>>,
     pub(super) pack_grown_wake: Arc<Notify>,
     pub(super) pack_checked: StdMutex<HashMap<String, u64>>,
-    /// Tests: the level the cold segments' worker moves at, in place of the settings file's.
+    /// Tests: cold segments' level override.
     #[cfg(test)]
     pub(super) cold_segments_level: StdMutex<Option<Option<i32>>>,
-    /// False from a deferred start with running agent hosts until adoption ends: prompts to
-    /// those chats wait for it (`log_load.rs` `wait_adopted`).
+    /// Prompts to adopting chats wait (`log_load.rs` `wait_adopted`).
     pub(crate) adoption_ready: tokio::sync::watch::Sender<bool>,
-    /// One chat's adoption ended (`log_load.rs` `chat_adopted`): its waiting prompts look again.
+    /// Wakes prompts waiting on `chat_adopted`.
     pub(crate) chat_adopted_wake: Notify,
     /// Startup has read the login environment: the catalog sees its PATH.
     pub(super) catalog_ready: tokio::sync::watch::Sender<bool>,
-    /// Startup has served the model lists kept on disk: `_acpmux/models` waits for it.
+    /// `_acpmux/models` waits for disk lists.
     pub(super) model_caches_ready: tokio::sync::watch::Sender<bool>,
     pub(super) login_env_requested: AtomicBool,
     /// Session ids an `import` is writing right now.
@@ -1512,50 +1357,44 @@ pub struct Hub {
     pub(super) handoffs: handoff::Handoffs,
     /// New agents run under agent hosts (`enable_agent_hosts`).
     pub(super) agent_hosts: AtomicBool,
-    /// What the coming shutdown does with hosted agents, decided once:
-    /// `_acpmux/shutdown endAgents` sets it until the shutdown takes it.
+    /// Shutdown's agent plan; set by `endAgents`, taken once.
     pub(super) shutdown_plan: StdMutex<shutdown::ShutdownPlan>,
-    /// Turns a shutdown settled as cancelled (`endAgents`) or handed to the next daemon: their
-    /// prompt futures write no result of their own when the agent ends.
+    /// Turns cancelled (`endAgents`) or handed on: no result written.
     pub(super) settled_by_shutdown: StdMutex<std::collections::HashSet<String>>,
-    /// A turn's end under way (`Session::ending`) landed or went: a shutdown waiting for those
-    /// ends looks again (`shutdown.rs` `settle_ends`).
+    /// A `Session::ending` moved; shutdown rechecks (`settle_ends`).
     pub(super) ends_moved: Notify,
     /// `npx -y PACKAGE` launches resolved to their bin: (npx, package) to path.
     pub(super) launchers: StdMutex<HashMap<(String, String), String>>,
-    /// Harnesses whose last model probe failed, with the reason; reported in
-    /// `_acpmux/models` and `_acpmux/harnesses` (`probeError`).
+    /// Failed probes' reasons (`probeError`).
     pub probe_errors: StdMutex<HashMap<String, String>>,
     /// Lifecycle timers (the idle harness exit) run on this clock.
     pub(super) clock: StdMutex<Arc<dyn crate::clock::Clock>>,
     /// A session harness unused for this long exits (`idle.rs`); None: never.
     pub(super) idle_child: StdMutex<Option<std::time::Duration>>,
-    /// Which policy picks each chat's idle period (`residency.rs`, `ACPMUX_IDLE_POLICY`).
+    /// `residency.rs`, `ACPMUX_IDLE_POLICY`.
     pub(super) idle_policy: std::sync::atomic::AtomicU8,
-    /// How long a start that waits on its harness lets it do no work (`start_watch.rs`
-    /// `START_HUNG`; tests shorten it).
+    /// Idle limit for a starting harness (`START_HUNG`).
     pub(super) start_hung: StdMutex<std::time::Duration>,
-    /// The background-task runner's binary and spool segment a test set (`bg_tasks.rs`).
+    /// Test-set runner, spool (`bg_tasks.rs`).
     pub(super) bg_runner: StdMutex<Option<(crate::self_command::SelfCommand, u64)>>,
     /// Background-task starts, one at a time (`bg_tasks.rs`).
     pub(super) bg_starts: tokio::sync::Mutex<()>,
     /// The chats' task folders at their last look (`bg_folder.rs`).
     pub(super) bg_folders: bg_folder::BgFolders,
-    /// The harnesses the model probes may start (`ACPMUX_PROBE_HARNESSES`);
-    /// None: every harness.
+    /// `ACPMUX_PROBE_HARNESSES`; None: all.
     pub(super) probe_only: StdMutex<Option<std::collections::BTreeSet<String>>>,
     pub(super) idle_wake: Arc<Notify>,
-    /// Paces the host's background capacity continuations (`auto_resume/capacity_gate.rs`).
+    /// Paces (`auto_resume/capacity_gate.rs`).
     pub(super) capacity_gate: auto_resume::CapacityGate,
     pub(super) idle_reaper: AtomicBool,
     /// The clocks at the last gap check, and how many gaps were seen (`resume.rs`).
     pub(super) resume_watch: Arc<resume::ResumeState>,
     pub(super) resumes: tokio::sync::watch::Sender<u64>,
-    /// When a person last prompted a chat here, Unix ms, 0 for never (`person_prompt_at.rs`).
+    /// Last person prompt, Unix ms; 0 never.
     pub(super) person_prompts: tokio::sync::watch::Sender<u64>,
     /// Tool calls whose wait is handed to the platform (`parked_wait.rs`).
     pub parked: crate::parked_wait::Parked,
-    /// Paused machines' replicas and write journals, when `writeJournal.enabled` (`paused_fs.rs`).
+    /// Paused replicas, journals (`paused_fs.rs`).
     pub(super) paused_fs: Option<Arc<crate::write_journal::paused::PausedFs>>,
     /// Set when `shutdown_all` starts: the idle reaper stops for good.
     pub(super) stopping: AtomicBool,
@@ -1567,9 +1406,9 @@ pub struct Hub {
     pub(super) web_modes: StdMutex<web_control::WebModeCache>,
     /// Where the folder-trust gate reads (`server/trust_gate.rs`); None: no gate.
     pub(super) trust_gate: StdMutex<Option<crate::trust::Paths>>,
-    /// The `sandbox-exec` remote chains run Claude Code under (`remote_sandbox.rs`).
+    /// Remote chains' (`remote_sandbox.rs`).
     pub(super) remote_sandbox_exec: StdMutex<PathBuf>,
-    /// Fault injection for integration tests; never replaces the keeper's pinned bwrap.
+    /// Test fault; never the pinned bwrap.
     #[cfg(target_os = "linux")]
     pub(super) linux_bwrap_probe: StdMutex<Option<PathBuf>>,
     /// Where `vm_host.rs` reads the creation marker (`/`; a folder in tests).
@@ -1578,65 +1417,57 @@ pub struct Hub {
     pub(crate) chats: std::sync::OnceLock<Arc<crate::chats::ChatService>>,
     /// Work that waits for the chat index to start (`Hub::when_chats_ready`).
     pub(crate) chats_waiters: StdMutex<Vec<crate::chats::ChatsWaiter>>,
-    /// The app's `agents.chats.sessionRecap` (`away_recap.rs`), from its last chat settings push.
+    /// App `sessionRecap` (`away_recap.rs`).
     pub(super) session_recap: AtomicBool,
-    /// The app's `agents.chats.terminalChatWritable` (`release_to_watch.rs`), from its last chat
-    /// settings push: whether a chat handed to a cmux terminal stays writable.
+    /// App `terminalChatWritable` (`release_to_watch.rs`): terminal chats writable.
     pub(super) terminal_chat_writable: AtomicBool,
-    /// When each away chat's recap is asked for, in hub clock nanos (`away_recap.rs`).
+    /// Recap times, nanos (`away_recap.rs`).
     pub(super) recap_due: StdMutex<HashMap<String, u64>>,
-    /// Chats whose host below the level moved, or will not, in this daemon's run (`host_level.rs`).
+    /// Host moves done or skipped (`host_level.rs`).
     pub(super) host_moved: StdMutex<HashSet<String>>,
     /// Wakes the recap loop when `recap_due` changes.
     pub(super) recap_wake: Arc<Notify>,
-    /// What writes prompt coach rewrites instead of the small model (tests; `prompt_coach.rs`).
+    /// Test coach rewriter (`prompt_coach.rs`).
     pub(super) coach_rewriter: StdMutex<Option<prompt_coach::CoachRewriter>>,
-    /// Chats with a surge triage pass due or running, and whether another is asked after it
-    /// (`surge_triage.rs`).
+    /// Triage due/running; true: rerun (`surge_triage.rs`).
     pub(super) surge_triage_due: StdMutex<HashMap<String, bool>>,
-    /// What answers surge triage instead of the small model (tests; `surge_triage.rs`).
+    /// Test surge triager (`surge_triage.rs`).
     pub(super) surge_triager: StdMutex<Option<surge_triage::SurgeTriager>>,
-    /// Whether surge admission holds messages, set by tests; `None` reads Settings >
-    /// Experimental > Labs > Show Preview Features (`inbox_surge.rs` `surge_inbox_on`).
+    /// Test override; `None` reads Show Preview Features (`surge_inbox_on`).
     pub(super) surge_inbox: StdMutex<Option<bool>>,
     /// The fleet hold as its file last read (`session_hold.rs`).
     pub(crate) fleet_hold: StdMutex<session_hold::FleetHoldCache>,
-    /// Wakes the fleet hold's thaw task after a change (`session_hold.rs` `start_fleet_thaw`).
+    /// Wakes `start_fleet_thaw`.
     pub(crate) fleet_thaw: Notify,
     /// Each chat's surge triage state between passes (`surge_triage.rs` `Journal`).
     pub(super) surge_triage_journals: StdMutex<HashMap<String, surge_triage::Journal>>,
     /// The thread owners every chat subscribed itself to (`surge_triage.rs`).
     pub(super) surge_subscribers: StdMutex<surge_triage::Subscribers>,
-    /// Each digest recipient's digest turn under way and its measured reply period
-    /// (`surge_triage.rs` `DigestPace`): one entry per session a digest reached.
+    /// Digest turn, reply period (`surge_triage.rs` `DigestPace`).
     pub(super) surge_digest_pace: StdMutex<HashMap<String, surge_triage::DigestPace>>,
-    /// What triages held prompts instead of the small model (tests; `person_hold.rs`).
+    /// Test prompt triager (`person_hold.rs`).
     pub(super) prompt_triager: StdMutex<Option<person_hold::PromptTriager>>,
-    /// The forced start mode and the setting's change count (`start_mode_state.rs`).
+    /// Forced start mode, change count.
     pub(super) start_mode_state: start_mode_state::StartModeCell,
-    /// The caller tokens earlier daemon runs gave out, by session (`caller_registry.rs`).
+    /// Prior runs' caller tokens, by session.
     pub(super) caller_registry: caller_registry::CallerRegistry,
-    /// Held by each `sessions.allowFullAccess` push through its teardown (`apply_full_access_push`).
+    /// Serializes `allowFullAccess` pushes.
     pub(super) full_access_pushes: tokio::sync::Mutex<()>,
-    /// Held (read) by a family message or an ancestor's answer from its last check until it is
-    /// written to the agent; an MDM off push takes it (write) once the off is stored
-    /// (`full_access_bound.rs` `family_gate`).
+    /// Read: family message/answer, check to write. Write: stored MDM off (`full_access_bound.rs`).
     pub(super) family_gate: Arc<tokio::sync::RwLock<()>>,
-    /// Bumped by an off push that waited too long on the gate: its holders cut their message.
+    /// Bumped on gate timeout: holders cut.
     pub(super) family_cut: tokio::sync::watch::Sender<u64>,
-    /// The fence of an ancestor's answer, by permission id, for the write that delivers it
-    /// (`subsession_answer.rs`).
+    /// By permission id (`subsession_answer.rs`).
     pub(super) answer_fences: StdMutex<HashMap<String, crate::agent::Fence>>,
-    /// Withdraws whose retraction notice is on its way, by session and prompt id: a second
-    /// withdraw of the same message answers as the first (`withdraw.rs`).
+    /// Pending retractions: repeats answer as the first (`withdraw.rs`).
     pub(super) withdraws: StdMutex<WithdrawsInFlight>,
-    /// Tests only: a pause before a family message's write (`full_access_bound::WriteSeam`).
+    /// Tests: pause before a family write.
     #[cfg(test)]
     pub(super) family_write_seam: full_access_bound::WriteSeam,
-    /// Tests only: a pause while a prompt's model-sized copies are made (`turns::agent_blocks`).
+    /// Tests: pause during `turns::agent_blocks`.
     #[cfg(test)]
     pub(super) copy_seam: full_access_bound::WriteSeam,
-    /// Tests only: a pause after a fork read its parent's meta, before its cut (`fork.rs`).
+    /// Tests: fork paused pre-cut (`fork.rs`).
     #[cfg(test)]
     pub(super) fork_seam: full_access_bound::WriteSeam,
     /// Tests only: pause an admitted prompt before its logical turn is installed.
@@ -1645,40 +1476,37 @@ pub struct Hub {
     /// Tests only: pause a prompt before it reaches queue admission.
     #[cfg(test)]
     pub(super) prompt_admission_seam: full_access_bound::WriteSeam,
-    /// Tests only: pause a prompt whose turn shows, before its last check and its acceptance.
+    /// Tests: pause shown turn pre-accept.
     #[cfg(test)]
     pub(super) turn_shown_seam: full_access_bound::WriteSeam,
-    /// Tests only: pause a chat's first work once it holds it (`inbox.rs`), before its turn.
+    /// Tests: pause first work (`inbox.rs`).
     #[cfg(test)]
     pub(super) first_work_seam: full_access_bound::WriteSeam,
-    /// Tests only: pause a turn's end once its turn is taken (`finish_turn`), before it writes.
+    /// Tests: pause `finish_turn` pre-write.
     #[cfg(test)]
     pub(super) finish_seam: full_access_bound::WriteSeam,
     /// Tests only: pause purge after store deletion, before ID-keyed cleanup.
     #[cfg(test)]
     pub(super) purge_seam: full_access_bound::WriteSeam,
-    /// Tests only: the rules of an earlier head this hub replays (`journal_restore::AT_91B`).
+    /// Old rules: `journal_restore::AT_91B`.
     #[cfg(test)]
     pub(super) old_rules: std::sync::atomic::AtomicU8,
     /// Tests only: pause a retry's task before it sets its wait (`auto_resume.rs`).
     #[cfg(test)]
     pub(super) retry_seam: full_access_bound::WriteSeam,
-    /// Tests only: pause an unstarted turn's end between its shutdown check and its write
-    /// (`start_retry.rs` `fail_unless_shutdown_settles`); it blocks its thread.
+    /// Tests: blocking pause before write (`fail_unless_shutdown_settles`).
     #[cfg(test)]
     pub(super) settle_seam: full_access_bound::WriteSeam,
-    /// Tests only: pause a dispatch check's refusal between its shutdown check and its
-    /// `prompt_refused` write (`web_control.rs` `check_dispatch`); it blocks its thread.
+    /// Tests: blocking pause before `prompt_refused` write (`check_dispatch`).
     #[cfg(test)]
     pub(super) refuse_seam: full_access_bound::WriteSeam,
     /// Tests only: delay a Stop before its notification reaches the child writer.
     #[cfg(test)]
     pub(super) cancel_write_seam: Arc<full_access_bound::WriteSeam>,
-    /// Tests only: runs right before a queued prompt's `queued` record is logged (`enqueue`).
+    /// Tests: runs before `queued` is logged.
     #[cfg(test)]
     pub(super) queued_log_seam: StdMutex<Option<Box<dyn FnOnce() + Send>>>,
-    /// Tests only: this daemon takes a bundle as a build without queue approval would
-    /// (`transfer_in.rs` refuses one that carries approved prompts that still wait).
+    /// Tests: act as a build without queue approval (`transfer_in.rs`).
     #[cfg(test)]
     pub(super) queue_approval_off: AtomicBool,
     pub(super) harness_watch: harness_watch::HarnessWatchState,
@@ -1686,16 +1514,14 @@ pub struct Hub {
     pub(super) watch_ticker: watch::WatchTicker,
     /// The settings file watched for start-mode changes (`settings_watch.rs`).
     pub(super) settings_watch: settings_watch::SettingsWatchState,
-    /// Moves on each time the settings watch saw the settings file change (written, created,
-    /// replaced): what waits for a setting with no timer subscribes (the desktop bridge while it
-    /// is off, `desktop_bridge.rs`).
+    /// Bumped on each settings file change; timerless waiters subscribe (`desktop_bridge.rs`).
     pub(super) settings_changes: tokio::sync::watch::Sender<u64>,
-    /// The HEAD of each attached session's folder, watched for a checkout (`git_watch.rs`).
+    /// Session folders' HEADs (`git_watch.rs`).
     pub(super) git_watch: git_watch::GitWatchState,
     /// Whether `dynamic` sessions yield the CPU now (`cpu_pressure.rs`).
     pub(super) cpu_pressure: StdMutex<crate::cpu_class::pressure::Controller>,
     pub catalog: Arc<crate::catalog::CatalogService>,
-    /// Sign in with ChatGPT: its attempts and per-account refresh locks (`crate::chatgpt`).
+    /// ChatGPT sign-in and refresh locks.
     pub(crate) subscriptions: Arc<crate::subscriptions::Service>,
     pub chatgpt: Arc<crate::chatgpt::Service>,
     /// One-click Claude Code tokens (`claude setup-token` in the daemon's own pty).
@@ -1710,26 +1536,23 @@ pub struct Hub {
     pub presence: presence::Presence,
     /// Who is on this machine now, across devices, in memory only (`here.rs`).
     pub here: here::HereTable,
-    /// Chat titles and read marks as a sync replica, opened on first use (`synced.rs`).
+    /// Titles, read marks (`synced.rs`).
     pub synced: std::sync::OnceLock<synced::Synced>,
     /// How long a move may go without its client (`transfer_watch.rs`).
     pub(super) transfer_lease: StdMutex<std::time::Duration>,
-    /// The moves one watch ends, or whose begin still makes them (`transfer_watch.rs`).
+    /// Watched moves (`transfer_watch.rs`).
     pub(super) watched_moves: StdMutex<HashSet<String>>,
-    /// How a hub move reaches its source for the pages (`transfer_pull.rs`): the hub carrier's
-    /// `TransferSource` circuit once it starts, or a test's in-process stand-in.
+    /// A move's source dial (`transfer_pull.rs`): `TransferSource` or a test's.
     pub(super) transfer_dial: StdMutex<Option<Arc<dyn transfer_pull::TransferDial>>>,
-    /// The circuits a pre-copy's target parked for its move's control (`transfer_park.rs`).
+    /// Parked circuits (`transfer_park.rs`).
     pub(super) parked_moves: StdMutex<transfer_park::Parked>,
     /// How long Ctrl-B waits for Claude Code's answer (`processes.rs`).
     pub(super) background_timeout: StdMutex<std::time::Duration>,
-    /// How long a foreground shell runs before it goes to the background, None: never
-    /// (`auto_background.rs`).
+    /// Shell auto-background delay; None: never.
     pub(super) auto_background_after: StdMutex<Option<std::time::Duration>>,
     /// The `<session>/<tool call>` shells a timer of `auto_background.rs` watches.
     pub(super) auto_background_armed: StdMutex<std::collections::HashSet<String>>,
-    /// How long a foreground call runs before the person's message waiting behind it moves it to
-    /// the background, None: never (`auto_background.rs`).
+    /// Delay before a waiting message backgrounds a call; None: never.
     pub(super) message_background_after: StdMutex<Option<std::time::Duration>>,
     /// Chats agents offered the person, still open (`offers.rs`).
     pub(super) offers: offers::Offers,
@@ -1746,56 +1569,42 @@ pub struct Hub {
     pub(super) admitting: admission::Admitting,
     /// Run slots of each session's sub-sessions (`subsession_runs.rs`).
     pub(super) subsession_runs: Arc<subsession_runs::Runs>,
-    /// `_acpmux/wait` requests subscribed and not yet answered (`server/wait.rs`), shown
-    /// as `_acpmux/status` `openWaits`.
+    /// Open `_acpmux/wait`s, shown as `openWaits`.
     pub(crate) open_waits: std::sync::atomic::AtomicUsize,
-    /// `session/update` lines built for attached connections since start (`server::deliver`): each
-    /// copies, merges and encodes the record's params. HOT PATH AUDIT area F, row A4: once per record,
-    /// not once per connection.
+    /// `session/update` encodes: once per record, not per connection (HOT PATH AUDIT F, A4).
     pub(crate) session_update_encodes: std::sync::atomic::AtomicU64,
-    /// Session rows a watcher's delivery built (`server::deliver`): with N watchers, one per
-    /// record, not N.
+    /// Watcher row builds: one per record, not N.
     pub(crate) watcher_row_builds: std::sync::atomic::AtomicU64,
-    /// `_acpmux/wait` row evaluations since start (`server/wait.rs`): each builds the summaries of
-    /// the chats it waits on. A streamed token must cost none (HOT PATH AUDIT area F, row A1).
+    /// `_acpmux/wait` row evaluations; a streamed token costs none (HOT PATH AUDIT F, A1).
     pub(crate) wait_evaluations: std::sync::atomic::AtomicU64,
     /// Failed subagents waiting to be resumed, by chat (`subagent_retry.rs`).
     pub(super) subagent_retries: subagent_retry::Retries,
-    /// Each chat's top-level subagents and their briefs, for a Resume (`subagent_resume.rs`).
+    /// Subagent briefs (`subagent_resume.rs`).
     pub(super) subagent_resumes: subagent_resume::Resumes,
     /// Fired by `set_transfer_lease`: each move's watch reads the new lease now.
     pub(super) transfer_lease_changed: Notify,
     /// Secrets agents asked the person for, and their one-use refs (`secrets.rs`).
     pub(super) secrets: secrets::Secrets,
     pub(super) mcp_connects: mcp_connect::McpConnects,
-    /// Sub-session starts waiting on a folder's trust card, and Not nows (`trust_wait.rs`).
+    /// Trust-card waits (`trust_wait.rs`).
     pub(super) trust_waits: trust_wait::Waits,
-    /// Messages `send --no-wait` handed over, and forwarded prompts waiting for a peer's
-    /// acceptance (`outbox.rs`).
+    /// `send --no-wait` messages, unaccepted forwards.
     pub(crate) outbox: outbox::Outbox,
-    /// Active outbox attempts share a budget across replay, retries and reconnects. Waiters
-    /// park before taking the journal lock or starting a blocking SSH carrier.
+    /// Shared outbox attempt budget; waiters park before the journal lock or SSH.
     pub(crate) outbox_attempts: tokio::sync::Semaphore,
-    /// Per host, how long no ssh carry goes to it after one was not taken
-    /// (`server/ssh_carry.rs`): this daemon's alone, so two hubs (or two tests) never share it.
+    /// Per-host ssh carry cooldown, per daemon so hubs never share it.
     pub(crate) ssh_carry_cooldown: std::sync::Mutex<crate::server::ssh_carry::Cooldown>,
-    /// The team hub a send to a name nobody here resolves goes through, while a mesh relay
-    /// runs (`server/mesh_relay.rs`); unset without one, or in a hub a test builds. A sign-out's
-    /// leave clears it and a later enroll sets the new hub's (`server/machine_enroll.rs`).
+    /// Team hub relaying sends to unknown names (`server/mesh_relay.rs`); sign-out clears,
+    /// enroll sets it.
     pub mesh: crate::mesh::MeshSlot,
-    /// The running mesh relay's loops: the one the daemon started, or one a sign-in enroll
-    /// started live (`server/machine_enroll.rs`). Stopped at shutdown.
+    /// Mesh relay loops (startup or live enroll); stopped at shutdown.
     pub mesh_relay: tokio::sync::Mutex<Option<crate::server::mesh_relay::MeshRelay>>,
-    /// The running relay's heartbeat on demand, so a chat moved here is in the hub's address
-    /// book before its move answers (`transfer_pull.rs` `list_on_mesh_now`); dangling
-    /// once the relay's loops end.
+    /// On-demand relay heartbeat so a moved chat is listed first (`list_on_mesh_now`).
     pub(crate) mesh_beat: StdMutex<std::sync::Weak<crate::server::mesh_relay::Beat>>,
-    /// Held across every change of this daemon's join (`server/machine_enroll.rs`): the daemon
-    /// start's leave and relay start, a sign-in's enroll, a sign-out's leave, and shutdown. Each
-    /// reads the join's state on disk once it holds it, so none acts on what another changed.
+    /// Serializes join changes (`server/machine_enroll.rs`): start, enroll, leave, shutdown.
+    /// Each reads disk state under it.
     pub join_transition: Arc<tokio::sync::Mutex<()>>,
-    /// The daemon start's join task (a leave the last run did not finish, then the relay), while
-    /// it may run: shutdown ends it before it stops the relay.
+    /// Startup join task (stale leave, then relay); shutdown ends it first.
     pub join_start: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     pub(crate) watches: watches::Watches,
     pub(crate) peer_accepts: outbox::PeerAccepts,
@@ -1807,31 +1616,25 @@ pub struct Hub {
     pub(super) agent_pairs: agent_pairs::AgentPairs,
     /// Pairing tickets and paired machines (`crate::pairing`).
     pub pairing: Arc<crate::pairing::Pairing>,
-    /// The optional embedded tailnet node. It is initialized lazily so the
-    /// default daemon never starts or links a node without an explicit request.
+    /// Embedded tailnet node, lazy: never started unasked.
     #[cfg(all(unix, feature = "tailnet"))]
     pub(crate) tailnet_controller: std::sync::OnceLock<Arc<crate::tailnet::embedded::Controller>>,
-    /// Where each workspace runs now, for the stable tailnet node's front
-    /// (`tailnet/stable_front.rs`), set by `_acpmux/tailnet/placement`.
+    /// Placements, set by `_acpmux/tailnet/placement`.
     pub(crate) tailnet_placements: Arc<cmux_tailnet_front::PlacementTable>,
     /// Brief identities shared by dispatch, report and MCP clients.
     pub(crate) briefs: dispatch::Briefs,
     /// Every Claude workflow of this daemon's chats (`workflow_index.rs`).
     pub(crate) workflow_index: workflow_index::WorkflowIndex,
-    /// Which predicted next prompts reach the person (`suggestion_gate.rs`): this daemon's own
-    /// chats and the peers' chats it relays to its person.
+    /// Gate for predicted prompts, own and relayed (`suggestion_gate.rs`).
     pub(crate) suggestion_gate: StdMutex<crate::suggestion_gate::Gate>,
-    /// The last few `_acpmux/events` replies, kept while their chat's log is unchanged
-    /// (`page_replies.rs`).
+    /// `_acpmux/events` replies cached till a log changes.
     pub(crate) page_replies: page_replies::PageReplies,
-    /// Machines whose own remote chain refused a start this daemon forwarded there, which the
-    /// automatic pick puts last while fresh (`start_refusals.rs`).
+    /// Machines that refused a forwarded start; auto pick puts them last.
     pub(crate) start_refusals: crate::start_refusals::StartRefusals,
 }
 
-/// What a cached closed row was built after: every row's changes (`Events::summary_generation`),
-/// its own session's (`Session::summary_gen`), and its open children's (`subsessions`). A change
-/// of one session's row moves its own count only, so the other closed rows keep their bytes.
+/// Generations a cached closed row saw: all, own, open children. One row's change
+/// moves its own only, so other rows keep their bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct SummaryStamp {
     all: u64,
@@ -1848,9 +1651,7 @@ impl Hub {
         Self::new_with_mailbox(config, store, Mailbox::memory())
     }
 
-    /// A daemon's hub: only the session list is read before it answers. The chat
-    /// logs (their tails, queues and unsettled turns) load in `load_logs`, after
-    /// the ready line (2026-10-20: reading 3.9 GB of logs first took 26.8 s).
+    /// Logs load in `load_logs` after ready, not before (3.9 GB took 26.8 s, 2026-10-20).
     pub fn new_deferred(config: Config, store: Box<dyn Store>, mailbox: Mailbox) -> Arc<Self> {
         Self::build(config, store, mailbox, true, false, None, true)
     }
@@ -1864,8 +1665,7 @@ impl Hub {
         Self::build(config, store, mailbox, true, true, None, true)
     }
 
-    /// A hub whose configured peers may dial over `wireguard` first, as a daemon's do: for tests
-    /// that run two daemons in one process and cut that carrier (`tests/carrier_faults.rs`).
+    /// Peers dial `wireguard` first, as a daemon's; for `tests/carrier_faults.rs`.
     #[doc(hidden)]
     pub fn new_with_wireguard(
         config: Config,
@@ -1897,18 +1697,16 @@ impl Hub {
         let (peer_notices, peer_notices_rx) = mpsc::channel(4096);
         let peers_cfg = config.peers.clone();
         let handoffs = handoff::Handoffs::open(store.handoff_dir());
-        // Loaded now, so a forced `sessions.allowFullAccess` off holds from the first request
-        // after a restart, before the app pushes again (`start_mode_state.rs`).
+        // Loaded now: forced `sessions.allowFullAccess` off holds after restart.
         let start_mode_state =
             start_mode_state::StartModeCell::load(start_mode_state::state_file(&config).as_deref());
-        // Loaded before the socket serves, so an agent that outlived the previous daemon is
-        // known by its caller token from the first request (`caller_registry.rs`).
+        // Loaded first so a surviving agent's caller token is known at once.
         let caller_registry =
             caller_registry::CallerRegistry::load(caller_registry::state_file(&config));
-        // Beside the peer caches, in the home they are in; a memory store keeps neither.
+        // Beside peer caches; none in memory.
         let home = store.peer_cache_dir().and_then(|p| p.parent().map(Path::to_path_buf));
         let peer_paths = Arc::new(crate::peer_last_good::LastGood::open(home.as_deref()));
-        // `writeJournal.enabled`: the paused machines' replicas and journals (`paused_fs.rs`).
+        // `writeJournal.enabled` (`paused_fs.rs`).
         let paused_fs = paused_fs::open(&config, home.as_deref());
         // A removed peer's kept remote tokens go with it (`peer_kept_tokens.rs`).
         peer_paths
@@ -2246,21 +2044,18 @@ impl Hub {
             hub.load_logs();
         }
         if tokio::runtime::Handle::try_current().is_ok() {
-            // A self-weak keeps worker threads from owning the hub forever. Install it only for
-            // runtime-backed hubs; tests that construct one outside Tokio retain a unique Arc so
-            // they can configure fields before entering their runtime.
+            // Self-weak so workers don't own the hub; runtime hubs only, so tests can set fields.
             let _ = hub.hub_ref.set(Arc::downgrade(&hub));
             // Chats read at start get the synced winners kept for them (`synced.rs`).
             if !loading {
                 hub.synced_after_start();
             }
-            // Chats made before it read their inboxes through it from now on (`Session::inbox`).
+            // Older chats read inboxes through it.
             for session in hub.sessions.lock().unwrap_or_else(|e| e.into_inner()).values() {
                 let _ = session.hub_ref.set(Arc::downgrade(&hub));
             }
-            // A copy's write tells the records of prompts it put on disk: their deliveries keep
-            // them as proof (`open_delivery.rs`). Only a runtime-backed hub has peers to copy;
-            // one built outside Tokio keeps a unique Arc, so a test can set fields first.
+            // A copy's write reports prompts it saved, kept as delivery proof (`open_delivery.rs`).
+            // Runtime hubs only.
             let weak = Arc::downgrade(&hub);
             let written: peer_snapshot::Written =
                 Arc::new(move |key, generation, link, records, since| {
@@ -2293,8 +2088,7 @@ impl Hub {
         self.idle_wake.notify_one();
     }
 
-    /// How long a start that waits on its harness (the person's, or one with `waitStart`) lets
-    /// the harness do no work before it ends the start (`start_watch.rs`; tests shorten it).
+    /// Idle limit for a harness-waiting start before it ends (`start_watch.rs`).
     pub fn set_start_hung(&self, hung: std::time::Duration) {
         *self.start_hung.lock().unwrap_or_else(|e| e.into_inner()) = hung;
     }
@@ -2305,9 +2099,7 @@ impl Hub {
         self.idle_wake.notify_one();
     }
 
-    /// Turns on the folder-trust gate for the app's agent pane, reading the
-    /// agents' files and acpmux's record at `paths` (the daemon passes the
-    /// user's; tests pass fixtures). None turns it off.
+    /// Folder-trust gate for the agent pane, reading `paths`; None: off.
     pub fn set_trust_gate(&self, paths: Option<crate::trust::Paths>) {
         *self.trust_gate.lock_or_recover() = paths;
     }
@@ -2332,9 +2124,7 @@ impl Hub {
         self.outbox.unsettled()
     }
 
-    /// A background reader of [`Hub::subscribe`] fell `missed` events behind (rework stage 3,
-    /// E4): counted, logged, and the chats it may have missed a turn's end of, the idle ones, to
-    /// look at again.
+    /// A [`Hub::subscribe`] reader lagged `missed` (E4): count, log, recheck idle chats.
     pub(super) fn lagged_reader(&self, reader: &'static str, missed: u64) -> Vec<Arc<Session>> {
         READER_LAGS.fetch_add(missed, Ordering::Relaxed);
         tracing::warn!(
@@ -2373,8 +2163,7 @@ impl Hub {
         self.events.subscribe()
     }
 
-    /// Which connections each event wakes (`server/interest.rs`): a connection's fan-out reads
-    /// its own inbox, not [`Hub::subscribe`].
+    /// Per-event connection wakes (`server/interest.rs`).
     pub(crate) fn fanout_router(&self) -> &Arc<crate::server::interest::Router> {
         self.events.router()
     }
@@ -2391,15 +2180,12 @@ impl Hub {
         saved: bool,
     ) {
         if let Some(session) = self.install_stored(meta, deferred, hosted, saved) {
-            // A session read from the store may be another row's parent: every closed row is
-            // built again, and no cursor from before it is followed (`Events::changed`), which
-            // costs one barrier, not a walk of every session per session read at start.
+            // It may parent any row: one barrier rebuilds closed rows (`Events::changed`), no walk.
             self.events.changed(Some(&session));
         }
     }
 
-    /// An evicted chat back in memory (`evict.rs`): as a start reads it, but its own row alone
-    /// changes. It was in the list all along, so no other row reads it anew.
+    /// Reinstall an evicted chat (`evict.rs`); only its own row changes.
     pub(super) fn install_stored_session_quiet(&self, meta: SessionMeta) {
         if let Some(session) = self.install_stored(meta, false, false, true) {
             self.events.row_changed(&session);
@@ -2413,16 +2199,14 @@ impl Hub {
         hosted: bool,
         saved: bool,
     ) -> Option<Arc<Session>> {
-        // An on-demand read may already have installed and updated this chat. Never replace it
-        // with the snapshot the background list read earlier.
+        // Never replace an on-demand read's newer copy.
         let mut sessions = self.sessions.lock_or_recover();
         if sessions.contains_key(&meta.id) {
             return None;
         }
         let saved_meta = saved.then(|| meta.clone());
         let mut meta = meta;
-        // An agent whose host still runs keeps its saved status until adoption reaches it:
-        // it works on meanwhile, never shown idle (claude-sr2, 2026-10-26).
+        // Hosted agents keep saved status until adopted (claude-sr2, 2026-10-26).
         let kept = deferred
             && hosted
             && matches!(
@@ -2432,10 +2216,8 @@ impl Hub {
         if meta.status != SessionStatus::Closed && !kept {
             meta.status = SessionStatus::Idle;
         }
-        // A kept Waiting loads working: the ask it waited on lives in its host, which asks it
-        // again when adoption reaches it, and that ask sets it Waiting with what it asks
-        // (`hosts.rs`, `Hub::set_waiting`). Until then nothing here is open to answer, and a
-        // Waiting that says no reason is never shown (goal cloud-chat-waiting-always-explained).
+        // Kept Waiting loads Running: the host re-asks on adoption (`Hub::set_waiting`);
+        // a reasonless Waiting never shows (goal cloud-chat-waiting-always-explained).
         if kept && meta.status == SessionStatus::Waiting {
             meta.status = SessionStatus::Running;
         }
@@ -2443,8 +2225,7 @@ impl Hub {
         if let Some(link) = &meta.subsession {
             self.subsessions.note_name(&link.started_by, &link.short_name);
         }
-        // A live sub-session holds a slot of its parent (`subsessions.rs`). Idle-finished,
-        // disconnected and closed children are retained in the store but do not use a slot.
+        // Only a live sub-session holds a parent slot (`subsessions.rs`).
         if let Some(link) = meta.subsession.as_ref() {
             self.subsessions.note_status(&link.started_by, &meta.id, meta.status);
         }
@@ -2468,16 +2249,13 @@ impl Hub {
         Some(session)
     }
 
-    /// Wait until every chat log is read, or their load failed (immediate outside a deferred
-    /// daemon start). A request for one chat waits for its own log instead (`session_log`).
+    /// Wait for all chat logs (or failure); one chat waits on its own (`session_log`).
     pub(crate) async fn wait_logs(&self) {
         let mut rx = self.logs_ready.subscribe();
         let _ = rx.wait_for(|ready| *ready).await;
     }
 
-    /// Meta is saved less often than events; after a hard stop the log can be
-    /// ahead of it. Counts the tail past `lastSeq` once, so no sequence is
-    /// handed out twice; only that tail is read.
+    /// After a hard stop the log may outrun meta: count its tail once so no seq repeats.
     pub(super) fn catch_up(&self, session: &Session) {
         #[cfg(test)]
         log_load::catch_up_note(&log_load::NOTE_BEFORE_CATCH_UP_LOCK, "takes the append lock");
@@ -2486,8 +2264,7 @@ impl Hub {
     }
 
     fn catch_up_locked(&self, session: &Session, checked: bool) {
-        // Once: every caller holds `append_lock`. Marked only once the tail is counted, since
-        // `scan_events` reads the mark without that lock (review of #36022, finding 1).
+        // Mark after counting; `scan_events` reads it unlocked (#36022 review, F1).
         if session.caught_up.load(Ordering::SeqCst) {
             return;
         }
@@ -2496,7 +2273,7 @@ impl Hub {
         let after =
             session.meta.lock().unwrap_or_else(|e| e.into_inner()).harness_failures.through_seq;
         let mut results = Vec::new();
-        // Under the append lock; `turn_result` is indexed: an all-failure chat reads its copies.
+        // Append lock held; `turn_result` indexed.
         let restored = self.store.scan_back_read(
             checked,
             &session.id,
@@ -2507,17 +2284,14 @@ impl Hub {
                 let success =
                     record.msg["status"] == "completed" && record.msg["stopReason"] != "cancelled";
                 results.push(record);
-                // A success settles everything before it; the bounded window settles the rest
-                // (a streak older than it reads as starting at the window's oldest result).
+                // A success settles earlier ones; the window bounds older streaks.
                 !success && results.len() < crate::session_liveness::RESTORE_RESULTS
             },
         );
         let rebuilt = restored.is_ok() && !results.is_empty();
         if rebuilt {
             let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-            // A result past the saved metadata is one a kill lost the save of: its summary is the
-            // chat's last turn before any request reads it (every chat request waits for this
-            // read, `log_load.rs`), not only once the queue resume corrects it.
+            // A result newer than meta (kill lost the save) becomes the last turn before any read (`log_load.rs`).
             if let Some(newest) = results.first() {
                 Self::correct_last_turn(&mut meta, newest);
             }
@@ -2530,9 +2304,7 @@ impl Hub {
         if let Ok((extra, last)) = self.store.tail_after(&session.id, last_seq)
             && extra > 0
         {
-            // Where its own recovery at the log's end begins, read from the log: the saved one
-            // is of before that tail (review of #37284 at 8b5f3063, F2). Unread, it names none,
-            // and the owner compares by `lastSeq` alone.
+            // Recovery start read from the log, not saved meta (#37284 at 8b5f3063, F2); none: `lastSeq`.
             let recovered = self.recovery_tail(session, last).ok().flatten();
             let mut meta = session.meta.lock().unwrap();
             meta.recovered_after = recovered;
@@ -2540,17 +2312,13 @@ impl Hub {
             meta.last_seq = last;
             // Whether the tail held a transcript record is not read here: say it may have.
             meta.transcript_seq = last;
-            // The log ran ahead of the saved session (a hard stop): a newer command list may be
-            // in that tail, so a client reads the log for it instead of trusting the saved one.
+            // Log ahead of meta (hard stop): clients read commands from the log.
             meta.available_commands = None;
             session.seq.fetch_max(last, Ordering::SeqCst);
         }
-        // What an earlier run kept while a restore held the chat, and had not stored, is kept
-        // again (review of #37284 at b7496c3f, F1). Until that list reads, the chat is not
-        // caught up: the next append or read tries again, and its log is not read, so no queue
-        // is rebuilt without the edits and removals it holds (review of #37284 at 23e76b07, F2).
-        // Then the tool output bodies a killed run held back and wrote beside the log are stored,
-        // before any record of this run and before its log is read (`store/deferred.rs`).
+        // Re-keep a restore's unstored keeps (#37284, F1); until read, not caught up and no log
+        // read, so no queue loses its edits (F2). Then store a killed run's held tool output
+        // first (`store/deferred.rs`).
         if !self.take_back_kept(session) || !self.take_back_held(session) {
             if rebuilt {
                 self.save_meta(session);
@@ -2584,28 +2352,26 @@ impl Hub {
     }
 
     pub(super) fn make_session(&self, mut meta: SessionMeta) -> Arc<Session> {
-        // Hibernated before a restart: marked again; a turn, not an open, wakes it (`wake_for`).
+        // Re-hibernated; a turn wakes (`wake_for`).
         let hibernated_at = if meta.hibernated_ms != 0 { self.clock_now().max(1) } else { 0 };
         // Its gaps between turns, kept across the restart (`residency.rs` `Rhythm`).
         let idle_rhythm = self.restored_rhythm(&meta);
-        // A Claude chat saved without `steering` (an older build) still steers once adopted.
+        // Older builds lacked `steering`.
         meta.steering |= crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
         let steering = meta.steering;
         // Unstarted, an adopted chat goes by its saved `agentInfo`.
         let backgrounds_work = crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
-        // A chat that moved away stays frozen after a restart: prompts, queue, drafts and
-        // policy changes refuse as while it moved (`queue::moving_error`).
+        // A moved-away chat stays frozen after restart (`queue::moving_error`).
         let moving =
             meta.moved_to.as_ref().map(|_| transfer_out::MOVED_AWAY.to_owned()).or_else(|| {
-                // A saved Auto chat is frozen from the moment it exists: the store, not this copy,
-                // says whether it is this machine's, and the holder loop frees it when it is
-                // (`auto_session/runtime/run.rs` `resume`). Until then nothing runs it.
+                // A saved Auto chat starts frozen; the holder loop frees it
+                // (`auto_session/runtime/run.rs` `resume`).
                 meta.auto_session
                     .as_ref()
                     .filter(|record| record.auto)
                     .map(|_| AUTO_AWAY.to_owned())
             });
-        // Its creator may have its starts wait on its harness (`SessionMeta::wait_start`).
+        // May wait on harness (`wait_start`).
         let wait_start = meta.wait_start;
         let parent_print = views::parent_print_of(&meta);
         // A fork not started at a restart starts as the first daemon would.
@@ -2828,8 +2594,7 @@ impl Hub {
         session
     }
 
-    /// Keep the hot-path index in step with a session's status. The complete session map is
-    /// intentionally retained so an explicit history/restore lookup can still load a closed chat.
+    /// Sync the hot-path live index; the full map keeps closed chats for restore.
     pub(super) fn update_live_session_index(&self, session: &Session) {
         let mut live = self.live_session_ids.lock().unwrap_or_else(|e| e.into_inner());
         if session.status() == SessionStatus::Closed {
@@ -2845,19 +2610,14 @@ impl Hub {
         self.chat_activity_cache.invalidate();
     }
 
-    /// The sessions the daemon may need to summarize on a hot path. Closed records are looked up
-    /// from `sessions` only by an explicit id/name request.
+    /// Live sessions for hot paths; closed ones load by explicit id/name.
     pub(super) fn indexed_live_sessions(&self) -> Vec<Arc<Session>> {
         newest_first(self.live_session_handles())
     }
 
-    /// The sessions that are not closed, in no order and with no metadata read: the ones that
-    /// may hold an agent or run a turn (a close ends both before its status). A timer that takes
-    /// the first deadline of these reads them, not every closed record too.
+    /// Non-closed sessions (unordered, meta unread), which alone may hold an agent or turn.
     pub(super) fn live_session_handles(&self) -> Vec<Arc<Session>> {
-        // The ids are copied and that lock let go at the end of this statement, before `sessions`
-        // is taken: never both at once, so no order against a purge (which holds `sessions`
-        // while it updates the index) can deadlock.
+        // Copy ids and drop that lock before taking `sessions`, so a purge can't deadlock.
         let ids: Vec<String> = self
             .live_session_ids
             .lock()
@@ -2869,8 +2629,7 @@ impl Hub {
         ids.into_iter().filter_map(|id| sessions.get(&id).cloned()).collect()
     }
 
-    /// How many sessions the map holds, and how many of them are not closed, each read under
-    /// its own lock (never both at once, as [`Hub::live_session_handles`]): not one snapshot.
+    /// (all, live) counts, each under its own lock: not one snapshot.
     pub(super) fn session_counts(&self) -> (usize, usize) {
         let live = self.live_session_ids.lock().unwrap_or_else(|e| e.into_inner()).len();
         let all = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).len();
@@ -2889,14 +2648,12 @@ impl Hub {
         self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect()
     }
 
-    /// Connect the optional v2 list tee. The v1 event path remains unchanged when no tee is
-    /// installed, which is the default for an empty `acpmux.v2` setting.
+    /// Install the optional v2 tee; none (empty `acpmux.v2`) leaves v1 as is.
     pub(crate) fn install_v2_tee(&self, tee: Arc<list_tee::TeeHandle>) {
         self.events.install_tee(tee);
     }
 
-    /// The v2 list holds the hub machines' rows: `initialize` names
-    /// [`list_tee::HUB_ROWS_FEATURE`] on every connection.
+    /// v2 lists hub rows ([`list_tee::HUB_ROWS_FEATURE`]).
     pub(crate) fn v2_lists_hub_rows(&self) -> bool {
         self.events.tee_lists_hub_rows()
     }
@@ -2906,22 +2663,16 @@ impl Hub {
         self.sessions.lock().unwrap_or_else(|e| e.into_inner()).len() + self.evicted.len()
     }
 
-    /// This daemon's own session `key` names: its id, its whole name, then a unique prefix of
-    /// either. Only when none of those finds a session here and no peer lists one `key` names
-    /// (by id, id prefix, whole name or `PEER/NAME`, `Hub::remote_strict_matches`), a bare key
-    /// (no `/`) that is a sub-session's last name segment (`mac-ci-3` for `claude-sr2/mac-ci-3`,
-    /// `session_name::ends_with_segments`) names it: so no key that found a session before
-    /// short names, or was refused, finds another now. A short name only a peer's session has
-    /// is the peer route's (`Hub::resolve_remote`); one several sessions share, here or on
-    /// peers, is refused with their names. A miss is the plain `no session matches`
-    /// (`Hub::unknown_session` adds the close names where a caller is told). A key with a `/`
-    /// never matches by short name here: `HOST/NAME` stays a host's (`own_host.rs`).
+    /// `key` here: id, name, unique prefix. Else, if no peer lists it (`Hub::remote_strict_matches`),
+    /// a bare key matching a sub-session's last segment (`mac-ci-3` for `claude-sr2/mac-ci-3`,
+    /// `session_name::ends_with_segments`). Peer-only short names go to `Hub::resolve_remote`;
+    /// shared ones refused; miss: `no session matches`. A `/` key never
+    /// short-matches: `HOST/NAME` is a host's (`own_host.rs`).
     pub(super) fn resolve_here(&self, key: &str) -> Result<Arc<Session>, RpcError> {
         // The chats `key` may name that left memory come back first (`evict.rs`).
         self.rehydrate_named(key);
         let sessions = self.sessions.lock().unwrap();
-        // A qualified id is authoritative for new routing. The old bare id,
-        // name and prefix forms below remain compatible.
+        // Qualified ids route first; bare forms stay compatible.
         if let Some((host, mux_id)) = SessionReceipt::split_qualified_id(key)
             && host == LOCAL_HOST_ID
             && let Some(s) = sessions.get(mux_id)
@@ -2931,10 +2682,7 @@ impl Hub {
         if let Some(s) = sessions.get(key) {
             return Ok(s.clone());
         }
-        // Names are read under each session's meta lock, never cloned: a
-        // clone of every meta took ~45 ms with 2,500 sessions, on each Stop
-        // (`acpmux session cancel NAME`) and every other call by name. One
-        // pass sorts them into the tiers below.
+        // Names read under meta locks, not cloned (cloning 2,500 took ~45 ms per call); one pass.
         let bare = !key.contains('/');
         let (mut by_name, mut by_segment, mut by_prefix) = (Vec::new(), Vec::new(), Vec::new());
         for s in sessions.values() {
@@ -2957,17 +2705,13 @@ impl Hub {
         if by_name.len() == 1 {
             return Ok(by_name.remove(0));
         }
-        // A given name (`session_handle.rs`, "Mango") reaches its session as `key_route` tier 0
-        // does, ahead of former names and prefixes (Leo, 2026-11-23: "the renaming paradigm
-        // still hasn't hit yet").
+        // `session_handle.rs` (Leo, 2026-11-23: "the renaming paradigm still hasn't hit yet").
         if by_name.is_empty()
             && let Some(found) = self.resolve_handle_here(key)
         {
             return found;
         }
-        // No session has it as its name now: one that had it before a rename
-        // (`former_names.rs`), ahead of short names and prefixes. A peer's session that has it
-        // as its name now wins (`resolve_remote`).
+        // Former names (`former_names.rs`) next, unless a peer has it now (`resolve_remote`).
         if by_name.is_empty()
             && let Some(found) = self.resolve_former_here(key)
             && self.remote_strict_matches(key) == 0
@@ -2987,18 +2731,14 @@ impl Hub {
             names.dedup();
             crate::session_name::ambiguous(key, &names)
         };
-        // A short name here, only where the rules above find nothing here and no peer lists a
-        // session `key` names: then this answers as it did before short names matched. The
-        // peers' rows are read only with a local candidate in hand (a plain miss, as for every
-        // request a peer's session serves, reads none), with this daemon's sessions unlocked.
-        // A short name only a peer's session has is `resolve_remote`'s.
+        // Short names only when nothing above matches here and no peer lists `key`. Peer rows are
+        // read only with a local candidate, sessions unlocked. Peer-only: `resolve_remote`'s.
         if by_name.is_empty()
             && by_prefix.is_empty()
             && !by_segment.is_empty()
             && self.remote_strict_matches(key) == 0
         {
-            // Closed ones count only when no live one, here or on a peer, has the short name
-            // (`hub/key_route.rs`), so this agrees with the route the unix socket takes.
+            // Closed count only if no live match anywhere, as `hub/key_route.rs`.
             let remote = self.remote_segment_names(key);
             let live = by_segment.iter().any(|(_, closed)| !closed)
                 || remote.iter().any(|(_, closed)| !closed);
@@ -3028,9 +2768,7 @@ impl Hub {
         }
     }
 
-    /// This daemon's own sessions `key` names: [by id, name or a prefix of either; by short name
-    /// and live; by short name and closed]. A peer's short name gives way to the first two, and
-    /// to the third only when it is closed too (`Hub::resolve_remote`).
+    /// [id/name/prefix, live short, closed short] counts; peers yield per `Hub::resolve_remote`.
     pub(super) fn local_match_counts(&self, key: &str) -> [usize; 3] {
         self.rehydrate_named(key);
         let bare = !key.contains('/');
@@ -3054,9 +2792,8 @@ impl Hub {
         counts
     }
 
-    /// The one session here whose last name segment is the bare `key` (`HOST/SHORT` with this
-    /// machine as `HOST`, `own_host.rs`): None when none is; refused when several are. Closed
-    /// sessions count only when none is live, as in `key_route` and `resolve_here`.
+    /// The one session whose last segment is bare `key` (`own_host.rs`); refused if several,
+    /// closed only when none live.
     pub(super) fn resolve_short_here(&self, key: &str) -> Option<Result<Arc<Session>, RpcError>> {
         if key.contains('/') {
             return None;
@@ -3083,9 +2820,8 @@ impl Hub {
         }
     }
 
-    /// The refusal for a key no session here or on a peer names, with the names it nearly
-    /// matched (`session_name::candidates`), so the caller can pick one instead of running
-    /// `acpmux ls`. Reads every name: only where the refusal goes back to a caller.
+    /// Refusal for an unknown key, with near names (`session_name::candidates`); reads all
+    /// names, so caller-facing only.
     pub fn unknown_session(&self, key: &str) -> RpcError {
         let lower = key.to_ascii_lowercase();
         let mut names: Vec<String> = self
@@ -3118,8 +2854,7 @@ impl Hub {
         self.append_with_host_seq(session, dir, kind, msg, None)
     }
 
-    /// Persist one session-to-session message projection. The journal containing the copy is
-    /// named by `session`; the payload keeps that id too so clients can route a replayed event.
+    /// Persist a message copy in `session`'s journal; the payload keeps the id for replay.
     #[cfg(test)]
     pub(super) fn append_message_event(
         &self,
@@ -3132,9 +2867,7 @@ impl Hub {
         self.append_message_event_scoped(session, sender, text, message_id, at, None, None)
     }
 
-    /// `target_scope` names the receiving chat of a sender's copy, and `target_peer` the peer
-    /// that holds it: a peer's chat may keep the raw id of one here (an export and import keeps
-    /// ids), and a message to each is its own copy.
+    /// Receiving chat and its peer of a sender's copy: imports keep ids, so each is its own copy.
     #[allow(clippy::too_many_arguments)] // One copy's fields, each its own value.
     pub(super) fn append_message_event_scoped(
         &self,
@@ -3171,10 +2904,8 @@ impl Hub {
         tool_paths::add_canonical_paths(session, "_acpmux/message", &mut msg);
         let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         self.catch_up_locked(session, false);
-        // A forwarded delivery can be accepted more than once while a caller retries
-        // the same id.  Keep one projection per delivery id in the durable journal,
-        // including after a daemon restart. Load the id index once, not once per
-        // message or recovered record. The append lock serializes check and append.
+        // Retries re-accept an id: one journal projection per id, across restarts.
+        // Index loads once; the append lock serializes check and append.
         let mut index = session.message_ids.lock().unwrap_or_else(|e| e.into_inner());
         if index.is_none() {
             let mut ids = std::collections::HashSet::new();
@@ -3198,10 +2929,8 @@ impl Hub {
         if ids.contains(&key) {
             return true;
         }
-        // The payload retains the acceptance time; the journal records when this
-        // copy was appended, so recovering an old message cannot regress activity.
-        // Published only once stored: a failed copy is repaired later (`message_events.rs`),
-        // and that repair's copy is the one clients and peers hear.
+        // Journal time is append time: recovery can't regress activity. Published
+        // once stored; a failed copy is repaired (`message_events.rs`).
         if self.append_at_locked(session, "mux", "_acpmux/message", msg, None, None, true, true).1 {
             ids.insert(key);
             true
@@ -3210,8 +2939,7 @@ impl Hub {
         }
     }
 
-    /// Record the sender-side copy when a prompt is accepted by peer `target_peer`'s chat
-    /// `target_session`.
+    /// Sender copy of a prompt `target_peer` accepted.
     #[allow(clippy::too_many_arguments)] // One copy's fields, each its own value.
     pub(super) fn append_sender_message_event(
         &self,
@@ -3262,9 +2990,7 @@ impl Hub {
         self.append_logged(session, dir, kind, msg, host_seq).0
     }
 
-    /// [`Hub::append_with_host_seq`], and whether THIS record is in the
-    /// store (a purged session counts as stored: nothing is kept for it).
-    /// The tap acknowledges a host entry on this result alone.
+    /// [`Hub::append_with_host_seq`] + stored? (purged: yes); the tap acks on it.
     pub(super) fn append_logged(
         &self,
         session: &Session,
@@ -3276,9 +3002,7 @@ impl Hub {
         self.append_at(session, dir, kind, msg, host_seq, None)
     }
 
-    /// Persist a record without broadcasting it. Callers use this for a durable marker whose
-    /// in-memory state is installed immediately afterward; the following state event is the
-    /// first watcher-visible record.
+    /// Persist, no broadcast: the state event after it is the first watchers see.
     pub(super) fn append_quiet(
         &self,
         session: &Session,
@@ -3293,8 +3017,7 @@ impl Hub {
         self.append_at_locked(session, dir, kind, msg, None, None, false, false).0
     }
 
-    /// [`Hub::append_logged`] of a record that happened at `at` (Unix ms;
-    /// None: now), as a fork's copy of its parent's turns did.
+    /// [`Hub::append_logged`] dated `at` (Unix ms, None: now).
     pub(super) fn append_at(
         &self,
         session: &Session,
@@ -3307,21 +3030,19 @@ impl Hub {
         let mut msg = msg;
         // Off the append lock: it reads the disk.
         tool_paths::add_canonical_paths(session, kind, &mut msg);
-        // A finished UI edit or shell call asks for a frame of the page (`turn_frames.rs`).
+        // Frames finished UI edits, shell calls.
         turn_frames::record(&session.id, kind, &msg);
-        // A check red twice in a row marks the turn for best-of-N (`best_of_n.rs`, RFD 0158 §3).
+        // Check red twice: best-of-N (RFD 0158 §3).
         best_of_n::record(&session.id, kind, &msg);
-        // The turn's artifact card gathers its edits, tests and PRs (`turn_artifacts.rs`).
+        // Artifact card: edits, tests, PRs.
         turn_artifacts::record(&session.id, kind, &msg);
         let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         self.catch_up_locked(session, false);
         self.append_at_locked(session, dir, kind, msg, host_seq, at, false, true)
     }
 
-    /// [`Hub::append_at_locked`] of one record. A record the store refused is neither counted nor
-    /// published, so no client or peer hears a copy the journal does not hold. `stored_only`: its
-    /// caller appends it again when it is not stored (a restore parks it only otherwise,
-    /// `restore_writer.rs`). `kept`: what the log stores for it.
+    /// One [`Hub::append_at_locked`] record; refused: not counted or published.
+    /// `stored_only`: caller re-appends (`restore_writer.rs`). `kept`: log's copy.
     #[allow(clippy::too_many_arguments)]
     fn append_record_locked(
         &self,
@@ -3336,7 +3057,7 @@ impl Hub {
         notify: bool,
     ) -> (EventRecord, bool) {
         let msg = restore_writer::marked(msg);
-        // A restore owns the chat: the record waits for it to end (`restore_writer.rs`).
+        // Restore owns the chat: record waits.
         let (msg, kept) = match self.parked_write(
             session,
             dir,
@@ -3351,7 +3072,7 @@ impl Hub {
             Ok(parked) => return parked,
             Err(back) => back,
         };
-        // What a restore's end could not store yet goes in first, and this one after it.
+        // Restore's backlog goes in first.
         let (msg, kept) = match self.behind_unparked(
             session,
             dir,
@@ -3385,9 +3106,7 @@ impl Hub {
         let started = std::time::Instant::now();
         let seq = session.seq.fetch_add(1, Ordering::SeqCst) + 1;
         let at = at.unwrap_or_else(now_ms);
-        // Record a harmless mux receipt instead of ambiguous completion metadata.
-        // Hosted delivery must persist host_seq before acknowledging the entry; a
-        // silent drop would lose its durable cursor and allow replay after reconnect.
+        // Log a harmless receipt; dropping it loses host_seq and replays on reconnect.
         let fenced = dir == "in"
             && msg.pointer("/params/update").is_some_and(|u| session.fences_compaction_update(u));
         let record = if fenced {
@@ -3409,9 +3128,8 @@ impl Hub {
         if session.purged.load(Ordering::SeqCst) {
             return (record, true);
         }
-        // Bookkeeping never keeps the chat's agent awake (`idle.rs`): what its harness spent,
-        // read after a turn (`usage_view.rs`), a restarted daemon taking its host back, and a
-        // read mark (`seen.rs`), which a look writes whoever looked.
+        // Bookkeeping keeps no agent awake (`idle.rs`): usage (`usage_view.rs`),
+        // host takeback, marks (`seen.rs`).
         if !idle::bookkeeping(&record.dir, &record.kind, &record.msg) {
             self.touch(session);
         }
@@ -3442,8 +3160,7 @@ impl Hub {
                     session.time_breakdown.lock().unwrap_or_else(|e| e.into_inner());
                 if breakdown.initialized {
                     breakdown.record(&record);
-                    // Keep the saved copy within `SAVE_EVERY` records of the log, so a restart
-                    // folds a few records and never the whole journal.
+                    // Bound restart folding to `SAVE_EVERY` records.
                     let due =
                         breakdown.last_seq() >= breakdown.saved_seq + time_breakdown::SAVE_EVERY;
                     let save = due.then(|| breakdown.save()).flatten();
@@ -3464,23 +3181,19 @@ impl Hub {
             if backfill {
                 self.start_time_breakdown_backfill(session);
             }
-            // The review queue's index and the audit trail: O(1), never blocking on a write.
+            // Review index + audit: O(1), no wait.
             self.observe_for_review(session, &record);
         }
-        // A closed session's log is not held open: its last records (`status`,
-        // then the agent's `stopped`) each close it again (`store.rs` Writers).
+        // Closed: `status`/`stopped` each reclose the log (`store.rs`).
         if session.status() == SessionStatus::Closed {
             self.store.close_log(&session.id);
         }
-        // A record the store refused (its journal's backlog full, a failed write) is neither
-        // counted nor published: no viewer sees an event no log holds, which a later catch-up
-        // from the log would contradict (rework stage 3, C3). It leaves a gap in the chat's
-        // sequence, which every reader skips; a caller that must keep it appends it again.
+        // Refused (backlog full, write failed): not counted or published, so no viewer
+        // sees what no log holds (rework stage 3, C3). Readers skip the gap.
         if !stored {
             return (record, false);
         }
-        // The line is in the store: v2's book tee marks the chat, whatever `notify` says (a mark
-        // and an atomic store, no I/O, never a wait; nothing with no tee installed).
+        // Stored: v2's book tee marks the chat regardless of `notify` (no I/O, no wait).
         if let Some(tee) = self.book_tee.get() {
             #[cfg(test)]
             let started = std::time::Instant::now();
@@ -3513,7 +3226,7 @@ impl Hub {
         reply_slot::observe(session, &record);
         // The cost ledger's index: O(1), no IO (its writer thread writes the file).
         self.ledger.observe(session, &record);
-        // Its row's sequence numbers and date moved, sent or not: its cached closed row is stale.
+        // Seq and date moved: cached row stale.
         session.summary_gen.fetch_add(1, Ordering::SeqCst);
         if matches!(
             kind,
@@ -3562,9 +3275,8 @@ impl Hub {
                 list_seq: 0,
                 peer_batch: false,
             };
-            // A live chat's streamed text changes only its own row, which is never cached, so the
-            // closed rows keep their bytes while agents stream. Read after the metadata update
-            // above: a close that follows appends its own `status` record, which marks them stale.
+            // Streaming changes only a live chat's uncached row; a later close's
+            // `status` marks closed rows stale.
             let _ = if list_guard::streamed_chunk(&record.dir, &record.kind)
                 && session.status() != SessionStatus::Closed
             {
@@ -3574,8 +3286,7 @@ impl Hub {
                 self.note_rows_reading(session);
                 sent
             } else {
-                // Any other record changes its own chat's row only: the other closed rows keep
-                // their bytes (`list_guard::Events::send_row`).
+                // Else only this chat's row changes.
                 self.events.send_row(session, event)
             };
         }
@@ -3588,8 +3299,7 @@ impl Hub {
         let _ = self.set_rules_answered(session, rules);
     }
 
-    /// [`Hub::set_rules`] for `_acpmux/set_rules`: answered only once the rules are saved
-    /// (`meta_save.rs`).
+    /// [`Hub::set_rules`]; answers once saved.
     pub(crate) fn set_rules_answered(
         &self,
         session: &Session,
@@ -3601,9 +3311,7 @@ impl Hub {
         self.save_meta_answered(session)
     }
 
-    /// Store the unsent composer text without adding it to the transcript.
-    /// Whitespace-only input clears the draft while preserving whitespace in a
-    /// non-empty draft exactly as typed.
+    /// Composer draft, off-transcript; whitespace-only clears, else kept as typed.
     pub fn set_composer_draft(
         &self,
         session: &Session,
@@ -3618,19 +3326,16 @@ impl Hub {
             meta.composer_draft = draft.clone();
             meta.updated_at = now_ms();
         }
-        // It dates the chat with no record: told now, so a peer following this list hears it
-        // (`row_changed_told`), and placed again in the list's order (`list_order.rs`).
+        // No record: tell peers now, re-sort (`list_order.rs`).
         self.events.row_changed_told(session);
         self.chat_activity_cache.note(
             &session.id,
             "composer_draft",
             session.status() == SessionStatus::Closed,
         );
-        // Answered once the draft is saved: "the one durable shared draft". A kept change: saved
-        // when written, synced with the next acked change or within a second (`meta_save.rs`).
+        // Answered once saved: "the one durable shared draft" (`meta_save.rs`).
         self.save_meta_kept(session)?;
-        // One edit of the person's synced draft (`hub/synced.rs`); the value already there (a
-        // remote winner applied through here) is none.
+        // Synced-draft edit; a remote winner's value is no edit.
         self.synced_record(
             synced::draft_key(&session.id),
             draft.clone().map_or(serde_json::Value::Null, serde_json::Value::String),
@@ -3638,7 +3343,7 @@ impl Hub {
         Ok(draft)
     }
 
-    /// `_acpmux/session_search`: the session's messages that match `query`, newest first.
+    /// Matching messages, newest first.
     pub fn session_search(
         &self,
         id: &str,
@@ -3650,8 +3355,7 @@ impl Hub {
 
     /// Turn-by-turn summary from the event log.
     pub fn history(&self, session: &Session, limit: usize) -> Vec<Value> {
-        // Only the kinds a summary reads are parsed, one record at a time: the whole log
-        // as records grew the daemon by 347 MB for a 70 MB Chief log (perf100, rbx).
+        // Summary kinds only, streamed: full parse was +347 MB for a 70 MB log.
         const KINDS: &[&str] = &[
             "user_message",
             "tool_call",
@@ -3728,8 +3432,7 @@ impl Hub {
                         if let Some(err) = e.msg.get("error") {
                             t.insert("error".into(), err.clone());
                         }
-                        // Why a failed turn ended with no answer (`outcome_unknown`: a daemon
-                        // restart cut it short), so a reader tells that from an agent error.
+                        // `outcome_unknown` (restart cut it) vs an agent error.
                         if let Some(detail) = e.msg.get("detail") {
                             t.insert("detail".into(), detail.clone());
                         }
@@ -3778,9 +3481,8 @@ impl Hub {
         Ok(latest)
     }
 
-    /// Lists the temporary folders of sessions this daemon no longer has
-    /// (`agent/session_tmp.rs`) and removes them on a thread of their own.
-    /// The daemon calls it after metadata loads and before startup releases spawns.
+    /// Off-thread sweep of gone sessions' tmp dirs (`agent/session_tmp.rs`);
+    /// after meta load, before spawns.
     #[cfg(unix)]
     pub fn sweep_session_tmp(&self) {
         let mut metas: Vec<(String, SessionStatus)> = self
@@ -3801,8 +3503,7 @@ impl Hub {
         let stored = |id: &str| {
             known.contains(id) || self.store.session_path(id).is_some_and(|d| d.exists())
         };
-        // The index is still loading and new spawns have yet to be released. A durable host
-        // can outlive this process, so keep its launch files until it exits.
+        // Spawns held; a durable host may outlive us, so keep its launch files.
         if let Some(live) = Self::read_live_host_sessions() {
             crate::agent::copilot_auth::sweep_inactive(&live);
         }
@@ -3814,21 +3515,16 @@ impl Hub {
         std::thread::spawn(move || crate::agent::session_tmp::remove_all(&stale));
     }
 
-    /// Sets `session`'s status. A stopped (closed) session stays closed: only a close writes
-    /// Closed, and only [`Self::reopen`] leaves it. `acpmux session stop` cancels the turn and its
-    /// asks and closes the session while that turn's task, its asks and an agent start are still
-    /// ending; each of them read the session as open before it waited, and its write came after
-    /// the close: a stopped session listed as ready again (ergo-walk2, 2026-10-25: "session stop
-    /// says closed but acpmux ls still shows it ready"). The check and the write are one lock.
+    /// Sets status; only [`Self::reopen`] leaves Closed. `session stop` closes while
+    /// its turn, asks and agent start still end, each having read it open: check and
+    /// write share one lock, or a stopped chat lists ready (ergo-walk2, 2026-10-25).
     ///
-    /// Every status but Waiting ([`NotWaiting`]): a chat waits only through [`Self::set_waiting`],
-    /// with what it waits for, so no Waiting is ever bare.
+    /// Never Waiting ([`NotWaiting`]): only [`Self::set_waiting`] sets it, with a reason.
     pub(super) fn set_status(&self, session: &Session, status: NotWaiting) {
         self.write_status(session, status.into(), None, None);
     }
 
-    /// Sets `session` Waiting on the person for `reason`, the summary's `waitingOn` while no
-    /// open ask says more (`subsession_send.rs` `waiting_on`). The only way into Waiting.
+    /// The only way into Waiting; `reason` is `waitingOn` absent an open ask.
     pub(super) fn set_waiting(&self, session: &Session, reason: WaitReason) {
         self.write_status(session, SessionStatus::Waiting, Some(reason), None);
     }
@@ -3840,9 +3536,8 @@ impl Hub {
         self.reopen(&session, stops)
     }
 
-    /// A stopped session starts again, for a request that came after its last stop: `stops` is
-    /// [`Session::stops`] when the request came. Its status leaves Closed for Idle, logged
-    /// `reopened`. False when it was not closed, or was stopped again since: it stays closed.
+    /// Reopens Closed as Idle (logged `reopened`) if not stopped since `stops`
+    /// ([`Session::stops`] at request); else false.
     pub(super) fn reopen(&self, session: &Session, stops: u64) -> bool {
         // A chat being deleted stays closed (`Session::purging`).
         if session.purging.load(Ordering::SeqCst) {
@@ -3855,9 +3550,8 @@ impl Hub {
         reopened
     }
 
-    /// `reopen` is the stop count a reopen is for ([`Self::reopen`]), checked under the meta lock,
-    /// which `kill`'s close takes after it counts the stop.
-    /// `reason` is what a Waiting waits for, and only a Waiting has one ([`Self::set_waiting`]).
+    /// `reopen`: stop count checked under the meta lock (`kill` closes after counting).
+    /// `reason`: Waiting's only.
     fn write_status(
         &self,
         session: &Session,
@@ -3885,20 +3579,17 @@ impl Hub {
                 return false;
             }
             m.status = status;
-            // Under the meta lock with the status, so no read sees Waiting without its reason.
+            // Same lock: no Waiting without reason.
             *session.wait_reason.lock().unwrap_or_else(|e| e.into_inner()) = reason;
             if was != status {
                 session.status_changes.fetch_add(1, Ordering::SeqCst);
             }
-            // Only a change dates the chat: stopping a closed chat again logs nothing and leaves
-            // it as old as it was, or a chat stopped every day would never be old enough for log
-            // retention (`retention.rs`) and would move up the lists that sort by it.
+            // Only a change dates the chat, else daily stops block retention
+            // (`retention.rs`) and reorder lists.
             if was != status {
                 m.updated_at = now_ms();
             }
-            // The parent's slot follows the status under the same lock, so
-            // concurrent status writes and the index never disagree (the
-            // index is a leaf lock, `subsessions.rs`).
+            // Same lock: status writes and index agree (leaf lock, `subsessions.rs`).
             if let Some(link) = &m.subsession {
                 self.subsessions.note_status(&link.started_by, &session.id, status);
             }
@@ -3908,9 +3599,8 @@ impl Hub {
         if was != status {
             // Its inbound loop parks once the chat closes, and a reopen starts it again.
             session.closed.send_replace(status == SessionStatus::Closed);
-            // A closed snapshot partitions sessions by status. Invalidate on both sides of a
-            // closed transition, including reopen before its `reopened` record is appended, so a
-            // build that observed the old partition cannot publish it after the transition.
+            // Invalidate both ways across Closed (reopen before `reopened` too), so a
+            // build that saw the old partition can't publish.
             if was == SessionStatus::Closed || status == SessionStatus::Closed {
                 self.chat_activity_cache.invalidate();
             }
@@ -3922,9 +3612,9 @@ impl Hub {
             self.save_meta(session);
             self.care_status(status);
             self.lock_bridge_wake();
-            // A sub-session that starts or ends a turn, or closes, changes its parent's work.
+            // Child turns change parent's work.
             self.refresh_parent_work_below(session);
-            // One that starts or stops waiting on the person changes its parent's asks below.
+            // Child waiting changes parent's asks.
             self.refresh_parent_asks_below(session);
             if status == SessionStatus::Closed {
                 self.retention_wake();
@@ -3939,11 +3629,8 @@ impl Hub {
         self.store.events(id, after, limit)
     }
 
-    /// Visits the records past `after` in order, one at a time, until `visit` returns false. A
-    /// caller sends each record as it reads it (`session/load`'s replay), so the visit stops at
-    /// the chat's `last_seq` read first: a line the log holds before its journal record is
-    /// appended (R-DURABILITY S2c) is never sent ahead of that record. A chat no session holds
-    /// takes no appends: read to the end.
+    /// Visits records past `after` until `visit` is false, stopping at `last_seq` read
+    /// first: no line ahead of its journal record (R-DURABILITY S2c). Sessionless: to end.
     pub fn scan_events(
         &self,
         id: &str,
@@ -3955,12 +3642,10 @@ impl Hub {
         let Some(session) = live else {
             return self.store.scan(id, after, visit);
         };
-        // A cold-archived chat's log comes back first, and its preview goes (`cold_archive.rs`).
+        // Cold-archived log returns first.
         self.warm_chat(&session);
-        // After a hard stop the log can be ahead of the saved `lastSeq`, until the chat's log is
-        // loaded (`load_logs`, after the daemon's ready line) or its first append: its tail is
-        // counted first, so the cap below leaves out only a line whose record is not appended
-        // yet. A caught-up chat takes no lock here (a replay never waits for an append).
+        // After a hard stop the log can lead saved `lastSeq` until loaded (`load_logs`)
+        // or appended: count the tail first. Caught-up chats take no lock.
         self.catch_up_tail(&session);
         let last = session.read_meta(|m| m.last_seq);
         #[cfg(test)]
@@ -3968,10 +3653,8 @@ impl Hub {
         self.store.scan(id, after, &mut |record| record.seq <= last && visit(record))
     }
 
-    /// Where a replay of chat `id`'s newest `n` records starts ([`crate::store::NewestWindow`]),
-    /// read up to the same `last_seq` [`Self::scan_events`] stops at: `scan_events` from its
-    /// `after` sends those `n` and the few appended since. Costs `n` line heads read back from
-    /// the end however long the log is.
+    /// Replay start for `id`'s newest `n` records, up to [`Self::scan_events`]'s
+    /// `last_seq`. Reads `n` line heads from the end, whatever the log length.
     pub fn newest_window(&self, id: &str, n: u64) -> Result<crate::store::NewestWindow> {
         let live = self.session_get(id);
         let Some(session) = live else { return self.store.newest_window(id, u64::MAX, n) };
@@ -3981,10 +3664,8 @@ impl Hub {
         self.store.newest_window(id, last.saturating_add(1), n)
     }
 
-    /// Counts `session`'s log tail past its saved `lastSeq` if no one has yet ([`Self::catch_up`]):
-    /// a read that compares a client's cursor with `lastSeq` (`_acpmux/events`) reads it after
-    /// this, or after a hard stop it refuses the records the log holds and the saved session does
-    /// not (`cursor_future`) until the chat's log loads. A caught-up chat takes no lock.
+    /// Counts the tail past saved `lastSeq` once ([`Self::catch_up`]) so cursor checks
+    /// (`_acpmux/events`) don't refuse logged records (`cursor_future`). No lock once done.
     pub(crate) fn catch_up_tail(&self, session: &Session) {
         if !session.caught_up.load(Ordering::SeqCst) {
             self.catch_up(session);
@@ -3998,10 +3679,8 @@ impl Hub {
 
 pub(crate) use crate::protocol::merge_mux_meta;
 
-/// Ends the startup log load (`Hub::load_logs`) however it stops. A load that panicked
-/// leaves the daemon on the session list and whatever the load finished before the panic
-/// (the logs on disk are untouched; the next start reads them again), and says so in the
-/// daemon log: an answer from that state beats `attach` and prompts that never answer.
+/// Ends the startup log load (`Hub::load_logs`) even on panic: the daemon answers
+/// from what loaded (disk untouched, reread next start) and logs it, not hang.
 struct LogsReady<'a>(&'a tokio::sync::watch::Sender<bool>);
 
 impl Drop for LogsReady<'_> {

@@ -1,76 +1,36 @@
-//! A turn a connection error cut off goes on by itself (cmuxterm-hq#2503). On 2026-10-18 one
-//! relay host went dark for 24 minutes and every Codex turn streaming through it failed with
-//! "stream disconnected"; each chat then sat idle until a person typed "continue". A turn the
-//! provider or the SR2 gateway had no capacity for goes on the same way (subsession-card,
+//! A turn cut off by a connection or capacity error goes on by itself (cmuxterm-hq#2503;
+//! 2026-10-18: a relay host dark 24 min stalled every Codex turn on "stream disconnected";
 //! 2026-10-26: five helpers died on "API Error: 503 no non-exhausted claude accounts").
+//! After a wait, a transient failure ([`super::turn_errors::resume_cause`]: `capacity`,
+//! `transport`, `agent_exited`) gets an ordinary prompt: the turn was cut, check what finished.
 //!
-//! When a turn fails with a transient error ([`super::turn_errors::resume_cause`]: `capacity`,
-//! `transport` or `agent_exited`), the hub waits, then sends
-//! the same chat one prompt that tells the agent its last turn was cut off and to check what
-//! finished before it goes on. The prompt runs through the ordinary prompt path, so the agent is
-//! started or resumed as for any prompt (Claude `--resume`, Codex `thread/resume`, else the
-//! restored transcript) and the turn's rules (`control`, trust gate) are checked again.
-//!
-//! - `autoResumeDelaysMs` in the config is the whole loop: one entry per attempt, each the wait
-//!   before it, so its length says how many attempts run ([`configured_attempts`]) on every path
-//!   that continues a cut turn, a chain of daemon restarts included (`restart_resume.rs`). The
-//!   default [`DEFAULT_DELAYS_MS`] is four attempts spanning about 26 minutes; `[]` turns it off.
-//!   At most [`MAX_CONFIGURED_ATTEMPTS`] entries, each between 1 s and 1 h; an entry that is not
-//!   a whole number of milliseconds of 0 or more is refused with a warning and the default
-//!   waits apply.
-//! - Without `autoResumeDelaysMs`, the person's Settings set the loop (`agents.autoRetry.*`:
-//!   on or off, the seconds before each attempt, how many attempts; [`settings`]), read at each
-//!   retry; their defaults are the default waits.
-//! - Attempt `n` of the prompt `P` has the prompt id `P~resume-n`, so it runs once, across
-//!   restarts too, and a continuation that fails the same way schedules attempt `n + 1`.
-//! - It is skipped when anything else ran or waits in the chat meanwhile (a person's prompt,
-//!   checked again under the turn lock), when the person pressed Stop or closed the chat, or
-//!   when the chat is moving. A turn running when Stop or close came gets none, however it
-//!   ends: an agent stopped mid-stream may still answer with a connection error. The turn's
-//!   end and Stop's check share one lock, so a Stop after the turn ended but before its
-//!   continuation is scheduled counts too, and so does one after the continuation fired but
-//!   before its turn started. Each chat staggers its waits a little, so chats an
-//!   outage cut off together do not all come back at the same moment.
-//! - Its `user_message` carries `_meta.provenance = {kind: "auto_resume", promptId, attempt,
-//!   turnId}` so a client can show it as acpmux's, not the person's.
-//! - While a continuation waits, the session row's `retry` says so (`{attempt, of, reason,
-//!   nextAt, promptId, turnId}`, [`Hub::retry_row`]); it is null once the attempt fires, is
-//!   skipped or is used up, and from Stop or close on. `auto_resume_scheduled` carries the same
-//!   `of`, `reason` and `nextAt`; `auto_resume_exhausted` its `reason`. The wait's timer ends
-//!   when its delay does, or at once when its mark goes (Stop, close, a turn that took the chat):
-//!   it then records the skip. An attempt refused before its turn starts (its folder gone, a
-//!   dispatch check) records `auto_resume_skipped` `refused` with the `error`.
-//! - From the end of a turn that failed on such an error until its retry's wait is set (or it
-//!   is settled that none comes), and while that retry starts and runs, the row says
-//!   `retryDeciding` ([`Hub::retry_row`]): `_acpmux/wait` answers for that turn only once it
-//!   is settled, so the row it answers with names the retry that waits, if one does. A
-//!   decision for no retry records `auto_resume_settled` `{turnId, why}`, so a peer that keeps
-//!   the row hears it too.
-//! - A capacity error does not hop to the fallback profile: the SR2 pool reports it, and a 529
-//!   is the provider's whatever account asks, so the session waits where it is. After
-//!   `capacityFallbackAfter` capacity failures of one prompt (default 0: never), its attempts run on a
-//!   smaller model of the same harness until a turn there ends well ([`capacity_failover`]).
-//! - A continuation that completes resumes the prompts the cut turn held (`pause_queue`), and
-//!   only those: they waited only because of the connection. A failed attempt holds nothing
-//!   new (the cut turn already holds them), so attempt `n` follows the attempts before it back
-//!   to the turn the connection first cut, and resumes what each of those held.
-//! - Usage limits and sign-in failures are not transport errors: the fallback profile handles
-//!   those (`turns.rs`). A daemon restart mid-turn settles the turn `outcome_unknown` (`mod.rs`)
-//!   and queues its continuation first in the chat's queue (`restart_resume.rs`).
-//! - A wait in progress is restored from its scheduled record at the original deadline
-//!   (`restore.rs`); its stable prompt id still admits that attempt only once.
-//! - `_acpmux/retry` retries a failed turn on demand, taking over a continuation that waits
-//!   ([`retry_turn`]).
-//! - A chat's first send that a revoked OAuth token failed is sent again once, 2 s later, through
-//!   the same mark ([`first_send`]).
-//! - A turn that failed because the chat outgrew its model's context window (`context`) is
-//!   compacted first, at once and once, where its harness can compact ([`compact_first`]).
-//! - An agent started on an earlier daemon's vault egress proxy (its `HTTPS_PROXY` port closed,
-//!   its CA gone: `vault/egress.rs`) is restarted before the attempt, between turns, so the
-//!   attempt runs in a process that can reach the model (2026-11-21: 20 chats on one machine
-//!   spent every attempt on `ECONNREFUSED` in the same stale process; 2026-11-22: ~30 Freestyle
-//!   chats failed on `UNABLE_TO_VERIFY_LEAF_SIGNATURE`, the new proxy's CA, and were not
-//!   continued until TLS-verification errors counted as `transport`).
+//! - `autoResumeDelaysMs`: one wait per attempt ([`configured_attempts`]), restart chains too
+//!   (`restart_resume.rs`); [`DEFAULT_DELAYS_MS`] is four over ~26 min, `[]` off; at most
+//!   [`MAX_CONFIGURED_ATTEMPTS`] of 1 s to 1 h; a bad entry warns, defaults apply. Unset,
+//!   Settings decide (`agents.autoRetry.*`, [`settings`]), read each retry.
+//! - Attempt `n` of `P` is id `P~resume-n`: once, across restarts; failing again schedules `n + 1`.
+//! - Skipped if anything else ran or waits (rechecked under the turn lock), on Stop or close, or
+//!   while the chat moves; a turn running at Stop/close gets none. Turn end and Stop share a lock,
+//!   so Stop before scheduling or before the turn starts counts. Waits stagger per chat.
+//! - `user_message` `_meta.provenance = {kind: "auto_resume", promptId, attempt, turnId}`.
+//! - Row `retry` = `{attempt, of, reason, nextAt, promptId, turnId}` ([`Hub::retry_row`]) while
+//!   one waits, else null; `auto_resume_scheduled` has `of`, `reason`, `nextAt`,
+//!   `auto_resume_exhausted` `reason`. A mark gone (Stop, close, taken chat) ends the timer and
+//!   records the skip; refused before its turn: `auto_resume_skipped` `refused` + `error`.
+//! - Until a retry is set or ruled out, and while it runs, the row says `retryDeciding` and
+//!   `_acpmux/wait` holds its answer; no retry records `auto_resume_settled` `{turnId, why}`.
+//! - Capacity skips the fallback profile (a 529 hits any account); after `capacityFallbackAfter`
+//!   failures (default 0: never) attempts use a smaller same-harness model until one ends well
+//!   ([`capacity_failover`]).
+//! - A completed continuation resumes only what the cut turns held (`pause_queue`).
+//! - Usage limits, sign-in: fallback profile (`turns.rs`). A restart mid-turn settles
+//!   `outcome_unknown` (`mod.rs`), its continuation queued first (`restart_resume.rs`).
+//! - A pending wait restores at its deadline (`restore.rs`); `_acpmux/retry` retries on demand,
+//!   taking over a wait ([`retry_turn`]); a revoked OAuth first send resends once after 2 s
+//!   ([`first_send`]); a `context` overflow compacts first, once ([`compact_first`]).
+//! - An agent on a dead daemon's egress proxy (`vault/egress.rs`) restarts before the attempt
+//!   (2026-11-21: 20 chats hit `ECONNREFUSED` in one stale process; 2026-11-22: ~30 Freestyle
+//!   chats hit `UNABLE_TO_VERIFY_LEAF_SIGNATURE` until TLS errors counted as `transport`).
 
 use cmux_json::JsonSet as _;
 
@@ -127,24 +87,21 @@ pub(super) use disk_wait::RefusedRules;
 /// A dead agent's unread steers go into its continuation.
 mod unread_steers;
 
-/// A turn the agent failed on its model goes again once, under the model's catalog id.
+/// Retry once under the catalog id.
 mod model_reroute;
 
-/// A sustained overload goes on on a smaller model, and back once a turn there ends well.
+/// Overload → smaller model, then back.
 mod capacity_failover;
 
-/// A host's background capacity waiters go back one probe at a time during an outage, then in
-/// a doubling stream once the model answers (`capacity_gate.rs`).
+/// Capacity waiters: one probe during an outage, then a doubling stream.
 mod capacity_gate;
 pub(crate) use capacity_gate::CapacityGate;
 
-/// The loop as Settings > Agents > Retry After Errors sets it (`agents.autoRetry.*`).
+/// Settings' loop (`agents.autoRetry.*`).
 mod settings;
 pub(in crate::hub) use settings::effective_delays;
 
-/// Whether a failed turn's `error` is one acpmux may retry by itself: a transient one
-/// ([`super::turn_errors::resume_cause`]), or a revoked token, which a chat's first send retries
-/// ([`first_send`]). A row shows such a turn's retry being decided until that is settled.
+/// Transient ([`super::turn_errors::resume_cause`]) or revoked-token ([`first_send`]) errors.
 fn retry_decided_on(error: &str) -> bool {
     super::turn_errors::resume_cause(error, error).is_some()
         || first_send::retried_error(error)
@@ -154,15 +111,11 @@ fn retry_decided_on(error: &str) -> bool {
 /// Waits before attempts 1, 2, 3 and 4, in milliseconds.
 pub const DEFAULT_DELAYS_MS: [u64; 4] = [10_000, 60_000, 300_000, 1_200_000];
 
-/// Most attempts `autoResumeDelaysMs` may set. The default's four span about 26 minutes, which a
-/// capacity outage outlives; twelve entries of up to an hour each let a configured loop ride one
-/// out, and still bound the attempt a prompt id's suffix carries and what one cut turn writes to
-/// the log. Never a floor on the default, which stays four.
+/// Twelve waits up to 1 h ride out outages the default four (~26 min) don't; bounds the id
+/// suffix and log. Default stays four.
 pub const MAX_CONFIGURED_ATTEMPTS: usize = 12;
 
-/// How many attempts the configured waits allow, for a chain of daemon restarts as for a turn a
-/// transport cut: one per wait, or the default's four when the config says nothing. 0 (`[]`)
-/// turns it off.
+/// One attempt per wait (restart chains too); default four if unset; `[]` is 0.
 pub(in crate::hub) fn configured_attempts(delays: Option<&Vec<u64>>) -> usize {
     delays.map_or_else(|| effective_delays(None).len(), Vec::len)
 }
@@ -174,18 +127,12 @@ pub(in crate::hub) fn configured_attempts(delays: Option<&Vec<u64>>) -> usize {
 /// continuation never runs out of attempts: past the configured waits it waits this long.
 pub const CAPACITY_MAX_WAIT_MS: u64 = 300_000;
 
-/// Whether a continuation for `reason` never runs out of attempts: a capacity outage (the
-/// provider's 529, the SR2 gateway's 503 "no non-exhausted accounts ... next account frees up in
-/// Nm") and an account's rate limit (HTTP 429) both end by themselves, so the chat waits them out
-/// (Leo, 2026-11-24: "didn't we build auto retries for this? why do they fail instead of waiting
-/// it out?"). On 2026-11-23 18 lanes on one machine sat failed for 18 h: the 503s ran out of
-/// their four attempts (before #53115), and the 429s ran out at their fifth strike, one short of
-/// parking. A rate limit's waits are its chat's backoff (`rate_hold.rs`), whose park now
-/// lifts itself; a capacity wait is [`capacity_wait`]. A refused connection (`error` says
-/// `ECONNREFUSED`: the inference gateway is down, [`super::turn_errors::is_refused_connection`])
-/// is a transport error waited out the same way, with capacity's capped waits: its outage ends
-/// when the gateway listens again, which four attempts over 26 minutes may not see. Every other
-/// transport error keeps its configured attempts. Off (`[]`) stays off.
+/// Capacity (529, SR2's 503) and rate limits (429) end by themselves: wait them out (Leo,
+/// 2026-11-24: "didn't we build auto retries for this? why do they fail instead of waiting it
+/// out?"; 2026-11-23: 18 lanes sat failed 18 h, before #53115). Rate limits wait in
+/// `rate_hold.rs`, capacity in [`capacity_wait`]; `ECONNREFUSED`
+/// ([`super::turn_errors::is_refused_connection`]) like capacity. Other transport errors keep
+/// their attempts; `[]` stays off.
 pub(in crate::hub) fn waits_it_out(reason: RetryReason, error: &str, delays: &[u64]) -> bool {
     let outage = match reason {
         RetryReason::Capacity | RetryReason::RateLimit | RetryReason::Disk => true,
@@ -198,10 +145,8 @@ pub(in crate::hub) fn waits_it_out(reason: RetryReason, error: &str, delays: &[u
     outage && !delays.is_empty()
 }
 
-/// The wait before capacity attempt `index` (from 0): the configured wait, at most
-/// [`CAPACITY_MAX_WAIT_MS`] (a longer configured wait would hold a chat past capacity's return);
-/// past the configured waits the last one doubling per attempt, at most the same. Jittered per
-/// chat and attempt so chats an outage cut together spread out.
+/// Configured wait for attempt `index`, then the last doubling, capped at
+/// [`CAPACITY_MAX_WAIT_MS`]; jittered per chat and attempt to spread an outage's chats.
 pub(super) fn capacity_wait(index: usize, delays: &[u64], session_id: &str) -> u64 {
     let last = delays.last().copied().unwrap_or(MIN_DELAY_MS).max(1);
     let wait = delays.get(index).copied().unwrap_or_else(|| {
@@ -212,11 +157,9 @@ pub(super) fn capacity_wait(index: usize, delays: &[u64], session_id: &str) -> u
     staggered(wait, &format!("{session_id}#{index}"))
 }
 
-/// The deadline a capacity error's own `retry after Ss` names, jittered per chat and attempt:
-/// up to a fifth later, never earlier. Every chat the SR2 pool turned away at once is told the
-/// same `retry after`, so without the jitter they all came back at the moment the next account
-/// freed and emptied it again (2026-11-24: one lane's continuations were scheduled at exactly
-/// `delayMs: 203000` for `retry after 203s`). Any other reason's deadline is kept as it is.
+/// A capacity error's `retry after Ss`, jittered per chat and attempt up to a fifth later:
+/// SR2 tells all turned-away chats the same time (2026-11-24: `delayMs: 203000` for
+/// `retry after 203s`). Other reasons: unchanged.
 pub(super) fn jittered_reset(
     reason: RetryReason,
     reset: Option<u64>,
@@ -231,14 +174,11 @@ pub(super) fn jittered_reset(
     }
 }
 
-/// The `lastTurn` a session row shows. A turn a capacity error cut, whose continuation acpmux
-/// waits for or is deciding or running, reads `status: "capacity"` (with `heldUntil`, the
-/// continuation's time, while it waits), not `failed`: acpmux holds it and goes on by itself
-/// once the pool frees, so a census of failed turns (HQ NOW's `failed_turns`) does not count it
-/// (Leo, 2026-11-24: "21 turns just died on '503 no non-exhausted claude accounts available'.
-/// why are we out of accounts, and why isn't anything falling back?"). The log keeps the
-/// turn's `failed` result; with no continuation coming (auto-resume off, Stop) the row says
-/// `failed` as before.
+/// `lastTurn`: a capacity-cut turn awaiting continuation reads
+/// `status: "capacity"` (+`heldUntil`), not `failed`; `failed_turns` skips it
+/// (Leo, 2026-11-24: "21 turns just died on '503 no non-exhausted claude accounts
+/// available'. why are we out of accounts, and why isn't anything falling back?").
+/// Otherwise `failed`.
 pub(in crate::hub) fn row_last_turn(
     last: Option<&Value>,
     retry: Option<&RetrySummary>,
@@ -246,7 +186,7 @@ pub(in crate::hub) fn row_last_turn(
 ) -> Option<Value> {
     let last = last?;
     let error = last.get("errorText").and_then(Value::as_str).unwrap_or_default();
-    // An account's spent limit is a capacity cause too (`capacity_wait.rs`): never red while held.
+    // Spent limit is capacity: no red while held.
     let capacity = last.get("status").and_then(Value::as_str) == Some("failed")
         && super::turn_errors::resume_cause(error, error)
             .and_then(RetryReason::from_cause)
@@ -263,9 +203,8 @@ pub(in crate::hub) fn row_last_turn(
     Some(held)
 }
 
-/// The slash command a cut prompt was, when its continuation must send it again rather than
-/// ask the agent to go on: `/compact` (with or without instructions). Asking a chat whose
-/// compaction failed to "continue" sends its whole context again and the compaction is lost.
+/// A cut `/compact` is resent: "continue" would resend the whole context and lose
+/// the compaction.
 pub(in crate::hub) fn resent_command(text: &str) -> Option<&str> {
     let t = text.trim();
     (t == "/compact" || t.starts_with("/compact ")).then_some(t)
@@ -275,14 +214,13 @@ pub(in crate::hub) fn resent_command(text: &str) -> Option<&str> {
 const MIN_DELAY_MS: u64 = 1_000;
 const MAX_DELAY_MS: u64 = 3_600_000;
 
-/// The prompt-id suffix of an automatic continuation, before its attempt number.
+/// Continuation id suffix, then attempt.
 const SUFFIX: &str = "~resume-";
 
 /// Longest error text quoted to the agent, in characters.
 const MAX_ERROR_CHARS: usize = 300;
 
-/// The prompt a continuation (or an attempt's compaction, `compact_first::SUFFIX`) answers
-/// for, and the attempt it is (0 for a prompt of its own).
+/// Root prompt and attempt (0 if none) of a continuation or `compact_first` id.
 fn split_attempt(prompt_id: &str) -> (&str, usize) {
     for suffix in [SUFFIX, compact_first::SUFFIX] {
         if let Some((root, n)) = prompt_id.rsplit_once(suffix)
@@ -295,9 +233,8 @@ fn split_attempt(prompt_id: &str) -> (&str, usize) {
     (prompt_id, 0)
 }
 
-/// The text the agent gets for `session`'s cut turn; `reason` is the failure's
-/// [`super::turn_errors::resume_cause`]. It says when it was cut (its `lastTurn.endedAt`)
-/// and that the chat was paused until now: "You were paused because X at T; continue".
+/// Agent's text for a cut turn (`reason`: [`super::turn_errors::resume_cause`]):
+/// "You were paused because X at T; continue".
 pub(super) fn continue_text_for(session: &Session, error: &str, reason: &str) -> String {
     let cut_at = session
         .read_meta(|m| m.last_turn.clone())
@@ -306,8 +243,7 @@ pub(super) fn continue_text_for(session: &Session, error: &str, reason: &str) ->
     continue_text_at(error, reason, cut_at, super::now_ms())
 }
 
-/// [`continue_text_for`]'s words, with the cut's time and the resume's when `cut_at` (epoch ms)
-/// is known.
+/// [`continue_text_for`]'s words; `cut_at` epoch ms.
 fn continue_text_at(error: &str, reason: &str, cut_at: Option<u64>, now: u64) -> String {
     let error: String = error.chars().take(MAX_ERROR_CHARS).collect();
     let cause = match reason {
@@ -332,9 +268,8 @@ fn continue_text_at(error: &str, reason: &str, cut_at: Option<u64>, now: u64) ->
     )
 }
 
-/// The cut turn whose retry decision Stop settles when it takes the chat's `mark`: one whose
-/// turn ended and is not settled yet (`Ending`), or whose retry waits, its time set or not.
-/// A retry that fired or a turn that runs records its own end.
+/// Cut turn Stop settles: `Ending` or `Waiting`. A fired retry or running turn
+/// records its own end.
 fn settled_by_stop(mark: Option<&Mark>) -> Option<String> {
     match mark {
         Some(Mark::Ending(turn) | Mark::Waiting { turn, .. }) => Some(turn.clone()),
@@ -345,12 +280,9 @@ fn settled_by_stop(mark: Option<&Mark>) -> Option<String> {
 /// How many times [`settled_retry_row`] reads a chat's mark for one row.
 const ROW_READS: usize = 3;
 
-/// The row's `retry` and `retryDeciding` from `snapshot` (one read of the chat's mark: the
-/// retry that waits with its cut turn, and whether it is being decided). A waiting retry counts
-/// once `still_cut` holds for its cut turn, after the mark's lock is dropped. When it does not,
-/// the mark may have moved on meanwhile (the retry fired and its turn started), so the mark is
-/// read again, up to [`ROW_READS`] times: a row never shows neither a retry nor its decision
-/// while one starts (Codex review). A retry a newer turn superseded reads as none.
+/// Row `retry`/`retryDeciding` from `snapshot`. A waiting retry counts if `still_cut`
+/// holds (lock dropped); else the mark may have moved, so reread up to [`ROW_READS`]
+/// times: never neither while a retry starts (Codex review). Superseded: none.
 fn settled_retry_row(
     mut snapshot: impl FnMut() -> (Option<(String, RetrySummary)>, bool),
     mut still_cut: impl FnMut(&str) -> bool,
@@ -370,8 +302,7 @@ fn settled_retry_row(
 
 /// What a failed turn needs to be continued.
 pub(super) struct CutTurn<'a> {
-    /// The family sender its prompt spoke for (`subsession_guard::is_family`); its
-    /// continuation speaks for it too, and is checked as its message.
+    /// Family sender (`subsession_guard::is_family`); the continuation keeps it.
     pub from: Option<&'a str>,
     pub prompt_id: &'a str,
     pub turn_id: &'a str,
@@ -379,14 +310,11 @@ pub(super) struct CutTurn<'a> {
     pub trust_gate: bool,
     pub error: &'a str,
     pub not_before: Option<u64>,
-    /// The cut prompt's own slash command ([`resent_command`]): its continuation sends it again
-    /// instead of the continuation's words, so a `/compact` an overload cut is compacted, not
-    /// dropped.
+    /// [`resent_command`]: resent instead of continued, so a cut `/compact` still compacts.
     pub slash: Option<&'a str>,
 }
 
-/// A waiting continuation's timer: its mark going wakes it (`Drop`), so Stop, close or a turn
-/// that took the chat end the wait at once instead of when its delay would.
+/// Wait timer; `Drop` wakes it, so Stop, close or a new turn end the wait at once.
 struct Wake(Arc<Notify>);
 
 impl Drop for Wake {
@@ -397,31 +325,26 @@ impl Drop for Wake {
 
 /// What a chat's continuation state is.
 enum Mark {
-    /// A continuation waits to answer for this cut turn; `retry` once its wait is set.
+    /// Continuation waits; `retry` once set.
     Waiting { turn: String, retry: Option<RetrySummary>, _wake: Wake },
-    /// The continuation of this cut turn fired and has not started its turn yet; Stop or
-    /// close now still counts for it. Its generation is its task's token ([`Pending::generation`]).
+    /// Fired, turn not started; Stop/close still counts. Gen: [`Pending::generation`].
     Firing(String, u64),
-    /// This turn has ended and whether it is continued is not settled yet; Stop or close now
-    /// still counts for it.
+    /// Turn ended, continuation unsettled; Stop/close counts.
     Ending(String),
-    /// Stop or close came while this turn ran or was ending: it gets no continuation.
+    /// Stop/close in turn: no continuation.
     Stopped(String),
-    /// Stop or close came after a continuation or retry of this cut turn fired and before its
-    /// turn started: its turn never starts, and its task clears this (`clear_fired`), so the
-    /// chat's retry (`retry_turn.rs`) waits for that task to end, at most until `bound`: a task
-    /// that never ends then no longer holds the chat ([`Pending::lock`] lets the mark go). The
-    /// Stop moved [`Pending::generation`] past `fired_gen`, so that task's turn still never starts.
+    /// Stop/close after a fire, before its turn: generation moved past `fired_gen`, so that
+    /// turn never starts. Retry (`retry_turn.rs`) waits for `clear_fired` until `bound`, then
+    /// [`Pending::lock`] drops the mark.
     Stopping { turn: String, fired_gen: u64, bound: cmux_deadline::Deadline },
 }
 
-/// The longest a Stopping mark waits for its fired task to end (#54378). That task is bounded
-/// by its prompt's own start bounds; one that died without clearing its mark would otherwise
-/// refuse the chat's Retry (`retry.busy`) until the daemon restarts.
+/// Max wait for a Stopping mark's task (#54378); a task that died uncleared would refuse
+/// Retry (`retry.busy`) until restart.
 const STOPPING_BOUND: std::time::Duration = std::time::Duration::from_secs(120);
 
 impl Mark {
-    /// A Stop overtook the continuation of `turn` that fired as generation `fired_gen`.
+    /// A Stop overtook fire `fired_gen`.
     fn stopping(turn: String, fired_gen: u64) -> Self {
         Mark::Stopping { turn, fired_gen, bound: cmux_deadline::Deadline::after(stopping_bound()) }
     }
@@ -443,25 +366,21 @@ fn stopping_bound() -> std::time::Duration {
     STOPPING_BOUND_FOR_TEST.with(std::cell::Cell::get).unwrap_or(STOPPING_BOUND)
 }
 
-/// The retry state of one session instance; returning imports have their own mark.
+/// Retry state per session instance.
 pub(crate) struct Pending {
     mark: Mutex<Option<Mark>>,
-    /// Moves on, under `mark`, at each fire and at each Stop of a fired continuation. A fired
-    /// task carries the value its fire set (`PromptOptions::fired`), and its turn starts only
-    /// while that is still the current one (`start_turn`): a Stop, or a later fire, fences it
-    /// even once its mark is gone.
+    /// Bumped under `mark` at each fire and Stop of a fired continuation; a fired task's turn
+    /// starts only while its value is current (`start_turn`).
     generation: std::sync::atomic::AtomicU64,
-    /// Loaded once from the journal; checked under `mark` before a prompt gets a turn.
+    /// Journal-loaded; checked under `mark`.
     stopped_prompts: Mutex<Option<HashSet<String>>>,
-    /// The compaction an attempt runs before its continuation ([`compact_first`]). Taken
-    /// after `mark` when both are, never before it.
+    /// [`compact_first`] compaction; locked after `mark`, never before.
     compacting: Mutex<Option<compact_first::Compaction>>,
     #[cfg(test)]
     stop_locked: Mutex<Option<std::sync::mpsc::Sender<()>>>,
     #[cfg(test)]
     take_entered: Mutex<Option<std::sync::mpsc::Sender<()>>>,
-    /// Counts the times a continuation stopped being pending (`continuation_pending`): the
-    /// inbox's timer, put off while one was, looks again then (`inbox.rs`).
+    /// Bumps when a continuation stops pending; inbox timer rechecks (`inbox.rs`).
     released: tokio::sync::watch::Sender<u64>,
 }
 
@@ -481,7 +400,7 @@ impl Default for Pending {
     }
 }
 
-/// Whether `mark` is a continuation that may still fire (`continuation_pending`).
+/// Continuation that may still fire.
 fn is_pending(mark: Option<&Mark>) -> bool {
     matches!(mark, Some(Mark::Waiting { .. } | Mark::Firing(..) | Mark::Ending(_)))
 }
@@ -489,8 +408,7 @@ fn is_pending(mark: Option<&Mark>) -> bool {
 impl Pending {
     fn lock(&self) -> PendingGuard<'_> {
         let mut mark = self.mark.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        // A Stopping mark past its bound: its task never cleared it (#54378). The Stop already
-        // fenced that task's turn (`generation`), so the chat is free again.
+        // Expired Stopping (#54378): turn already fenced, so the chat is free.
         if let Some(Mark::Stopping { turn, fired_gen, bound }) = mark.as_ref()
             && bound.expired()
         {
@@ -505,12 +423,12 @@ impl Pending {
         PendingGuard { mark, was, released: &self.released }
     }
 
-    /// A fire: the generation its task carries (`Mark::Firing`, `PromptOptions::fired`).
+    /// Fire: its task's generation.
     fn next_generation(&self) -> u64 {
         self.generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
     }
 
-    /// A Stop of a fired continuation: the generation its task carries is no longer current.
+    /// Stop of a fired task: its gen expires.
     fn fence_fired(&self) {
         self.generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
@@ -520,25 +438,20 @@ impl Pending {
         self.generation.load(std::sync::atomic::Ordering::SeqCst) == fired_gen
     }
 
-    /// Run a synchronous operation while fencing the mark against a concurrent Stop.
-    ///
-    /// Retry teardown uses this to authorize and remove the child in one critical section;
-    /// Stop either fences the generation first or observes the child already removed. The mark
-    /// is deliberately acquired without waiting: the teardown takes the child slot first, while
-    /// Stop takes this mark first, so waiting here would invert their lock order.
+    /// Runs `f` with the mark fenced against Stop: retry teardown authorizes and removes the
+    /// child at once. `try_lock`: teardown takes the child slot first, Stop the mark first.
     pub(super) fn try_with_current<T>(&self, fired_gen: u64, f: impl FnOnce() -> T) -> Option<T> {
         let _mark = self.mark.try_lock().ok()?;
         self.current(fired_gen).then(f)
     }
 
-    /// Changes each time a pending continuation is let go, however it went: settled, stopped,
-    /// exhausted, refused or started.
+    /// Changes whenever a pending continuation is let go, for any reason.
     pub(super) fn released(&self) -> tokio::sync::watch::Receiver<u64> {
         self.released.subscribe()
     }
 }
 
-/// The mark, locked; letting go of a pending continuation is announced as the lock is.
+/// Locked mark; unlock announces releases.
 struct PendingGuard<'a> {
     mark: std::sync::MutexGuard<'a, Option<Mark>>,
     was: bool,
@@ -566,14 +479,12 @@ impl Drop for PendingGuard<'_> {
     }
 }
 
-/// Whether the chat still ends on `cut_turn`: no turn runs, nothing waits that the cut turn did
-/// not hold, and its last turn is that one.
+/// Chat still ends on `cut_turn`: no turn, nothing newly queued, last turn it.
 pub(super) fn still_cut(session: &Session, cut_turn: &str) -> bool {
     still_cut_by(session, cut_turn, false)
 }
 
-/// [`still_cut`], where with `rate_held` what waits in the queue does not count: the account's
-/// rate limit held it there, and the continuation folds into it at the reset (`rate_hold.rs`).
+/// [`still_cut`]; `rate_held` ignores the queue, which folds in at reset (`rate_hold.rs`).
 pub(super) fn still_cut_by(session: &Session, cut_turn: &str, rate_held: bool) -> bool {
     session.turn().is_none()
         && (rate_held || session.queue().iter().all(|q| q.aside()))
@@ -599,15 +510,14 @@ pub(super) fn stopped() -> RpcError {
         .with_data(json!({"reason": "auto_resume.stopped"}))
 }
 
-/// `Err(superseded)` for a continuation (`after`) whose chat moved on, or that would wait.
+/// `Err(superseded)` if moved on or waiting.
 pub(super) fn check_cut(
     session: &Session,
     after: Option<&str>,
     waiting: bool,
     provenance: Option<&Value>,
 ) -> Result<(), RpcError> {
-    // A rate limit's compaction runs ahead of what the hold queued, as `compact_first` decided;
-    // a cold batch's compaction ahead of the batch (`cold_wake.rs`).
+    // Compaction precedes rate-held queue or cold batch (`cold_wake.rs`).
     let rate_held = rate_compaction_runs(session)
         || (after.is_some() && super::cold_wake::goes_ahead_of_batch(session, provenance));
     match after {
@@ -616,9 +526,7 @@ pub(super) fn check_cut(
     }
 }
 
-/// Whether `session`'s account rate limit holds it while its compaction runs (`rate_hold.rs`):
-/// that one prompt goes ahead of what the hold queued, which goes in after it with the
-/// continuation.
+/// Rate-held with compaction running (`rate_hold.rs`): it goes first, the queue after.
 pub(super) fn rate_compaction_runs(session: &Session) -> bool {
     Hub::rate_held(session)
         && session.auto_resume.compacting.lock().unwrap_or_else(|e| e.into_inner()).is_some()
@@ -667,8 +575,7 @@ fn checked_delays(v: &Value) -> Option<Vec<u64>> {
 }
 
 impl TurnInfo {
-    /// The turn a prompt starts (`run_prompt`), before its `turn_started` record gives its seq,
-    /// showing its prompt's own line (`prompt_line.rs`, no provenance).
+    /// A prompt's turn pre-`turn_started`, own line (`prompt_line.rs`).
     pub(super) fn prompted(
         client: &str,
         text: &str,
@@ -680,9 +587,7 @@ impl TurnInfo {
         Self::prompted_as(client, text, turn_id, prompt_id, control, &line)
     }
 
-    /// [`TurnInfo::prompted`] showing `line` instead: masked once, here. A secret scan is the
-    /// costliest step of a prompt's start at scale, so a caller that knows its line passes it
-    /// rather than masking a default line and then its own.
+    /// [`TurnInfo::prompted`] with `line`, masked once: a secret scan is start's top cost.
     pub(super) fn prompted_as(
         client: &str,
         text: &str,
@@ -710,45 +615,39 @@ impl TurnInfo {
         .shown_as(line)
     }
 
-    /// The turn, marked as one the person's own prompt started, or not ([`TurnInfo::persons`]).
+    /// Sets [`TurnInfo::persons`].
     pub(super) fn by_person(mut self, persons: bool) -> Self {
         self.persons = persons;
         self
     }
 
-    /// The turn with `line` as the line its prompt leaves on the summary (`prompt_line.rs`): a
-    /// prompt's turn names it from the prompt's provenance (`turns.rs`), which `prompted` lacks.
+    /// Sets the summary line (`prompt_line.rs`), which `prompted` lacks provenance for.
     pub(super) fn shown_as(mut self, line: &str) -> Self {
         self.show(line);
         self
     }
 
-    /// The turn with `notice` as whether its prompt is acpmux's notice (`TurnInfo::notice`).
+    /// Sets `TurnInfo::notice`.
     pub(super) fn noticed(mut self, notice: bool) -> Self {
         self.notice = notice;
         self
     }
 
-    /// Sets the line its prompt leaves on the summary ([`TurnInfo::shown_as`]): masked, then cut
-    /// to 200 characters. A line it gave comes back the same (`promptLine` on a restart).
+    /// Summary line, masked and cut to 200; stable across restart (`promptLine`).
     pub(super) fn show(&mut self, line: &str) {
         self.masked_preview = shown_line(line);
     }
 }
 
-/// `line` as a turn's summary shows it ([`TurnInfo::show`]): its secrets masked, then cut.
+/// `line` masked and cut for a summary.
 pub(super) fn shown_line(line: &str) -> String {
     super::session::masked_preview(line, 200)
 }
 
 impl Hub {
-    /// Prepare a marked route/credential/gateway restart before a continuation sends its prompt.
-    ///
-    /// The continuation keeps its firing generation while background work prevents hibernation;
-    /// dropping the mark would lose the retry, while sending through the live child would reuse
-    /// the old route.  A short bounded wake lets work finish without holding any restart lease.
-    /// The caller rechecks `still_cut_by` after this returns, so a person's queued prompt or a
-    /// Stop that arrived while waiting supersedes the continuation through the normal finish path.
+    /// Readies a marked route/credential/gateway restart before a continuation's prompt,
+    /// keeping its generation while background work blocks hibernation (the live child has the
+    /// old route). A bounded wake holds no lease; callers recheck `still_cut_by`.
     async fn prepare_retry_handoff(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -758,9 +657,8 @@ impl Hub {
     ) -> bool {
         let mut released = session.auto_resume.released();
         let mut delay = Duration::from_millis(500);
-        // Process exits have no session event. Census retries back off to five seconds;
-        // Stop/new work wakes this task through the continuation's existing release watch.
-        // Never expire the continuation just because its background work is long-lived.
+        // Census polls back off to 5 s; Stop/new work wakes via release watch. Never expire
+        // on long background work.
         let mut inspect_proxy = true;
         let mut announced_wait = false;
         loop {
@@ -779,9 +677,7 @@ impl Hub {
                 // Teardown/census awaited: cancellation must be read again before success.
                 continue;
             }
-            // Stale binaries and profile refreshes are opportunistic: the existing child is
-            // still usable for this continuation. Only a changed route, credential, gateway or
-            // proxy makes the replacement environment required before sending.
+            // Only a changed route, credential, gateway or proxy must respawn before sending.
             if !session.respawn_required.load(std::sync::atomic::Ordering::SeqCst) {
                 return true;
             }
@@ -799,8 +695,7 @@ impl Hub {
                 } else if session.child.lock().await.is_none() {
                     "no-child"
                 } else {
-                    // The remaining refusal is a lock or process-census gate. Keep this
-                    // distinct from background work: the census logger records Busy/Unknown.
+                    // Lock or census gate, not background work (census logs Busy/Unknown).
                     "quiet-gate"
                 };
                 self.append(
@@ -819,20 +714,16 @@ impl Hub {
         }
     }
 
-    /// Mark an outgoing session before its durable store is staged. The admission lock order is
-    /// `auto_resume -> append_lock -> turn` for completion and replacement; attestation takes
-    /// `append_lock -> turn` and never `auto_resume`. The replacement fence takes both locks in
-    /// that order, so it cannot pass a `replaced` check and then race a terminal retry append.
+    /// Marks a session outgoing before staging. Order `auto_resume -> append_lock -> turn`
+    /// (attestation skips the first), so no retry append races `replaced`.
     pub(super) fn seal_retry_replacement(&self, session: &Session) {
         let _retry = session.auto_resume.lock();
         let _append = session.append_lock.lock().unwrap_or_else(|e| e.into_inner());
         session.replaced.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
-    /// Ends the chat's turn (`finish_turn`): takes it, and marks `turn_id` as ending, in one
-    /// step with Stop's check, so a Stop between the turn's end and its scheduling counts.
-    /// When it took `turn_id`, the turn `next` starts in its place in the same step, so no prompt
-    /// finds the chat idle between them (`carried_turn.rs`).
+    /// Takes the turn and marks `turn_id` ending in one step with Stop's check; `next` starts in
+    /// the same step, never idle between (`carried_turn.rs`).
     pub(super) fn take_turn(
         &self,
         session: &Session,
@@ -846,9 +737,7 @@ impl Hub {
             let _ = entered.send(());
         }
         let mut pending = session.auto_resume.lock();
-        // Stop and retry journal writes take auto_resume before append_lock. Keep that
-        // order here too: taking append_lock in finish_turn before this retry lock
-        // deadlocks against Stop. Attestation still shares the turn-clear boundary.
+        // Lock order auto_resume then append_lock, as Stop; reversed deadlocks it.
         let _order = session.append_lock.lock().unwrap_or_else(|e| e.into_inner());
         let turn = {
             let mut running = session.turn.lock().unwrap_or_else(|e| e.into_inner());
@@ -867,8 +756,7 @@ impl Hub {
             .as_ref()
             .map(|t| t.turn_id.clone());
         match carried_to.filter(|_| took) {
-            // A Stop of the turn holds for the turn its agent runs on into (`carried_turn.rs`):
-            // no continuation either.
+            // Stop carries to the next turn (`carried_turn.rs`).
             Some(next) if stopped => {
                 pending.replace(Mark::Stopped(next));
             }
@@ -880,17 +768,15 @@ impl Hub {
         turn
     }
 
-    /// Settles whether the ended turn `turn_id` is continued: it is when `cut` is a transport
-    /// error or agent death and no Stop or close came since it began. Nothing for any other failure, or once
-    /// the configured attempts are used.
+    /// Continues `turn_id` if `cut` is a transport error or agent death, with no Stop/close
+    /// since and attempts left.
     pub(super) fn schedule_auto_resume(
         self: &Arc<Self>,
         session: &Arc<Session>,
         turn_id: &str,
         cut: Option<CutTurn<'_>>,
     ) {
-        // Once a shutdown began none waits here to fire: a cut it hands on is the next daemon's
-        // to continue (`restart_resume.rs`), and Quit Everything continues nothing.
+        // On shutdown the next daemon continues (`restart_resume.rs`); Quit: nothing.
         let cut = cut.filter(|_| !self.shutting_down());
         // Read before the mark's lock: the chat's meta is never taken under it.
         let cause = cut.as_ref().and_then(|c| super::goal_watch::cut_cause(session, c.error));
@@ -901,7 +787,7 @@ impl Hub {
             Some(Mark::Stopped(t)) if t == turn_id => Some(false),
             _ => None,
         };
-        // An attempt's compaction ended: its continuation follows, or the attempt settles.
+        // Compaction ended: continue or settle.
         if let Some(step) = compaction {
             self.compaction_ended(session, pending, turn_id, ending, cut.is_some(), step);
             return;
@@ -919,8 +805,7 @@ impl Hub {
             self.retry_first_send(session, cut, wake);
             return;
         }
-        // A turn the agent failed on its model: sent again once under the model's catalog id,
-        // its wait this mark's; with no such id the mark goes as an unretried failure.
+        // Model failure: resent once by catalog id, same wait; no id: unretried.
         if let (Some(cut), None, Some(true)) = (cut.as_ref(), reason, ending)
             && model_reroute::may_reroute(cut)
         {
@@ -932,10 +817,8 @@ impl Hub {
             self.reroute_model_turn(session, cut, wake);
             return;
         }
-        // The account's limit holds the whole chat from now on, a continuation or none: what comes
-        // in meanwhile queues for the reset (`rate_hold.rs`).
-        // Its strikes grow its backoff; enough of them park it (no timer, one line to the
-        // session it reports to); its continuation then waits for a retry.
+        // Rate limit holds the chat; new input queues for reset (`rate_hold.rs`).
+        // Strikes grow backoff; enough park it (no timer, one report line).
         if let (Some(cut), Some(RetryReason::RateLimit), Some(true)) =
             (cut.as_ref(), reason, ending)
         {
@@ -980,10 +863,9 @@ impl Hub {
                 return;
             }
             let delays = if context { compact_first::waits(&delays) } else { delays };
-            // A move's continuation is no failed attempt and uses up no wait (`restart_resume.rs`).
+            // Moves use no wait (`restart_resume.rs`).
             let moves = if done == 0 { 0 } else { hub.moves_behind(&session, &root) };
-            // A capacity outage, an account's rate limit or a refused connection is waited
-            // out, however long it lasts: never used up ([`waits_it_out`]).
+            // Capacity, rate limits, refusals: waited out ([`waits_it_out`]).
             let index = done.saturating_sub(moves);
             let unbounded = waits_it_out(reason, &error, &delays);
             let delay = if unbounded {
@@ -1010,9 +892,7 @@ impl Hub {
             let reset = jittered_reset(reason, reset, now, &format!("{}#{index}", session.id))
                 .max(not_before);
             let mut next_at = now.saturating_add(delay).max(reset.unwrap_or(now));
-            // A rate limit's continuation waits out the chat's backoff, which grows with its
-            // strikes, however early its own attempt would come; a parked chat's waits for a
-            // retry (`rate_hold.rs`).
+            // Rate limit: wait the chat's strike backoff; parked waits for retry (`rate_hold.rs`).
             let parked = reason == RetryReason::RateLimit && session.rate_hold.parked().is_some();
             if reason == RetryReason::RateLimit {
                 let base = super::rate_hold::backoff_base(&delays);
@@ -1022,8 +902,7 @@ impl Hub {
             let delay = next_at.saturating_sub(now);
             let retry = RetrySummary {
                 attempt: attempt as u64,
-                // An unbounded wait counts on with its attempts (a restore drops a wait past
-                // its `of`); `untilCapacity` says it never runs out.
+                // Unbounded: `of` grows, as restore drops waits past it.
                 of: if unbounded { delays.len().max(attempt) } else { delays.len() } as u64,
                 reason,
                 next_at,
@@ -1058,17 +937,15 @@ impl Hub {
                     let _ = release.await;
                 }
             }
-            // None once a shutdown began, whenever it began (router review of #28503): a cut it
-            // hands on is the next daemon's to continue, and Quit Everything continues nothing.
-            // The wait is the record the next daemon restores (`restore.rs`).
+            // Never once shutting down (#28503 review): next daemon restores the wait (`restore.rs`);
+            // Quit continues nothing.
             let set = hub.before_shutdown(|| hub.set_retry(&session, &turn_id, retry, msg));
             let Some(set) = set else {
                 hub.take_pending(&session, &turn_id);
                 return;
             };
             if set {
-                // Its wait may shorten the chat's idle period (`idle_governor.rs`): the reaper
-                // takes the new deadline.
+                // May shorten idle period (`idle_governor.rs`).
                 hub.idle_wake.notify_one();
                 hub.wait_retry(&session, &turn_id, reason, next_at, &wake).await;
                 let cut = CutTurn {
@@ -1098,8 +975,7 @@ impl Hub {
         });
     }
 
-    /// Transfer replacement takes this lock in Stop before installing its incoming log.
-    /// A late retry event must either finish before that boundary or leave the new log alone.
+    /// Transfer's Stop holds this lock: late retry events never touch the new log.
     fn append_retry(&self, session: &Session, kind: &str, msg: Value) {
         let _pending = session.auto_resume.lock();
         if !session.replaced.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1107,10 +983,8 @@ impl Hub {
         }
     }
 
-    /// Records `auto_resume_settled` `{turnId, why}` when the chat's last turn `turn_id` is one a
-    /// row could have shown `retryDeciding` for and it gets no retry: watchers, and peers that
-    /// keep its row, hear the decision (Codex review: a peer's row kept saying deciding).
-    /// `why`: `stopped`, `off` (`autoResumeDelaysMs` is `[]`) or `not_retried`.
+    /// Records `auto_resume_settled` `{turnId, why}` when a possibly `retryDeciding` last turn
+    /// gets no retry (Codex review). `why`: `stopped`, `off` or `not_retried`.
     fn settled_unretried(&self, session: &Session, turn_id: &str, why: &str) {
         let last = session.read_meta(|m| m.last_turn.clone());
         let deciding = last.as_ref().is_some_and(|t| {
@@ -1131,16 +1005,13 @@ impl Hub {
         }
     }
 
-    /// Whether a continuation may still answer for the chat's cut turn: it releases what that
-    /// turn held, so a held agent message's own retry waits for it (`digest.rs`).
+    /// Continuation pending: a held agent message's retry waits for it (`digest.rs`).
     pub(super) fn continuation_pending(&self, session: &Session) -> bool {
         is_pending(session.auto_resume.lock().as_ref())
     }
 
-    /// Whether the chat's continuation waits for a deadline later than `beyond` from now, for a
-    /// reason its prompt alone answers (not the rate-limit hold, `rate_hold.rs` owns that, nor a
-    /// context compaction, which needs the harness): the chat may sleep meanwhile, its
-    /// continuation's prompt starts it again when due (`idle_governor.rs`).
+    /// Continuation due later than `beyond`, prompt-only (not rate hold or compaction): the
+    /// chat may sleep till then (`idle_governor.rs`).
     pub(super) fn continuation_waits_far(
         &self,
         session: &Session,
@@ -1156,9 +1027,8 @@ impl Hub {
         }
     }
 
-    /// Whether no continuation is pending but one whose wait is the chat's rate-limit hold
-    /// (`rate_hold.rs` `wait_rate_hold`): a chat held past its idle period may then hibernate
-    /// (`sleeps_through_hold`). One deciding, firing or waiting for any other reason keeps it.
+    /// Only a rate-hold continuation pending (`wait_rate_hold`): the chat may hibernate
+    /// (`sleeps_through_hold`).
     pub(super) fn continuation_waits_on_hold(&self, session: &Session) -> bool {
         match session.auto_resume.lock().as_ref() {
             Some(Mark::Waiting { retry: Some(r), .. }) => r.reason == RetryReason::RateLimit,
@@ -1180,8 +1050,7 @@ impl Hub {
             )
     }
 
-    /// Puts a continuation for the cut turn `turn` waiting until `until`, for `reason`. A
-    /// `RateLimit` one also holds the chat, as a Codex chat at its usage cap is held.
+    /// Test: wait `turn` until `until`; `RateLimit` also holds the chat.
     #[cfg(test)]
     pub(super) fn wait_to_continue_for_test(
         self: &Arc<Self>,
@@ -1207,16 +1076,13 @@ impl Hub {
         });
     }
 
-    /// Whether the chat holds any continuation mark: a shutdown stops those chats' retries first.
+    /// Any mark; shutdown stops those first.
     pub(super) fn has_auto_resume_mark(&self, session: &Session) -> bool {
         session.auto_resume.lock().is_some()
     }
 
-    /// An explicit (non-restart) shutdown: a retry that waits, or one only the journal holds yet,
-    /// is stopped; a chat whose turn runs or is ending is left alone, so the next daemon still
-    /// continues the turn the shutdown cut (`restart_resume.rs`).
-    /// The journal is read only until `by` (`shutdown_sessions`' budget): a log scan past it is cut
-    /// short, and a retry only that journal held then stays for the next daemon.
+    /// Explicit shutdown: stops waiting or journal-only retries; running/ending turns stay for
+    /// the next daemon (`restart_resume.rs`). Journal read until `by`; later ones stay too.
     pub(super) fn stop_retry_at_shutdown(&self, session: &Session, by: std::time::Instant) {
         let cut = session.turn().is_some()
             || matches!(
@@ -1228,14 +1094,10 @@ impl Hub {
         }
     }
 
-    /// Stop or close: the chat's waiting continuation does not fire, and the turn running or
-    /// ending now gets none, however it ends. A chat the rate limit has parks instead
-    /// (`rate_hold.rs` `park_at_stop`).
+    /// Stop/close: no continuation fires; rate-limited chats park (`park_at_stop`).
     pub(super) fn stop_auto_resume(&self, session: &Session) {
-        // A chat the account's rate limit has (held, parked, or with a strike) is parked by a
-        // Stop, not released: it starts nothing by itself until a retry or the person's own
-        // prompt (`rate_hold.rs`). Its rate-limit continuation that waits stays, and goes on
-        // with that retry; one a turn now running would get, or a closed chat's, does not.
+        // A rate-limited chat parks, not releases, until retry or own prompt (`rate_hold.rs`);
+        // its waiting continuation stays, unless a turn runs or the chat closes.
         if session.rate_hold.limited() {
             let keeps = !session.closing.load(std::sync::atomic::Ordering::SeqCst)
                 && session.turn().is_none()
@@ -1243,7 +1105,7 @@ impl Hub {
                     session.auto_resume.lock().as_ref(),
                     Some(Mark::Waiting { retry: Some(r), .. }) if r.reason == RetryReason::RateLimit
                 );
-            // Parked first: the continuation the stop below wakes finds it so, and lifts nothing.
+            // Park first; the woken one lifts nothing.
             self.park_at_stop(session, keeps);
             if !keeps {
                 self.stop_auto_resume_by(session, None);
@@ -1253,19 +1115,16 @@ impl Hub {
         self.stop_auto_resume_by(session, None);
     }
 
-    /// A plain log load's read of the chat's stop records (`log_load.rs`): those the restore
-    /// point carries (`point_stops`, through `after`), and the ones past it. The first prompt
-    /// after a restart then finds the set read, not a scan of every segment's kind copy under
-    /// its turn's start (goal infinite-chats: `start_turn` 63 ms of a 1 GB chat's 68 ms first
-    /// send, 0.2 ms at 1 MB). A load that cannot read them leaves the set to the first prompt.
+    /// Log load's stop records (`log_load.rs`): `point_stops` through `after`, plus later ones,
+    /// so the first prompt skips a full scan (`start_turn` 63 ms of 68 ms at 1 GB). On failure
+    /// the first prompt reads them.
     pub(super) fn seed_prompt_stops(
         &self,
         session: &Session,
         after: u64,
         point_stops: Option<&[String]>,
     ) {
-        // The load holds the chat's `log_load` lock here: never wait on the set under it. A set
-        // someone holds is theirs to read (`prompt_stop_set`); this read is only a head start.
+        // Under `log_load`: never wait on the set; its holder reads it (`prompt_stop_set`).
         let mut stopped = match session.auto_resume.stopped_prompts.try_lock() {
             Ok(stopped) => stopped,
             Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
@@ -1274,7 +1133,7 @@ impl Hub {
         if stopped.is_some() {
             return;
         }
-        // A point that carries none (one saved before this) is read past: the whole log.
+        // No stops saved: read the whole log.
         let (after, mut roots) = match point_stops {
             Some(stops) => (after, stops.iter().cloned().collect::<HashSet<_>>()),
             None => (0, HashSet::new()),
@@ -1298,7 +1157,7 @@ impl Hub {
         }
     }
 
-    /// The chat's stop records as a restore point carries them, sorted; none while unread.
+    /// Sorted stops to carry; None if unread.
     pub(super) fn prompt_stops_carry(&self, session: &Session) -> Option<Vec<String>> {
         let stopped = session
             .auto_resume
@@ -1310,8 +1169,7 @@ impl Hub {
         Some(roots)
     }
 
-    /// Read durable exact-prompt tombstones once per restored session. Callers hold
-    /// the retry mark lock, serializing cancellation with turn admission.
+    /// Reads durable tombstones once per session, under the retry mark lock.
     fn prompt_stop_set<'a>(
         &self,
         session: &'a Session,
@@ -1354,10 +1212,8 @@ impl Hub {
         Ok(found)
     }
 
-    /// Fence only the automatic continuation chain belonging to this accepted prompt.
-    /// Lock order matches retry admission: retry state, append, then turn identity. An
-    /// unrelated person's next turn and its retry mark are never replaced or stopped.
-    /// Returns the exact running descendant, when the original already auto-resumed.
+    /// Fences only this prompt's continuation chain, never another's. Locks: retry state,
+    /// append, turn identity. Returns its running descendant, if any.
     pub(super) fn stop_prompt_retry(
         &self,
         session: &Session,
@@ -1385,15 +1241,12 @@ impl Hub {
                         recorded = true;
                         break;
                     }
-                    // A pre-existing unterminated line can swallow the first record.
-                    // That append ends the line; one more marker is independently readable.
-                    // Never alter history or acknowledge an unverified cancellation.
+                    // An unterminated line may eat the first record; the second reads. Never ack unverified.
                 }
                 if !recorded {
                     return Err(RpcError::internal("prompt stop boundary is not readable"));
                 }
-                // Never cache or acknowledge a boundary until it is on stable storage:
-                // a failed write must be retried, including by this same daemon.
+                // Cache or ack only once on stable storage; failed writes retry.
                 stopped.get_or_insert_with(HashSet::new).insert(root.to_owned());
             }
         }
@@ -1468,8 +1321,7 @@ impl Hub {
                 json!({"turnId":turn,"promptId":root,"why":"stopped"}),
             );
         } else if let Some(turn) = latest {
-            // Persist a boundary even in the crash window between terminal result and
-            // schedule. Restore and a late schedule both consult this exact turn.
+            // Covers a crash between result and schedule; restore checks it.
             self.append(
                 session,
                 "mux",
@@ -1483,8 +1335,7 @@ impl Hub {
         Ok(active.map(|turn| turn.prompt_id))
     }
 
-    /// [`Hub::stop_auto_resume`], reading the journal only until `by`: the scan checks it on
-    /// every line, so one large log cannot hold a shutdown past its deadline.
+    /// [`Hub::stop_auto_resume`]; the scan checks `by` per line for shutdown.
     fn stop_auto_resume_by(&self, session: &Session, by: Option<std::time::Instant>) {
         let expired = || by.is_some_and(|by| std::time::Instant::now() >= by);
         let mut pending = session.auto_resume.lock();
@@ -1494,11 +1345,8 @@ impl Hub {
         {
             let _ = locked.send(());
         }
-        // A lazy startup may not have installed the saved retry's mark yet. Journal the
-        // cancellation boundary under the same lock as recovery: only schedules before
-        // this record are stopped, never a later turn after an earlier idle Stop.
-        // The first close records this boundary while the chat is still open. A closed
-        // chat cannot restore a retry, and stopping it again must not refresh its age.
+        // Startup may not have installed the saved mark: journal the boundary under recovery's
+        // lock, stopping only earlier schedules. Only the first close records it (no age refresh).
         let waiting_mark = matches!(
             pending.as_ref(),
             Some(Mark::Waiting { retry: Some(_), .. } | Mark::Firing(..))
@@ -1525,8 +1373,7 @@ impl Hub {
                 if expired() {
                     return false;
                 }
-                // A crash can leave the failed result durable before its schedule. Stop
-                // must suppress that unscheduled recovery too, even before startup loads it.
+                // Stop also blocks a failed result a crash left unscheduled.
                 let retryable_result = e.kind == "turn_result"
                     && e.msg.get("status").and_then(Value::as_str) == Some("failed")
                     && e.msg.get("errorText").and_then(Value::as_str).is_some_and(|error| {
@@ -1551,9 +1398,7 @@ impl Hub {
             && !session.replaced.load(std::sync::atomic::Ordering::SeqCst)
         {
             if let Some(turn_id) = stopping_turn {
-                // Ordinary Stop has no retry state or retry watcher update. Its durable
-                // turn-scoped boundary still forbids recovery if the turn later fails,
-                // or if restart interrupts it before a result was written.
+                // Plain Stop: no retry state; its boundary still blocks recovery on failure or restart.
                 self.append(
                     session,
                     "mux",
@@ -1591,7 +1436,7 @@ impl Hub {
         }
         match (session.turn().map(|t| t.turn_id), ending) {
             (Some(t), _) => pending.replace(Mark::Stopped(t)),
-            // A nested match, not an `if let` guard: those need Rust 1.95, past the 1.91 MSRV.
+            // `if let` guards need 1.95 > MSRV 1.91.
             (None, Some(t)) => match fired {
                 Some(fired_gen) => pending.replace(Mark::stopping(t, fired_gen)),
                 None => pending.replace(Mark::Stopped(t)),
@@ -1599,16 +1444,14 @@ impl Hub {
             (None, None) => pending.take(),
         };
         drop(pending);
-        // A row may have shown this turn's retry being decided: watchers and peers hear it
-        // settle, though an idle Stop records nothing else (Codex review, round 3).
+        // A row may show it deciding: announce it settled (Codex review, round 3).
         if let Some(turn) = settles {
             self.settled_unretried(session, &turn, "stopped");
         }
     }
 
-    /// Tests: the chat's turn `turn` ends with its continuation not settled yet (`Mark::Ending`),
-    /// or with `None` nothing pending.
-    /// Tests: whether a Stop holds for the chat's turn `turn` (`Mark::Stopped`).
+    /// Tests: `turn` ending (`Mark::Ending`), else `None`.
+    /// Tests: Stop holds `turn` (`Mark::Stopped`).
     #[cfg(test)]
     pub(super) fn clear_prompt_stop_cache_for_test(&self, session: &Session) {
         session
@@ -1652,11 +1495,9 @@ impl Hub {
         };
     }
 
-    /// Starts the chat's turn (`run_prompt`). A continuation (`after` its cut turn) that Stop
-    /// or close overtook since it fired is refused instead, in one step with Stop's check. A
-    /// prompt that never waits (`exclusive`, `PromptOptions::no_queue`) is refused `retry.busy`
-    /// while a continuation may still answer for the chat's cut turn (under the lock its fire
-    /// takes) or Claude Code runs a turn of its own: the last check before its turn is set.
+    /// Starts the turn (`run_prompt`); refuses a fired continuation Stop overtook, and
+    /// `retry.busy` for `exclusive` (`PromptOptions::no_queue`) while a continuation or
+    /// Claude Code's own turn may run.
     pub(super) fn start_turn(
         &self,
         session: &Session,
@@ -1668,8 +1509,7 @@ impl Hub {
     ) -> Result<(), RpcError> {
         self.resume_before_turn();
         let mut pending = session.auto_resume.lock();
-        // Transfer replacement seals the old instance before staging its store. Reject before
-        // installing a TurnInfo so a fired retry cannot start against the incoming journal.
+        // Transfer sealed it: a fired retry must not start on the new journal.
         if session.replaced.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(superseded());
         }
@@ -1687,8 +1527,7 @@ impl Hub {
         {
             return Err(retry_turn::busy());
         }
-        // A fired task a Stop overtook: refused even when its mark is gone (its Stopping mark
-        // past its bound) or a later fire took the chat (#54378).
+        // Stop overtook this fire, mark gone or refired (#54378).
         if fired.is_some_and(|fired_gen| !session.auto_resume.current(fired_gen)) {
             return Err(stopped());
         }
@@ -1711,10 +1550,9 @@ impl Hub {
                 return Err(stopped());
             }
         }
-        // A subagent retry skipped since its prompt went out, or that no attempt of this daemon
-        // sent (one a restart or a move restored), does not start (`subagent_retry.rs`).
+        // Skipped or restored subagent retries don't start (`subagent_retry.rs`).
         let prompt_id = turn.prompt_id.clone();
-        // The person waits on their own turn until its first token (`hub/cpu_pressure.rs`).
+        // To first token (`hub/cpu_pressure.rs`).
         let waited = turn.persons && !turn.trigger;
         self.subagent_retries.start(&session.id, &prompt_id, subagent_retry, || {
             session.awaiting_reply.store(waited, std::sync::atomic::Ordering::SeqCst);
@@ -1725,8 +1563,7 @@ impl Hub {
         })
     }
 
-    /// Sets the wait of the chat's continuation of `cut_turn`, when it still waits: what the
-    /// session row's `retry` shows.
+    /// Sets the waiting continuation's wait (the row's `retry`).
     fn set_retry(&self, session: &Session, cut_turn: &str, wait: RetrySummary, msg: Value) -> bool {
         match session.auto_resume.lock().as_mut() {
             Some(Mark::Waiting { turn, retry, .. })
@@ -1734,8 +1571,7 @@ impl Hub {
                     && !session.replaced.load(std::sync::atomic::Ordering::SeqCst) =>
             {
                 *retry = Some(wait);
-                // Before Stop can clear the mark and record its terminal decision: recovery
-                // must never find the schedule after the cancellation it superseded.
+                // Before Stop clears the mark: never schedule after its cancel.
                 self.append(session, "mux", "auto_resume_scheduled", msg);
                 true
             }
@@ -1743,13 +1579,10 @@ impl Hub {
         }
     }
 
-    /// The session row's `retry` and `retryDeciding`, from one read of the chat's mark, so a row
-    /// never shows its failed turn settled while its retry is being set. `retry`: the wait of a
-    /// continuation that may still answer for the chat's cut turn, null when none waits or the
-    /// chat moved on. `retryDeciding`: `last` (the row's `lastTurn`) failed on an error a retry
-    /// answers ([`super::turn_errors::resume_cause`]) and whether, and when, it is retried is not
-    /// settled yet: its end is being settled, its retry's time is not set yet, or its retry is
-    /// starting or runs. `_acpmux/wait` holds its answer for such a row (`server/wait.rs`).
+    /// `retry`, `retryDeciding` from one mark read: a failed turn never looks settled.
+    /// `retry`: a waiting continuation's wait, else null. `retryDeciding`:
+    /// `last` failed retryably ([`super::turn_errors::resume_cause`]), retry unsettled.
+    /// `_acpmux/wait` holds such rows (`server/wait.rs`).
     pub(crate) fn retry_row(
         &self,
         session: &Session,
@@ -1774,8 +1607,7 @@ impl Hub {
                 Some(Mark::Ending(t) | Mark::Firing(t, _)) => t == cut,
                 Some(Mark::Waiting { turn, retry: None, .. }) => turn == cut,
                 Some(_) => false,
-                // Its retry's turn started since the row read `turn` (`start_turn` sets it
-                // under this lock, as the mark goes).
+                // Its retry started since `turn` was read (`start_turn`).
                 None => session.turn().is_some_and(|t| {
                     let root = failed.and_then(|f| f["promptId"].as_str()).map(split_attempt);
                     let (of, attempt) = split_attempt(&t.prompt_id);
@@ -1787,10 +1619,8 @@ impl Hub {
         settled_retry_row(snapshot, |cut_turn| still_cut(session, cut_turn))
     }
 
-    /// Fires the chat's waiting continuation when it still answers for `cut_turn`: its mark
-    /// stays, as firing, until its turn starts. Its generation, for `PromptOptions::fired` and
-    /// [`Hub::clear_fired`]. Else why it does not: `superseded` when a newer turn took its mark
-    /// or the chat moved on, `stopped` when Stop or close took it.
+    /// Fires the continuation if it still answers `cut_turn` (mark stays firing until its
+    /// turn starts), returning its generation; else `superseded` or `stopped`.
     fn fire_pending(&self, session: &Session, cut_turn: &str) -> Result<u64, &'static str> {
         let mut pending = session.auto_resume.lock();
         match pending.as_ref() {
@@ -1806,8 +1636,7 @@ impl Hub {
         }
     }
 
-    /// Drops what is left of the continuation of `cut_turn` that fired as generation `fired_gen`
-    /// and did not start its turn. A later fire's mark for the same turn is not its own.
+    /// Drops an unstarted fired continuation `fired_gen`; a later fire's mark stays.
     fn clear_fired(&self, session: &Session, cut_turn: &str, fired_gen: u64) {
         let mut pending = session.auto_resume.lock();
         let ours = match pending.as_ref() {
@@ -1832,8 +1661,7 @@ impl Hub {
         ours
     }
 
-    /// Sends attempt `attempt` (`cut.prompt_id` is the root prompt) when the chat still ends
-    /// on the cut turn.
+    /// Sends `attempt` if the chat still ends on `cut`.
     async fn auto_resume(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -1841,18 +1669,15 @@ impl Hub {
         attempt: usize,
         gate: Option<(Arc<Notify>, RetryReason)>,
     ) {
-        // Transfer replacement can leave this old task alive after the returning journal
-        // takes its id. It must neither fire nor record a skip in that new journal.
-        // Once a shutdown began (a restart too) it never fires either: starts are fenced, so
-        // it would end as a shutdown failure that supersedes the saved schedule. Its wait
-        // stays durable, and the next daemon restores it (`restore.rs`).
+        // Replaced: never fire or log into the new journal. Shutting down: starts are fenced and
+        // would supersede the durable wait; the next daemon restores it (`restore.rs`).
         if session.replaced.load(std::sync::atomic::Ordering::SeqCst) || self.shutting_down() {
             return;
         }
         let (root, cut_turn) = (cut.prompt_id, cut.turn_id);
         let skipped = |why: &str| json!({"promptId": root, "attempt": attempt, "turnId": cut_turn, "skipped": why});
         let reason = super::turn_errors::resume_cause(cut.error, cut.error).unwrap_or("transport");
-        // What the account's rate limit held queued behind it; it decides below (`rate_hold.rs`).
+        // Rate-limit hold (`rate_hold.rs`).
         let rate = reason == "rate_limit" && Self::rate_held(session);
         let skip = |why: &str| {
             self.append_retry(session, "auto_resume_skipped", skipped(why));
@@ -1878,13 +1703,12 @@ impl Hub {
             skip("superseded");
             return;
         }
-        // A sustained overload: this attempt runs on a smaller model (`capacity_failover.rs`).
+        // Smaller model: `capacity_failover.rs`.
         if reason == "capacity" {
             self.fail_over_on_capacity(session, root, attempt, cut.error).await;
         }
         let held = self.held_by(session, root, cut_turn);
-        // At a rate limit's reset, what queued meanwhile goes in as the one next turn, carrying
-        // this continuation's words, instead of a turn of its own before it.
+        // At reset, the held queue goes in as one turn carrying these words.
         if rate
             && cut.slash.is_none()
             && self.rate_hold_due(session, &held, continue_text_for(session, cut.error, reason))
@@ -1897,8 +1721,7 @@ impl Hub {
         if let Some(from) = cut.from {
             provenance.set("from", json!(from));
         }
-        // Whether the attempt reached the chat (its turn started): one refused before that
-        // (its folder gone, a dispatch check) leaves no record a watcher hears but this skip.
+        // Set when its turn starts; a refusal before that leaves only this skip.
         let accepted = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let on_accepted = {
             let accepted = accepted.clone();
@@ -1918,22 +1741,17 @@ impl Hub {
         // A cut `/compact` goes again as itself: the chat still needs compacting.
         let mut text =
             cut.slash.map_or_else(|| continue_text_for(session, cut.error, reason), str::to_owned);
-        // A dead agent took the steers it had not read with it (`unread_steers.rs`). A live one
-        // still holds them and runs them itself (`carried_turn.rs`).
+        // A dead agent lost its unread steers (`unread_steers.rs`).
         if reason == "agent_exited" {
             text = unread_steers::with_unread(text, &self.unread_steers(&session.id, cut_turn));
         }
         let blocks = vec![json!({"type": "text", "text": text})];
-        // An agent sent through an earlier daemon's vault egress proxy cannot reach it
-        // (`ECONNREFUSED`, or a CA it does not trust): retrying in that process fails the same
-        // way every attempt. It ends first, and this prompt starts a fresh one on the same
-        // conversation (`stale_host_respawn.rs`).
-        // A refused connection that outlived a retry may be a moved proxy port the stale check
-        // cannot see: restart the agent on a bounded set of attempts (`stale_host_respawn.rs`).
+        // An agent on an old daemon's vault egress proxy fails every retry (`ECONNREFUSED`,
+        // untrusted CA): end it; this prompt starts a fresh one. A refusal past a retry may be a
+        // moved port: bounded restarts (`stale_host_respawn.rs`).
         self.end_refused_before_retry(session, cut_turn, cut.error, attempt, fired_gen).await;
         let ready = self.prepare_retry_handoff(session, cut_turn, rate, fired_gen).await;
-        // A daemon restart restores the existing durable schedule. Do not replace it with
-        // a terminal "superseded" just because the old environment was still busy at shutdown.
+        // Restart restores the durable schedule; don't supersede it for a busy shutdown.
         if self.shutting_down() || session.replaced.load(std::sync::atomic::Ordering::SeqCst) {
             return;
         }
@@ -1952,9 +1770,7 @@ impl Hub {
             );
             return;
         }
-        // A capacity continuation waits at the family gate only after the quiet handoff. Holding
-        // its probe permit while `prepare_retry_handoff` waits would block every other chat in
-        // that harness family from probing a recovered provider.
+        // Gate only after the handoff: a permit held through `prepare_retry_handoff` blocks the family's probes.
         let _permit = if let Some((_, gate_reason)) = gate.as_ref() {
             let Some(permit) =
                 self.capacity_gate_admit(session, cut_turn, *gate_reason, fired_gen).await
@@ -1984,8 +1800,7 @@ impl Hub {
         );
     }
 
-    /// A prompt can finish after its session was replaced. Serialize its terminal records
-    /// and held-queue release with replacement's Stop, just like a waiting timer's records.
+    /// Serializes a post-replacement finish's records and queue release with Stop.
     fn finish_auto_resume(
         &self,
         session: &Arc<Session>,
@@ -1997,8 +1812,7 @@ impl Hub {
     ) {
         let (root, cut_turn) = (cut.prompt_id, cut.turn_id);
         self.clear_fired(session, cut_turn, fired_gen);
-        // Read before the retry lock: scheduling takes the shutdown plan, then this lock
-        // (`before_shutdown`, `set_retry`), so never the other way round.
+        // Before the retry lock: lock order is shutdown plan, then this lock.
         let fenced = self.shutting_down()
             && !self.restart_requested.load(std::sync::atomic::Ordering::SeqCst);
         let _pending = session.auto_resume.lock();
@@ -2031,10 +1845,8 @@ impl Hub {
         }
     }
 
-    /// The prompts `cut_turn` held (its `queue_paused` record), and those the turns it
-    /// continues held: back through the earlier attempts at `root` to the turn the connection
-    /// first cut. A failed attempt writes no record of its own when the prompts behind it were
-    /// already held, so its continuation finds them on the turn before.
+    /// Prompts `cut_turn` held (`queue_paused`), plus earlier attempts' at `root` back to the
+    /// first cut: an attempt writes none if they were held already.
     pub(super) fn held_by(&self, session: &Session, root: &str, cut_turn: &str) -> Vec<String> {
         let mut paused: HashMap<String, Vec<String>> = HashMap::new();
         // An attempt's turn, and the turn it continues.
