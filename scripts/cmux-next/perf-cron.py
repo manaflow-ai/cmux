@@ -283,9 +283,13 @@ PARTS = [
     # CMUX-571 goal terminal-throughput reads terminal.throughput.ratio. One step runs both terminals. NEXT runs in the
     # bench configuration (Release optimization, split-spring.sh --config=bench), since Ghostty is its optimized
     # release; the default Debug build made the ratio a Debug-against-Release one. Rows before this were Debug.
+    # goal: NOW's terminal_throughput_vs_ghostty_ratio (goal terminal-throughput, 24 h cadence) reads this part's row,
+    # so once due it goes with the other goal parts (part_order). Without it the part sat 15th of the 26 Mac parts of
+    # tip e21b12629599's batch (2026-11-29), behind about 10 h of parts, and the row's 11-28 08:05Z reading went past
+    # its cadence while the measurement's Mac parts waited for cmux20-bench.
     {"name": "throughput", "args": [*MEASURE, "--config=bench", "--suite=terminal-throughput"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "terminal-throughput",
-     "run_seconds": 1800},  # a cold bench-configuration build alone took 800 s (2026-11-15)
+     "goal": "terminal-throughput", "run_seconds": 1800},  # a cold bench-configuration build alone took 800 s (2026-11-15)
     # Late frames and the frame's commit time while a pane divider drags and the window zooms beside a Chromium page
     # (cef-resize-cron.py: cef-resize-sync-bench.py's light bench on the build as it ships): cef_resize.<action>.<layout>
     # .missed (budget 0) and .commit_p95_ms (budget half a display frame), from plans/cmux-next/cef-layer-hosting-DESIGN.md
@@ -1791,14 +1795,16 @@ def last_tip_product_superseded(state):
 
 def goal_product_fixed(state, cur, newest, changed=None):
     """The goal parts (PARTS "goal" and "product") of the tip measurement in flight that have not run there yet, are
-    due (no stored rows, rows older than PART_STALE_HOURS at its start, or no goal row), and whose product code a
-    commit after it up to newest changed: the part would otherwise time the code from before the fix the goal waits
-    on. Empty unless it still has a Mac part to do, or when the tip before it already gave way for this
+    due (no stored rows, rows older than PART_STALE_HOURS at its start, no goal row, or rows stored at a commit
+    without the product change either), and whose product code a commit after it up to newest changed: the part would
+    otherwise time the code from before the fix the goal waits on. Empty unless it still has a Mac part to do, or when the tip before it already gave way for this
     (last_tip_product_superseded).
 
     2026-11-29: tip e21b12629599 (committed 2026-11-28 18:01Z) had 27 of 53 parts done when cmux#65109 (the typing
     caret-scroll fix, 2c0e0a14, 714 commits later) merged at 02:14Z; chat-anim, which NOW's typing-latency reads, was
-    still to do at 16:00Z, so its next row would have timed the code without the fix and the goal waited a tip more."""
+    still to do at 16:00Z, so its next row would have timed the code without the fix and the goal waited a tip more.
+    The 17:54Z tick after cmux#68209 kept e21b all the same: chat-anim's rows (870585ff, stored 2026-11-28 08:05Z) were
+    14 h old at e21b's start, under PART_STALE_HOURS, so the part read not due though they predate the fix too."""
     if not cur or cur.get("kind") != "tip" or not needs_mac(cur) or not newest or newest == cur.get("sha"):
         return []
     if last_tip_product_superseded(state):
@@ -1812,8 +1818,10 @@ def goal_product_fixed(state, cur, newest, changed=None):
             continue
         e = stored.get(name)
         at = parse_iso(e.get("at")) if isinstance(e, dict) else None
-        due = not at or not t or hours_between(at, t) > PART_STALE_HOURS or goal_rows_missing(state, name, e)
-        if due and (changed or harness_changed)(cur["sha"], newest, part["product"]):
+        diff = changed or harness_changed
+        due = (not at or not t or hours_between(at, t) > PART_STALE_HOURS or goal_rows_missing(state, name, e)
+               or not e.get("sha") or diff(e["sha"], newest, part["product"]))
+        if due and diff(cur["sha"], newest, part["product"]):
             out.append(name)
     return out
 
@@ -3204,7 +3212,12 @@ def supported_parts_at(sha):
         elif need == "web-ui-flat":
             ok = has_path(sha, f"{FLAT_100K_BENCH}")
         elif need == "web-ui-ladder":
-            ok = has_path(sha, f"{SIM_LADDER_BENCH}")
+            # Three parts share the bench file, each its own entry of the suite, and an entry can land later than the
+            # file (suite_has_bench).
+            suite = subprocess.run(["git", "-C", ROOT, "show", f"{sha}:{WEBUI_SUITE}"],
+                                   capture_output=True, text=True, timeout=PATH_CHECK_TIMEOUT_S)
+            ok = has_path(sha, f"{SIM_LADDER_BENCH}") and suite_has_bench(
+                suite.stdout if suite.returncode == 0 else None, suite_bench_of(p["name"]))
         elif need == "web-ui-god-curve":
             ok = has_path(sha, f"{GOD_CURVE_BENCH}")
         elif need == "web-ui-scroll-up":
@@ -3340,6 +3353,24 @@ DAEMON_RESTART = "scripts/measure/daemon-restart-linux.sh"
 COORD_SIM = "scripts/measure/coord-sim-linux.sh"
 COORD_SIM_DRIVE = "cmux-tui/crates/coord-sim/src/drive.rs"
 COORD_SIM_STUB = "not built yet"
+
+
+def suite_bench_of(part):
+    """The web-ui-suite.ts entry a Linux part runs alone (`--only NAME` in linux_bench_runs), or None (pure)."""
+    cmd = (linux_bench_runs(ROOT, part).get("suite") or ([],))[0]
+    return cmd[cmd.index("--only") + 1] if "--only" in cmd and cmd.index("--only") + 1 < len(cmd) else None
+
+
+def suite_has_bench(suite_source, bench):
+    """web-ui-suite.ts at a commit (its text, None when the commit has no such file) lists the entry `bench` (pure).
+
+    The bench file is not enough: sim-ladder.bench.ts serves sim-ladder, sim-fidelity and sim-ladder-500, and
+    web-ui-ladder-500 needed only the file. 2026-11-29: cmux#68221 (18:06Z) added the sim-ladder-500 entry and the
+    part; at 18:17Z the cron gave up the 28 Mac parts still to do of tip e21b12629599 for ea55962b89f8 (11:48Z)
+    ("web-ui-ladder-500 never produced a reading; ea55962b89f8 has it"), where the suite then answered
+    `web-ui-suite: unknown bench sim-ladder-500` (run 46295522453): a Mac pass thrown away for a part that could not
+    run, and a tip measurement that could not finish, 349 h after the last one that did (#24569)."""
+    return bool(bench and isinstance(suite_source, str) and re.search(rf'name:\s*"{re.escape(bench)}"', suite_source))
 
 
 def coord_sim_ready(has_script, drive_source):
@@ -6038,6 +6069,11 @@ def commit_has(sha, path):
 # 2026-11-28 and its Linux rows were stored at 10:25Z, about 2 h for a Linux pass; 4 h is twice that. A part fresher
 # than this waits for the next tip measurement as before.
 SIDE_STALE_HOURS = 4
+# Side asks unanswered in their answer windows at once, each of another part: the build controller runs up to three
+# Linux perf steps at once, each on its own pool VM (cmuxterm-hq perf_cron.go perfCronLinuxMaxSteps). One at a time,
+# on 2026-11-29 the eight goal parts stored at 03:33Z (before their fixes) waited one answer window each, about 6 h,
+# web-ui-god about ninth, beside 62 Linux pool VMs.
+SIDE_ASKS_MAX = 3
 
 
 def side_goal(name):
@@ -6051,8 +6087,9 @@ def side_linux_pick(state, tip, t, controller, has_script, supported=None):
     """The goal Linux part (side_goal, where linux) asked of the build controller at TIP beside the measurement in
     flight, or "" (pure on state; plan records the ask with side_ask). Only while that measurement is a tip with only
     Mac parts left (its Mac pass keeps its host and its state), TIP is newer than it, the controller route is on and
-    TIP has LINUX_SCRIPT; one side ask at a time (its answer window, linux_answer_minutes; the controller runs one Linux
-    step at once), at most LINUX_REQUESTS_MAX per part and tip; the part's newest stored rows are not at TIP and older
+    TIP has LINUX_SCRIPT; up to SIDE_ASKS_MAX side asks in their answer windows at once (linux_answer_minutes), each of
+    another part (the controller runs that many Linux steps at once), one new ask per call, at most LINUX_REQUESTS_MAX
+    per part and tip; the part's newest stored rows are not at TIP and older
     than SIDE_STALE_HOURS (oldest first, a part with none last, the shortest job on a tie).
 
     2026-11-28: tip cdf458ee held the Mac with 19 Mac parts on cmux20-bench from 10:25Z, its Linux parts done; a Linux
@@ -6065,16 +6102,19 @@ def side_linux_pick(state, tip, t, controller, has_script, supported=None):
     if any(p not in PART_BY_NAME or is_linux_part(p) for p in cur["parts_todo"]):
         return ""
     asks = state.get("side_asks") if isinstance(state.get("side_asks"), dict) else {}
+    waiting = set()
     for part, ask in asks.items():
         asked = parse_started((ask or {}).get("asked_at")) if isinstance(ask, dict) else None
         if (asked and not ask.get("answered_at") and part in PART_BY_NAME
                 and (t - asked).total_seconds() < linux_answer_minutes(part) * 60):
-            return ""
+            waiting.add(part)
+    if len(waiting) >= SIDE_ASKS_MAX:
+        return ""
     stored = state.get("part_stored") if isinstance(state.get("part_stored"), dict) else {}
     best = None
     for p in PARTS:
         name = p["name"]
-        if p.get("where") != "linux" or not side_goal(name) or name in LINUX_RUNNER_ONLY:
+        if p.get("where") != "linux" or not side_goal(name) or name in LINUX_RUNNER_ONLY or name in waiting:
             continue
         if supported is not None and name not in supported:
             continue

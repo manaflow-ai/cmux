@@ -1072,7 +1072,25 @@ fn initial_route_order(
     }
     // The stagger follows the leading route's last connect time when it is the remembered one.
     let lead = first.and(last_good.and_then(LastGoodRoute::connect_time));
-    RouteOrder::raced(first, RouteRace::after(lead)).with_late(late)
+    RouteOrder::raced(first, RouteRace::after(lead)).with_late(late).with_beside(preferred_beside(
+        &options.routes,
+        first,
+        late,
+    ))
+}
+
+/// The route raced beside a remembered fallback (cmuxterm-hq#37116 F1): the candidates' first
+/// route ahead of `first` that is not broken on this network and needs no SSH bootstrap (a
+/// bootstrap is too heavy to start on every launch). It starts with the fallback, so the
+/// launch is no slower; when it answers first it wins and is remembered, and the next launch
+/// leads with it again. Its cost is one dial dropped per launch while the fallback is faster.
+fn preferred_beside(
+    routes: &[ResolvedRouteCandidate],
+    first: Option<usize>,
+    late: u64,
+) -> Option<usize> {
+    (0..first?.min(routes.len()).min(64))
+        .find(|&index| late & (1 << index) == 0 && routes[index].endpoint.scheme() != "ssh")
 }
 
 /// `CMUX_REMOTE_ROUTE_RACE=0` dials the routes one at a time again (the A/B for the race's

@@ -11,6 +11,10 @@ use super::*;
 use cmux_json::JsonSet as _;
 use std::sync::atomic::Ordering;
 
+#[cfg(test)]
+#[path = "after_compaction_tests.rs"]
+mod after_compaction_tests;
+
 /// The speculative queue count while a prompt waits for the turn lock. If its
 /// admission deadline drops that wait, no queue entry exists to retire the count.
 struct TurnLockWait<'a>(Option<&'a std::sync::atomic::AtomicU64>);
@@ -461,7 +465,7 @@ impl Hub {
                     })?;
                     let mut accepted = json!({"sessionId": session.id, "promptId": p.prompt_id, "turnId": turn_id, "queued": true, "state": "queued", "position": position});
                     if awaiting_owner {
-                        accepted.set("awaitingOwner", json!(true));
+                        crate::author::mark_awaiting(&mut accepted, p.provenance);
                     }
                     accept(accepted);
                     // A small model reads each of the person's prompts that holds or joins a

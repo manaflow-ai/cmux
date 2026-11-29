@@ -257,3 +257,22 @@ fn an_attach_reads_again_only_a_record_no_fresh_answer_gave() {
     assert!(!rereads_record(read));
     assert!(rereads_record(RecordLook::default()), "an empty look reads again, as before");
 }
+
+/// Cloud chat proof run 46245954782 (prod, 2026-11-29): a start sent 6 ms after the app's keyed
+/// acpmux restart answered was refused `daemon.restarting`, and so was the one more try sent at
+/// once. A restarting refusal now pauses, growing, before each try, and stops once spent.
+#[test]
+fn a_start_refused_as_restarting_pauses_growing_before_each_try_then_stops() {
+    let restarting = StartFailure::Refused { reason: Some(DAEMON_RESTARTING.to_owned()) };
+    let pauses = restart_pauses_ms(&restarting);
+    assert_eq!(pauses, RESTART_PAUSES_MS);
+    assert!(pauses.windows(2).all(|pair| pair[0] < pair[1]), "each pause is longer than the last");
+    assert!(pauses[0] > 0, "the first try again is not sent at once");
+    assert!(pauses.iter().sum::<u64>() < DEADLINES.relink_ms, "bounded inside the relink wait");
+    let other = StartFailure::Refused { reason: Some("permission.denied".to_owned()) };
+    assert!(restart_pauses_ms(&other).is_empty(), "a refusal with a cause is not waited out");
+    assert!(
+        restart_pauses_ms(&StartFailure::ConnectionClosed).is_empty(),
+        "an EOF keeps its relink"
+    );
+}

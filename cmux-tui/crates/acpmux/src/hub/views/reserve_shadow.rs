@@ -137,6 +137,7 @@ impl Shadow {
     }
 }
 
+// test-hook-allow: the daemon's one reserve tracker, runtime state and no hook; the tests build their own Shadow
 static SHADOW: Mutex<Option<Shadow>> = Mutex::new(None);
 
 /// `host_pressure.reserve` for this daemon now, or `None` when the rule has nothing to read

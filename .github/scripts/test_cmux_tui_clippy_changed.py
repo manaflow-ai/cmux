@@ -315,10 +315,13 @@ class ClippyChangedTests(unittest.TestCase):
             # 141020758253: lint done 16.5 min in, after a 15.5-min run: 23.5 min left, ~33 min needed.
             self.assertFalse(MODULE.autofix_fits(15.5 * 60, now=1000 + 16.5 * 60))
             self.assertTrue(MODULE.autofix_fits(2 * 60, now=1000 + 5 * 60))
+            # Without the budget (a local run) it always fits. The clippy job itself sets both, so clear them here.
+            for key in env:
+                os.environ.pop(key)
+            self.assertTrue(MODULE.autofix_fits(10 ** 6))
         finally:
             for key, value in old.items():
                 os.environ.pop(key, None) if value is None else os.environ.__setitem__(key, value)
-        self.assertTrue(MODULE.autofix_fits(10 ** 6))
 
     def test_autofixed_ok_is_strict_on_an_autofix_head(self) -> None:
         self.write("cmux-tui/crates/b/src/lib.rs", "pub fn changed() {}\n")
@@ -503,6 +506,40 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", *LINT]])
         self.assertIn("its red files did not, so it is red there too", result.stdout)
+
+    def test_a_red_file_cargo_names_through_dotdot_keeps_its_id(self) -> None:
+        # cmux-tui-lib's sources are crates/cmux-tui-lib/../cmux-tui/src/...: git answers that path under its normal
+        # form, so the verdict kept no file_oids for it and every step on a later base linted the `rings` red in full
+        # (2026-11-29: the verdict at f2d9089fa825 recorded it; steps on e6988af93c9b and 9254d3d85951 linted ~560 s).
+        verdict = self.record_verdict("crates/c/../d/src/lib.rs")
+        row = json.loads(verdict.read_text())["red"]["pkg-c"]
+        self.assertEqual(row["file_oids"], {"cmux-tui/crates/c/../d/src/lib.rs":
+                                            self.git("rev-parse", "HEAD:cmux-tui/crates/d/src/lib.rs").strip()})
+        self.change("cmux-tui/crates/c/src/lib.rs", "pub fn moved() {}\n")  # pkg-c's inputs move on the base
+        base = self.head()
+        self.change("cmux-tui/crates/a/src/lib.rs", "pub fn again() {}\n")
+        result = self.run_check("--base", base, env_extra={"CMUX_CLIPPY_BASE_VERDICT": str(verdict)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("its red files did not, so it is red there too", result.stdout)
+        # pkg-c is left out; its red is outside src/, so its user pkg-d is still linted.
+        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-d", *LINT]])
+
+    def test_tree_oids_answers_each_path_as_asked(self) -> None:
+        oids = MODULE.tree_oids(self.repo, "HEAD", ["cmux-tui/crates/c/../d/src/lib.rs", "cmux-tui/crates/d/src/lib.rs",
+                                                    "cmux-tui/crates/missing.rs"])
+        want = self.git("rev-parse", "HEAD:cmux-tui/crates/d/src/lib.rs").strip()
+        self.assertEqual(oids, {"cmux-tui/crates/c/../d/src/lib.rs": want, "cmux-tui/crates/d/src/lib.rs": want})
+
+    def test_a_verdict_from_after_the_base_is_not_trusted(self) -> None:
+        # 2026-11-29: 6 of 16 sampled base-red steps read a verdict newer than their base (the job took the newest).
+        # A red that landed after the base is not the base's, though its files' ids can match the base's.
+        self.change("cmux-tui/crates/b/src/lib.rs")
+        verdict = self.record_verdict("crates/d/src/lib.rs")  # recorded at a commit after self.base
+        self.change("cmux-tui/crates/a/src/lib.rs", "pub fn again() {}\n")
+        result = self.run_check("--base", self.base, env_extra={"CMUX_CLIPPY_BASE_VERDICT": str(verdict)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("is not at or before the base", result.stdout)
+        self.assertNotIn("not linted (red on the base)", result.stdout)
 
     def test_an_older_verdict_whose_inputs_changed_since_is_not_trusted(self) -> None:
         verdict = self.record_verdict("crates/d/src/lib.rs")

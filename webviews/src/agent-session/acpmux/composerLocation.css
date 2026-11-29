@@ -776,6 +776,17 @@
    NewTabScreen.tsx), the model's family and short names draw as they do in the chat's row. */
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-picker-button { position: relative; overflow: clip; }
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-picker-button [data-fit-part] { display: block; white-space: nowrap; }
+/* The mode's label keeps the room of its longest mode (data-widest, AccessMenu): the longest name
+   is a line of no height under the shown one, so the label is as wide as it, a mode pick never
+   resizes the chip, and the model chip beside it never moves or shortens (Leo, cmux#53226). */
+:is(.acpmux-composer-bar, .nt-pickers) .acpmux-access-trigger .acpmux-mode-text[data-widest]::after {
+  content: attr(data-widest);
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  white-space: nowrap;
+}
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-picker-button > span { overflow: visible; text-overflow: clip; }
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-model-name[data-short] { display: none; }
 :is(.acpmux-composer-bar, .nt-pickers) .acpmux-model-short { color: var(--agent-text); }

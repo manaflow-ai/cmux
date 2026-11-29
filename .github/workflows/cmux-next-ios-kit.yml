@@ -896,7 +896,7 @@ jobs:
           # target graph (197 s of the step on base run 46148625284). Without them (no pool build, or it failed on a
           # neighbour's compile error) the bench builds only its own target, as CMUX_MOBILE_KIT_TEST_TARGETS says.
           derived="${CMUX_DERIVED_DATA_SLOT:-$RUNNER_TEMP/dd-ios-sim}"
-          action=test
+          action="test"
           if [[ "$KIT_SIM_PREBUILT" == success ]] && compgen -G "$derived/Build/Products/*.xctestrun" >/dev/null; then
             action=test-without-building
           fi
