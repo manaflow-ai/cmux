@@ -30,8 +30,12 @@ pub const SUPERVISE_ARG: &str = "__bg-supervisor";
 /// How long a supervisor with no task and no start waits before it exits.
 pub const IDLE: Duration = Duration::from_secs(60);
 /// How often a stop's grace looks whether the task already ended.
+// timeout: a poll interval, not a bound: the grace's own deadline still ends the wait.
 const GRACE_LOOK: Duration = Duration::from_millis(20);
 /// How long a start waits for its spec line, and for the daemon's `go` behind a gate.
+// The daemon writes these lines on a local pipe right after the spawn; a supervisor that hears
+// nothing exits, and the start reports its failure and can be run again.
+// timeout: bounded local handshake, above.
 const SPEC_WAIT: Duration = Duration::from_secs(10);
 /// The most bytes a Unix socket path holds here (macOS: 104 with its NUL; Linux: 108).
 const SOCKET_PATH_MAX: usize = 100;
@@ -456,10 +460,15 @@ fn wakes() -> anyhow::Result<(Wakes, watch::Sender<bool>)> {
     Ok((Wakes { chld, stop_all }, stop_tx))
 }
 
+/// The name of the supervisor runtime's own threads (its blocking pool): a stall capture and the
+/// thread test tell them from any other (at most 15 bytes, Linux's thread name).
+const RUNTIME_THREAD: &str = "acpmux-bg-sup";
+
 fn runtime() -> anyhow::Result<tokio::runtime::Runtime> {
     // One thread runs every task; the blocking pool serves only a stop's tree reads.
     Ok(tokio::runtime::Builder::new_current_thread()
         .enable_all()
+        .thread_name(RUNTIME_THREAD)
         .max_blocking_threads(2)
         .thread_keep_alive(Duration::from_secs(5))
         .build()?)
@@ -674,7 +683,9 @@ async fn launch(runner: &crate::self_command::SelfCommand, socket: &Path) -> any
     }
     let stdout = child.stdout.take().context("supervisor stdout")?;
     let mut ready = String::new();
+    // A local child's first line; past it the start fails loudly and can be run again.
     let read = tokio::time::timeout(
+        // timeout: bounded local handshake, above.
         Duration::from_secs(5),
         tokio::io::BufReader::new(stdout).read_line(&mut ready),
     )
