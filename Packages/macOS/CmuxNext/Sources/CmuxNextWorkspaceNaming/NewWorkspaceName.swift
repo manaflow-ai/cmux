@@ -43,7 +43,7 @@ public nonisolated struct NewWorkspaceName {
     public static let maxLength = 80
 
     /// A workspace named after a browser tab on the New Tab page.
-    public static var newTabName: String { String(localized: "workspaceNaming.newTab", defaultValue: "New Tab", bundle: .module) }
+    public static var newTabName: String { String(localized: "workspaceNaming.newTab", defaultValue: "New Tab", bundle: .localizedModule) }
 
     /// The name for a workspace made from `tab`, or nil to keep the
     /// daemon's default. Order: the tab's user name, then a browser's page
