@@ -842,10 +842,10 @@ impl Gateway {
         env.insert(crate::person_tokens::CALLER_SOCKET_ENV.to_owned(), socket);
         // The chat's own folder: what `acpmux tools-mcp` ran in, so a child (`acpmux new`) starts
         // there and not in the daemon's state directory (`tool_env::CALLER_CWD_ENV`).
-        if launch.cwd.is_absolute() {
+        if let Some(cwd) = launch.cwd.as_deref().filter(|cwd| cwd.is_absolute()) {
             env.insert(
                 crate::tool_env::CALLER_CWD_ENV.to_owned(),
-                launch.cwd.to_string_lossy().into_owned(),
+                cwd.to_string_lossy().into_owned(),
             );
         }
         for key in [
