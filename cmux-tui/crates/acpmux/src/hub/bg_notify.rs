@@ -1248,6 +1248,30 @@ mod tests {
         assert_eq!(within, Some(crate::hub::inbox::WAKE_DEBOUNCE_MS));
     }
 
+    /// Every exit-0 end wakes its owner within seconds: a coordinator's own and one whose
+    /// subagent ended too, not at the result class's 15-minute deadline. a1193, 2026-11-28: a
+    /// held end read as "nothing woke it", and the Chief's nudge cancelled the late wake.
+    #[tokio::test]
+    async fn a_coordinators_and_an_orphans_exit_zero_end_wake_within_seconds() {
+        let window = crate::hub::inbox::WAKE_DEBOUNCE_MS;
+        let (hub, session) = hub_with_chat("coord-bg-soon", true).await;
+        let dir = cmux_unix_socket::short_test_dir("bg-soon-coord");
+        hub.bg_end_to_chat(&session, dir.path(), &ended("s1", &session, 0), None).await;
+        let (plain, lead) = hub_with_chat("plain-bg-orphan-soon", false).await;
+        let lead_dir = cmux_unix_socket::short_test_dir("bg-soon-orphan");
+        let mut spool = bg_run::Spool::create(lead_dir.path(), "s2", 1 << 20).unwrap();
+        spool.write(b"3 passed\n").unwrap();
+        let sub = json!({"id": "a9d84c88ffff", "type": "fork"});
+        plain.bg_end_to_chat(&lead, lead_dir.path(), &ended("s2", &lead, 0), Some(&sub)).await;
+        for (chat, id) in [(&session, "bg-done-s1"), (&lead, "bg-done-s2")] {
+            let inbox = chat.inbox();
+            let item = inbox.items.iter().find(|i| i.prompt_id == id).expect(id);
+            assert_eq!(item.within, Some(window), "{id}: nothing of its chat can join it");
+            assert_eq!(item.due(), item.at + window, "{id}: due in seconds, not 15 minutes");
+            assert!(inbox.timer.is_some(), "{id}: its wake is timed");
+        }
+    }
+
     /// Its failed end is still a prompt, at once.
     #[tokio::test]
     async fn an_unlisted_chats_failed_end_is_unchanged() {
