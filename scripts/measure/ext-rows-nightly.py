@@ -336,9 +336,12 @@ def row_chat_widget(ctx: Ctx) -> dict:
     routing = row_chat_widget_routes(ctx)
     fixture = load("ext_rows_chat_widget", ROOT / "scripts/measure/ext-rows-chat-widget.py")
     drawing = fixture.row_chat_widget_drawn(ctx, sys.modules[__name__])
+    # The drawing is unproven (not missing) only when its fixture says so: a gesture it cannot make unattended.
+    unproven = drawing.get("unproven")
     return {"checks": {**{f"route_{key}": value for key, value in routing["checks"].items()},
-                       **drawing["checks"], "drawing_checks_present": bool(drawing["checks"])},
-            "routing": routing, "drawing": drawing}
+                       **drawing["checks"], **({} if unproven else {"drawing_checks_present": bool(drawing["checks"])})},
+            "routing": routing, "drawing": drawing,
+            **({"unproven": unproven, "skipped_checks": drawing.get("skipped_checks") or {}} if unproven else {})}
 
 
 row_chat_widget.needs_app = True
@@ -1310,6 +1313,26 @@ def row_community(ctx: Ctx) -> dict:
             "add": added, "apps_list_query": cli_query}
 
 
+def row_updates(ctx: Ctx) -> dict:
+    """Extension updates (#44897, the background check): `apps.updates.list {check: true}` runs the update
+    check the daemon runs every few hours with `updates.checkExtensions` on (the Community index when due, and
+    each git app's repository for a newer commit) and answers after it, `checked_at` set; the list it answers
+    is the one `cmux apps update APP` installs from. The copy has no git app installed (an install is the
+    person's consent card), so the list holds no offer, and a plain list (no check) answers no `checked_at`.
+    The offer itself is the daemon test `the_update_check_offers_a_newer_release_and_apps_update_installs_it`."""
+    plain = store_op(ctx, "apps.updates.list")
+    checked = store_op(ctx, "apps.updates.list", {"check": True})
+    data = checked.get("data") or {}
+    plain_data = plain.get("data") or {}
+    refused = store_op(ctx, "apps.update", {"app": CUSTOMIZE_APP, "idempotency_key": f"{ctx.token}-u"})
+    return {"checks": {"plain_list_answers": plain.get("ok") is True and "checked_at" not in plain_data,
+                       "check_ran": checked.get("ok") is True and isinstance(data.get("checked_at"), int),
+                       "registry_answered": bool(data.get("fetched_at")) and not data.get("error"),
+                       "no_offer_without_install": data.get("updates") == [],
+                       "update_needs_the_person": refused.get("ok") is not True},
+            "plain": plain, "checked": checked, "update": refused}
+
+
 def row_share(ctx: Ctx) -> dict:
     """Sharing with a teammate (#42068, #52747): in a clone of a public extension repository, `cmux ext share
     --json` prints the pinned link (`https://github.com/OWNER/REPO/tree/COMMIT`) and the `cmux ext add` line;
@@ -1407,6 +1430,17 @@ def npm_version(package: str) -> dict:
         return {"version": None, "error": f"{type(error).__name__}: {error}"}
 
 
+def npm_checks(npm: dict, package: dict) -> tuple[dict, dict]:
+    """typed_sdk's npm check and, when it cannot run, the row's unproven note. Not on npm at all (HTTP 404)
+    waits on publishing the SDK, an outward step no unattended run takes, so it reads unproven. Published at
+    another version, or an unreadable registry, still fails."""
+    if npm.get("error") == "HTTP 404":
+        return {}, {"unproven": f"{SDK_PACKAGE} is not on npm (HTTP 404): publishing it is the person's step",
+                    "skipped_checks": {"on_npm_at_shipped_version": "not published to npm yet"}}
+    return {"on_npm_at_shipped_version": bool(npm.get("version"))
+            and npm.get("version") == package.get("version")}, {}
+
+
 def typecheck(folder: Path) -> dict:
     """`tsc --noEmit -p FOLDER` (the scaffold's tsconfig points `cmux-extension-sdk` at its ./sdk), through
     bunx or npx; `{exit, output}`, exit None when neither is on PATH."""
@@ -1428,8 +1462,8 @@ def row_typed_sdk(ctx: Ctx) -> dict:
     writes `src/main.ts` on `cmux-extension-sdk` with the SDK this NIGHTLY ships in `./sdk`; the folder
     typechecks against it and a wrong type is refused (`tsc --noEmit`); an edit to the TypeScript source is
     rebuilt and drawn by `ext shot --json` with no install (hot reload from the user's own build); and the
-    package is on npm at the shipped version (`npm view cmux-extension-sdk version`). The npm check fails
-    until the SDK is published (an outward step, the matrix's open proof)."""
+    package is on npm at the shipped version (`npm view cmux-extension-sdk version`). Until the SDK is
+    published (an outward step, the matrix's open proof) the npm check is skipped and the row reads unproven."""
     # bun (the rebuild on `ext shot`) and bunx/npx (tsc) where a fleet Mac installs them (rows after this one keep the PATH).
     extra = [str(Path.home() / ".bun/bin"), "/opt/homebrew/bin", "/usr/local/bin"]
     os.environ["PATH"] = os.pathsep.join([d for d in extra if Path(d).is_dir()] + [os.environ.get("PATH", "")])
@@ -1445,7 +1479,9 @@ def row_typed_sdk(ctx: Ctx) -> dict:
         (folder / "src/main.ts").write_text(source + probe)
     broken = typecheck(folder) if source else {"exit": None, "output": "no scaffold"}
     word = f"{ctx.token} typed"
-    edited = source.replace('"All done"', json.dumps(word))
+    # A drawn text: the scaffold's first task title ("All done" draws only once every task is done; the
+    # scaffold starts at 1 of 3, so editing it changed nothing on screen).
+    edited = source.replace('"Review pull requests"', json.dumps(word), 1)
     if source:
         (folder / "src/main.ts").write_text(edited)
     shot = ctx.ext(["ext", "shot", str(folder), "--json", "--out", str(ctx.work / "typed-sdk.png")])
@@ -1454,6 +1490,7 @@ def row_typed_sdk(ctx: Ctx) -> dict:
     scene = scene_of(shot)
     built = read("dist/main.js")
     npm = npm_version(SDK_PACKAGE)
+    npm_check, npm_unproven = npm_checks(npm, package)
     return {"checks": {"scaffolded": made.get("exit") == 0 and bool(source),
                        "imports_sdk": f'from "{SDK_PACKAGE}"' in source,
                        "sdk_ships_in_folder": package.get("name") == SDK_PACKAGE and bool(package.get("version"))
@@ -1464,8 +1501,8 @@ def row_typed_sdk(ctx: Ctx) -> dict:
                        # With no Mac app nothing is drawn: the edit must load, the drawn check is left out.
                        **({"edit_drawn": loaded and word in json.dumps(scene)} if ctx.control
                           else {"edit_loaded": loaded}),
-                       "on_npm_at_shipped_version": bool(npm.get("version"))
-                       and npm.get("version") == package.get("version")},
+                       **npm_check},
+            **npm_unproven,
             "new": {k: made.get(k) for k in ("exit", "json", "stderr")}, "sdk_version": package.get("version"),
             "tsconfig_paths": paths, "typecheck": clean, "typecheck_wrong_type": broken,
             "bun": shutil.which("bun"), "npm": npm,
@@ -1585,14 +1622,25 @@ def row_servers(ctx: Ctx) -> dict:
     not_served = "server_unavailable" in unavailable["stderr"] or "server_unapproved" in unavailable["stderr"]
     checks = {"installed": install["installed"],
               "unavailable_without_server": unavailable["exit"] not in (0, None) and not_served,
-              "no_credential_refused": "apps.server_credential" in refused["none"]["said"],
-              "made_up_credential_refused": "apps.server_credential" in refused["made_up"]["said"],
               "cli_cannot_approve": refused_with(cli_approve, "apps.gesture_required", "origin")}
+    skipped: dict = {}
+    if approved_at_install:
+        checks |= {"no_credential_refused": "apps.server_credential" in refused["none"]["said"],
+                   "made_up_credential_refused": "apps.server_credential" in refused["made_up"]["said"]}
+    else:
+        # Without server:execute (granted only by the person's install card) the gate refuses every server
+        # before its credential is read (cmux-tui-core apps/servers.rs, `apps.server_unapproved`): that refusal
+        # is proven here; the credential refusals are unreachable, so unproven, never failed or passed.
+        checks["unapproved_server_refused"] = all(
+            "refused: apps.server_unapproved" in r["said"] and r["exit"] not in (0, None) for r in refused.values())
+        skipped = {k: "needs server:execute, granted only by the person's install card"
+                   for k in ("no_credential_refused", "made_up_credential_refused")}
     if servers is not None:  # the daemon lists external servers for Settings > Extensions (cmux#63365)
         checks["listed_in_settings"] = bool(entry) and entry.get("kind") == "external"
     result = {"install": install, "approved_at_install": approved_at_install, "settings_entry": entry,
               "settings_lists_servers": servers is not None, "unavailable": unavailable, "refused": refused,
-              "cli_approve": cli_approve, "user_approve": {k: v for k, v in asked_user.items() if k != "data"}}
+              "cli_approve": cli_approve, "user_approve": {k: v for k, v in asked_user.items() if k != "data"},
+              **({"skipped_checks": skipped} if skipped else {})}
     if not credential:
         result["unproven"] = ("served leg needs the person's approval: server:execute granted "
                               f"({approved_at_install}) and a credential approved in the cmux app (origin user, "
@@ -1635,6 +1683,7 @@ ROWS = {
     "toolbar": (row_toolbar, "#47325"),
     "overlay": (row_overlay, "#43014"),
     "community": (row_community, "#44898 #45142 #52659"),
+    "updates": (row_updates, "#44897 lane/ext-update-offer"),
     "share": (row_share, "#42068 #52747"),
     "layout_swap": (row_layout_swap, "#43027"),
     "typed_sdk": (row_typed_sdk, "#42797 #52685"),

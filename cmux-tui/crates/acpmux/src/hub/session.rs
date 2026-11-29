@@ -87,6 +87,8 @@ pub struct Session {
     /// Tool output snapshots held back from the log while a newer one may replace them
     /// (`store/deferred.rs`); taken only under `append_lock`.
     pub(super) log_deferral: StdMutex<crate::store::Deferral>,
+    /// Its last agent replies, folded on append once a read seeded them (`reply_slot.rs`).
+    pub(super) reply_slot: StdMutex<super::reply_slot::ReplySlot>,
     pub(super) loading: AtomicBool,
     /// The generations of the agents whose `session/load` (or Claude fork prime) replays
     /// history: from the load's start until the inbound loop reaches that agent's
@@ -692,6 +694,53 @@ impl<T: Default> std::ops::Deref for OnFirstUse<T> {
     }
 }
 
+thread_local! {
+    /// The chats whose inbox this thread restores now ([`Session::inbox`]), by address.
+    static RESTORING: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Whether this thread is inside `session`'s own inbox restore. A read of its inbox from there
+/// (`restore_inbox` calling something that calls `Session::inbox`) waited on `inbox_load`, which
+/// this same thread holds: a std Mutex never returns to its own holder. That wedged the daemon
+/// at start (cmux#64241: `archive_aged_inbox`; every runtime worker then queued behind the chat's
+/// inbox, Leo, 2026-11-28: "anyways it mostly just doesnt load"). Such a read now takes the inbox
+/// as the restore left it so far; a debug build fails it, so a test finds the caller.
+fn restoring_here(session: &Session) -> bool {
+    let key = session as *const Session as usize;
+    let here = RESTORING.with(|r| r.borrow().contains(&key));
+    if here {
+        tracing::error!(session = %session.id, "the inbox was read from inside its own restore");
+        debug_assert!(
+            false,
+            "Session::inbox re-entered from its own restore_inbox ({})",
+            session.id
+        );
+    }
+    here
+}
+
+/// Marks this thread as restoring a chat's inbox until dropped ([`restoring_here`]).
+struct RestoringHere(usize);
+
+impl RestoringHere {
+    fn enter(session: &Session) -> Self {
+        let key = session as *const Session as usize;
+        RESTORING.with(|r| r.borrow_mut().push(key));
+        Self(key)
+    }
+}
+
+impl Drop for RestoringHere {
+    fn drop(&mut self) {
+        RESTORING.with(|r| {
+            let mut r = r.borrow_mut();
+            if let Some(at) = r.iter().rposition(|k| *k == self.0) {
+                r.remove(at);
+            }
+        });
+    }
+}
+
 impl Session {
     /// The pid whose process tree is this chat's agent (`_acpmux/session_resources`): its host's,
     /// which runs the harness and what it starts, or the agent this daemon runs as its own child.
@@ -727,11 +776,15 @@ impl Session {
     /// first reads it here, once. Before its log is read a chat's inbox holds what came since, as
     /// before: a reader of many chats (`turn_coming`) never reads their logs.
     pub(super) fn inbox(&self) -> std::sync::MutexGuard<'_, super::inbox::Inbox> {
-        if !self.inbox_loaded.load(Ordering::Acquire) && self.log_loaded.load(Ordering::SeqCst) {
+        if !self.inbox_loaded.load(Ordering::Acquire)
+            && self.log_loaded.load(Ordering::SeqCst)
+            && !restoring_here(self)
+        {
             let _loading = self.inbox_load.lock().unwrap_or_else(|e| e.into_inner());
             if !self.inbox_loaded.load(Ordering::Acquire) {
                 // No hub to read it with: its log load restored it (`Hub::load_session_log`).
                 if let Some(hub) = self.hub_ref.get().and_then(std::sync::Weak::upgrade) {
+                    let _restoring = RestoringHere::enter(self);
                     hub.restore_inbox(self);
                     self.inbox_loaded.store(true, Ordering::Release);
                 }
