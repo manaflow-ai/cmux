@@ -9,6 +9,7 @@
 
 pub mod cmd;
 pub mod diskstate;
+pub mod credproxy;
 pub mod fc;
 pub mod host;
 pub mod net;
