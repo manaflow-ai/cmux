@@ -901,6 +901,40 @@ python3 -I scripts/ci/check-swift-acpmux-protocol.py || rc=1
 exit "$rc"
 '''
 
+# cmux-tui-spec.yml's api-compat job is Tier A of pull_request_skip, so a pull request into feat-cmux-next
+# never ran it and the snapshots went stale on the base instead: #65208 added record-notification-delivery to
+# spec/sdk-schema.json without spec/api-compat.surface.json, and api-compat was red on feat-cmux-next until
+# #65700 refreshed it. Seven base commits from 2026-11-22 to 11-28 refreshed a snapshot whose inputs they did
+# not touch. The base autofix's window repairs at most one run per window, so it is a backstop, not the gate.
+# The checker builds one crate (serde, serde_json): about 20 s cold, 4 s warm. This runs the same two commands
+# on the pull request that changes the snapshot's inputs, so the stale surface fails there.
+[step.api-compat-surface]
+job = "linux"
+timeout = 600
+title = "daemon and acpmux protocol compat snapshots are current"
+about = "api-compat-check and api-compat-check --acpmux: every protocol break has a compat rule and spec/api-compat.surface.json and acpmux-abi.surface.json match the committed schema"
+needs = ["rust"]
+inputs = [
+  "cmux-tui/spec/sdk-schema.json",
+  "cmux-tui/spec/api-compat.json",
+  "cmux-tui/spec/api-compat-fixtures.json",
+  "cmux-tui/spec/api-compat.surface.json",
+  "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
+  "cmux-tui/crates/acpmux/spec/acpmux-abi.compat.json",
+  "cmux-tui/crates/acpmux/spec/acpmux-abi.surface.json",
+  "cmux-tui/crates/cmux-api-compat/**",
+]
+ignore = [
+  "cmux-tui/crates/cmux-api-compat/**/*.md",
+]
+run = '''
+rc=0
+cd cmux-tui
+cargo run --locked -q -p cmux-api-compat --bin api-compat-check || rc=1
+cargo run --locked -q -p cmux-api-compat --bin api-compat-check -- --acpmux || rc=1
+exit "$rc"
+'''
+
 # cmux-tui-windows-check (cargo check --target x86_64-pc-windows-gnu) runs only in the post-merge
 # batch, so a unix-only use in acpmux reached feat-cmux-next three times (batches 45693869119,
 # 45720080410, 45726394764; fixed forward by #54573). This names the same uses on the PR in seconds.
@@ -1454,6 +1488,59 @@ for t in scripts/cmux-next/tests/bundle-cmux-tui-launch-preread.test.sh \
   scripts/ci/new_red_only.sh "$(basename "$t")" -- bash "$t" || status=1
 done
 exit "$status"
+'''
+
+# The two slow ratchets cmux#64665 left to the batch, now on the pull request too: crash safety (check-crash-safety.sh,
+# 4 base reds in 7 days, 155 s for the whole tree) and main-actor work (check-main-actor-work.py, the crash-class
+# job's ratchet, 3 base reds, 125 s with that job's other rules). Under --changed-range BASE..TIP each reads only
+# what `git diff HEAD^1 HEAD` names: the per-file crash rules and main-actor rows those files, crash_ratchet.py the
+# Swift modules and Rust crates that hold them. Every count is per file or a per-module sum, so a scanned file or
+# module's verdict is the whole-tree run's; a change to a checker, its baseline or allowlists, or a Package.swift
+# reads the whole tree. new_red_only.sh runs the same range on HEAD^1 with the base's own baseline, so a red the base
+# already has warns. The whole-tree runs stay in their jobs.
+[step.next-crash-safety]
+job = "linux"
+timeout = 300
+title = "No new crash-class hit in the modules a change touches (cmux NEXT)"
+about = "check-crash-safety.sh --changed-range: no new try!, external-data force unwrap, unguarded socket or tuple do/catch in the changed Swift files, and no changed Swift module or Rust crate gains a crash_ratchet.py hit (the cmux-next.yml checks step of the same name, scoped), red only when this change adds it"
+land_gate = true
+# The tuple do/catch rule reads every tracked Swift file; crash_ratchet.py the package closure's Sources, the app's
+# Tests (env writes) and every cmux-tui crate's src.
+inputs = [
+  "**/*.swift",
+  "cmux-tui/crates/*/src/**/*.rs",
+  "scripts/cmux-next/check-crash-safety.sh",
+  "scripts/cmux-next/crash_ratchet.py",
+  "scripts/cmux-next/crash-safety-baseline.json",
+  "scripts/cmux-next/crash-allowlist.json",
+  "scripts/cmux-next/env-write-allowlist.json",
+  "scripts/ci/new_red_only.sh",
+]
+run = '''
+base="$(git rev-parse HEAD^1)"
+tip="$(git rev-parse HEAD)"
+git cat-file -e "$base^{commit}"
+scripts/ci/new_red_only.sh "Crash safety (changed modules)" -- bash scripts/cmux-next/check-crash-safety.sh --changed-range "$base..$tip"
+'''
+
+[step.next-main-actor-work]
+job = "linux"
+timeout = 300
+title = "No new main-actor hot spot in the files a change touches (cmux NEXT)"
+about = "check-main-actor-work.py --changed-range: no changed CmuxNext Sources file gains a main-actor work hit over main-actor-work-baseline.json (the crash-class job's ratchet, scoped), red only when this change adds it"
+land_gate = true
+inputs = [
+  "Packages/macOS/CmuxNext/Sources/**/*.swift",
+  "Packages/macOS/CmuxNext/Package.swift",
+  "scripts/cmux-next/check-main-actor-work.py",
+  "scripts/cmux-next/main-actor-work-baseline.json",
+  "scripts/ci/new_red_only.sh",
+]
+run = '''
+base="$(git rev-parse HEAD^1)"
+tip="$(git rev-parse HEAD)"
+git cat-file -e "$base^{commit}"
+scripts/ci/new_red_only.sh "Main-actor work (changed files)" -- python3 -I scripts/cmux-next/check-main-actor-work.py --changed-range "$base..$tip"
 '''
 
 # ci-web.yml's web-typecheck job, which a feat-cmux-next pull request reached through ci.yml's `web` call when
@@ -2928,6 +3015,13 @@ exit "$status"
 # feat-cmux-next that way (a duplicate import, a missing module) after the nightly's webview checks went red on them.
 # Naming the nightly's check keeps the whole route and starts it on the landing head (pr_router.py
 # nightly_gate_steps), about 2 min. Leo, 2026-11-25: "if checks fail, fix the checks or ignore and just merge".
+# A pull request is charged only the type errors its merge adds: fast_gate_webviews_checks.py --only typecheck
+# --base HEAD^1 re-runs a red check on the merge parent and fails only on errors the base lacks (per error, so a new
+# error on an already-red base still fails: #23763), as ci-web's `Type check webviews` does. A push (the base tier,
+# cmux-next-base-linux.yml) keeps the plain check, so the base's own verdict stays red. Before this, a base type error
+# failed every webviews pull request's 'pr pipeline / linux' (cmux#39287, run 46210538087: the same 6 errors at its
+# head and at its base 688cfab15796), and land-judge could not call it the base's while 'base linux', one run at a
+# time and up to 330 min, had no finished run at or after the merge-base.
 [step.webviews-typecheck]
 job = "linux"
 tier = "push"
@@ -2941,11 +3035,16 @@ inputs = [
   "scripts/web_lint_prepush.py",
   "tests/test_web_lint_prepush.py",
   ".github/workflows/cmux-next-web-lint.yml",
+  "scripts/ci/fast_gate_webviews_checks.py",
 ]
 run = '''
 cd webviews
 BUN_CONFIG_HTTP_IDLE_TIMEOUT=30 BUN_CONFIG_HTTP_RETRY_COUNT=5 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile || exit 1
-bun run typecheck
+if [[ "${GITHUB_EVENT_NAME:-}" == pull_request ]] && git cat-file -e 'HEAD^1^{commit}' 2>/dev/null; then
+  python3 -I ../scripts/ci/fast_gate_webviews_checks.py --no-install --repo .. --base "$(git rev-parse 'HEAD^1')" --only typecheck
+else
+  bun run typecheck
+fi
 '''
 
 # Run 46141015841: the hook tests took 303 s before typechecking even started, consuming the shared
@@ -3403,6 +3502,7 @@ inputs = [
   "cmux-tui/crates/acpmux/tests/hub_carrier_cases/*",
   "cmux-tui/crates/acpmux/tests/hub_integration/*",
   "cmux-tui/crates/acpmux/tests/lane_reports/*",
+  "cmux-tui/crates/acpmux/tests/peer_integration/*",
   "cmux-tui/crates/acpmux/tests/request_stack/*",
   "cmux-tui/crates/acpmux/tests/sim/*",
   "cmux-tui/crates/acpmux/tests/support/*",
@@ -3813,7 +3913,7 @@ scripts/ci/cmux-next-member-tests.sh crates/cmux-tui
 job = "linux"
 tier = "push"
 alone = true
-timeout = 2700
+timeout = 4200
 title = "cmux_next_ idle daemon tests (idle_wakeups)"
 about = "an idle cmux-tui daemon does not wake up (the post-merge gate's idle_wakeups::cmux_next_ tests) on the pull request's merge commit"
 needs = ["rust", "zig"]
@@ -3886,8 +3986,11 @@ rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
 # incremental state (it only fills the disk), the ghostty-next gitlink's sources, Zig from PATH.
 export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_HTTP_MULTIPLEXING=false TMPDIR=/tmp CMUX_GHOSTTY_SRC=""
 # Fork pull requests use a 4-vCPU Linux runner. Keep cold rustc fan-out within that
-# runner's memory budget after an unrestricted compile killed rustc with SIGKILL.
-export GHOSTTY_ZIG_SOURCE=ghostty-next CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2
+# runner's memory budget after an unrestricted compile killed rustc with SIGKILL: at most two rustc, and one when the
+# memory does not hold 16 GiB for each (a 24 GiB pool slot SIGKILLed both at -j2: runs 46151362183, 46159118214).
+export GHOSTTY_ZIG_SOURCE=ghostty-next CARGO_INCREMENTAL=0
+CARGO_BUILD_JOBS="$(env -u CARGO_BUILD_JOBS bash ../scripts/ci/cargo-mem-jobs.sh --gib-per-job "${CMUX_DAEMON_GIB_PER_RUSTC:-16}" --max 2)"
+export CARGO_BUILD_JOBS
 unset CMUX_ZIG ZIG
 # The last feat-cmux-next push's build (read only; a miss builds cold): unchanged crates are not compiled again.
 ../scripts/ci/cmux-tui-test-target.sh restore
@@ -3900,6 +4003,10 @@ for attempt in 1 2 3; do
   cargo test "${members[@]}" --locked cmux_next_ 2>&1 | tee "$log"
   status=${PIPESTATUS[0]}
   if [ "$status" -ne 0 ] && python3 ../scripts/cmux-next/cargo-locks.py explain "$log"; then break; fi
+  if [ "$status" -eq 137 ] || { [ "$status" -ne 0 ] && grep -q 'signal: 9, SIGKILL' "$log"; }; then
+    echo "::error::the runner killed cargo, rustc or a test (SIGKILL, exit $status; out of memory is the usual cause, not confirmed here) at CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS; not a test failure"
+    break
+  fi
   if [ "$status" -eq 0 ]; then
     grep -qE 'test result: ok\. [1-9][0-9]* passed' "$log" && break
     echo "::error::cargo test ran no cmux_next_ test (the filter matched nothing)"
