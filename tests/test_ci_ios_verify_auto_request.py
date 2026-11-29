@@ -1,6 +1,7 @@
-"""cmux ios verify (auto)'s request step, run against a fake `gh`: a spent installation rate limit
-waits for its reset (bounded) and dispatches once more; a dispatch it cannot start fails the job, so
-cmux/ios-fast never waits on a proof no run will post behind a green request (#65473 at f875e016)."""
+"""cmux ios verify (auto)'s request step, run against a fake `gh`: a spent rate limit parks the head for
+cmux-next-ios-verify-requeue.yml (an `ios-verify-parked-PR-SHA-none` key, no sleep on the runner); any other
+dispatch it cannot start fails the job, so cmux/ios-fast never waits on a proof no run will post behind a green
+request (#65473 at f875e016)."""
 
 import os
 import stat
@@ -12,9 +13,16 @@ from pathlib import Path
 
 import yaml
 
+import importlib.util
+
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next-ios-verify-auto.yml"
 JOB = yaml.safe_load(WORKFLOW.read_text())["jobs"]["request"]
 STEP = next(step for step in JOB["steps"] if step.get("name") == "Dispatch the verify run on feat-cmux-next")
+PARK = next(step for step in JOB["steps"] if step.get("name") == "Park the head for cmux-next-ios-verify-requeue.yml")
+_spec = importlib.util.spec_from_file_location(
+    "ios_verify_requeue", Path(__file__).resolve().parents[1] / "scripts/ci/ios_verify_requeue.py")
+REQUEUE = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(REQUEUE)
 
 FAKE_GH = """#!/usr/bin/env bash
 # `workflow run` reads its outcomes from $FAKE_DIR/dispatches (one per line: ok, ratelimit, other).
@@ -49,13 +57,15 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
             (tmp / "reset").write_text(str(int(time.time()) + reset_in) if reset_in is not None else "")
             summary = tmp / "summary.md"
             summary.write_text("")
+            output = tmp / "output"
+            output.write_text("")
             env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", FAKE_DIR=str(tmp),
-                       GITHUB_STEP_SUMMARY=str(summary), REPO="manaflow-ai/cmux", PR="65473",
-                       SHA="f875e01622cc290358bd7fd772af709e183f2ab2",
-                       IOS_VERIFY_RESET_WAIT_S=STEP["env"]["IOS_VERIFY_RESET_WAIT_S"])
+                       GITHUB_STEP_SUMMARY=str(summary), GITHUB_OUTPUT=str(output), RUNNER_TEMP=str(tmp),
+                       REPO="manaflow-ai/cmux", PR="65473", SHA="f875e01622cc290358bd7fd772af709e183f2ab2")
             proc = subprocess.run(["bash", "-e", "-c", STEP["run"]], env=env, capture_output=True, text=True)
             slept = (tmp / "slept").read_text().split() if (tmp / "slept").exists() else []
             count = int((tmp / "count").read_text())
+            self.output = output.read_text()
             return proc, summary.read_text(), slept, count
 
     def test_requested_first_try(self):
@@ -64,31 +74,21 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
         self.assertIn("requested for #65473 at f875e01622cc", summary)
         self.assertEqual((slept, count), ([], 1))
 
-    def test_rate_limit_waits_for_reset_then_requests(self):
-        proc, summary, slept, count = self.run_step(["ratelimit", "ok"], reset_in=60)
+    def test_rate_limit_parks_the_head_without_sleeping(self):
+        proc, summary, slept, count = self.run_step(["ratelimit"])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn("requested for #65473", summary)
-        self.assertEqual(count, 2)
-        self.assertTrue(55 <= int(slept[0]) <= 66, slept)
+        key = "ios-verify-parked-65473-f875e01622cc290358bd7fd772af709e183f2ab2-none"
+        self.assertIn(f"parked={key}", self.output)
+        self.assertIn("parked", summary)
+        self.assertEqual((slept, count), ([], 1))
+        # The requeue reads that key as a head with no step yet, and dispatches it.
+        self.assertEqual(REQUEUE.parse(key), (65473, "f875e01622cc290358bd7fd772af709e183f2ab2", []))
 
-    def test_rate_limit_past_bound_fails_the_job(self):
-        proc, summary, slept, count = self.run_step(["ratelimit"], reset_in=3000)
-        self.assertEqual(proc.returncode, 1)
-        self.assertIn("::error", proc.stdout)
-        self.assertIn("past the 1500s bound", proc.stdout)
-        self.assertEqual((slept, count, summary), ([], 1, ""))
-
-    def test_rate_limit_still_refused_after_reset_fails_the_job(self):
-        proc, _, slept, count = self.run_step(["ratelimit", "ratelimit"], reset_in=60)
-        self.assertEqual(proc.returncode, 1)
-        self.assertIn("still refused after waiting", proc.stdout)
-        self.assertEqual((len(slept), count), (1, 2))
-
-    def test_unreadable_reset_fails_the_job(self):
-        proc, _, _, count = self.run_step(["ratelimit"], reset_in=None)
-        self.assertEqual(proc.returncode, 1)
-        self.assertIn("reset time unreadable", proc.stdout)
-        self.assertEqual(count, 1)
+    def test_park_step_saves_the_key_the_requeue_lists(self):
+        self.assertEqual(PARK["if"], "${{ steps.request.outputs.parked != '' }}")
+        self.assertTrue(PARK["uses"].startswith("actions/cache/save@"))
+        self.assertEqual(PARK["with"]["key"], "${{ steps.request.outputs.parked }}")
+        self.assertTrue(PARK["with"]["key"].count("parked") and REQUEUE.PARKED_PREFIX == "ios-verify-parked-")
 
     def test_other_refusal_retries_three_times_then_fails(self):
         proc, summary, slept, count = self.run_step(["other", "other", "other"])
@@ -96,9 +96,10 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
         self.assertIn("dispatch refused 3 times", proc.stdout)
         self.assertEqual((slept, count, summary), (["10", "20", "30"], 3, ""))
 
-    def test_job_timeout_covers_the_reset_wait(self):
-        self.assertGreaterEqual(JOB["timeout-minutes"] * 60, int(STEP["env"]["IOS_VERIFY_RESET_WAIT_S"]) + 120)
-
+    def test_job_no_longer_waits_on_the_runner(self):
+        self.assertNotIn("IOS_VERIFY_RESET_WAIT_S", STEP.get("env", {}))
+        self.assertNotIn("rate_limit", STEP["run"])
+        self.assertLessEqual(JOB["timeout-minutes"], 5)
 
 if __name__ == "__main__":
     unittest.main()
