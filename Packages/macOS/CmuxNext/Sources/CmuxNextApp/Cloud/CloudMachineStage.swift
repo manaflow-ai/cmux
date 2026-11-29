@@ -223,7 +223,8 @@ extension CloudMachineSession: CloudMachineHolder {}
             if holds() { return nil }
             switch await cloud.confirm.record(id) {
             case .live: return holds() ? nil : unknown
-            case .gone(let status): return confirmedGone(unknown, status: status)
+            // A custom `gone` refusal (deliver secrets' "names required") is about the argument, not a machine the Cloud API called gone.
+            case .gone(let status): return gone == nil ? confirmedGone(unknown, status: status) : unknown
             case .unread(let reason): return ActionWorkFailure(refusal: .unavailable, reason: reason)
             }
         }, start: { [weak registry] in
