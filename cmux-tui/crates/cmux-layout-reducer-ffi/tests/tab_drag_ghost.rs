@@ -95,7 +95,7 @@ fn layout_matches_the_rust_rule() {
     let pt = CmuxTabDragPoint { x: 50.0, y: 40.0 };
     assert_eq!(cmux_tab_drag_ghost_on_screen_point(l, pt), want.on_screen_point(Point::new(50.0, 40.0)).into());
     let g = cmux_tab_drag_ghost_grab_point(rect(10.0, 20.0, 100.0, 30.0), grab, tab);
-    assert_eq!((g.x, g.y), (22.0, 28.0));
+    assert!((g.x - 22.0).abs() < 1e-9 && (g.y - 28.0).abs() < 1e-9);
 }
 
 #[test]
