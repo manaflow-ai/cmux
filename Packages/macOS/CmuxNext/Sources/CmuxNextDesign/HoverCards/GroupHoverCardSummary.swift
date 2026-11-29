@@ -89,13 +89,6 @@ public nonisolated struct GroupHoverCardSummary: Sendable, Hashable {
         formatter.allowedUnits = [.weekOfMonth, .day, .hour, .minute]
         return formatter
     }()
-
-    /// "12m", "5h"; "Just now" under a minute.
-    static func age(since date: Date, now: Date) -> String {
-        let seconds = now.timeIntervalSince(date)
-        guard seconds >= 60 else { return GroupHoverCardStrings.justNow }
-        return ageFormatter.string(from: seconds) ?? GroupHoverCardStrings.justNow
-    }
 }
 
 /// The wire of the `group_hover_summary` op of `cmux_layout_reducer_json` (the Rust structs' field names).
