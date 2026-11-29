@@ -513,6 +513,30 @@
    "land_affected_why": "A pull request that touches a motion area's files gets its frames run on the affected landing tier too (Leo, 2026-11-27: \"These run only when Cmd+W, the palette or split zoom are touched\"): before this, only the hourly full tier ran it, so the PR that changed a gesture never measured it. It costs one 5-minute Linux dispatcher; the Mac run starts only while an owned Mac is free and gates nothing (fail open).",
    "skip_docs_only": true
   },
+  "cmux-next-pane-transport-bench.yml": {
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review"
+   ],
+   "paths": [
+    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/**",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBudgets.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AcpmuxPaneInboundScanBench.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBenchParse.swift",
+    ".github/workflows/cmux-next-pane-transport-bench.yml"
+   ],
+   "affects": [
+    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/**",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBudgets.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AcpmuxPaneInboundScanBench.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBenchParse.swift",
+    ".github/workflows/cmux-next-pane-transport-bench.yml"
+   ],
+   "affects_why": "AgentPaneTransportBudgets times the agent pane's transport (CmuxNextAgentPane: the inbound scan, request ids and key check, the page host's chat tail) through AcpmuxPaneInboundScanBench's and AgentPaneTransportBenchParse's fixtures; a change touching none of them moves no PANE-BUDGET number.",
+   "skip_docs_only": true
+  },
   "cmux-next-sidebar-bench.yml": {
    "types": [
     "opened",
