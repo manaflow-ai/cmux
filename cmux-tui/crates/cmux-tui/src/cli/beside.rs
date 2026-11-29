@@ -133,7 +133,7 @@ pub(super) fn browser_placement(identity: &Value) -> Option<Placement> {
     Some(Placement::Pane { workspace, pane: chosen.to_owned() })
 }
 
-/// The tab a browser placed in a pane goes right after, from that pane's
+/// The tab a browser or an agent's terminal placed in a pane goes right after, from that pane's
 /// `tab.list` answer: the caller agent `session`'s latest tab there (its
 /// `extra.created_by.session`), else the pane's selected tab, so the tab
 /// lands next to what the agent already opened, not at the strip's end (Leo,
@@ -296,21 +296,22 @@ pub(super) fn apply_cli(
     };
     match placed {
         Placement::Pane { workspace, pane } => {
-            // A browser goes right after the caller's own tab there, else the
-            // selected one (tab-create-browser-after-v1; an older daemon gets
-            // the strip's end, as before).
-            let after = (creates_browser
-                && super::launch_credential::advertises(
-                    reader,
-                    daemon_socket,
-                    cmux_tui_core::server::TAB_CREATE_BROWSER_AFTER_CAPABILITY,
-                ))
-            .then(|| {
-                let list = pane_tabs_params(params, &workspace, &pane);
-                super::resolve::call(reader, ResourceOperation::TabList, list, None).ok()
-            })
-            .flatten()
-            .and_then(|tabs| anchor_tab(&tabs, super::wire::agent_session().as_deref()));
+            // A browser or an agent's terminal goes right after the caller's
+            // own tab there, else the selected one (tab-create-browser-after-v1,
+            // tab-create-terminal-after-v1; an older daemon gets the strip's
+            // end, as before).
+            let capability = if creates_browser {
+                cmux_tui_core::server::TAB_CREATE_BROWSER_AFTER_CAPABILITY
+            } else {
+                cmux_tui_core::server::TAB_CREATE_TERMINAL_AFTER_CAPABILITY
+            };
+            let after = super::launch_credential::advertises(reader, daemon_socket, capability)
+                .then(|| {
+                    let list = pane_tabs_params(params, &workspace, &pane);
+                    super::resolve::call(reader, ResourceOperation::TabList, list, None).ok()
+                })
+                .flatten()
+                .and_then(|tabs| anchor_tab(&tabs, super::wire::agent_session().as_deref()));
             params.insert("workspace".into(), json!(workspace));
             params.insert("pane".into(), json!(pane));
             if let Some(after) = after {
