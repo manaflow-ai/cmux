@@ -517,7 +517,8 @@ async fn forward(
     }
     // A held request keeps its placeholders, so a retry after a 401 can put
     // in the credential as it is then (a rotated or re-read machine key).
-    let held = config.hold.as_ref().is_some_and(|h| h.wants(req.method(), req.uri().path(), &host, port));
+    let held =
+        config.hold.as_ref().is_some_and(|h| h.wants(req.method(), req.uri().path(), &host, port));
     let placeholders = held.then(|| req.headers().clone());
     let Some(used) = substitute(req.headers_mut(), &(config.policy)(), &host, port) else {
         return Ok(status(StatusCode::BAD_GATEWAY, "a vault value is not a valid header value\n"));

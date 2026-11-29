@@ -267,8 +267,8 @@ pub(crate) async fn run(
             sent = upstream.send(request(&parts, &body), true) => sent,
             () = sink.closed() => return,
         };
-        let auth = matches!(&sent, Ok(r) if r.status() == StatusCode::UNAUTHORIZED)
-            && fresh.is_some();
+        let auth =
+            matches!(&sent, Ok(r) if r.status() == StatusCode::UNAUTHORIZED) && fresh.is_some();
         if auth {
             let first = *first_auth.get_or_insert_with(Instant::now);
             if first.elapsed() >= t.auth_budget {

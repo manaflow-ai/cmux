@@ -325,9 +325,12 @@ async fn other_hosts_and_methods_are_not_held() {
 #[tokio::test]
 async fn a_401_is_held_then_answered_with_the_credential_substituted_afresh() {
     let refused = r#"{"type":"error","error":{"type":"authentication_error","message":"x"}}"#;
-    let (up, ca, seen) =
-        hub(vec![Step::Status(401, None, refused), Step::Status(401, None, refused), Step::Ok("answer")])
-            .await;
+    let (up, ca, seen) = hub(vec![
+        Step::Status(401, None, refused),
+        Step::Status(401, None, refused),
+        Step::Ok("answer"),
+    ])
+    .await;
     let p = proxy(up, ca, quick()).await;
     let a = send(&p, "hub.test", "POST", BODY).await;
     assert_eq!((a.status, a.body.as_str()), (200, "answer"));
