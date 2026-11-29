@@ -12,6 +12,8 @@
 // `attempts` (acpmux peer.rs `Peer::summary`); the app's relay passes those through
 // (AcpmuxPaneMethods+ReplyShapes).
 
+import type { PeerLinkDetail } from "./linkState";
+
 /// One peer as `_acpmux/status` last said.
 export type PeerStatus = {
   connected?: boolean;
@@ -65,7 +67,38 @@ export type ChatUnavailable =
   /// shows nothing for it.
   | { reason: "connecting"; machine?: string }
   /// The chat's machine is not connected; `machine` when the pane knows which one.
-  | { reason: "offline"; machine?: string; lastSeen?: number };
+  | { reason: "offline"; machine?: string; lastSeen?: number; why?: OfflineWhy };
+
+/// The concrete reason a chat's machine is down, as acpmux said it (linkState.ts `PeerLinkDetail`):
+/// the state names it instead of a bare "Offline" (Leo, 2026-11-28: "surface concrete failure
+/// reasons instead of a blank screen"). acpmux's `reason` (`OfflineReason`) first, then a refused
+/// sign-in or an update the machine needs (`link`), then this Mac's own network (`cause`).
+export type OfflineWhy =
+  | "credentialUnavailable"
+  | "machineStopped"
+  | "loginNeeded"
+  | "restartBudgetExceeded"
+  | "diskFull"
+  | "authFailed"
+  | "updateRequired"
+  | "localNetwork";
+
+const OFFLINE_WHY: Record<NonNullable<PeerLinkDetail["reason"]>, OfflineWhy> = {
+  "credential-unavailable": "credentialUnavailable",
+  "machine-stopped": "machineStopped",
+  "login-needed": "loginNeeded",
+  "restart-budget-exceeded": "restartBudgetExceeded",
+  "disk-full": "diskFull",
+};
+
+/// Why `detail`'s link is down, when acpmux said more than that it is.
+export function offlineWhy(detail: PeerLinkDetail | undefined): OfflineWhy | undefined {
+  if (!detail) return undefined;
+  if (detail.reason) return OFFLINE_WHY[detail.reason];
+  if (detail.link === "authFailed" || detail.link === "updateRequired") return detail.link;
+  if (detail.cause === "localNetwork") return "localNetwork";
+  return undefined;
+}
 
 /// How long a machine still in its first attempts counts as loading; after that it is offline. While
 /// it loads the pane shows nothing (Leo, 2026-10-29: "STOP SHOWING FUCKING BULLSHIT ON LOAD").
@@ -126,6 +159,8 @@ export function chatUnavailable(input: {
   peerNamed?: boolean;
   /// acpmux's resolver named no chat for the tab's id (direct.ts `resolveMissing`).
   resolvedNone?: boolean;
+  /// Each peer's whole link as acpmux said it: an offline machine's concrete reason (`offlineWhy`).
+  links?: Record<string, PeerLinkDetail>;
 }): ChatUnavailable {
   const { peer, peers, waitedMs, seenListed = false, ambiguousName = false } = input;
   // The id names chats that are here, only not one of them: no machine coming back changes that.
@@ -141,10 +176,12 @@ export function chatUnavailable(input: {
     const status = peers[peer];
     if (status && settled(status)) return { reason: "deleted", machine: peer };
     if (status && grace && stillConnecting(status)) return { reason: "connecting", machine: peer };
+    const why = offlineWhy(input.links?.[peer]);
     return {
       reason: "offline",
       machine: peer,
       ...(status?.lastSeen !== undefined ? { lastSeen: status.lastSeen } : {}),
+      ...(why ? { why } : {}),
     };
   }
   // The chat's machine is not known. A machine still connecting may list it once acpmux has its
@@ -155,7 +192,13 @@ export function chatUnavailable(input: {
   const down = Object.entries(peers).filter(([, status]) => !settled(status));
   if (down.length === 1) {
     const [machine, status] = down[0]!;
-    return { reason: "offline", machine, ...(status.lastSeen !== undefined ? { lastSeen: status.lastSeen } : {}) };
+    const why = offlineWhy(input.links?.[machine]);
+    return {
+      reason: "offline",
+      machine,
+      ...(status.lastSeen !== undefined ? { lastSeen: status.lastSeen } : {}),
+      ...(why ? { why } : {}),
+    };
   }
   if (down.length > 1) return { reason: "offline" };
   return seenListed ? { reason: "deleted" } : { reason: "notFound" };

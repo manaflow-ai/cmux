@@ -20,7 +20,8 @@ Read these before working in their scope; nested files may not load automaticall
   [.github/AGENTS.md](../.github/AGENTS.md) (find and run one script's tests, add a workflow).
 - `webviews/`: [webviews/README.md](../webviews/README.md).
 - `cmux-next-ios/`: [cmux-next-ios/CLAUDE.md](../cmux-next-ios/CLAUDE.md) and
-  [cmux-next-ios/SECURITY.md](../cmux-next-ios/SECURITY.md).
+  [cmux-next-ios/SECURITY.md](../cmux-next-ios/SECURITY.md). Iterating on iOS (edit to a running simulator in
+  seconds, proof runs with no fleet queue): [ios-iterate.md](ios-iterate.md).
 
 ## Where the rest lives
 

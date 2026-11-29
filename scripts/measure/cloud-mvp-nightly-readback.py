@@ -448,6 +448,8 @@ def server_plan(sock: str, store: Path | None) -> dict:
             except urllib.error.HTTPError as error:
                 plan["http"] = error.code
                 plan["error"] = error.read(300).decode("utf-8", "replace")
+                if team:  # the app asks with its team (x-cmux-team); a refusal there is the one the page meets
+                    plan["team_refused"] = {"team": team, "http": error.code, "error": plan["error"]}
                 continue
             value = body.get("value") if isinstance(body, dict) and "value" in body else body
             value = value if isinstance(value, dict) else {}
@@ -462,7 +464,11 @@ def server_plan(sock: str, store: Path | None) -> dict:
 
 def plan_text(plan: dict) -> str:
     if plan.get("plan_state") is not None or plan.get("plan_id") is not None:
-        return f"{plan.get('plan_state')} (plan_id {plan.get('plan_id')}, max_size {plan.get('max_size')})"
+        text = f"{plan.get('plan_state')} (plan_id {plan.get('plan_id')}, max_size {plan.get('max_size')})"
+        refused = plan.get("team_refused")
+        if refused and plan.get("team") is None:  # active only without the team the app sends
+            text += f" without a team; with team {refused['team']} the server answered HTTP {refused['http']}: {refused['error'][:200]}"
+        return text
     return f"unread ({plan.get('error') or 'no plan_state in the reply'})"
 
 
