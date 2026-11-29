@@ -1091,7 +1091,7 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
    look (modelPicker.css). */
 .acpmux-queued-action.acpmux-queued-steer {
   width: auto;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
   padding: 0 6px 0 4px;
   font: inherit;
   font-size: var(--text-detail);
@@ -1325,8 +1325,8 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
   bottom: 4px;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 0 4px;
+  gap: var(--ds-space-fixed-1);
+  padding: 0 var(--ds-space-fixed-1);
   font-size: var(--text-caption);
   letter-spacing: var(--text-caption--letter-spacing);
   /* As tall as its glyph, so on a 36 px tile the chip sits under the poster's middle, which the
