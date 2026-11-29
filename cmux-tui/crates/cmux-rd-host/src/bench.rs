@@ -326,6 +326,27 @@ struct Viewer {
     alt: Option<(Box<dyn cmux_encode::VideoDecoder>, cmux_encode::I420)>,
 }
 
+/// How long a key press waits for its frame before the bench counts it lost (ms).
+const KEY_WAIT_BOUND_MS: f64 = 1_000.0;
+
+/// Key press to frame with every lost press counted at the wait bound, so a stall reaches the tail.
+/// `g2g_ms` keeps only the presses that showed (coordinated omission: a 30 s freeze that loses
+/// 30 presses leaves its p95 unchanged). This is the tail a person sees: the newest fields are
+/// `p99_9` and `lost`, with `bound_ms` naming what a lost press counts as.
+fn pct_with_lost(shown: &[f64], lost: usize, bound_ms: f64) -> serde_json::Value {
+    let mut xs: Vec<f64> = shown.to_vec();
+    xs.extend(std::iter::repeat_n(bound_ms, lost));
+    if xs.is_empty() {
+        return json!(null);
+    }
+    xs.sort_by(f64::total_cmp);
+    let q = |p: f64| xs[((p / 100.0) * (xs.len() - 1) as f64).round() as usize];
+    json!({
+        "n": xs.len(), "lost": lost, "bound_ms": bound_ms, "min": xs[0], "p50": q(50.0),
+        "p95": q(95.0), "p99": q(99.0), "p99_9": q(99.9), "max": xs[xs.len() - 1],
+    })
+}
+
 fn pct(xs: &mut [f64]) -> serde_json::Value {
     if xs.is_empty() {
         return json!(null);
@@ -1365,7 +1386,7 @@ pub fn run(opts: &Opts) -> Res<()> {
                 }));
                 break;
             }
-            if now_ns() - t0 > 1_000_000_000 {
+            if (now_ns() - t0) as f64 > KEY_WAIT_BOUND_MS * 1e6 {
                 lost += 1;
                 stall_from.get_or_insert(t0);
                 break;
@@ -1400,6 +1421,7 @@ pub fn run(opts: &Opts) -> Res<()> {
         "first_frame_ms": first_frame_ms,
         "first_frame_times": first_frame_times,
         "stalls_ms": stalls_ms,
+        "g2g_with_lost_ms": pct_with_lost(&g2g, lost, KEY_WAIT_BOUND_MS),
         "g2g_ms": pct(&mut g2g),
         "presented_ms": pct(&mut presented.clone()),
         "presented_n": presented.len(),
@@ -1792,3 +1814,7 @@ mod h264_baseline_cap_tests;
 #[cfg(test)]
 #[path = "bench_marker_scale_tests.rs"]
 mod marker_scale_tests;
+
+#[cfg(test)]
+#[path = "bench_key_tail_tests.rs"]
+mod key_tail_tests;

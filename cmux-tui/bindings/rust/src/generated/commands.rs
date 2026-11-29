@@ -3165,6 +3165,20 @@ pub struct ReattachViewRequest {
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecordNotificationDeliveryRequest {
+    /// shown or suppressed.
+    pub desktop: String,
+    pub notification: u64,
+    /// Why: viewed, typing, muted, quiet-hours, desktop-never, app-active, poster-no-banner, permission-denied, incognito, digest.
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub reason: Optional<String>,
+}
+
+#[rustfmt::skip]
+pub type RecordNotificationDeliveryResult = T::JsonValue;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RegisterBrowserProviderRequest {
     pub authentication: T::BrowserProviderAuthentication,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
@@ -4552,6 +4566,18 @@ pub type UrlOpenSubscribeResult = T::GuestUrlSubscribeResult;
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VaultEnvRequest {
+    pub access_token: String,
+    pub action: String,
+    pub params: Nullable<T::JsonValue>,
+    pub platform_origin: String,
+}
+
+#[rustfmt::skip]
+pub type VaultEnvResult = T::JsonValue;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VtStateRequest {
     pub surface: T::Id,
 }
@@ -5793,6 +5819,10 @@ impl CmuxClient {
         self.execute(&REATTACH_VIEW_METADATA, &request)
     }
 
+    pub fn record_notification_delivery(&mut self, request: RecordNotificationDeliveryRequest) -> Result<RecordNotificationDeliveryResult> {
+        self.execute(&RECORD_NOTIFICATION_DELIVERY_METADATA, &request)
+    }
+
     pub fn register_browser_provider(&mut self, request: RegisterBrowserProviderRequest) -> Result<RegisterBrowserProviderResult> {
         if !request.hosting.is_missing() {
             self.require_capability_field("register-browser-provider", "browser-provider-native-hosting-v1")?;
@@ -6453,6 +6483,10 @@ impl CmuxClient {
 
     pub fn url_open_subscribe(&mut self, request: UrlOpenSubscribeRequest) -> Result<CmuxStream> {
         self.execute_stream(&URL_OPEN_SUBSCRIBE_METADATA, &request)
+    }
+
+    pub fn vault_env(&mut self, request: VaultEnvRequest) -> Result<VaultEnvResult> {
+        self.execute(&VAULT_ENV_METADATA, &request)
     }
 
     pub fn vt_state(&mut self, request: VtStateRequest) -> Result<T::VtStateResult> {

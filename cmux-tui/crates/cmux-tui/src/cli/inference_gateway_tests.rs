@@ -622,6 +622,72 @@ fn busy_retry_after_is_full_jitter_within_its_bound() {
     assert!(distinct.len() > 5, "spread out, not one value: {distinct:?}");
 }
 
+/// Seeded secrets on the wire (cmux_egress::capture), both of this site's clients: a proxied call
+/// sends the upstream key only in `Authorization` to the upstream (the prompt only in its body), and
+/// the backend socket's upgrade sends the gateway's bearer only in `Authorization` and the team only
+/// in `x-cmux-team`. Neither secret reaches the other host.
+/// tests/egress_seeded.json names this test for `cmux_tui::cli::inference_gateway`.
+#[tokio::test]
+async fn seeded_secrets_ride_only_where_the_gateway_needs_them() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    cmux_egress::capture::install().unwrap();
+    let key = "SEEDgwUpstreamKey-77e1";
+    let token = "SEEDgwBackendBearer-0b5a";
+    let team = "SEEDgwTeam-e3c9";
+    let prompt = "SEEDgwPrompt-41fd";
+    let dir = tempfile::tempdir().unwrap();
+    let key_file = dir.path().join("key");
+    std::fs::write(&key_file, format!("{key}\n")).unwrap();
+    let upstream =
+        Upstream::Proxy { base: "https://api.anthropic.com/v1".into(), key_file: Some(key_file) };
+    let provider = Arc::new(Provider::new(upstream.clone(), upstream_client().unwrap()));
+    let (tx, mut rx) = mpsc::channel(32);
+    let body = format!(r#"{{"model":"m","messages":[{{"role":"user","content":"{prompt}"}}]}}"#);
+    answer(&provider, "c1", pending("/v1/messages", &body), &tx).await;
+    let _ = frames(&mut rx).await;
+    let options = Options {
+        api: "https://cloud-api.cmux.dev".into(),
+        team: Some(team.to_owned()),
+        personal: false,
+        token: TokenSource::App,
+        upstream,
+        supervised: false,
+        enable_once: None,
+    };
+    let (_stop, stop) = watch::channel(false);
+    let ended = session(&options, token, provider, Arc::new(Slots::default()), stop).await;
+    assert!(!matches!(ended, Ended::Shutdown), "{ended:?}");
+
+    let upstream_sent = cmux_egress::capture::requests_to("api.anthropic.com");
+    assert!(upstream_sent.iter().any(|r| r.target == "/v1/messages"), "{upstream_sent:?}");
+    let backend_sent = cmux_egress::capture::requests_to("cloud-api.cmux.dev");
+    assert!(backend_sent.iter().any(|r| r.target.starts_with(CONNECT_PATH)), "{backend_sent:?}");
+    let places = cmux_egress::capture::leaks(key);
+    assert!(!places.is_empty(), "{upstream_sent:?}");
+    assert!(
+        places
+            .iter()
+            .all(|p| p.starts_with("api.anthropic.com ") && p.ends_with(": header authorization")),
+        "{places:?}"
+    );
+    let places = cmux_egress::capture::leaks(prompt);
+    assert!(
+        places.iter().all(|p| p.starts_with("api.anthropic.com ") && p.ends_with(": body")),
+        "{places:?}"
+    );
+    let places = cmux_egress::capture::leaks(token);
+    assert!(!places.is_empty(), "{backend_sent:?}");
+    assert!(
+        places
+            .iter()
+            .all(|p| p.starts_with("cloud-api.cmux.dev ") && p.ends_with(": header authorization")),
+        "{places:?}"
+    );
+    let places = cmux_egress::capture::leaks(team);
+    assert!(!places.is_empty(), "{backend_sent:?}");
+    assert!(places.iter().all(|p| p.ends_with(": header x-cmux-team")), "{places:?}");
+}
+
 /// A keep-alive fake proxy: answers every request on every socket `200 ok`, and counts the sockets it accepted.
 async fn counting_upstream() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -722,12 +788,25 @@ fn warms_every_origin_its_calls_go_to() {
 /// the stream after it, under the 200 characters the Cloud probe keeps, starting `-> STATUS (TOTAL ms` as it reads.
 #[test]
 fn call_line_splits_head_from_stream() {
-    let line = call_line("m-1", "POST", "/v1/messages", 200, 2057, 1900, Some(1902));
-    assert_eq!(line, "m-1 POST /v1/messages -> 200 (2057 ms, head 1900 ms, first data 1902 ms)");
-    let empty = call_line("m-1", "POST", "/v1/messages", 204, 30, 29, None);
-    assert!(empty.ends_with("-> 204 (30 ms, head 29 ms, first data none)"), "{empty}");
-    let longest =
-        call_line(&"m".repeat(64), "POST", "/v1/messages", 200, 600_000, 600_000, Some(600_000));
+    let at = 1_795_900_000_123;
+    let timing = |total_ms, head_ms, first_ms, taken_at| CallTiming {
+        total_ms,
+        head_ms,
+        first_ms,
+        taken_at,
+    };
+    let line = call_line("m-1", "POST", "/v1/messages", 200, &timing(2057, 1900, Some(1902), at));
+    assert_eq!(
+        line,
+        "m-1 POST /v1/messages -> 200 (2057 ms, head 1900 ms, first data 1902 ms, at 1795900000123)"
+    );
+    let empty = call_line("m-1", "POST", "/v1/messages", 204, &timing(30, 29, None, at));
+    assert!(
+        empty.ends_with("-> 204 (30 ms, head 29 ms, first data none, at 1795900000123)"),
+        "{empty}"
+    );
+    let longest = &timing(600_000, 600_000, Some(600_000), u128::from(u64::MAX));
+    let longest = call_line(&"m".repeat(64), "POST", "/v1/messages", 200, longest);
     assert!(format!("cmux inference gateway: {longest}").len() <= 200, "{}", longest.len());
 }
 
@@ -765,4 +844,16 @@ async fn seeded_codex_login_rides_only_where_chatgpt_needs_it() {
     for secret in [refresh, id_token, "vm_abcdefghij0123456789"] {
         assert_eq!(cmux_egress::capture::leaks(secret), Vec::<String>::new(), "{secret}");
     }
+}
+
+/// A call whose body never ended is given up after PENDING_FOR; a younger one stays (review follow-up on #37434).
+#[test]
+fn an_incomplete_call_expires_after_pending_for() {
+    let now = tokio::time::Instant::now();
+    let since: HashMap<String, tokio::time::Instant> = [
+        ("old".to_owned(), now.checked_sub(PENDING_FOR + Duration::from_secs(1)).unwrap()),
+        ("young".to_owned(), now.checked_sub(Duration::from_secs(5)).unwrap()),
+    ]
+    .into();
+    assert_eq!(expired(&since, now, PENDING_FOR), vec!["old".to_owned()]);
 }
