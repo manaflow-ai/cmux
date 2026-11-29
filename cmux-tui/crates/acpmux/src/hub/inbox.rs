@@ -355,6 +355,8 @@ pub struct Inbox {
     pub(super) timer: Option<tokio::task::AbortHandle>,
     /// Unix ms the chat last refused a notice; 0 since one went in or a turn started or ended.
     pub(super) refused_at: u64,
+    /// Notices refused in a row (`refused_retry_at`).
+    pub(super) refusals: u32,
     /// The notices whose prompt was written to the agent and whose task has not finished: they
     /// went in, whatever their turn's end.
     pub(super) written: Vec<String>,
@@ -396,7 +398,7 @@ pub struct Inbox {
 /// How [`Hub::inbox_route`] routes a prompt.
 pub(super) enum Route {
     /// Into the inbox: its sender and class.
-    Inbox(String, PromptClass),
+    Inbox(String, PromptClass, bool),
     /// The chat's first work, run as its prompt; the hold ends when this drops.
     First(FirstWork),
     /// As any prompt.
@@ -1203,6 +1205,7 @@ fn ordinary_fyi(item: &Item) -> bool {
 /// (`prompt_provenance::waited`). A waited message wakes the chat whatever its class, an FYI
 /// too: an idle chat takes no flush turn for what wakes nobody (#55196), so a message sent while
 /// the hub was down (an unclassed one files as an FYI) would otherwise never run.
+/// An FYI its sender named is never `waited` (`inbox_admit::notice_waited`): it wakes nobody.
 fn wakes_as(
     meta: &SessionMeta,
     class: PromptClass,
@@ -1629,6 +1632,7 @@ impl Hub {
             let closed = super::queue::closing(session);
             if went_in {
                 inbox.refused_at = 0;
+                inbox.refusals = 0;
                 let answer = if closed { Err(super::queue::closing_error()) } else { result };
                 for item in inbox.items.iter_mut().filter(|i| ids.contains(&i.prompt_id)) {
                     item.answered = Some(answer.clone());
@@ -1658,6 +1662,7 @@ impl Hub {
             } else {
                 // Tried again after the backoff, or sooner when a turn starts or ends.
                 inbox.refused_at = now_ms();
+                inbox.refusals = inbox.refusals.saturating_add(1);
                 for item in inbox.items.iter_mut().filter(|i| ids.contains(&i.prompt_id)) {
                     item.noticed = false;
                 }
@@ -1763,18 +1768,6 @@ impl Hub {
         self.append(session, "mux", "inbox_answered", msg);
     }
 
-    /// Ends notice `notice_id`, carrying `ids`, as one refused before its prompt was written.
-    #[cfg(test)]
-    pub(super) fn inbox_notice_refused(
-        self: &Arc<Self>,
-        session: &Arc<Session>,
-        notice_id: &str,
-        ids: &[String],
-    ) {
-        let refused = Err(RpcError::invalid_params("steer refused"));
-        self.notice_done(session, notice_id, ids, refused);
-    }
-
     /// A turn started (`run_prompt_joined`): a refusal before it no longer holds the next try
     /// back, and its wake timer is done.
     pub(super) fn inbox_turn_started(self: &Arc<Self>, session: &Arc<Session>) {
@@ -1805,6 +1798,7 @@ impl Hub {
                 _ => None,
             };
             if let Some((id, ids)) = &landed {
+                inbox.refusals = 0;
                 inbox.written.push(id.clone());
                 for item in inbox.items.iter_mut().filter(|i| ids.contains(&i.prompt_id)) {
                     item.notice = Some(id.clone());
@@ -1850,7 +1844,10 @@ impl Hub {
         turn: u64,
         started: bool,
     ) {
-        session.inbox().refused_at = 0;
+        // Not when its agent never got its prompt (`refused_retry_at`).
+        if started {
+            session.inbox().refused_at = 0;
+        }
         self.question_replies_turn_ended(session, turn_id, turn, started);
         self.inbox_review(session);
     }
