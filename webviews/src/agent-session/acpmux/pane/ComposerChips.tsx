@@ -3,6 +3,8 @@ import { type AcpmuxSnapshot } from "../model";
 import { newTabChipSnapshot } from "../newtab/chipDefaults";
 import { useHarnessesPage } from "../harnesses/harnessesPage";
 import { holdCloudModePick } from "../cloudModePick";
+import { rememberNewChatMode } from "../newChatMode";
+import { modeBucket } from "./modeBucket";
 import {
   cloudPickShown,
   holdCloudAgentEffort,
@@ -180,6 +182,10 @@ function PickerChips({
       holdCloudModePick(shown.summary?.harness ?? faceHarness, modeId);
       return Promise.resolve();
     }
+    // The pick is also its bucket's last one (newChatMode.ts, cmux#57157), the mode the next new chat
+    // there starts in: Auto's and a Cloud chat's go to Cloud's bucket, a chat on This Mac's to This Mac's.
+    const bucket = modeBucket(snapshot);
+    if (bucket) rememberNewChatMode(bucket, shown.summary?.harness ?? faceHarness, modeId);
     if (!startsChat || window.cmuxAcpmuxActions?.["chat.mode"] !== undefined) return pickMode(modeId, faceHarness);
     return holdModePick(modeId, (held) => pickMode(held, faceHarness));
   };
