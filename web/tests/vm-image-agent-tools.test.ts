@@ -1087,7 +1087,7 @@ describe("image tools (bc, browser on PATH)", () => {
     expect(check).toContain(`${m.AGENT_TOOLS_BIN}/cmux --version`);
     expect(check).toContain("agent-tools-cmux: check failed: cmux --version");
     await bashSyntax(check);
-    const bake = await Bun.file(new URL("../scripts/cmux-vm-image/bake.ts", import.meta.url)).text();
+    const bake = readFileSync(new URL("../scripts/cmux-vm-image/bake.ts", import.meta.url), "utf8");
     const app = bake.slice(bake.indexOf("await wireCmuxTui(ctx);\n  if (ctx.options.agentTools) await checkAgentToolsCmux(ctx);"));
     expect(app.length).toBeLessThan(bake.length);
   });
