@@ -274,6 +274,10 @@ the app is closed the message waits as `bridge.not_running`; register again
 after the session restarts. Which harness can send, receive, steer and wake:
 `cmux-tui/crates/acpmux/docs/address-book.md`.
 
+Every agent you start is a cmux agent chat (this command, `start_session`, or
+`cmux agents chat new --top` for a chat in its own workspace), never `claude` or
+`codex` typed into a terminal, unless the person asks for a terminal.
+
 Start an agent for a task (its own worktree and brief) with one command; running
 it again reuses the session and worktree and sends nothing:
 
