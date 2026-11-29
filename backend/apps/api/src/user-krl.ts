@@ -9,6 +9,9 @@ export interface KrlRetry {
 
 const KRL_FANOUT = 32
 
+/** Notices one wake delivers, oldest first; the rest wait for the next wake, which krlDueAt makes due at once. */
+export const KRL_BATCH = 64
+
 /** When the KRL notices are next due: now while any is pending, after the backoff. */
 export const krlDueAt = (state: UserState | undefined, retry: KrlRetry, now: number): number | null =>
   Object.keys(state?.ssh_revoke_pending ?? {}).length > 0 ? Math.max(now, retry.at ?? 0) : null
@@ -21,7 +24,11 @@ export const krlDueAt = (state: UserState | undefined, retry: KrlRetry, now: num
  * holds back the others.
  */
 export const deliverKrlNotices = async (env: Env, state: UserState | undefined, retry: KrlRetry, now: number, done: (install: string, at: number, teams: ReadonlyArray<string>) => void): Promise<void> => {
+  // One wake delivers a bounded batch: 6306 notices in one wake (one TeamDO call and one commit of the whole
+  // head each) never finished, so the queue only grew (2026-11-29, owner.state_full on install.register).
   const pending = Object.entries(state?.ssh_revoke_pending ?? {})
+    .sort(([a, x], [b, y]) => x.at - y.at || (a < b ? -1 : a > b ? 1 : 0))
+    .slice(0, KRL_BATCH)
   if (pending.length === 0 || (retry.at !== null && now < retry.at)) return
   let failed = false
   for (const [install, n] of pending) {

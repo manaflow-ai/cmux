@@ -242,6 +242,30 @@ export const dropOrphanPresenceKeys = (state: UserState): UserState => {
 export const MAX_ACTIVE_INSTALLS = 200
 
 /**
+ * How long a KRL notice for a revoked install waits for its teams. A team SSH certificate lives at most
+ * MAX_CERT_MS (1 h) and TeamDO keeps its revoked-install record for 24 h, so a notice older than this has no
+ * unexpired certificate left to revoke and nothing for TeamDO to remember.
+ */
+export const KRL_NOTICE_MAX_MS = 24 * 60 * 60_000
+
+/**
+ * Drops KRL notices older than KRL_NOTICE_MAX_MS, except a paired server install's (TeamDO signs its host
+ * out on that notice). The production probe account's head held 6306 notices (1.4 MB of the 1.5 MB limit,
+ * 2026-11-29) and every install.register answered owner.state_full: each run evicts a stale install and
+ * leaves a notice, faster than the alarm delivers them. install.register drops them in its own commit, so
+ * such a head heals on its next register.
+ */
+export const pruneExpiredKrlNotices = (state: UserState, now: number, maxAge: number = KRL_NOTICE_MAX_MS): UserState => {
+  const pending = state.ssh_revoke_pending
+  if (!pending) return state
+  const expired = Object.entries(pending).filter(([install, n]) => n.at + maxAge < now && !SERVER_INSTALL_KINDS.has(state.installs[install]?.kind ?? ""))
+  if (expired.length === 0) return state
+  const next = { ...pending }
+  for (const [install] of expired) delete next[install]
+  return { ...state, ssh_revoke_pending: next }
+}
+
+/**
  * Makes room for `incoming` new client installs under MAX_ACTIVE_INSTALLS by signing out the
  * stalest ones: installs no push target or live presence key names go first, then the oldest
  * created_at, then id. Each is revoked as install.revoke would (push targets, presence key, KRL
@@ -467,7 +491,7 @@ export const makeUserDomain = (appIdHash: string): Domain<UserState> => withInst
         }
         // A new client install past MAX_ACTIVE_INSTALLS signs out the stalest ones in this commit, instead of a head
         // that grows until owner.state_full locks the account out (cmux-platform#1843).
-        const evict = reserved ? { state: base, outbox: [], evicted: [] } : evictStaleInstalls(base, ctx.now)
+        const evict = reserved ? { state: base, outbox: [], evicted: [] } : evictStaleInstalls(pruneExpiredKrlNotices(base, ctx.now), ctx.now)
         const install = ctx.newId("inst")
         const grant = ctx.newId("grant")
         const left = p.sso_team ? base.sso_left?.[p.sso_team] : undefined
