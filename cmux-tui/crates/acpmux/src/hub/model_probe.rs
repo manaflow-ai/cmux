@@ -482,7 +482,11 @@ impl Drop for EndGroupOnDrop {
 
 /// Who a probe is for: `wait` (a refresh someone waits on) is a person's.
 pub(super) fn asker(wait: bool) -> crate::background_cli::Asker {
-    if wait { crate::background_cli::Asker::Person } else { crate::background_cli::Asker::Background }
+    if wait {
+        crate::background_cli::Asker::Person
+    } else {
+        crate::background_cli::Asker::Background
+    }
 }
 
 /// The longest a kept list's background probe waits after startup for the list's first read

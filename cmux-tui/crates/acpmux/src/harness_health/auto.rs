@@ -100,23 +100,31 @@ fn runnable(row: &HarnessHealth) -> Option<Vec<String>> {
 }
 
 /// Runs one updater: whether it succeeded, and its last output line (or why
-/// it did not finish).
+/// it did not finish). A `Background` one (auto-update) takes one of the daemon's background
+/// CLI slots first, unless a person comes to wait (`person`), and runs at background priority
+/// (`background_cli`).
 async fn run_updater(
     argv: &[String],
     channel: super::channel::Channel,
     guard: super::turns::Install,
+    asker: crate::background_cli::Asker,
+    person: &crate::background_cli::PersonWaits,
 ) -> (bool, String) {
+    use crate::background_cli::{Asker, GATE, on_this_thread};
     let run = argv.to_vec();
+    let slot = GATE.slot_unless(asker, person).await;
+    let class = if slot.is_some() { Asker::Background } else { Asker::Person };
     let outcome = tokio::task::spawn_blocking(move || {
         // Cancellation of the waiter cannot release the install lock while the subprocess runs.
         let _install = guard;
+        let _slot = slot;
         let run = if channel == super::channel::Channel::Bun {
             super::channel::bun::pin_manager(&run, crate::config::which)
                 .ok_or_else(|| "harness_update_plan.unavailable".to_owned())?
         } else {
             run
         };
-        probe::run(&run, &BTreeMap::new(), UPDATE_LIMIT)
+        on_this_thread(class, || probe::run(&run, &BTreeMap::new(), UPDATE_LIMIT))
     })
     .await
     .unwrap_or_else(|e| Err(e.to_string()));
@@ -216,7 +224,14 @@ impl HealthService {
                     if !is_on(path.as_deref(), &row.id) {
                         continue;
                     }
-                    let (ok, detail) = run_updater(&argv, row.channel, guard).await;
+                    let (ok, detail) = run_updater(
+                        &argv,
+                        row.channel,
+                        guard,
+                        crate::background_cli::Asker::Background,
+                        &self.person,
+                    )
+                    .await;
                     tracing::info!(harness = %row.id, ok, "auto-update ran");
                     let result = AutoUpdateResult {
                         at: now_ms(),
@@ -248,7 +263,11 @@ impl HealthService {
         check: impl std::future::Future<Output = Vec<HarnessHealth>>,
         ids: Option<&BTreeSet<String>>,
     ) -> (Vec<HarnessHealth>, Vec<(String, Requested)>) {
+        // The person waits behind an auto-update that may hold the lock: its updaters stop
+        // queueing for background CLI slots meanwhile (`background_cli`).
+        let waiting = self.person.wait();
         let _one = self.updating.lock().await;
+        drop(waiting);
         if self.fixed() {
             // A capture fixture's commands describe no install on this machine.
             let rows = self.rows();
@@ -305,7 +324,14 @@ impl HealthService {
                 None => {
                     let program = self.turns.program(&row.program);
                     let guard = program.install().await;
-                    let result = run_updater(&argv, row.channel, guard).await;
+                    let result = run_updater(
+                        &argv,
+                        row.channel,
+                        guard,
+                        crate::background_cli::Asker::Person,
+                        &self.person,
+                    )
+                    .await;
                     tracing::info!(harness = %id, ok = result.0, "requested update ran");
                     done.insert(argv, result.clone());
                     result
