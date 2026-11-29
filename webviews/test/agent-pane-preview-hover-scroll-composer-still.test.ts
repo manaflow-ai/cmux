@@ -95,7 +95,8 @@ await requireBrowserLane("agent-pane-preview-hover-scroll-composer-still.test.ts
       unknown
     >;
     expect(seeded.error).toBeUndefined();
-    await page.locator(TARGETS.sent).first().waitFor({ timeout: 30_000 });
+    // A copy of a row can sit hidden (off-screen rows, measure layers): wait for one that draws.
+    await page.locator(TARGETS.sent).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
     await page.locator(COMPOSER_EDITOR).click();
     await page.keyboard.type("look at the screenshot");
     // Up a few screens, so the wheel has room above and below.
@@ -123,7 +124,7 @@ await requireBrowserLane("agent-pane-preview-hover-scroll-composer-still.test.ts
         return Boolean(fold);
       });
       expect(opened, "a folded turn in view").toBe(true);
-      await page.locator(THUMBNAIL).first().waitFor({ timeout: 10_000 });
+      await page.locator(THUMBNAIL).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
       await page.waitForTimeout(600);
       await page.evaluate(twoFrames);
       // The click on the fold took the keyboard: give it back to the prompt, caret at the end.
