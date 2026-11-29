@@ -81,6 +81,8 @@ EXTRA_INPUTS = {
         "schemas/notice-timing/notice-timing.json",
         "design/icons/source/",
     ),
+    # AppThemeVectorTests replays the web module's output (webviews/scripts/theme/export-app-theme-vectors.ts).
+    "Packages/Shared/CmuxTheme": ("schemas/theme/app-theme-vectors.json",),
 }
 
 
