@@ -123,6 +123,24 @@ def window_disk(s: dict) -> float | None:
     return round(sum(values), 2) if values else None
 
 
+def disk_kind_rows(s: dict) -> list[dict]:
+    """The worst idle window's writer split (pure), report-only: each process kind's MB/h to the storage device
+    (disk_write_mb_per_h.KIND, ri_diskio_byteswritten) and what it wrote itself (logical_write_mb_per_h.KIND,
+    ri_logical_writes). At 10 idle chats the daemons' physical and logical bytes differ several times over
+    (2026-11-22, cmux21: acpmux-daemon 5.86 physical, 22.1 logical), so which writer to cut, and whether the cut is
+    fewer commits or less amplification, needs both, per kind, from every run, not one hand-read report."""
+    rows = []
+    for kind, k in sorted((s.get("kinds") or {}).items()):
+        if not isinstance(k, dict):
+            continue
+        for key in ("disk_write_mb_per_h", "logical_write_mb_per_h"):
+            value = k.get(key)
+            if isinstance(value, (int, float)):
+                rows.append({"name": f"{BREAKDOWN_PREFIX}{key}.{row_key(kind)}", "p50": value, "p95": value,
+                             "unit": "MB/h", "floor": DISK_FLOOR_MB_PER_H, "window": s["label"]})
+    return rows
+
+
 def idle_rows(report: dict) -> list[dict]:
     """Goal idle-gpu-disk's rows from bench_memory.py's report (pure), the worst idle window of the run (the empty
     app and each count whose chats all opened):
@@ -145,6 +163,7 @@ def idle_rows(report: dict) -> list[dict]:
         value, label = max(disks)
         rows.append({"name": DISK_ROW, "p50": value, "p95": value, "unit": "MB/h", "floor": DISK_FLOOR_MB_PER_H,
                      "window": label})
+        rows += disk_kind_rows(next(s for s in windows if s["label"] == label))
     launch = [(window_disk(s), s["label"]) for s in idle_windows(report, "idle")]
     launch = [(v, label) for v, label in launch if v is not None]
     if launch and windows and windows[0]["label"].startswith("settled-"):
