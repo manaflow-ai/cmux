@@ -15,6 +15,12 @@ if os.fork():
     os._exit(0)
 os.setsid()
 logf = open(os.path.expanduser("~/ssl3/agent.log"), "a", buffering=1)
+# The child runs `minutes` long: off its caller's pipe (fds 0-2), or an ssh/reach that started it waits for it.
+devnull = os.open(os.devnull, os.O_RDONLY)
+os.dup2(devnull, 0)
+os.dup2(logf.fileno(), 1)
+os.dup2(logf.fileno(), 2)
+os.close(devnull)
 sys.stdout = sys.stderr = logf
 host, port = hub.rsplit(":", 1)
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
