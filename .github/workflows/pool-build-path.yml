@@ -97,4 +97,6 @@ jobs:
       - name: cargo check --workspace --all-targets
         if: ${{ steps.reach.outputs.hit == 'true' }}
         working-directory: ${{ env.ROOT }}
-        run: PATH="$HOME/.cargo/bin:$PATH" cargo check --locked --workspace --all-targets
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          PATH="$HOME/.cargo/bin:$PATH" cargo check --locked --workspace --all-targets

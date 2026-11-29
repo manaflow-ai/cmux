@@ -595,7 +595,7 @@ impl Hub {
                     cfg.profile(&parent_meta.harness)
                         .is_some_and(|p| super::policy_mode::is_opencode(&parent_meta, p))
                 },
-                offers_fork(session.meta().agent_capabilities.as_ref()),
+                offers_fork(session.read_meta(|m| m.agent_capabilities.clone()).as_ref()),
                 cwd == parent_meta.cwd,
             );
         // The chat's input, held from the cut until the fork's agent asks for the fork.
@@ -730,7 +730,7 @@ impl Hub {
             // The fork happens when the new session's process starts with
             // --resume <parent> --fork-session; no agent call now.
             Made::ClaudeResume
-        } else if !offers_fork(session.meta().agent_capabilities.as_ref())
+        } else if !offers_fork(session.read_meta(|m| m.agent_capabilities.clone()).as_ref())
             || !self.offers_fork_once_started(session).await?
         {
             // An agent that does not offer session/fork (pi, Kimi, DeepSeek) is not asked: the
@@ -764,7 +764,9 @@ impl Hub {
                 &fork_env,
                 &id,
                 all,
-                crate::agent_tools::takes_http(session.meta().agent_capabilities.as_ref()),
+                crate::agent_tools::takes_http(
+                    session.read_meta(|m| m.agent_capabilities.clone()).as_ref(),
+                ),
                 std::path::Path::new(&cwd),
                 codex,
             );
@@ -817,8 +819,10 @@ impl Hub {
                 rules_at_copy = Some(rules);
                 cut_at_request = Some(cut);
             }
-            let working_now =
-                matches!(session.meta().status, SessionStatus::Running | SessionStatus::Waiting);
+            let working_now = matches!(
+                session.read_meta(|m| m.status),
+                SessionStatus::Running | SessionStatus::Waiting
+            );
             match asked {
                 Ok(res) => {
                     let new_sid = res
@@ -1013,6 +1017,7 @@ impl Hub {
             title_failures: 0,
             title_thin: false,
             start_pool: None,
+            start_pool_why: None,
             last_prompt: if before.is_some() || subagent {
                 None
             } else {
@@ -1220,7 +1225,7 @@ impl Hub {
                         "this chat was forked from {}'s subagent {who} in chat {} ({}) when the person switched to you; the subagent's conversation so far is below, and the earlier replies are {}'s, not yours; carry on from where it ended; tool state was not restored",
                         parent_meta.harness, parent_meta.name, session.id, parent_meta.harness
                     )
-                } else if new.meta().harness != parent_meta.harness {
+                } else if new.read_meta(|m| m.harness.clone()) != parent_meta.harness {
                     format!(
                         "this chat was forked from {} chat {} ({}) when the person switched to you; the conversation so far is below, and the earlier replies are {}'s, not yours; carry on from where it ended; tool state was not restored",
                         parent_meta.harness, parent_meta.name, session.id, parent_meta.harness
@@ -1244,7 +1249,9 @@ impl Hub {
             // Never published: no session owns the conversation this fork copied or its agent
             // made, so remove it rather than leave a discoverable orphan (an inline /btw's fork
             // asks about a chat that must not outlive the question).
-            if let Some(copied) = new.meta().agent_session_id.filter(|copied| *copied != sid) {
+            if let Some(copied) =
+                new.read_meta(|m| m.agent_session_id.clone()).filter(|copied| *copied != sid)
+            {
                 let family =
                     parent_meta.family.clone().unwrap_or_else(|| parent_meta.harness.clone());
                 let homes = self.harness_homes().with_env(&[&fork_env]);
@@ -1253,7 +1260,7 @@ impl Hub {
             return Err(RpcError::internal(e.to_string()));
         }
         // The fork copies transcript records, never the parent's reported Git branch.
-        self.restore_git_branch(&new, new.meta().git_branch);
+        self.restore_git_branch(&new, new.read_meta(|m| m.git_branch.clone()));
         {
             let mut sessions = self.sessions.lock().unwrap();
             sessions.insert(id.clone(), new.clone());
@@ -1412,7 +1419,7 @@ impl Hub {
             // Its own harness: a refusal the parent's records carry is not the fork's.
             m.harness_sandbox = Default::default();
         }
-        let mut forked = json!({"parentId": session.id, "forkSeq": new.meta().fork_seq});
+        let mut forked = json!({"parentId": session.id, "forkSeq": new.read_meta(|m| m.fork_seq)});
         if let Some((_, b)) = &before {
             forked.set("beforePromptId", json!(b.prompt_id));
             forked.set("promptSeq", json!(b.prompt_seq));
@@ -1773,12 +1780,12 @@ impl Hub {
         self: &Arc<Self>,
         session: &Arc<Session>,
     ) -> Result<bool, RpcError> {
-        if session.meta().agent_capabilities.is_some() {
+        if session.read_meta(|m| m.agent_capabilities.clone()).is_some() {
             return Ok(true);
         }
         self.touch(session);
         self.child_for(session).await?;
-        Ok(offers_fork(session.meta().agent_capabilities.as_ref()))
+        Ok(offers_fork(session.read_meta(|m| m.agent_capabilities.clone()).as_ref()))
     }
 }
 
@@ -1843,30 +1850,9 @@ impl Drop for Reserved<'_> {
 }
 
 #[cfg(test)]
-mod same_folder_tests {
-    use super::same_folder;
-
-    #[test]
-    fn the_same_folder_spelled_another_way_is_not_a_move() {
-        let dir = tempfile::tempdir().unwrap();
-        let other = tempfile::tempdir().unwrap();
-        assert!(same_folder(dir.path(), &dir.path().join(".")));
-        assert!(!same_folder(dir.path(), other.path()));
-    }
-}
+#[path = "fork_same_folder_tests.rs"]
+mod same_folder_tests;
 
 #[cfg(test)]
-mod parent_side_servers_tests {
-    use super::parent_side_servers;
-    use serde_json::json;
-
-    /// OpenCode's parent process gets no servers with its `session/fork` (they would replace the
-    /// parent's own); every other agent gets the fork's list as before.
-    #[test]
-    fn only_opencode_forks_without_servers() {
-        let servers =
-            json!([{"name": "acpmux", "type": "http", "url": "http://x/mcp/fork/tools/acpmux"}]);
-        assert_eq!(parent_side_servers(true, servers.clone()), json!([]));
-        assert_eq!(parent_side_servers(false, servers.clone()), servers);
-    }
-}
+#[path = "fork_parent_side_servers_tests.rs"]
+mod parent_side_servers_tests;
