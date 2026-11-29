@@ -2453,7 +2453,7 @@ fn notices_refused_in_a_row_back_off_to_an_hour() {
 /// self-declared label never does.
 #[test]
 fn a_shown_sender_is_its_address_or_maps_back_to_it() {
-    let name = "gcp-codex-lane-10/pursuit-goals-cloud-start-matrix-phone-sta";
+    let name = "lane-host-b/start-matrix-phone";
     let sender = json!({"label": name, "labelDeclared": true, "authenticated": true});
     assert_eq!(display_sender(&sender, name), name);
     let other = json!({"label": "Riley", "labelDeclared": true, "authenticated": true});

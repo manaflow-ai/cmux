@@ -220,7 +220,7 @@ async fn a_bare_session_id_goes_to_the_hub_as_that_id() {
     let book = crate::mesh::AddressBook {
         daemons: vec![crate::mesh::BookDaemon {
             daemon_id: "d-b".into(),
-            host: "gcp-codex-lane-10".into(),
+            host: "lane-host-b".into(),
             user: "person-1".into(),
             last_seen_at: 5,
             ..Default::default()
@@ -228,7 +228,7 @@ async fn a_bare_session_id_goes_to_the_hub_as_that_id() {
         sessions: vec![crate::mesh::BookSession {
             name: "start-matrix".into(),
             session_id: id.into(),
-            host: "gcp-codex-lane-10".into(),
+            host: "lane-host-b".into(),
             daemon_id: "d-b".into(),
             harness: "claude".into(),
             state: "running".into(),
@@ -239,6 +239,6 @@ async fn a_bare_session_id_goes_to_the_hub_as_that_id() {
     let to = recipient_in(&hub, id);
     assert_eq!(
         (to.session_id.as_deref(), to.name, to.host.as_deref()),
-        (Some(id), None, Some("gcp-codex-lane-10"))
+        (Some(id), None, Some("lane-host-b"))
     );
 }

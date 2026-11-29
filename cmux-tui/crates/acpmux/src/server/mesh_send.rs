@@ -53,7 +53,7 @@ fn recipient(target: &str) -> Target {
     // goes as that id: the hub matches `name` only against names (cmux-platform `Core.ts`
     // `resolveTarget`), so the id sent as a name matched nothing and came back
     // `mesh.unknown_recipient` for a session `ls` showed running (2026-11-29, leo-relay's send to
-    // gcp-codex-lane-10's 01a223d7-..., dead letter 01a225be-...). `send_check::bare_id`
+    // lane-host-b's 01a223d7-..., dead letter 01a225be-...). `send_check::bare_id`
     // qualifies it to `HOST/ID` only when the hub's book answers within its wait; this holds
     // when it does not.
     if uuid::Uuid::try_parse(target).is_ok() {

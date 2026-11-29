@@ -81,7 +81,7 @@ pub(crate) fn asked_as(to: &crate::mesh::Target) -> String {
 /// - listed under another address: an address form the hub did not resolve, never an ownership
 ///   change, and the notice names the address that is listed. "Find who holds it now" there
 ///   loops: `acpmux ls` already showed it running (2026-11-29, leo-relay's two bounces to
-///   gcp-codex-lane-10's session, by its bare id and by an inbox's `NAME (label: NAME)`);
+///   lane-host-b's session, by its bare id and by an inbox's `NAME (label: NAME)`);
 /// - listed under the same address: the lists and the hub disagree (a heartbeat behind);
 /// - listed nowhere: it may have stopped, moved or been renamed, and finding it is the step.
 ///

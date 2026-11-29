@@ -31,7 +31,7 @@ fn a_dead_letter_names_the_target_the_reason_and_the_text() {
 fn an_unknown_recipient_bounce_tells_an_address_form_from_a_session_gone() {
     let reason = "the mesh hub refused it: the hub answered 404 mesh.unknown_recipient";
     let id = "01a223d7-32c8-764b-80b7-10ac52096b06";
-    let listed = format!("gcp-codex-lane-10/{id}");
+    let listed = format!("lane-host-b/{id}");
     let asked = crate::mesh::Target { name: Some(id.into()), ..Default::default() };
     let text = advice(reason, id, Some(&asked), Some(&listed));
     assert!(text.contains(&format!("asked by name `{id}`")), "{text}");
@@ -63,7 +63,7 @@ fn a_bounced_target_reads_as_the_hub_row_it_names() {
     let book = crate::mesh::AddressBook {
         daemons: vec![crate::mesh::BookDaemon {
             daemon_id: "d-b".into(),
-            host: "gcp-codex-lane-10".into(),
+            host: "lane-host-b".into(),
             user: "person-1".into(),
             last_seen_at: 5,
             ..Default::default()
@@ -71,7 +71,7 @@ fn a_bounced_target_reads_as_the_hub_row_it_names() {
         sessions: vec![crate::mesh::BookSession {
             name: "start-matrix".into(),
             session_id: id.into(),
-            host: "gcp-codex-lane-10".into(),
+            host: "lane-host-b".into(),
             daemon_id: "d-b".into(),
             harness: "claude".into(),
             state: "running".into(),
@@ -79,10 +79,10 @@ fn a_bounced_target_reads_as_the_hub_row_it_names() {
         }],
     };
     hub.apply_mesh_book(book, "person-1", Some("d-a"));
-    let listed = Some(format!("gcp-codex-lane-10/{id}"));
+    let listed = Some(format!("lane-host-b/{id}"));
     assert_eq!(hub.listed_as(id), listed);
-    assert_eq!(hub.listed_as("gcp-codex-lane-10/start-matrix"), listed);
-    let shown = "gcp-codex-lane-10/start-matrix (label: gcp-codex-lane-10/start-matrix)";
+    assert_eq!(hub.listed_as("lane-host-b/start-matrix"), listed);
+    let shown = "lane-host-b/start-matrix (label: lane-host-b/start-matrix)";
     assert_eq!(hub.listed_as(shown), listed);
-    assert_eq!(hub.listed_as("gcp-codex-lane-10/nobody"), None);
+    assert_eq!(hub.listed_as("lane-host-b/nobody"), None);
 }

@@ -769,7 +769,7 @@ fn display_sender(sender: &Value, fallback: &str) -> String {
 /// The address an authenticated sender's shown name decorates: `HOST/NAME (label: L)` is this
 /// daemon's text around the session's address (`display_sender_name`), never a part of it, and
 /// an agent that replies to the name its inbox showed sends to that whole string (2026-11-29,
-/// leo-relay's reply to `gcp-codex-lane-10/... (label: ...)` bounced `mesh.unknown_recipient`).
+/// leo-relay's reply to `lane-host-b/... (label: ...)` bounced `mesh.unknown_recipient`).
 /// None when `shown` carries no such suffix. A self-declared label is never mapped: it is no
 /// address this daemon vouched for.
 pub(crate) fn address_of_shown(shown: &str) -> Option<&str> {

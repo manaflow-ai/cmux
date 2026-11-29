@@ -703,10 +703,10 @@ async fn a_flapping_hub_gate_wakes_each_delivery_once_per_back_off_not_per_flap(
 }
 
 /// The listed id and name of a hub-listed session on a machine with no peer link here, as
-/// `acpmux ls` printed them on 2026-11-29 (`gcp-codex-lane-10`'s start-matrix lane).
+/// `acpmux ls` printed them on 2026-11-29 (`lane-host-b`'s start-matrix lane).
 const LS_ID: &str = "01a223d7-32c8-764b-80b7-10ac52096b06";
-const LS_HOST: &str = "gcp-codex-lane-10";
-const LS_NAME: &str = "pursuit-goals-cloud-start-matrix-phone-sta";
+const LS_HOST: &str = "lane-host-b";
+const LS_NAME: &str = "start-matrix-phone";
 
 fn ls_listed_hub() -> (Arc<Hub>, Arc<StubHub>) {
     setup(StubHub { live: vec![(LS_ID, LS_NAME, LS_HOST)], ..StubHub::default() })
