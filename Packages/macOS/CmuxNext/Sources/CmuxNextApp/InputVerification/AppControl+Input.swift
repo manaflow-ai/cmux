@@ -15,6 +15,9 @@ extension AppControl {
     /// `debug.mouse`: synthesized mouse input for one of this process's windows (`DebugMouse`). Its body posts events,
     /// which run after its frame as a person's do, and moves the synthesized pointer: it leaves the control snapshot
     /// fresh, so a drag bench's request per frame maps no topology (RESIZE MAIN BUDGET).
+    /// A DEBUG fixture call's params as JSON, encoded off the main actor.
+    nonisolated static func fixtureJSON(_ params: some Encodable) -> Data? { try? JSONEncoder().encode(params) }
+
     static func debugMouseMethod(_ services: AppServices) -> ControlMethod {
         ControlMethod.mainActor("debug.mouse") { [weak services] call in
             guard let services else { return .value(.null) }
@@ -63,9 +66,9 @@ extension AppControl {
                 return await DebugHomeAPI.handle(call.params, services: services)
             }.withDeadline(.fixed(.seconds(30))),
             .mainActor("debug.home.sidebar_fixture") { [weak services] call in .value(services.map { DebugHomeSidebarFixture.handle(call.params, services: $0) } ?? .null) },
-            .mainActor("debug.scale_fixture") { [weak services] call in .value(JSONValue(foundation: SidebarScaleFixture.handle(json: (try? JSONEncoder().encode(call.params)) ?? Data(), localHost: services?.agentTabs.localHost, workspaces: services?.daemon.store.workspaces ?? [])) ?? .null) }, // main-actor-ok: DEBUG bench fixture (scripts/cmux-next/scale-fixture-bench.py)
+            .mainActor("debug.scale_fixture") { [weak services] call in .value(JSONValue(foundation: SidebarScaleFixture.handle(json: Self.fixtureJSON(call.params) ?? Data(), localHost: services?.agentTabs.localHost, workspaces: services?.daemon.store.workspaces ?? [])) ?? .null) }, // DEBUG bench fixture (scripts/cmux-next/scale-fixture-bench.py)
             // Fixture Chief subagents under the sidebar's top Chief row (captures of their rows).
-            .mainActor("debug.chief.subagent_fixture") { call in .value(.number(Double((try? AgentLaneStore.chief.applyDebugChiefSubagents(json: JSONEncoder().encode(call.params))) ?? -1))) }, // main-actor-ok: DEBUG fixture params, a few rows
+            .mainActor("debug.chief.subagent_fixture") { call in .value(.number(Double(Self.fixtureJSON(call.params).flatMap { try? AgentLaneStore.chief.applyDebugChiefSubagents(json: $0) } ?? -1))) }, // DEBUG fixture params, a few rows
             .mainActor("debug.tab_drag") { [weak services] _ in .value(services.map { DebugTabDrag.report(services: $0) } ?? .null) },
         ])
         #endif

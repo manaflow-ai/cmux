@@ -21,12 +21,14 @@ public struct SidebarScaleFixture {
     public init() {}
     static let prefix = "scale-fixture-", childrenPrefix = "scale-fixture-kids-"
 
-    private struct Params: Decodable { var chiefs: Int?, sessions: [String]?, tick: Int?, clear: Bool? }
+    private nonisolated struct Params: Decodable { var chiefs: Int?, sessions: [String]?, tick: Int?, clear: Bool? }
+
+    /// The bench step's params, decoded off the main actor.
+    nonisolated private static func params(_ json: Data) -> Params { (try? JSONDecoder().decode(Params.self, from: json)) ?? Params() }
 
     public static func handle(json: Data, localHost: String?, workspaces: [WorkspaceModel],
                               lanes store: AgentLaneStore = .shared, turns: AgentTurnStateStore = .shared) -> [String: Any] {
-        // main-actor-ok: a DEBUG bench fixture's params, once per bench step.
-        let params = (try? JSONDecoder().decode(Params.self, from: json)) ?? Params()
+        let params = Self.params(json)
         // The sidebar takes a chat as this Mac's when its host is the turn store's local host (set
         // when the lane watch starts; a bench launch may run none).
         if turns.localHost == nil { turns.localHost = localHost }
