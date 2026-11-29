@@ -223,7 +223,18 @@ def gate(record: dict | None, suite: str) -> tuple[str, str]:
     if record is None:
         return "pending", f"Waiting for the {suite} proof at this head: run `cmux ios verify`"
     if record["verdict"] != "pass":
-        failed = [r["name"] for r in record["runs"] if r.get("result") in ("fail", "error")]
+        failed = [r["name"] for r in record["runs"] if r.get("result") == "fail"]
+        not_run = [r for r in record["runs"] if r.get("result") == "error"]
+        changed = (record.get("visual") or {}).get("unjustified") or []
+        if not_run and not failed and not changed:
+            # A step that never ran says so: an `error` the rerun clears, not a test red to chase (cmux#65607).
+            # A status description holds 140 characters and the gate job prefixes "Build passed; ": the reason
+            # gives way, the next step stays.
+            head, tail = f"{suite} proof at this head did not run (", "); rerun `cmux ios verify`"
+            why = "; ".join(f"{r['name']}: {r.get('reason') or 'not placed'}" for r in not_run)
+            room = 140 - len("Build passed; ") - len(head) - len(tail)
+            return "error", head + (why if len(why) <= room else why[:room - 3] + "...") + tail
+        failed += [r["name"] for r in not_run]
         return "failure", f"{suite} proof at this head failed: {', '.join(failed) or 'see the record'}"
     took = (record.get("timing") or {}).get("push_to_proof_s")
     flows = (record.get("selection") or {}).get("flows") or []

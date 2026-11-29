@@ -51,7 +51,9 @@ pub fn apply(root: &Path, options: &Options, apply: &ApplyOptions) -> Applied {
             match check(root, options, apply, item) {
                 Err(why) => kept.push(Kept { path: item.path.clone(), why }),
                 Ok(is_dir) => {
-                    let gone = if is_dir {
+                    let gone = if item.why == Why::EndedWorktree {
+                        crate::paused_clean_worktrees::remove(root, &item.path)
+                    } else if is_dir {
                         std::fs::remove_dir_all(&item.path)
                     } else {
                         std::fs::remove_file(&item.path)
@@ -85,6 +87,10 @@ fn check(
         Why::StaleCache => {
             options.cache_roots.iter().any(|c| item.path.starts_with(c) && item.path != *c)
         }
+        Why::EndedWorktree => {
+            crate::paused_clean_worktrees::recheck(root, options, &item.path)?;
+            true
+        }
     };
     if !inside {
         return Err("outside the folders it was planned in".to_owned());
@@ -109,13 +115,17 @@ fn notice(removed: &[Item], freed: u64, plan: &Plan) -> Option<String> {
         return None;
     }
     let builds = removed.iter().filter(|i| i.why == Why::BuildOutput).count();
-    let caches = removed.len() - builds;
+    let caches = removed.iter().filter(|i| i.why == Why::StaleCache).count();
+    let worktrees = removed.iter().filter(|i| i.why == Why::EndedWorktree).count();
     let mut parts = Vec::new();
     if builds > 0 {
         parts.push(count(builds, "build folder", "build folders"));
     }
     if caches > 0 {
         parts.push(count(caches, "cache unused for a week", "caches unused for a week"));
+    }
+    if worktrees > 0 {
+        parts.push(count(worktrees, "unused worktree", "unused worktrees"));
     }
     let mut line = format!(
         "Auto-clean freed {} on the paused disk ({}); the checkout was not touched.",

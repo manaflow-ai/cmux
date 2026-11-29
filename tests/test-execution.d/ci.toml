@@ -215,6 +215,11 @@ path = "tests/test_ci_daemon_pr_member_steps.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_db_expand_contract.py"
+lane = "manual"
+reason = "Fast gates run db_expand_contract.py on every PR; this is its own unit test. Run it yourself: python3 -m unittest tests/test_ci_db_expand_contract.py (seconds)"
+
+[[test]]
 path = "tests/test_ci_degenerate_lab_once_a_day.py"
 lane = "linux-guard"
 
@@ -331,6 +336,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_fleet_vs_base.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_fleet_waits_fit_the_job.py"
 lane = "linux-guard"
 
 [[test]]
@@ -467,6 +476,10 @@ path = "tests/test_ci_hot_verify_posts_proof_record.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_hot_verify_record_post_token.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_hourly_full_tier.py"
 lane = "linux-guard"
 
@@ -477,6 +490,10 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_ci_ios_conventions_diff.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_fast_cold_mac.py"
 lane = "linux-guard"
 
 [[test]]
@@ -524,6 +541,11 @@ path = "tests/test_ci_ios_verify_queue_park.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_ios_verify_slim_refused.py"
+lane = "manual"
+reason = "No new CI tests (Lawrence 2026-10-23, AGENTS.md:214). Run python3 tests/test_ci_ios_verify_slim_refused.py after changing run_step or the slim words in scripts/ci/ios_verify.py (seconds, no build)."
+
+[[test]]
 path = "tests/test_ci_job_inputs.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23, AGENTS.md:214). Checks that every pull-request job declares its inputs (a router map or scripts/ci/job-inputs-always.json) via scripts/ci/job_inputs.py; run python3 tests/test_ci_job_inputs.py yourself after changing job_inputs.py, job-inputs-always.json or a router map (seconds, no build)."
@@ -550,6 +572,11 @@ path = "tests/test_ci_label_events_skip_full_ci.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_staging_journey_builds_bounded.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_staging_journey_builds_bounded.py"
+
+[[test]]
 path = "tests/test_ci_label_has_provider.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23). Every runs-on label, runners.json member and FLEET_LINUX / runner-label constant maps to a provider in tests/ci_label_providers.json, and no provider of ours runs on Blacksmith (the 2026-11-19 cmux-fleet-linux-x64 outage). Run python3 tests/test_ci_label_has_provider.py yourself after adding a runner label or moving a provider (about 7 s, no build)."
@@ -570,10 +597,6 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 [[test]]
 
 path = "tests/test_ci_layout_reducer_warm_target.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_ios_fast_cold_mac.py"
 lane = "linux-guard"
 
 [[test]]
@@ -843,6 +866,10 @@ path = "tests/test_ci_piece_swap.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_pool_checkout_keyed_by_sparse.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_pool_checkout_reuse_sparse.py"
 lane = "linux-guard"
 
@@ -1057,6 +1084,10 @@ reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Fails when a
 
 [[test]]
 path = "tests/test_ci_reload_build_cache_keys.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_reload_build_no_cold_wait.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1406,7 +1437,23 @@ path = "tests/test_ci_tree_result.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tui_clippy_pool_warm.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_clippy_red_skips_ratchet.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_darwin_on_linux_fat_runner.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_tui_build_first_attempt_cap.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_fat_legs_never_one_shot.py"
 lane = "linux-guard"
 
 [[test]]

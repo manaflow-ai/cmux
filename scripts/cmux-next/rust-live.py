@@ -474,6 +474,10 @@ PROFILE = os.environ.get("CMUX_RUST_LIVE_PROFILE") or "dev"
 # CMUX_RUST_LIVE_CODEGEN_UNITS="" leaves the profile's own.
 CODEGEN_UNITS = os.environ.get("CMUX_RUST_LIVE_CODEGEN_UNITS", "1024")
 EDITED_CRATES = ("cmux-tui-core", "cmux-tui")
+# More `cargo --config` values for this build only, `;`-separated (CMUX_RUST_LIVE_CARGO_CONFIG), e.g.
+# `profile.dev.package."*".opt-level="s"`: how scripts/measure/dev-loop/daemon_ab.sh tries a build setting
+# against the daemon_restart loop before it becomes a default. Unset: nothing changes.
+EXTRA_CONFIG = [c.strip() for c in os.environ.get("CMUX_RUST_LIVE_CARGO_CONFIG", "").split(";") if c.strip()]
 
 
 def cargo_args(daemons: list[str], target: str | None) -> list[str]:
@@ -481,6 +485,8 @@ def cargo_args(daemons: list[str], target: str | None) -> list[str]:
     if CODEGEN_UNITS:
         for crate in EDITED_CRATES:
             argv += ["--config", f'profile.{PROFILE}.package."{crate}".codegen-units={int(CODEGEN_UNITS)}']
+    for value in EXTRA_CONFIG:
+        argv += ["--config", value]
     if target:
         argv += ["--target", target]
     for package in daemons:
