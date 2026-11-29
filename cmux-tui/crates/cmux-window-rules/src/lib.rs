@@ -74,6 +74,8 @@
 //! - [`onboarding_first_run`]: the first run's project scan ranking and
 //!   folder rules, the Set Up card's launch route and Chief form, the
 //!   Opacity slider's step and the classic migration's next step.
+//! - [`naming`]: the names a workspace takes (from a moved tab, its front
+//!   tab while no one named it, Name from Activity's prompt and reply).
 //! - [`onboarding_steps`]: the onboarding window's Computer Use step (which
 //!   permission is next, what Allow does, when the step is done) and its
 //!   Agents step (which agents list, sign-in and install marks).
@@ -104,6 +106,7 @@ pub mod history;
 pub mod keybind_route;
 pub mod launch;
 pub mod launch_recovery;
+pub mod naming;
 pub mod notification_notices;
 pub mod notification_policy;
 pub mod notification_rings;
