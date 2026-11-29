@@ -178,6 +178,14 @@ final class KnownDaemonChannel: LinkChannel, @unchecked Sendable {
 
     func bumpRevision() { lock.withLock { revision += 1 } }
 
+    /// An event line (a title, a tree delta), in order with the replies.
+    func emit(_ line: String) {
+        lock.withLock {
+            guard !closed else { return }
+            deliver(Data((line + "\n").utf8))
+        }
+    }
+
     func send(_ data: Data) async throws {
         for line in data.split(separator: 0x0A) {
             guard let request = try JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
@@ -253,12 +261,17 @@ final class KnownDaemonChannel: LinkChannel, @unchecked Sendable {
                 bytes += data.count
                 if !body.contains(#""unchanged":true"#) { lastWholeBytes = data.count }
             }
-            if let waiter {
-                self.waiter = nil
-                waiter.resume(returning: data)
-            } else {
-                inbox.append(data)
-            }
+            deliver(data)
+        }
+    }
+
+    /// Hands `data` to the waiting read, else queues it. The lock is held.
+    private func deliver(_ data: Data) {
+        if let waiter {
+            self.waiter = nil
+            waiter.resume(returning: data)
+        } else {
+            inbox.append(data)
         }
     }
 }
