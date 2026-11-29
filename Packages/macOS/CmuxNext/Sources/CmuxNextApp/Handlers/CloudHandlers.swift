@@ -52,8 +52,9 @@ enum CloudHandlers {
 
     /// ``bind(_:_:reason:_:)`` for a Cloud action: a run naming a machine the app does not hold yet is
     /// confirmed by the machine's own record before it is refused, then runs again (``confirmingRun``).
+    /// `gone`: the refusal when the record says no Cloud machine has the id (default unknownMachine).
     static func bind(_ id: ActionID, _ registry: ActionRegistry, _ context: AppActionContext, reason: @escaping @MainActor () -> String?,
-                     _ body: @escaping @MainActor (ActionInvocation) throws -> Void) {
+                     gone: (@MainActor (String) -> String)? = nil, _ body: @escaping @MainActor (ActionInvocation) throws -> Void) {
         // action-wait-allow: a run naming a machine the app holds is the plain bind's; only a miss waits, on the network
         // (the first list, then the machine's record): nothing local can say whether that machine exists.
         registry.bind(id, unavailable: reason, invoke: { [weak registry, weak cloud = context.services.cloud] invocation in
@@ -64,7 +65,7 @@ enum CloudHandlers {
                 guard let registry else { return }
                 // The miss is this run's own (cleared before the body): a machine target, or a `machine` argument a handler checked.
                 guard let missed, (error as? ActionFailure)?.isNotFound == true else { return registry.refuse(thrown: error) }
-                registry.settle(confirmingRun(missed, registry, context, body: body, invocation), of: id, invocation)
+                registry.settle(confirmingRun(missed, registry, context, gone: gone, body: body, invocation), of: id, invocation)
             }
         })
     }
@@ -75,9 +76,9 @@ enum CloudHandlers {
     /// 06:26Z). So before refusing `id` this waits for the first list, then reads the machine's own record
     /// (``CloudService/confirmRecord(_:)``): only a platform not_found or a destroyed record answers
     /// unknownMachine, and a machine it finds runs `body` again (a refusal of that second run is the run's).
-    static func confirmingRun(_ id: String, _ registry: ActionRegistry, _ context: AppActionContext,
+    static func confirmingRun(_ id: String, _ registry: ActionRegistry, _ context: AppActionContext, gone: (@MainActor (String) -> String)? = nil,
                               body: @escaping @MainActor (ActionInvocation) throws -> Void, _ invocation: ActionInvocation) -> ActionEffect {
-        let unknown = ActionWorkFailure(refusal: .notFound, reason: CloudStrings.unknownMachine(id))
+        let unknown = ActionWorkFailure(refusal: .notFound, reason: gone?(id) ?? CloudStrings.unknownMachine(id))
         let services = context.services, cloud = services.cloud
         let holds = { services.machines.session(id) != nil || services.machines.cloud.contains { $0.daemon.identity?.machineResourceID?.rawValue == id } }
         return registry.trackedWorkEffect(cancellationFailure: unknown, authorize: {

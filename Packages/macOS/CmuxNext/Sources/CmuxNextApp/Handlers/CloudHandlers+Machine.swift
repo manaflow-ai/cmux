@@ -257,7 +257,10 @@ extension CloudHandlers {
             }
         }
         // Not only for Cloud: an own machine needs no sign-in (deliverSecrets checks it for a Cloud machine).
-        bind("cloudDeliverSecrets", registry, context, reason: { nil }) { invocation in try deliverSecrets(invocation, context) }
+        // An id no Cloud machine has is an own machine (an acpmux peer) named without `--names`: say that, as before.
+        bind("cloudDeliverSecrets", registry, context, reason: { nil }, gone: { _ in CloudStrings.secretNamesRequired }) { invocation in
+            try deliverSecrets(invocation, context)
+        }
         // One chat only, in acpmux's memory (CloudHandlers+ChatSecrets); no sign-in, this Mac's own daemon.
         bind("agentPane.deliverSecrets", registry, context, reason: { nil }) { invocation in try deliverSecretsToChat(invocation, context) }
         bind("palette.cloud.status", registry, context, reason: reason) { invocation in
