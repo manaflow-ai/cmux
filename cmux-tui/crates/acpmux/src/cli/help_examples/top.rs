@@ -123,7 +123,10 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
     (
         "care paused-clean",
         &[
-            ("Print what a paused machine's clean would remove", "acpmux care paused-clean ~/src/app"),
+            (
+                "Print what a paused machine's clean would remove",
+                "acpmux care paused-clean ~/src/app",
+            ),
             (
                 "Remove it, with week-old npm cache entries too",
                 "acpmux care paused-clean ~/src/app --cache ~/.npm/_cacache --apply",

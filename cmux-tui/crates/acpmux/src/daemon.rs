@@ -925,7 +925,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         if !cloned {
             crate::server::outbox::resume(&hub, pending);
         }
-        hub.watches.open(&home().join("watches.json"));
+        hub.watches_and_lane_links_open(&home());
     }
     hub.start_watches();
     // A fleet hold that lifts thaws its chats (`hub/session_hold.rs`).
