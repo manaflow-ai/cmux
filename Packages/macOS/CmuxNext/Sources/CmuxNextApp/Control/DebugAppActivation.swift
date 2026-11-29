@@ -6,11 +6,10 @@ import CmuxNextSettings
 /// `debug.app_activation {active: bool}` (DEBUG builds): what the app sees
 /// when it resigns or becomes active, without activating it (a
 /// `CMUX_NEXT_NO_ACTIVATE=1` run never takes the display). Resign posts
-/// `willResignActive`, orders out every visible panel with
-/// `hidesOnDeactivate` (the palette) and posts `didResignActive`; become
-/// active posts `willBecomeActive`, shows those panels again (a child panel
-/// goes back onto its parent window, as AppKit keeps it there) and posts
-/// `didBecomeActive`, so every observer of the app's activation runs as on
+/// `willResignActive`, orders out every visible panel that hides with the app
+/// (the palette; `visiblePanelsThatHideWithTheApp`), posts `didResignActive`; become
+/// active posts `willBecomeActive`, shows those panels again (a child panel goes back onto its
+/// parent window, as AppKit keeps it there) and posts `didBecomeActive`, so every observer runs as on
 /// a real Cmd-Tab back. `NSApp.isActive` stays false: a panel shown again
 /// still does not take the keys. Refused while the app is really active, so
 /// the synthetic notifications never reach the no-activate keyboard guard's
@@ -58,7 +57,7 @@ enum DebugAppActivation {
             center.post(name: NSWindow.didResignKeyNotification, object: window)
             center.post(name: NSWindow.didResignMainNotification, object: window)
         }
-        let panels = app.windows.filter { (($0 as? NSPanel)?.hidesOnDeactivate == true || ($0 as? ActiveAppKeyPanel)?.hidesWithApp == true) && $0.isVisible }
+        let panels = app.visiblePanelsThatHideWithTheApp
         hiddenPanels = panels.map { Hidden(panel: $0, parent: $0.parent) }
         for panel in panels { panel.orderOut(nil) }
         center.post(name: NSApplication.didResignActiveNotification, object: app)
