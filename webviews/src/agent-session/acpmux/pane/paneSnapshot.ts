@@ -1149,7 +1149,9 @@ export function paneSnapshotEffect({
         tab?: unknown;
       };
       const answered = await (
-        early ? (early.ready as Promise<Answered>) : callNative<Answered>("ready", asksReconnect ? { reconnect: true } : {})
+        early
+          ? (early.ready as Promise<Answered>)
+          : callNative<Answered>("ready", asksReconnect ? { reconnect: true } : {})
       )
         // The host cleared its toast box for this handshake: it hears the mounted composer's again.
         .finally(resendToastAvoidance);

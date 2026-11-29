@@ -24,7 +24,7 @@ type ConnectArgs = Parameters<Connect>;
 type Listener = ConnectArgs[1];
 type Snapshot = Parameters<Listener>[0];
 type OnLost = NonNullable<ConnectArgs[2]>;
-type HiddenTurnListener = NonNullable<ConnectArgs[8]>;
+type HiddenTurnListener = NonNullable<ConnectArgs[7]>;
 
 /// What the early start needs of the page, replaceable in a test.
 export type EarlyClientDeps = {
@@ -40,7 +40,8 @@ export type EarlyClientDeps = {
 };
 
 const pageDeps: EarlyClientDeps = {
-  waits: earlyReadyWaits,
+  // A page that answers `ready` itself (callNative.ts `cmuxAcpmuxActions`) has no boot handshake to take.
+  waits: () => !window.cmuxAcpmuxActions?.ready && earlyReadyWaits(),
   ready: () => postNative<unknown>("ready", {}),
   connect: (...args) => AcpmuxDirectClient.connect(...args),
   openSocket: () => new BridgeSocket() as unknown as WebSocket,
@@ -68,6 +69,8 @@ type Started = {
   listener?: Listener;
   onLost?: OnLost;
   hidden?: HiddenTurnListener;
+  /// Hidden turns given before a listener was there, in order.
+  heldHidden: Parameters<HiddenTurnListener>[0][];
   /// The newest snapshot given before a listener was there.
   held?: Snapshot;
   lost: boolean;
@@ -113,7 +116,14 @@ function keepFor(start: Started, ms: number): void {
 /// script did not ask for, or one that started already.
 export function startEarlyClient(deps: EarlyClientDeps = pageDeps): void {
   if (started || !deps.waits()) return;
-  const start: Started = { ready: deps.ready(), lost: false, adopted: false, closed: false, taken: false };
+  const start: Started = {
+    ready: deps.ready(),
+    heldHidden: [],
+    lost: false,
+    adopted: false,
+    closed: false,
+    taken: false,
+  };
   started = start;
   keepFor(start, deps.keepMs);
   void start.ready.then(
@@ -125,7 +135,10 @@ export function startEarlyClient(deps: EarlyClientDeps = pageDeps): void {
       const rewind = (host as { cloudTurnRewind?: unknown }).cloudTurnRewind;
       const hidden: HiddenTurnListener | undefined =
         Array.isArray(rewind) && rewind.every((id) => typeof id === "string")
-          ? (state) => start.hidden?.(state)
+          ? (state) => {
+              if (start.hidden) start.hidden(state);
+              else start.heldHidden.push(state);
+            }
           : undefined;
       start.connected = deps.connect(
         host,
@@ -173,6 +186,7 @@ export function takeEarlyHandshake(): EarlyHandshake | undefined {
           const held = start.held;
           start.held = undefined;
           if (held) listener(held);
+          if (hidden) for (const state of start.heldHidden.splice(0)) hidden(state);
           return connected;
         },
       };
