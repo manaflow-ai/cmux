@@ -6,7 +6,8 @@ import Foundation
 
 /// What an agent chat tab reads as before the user names it: the tab strip and Home's
 /// Your agents both show it.
-public enum AgentChatTabTitle {
+public struct AgentChatTabTitle {
+    public init() {}
     /// The title of the chat `ref` shows, else the name of the workspace it is in
     /// (`workspaceName`: a Chief names each subagent's workspace after its task), else "Agent".
     @MainActor public static func untitled(_ ref: AgentSessionRef?, workspaceName: String? = nil,
