@@ -125,7 +125,7 @@ export const MOCK_AUTOCLOUD_TEMPLATES: AutocloudTemplate[] = [
   {
     id: "labeled-issue",
     title: "When an issue is labeled autofix, start an agent and open a PR",
-    summary: "An agent works on the issue and opens a pull request.",
+    summary: "An agent works on an autofix-labeled issue and opens a PR.",
     spec: {
       name: "Fix issues labeled autofix",
       trigger: { type: "github", events: ["issue_labeled"], repository: "" },
