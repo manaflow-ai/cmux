@@ -222,6 +222,9 @@ test("a pause held shows a gap of the hold since the arm; run 46176743563 cycle 
   expect(pauseHeld(short, null, 4_500)).toBe("");
   // With the clock offset and wake_at: where the gap sat against the start (guest = runner + offset).
   expect(pauseHeld(short, armedAt, 4_500, { offset: 500, wakeAt: armedAt + 3_000 })).toContain("stopped -1612 and resumed -500 ms from wake_at");
+  // Run 46208581520 (120 s hold): the guest ran again 3.4 s after it stopped; the probe names the flow that got data then.
+  const woken = JSON.stringify({ resumed_wall: armedAt + 3_000, wall_gap: 3_362, woke_by: [{ peer: "10.0.0.1:443", proc: 'users:(("cmuxd",pid=7,fd=9))', rcv_after_resume_ms: -40 }] });
+  expect(pauseHeld(woken, armedAt, 119_500)).toContain('data in at the resume: 10.0.0.1:443 users:(("cmuxd",pid=7,fd=9)) -40 ms');
 });
 
 test("no-wake cycles do not count toward the failure streak; a long run of them still stops", () => {

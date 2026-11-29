@@ -338,6 +338,36 @@ def setup(directory, binary, nethost, netport):
     return 0 if "error" not in dry else 1
 
 
+
+def woke_by(resumed_wall, limit=6):
+    """TCP connections that received data near the resume (ss lastrcv), closest to it first: the inbound flow that woke a
+    paused VM. A Freestyle VM wakes on any inbound packet, even one the firewall drops (cmux-platform
+    docs/vm-mesh/DESIGN.md Q13), so a machine that reads paused can run again within seconds of the pause."""
+    _, out, _ = sh(["ss", "-H", "-tnpi"], timeout=3)
+    age = now_ms() - resumed_wall
+    rows, head = [], None
+    for line in (out or "").splitlines():
+        if not line.startswith((" ", "\t")):
+            head = line.split()
+            continue
+        if not head or len(head) < 5:
+            continue
+        rcv = None
+        for tok in line.split():
+            if tok.startswith("lastrcv:"):
+                try:
+                    rcv = int(tok[8:])
+                except ValueError:
+                    rcv = None
+        if rcv is None or rcv > age + 2000:
+            continue
+        proc = head[5] if len(head) > 5 else ""
+        rows.append({"state": head[0], "local": head[3], "peer": head[4], "proc": proc[:80], "rcv_after_resume_ms": int(age - rcv)})
+        head = None
+    rows.sort(key=lambda r: abs(r["rcv_after_resume_ms"]))
+    return rows[:limit]
+
+
 def run(directory):
     with open(os.path.join(directory, "config.json")) as f:
         cfg = json.load(f)
@@ -350,6 +380,10 @@ def run(directory):
         dw, dm = w - lw, m - lm
         if dw > 1000 or dm > 1000 or abs(dw - dm) > 500:
             gap = {"prev_wall": lw, "resumed_wall": w, "wall_gap": dw, "mono_gap": dm}
+            try:
+                gap["woke_by"] = woke_by(w)
+            except Exception as e:
+                gap["woke_by_error"] = str(e)[:200]
             arm = None
             try:
                 with open(arm_path) as f:
