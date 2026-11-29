@@ -52,7 +52,8 @@ What stays warm under --state:
   swift/         a worktree of it holding Prototypes/UiLayerHost's `.build` (the UI shell, cmux-ui-layer): a changed
                  file in a shell module is an incremental `swift build` (5.8 s in the ui-shell ceiling run), never
                  the app. The same warm `.build` holds the heavy modules' scene hosts (HEAVY_SCENES: cmux-ui-home
-                 for CmuxNextHomeEngine), each built only for a push to its module
+                 for CmuxNextHomeEngine, cmux-ui-agentpane, -screen, -browser and -layout for the view modules),
+                 each built only for a push to its module
   web/           a worktree of it with webviews' node_modules and the live gallery (`bun run gallery:dev`, vite with
                  hot reload) running over it: a checkout of another commit is picked up by the dev server's watcher,
                  so a web look is a checkout plus a headless shot (ui-preview-shoot.mjs), no gallery build
@@ -124,34 +125,55 @@ SHELL_PACKAGE = "Prototypes/UiLayerHost"
 SHELL_PRODUCT = "cmux-ui-layer"
 # The shell's scenes (UiShellShoot.swift scenes()) by the module whose views each draws. A module the scenes all
 # lean on (the design system, its tokens and icons) shoots them all. Other modules the shell links (Settings, Compat,
-# the preview leaf) draw in no scene: a change there has nothing to show here.
-SHELL_SCENES = ("tabs", "sidebar-states", "all-themes", "keycaps")
+# the preview leaf) draw in no scene: a change there has nothing to show here. `sidebar` and `updated-card` are the
+# real SidebarView over a fixed model (UiShellSidebarScene.swift), `toasts` the Toast Playground. Each scene's
+# variants (`--variant`) and both looks (`--appearance light,dark`) are `cmux-ui-layer --list`'s and
+# scripts/ci/ui-shell-shoot.sh's; scripts/cmux-next/check-ui-shell-scenes.py holds these tables to the hosts.
+SHELL_SCENES = ("tabs", "sidebar-states", "all-themes", "keycaps", "sidebar", "updated-card", "toasts")
 # The heavy modules' scenes, by the UiLayerHost product that draws them. Each host links one heavy module (and what it
 # needs), so a push to it is that module's incremental build plus the host's link, on the warm .build the leaf shell
 # shares (ui-preview-heavy-rebuild.sh, one-module rebuilds: a per-module build 7.0 s median for AgentPane, the app
-# library 31.2 s), and a leaf push never builds them. AgentPane draws in WKWebView: its looks are the web gallery's.
+# library 31.2 s), and a leaf push never builds them. AgentPane's chat is a web page (the web gallery's looks); its
+# scene draws the pane's native parts (Session Info, the act-as-me card). Each view module's scene is a DEBUG enum in
+# the module (LayoutUiScene, BrowserUiScene, AgentPaneUiScene, MacScreenUiScene), so any file in it, logic or view,
+# gets a before and after of the module's real views.
 # CmuxNextApp has no public view to draw, and a scene hook there grows the App (the arch ratchet's app_lines row):
 # it stays needs_build until a playground of its own moves out to a domain package.
 HEAVY_SCENES = {
     "chief-teleport": "cmux-ui-home",  # CmuxNextHomeEngine: ChiefTeleportPlayground
+    "agentpane-native": "cmux-ui-agentpane",  # CmuxNextAgentPane: AgentPaneUiScene
+    "mac-screen-home": "cmux-ui-screen",  # CmuxNextMacScreen: MacScreenUiScene
+    "browser-chrome": "cmux-ui-browser",  # CmuxNextBrowser: BrowserUiScene
+    "layout-columns": "cmux-ui-layout",  # CmuxNextLayout: LayoutUiScene
     "density-overlay": "cmux-ui-settings",  # CmuxNextSettingsWindow: DensityOverlayPlaygroundWindow
     "env-secrets": "cmux-ui-cloud",  # CmuxNextCloudUI: EnvSecretsPlayground
 }
-HEAVY_HOST_SOURCES = {"UiHomeHost": ("chief-teleport",), "UiSettingsHost": ("density-overlay",),
-                      "UiCloudHost": ("env-secrets",)}
+HEAVY_HOST_SOURCES = {
+    "UiHomeHost": ("chief-teleport",),
+    "UiAgentPaneHost": ("agentpane-native",),
+    "UiScreenHost": ("mac-screen-home",),
+    "UiBrowserHost": ("browser-chrome",),
+    "UiLayoutHost": ("layout-columns",),
+    "UiSettingsHost": ("density-overlay",),
+    "UiCloudHost": ("env-secrets",),
+}
 ALL_SWIFT_SCENES = SHELL_SCENES + tuple(HEAVY_SCENES)
 SWIFT_SCENES = {
     "CmuxNextTabs": ("tabs",),
-    "CmuxNextSidebar": ("sidebar-states",),
+    "CmuxNextSidebar": ("sidebar-states", "sidebar", "updated-card"),
     "CmuxNextDesign": SHELL_SCENES,
     "CmuxNextDesignTokens": SHELL_SCENES,
     "CmuxNextIcons": SHELL_SCENES,
     "CmuxNextHomeEngine": ("chief-teleport",),
+    "CmuxNextAgentPane": ("agentpane-native",),
+    "CmuxNextMacScreen": ("mac-screen-home",),
+    "CmuxNextBrowser": ("browser-chrome",),
+    "CmuxNextLayout": ("layout-columns",),
     "CmuxNextSettingsWindow": ("density-overlay",),
     "CmuxNextCloudUI": ("env-secrets",),
 }
 # A host that links CmuxNext's CmuxGhosttyKit binary target needs the prebuilt GhosttyKit.xcframework at the tree's
-# root (HomeEngine's closure does not).
+# root (HomeEngine's, AgentPane's, MacScreen's, Browser's and Layout's closures do not).
 GHOSTTY_PRODUCTS: set[str] = set()
 GHOSTTY_STAMP = ".ui-preview-ghostty-sha"
 SHELL_LINKED = {"CmuxNextUiLayerPreview", "CmuxNextSettings", "CmuxNextCompat"}
@@ -171,7 +193,13 @@ GALLERIES = 2
 # prewarm shoots up to PREWARM_ENTRIES of the entries looks shot most in KEEP_H at each new feat-cmux-next tip, one
 # entry at a time and only while no look runs, on a gallery no look holds.
 CONTENT_CACHE_MB = 4096
-CONTENT_SCHEMA = "ui-preview-content/1"  # in every key: a change to what a shot depends on starts a new cache
+CONTENT_SCHEMA = "ui-preview-content/3"  # in every key: a change to what a shot depends on starts a new cache
+# The web shot cache's folder under shots/. A change to how a web shot is taken names a new one, so a before cached
+# under the old way is never paired with an after taken the new way. web-settled: shots wait for every finite
+# animation to end (ui-preview-settle.mjs); shots/web held frames caught mid-fade at a fixed 300 ms. web-warmed: no
+# shot is an entry's first frame on a fresh vite (Gallery.warm_up); shots/web-settled held cold preshoot befores.
+WEB_SHOTS = "web-warmed"
+OLD_WEB_SHOTS = ("web", "web-settled")
 PREWARM_ENTRIES = 8
 KEEP_H = 36
 # The published census copy (ui-preview/HOST.json on now-census) goes through the broker's state_put, which refuses a
@@ -572,6 +600,8 @@ class Gallery:
         self.strings_hash: str | None = None
         self.shooter: subprocess.Popen | None = None
         self.shooter_lines: "queue.Queue[str | None]" = queue.Queue()
+        # The entries this vite has drawn once (a throwaway shot, Gallery.warm_up): cleared when the vite stops.
+        self.warmed: set[str] = set()
         suffix = "" if name == "web" else f"-{name}"
         self.log_path = worker.state / f"gallery-dev{suffix}.log"
         self.shooter_log = worker.state / f"shooter{suffix}.log"
@@ -684,6 +714,7 @@ class Gallery:
         if self.proc is not None and self.proc.poll() is None and self.up():
             return
         self.stop()
+        self.warmed.clear()
         self.seed_deps()
         logf = open(self.log_path, "ab")
         self.proc = subprocess.Popen([self.worker.bun(), "run", "gallery:dev"], cwd=self.tree / "webviews",
@@ -705,6 +736,31 @@ class Gallery:
             with _suppress():
                 self.proc.wait(10)
         self.proc = None
+        self.warmed.clear()
+
+    def warm_up(self, entries: list[str], out: Path) -> None:
+        """One throwaway shot of each of ENTRIES this vite has not drawn yet, before the measured one. An entry's first
+        page on a fresh vite marks ready while its modules, fonts and styles still arrive, so that frame is not the
+        one a warm page draws: the preshoot's agent-pane.access-offer, shot first on a cold vite and cached as the
+        next push's before, differed from every warm after by 7.91% though neither side changed it (#65743,
+        11-28; 0 px across warm head and base shots, job b85317d29211d429e3baacf4). The frame is discarded; a
+        warm-up that fails leaves the measured shot to the usual path."""
+        cold = [e for e in entries if e not in self.warmed]
+        if not cold:
+            return
+        scratch = out.with_name(f".{out.name}.warm")
+        shutil.rmtree(scratch, ignore_errors=True)
+        scratch.mkdir(parents=True)
+        spec = {"base": f"http://127.0.0.1:{self.port}/gallery/", "scheme": "dark", "out": str(scratch),
+                "try_ms": SHOT_TRY_S * 1000, "bound_ms": SHOT_BOUND_S * 1000,
+                "shots": [{"name": e, "entry": e} for e in cold]}
+        try:
+            shots, _ = self.collect(self.shoot_resident(spec), scratch)
+            self.warmed.update(shots)
+        except LookError as err:
+            log(f"gallery {self.name}: the warm-up shot of {len(cold)} entries: {err}")
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
 
     def scenes(self, files: list[str]) -> list[str]:
         """The gallery entries touched.ts ranks first for FILES, at the tree's checkout."""
@@ -754,6 +810,7 @@ class Gallery:
             shutil.rmtree(out)
         out.mkdir(parents=True)
         absent = absent or {}
+        self.warm_up([e for e in entries if e not in absent], out)
         spec = {"base": f"http://127.0.0.1:{self.port}/gallery/", "scheme": "dark", "out": str(out),
                 "try_ms": SHOT_TRY_S * 1000, "bound_ms": SHOT_BOUND_S * 1000,
                 "shots": [{"name": e, "entry": e, **({"absent": absent[e][:12]} if e in absent else {})}
@@ -770,7 +827,9 @@ class Gallery:
             self.stop_shooter()
             self.stop()
             self.start()
+            self.warm_up([e for e in entries if e not in absent], out)
             shots, errors = self.collect(self.shoot_once(spec, out), out)
+        self.warmed.update(shots)
         if not shots and entries:
             raise LookError(f"the gallery shoot took no shot: {tail('; '.join(errors)) or 'no answer'}")
         return shots
@@ -1257,6 +1316,16 @@ class Worker:
         return {"sha": ask["sha"], "shots": {s: base64.b64encode(Path(f).read_bytes()).decode()
                                              for s, f in shots.items()}}
 
+    def shot_dir(self, kind: str, sha: str) -> Path:
+        """SHA's shot cache for KIND (swift, web): web shots live under WEB_SHOTS, so a change to how they are taken
+        starts a new cache instead of pairing an old before with a new after."""
+        return self.state / "shots" / (WEB_SHOTS if kind == "web" else kind) / sha
+
+    def drop_old_web_shots(self) -> None:
+        """The web shot folders an older shooter wrote (OLD_WEB_SHOTS): never read again, so gone."""
+        for name in OLD_WEB_SHOTS:
+            shutil.rmtree(self.state / "shots" / name, ignore_errors=True)
+
     @staticmethod
     def _cached(cache: Path) -> dict:
         try:
@@ -1392,7 +1461,7 @@ class Worker:
 
     def content_hits(self, sha: str, entries: list[str], keys: dict) -> dict:
         """ENTRIES the content cache holds under KEYS, put into SHA's shot cache: {entry: png}."""
-        cache = self.state / "shots" / "web" / sha
+        cache = self.shot_dir("web", sha)
         found = {e: self.content_file(keys[e]) for e in entries if keys.get(e) and self.content_file(keys[e]).is_file()}
         if not found:
             return {}
@@ -1423,7 +1492,7 @@ class Worker:
 
     def cached_side(self, sha: str, entries: list[str], keys: dict | None = None) -> dict:
         """SHA's shots of ENTRIES this worker holds without shooting: its shot cache, then the content cache."""
-        cache = self.state / "shots" / "web" / sha
+        cache = self.shot_dir("web", sha)
         have = {s: cache / f for s, f in self._cached(cache).items() if s in entries and (cache / f).is_file()}
         missing = [e for e in entries if e not in have]
         if missing and keys:
@@ -1434,7 +1503,7 @@ class Worker:
                  keys: dict | None = None) -> dict:
         """SHA's shots of ENTRIES: what the shot cache or the content cache (KEYS, Worker.content_keys) holds, the rest
         shot on GALLERY (else gallery_for) and stored in both."""
-        cache = self.state / "shots" / "web" / sha
+        cache = self.shot_dir("web", sha)
         have = self.cached_side(sha, entries, keys)
         want = [e for e in entries if e not in have]
         if want:
@@ -1673,7 +1742,7 @@ class Worker:
             kept, gone = tips[:BASE_TIPS_KEPT], tips[BASE_TIPS_KEPT:]
             for old in gone:
                 for kind in ("swift", "web"):
-                    shutil.rmtree(self.state / "shots" / kind / old, ignore_errors=True)
+                    shutil.rmtree(self.shot_dir(kind, old), ignore_errors=True)
             tmp = self.warm_tips_path.with_suffix(".tmp")
             tmp.write_text(json.dumps(kept))
             os.replace(tmp, self.warm_tips_path)
@@ -1682,7 +1751,7 @@ class Worker:
     def is_cached(self, kind: str, sha: str, scenes) -> bool:
         """Every one of SCENES' KIND shots at SHA is in the shot cache (a look's side that shoots nothing)."""
         scenes = list(scenes)
-        return bool(scenes) and set(scenes) <= set(self._cached(self.state / "shots" / kind / sha))
+        return bool(scenes) and set(scenes) <= set(self._cached(self.shot_dir(kind, sha)))
 
     def swift_scenes_here(self) -> tuple[str, ...]:
         return ALL_SWIFT_SCENES if (self.swift_on or self.swift_peer) else ()
@@ -2479,6 +2548,7 @@ def follow(worker: "Worker", jobs: "queue.Queue", call=lane_gh_call) -> None:
 
 def command_serve(args) -> int:
     worker = Worker(Path(args.state), args.public, args.send, args.publish_receipts)
+    worker.drop_old_web_shots()
     worker.swift_on = not args.no_swift
     worker.swift_peer = PULL if args.swift_pull else (args.swift_peer or "")
     worker.swift_reach = (args.swift_reach or "") if args.swift_pull else ""
