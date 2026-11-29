@@ -126,7 +126,18 @@ await requireBrowserLane("composer-location-strip.test.ts", async () => {
     return {
       strip: rect(document.querySelector(".acpmux-composer-strip")),
       card: rect(box),
-      controlRows: box?.querySelectorAll(".acpmux-composer-bar, .nt-pickers").length ?? -1,
+      // Rows, not elements: New Tab's card bar (#57406) lays +, the chips (.acpmux-composer-bar) and the
+      // mic and Send (.nt-pickers) side by side on one line.
+      controlRows: box
+        ? new Set(
+            [...box.querySelectorAll<HTMLElement>(".acpmux-composer-bar, .nt-pickers")]
+              // A bar drawn through its children (display: contents, the chat's) has no box: its own row.
+              .map((el, index) => {
+                const r = el.getBoundingClientRect();
+                return r.height > 0 ? Math.round(r.top) : `box ${index}`;
+              }),
+          ).size
+        : -1,
       locationInCard: box?.querySelectorAll(".acpmux-composer-context, .acpmux-location-picker").length ?? -1,
       stripFolder: document.querySelector(".acpmux-composer-strip .acpmux-location-picker") !== null,
       queue: rect(document.querySelector(".acpmux-composer-queue")),
