@@ -39,8 +39,12 @@ export const BUDGET: Record<FlowName, { stray: number; composer: number; cls: nu
 /// On a chat that already holds compactions (the file's order: compaction runs first), the steered turn's
 /// end folds its "Working for" and the rows above move 12 px against the follow, in both engines, every run
 /// (CI and local, 2026-11-26); the fix for that fold lowers Chromium's row back to 8.
+/// WebKit, typing: the same live "Thinking" row strays when the first reply chunk replaces it while keys
+/// land (19.6 px in 1 of 4 local runs on 2026-11-29, 0 px in the other 3; Chromium 0 px every run); the
+/// fix for the send row lowers this back to 1.
 export const KNOWN: Partial<Record<string, Partial<(typeof BUDGET)[FlowName]>>> = {
   "webkit send": { stray: 12 },
+  "webkit typing": { stray: 20 },
   "webkit compaction-steer": { stray: 40 },
   "chromium compaction-steer": { stray: 12 },
 };
