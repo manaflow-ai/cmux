@@ -267,7 +267,7 @@ fn the_budget_line_reads_old_this_and_newer_daemons() {
     }
     assert_eq!(
         budget_line(&v2).unwrap(),
-        "mem 20.0G (high 18.0G), cpu 1200% weight 50, disk 8.0G, io weight 50 (inert: io not \
+        "mem 20.0G (high off), cpu 1200% weight 50, disk 8.0G, io weight 50 (inert: io not \
          delegated), sized for 6 lanes, 2 scope(s) over"
     );
 
@@ -286,7 +286,7 @@ fn the_budget_line_reads_old_this_and_newer_daemons() {
     assert_eq!(v3["store"]["budgetBytes"], GIB);
     assert_eq!(
         budget_line(&v3).unwrap(),
-        "mem 20.0G (high 18.0G), cpu 1200% weight 50, disk 8.0G, io weight 50 (inert: io not \
+        "mem 20.0G (high off), cpu 1200% weight 50, disk 8.0G, io weight 50 (inert: io not \
          delegated), sized for 6 lanes, 2 scope(s) over, store 1.0G a chat (1 chat(s) over)"
     );
     // Store off: no store part.
@@ -297,7 +297,7 @@ fn the_budget_line_reads_old_this_and_newer_daemons() {
     // This version (4): the totals too.
     assert_eq!(
         budget_line(&status(&b, &b, (&session, &hosts), &host, watch, store.json(true))).unwrap(),
-        "mem 20.0G (high 18.0G), cpu 1200% weight 50, disk 8.0G, session total 20.0G, \
+        "mem 20.0G (high off), cpu 1200% weight 50, disk 8.0G, session total 20.0G, \
          hosts total off, io weight 50 (inert: io not delegated), sized for 6 lanes, 2 scope(s) \
          over, store 1.0G a chat (1 chat(s) over)"
     );
@@ -311,7 +311,7 @@ fn the_budget_line_reads_old_this_and_newer_daemons() {
     }
     assert_eq!(
         budget_line(&v1).unwrap(),
-        "mem 20.0G (high 18.0G), cpu 1200% weight 50, disk 8.0G, sized for 6 lanes"
+        "mem 20.0G (high off), cpu 1200% weight 50, disk 8.0G, sized for 6 lanes"
     );
 
     // Delegated with iocost on: the weight shows with no "inert".
