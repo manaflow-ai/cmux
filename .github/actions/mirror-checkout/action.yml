@@ -86,7 +86,13 @@ runs:
           while IFS= read -r p; do
             p="${p#"${p%%[![:space:]]*}"}"; p="${p%"${p##*[![:space:]]}"}"; p="${p#/}"; p="${p%/}"
             # A listed path this commit lacks matches nothing, as in a sparse actions/checkout.
-            [ -n "$p" ] && g cat-file -e "$sha:$p" 2>/dev/null && paths+=("$p")
+            [ -n "$p" ] || continue
+            if [[ "$p" == *[*?[]* ]]; then
+              # A glob (non-cone sparse pattern): every file of this commit it matches.
+              while IFS= read -r f; do [[ "$f" == $p ]] && paths+=("$f"); done < <(g ls-tree -r --name-only "$sha")
+            else
+              g cat-file -e "$sha:$p" 2>/dev/null && paths+=("$p")
+            fi
           done <<<"$MC_SPARSE"
           [ "${#paths[@]}" -gt 0 ] || fail "none of the sparse paths are in $sha"
           g archive "$sha" -- "${paths[@]}" | tar -x -C "$dest" || fail "archive"
