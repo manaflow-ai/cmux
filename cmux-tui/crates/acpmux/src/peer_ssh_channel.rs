@@ -31,7 +31,9 @@ const FORWARD_WITHIN: Duration = Duration::from_secs(10);
 /// A stream's carrier: an `ssh -W` process, or a channel of the host's master (no process).
 pub(crate) enum Tunnel {
     Process(tokio::process::Child),
-    /// A handle on the stream's socket, so a stop ends the stream as killing `-W` did.
+    /// A handle on the stream's socket, so a stop ends the stream as killing `-W` did. Unix
+    /// only: a Windows peer keeps the `-W` process (no unix socket to forward to).
+    #[cfg(unix)]
     Channel(std::os::unix::net::UnixStream),
 }
 
@@ -42,6 +44,7 @@ impl Tunnel {
             Self::Process(child) => {
                 let _ = child.start_kill();
             }
+            #[cfg(unix)]
             Self::Channel(stream) => {
                 let _ = stream.shutdown(std::net::Shutdown::Both);
             }
@@ -59,6 +62,7 @@ impl Drop for Tunnel {
     fn drop(&mut self) {
         // A Process ends by `kill_on_drop`; a Channel's socket closes with its last handle, but a
         // reader on the other handle must see it now.
+        #[cfg(unix)]
         if let Self::Channel(stream) = self {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
@@ -100,6 +104,7 @@ async fn forward_lock(local: &Path) -> Option<std::fs::File> {
 /// A connected stream, its stop handle, and its failure class: a master that cannot reach the
 /// port closes the stream before its first byte, which is what `-W` reports on stderr as
 /// "connect failed" (`ssh_errors::FORWARD_REFUSED`, so the listener is read again).
+#[cfg(unix)]
 fn channel(stream: tokio::net::UnixStream) -> Option<Opened> {
     let std = stream.into_std().ok()?;
     let handle = std.try_clone().ok()?;
@@ -111,11 +116,13 @@ fn channel(stream: tokio::net::UnixStream) -> Option<Opened> {
 }
 
 /// The stream, telling its failure class whether it closed before its first byte.
+#[cfg(unix)]
 struct Watched {
     inner: tokio::net::UnixStream,
     seen: Option<tokio::sync::watch::Sender<Option<Option<&'static str>>>>,
 }
 
+#[cfg(unix)]
 impl tokio::io::AsyncRead for Watched {
     fn poll_read(
         mut self: std::pin::Pin<&mut Self>,
@@ -134,6 +141,7 @@ impl tokio::io::AsyncRead for Watched {
     }
 }
 
+#[cfg(unix)]
 impl tokio::io::AsyncWrite for Watched {
     fn poll_write(
         mut self: std::pin::Pin<&mut Self>,
@@ -185,6 +193,7 @@ impl Peer {
 
     /// A stream to `port` on the machine over its master, logging the master in first when there
     /// is none. None: this path does not apply or failed short of the login (use `-W`).
+    #[cfg(unix)]
     async fn open_channel(&self, port: u16) -> Option<Opened> {
         if !self.ssh_mux().channels {
             return None;
@@ -210,6 +219,12 @@ impl Peer {
         };
         self.forward(&local, port, stale).await?;
         channel(tokio::net::UnixStream::connect(&local).await.ok()?)
+    }
+
+    /// Windows has no unix socket for the master's forward: every stream is a `-W` process.
+    #[cfg(not(unix))]
+    async fn open_channel(&self, _port: u16) -> Option<Opened> {
+        None
     }
 
     /// Log the host's master in (`ssh -f -N`: it backgrounds once authenticated and persists
