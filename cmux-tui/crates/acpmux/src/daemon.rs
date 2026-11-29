@@ -118,6 +118,8 @@ mod stop_watchdog;
 #[cfg(unix)]
 mod term_backstop;
 pub(crate) use stop_watchdog::shutdown_time_left;
+/// The daemon's hub once its start attached it (none in a plain CLI run).
+pub(crate) use term_backstop::attached_hub;
 pub(crate) mod supervision;
 #[cfg(unix)]
 pub(crate) use crate::term_sender;

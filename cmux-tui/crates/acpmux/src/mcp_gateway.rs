@@ -1618,6 +1618,8 @@ async fn tool_answer(
     chat.touch();
     // `initialized` and the like carry no id: the servers here keep no state for them.
     message.get("id")?;
+    let asked_at = Instant::now();
+    let method = message.get("method").and_then(Value::as_str).unwrap_or("").to_owned();
     let launch = chat.kept.lock().unwrap_or_else(PoisonError::into_inner).launch.clone();
     let env = gateway.tools_env(&chat.id, &launch);
     let servers = chat.tools(&launch, &env);
@@ -1632,7 +1634,25 @@ async fn tool_answer(
     .await;
     chat.inflight.fetch_sub(1, Ordering::SeqCst);
     chat.touch();
+    let ok = answer.as_ref().is_some_and(|a| a.get("error").is_none());
+    note_listed(&chat.id, server.unwrap_or("cmux"), &method, "live", asked_at, ok);
     answer
+}
+
+/// One `mcp_listed` record on the chat (`hub/mcp_listed.rs`) for a harness's `initialize` or
+/// `tools/list` to server `name`, asked at `asked_at`: Claude Code's init waits for every
+/// server's list, so the slowest record names a slow chat start's server. `from` is `kept` (a
+/// kept or shared answer) or `live` (the server's own). Nothing without the daemon's hub.
+fn note_listed(chat: &str, name: &str, method: &str, from: &str, asked_at: Instant, ok: bool) {
+    if !answered_from_kept(method) {
+        return;
+    }
+    let Some(hub) = crate::daemon::attached_hub().upgrade() else { return };
+    let ms = u64::try_from(asked_at.elapsed().as_millis()).unwrap_or(u64::MAX);
+    hub.note_mcp_listed(
+        chat,
+        json!({"server": name, "method": method, "ms": ms, "from": from, "ok": ok}),
+    );
 }
 
 /// `message` for server `name` of a chat's tool servers: its params' `_meta` names it
@@ -1698,6 +1718,7 @@ async fn post(chat: &Arc<Chat>, request: &Request, stream: &mut TcpStream) {
 /// call that carries a progress token streams its progress there as it comes.
 async fn relay_answer(chat: &Arc<Chat>, message: Value, sse: Option<&mut TcpStream>) -> Reply {
     chat.touch();
+    let asked_at = Instant::now();
     let method = message.get("method").and_then(Value::as_str).unwrap_or("").to_owned();
     let Some(id) = message.get("id").cloned() else {
         // A notification, or an answer to a request the server never sends. `initialized` and
@@ -1722,6 +1743,7 @@ async fn relay_answer(chat: &Arc<Chat>, message: Value, sse: Option<&mut TcpStre
         let kept =
             if method == "ping" { Some(json!({})) } else { chat.start_answer(&method, &params) };
         if let Some(result) = kept {
+            note_listed(&chat.id, "cmux", &method, "kept", asked_at, true);
             return Reply::Json(json!({"jsonrpc": "2.0", "id": id, "result": result}));
         }
     }
@@ -1743,6 +1765,8 @@ async fn relay_answer(chat: &Arc<Chat>, message: Value, sse: Option<&mut TcpStre
         chat.share_answer(&launch, &method, &params, result);
         chat.keep_answer(&method, params, result.clone());
     }
+    let ok = answer.as_ref().is_ok_and(|a| a.get("error").is_none());
+    note_listed(&chat.id, "cmux", &method, "live", asked_at, ok);
     let answer = answer.unwrap_or_else(|e| {
         json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": format!("cmux MCP server: {e:#}")}})
     });
