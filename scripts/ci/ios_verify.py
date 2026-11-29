@@ -522,7 +522,9 @@ def baseline(repo: str, base_ref: str, work: Path) -> tuple[dict | None, dict[st
         number = item["number"]
         try:
             merge = (gh_json("api", f"repos/{repo}/pulls/{number}") or {}).get("merge_commit_sha")
-            comments = gh_json("api", f"repos/{repo}/issues/{number}/comments?per_page=100")
+            # `or []`: an empty answer (the lane broker's, on a busy minute) parses to None, and iterating it
+            # crashed the poster after every step had passed (cmux#65567 attempt 2, 12/12 green, no proof posted).
+            comments = gh_json("api", f"repos/{repo}/issues/{number}/comments?per_page=100") or []
         except SystemExit:
             continue
         nightly_hit = in_nightly(merge, nightly)
@@ -649,9 +651,9 @@ def rerun_gate(repo: str, sha: str) -> str:
     """Rerun the PR's `cmux/ios-fast` job at SHA so it reads the proof; a job not run yet reads it when it runs."""
     try:
         runs = gh_json("api", f"repos/{repo}/actions/workflows/pr-router.yml/runs?head_sha={sha}&per_page=5")
-        for run in runs.get("workflow_runs", []):
+        for run in (runs or {}).get("workflow_runs", []):
             jobs = gh_json("api", f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100")
-            for j in jobs.get("jobs", []):
+            for j in (jobs or {}).get("jobs", []):
                 if j["name"] == GATE_JOB and j.get("status") == "completed" and j.get("conclusion") != "skipped":
                     how = proof_record.rerun_gate_job(repo, run["id"], j["id"])
                     return f"reran {GATE_JOB} (job {j['id']}; {how})"
