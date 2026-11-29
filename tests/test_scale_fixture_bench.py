@@ -211,5 +211,53 @@ class GateStep(unittest.TestCase):
         self.assertNotIn("--build-first", sent)
 
 
+class Supersede(unittest.TestCase):
+    """A newer head (or a close) cancels the PR's queued older-head steps; 11-29: 156 of 306 queued exclusive steps."""
+
+    def client(self, d):
+        log = Path(d, "cancels")
+        rows = [{"id": "a" * 24, "step_key": "scale-fixture-pr7-" + "b" * 40 + "-1-1"},
+                {"id": "c" * 24, "step_key": "scale-fixture-" + "e" * 40 + "-5-1"},
+                {"id": "d" * 24, "step_key": "scale-fixture-pr8-" + "b" * 40 + "-1-1"},
+                {"id": "f" * 24, "step_key": "scale-fixture-pr7-" + "a" * 40 + "-2-1"}]
+        body = ('if [ "$1" = history ]; then echo \'%s\'; exit 0; fi\n'
+                'if [ "$1" = cancel ]; then echo "$2" >> "%s"; exit 0; fi\n' % (json.dumps(rows), log)) + GateStep.DETACHING
+        return body, log
+
+    def test_push_cancels_older_heads_of_this_pr_only(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            body, log = self.client(d)
+            r, summary = GateStep().run_step(body, PR_NUMBER="7", EVENT_BEFORE="e" * 40, PR_ACTION="synchronize",
+                                             ARGS_FILE=str(Path(d, "args")))
+            cancelled = log.read_text().split() if log.exists() else []
+            sent = Path(d, "args").read_text()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(sorted(cancelled), ["a" * 24, "c" * 24])  # not pr8's, not this head's
+        self.assertIn("cancelled 2 queued step(s)", summary)
+        self.assertIn("--key scale-fixture-pr7-" + "a" * 40, sent)
+
+    def test_close_cancels_every_queued_step_and_submits_nothing(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            body, log = self.client(d)
+            r, summary = GateStep().run_step(body, PR_NUMBER="7", PR_ACTION="closed", ARGS_FILE=str(Path(d, "args")))
+            cancelled = log.read_text().split()
+            submitted = Path(d, "args").exists()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(sorted(cancelled), ["a" * 24, "f" * 24])
+        self.assertFalse(submitted)
+        self.assertIn("PR closed", summary)
+
+    def test_off_switch_and_dispatch_cancel_nothing(self):
+        import tempfile
+        for extra in ({"PR_NUMBER": "7", "SUPERSEDE": "0"}, {"PR_NUMBER": ""}):
+            with tempfile.TemporaryDirectory() as d:
+                body, log = self.client(d)
+                r, _ = GateStep().run_step(body, ARGS_FILE=str(Path(d, "args")), **extra)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertFalse(log.exists(), extra)
+
+
 if __name__ == "__main__":
     unittest.main()

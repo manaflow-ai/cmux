@@ -354,8 +354,8 @@ pub struct Peer {
     token: Option<String>,
     /// The peer's peer token (`server/peer_auth.rs`), sent with `token`.
     peer_token: Option<String>,
-    /// The `ssh -W` process carrying an `ssh://` peer's current connection.
-    tunnel: Mutex<Option<tokio::process::Child>>,
+    /// What carries an `ssh://` peer's connection: a master channel or `ssh -W` (`peer_ssh_channel.rs`).
+    tunnel: Mutex<Option<wanted::Tunnel>>,
     /// Test transport belongs to this instance, even when another peer has the same name.
     #[cfg(test)]
     ssh_mux_override: std::sync::OnceLock<wanted::SshMux>,
