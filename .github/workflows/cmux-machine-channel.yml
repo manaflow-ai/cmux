@@ -346,6 +346,15 @@ jobs:
     name: wait for this run's x86_64 build
     needs: plan
     if: ${{ github.event_name == 'push' && needs.plan.outputs.build == 'true' && needs.plan.outputs.from_run == '' && needs.plan.outputs.twin_run == '' }}
+    # WAITER_PER_LANE: one waiter running and one pending per build lane, as the lane's build group (build-x86_64), so
+    # a push whose build is pending behind its lane's running build holds no runner: a newer push replaces both
+    # pending jobs together. Before, every push's waiter polled from the plan on: 22 waiters, 186.6 runner-min, for
+    # 3 x86_64 builds (53 min of build) over 36 runs, 01:26-02:47Z 2026-11-29; NOW's 4 h window had this job at
+    # 983.6 min, 2.8 per merged PR. The running waiter ends at its build's upload, before that build job's delta
+    # save ends (POINT_AT_UPLOAD, 266-356 s), so the next waiter of the lane starts before the next build can.
+    concurrency:
+      group: cmux-machine-channel-self-x86_64-${{ github.ref }}-lane${{ needs.plan.outputs.lane }}
+      cancel-in-progress: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 60
     permissions:
