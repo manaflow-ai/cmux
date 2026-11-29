@@ -64,7 +64,7 @@ pub(super) fn parse(words: &[String]) -> Result<Action, String> {
     let mut size = DEFAULT_SIZE;
     let mut once = false;
     let mut iter = words.iter();
-    let mut set = |name: &'static str, action: &mut Option<&str>| {
+    let set = |name: &'static str, action: &mut Option<&str>| {
         if action.is_some_and(|seen| seen != name) {
             return Err(format!("--{name} does not go with --{}", action.unwrap_or_default()));
         }
