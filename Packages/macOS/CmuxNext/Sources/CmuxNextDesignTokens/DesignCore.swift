@@ -11,7 +11,7 @@ public import Foundation
 /// The ops are pure and total on their own inputs, so a failure is a pin or shape mismatch (the
 /// app linked a CCmuxAppFFI without the op, or the request does not match it), never a runtime
 /// state. Three ways in:
-/// - ``call(_:_:as:)`` throws ``Failure`` and lets the caller decide.
+/// - ``call(_:_:as:)`` throws a ``Failure`` and lets the caller decide.
 /// - ``value(_:_:as:else:)`` is for a reply the caller needs: debug builds stop on a mismatch
 ///   (assertionFailure); Release answers the neutral `fallback`, never a trap.
 /// - ``Cache`` keeps replies for ops a hot path (layout, drawing) reads with a small set of
@@ -38,12 +38,12 @@ public nonisolated struct DesignCore: Sendable {
     /// Runs `op` on `request`, decoding the reply as `Reply`.
     public static func call<Request: Encodable, Reply: Decodable>(
         _ op: String, _ request: Request, as _: Reply.Type = Reply.self
-    ) throws(Failure) -> Reply {
+    ) throws -> Reply {
         try decode(op, raw(op, encode(op, request)))
     }
 
     /// Runs `op` with an empty request (`{}`).
-    public static func call<Reply: Decodable>(_ op: String, as _: Reply.Type = Reply.self) throws(Failure) -> Reply {
+    public static func call<Reply: Decodable>(_ op: String, as _: Reply.Type = Reply.self) throws -> Reply {
         try decode(op, raw(op, emptyBody))
     }
 
@@ -141,7 +141,7 @@ public nonisolated struct DesignCore: Sendable {
 
     private static let emptyBody = Data("{}".utf8)
 
-    static func encode<Request: Encodable>(_ op: String, _ request: Request) throws(Failure) -> Data {
+    static func encode<Request: Encodable>(_ op: String, _ request: Request) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         encoder.nonConformingFloatEncodingStrategy = .convertToString(
@@ -151,14 +151,14 @@ public nonisolated struct DesignCore: Sendable {
         }
     }
 
-    static func decode<Reply: Decodable>(_ op: String, _ data: Data) throws(Failure) -> Reply {
+    static func decode<Reply: Decodable>(_ op: String, _ data: Data) throws -> Reply {
         do { return try JSONDecoder().decode(Reply.self, from: data) } catch {
             throw Failure(op: op, code: nil, detail: "decode: \(error)")
         }
     }
 
     /// The reply's JSON bytes for `body` (a JSON object); `null` for an empty reply.
-    static func raw(_ op: String, _ body: Data) throws(Failure) -> Data {
+    static func raw(_ op: String, _ body: Data) throws -> Data {
         var out = CmuxDesignBytes(ptr: nil, len: 0)
         let code: Int32 = body.withUnsafeBytes { bytes in
             op.withCString { cmux_design_call($0, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &out) }
