@@ -1,0 +1,20 @@
+# The phone's Rust is in the cmux-tui Cargo workspace (RFD 0240): one Cargo.lock (cmux-tui/Cargo.lock), one
+# [workspace.dependencies], one [patch.crates-io]. This package is only a member that lets `cd cmux-next-ios/rust &&
+# cargo ... -p cmux-mobile-link-ffi` find that workspace: Cargo finds a workspace from the nearest Cargo.toml up the
+# tree, and none above this directory names cmux-tui. It has no code. A plain `cargo build` here builds this
+# empty package; name the crate with -p, or run from cmux-tui. A new phone crate joins cmux-tui's `members`.
+[package]
+name = "cmux-phone-workspace"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+workspace = "../../cmux-tui"
+description = "Anchor for cargo runs in cmux-next-ios/rust: a member of the cmux-tui workspace with no code"
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
