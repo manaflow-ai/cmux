@@ -12,7 +12,7 @@ public import Observation
 /// Leaned on: Nielsen's error prevention (https://www.nngroup.com/articles/ten-usability-heuristics/): the row is
 /// placed in its group when it is first listed, instead of a timer hiding a second write.
 public struct GroupJoinHold: Sendable, Equatable {
-    struct Entry: Sendable, Equatable {
+    struct Entry: Codable, Sendable, Equatable {
         /// The group name the workspace joins.
         var group: String
         /// Its join was sent (by this hold's pass, or by the create's placement first).
@@ -34,46 +34,48 @@ public struct GroupJoinHold: Sendable, Equatable {
     public mutating func release(_ id: String) { held[id] = nil }
 
     /// Whether the caller should send `id`'s join now: true once per held workspace (and for one not held, which joins
-    /// as before); false when its join was sent already.
+    /// as before); false when its join was sent already. Decided by `sidebar_rules` `join_claim` (cmux-layout-reducer).
     public mutating func claim(_ id: String) -> Bool {
-        guard var entry = held[id] else { return true }
-        if entry.joined { return false }
-        entry.joined = true
-        held[id] = entry
-        return true
+        struct Request: Encodable { let rule = "join_claim"; let held: [String: Entry]; let id: String }
+        struct Reply: Decodable { let held: [String: Entry]; let claimed: Bool }
+        guard let reply = RustSidebarClient.call("sidebar_rules", Request(held: held, id: id), as: Reply.self) else { return true }
+        held = reply.held
+        return reply.claimed
     }
 
     /// One pass over `sections`: the held workspaces to leave out of it, and the joins to send in it (workspace and
     /// group name; the caller claims each). A held workspace listed in a group is released (its row draws there from its
     /// first frame). One listed loose whose join is not sent yet is left out and its join is due. One listed loose after
     /// its join was sent stays out while `catchingUp` (the document applied a change it does not show yet); otherwise
-    /// the move did not take, and it is released to show where it lists.
+    /// the move did not take, and it is released to show where it lists. Decided by `sidebar_rules` `join_pass`.
     public mutating func pass(over sections: [SidebarSection], catchingUp: Bool) -> (hidden: Set<String>, due: [(id: String, group: String)]) {
         guard !held.isEmpty else { return ([], []) }
-        var hidden: Set<String> = []
-        var due: [(id: String, group: String)] = []
-        for section in sections {
-            for node in section.nodes {
+        struct Node: Encodable {
+            var kind: String
+            var id: String?
+            var members: [String]?
+        }
+        struct Request: Encodable {
+            let rule = "join_pass"
+            let held: [String: Entry]
+            let nodes: [Node]
+            let catching_up: Bool
+        }
+        struct Due: Decodable { let id: String; let group: String }
+        struct Reply: Decodable { let held: [String: Entry]; let hidden: [String]; let due: [Due] }
+        let nodes: [Node] = sections.flatMap { section in
+            section.nodes.map { node in
                 switch node {
-                case let .workspace(workspace):
-                    let id = workspace.id.rawValue
-                    guard let entry = held[id] else { continue }
-                    if !entry.joined {
-                        hidden.insert(id)
-                        due.append((id, entry.group))
-                    } else if catchingUp {
-                        hidden.insert(id)
-                    } else {
-                        held[id] = nil
-                    }
-                case let .group(group):
-                    for workspace in group.workspaces { held[workspace.id.rawValue] = nil }
-                case .item:
-                    continue
+                case let .workspace(workspace): Node(kind: "workspace", id: workspace.id.rawValue)
+                case let .group(group): Node(kind: "group", members: group.workspaces.map(\.id.rawValue))
+                case .item: Node(kind: "item")
                 }
             }
         }
-        return (hidden, due)
+        let request = Request(held: held, nodes: nodes, catching_up: catchingUp)
+        guard let reply = RustSidebarClient.call("sidebar_rules", request, as: Reply.self) else { return ([], []) }
+        held = reply.held
+        return (Set(reply.hidden), reply.due.map { ($0.id, $0.group) })
     }
 }
 

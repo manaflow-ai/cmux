@@ -77,25 +77,34 @@ public final class SidebarPlaceholderGrace {
     /// optimistically connecting and reinforcing the connection and sync-ups can be satisfying instead of
     /// making the user think they're constsntly suspended in a state of connection limbo"). Only a link
     /// that settled out of reach (unreachable, offline) says so once it lasts the wait.
+    /// The verdicts are `sidebar_rules` `label_plan` (cmux-layout-reducer); the waits stay here.
     public func holdingConnectingLabels(_ sections: [SidebarSection]) -> [SidebarSection] {
         keep(Set(sections.map(\.id)))
-        return sections.map { section in
-            guard var machine = section.machine else { return section }
-            guard Self.healsOnItsOwn(machine.status, quietResume: quietConnect) else {
+        struct Request: Encodable { let rule = "label_plan"; let statuses: [String?]; let quiet_resume: Bool }
+        struct Reply: Decodable { let verdicts: [String] }
+        let request = Request(statuses: sections.map { $0.machine?.status.rawValue }, quiet_resume: quietConnect)
+        guard let verdicts = RustSidebarClient.call("sidebar_rules", request, as: Reply.self)?.verdicts,
+              verdicts.count == sections.count else { return sections }
+        return zip(sections, verdicts).map { section, verdict in
+            switch verdict {
+            case "reset":
                 reset(section.id)
                 return section
+            case "hold", "hold_unless_allowed":
+                guard var machine = section.machine, verdict == "hold" || !allows(section.id) else { return section }
+                machine.holdsStatusLabel = true
+                var held = section
+                held.kind = .machine(machine)
+                return held
+            default:
+                return section
             }
-            guard Self.isOnItsWay(machine.status) || !allows(section.id) else { return section }
-            machine.holdsStatusLabel = true
-            var held = section
-            held.kind = .machine(machine)
-            return held
         }
     }
 
-    /// A link coming up or redialing: never said, at any age.
+    /// A link coming up or redialing: never said, at any age (`sidebar_rules` `link_status`).
     public nonisolated static func isOnItsWay(_ status: SidebarMachine.Status) -> Bool {
-        status == .connecting || status == .reconnecting
+        link(status, quietResume: false)?.on_its_way ?? false
     }
 
     /// A link state that ends without anyone acting: coming up, redialing after a drop, out of
@@ -104,11 +113,13 @@ public final class SidebarPlaceholderGrace {
     /// with a spinner from the first frame. A resume that lasts past the wait says so then. The resume
     /// is held only with `quietResume` (the Quiet Connections experiment); off, it says so at once.
     nonisolated static func healsOnItsOwn(_ status: SidebarMachine.Status, quietResume: Bool) -> Bool {
-        switch status {
-        case .connecting, .reconnecting, .unreachable, .offline: true
-        case .resuming: quietResume
-        case .connected, .updateAvailable, .updateRequired, .installRequired, .installing, .authFailed, .failed,
-             .disconnected, .paused, .pausedIdle, .pausing, .deleting: false
-        }
+        link(status, quietResume: quietResume)?.heals ?? false
+    }
+
+    private nonisolated struct Link: Decodable, Sendable { let on_its_way: Bool; let heals: Bool }
+
+    private nonisolated static func link(_ status: SidebarMachine.Status, quietResume: Bool) -> Link? {
+        struct Request: Encodable { let rule = "link_status"; let status: String; let quiet_resume: Bool }
+        return RustSidebarClient.call("sidebar_rules", Request(status: status.rawValue, quiet_resume: quietResume), as: Link.self)
     }
 }
