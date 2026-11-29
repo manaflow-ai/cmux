@@ -413,12 +413,7 @@ impl RelaySlot {
             return Ok(());
         }
         if attachment.relay.role != RelayRole::Daemon || attachment.relay.slot != slot {
-            fail(
-                socket,
-                "invalid-register",
-                "registration does not match this slot",
-                CLOSE_POLICY,
-            );
+            fail(socket, "invalid-register", "registration does not match this slot", CLOSE_POLICY);
             return Ok(());
         }
 
@@ -442,12 +437,7 @@ impl RelaySlot {
         ) {
             Ok(claims) => claims,
             Err(_) => {
-                fail(
-                    socket,
-                    "unauthorized",
-                    "registration ticket was rejected",
-                    CLOSE_POLICY,
-                );
+                fail(socket, "unauthorized", "registration ticket was rejected", CLOSE_POLICY);
                 return Ok(());
             }
         };
