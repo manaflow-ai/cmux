@@ -92,6 +92,24 @@ it(`answers a burst of ${N} creates from one team with at most its share of ${M}
   }
 });
 
+it("gives a freed slot to a start of an existing machine before a create queued ahead of it, over the queue object's RPC", async () => {
+  // A wait long enough that neither waiter is refused at once behind three fresh slots (INITIAL_HOLD_MS each).
+  const queue = admission({ cap: M, queueWaitMs: 30_000, leaseMs: 130_000 });
+  for (const holder of ["a", "b", "c"]) expect(await queue.admit(holder)).toMatchObject({ admitted: true });
+  const order: Array<string> = [];
+  const create = queue.admit("create", false, undefined, undefined, "create").then((answer) => { order.push(answer.admitted ? "create" : `create refused ${answer.reason}`); });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const start = queue.admit("start:vm", false, undefined, undefined, "start").then((answer) => { order.push(answer.admitted ? "start" : `start refused ${answer.reason}`); });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(order).toEqual([]);
+  await queue.release("a");
+  await start;
+  expect(order).toEqual(["start"]);
+  await queue.release("b");
+  await create;
+  expect(order).toEqual(["start", "create"]);
+});
+
 it("queues a create behind a full queue and sends it when a slot frees within the wait", async () => {
   const t = (current = await makeHarness({ createAdmission: admission({ cap: 1, queueWaitMs: 20_000, leaseMs: 130_000 }) }));
   const key = await t.addKey("team_alpha", ["vm:write"]);

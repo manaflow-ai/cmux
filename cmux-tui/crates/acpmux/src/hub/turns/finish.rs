@@ -615,7 +615,7 @@ impl Hub {
         // Who drives the turn now (a Web steer while its agent started made it a Web turn).
         let control = session.turn().filter(|t| t.turn_id == turn_id).map(|t| t.control);
         self.end_trigger_background(session, turn_id);
-        *session.turn.lock().unwrap() = None;
+        session.clear_turn();
         // It no longer reads `stopping`: a Stop that came while its agent started (`cancel.rs`)
         // ends it as stopped, also when the start then failed.
         let was_stopping = take_if_turn(&session.stopping, turn_id);
