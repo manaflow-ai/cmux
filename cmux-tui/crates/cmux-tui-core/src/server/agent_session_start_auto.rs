@@ -1,27 +1,14 @@
 //! Claude Code's Auto as a Cloud start's default (`agent_session_start.rs`): the mode a chat on the caller's own
-//! Cloud VM runs in when the person picked none under the full-access level, named at `session/new` so the
-//! start sends no `session/set_mode` (cmux#66059), and the move for a session that started in another mode.
+//! Cloud VM runs in when the person picked none under the full-access level, and the move for a session that
+//! started in another mode.
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::super::agent_session_link::{AcpmuxLink, InFlight};
 use super::CALL_TIMEOUT;
 
 /// Claude Code's own mode, Auto (acpmux `claude_stdio::OWN_MODE`).
 const CLAUDE_AUTO: &str = "auto";
-
-/// Whether a `session/new` names Claude Code's Auto as its start mode (`_meta.acpmux.mode`).
-pub(super) fn named_auto_mode(new: &Value) -> bool {
-    new.pointer("/_meta/acpmux/mode").and_then(Value::as_str) == Some(CLAUDE_AUTO)
-}
-
-/// `new` with its named start mode taken out.
-pub(super) fn without_named_mode(mut new: Value) -> Value {
-    if let Some(meta) = new.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut) {
-        meta.remove("mode");
-    }
-    new
-}
 
 /// The mode a start on the caller's own Cloud VM moves its new chat to after it started, when the
 /// person picked none and their start level is full access: Claude Code's Auto for a Claude chat
