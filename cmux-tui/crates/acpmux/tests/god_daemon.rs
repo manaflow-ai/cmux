@@ -762,7 +762,7 @@ impl Daemon {
         home: &Path,
         profile: Option<&Path>,
         session: &str,
-    ) -> (u64, u64) {
+    ) -> (u64, u64, Value, Value) {
         let started = Instant::now();
         self.stop();
         let shutdown_ms = ms(started);
@@ -783,7 +783,12 @@ impl Daemon {
             attached["events"].as_array().is_some_and(|events| !events.is_empty()),
             "attach must return a usable transcript page: {attached}"
         );
-        (ms(started), shutdown_ms)
+        let attach_ms = ms(started);
+        // The restarted daemon's own startup, read after the timed attach: which phase the
+        // window waited on (the first boot's phases, read before the restart, cannot say).
+        let status = rpc.call("_acpmux/status", json!({})).unwrap_or_default();
+        let (phases, marks) = startup_axes(&status["gauges"]);
+        (attach_ms, shutdown_ms, phases, marks)
     }
 }
 
@@ -1270,7 +1275,7 @@ async fn run_with(shape: Shape, dhat: bool, batches: bool) -> Value {
         let status = rpc.call("_acpmux/status", json!({})).unwrap_or_default();
         let (startup_phases_ms, marks_ms) = startup_axes(&status["gauges"]);
         let (rss, peak_rss) = daemon.rss();
-        let (restart_chat_attach_ms, shutdown_ms) =
+        let (restart_chat_attach_ms, shutdown_ms, restart_phases_ms, restart_marks_ms) =
             daemon.restart_to_chat_attach(&scratch, &home, profile.as_deref(), &god);
         drop(rpc);
         daemon.stop();
@@ -1313,6 +1318,7 @@ async fn run_with(shape: Shape, dhat: bool, batches: bool) -> Value {
             "settledSendLongestLine": settled_send_longest,
             "reconnectMs": reconnect_ms, "reconnectMedianMs": reconnect_median_ms,
             "restartChatAttachMs": restart_chat_attach_ms, "shutdownMs": shutdown_ms,
+            "restartStartupPhasesMs": restart_phases_ms, "restartMarksMs": restart_marks_ms,
             "rss": rss, "peakRss": peak_rss,
             "fixtureBytes": fixture_bytes, "homeBytes": home_bytes,
             "daemonAddedBytes": daemon_added, "daemonRemovedBytes": daemon_removed,
@@ -2496,6 +2502,11 @@ fn size_run(label: &str, bytes: u64) -> Value {
         |_| app_attach(&id),
         |f, _| app_attach(&f.id),
     );
+    // Idle is after the daemon's quiet trim: glibc builds hand freed pages back one quiet period
+    // after the last request (cmux_tui_platform::malloc_quiet_trim). Read right after the attach
+    // rounds, "idle" was the burst's own pages still held (rssAfterAttach keeps that number).
+    let (rss_after_attach, _) = daemon.rss();
+    std::thread::sleep(cmux_tui_platform::malloc_quiet_trim::QUIET + Duration::from_secs(1));
     let (rss_idle, _) = daemon.rss();
     let (rss_idle_anon, rss_idle_file) = daemon.rss_split();
     let rss_idle_maps = daemon.rss_maps();
@@ -2732,6 +2743,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
         "promptPageError": prompt_page_error,
         "warmFloorError": floor_start_error,
         "forwardPageUs": forward_us, "forwardPageError": short_rows(&forward_us, forward_error),
+        "rssAfterAttach": rss_after_attach,
         "rssIdle": rss_idle, "rssIdleAnon": rss_idle_anon, "rssIdleFile": rss_idle_file,
         "rssIdleMaps": rss_idle_maps,
         "rssAfterReads": rss_after_reads, "heap": heap,

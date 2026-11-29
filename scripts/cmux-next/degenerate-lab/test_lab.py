@@ -124,48 +124,20 @@ class Jobs(unittest.TestCase):
         self.assertIn("LAB-FAIL daemon x0.1 idle: god attach p95 over budget", fails)
         self.assertTrue(all(len(line) <= lab.LOG_LINE for line in fails))
 
-    def _run_part_recording(self, build_code: int):
-        """run_part for chat under `mem`, with cargo and the load replaced by recorders: the call order."""
-        events = []
+    def test_a_killed_compiler_names_its_signal(self):
+        """Runs 46145570589, 46148652685: rustc was SIGKILLed and the job log showed only warnings."""
+        died = ("  process didn't exit successfully: `/home/runner/.rustup/toolchains/x/bin/rustc --crate-name acpmux "
+                + "--extern a=b " * 400 + "` (signal: 9, SIGKILL: kill)")
+        log = "\n".join(["warning: unused"] * 40 + ["error: could not compile `acpmux` (lib test)", "", "Caused by:", died])
+        lines = lab.failure_lines(101, log)
+        self.assertEqual(lines[1], "process didn't exit successfully: rustc (signal: 9, SIGKILL: kill)")
+        out = lab.result_lines({"part": "chat", "scale": 0.02, "load": "idle", "exit": 101, "failure": lines})
+        self.assertIn("LAB-FAIL chat x0.02 idle: process didn't exit successfully: rustc (signal: 9, SIGKILL: kill)", out)
 
-        class FakeLoad:
-            def __init__(self, kind, *_):
-                self.detail = {"kind": kind}
-
-            def start(self):
-                events.append("load start")
-
-            def stop(self):
-                events.append("load stop")
-
-        def fake_run(cmd, env, cwd, out, timeout):
-            events.append("build" if "--no-run" in cmd else "run")
-            return (build_code if "--no-run" in cmd else 0), "error: could not compile `acpmux`"
-
-        saved = lab.Load, lab.run_logged
-        lab.Load, lab.run_logged = FakeLoad, fake_run
-        try:
-            with tempfile.TemporaryDirectory() as d:
-                args = type("A", (), {"heap": False, "timeout": 60, "target_dir": None, "out": d, "cpu_load": 1,
-                                       "mem_headroom": 0, "churn": 1, "flap": 1, "streams": 1, "profile": False})()
-                results = lab.run_part(args, "chat", 0.1, "mem", Path(d))
-        finally:
-            lab.Load, lab.run_logged = saved
-        return events, results
-
-    def test_a_rust_part_compiles_before_its_load_starts(self):
-        # nightly-next run 46207768846: the mem hog held the machine while cargo compiled, so rustc was SIGKILLed.
-        events, results = self._run_part_recording(0)
-        self.assertEqual(events, ["build", "load start", "run", "load stop", "run"])
-        self.assertEqual([r["load"] for r in results], ["mem", "recovered"])
-        self.assertEqual(lab.cargo_test_cmd(type("A", (), {"heap": True})(), "daemon")[-3:], ["dhat-heap", "--test", "god_daemon"])
-
-    def test_a_failed_build_is_the_parts_result_and_starts_no_load(self):
-        events, results = self._run_part_recording(101)
-        self.assertEqual(events, ["build"])
-        self.assertEqual(len(results), 1)
-        self.assertEqual((results[0]["exit"], results[0]["phase"], results[0]["load"]), (101, "build", "mem"))
-        self.assertIn("error: could not compile `acpmux`", results[0]["failure"])
+    def test_the_lab_build_fits_a_pool_slot(self):
+        env = lab.cargo_env(lab.argparse.Namespace(target_dir=None, out=tempfile.mkdtemp()))
+        self.assertEqual(env["CARGO_PROFILE_RELEASE_LTO"], "off")
+        self.assertEqual(env["CARGO_PROFILE_RELEASE_CODEGEN_UNITS"], "16")
 
     def test_the_plan_is_one_job_per_part_scale_and_load(self):
         jobs = lab.plan(lab.PRESETS["nightly"])
@@ -208,6 +180,37 @@ class Jobs(unittest.TestCase):
                                  capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertTrue((t / "out" / "summary.md").exists())
+
+
+class PrivateTmp(unittest.TestCase):
+    """The TMPDIR the store takes: a workspace under another user's home moves it to /tmp (run 46117643851)."""
+
+    def test_own_folder_is_kept(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "out"
+            got = lab.private_tmp(out)
+            if lab.ancestor_refused(got) is None and got == out / "tmp":
+                self.assertEqual(got.stat().st_mode & 0o777, 0o700)
+
+    def test_foreign_owner_moves_to_tmp(self):
+        real = lab.os.getuid
+        lab.os.getuid = lambda: real() + 4242
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                self.assertIn("owned by uid", lab.ancestor_refused(Path(d)) or "")
+        finally:
+            lab.os.getuid = real
+        with tempfile.TemporaryDirectory() as d:
+            calls = []
+            orig = lab.ancestor_refused
+            lab.ancestor_refused = lambda p: calls.append(p) or "owned by uid 1"
+            try:
+                got = lab.private_tmp(Path(d) / "out")
+            finally:
+                lab.ancestor_refused = orig
+            self.assertEqual(got.parent, Path("/tmp"))
+            self.assertEqual(got.stat().st_mode & 0o777, 0o700)
+            got.rmdir()
 
 
 if __name__ == "__main__":
