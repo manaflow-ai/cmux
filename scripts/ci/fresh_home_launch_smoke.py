@@ -440,6 +440,12 @@ def login_keychain(env: dict) -> None:
     log(f"fresh home login keychain: {keychain}")
 
 
+def lock_stem(bundle_id: str) -> str:
+    """The lock's name, per account: the defaults domain it guards is the account's own, and a lock another account
+    made in the shared /tmp cannot be opened (EACCES; startup-matrix fresh-install on a shared Mac, 2026-11-29)."""
+    return f"cmux-fresh-smoke-{os.getuid()}-{bundle_id}"
+
+
 class DefaultsAside:
     """The bundle's defaults domain, set aside for the run under a per-bundle lock and put back after it.
 
@@ -453,7 +459,7 @@ class DefaultsAside:
         self.bundle_id = bundle_id
         self.tool = os.environ.get("CMUX_FRESH_SMOKE_DEFAULTS_TOOL") or shutil.which("defaults")
         lock_dir = os.environ.get("CMUX_FRESH_SMOKE_LOCK_DIR") or "/tmp"
-        stem = os.path.join(lock_dir, f"cmux-fresh-smoke-{bundle_id}")
+        stem = os.path.join(lock_dir, lock_stem(bundle_id))
         self.lock_path = stem + ".lock"
         self.backup = Path(stem + ".aside.plist")
         self.lock = None
@@ -1065,7 +1071,7 @@ def reap_stale_roots(bundle_id: str, root: Path, lock_path: str) -> list[int]:
     while this run holds LOCK_PATH, so no other root that held the same lock belongs to a live smoke; a root from
     before the note existed counts as holding the default lock. Stops by exact pid, logged; leaves the folders."""
     stopped = []
-    default_lock = os.path.join("/tmp", f"cmux-fresh-smoke-{bundle_id}.lock")
+    default_lock = os.path.join("/tmp", lock_stem(bundle_id) + ".lock")
     for other in sorted(root.parent.glob("cmux-fresh-*")):
         if other == root or not other.is_dir():
             continue
