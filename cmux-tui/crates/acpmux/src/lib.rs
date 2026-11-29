@@ -198,6 +198,7 @@ pub(crate) mod harness_secret_ref;
 pub(crate) mod heap_future;
 pub mod heap_profile;
 pub mod heap_return;
+pub mod heap_sample;
 pub mod heavy_precheck;
 pub(crate) mod home_fs;
 #[cfg(test)]
