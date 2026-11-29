@@ -218,17 +218,28 @@ land_at "$made" > "$tmp/out" 2>&1 || fail "the progress and what is built from i
   || fail "the shortcuts were not made on the tip from its exports: $(remote_show "$shortcuts")"
 
 # 11. Without ACTIONS_MADE_AT the run made no action exports (the CI target graph job calls this with
-#     none, and has no bun): nothing built from them is made on the tip; it waits and the run fails.
+#     none, and has no bun): nothing built from them is made on the tip; it waits, and the run passes
+#     with a warning, writing it to CMUX_BASE_AUTOFIX_LEFT for the next run (#65735).
 setup_built
 lane_commit "lane edits an action" "$actions_src" "action v2"
-if land_at "" > "$tmp/out" 2>&1; then fail "a run with no action exports made what is built from them: $(cat "$tmp/out")"; fi
+rm -f "$tmp/left"
+land_at "" CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 \
+  || fail "a run with no action exports that left the shortcuts to the next run failed: $(cat "$tmp/out")"
+grep -qxF "$shortcuts" "$tmp/left" || fail "the left list does not name the waiting shortcuts: $(cat "$tmp/left" 2>/dev/null)"
+grep -q '::warning' "$tmp/out" || fail "the run did not warn about the waiting shortcuts: $(cat "$tmp/out")"
 [[ "$(remote_show "$shortcuts")" == "shortcuts old" ]] || fail "the shortcuts were made in a run with no action exports"
 grep -q "ACTION_EXPORTS_CURRENT=1" "$tmp/seen" && fail "a run with no action exports told the repair they are current"
 
-# 11b. An unproven ACTIONS_MADE_AT still holds the exports, and what is built from them waits.
+# 11b. An unproven ACTIONS_MADE_AT still holds the exports, and what is built from them waits: the
+#     run names the unproven commit as an error, leaves them to the next run, and passes (#65735).
 setup_built
 lane_commit "lane edits an action" "$actions_src" "action v2"
-if land_at "$(printf 'de%.0s' {1..20})" > "$tmp/out" 2>&1; then fail "exports made at an unknown commit passed"; fi
+rm -f "$tmp/left"
+land_at "$(printf 'de%.0s' {1..20})" CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 \
+  || fail "a run that left exports made at an unknown commit to the next run failed: $(cat "$tmp/out")"
+grep -q "::error::the action exports were made at dededededede, which is not a commit" "$tmp/out" \
+  || fail "the run does not name the unknown commit the exports were made at: $(cat "$tmp/out")"
+grep -qxF "$surfaces" "$tmp/left" || fail "the left list does not name the held exports: $(cat "$tmp/left" 2>/dev/null)"
 [[ "$(remote_show "$surfaces")" == "surfaces old" ]] || fail "exports made at an unknown commit landed"
 [[ "$(remote_show "$shortcuts")" == "shortcuts old" ]] || fail "the shortcuts were made beside held exports"
 
