@@ -919,7 +919,10 @@ async function liveBaseline(fs: ReturnType<typeof freestyleClient>, ledger: Ledg
     warn("result", e);
     return none;
   } finally {
-    if (created) await deleteVm(created.vm, created.vmId, name, ledger);
+    if (created) {
+      await guestEvidence(created.vm, outDir);
+      await deleteVm(created.vm, created.vmId, name, ledger);
+    }
   }
 }
 
@@ -945,6 +948,33 @@ function browserGate(result: ProbeResult, live: Record<string, Check> | null, ou
   const summary = process.env.GITHUB_STEP_SUMMARY;
   if (summary && gate.warnings.length) {
     appendFileSync(summary, ["", "### Image browser check: already failing on the live image (not blocking)", "", ...gate.warnings.map((w) => `- **${w.check}**: ${one(w.detail).slice(0, 400)}`), ""].join("\n"));
+  }
+}
+
+/**
+ * What the guest looked like when the probe ended, kept as `guest-evidence.txt` beside the probe's files. Rolls
+ * 46234670709 and 46237724910 failed the candidate's browser, gemini and acpmux starts on timeouts ("Browser.setPermission
+ * timed out after 10000 ms", "acpmux daemon did not come up within 8s") and the artifact had no load, no process list
+ * and no daemon.log, so it could not tell a loaded guest from a broken one. Best effort: a guest that does not answer
+ * writes why instead.
+ */
+export function guestEvidenceCommand(): string {
+  return [
+    `echo '## machine'; ${stallEvidenceCommand()}`,
+    "echo '## free -m'; free -m",
+    "echo '## ps by cpu time'; ps -eo pid,user,etimes,time,pcpu,rss,args --sort=-time | cut -c1-240 | head -25",
+    `for f in $(find ${PROBE_DIR} ${DEVBOX_WORK_HOME} /root /tmp -maxdepth 6 -name daemon.log -mmin -180 2>/dev/null | head -8); do echo "## $f (tail 120)"; tail -n 120 "$f"; done`,
+    "echo '## journal warnings (last 15 min)'; journalctl --no-pager -p warning --since -15min 2>/dev/null | tail -60",
+  ].join("; ");
+}
+
+async function guestEvidence(vm: Vm, outDir: string): Promise<void> {
+  const file = path.join(outDir, "guest-evidence.txt");
+  try {
+    const r = await run(vm, `{ ${guestEvidenceCommand()}; } 2>&1`, 60_000);
+    writeFileSync(file, `${r.stdout}${r.stderr}\nexit ${r.code} in ${r.ms} ms\n`);
+  } catch (e) {
+    writeFileSync(file, `guest evidence not read: ${String(e)}\n`);
   }
 }
 
@@ -997,6 +1027,7 @@ export async function main(argv = process.argv): Promise<number> {
     error = String(e);
     console.error(`AGENT TOOLS PROBE FAILED: ${error}`);
   } finally {
+    await guestEvidence(vm, options.outDir);
     if (!options.vmId) await deleteVm(vm, vmId, name, ledger);
   }
   let gone = "kept (existing machine)";
