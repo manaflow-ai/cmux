@@ -584,12 +584,13 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
     else:
         wait = 0
     t0 = time.monotonic()
-    code, text = stream(cmd, step["name"])
-    receipt = detach_receipt(text) if detach and code == 0 else None
     # CMUX_CI_PR names the PR to cmux-ci: where the controller is out of reach (a 429, a Freestyle lane) its broker
     # route runs the PR's head only with the number, and a detached checkout of the head has no branch to read it
     # from (2026-11-29: cmux#66373's proof, attempt r3, refused "not a commit of main" on all four steps).
+    # One dispatch per placement: a268043f's detach receipt and e380e2f2's CMUX_CI_PR each added a stream call, so
+    # every step went to the fleet twice and the receipt was read from the first, unnamed send.
     code, text = stream(cmd, step["name"], {**os.environ, "CMUX_CI_PR": str(pr)})
+    receipt = detach_receipt(text) if detach and code == 0 else None
     m = BROKER_ID.search(text) or STEP_ID.search(text)
     sid = (receipt or {}).get("id") or (m.group(1) if m else None)
     run = {"name": step["name"], "mode": step["mode"], "worker": step["worker"], "args": step["args"],
