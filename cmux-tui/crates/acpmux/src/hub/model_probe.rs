@@ -252,8 +252,10 @@ impl Hub {
                 hub.wait_startup().await;
                 // A list the daemon already serves waits for its first use (bounded).
                 hub.wait_kept_list_probe(&name, wait).await;
-                // Nobody waits on it: one of `BACKGROUND_PROBE_SLOTS` (its 60 s bound starts then).
-                let _slot = background_probe_slot(&BACKGROUND_PROBES, wait).await;
+                // Nobody waits on it: one of the daemon's background CLI slots, shared with the
+                // live lists, the harness check and auto-update (`background_cli`); its 60 s
+                // bound starts then. A refresh someone waits on takes none.
+                let _slot = crate::background_cli::GATE.slot(asker(wait)).await;
                 // Resolved here, once, so neither this probe nor a later
                 // session spawn launches through npx.
                 hub.resolve_launcher(&profile.argv).await;
@@ -478,29 +480,18 @@ impl Drop for EndGroupOnDrop {
     }
 }
 
-/// How many model probes nobody waits on (daemon start's, a catalog reload's, a scheduled live
-/// list's) run at once. Each starts a harness CLI, and daemon start asked them all together: on
-/// a fresh 2-vCPU Cloud machine claude, codex, opencode, grok and agy started at once held a load
-/// of 15 to 70 for 30 to 100 s with no turn running (production AutoSize read-back 46150967636,
-/// 2026-11-28: 18 of 20 machines grew from it before any work). A person's refresh waits on its
-/// probes and takes no slot.
-pub(super) const BACKGROUND_PROBE_SLOTS: usize = 2;
+/// Who a probe is for: `wait` (a refresh someone waits on) is a person's.
+pub(super) fn asker(wait: bool) -> crate::background_cli::Asker {
+    if wait {
+        crate::background_cli::Asker::Person
+    } else {
+        crate::background_cli::Asker::Background
+    }
+}
 
 /// The longest a kept list's background probe waits after startup for the list's first read
 /// (`wait_kept_list_probe`).
 pub(super) const KEPT_LIST_PROBE_DEFER: std::time::Duration = std::time::Duration::from_secs(60);
-
-pub(super) static BACKGROUND_PROBES: tokio::sync::Semaphore =
-    tokio::sync::Semaphore::const_new(BACKGROUND_PROBE_SLOTS);
-
-/// One of `gate`'s slots for a probe nobody waits on, held until it ends; None (no wait) for one
-/// a caller waits on.
-pub(super) async fn background_probe_slot(
-    gate: &'static tokio::sync::Semaphore,
-    wait: bool,
-) -> Option<tokio::sync::SemaphorePermit<'static>> {
-    if wait { None } else { gate.acquire().await.ok() }
-}
 
 #[cfg(test)]
 #[path = "model_probe_tests.rs"]
