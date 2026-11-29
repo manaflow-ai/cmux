@@ -1938,9 +1938,10 @@ class JobProbeCapTest(unittest.TestCase):
         now = pmb.datetime.now(pmb.timezone.utc)
         at = (now - pmb.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
         old = (now - pmb.timedelta(hours=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        runs = [{"id": 500 + i, "display_title": f"{pmb.PROBE} web web-tests at {'c' * 40} confirm red-1", "created_at": at,
+        only = pmb.load_manifest()["web"].probe_only(self.job.partition(" / ")[2])  # web-tests-2 since cmux#66350's lone shard
+        runs = [{"id": 500 + i, "display_title": f"{pmb.PROBE} web {only} at {'c' * 40} confirm red-1", "created_at": at,
                  "status": "completed"} for i in range(probes)]
-        runs.append({"id": 400, "display_title": f"{pmb.PROBE} web web-tests at {'c' * 40}", "created_at": old, "status": "completed"})
+        runs.append({"id": 400, "display_title": f"{pmb.PROBE} web {only} at {'c' * 40}", "created_at": old, "status": "completed"})
         with tempfile.NamedTemporaryFile("r", suffix=".md") as out:
             args = Namespace(mode="batch", manifest=str(pmb.MANIFEST), repo="o/r", branch="feat-cmux-next", run_id="70",
                              sha="f" * 40, reds_dir="", dry_run=False, summary=out.name, github_output=None)
