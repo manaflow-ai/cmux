@@ -30,6 +30,7 @@ const NAMED: ReadonlyArray<readonly [string, AppAccent]> = [
   ["Matrix", "magenta"],
   ["Monokai Pro", "blue"],
   ["Grass", "red"],
+  ["Vesper", "green"],
 ];
 
 export function vectors(): string {

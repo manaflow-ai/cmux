@@ -28,9 +28,9 @@ import Testing
     }
 
     private static func vectors() throws -> Vectors {
-        // Tests/CmuxThemeTests/<file> -> the repository root, five levels up.
+        // Packages/Shared/CmuxTheme/Tests/CmuxThemeTests/<file> -> the repository root, six levels up.
         var root = URL(fileURLWithPath: #filePath)
-        for _ in 0..<5 { root.deleteLastPathComponent() }
+        for _ in 0..<6 { root.deleteLastPathComponent() }
         let data = try Data(contentsOf: root.appendingPathComponent("schemas/theme/app-theme-vectors.json"))
         return try JSONDecoder().decode(Vectors.self, from: data)
     }
