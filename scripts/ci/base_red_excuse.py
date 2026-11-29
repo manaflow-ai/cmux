@@ -56,6 +56,9 @@ gh-merge-green test run's classifier, --sha aaaa... against a fake gh whose list
 for three days on gcp-agent-lane-2, holding 27.6 GB.
 """
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+import job_deadline  # noqa: E402  JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
 
 # This check is a deterministic version comparison. Blacksmith's Actions log
 # exposes only the generic exit annotation, so there is no useful output line
@@ -700,7 +703,7 @@ class GitHub(_evidence.GitHub):
             wait, cost = planned
             read_retry_spent()[0] += cost
             if wait > 0:
-                sleep(wait)
+                job_deadline.sleep(wait, "GitHub read (rate limit)", sleep=sleep)
             return _evidence.GitHub.run(self, args, repo=repo)
 
     def log(self, repo: str, job: dict) -> str:

@@ -36,6 +36,9 @@ Needs GH_TOKEN with statuses: write, actions: read and checks: read.
 """
 
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+import job_deadline  # noqa: E402  JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
 
 import argparse
 import json
@@ -237,7 +240,7 @@ def post(api: notify.Api, args: argparse.Namespace, state: str, description: str
                 return False
             log(f"::warning::the {context} status post was refused on a rate limit ({error_text}); {why}; "
                 f"trying again in {int(wait)} s")
-            sleep(wait)
+            job_deadline.sleep(wait, "status post (rate limit)", sleep=sleep)
             backoffs += 1
             continue
         if code == 403:

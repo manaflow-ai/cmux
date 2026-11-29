@@ -23,6 +23,9 @@ them and checks four legs per phone build:
 """
 
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+import job_deadline  # noqa: E402  JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
 
 import argparse
 import json
@@ -117,7 +120,7 @@ def fetch_runs(repo: str, token: str, *, opener=urllib.request.urlopen, sleep=ti
                     or not 0 <= left <= reset_wait_max):
                 raise SystemExit(f"::error::{why}") from None
             print(f"::warning::{why}; the quota resets in {int(left)} s, reading again then", file=sys.stderr)
-            sleep(left + 5)
+            job_deadline.sleep(left + 5, "runs read (rate limit)", sleep=sleep)
             reset_waited = True
 
 

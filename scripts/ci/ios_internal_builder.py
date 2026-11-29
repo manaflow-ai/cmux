@@ -11,6 +11,9 @@ Design: plans/cmux-next/ios-testflight-builder-DESIGN.md.
   ios_internal_builder.py status [--json]                print the last tick
 """
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+import job_deadline  # noqa: E402  JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
 
 import argparse
 import dataclasses
@@ -282,7 +285,7 @@ def _gh_api(args: list[str], runner=subprocess.run, sleep=time.sleep, attempts: 
             wait = 10 * 2 ** attempt  # 10 s, 20 s, 40 s: inside a secondary limit's usual window
             print(f"::warning::gh api {args[0]}: {detail}; retry {attempt + 1}/{attempts - 1} in {wait}s",
                   file=sys.stderr)
-            sleep(wait)
+            job_deadline.sleep(wait, "gh api (rate limit)", sleep=sleep)
     raise GitHubUnavailable(detail)
 
 
@@ -325,7 +328,7 @@ def with_api_wait(read, budget: dt.timedelta, what: str, runner=subprocess.run, 
             wait = min(left, API_WAIT_STEP_S if reset is None else reset + 5)
             print(f"::warning::GitHub API unavailable for {what}: {str(error)[:200]}; trying again in {int(wait)}s "
                   f"({int(left)}s of {int(budget.total_seconds())}s left)")
-            sleep(wait)
+            job_deadline.sleep(wait, "GitHub read (rate limit)", sleep=sleep)
     raise GitHubUnavailable(f"{what}: gave up after 10000 tries")
 
 

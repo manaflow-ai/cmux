@@ -36,6 +36,9 @@ Comment reads go over GraphQL (its own hourly pool) and fall back to REST; write
 REST quota is infrastructure: `set` and `field` warn and exit 0, never a red check.
 """
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+import job_deadline  # noqa: E402  JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
 
 import argparse
 import base64
@@ -195,7 +198,7 @@ def http_api(method: str, path: str, payload: dict | None = None, *,
                 waited_reset = True
                 print(f"{method} {path}: HTTP {error.code}: the API quota resets in {reset:.0f}s; waiting once",
                       file=sys.stderr)
-                sleep(reset + 1)
+                job_deadline.sleep(reset + 1, "GitHub call (rate limit)", sleep=sleep)
                 attempt -= 1
                 continue
             if not (limited or (error.code >= 500 and method != "POST")) or attempt == len(RETRY_WAITS):
@@ -203,7 +206,7 @@ def http_api(method: str, path: str, payload: dict | None = None, *,
             wait = min(float(after), 120.0) if after.isdigit() else RETRY_WAITS[attempt]
             print(f"{method} {path}: HTTP {error.code} (try {attempt + 1}); retrying in {wait:g}s: {said}",
                   file=sys.stderr)
-            sleep(wait)
+            job_deadline.sleep(wait, "GitHub call (rate limit)", sleep=sleep)
 
 
 # The client list_comments reads over GraphQL for: the original, so a test that patches http_api with a fake keeps

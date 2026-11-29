@@ -34,6 +34,9 @@ it) comes from the engine's receipt.json and must name the head this run tested:
     <!-- cmux-hot-verify sha=<PR head 40> app=<CMUXCommit> layers=<web,rust,customize> source=<worktree|pr> -->
 """
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__)), '../ci'))
+import job_deadline  # noqa: E402  JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
 
 import argparse
 import base64
@@ -504,7 +507,7 @@ def gh(*args: str, body: str | None = None) -> str:
         if wait is None or waited + wait > QUOTA_WAIT_SECONDS:
             raise Refused(f"{what} failed: {why}" + (f" (after {int(waited)}s waiting for quota)" if waited else ""))
         print(f"hot-verify-ci: {what} is out of quota; trying again in {int(wait)}s", file=sys.stderr)
-        time.sleep(wait)
+        job_deadline.sleep(wait, "GitHub read (rate limit)")
         waited += wait
 
 

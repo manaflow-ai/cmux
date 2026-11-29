@@ -20,6 +20,9 @@ overrides the rules: change the labels and the bot stays out.
 """
 
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+import job_deadline  # noqa: E402  JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
 
 import argparse
 import datetime as dt
@@ -100,7 +103,7 @@ def request(method: str, url: str, token: str, payload: dict[str, Any] | None = 
             delay = rate_limit_delay(error.headers, attempt) if error.code in (403, 429) else None
             if delay is not None and attempt < 3:
                 print(f"  rate limited, sleeping {delay}s", flush=True)
-                time.sleep(delay)
+                job_deadline.sleep(delay, "GitHub read (rate limit)")
                 continue
             raise ApiError(method, url, error.code, detail) from error
         except urllib.error.URLError as error:

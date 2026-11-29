@@ -18,6 +18,9 @@ Tests pass --baseline-root instead of --fetch-baseline (tests/test_ios_gate_scre
 """
 
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+import job_deadline  # noqa: E402  JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
 
 import argparse
 import fnmatch
@@ -469,7 +472,7 @@ def _api(url: str, token: str, deadline: "deadline_http.Deadline") -> bytes:
             if wait is None or attempt == API_RETRIES:
                 raise RuntimeError(reason) from error
             deadline.left(f"retrying after {reason}")
-            time.sleep(wait)
+            job_deadline.sleep(wait, "GitHub read (rate limit)")
     raise AssertionError("unreachable")
 
 

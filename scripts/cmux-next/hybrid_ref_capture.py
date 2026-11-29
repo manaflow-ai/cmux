@@ -47,6 +47,9 @@ own paths, when the inputs that change build lines have no capture yet.
       answer" as "a capture exists" (GH_TOKEN: the job's token).
 """
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__)), '../ci'))
+import job_deadline  # noqa: E402  JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
 
 import argparse
 import gzip
@@ -497,7 +500,7 @@ def _count(name: str, hours: float, repo: str, token: str, deadline: float, open
         if wait is None or clock() + wait > deadline:
             raise LookupFailed(f"artifact lookup {name[:40]} failed after {attempt + 1} attempt(s): {reason}")
         print(f"hybrid-ref have: {reason}; retrying in {wait:.0f} s", file=sys.stderr)
-        sleep(wait)
+        job_deadline.sleep(wait, "artifact count (rate limit)", sleep=sleep)
     raise LookupFailed("unreachable")
 
 

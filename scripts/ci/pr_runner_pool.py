@@ -287,6 +287,9 @@ or an invalid setting. The script then prints an empty runner, and every
 job's own expression resolves exactly as before.
 """
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+import job_deadline  # noqa: E402  JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
 
 import argparse
 import base64
@@ -2565,7 +2568,7 @@ class GitHub:
                       + (f"; retrying once in {wait:.0f} s" if wait is not None else ""), file=sys.stderr)
                 if wait is None:
                     raise
-                time.sleep(wait)
+                job_deadline.sleep(wait, "GitHub read (rate limit)")
         raise AssertionError("unreachable")
 
     def _note_remaining(self, headers: Any) -> None:

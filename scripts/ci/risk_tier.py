@@ -28,6 +28,9 @@ Usage:
 """
 
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+import job_deadline  # noqa: E402  JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
 
 import argparse
 import email.utils
@@ -844,7 +847,7 @@ def gh_run(args: list[str], attempts: int = 3) -> str:
                 print(f"{shlex.join(args)}: GitHub rate limit; waiting {wait:.0f}s for the budget",
                       file=sys.stderr, flush=True)
                 _rate_waited += wait
-                time.sleep(wait)
+                job_deadline.sleep(wait, "GitHub read (rate limit)")
                 continue
         if limited or attempt == attempts - 1:
             if limited:

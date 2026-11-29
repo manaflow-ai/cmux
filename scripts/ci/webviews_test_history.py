@@ -84,6 +84,9 @@ A test is green on a run whose file ran and named neither it nor the file as red
 without naming tests (a timeout, a crash) says nothing about that file's tests on that run.
 """
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+import job_deadline  # noqa: E402  JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
 
 import argparse
 import hashlib
@@ -709,7 +712,7 @@ def fetch(repo: str, branch: str, token: str | None, get=_get, wait: float = 0,
         delay = rate_wait(status, headers, clock())
         if delay is not None and delay <= wait:
             print(f"webview test history: the artifact list is rate limited; listing again in {delay:.0f} s", flush=True)
-            sleep(delay)
+            job_deadline.sleep(delay, "GitHub read (rate limit)", sleep=sleep)
             status, headers, body = get(f"{api}/repos/{repo}/actions/artifacts?{query}", token)
         if status != 200:
             left = {k.lower(): v for k, v in (headers or {}).items()}.get("x-ratelimit-remaining")

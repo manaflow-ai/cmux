@@ -25,6 +25,9 @@ has named (rescue_inputs()), never empty. A rescued run (rescue_tried set) rescu
 it, and leaves the build queued when none is left, so a chain dispatches at most once per owned pool: no loop.
 """
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+import job_deadline  # noqa: E402  JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
 
 import json
 import os
@@ -162,7 +165,7 @@ def watch(env: Mapping[str, str], api: Callable[..., Any] = _api, clock: Callabl
                 if reset - now <= RESCUE_MINUTES * 60 and reset < start + WATCH_MINUTES * 60:
                     # A reset this close still leaves time to rescue: one sleep to it, no reads spent meanwhile.
                     out(f"jobs unread ({type(error).__name__}: {error}), rate-limited until {until}: next read then")
-                    sleep(reset - now + 1)
+                    job_deadline.sleep(reset - now + 1, "GitHub read (rate limit)", sleep=sleep)
                     continue
                 out(f"::warning::jobs unread ({type(error).__name__}: {error}), rate-limited until {until}: the "
                     f"watch cannot read or dispatch on this token before then, so it ends instead of holding the runner")

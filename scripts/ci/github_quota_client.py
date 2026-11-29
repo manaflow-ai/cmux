@@ -10,6 +10,9 @@ client (cmux_next_tree_notify.GitHub) never sleeps.
 """
 
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+import job_deadline  # noqa: E402  JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
 
 import sys
 import time
@@ -107,5 +110,5 @@ class QuotaGitHub(GitHub):
             if wait > left:
                 raise QuotaExhausted(f"{where}, past this job's deadline ({max(0, int(left))} s left)")
             # One sleep until the limit lifts, never a polling loop.
-            self.sleep(wait)
+            job_deadline.sleep(wait, "GitHub call (rate limit)", sleep=self.sleep)
             attempt += 1

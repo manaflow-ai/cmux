@@ -23,6 +23,9 @@ Usage:
 instead of the API. --max-p50 exits 1 when the 1-behind p50 is above PCT (RFD 0166's target is
 10); unset, the script only reports. Needs GH_TOKEN (actions: read) and GITHUB_REPOSITORY to fetch.
 """
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__)), '../ci'))
+import job_deadline  # noqa: E402  JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
 import argparse
 import concurrent.futures
 import filecmp
@@ -76,7 +79,7 @@ def api(path, token, raw=False, budget=None):
                 raise RateLimited(f"GET {url}: rate limited (HTTP {e.code}), reset in {wait}s: {msg[:200]}")
             budget[0] -= wait
             print(f"GET {url}: rate limited (HTTP {e.code}), retrying in {wait}s", file=sys.stderr)
-            time.sleep(wait)
+            job_deadline.sleep(wait, "GitHub read (rate limit)")
     raise RateLimited(f"GET {url}: still rate limited after 8 tries")
 
 

@@ -25,6 +25,9 @@ unmet. Nothing gates on this: it publishes numbers.
   nightly_interaction_latency.py report --state D/state.json --plan plan.json --results results/ --out out/
 """
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+import job_deadline  # noqa: E402  JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
 
 import argparse
 import datetime as dt
@@ -310,7 +313,7 @@ def fetch_state_retrying(repo: str, out_dir: str, token: str, tries: int = 3, sl
                 wait = rate_limit_wait(e)
                 if wait is not None:
                     print(f"nightly-interaction-latency: rate limited; waiting {wait:.0f}s for the reset", flush=True)
-                sleep(10 * (attempt + 1) if wait is None else wait)
+                job_deadline.sleep(10 * (attempt + 1) if wait is None else wait, "state read (rate limit)", sleep=sleep)
     print("nightly-interaction-latency: state not read; publishing nothing, so the last state stays the newest")
     return None
 

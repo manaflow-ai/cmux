@@ -33,6 +33,9 @@ usage: cmux_tui_artifacts_retry.py --repo OWNER/NAME --run-id ID [--dry-run]
 Needs GH_TOKEN with actions: write and checks: read.
 """
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+import job_deadline  # noqa: E402  JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
 
 import argparse
 from dataclasses import dataclass
@@ -148,7 +151,7 @@ def _api(method: str, url: str, token: str) -> object:
             if wait is None or attempt == API_ATTEMPTS:
                 raise
             print(f"rate limited; waiting {wait}s (try {attempt}/{API_ATTEMPTS})", file=sys.stderr)
-            time.sleep(wait)
+            job_deadline.sleep(wait, "GitHub call (rate limit)")
     raise AssertionError("unreachable")
 
 

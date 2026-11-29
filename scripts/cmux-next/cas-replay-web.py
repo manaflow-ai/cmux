@@ -9,6 +9,9 @@ the Range-GET bytes of the chunks the client lacks.
 
 Usage: cas-replay-web.py CAS_REPLAY_BIN WORKDIR [N]   (needs gh with GH_TOKEN, actions: read)
 """
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__)), '../ci'))
+import job_deadline  # noqa: E402  JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
 import io, json, os, statistics, subprocess, sys, tarfile, time, zipfile
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux")
@@ -55,7 +58,7 @@ def gh(path, raw=False):
             if waited or reset_in is None or reset_in > RATE_WAIT_MAX:
                 skip_drained(path, reset_in)
             waited = True
-            time.sleep(reset_in + 2)
+            job_deadline.sleep(reset_in + 2, "GitHub read (rate limit)")
             continue
         time.sleep(5 * (attempt + 1))
     sys.exit(f"gh api {path} failed 3 times; last error above")
