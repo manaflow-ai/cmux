@@ -22,15 +22,21 @@ HEAVY = ("checks", "web-bundles", "same-tree-cmux-tui", "swift-canary-fleet", "a
          "fast-tier-fleet", "fast-tier-fleet-mac", "fast-tier", "fast-tier-cargo", "daemon-test",
          "generated-files-linux", "generated-files", "release-compile-fast", "release-compile",
          "cmux-scheme-compile-fleet", "cmux-scheme-compile", "dev-daily-place", "crash-ends-app")
-CLAUSE = ("!(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && "
-          "format('{0}', vars.CI_CMUX_NEXT_AT_LAND) == '1' && contains(github.event.pull_request.labels.*.name, 'ready-to-land') && "
-          "!(github.event.action == 'labeled' && contains(fromJSON('[\"full-ci\",\"ready-to-land\"]'), github.event.label.name)))")
+INNER = ("vars.CI_CMUX_NEXT_AT_LAND == '1' && github.base_ref == 'feat-cmux-next' && github.event.action != 'labeled' && "
+         "contains(github.event.pull_request.labels.*.name, 'ready-to-land')")
+REF = "needs.path_route.outputs.at_land != 'true'"
+# Each job's own clause, unchanged here: a labeled event for any other label, or an unlabeled one, skips the job.
+OTHER_LABEL = ("!(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && "
+               "(github.event.action == 'labeled' && !contains(fromJSON('[\"full-ci\",\"ready-to-land\"]'), github.event.label.name) "
+               "|| github.event.action == 'unlabeled'))")
 
 
 def at_land_skips(var: str, event: str, base: str, labels: list[str], action: str, label: str = "") -> bool:
-    """The clause, by hand: True when it skips the job."""
-    return (event == "pull_request" and base == "feat-cmux-next" and var == "1" and "ready-to-land" in labels
-            and not (action == "labeled" and label in ("full-ci", "ready-to-land")))
+    """The at-land output with each job's other-label clause, by hand: True when the pair skips the job."""
+    at_land = var == "1" and base == "feat-cmux-next" and event == "pull_request" and action != "labeled" and "ready-to-land" in labels
+    other_label = event == "pull_request" and base == "feat-cmux-next" and (
+        (action == "labeled" and label not in ("full-ci", "ready-to-land")) or action == "unlabeled")
+    return at_land or other_label
 
 
 class CmuxNextAtLandTest(unittest.TestCase):
@@ -38,9 +44,14 @@ class CmuxNextAtLandTest(unittest.TestCase):
         self.jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
 
     def test_every_heavy_job_carries_the_clause(self) -> None:
+        self.assertEqual(self.jobs["path_route"]["outputs"]["at_land"], "${{ " + INNER + " }}")
         for name in HEAVY:
             cond = str(self.jobs[name].get("if", ""))
-            self.assertIn(f" && {CLAUSE} && ", cond, name)
+            needs = self.jobs[name].get("needs", [])
+            needs = [needs] if isinstance(needs, str) else needs
+            clause = REF if "path_route" in needs else f"!({INNER})"
+            self.assertIn(f" && {clause} && ", cond, name)
+            self.assertIn(OTHER_LABEL, cond, name)
 
     def test_unset_variable_changes_nothing(self) -> None:
         for action in ("opened", "synchronize", "reopened", "ready_for_review", "labeled"):
