@@ -559,11 +559,9 @@ impl Host {
                 Err(_) => None,
             };
             let found = match &meta {
-                Some(m) => Some(classify(
-                    m,
-                    cmd::firecracker_pid(&dir).await,
-                    &dir.join(PAUSE_DIR),
-                )),
+                Some(m) => {
+                    Some(classify(m, cmd::firecracker_pid(&dir).await, &dir.join(PAUSE_DIR)))
+                }
                 None => None,
             };
             match (meta, found) {
@@ -1090,11 +1088,17 @@ impl Host {
                 let uid = j.uid(m.slot);
                 std::os::unix::fs::chown(&next, Some(uid), Some(uid))?;
             }
-            fc::call(&api, "PUT", "/snapshot/create", Some(&json!({
-                "snapshot_type": "Full",
-                "snapshot_path": self.fc_path(&dir, &next.join("vmstate")),
-                "mem_file_path": self.fc_path(&dir, &next.join("mem")),
-            }))).await?;
+            fc::call(
+                &api,
+                "PUT",
+                "/snapshot/create",
+                Some(&json!({
+                    "snapshot_type": "Full",
+                    "snapshot_path": self.fc_path(&dir, &next.join("vmstate")),
+                    "mem_file_path": self.fc_path(&dir, &next.join("mem")),
+                })),
+            )
+            .await?;
             Ok::<_, VmdError>(())
         }
         .await;
