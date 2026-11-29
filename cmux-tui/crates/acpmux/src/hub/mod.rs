@@ -2376,24 +2376,10 @@ impl Hub {
         #[cfg(test)]
         log_load::catch_up_note(&log_load::NOTE_BEFORE_CATCH_UP_LOCK, "takes the append lock");
         let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.catch_up_read(session, false);
+        self.catch_up_locked(session, false);
     }
 
-    /// [`Self::catch_up`] for a log load, whose strict scans read the log next: its read back
-    /// makes copies they take (`Store::scan_back_checked`), so a load reads the segment being
-    /// written once, not once for the read back and again for each strict scan.
-    pub(super) fn catch_up_for_load(&self, session: &Session) {
-        #[cfg(test)]
-        log_load::catch_up_note(&log_load::NOTE_BEFORE_CATCH_UP_LOCK, "takes the append lock");
-        let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.catch_up_read(session, true);
-    }
-
-    fn catch_up_locked(&self, session: &Session) {
-        self.catch_up_read(session, false);
-    }
-
-    fn catch_up_read(&self, session: &Session, checked: bool) {
+    pub(super) fn catch_up_locked(&self, session: &Session, checked: bool) {
         // Once: every caller holds `append_lock`. Marked only once the tail is counted, since
         // `scan_events` reads the mark without that lock (review of #36022, finding 1).
         if session.caught_up.load(Ordering::SeqCst) {
@@ -3091,7 +3077,7 @@ impl Hub {
         }
         tool_paths::add_canonical_paths(session, "_acpmux/message", &mut msg);
         let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.catch_up_locked(session);
+        self.catch_up_locked(session, false);
         // A forwarded delivery can be accepted more than once while a caller retries
         // the same id.  Keep one projection per delivery id in the durable journal,
         // including after a daemon restart. Load the id index once, not once per
@@ -3210,7 +3196,7 @@ impl Hub {
         let mut msg = msg;
         tool_paths::add_canonical_paths(session, kind, &mut msg);
         let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.catch_up_locked(session);
+        self.catch_up_locked(session, false);
         self.append_at_locked(session, dir, kind, msg, None, None, false, false).0
     }
 
@@ -3235,7 +3221,7 @@ impl Hub {
         // The turn's artifact card gathers its edits, tests and PRs (`turn_artifacts.rs`).
         turn_artifacts::record(&session.id, kind, &msg);
         let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.catch_up_locked(session);
+        self.catch_up_locked(session, false);
         self.append_at_locked(session, dir, kind, msg, host_seq, at, false, true)
     }
 
