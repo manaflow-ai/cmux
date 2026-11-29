@@ -15,7 +15,7 @@
 // test/preload.ts writes them before any test reads them.
 //
 //   node scripts/pages/gen-design-scale.mjs           # write all three
-//   node scripts/pages/gen-design-scale.mjs --check   # exit 1 when desktop.css's block drifted
+//   node scripts/pages/gen-design-scale.mjs --check   # exit 1 when desktop.css's block drifted (working copy or HEAD's)
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
@@ -663,6 +663,8 @@ export function committedDrift({ log = console.log } = {}) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  if (process.argv.includes("--committed")) process.exit(committedDrift() ? 1 : 0);
-  process.exit(writeDesignScale({ check: process.argv.includes("--check") }) ? 1 : 0);
+  const check = process.argv.includes("--check");
+  // --check also reads the committed copy: an install's postinstall has already rewritten the working one.
+  const drifted = writeDesignScale({ check });
+  process.exit(drifted || (check && committedDrift()) ? 1 : 0);
 }
