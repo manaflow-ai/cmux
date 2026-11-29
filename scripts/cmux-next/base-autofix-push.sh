@@ -105,7 +105,7 @@ output_areas() {
       # tip holds what the old one wrote.
       web/data/next-docs/settings-reference.generated.json) echo settings; echo shortcuts ;;
       web/data/next-docs/*.generated.json) echo actions; echo shortcuts ;;
-      cmux-tui/crates/cmux-app-host/generated/* | Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/*) echo apphost; echo actions ;;
+      cmux-tui/crates/cmux-app-host/generated/* | cmux-tui/crates/cmux-app-host/schema/merged/* | Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/*) echo apphost; echo actions ;;
       scripts/lint-namespace-types-ratchet.txt) echo ratchets ;;
       # The undeclared-job record (base-autofix.sh 6).
       scripts/ci/job-inputs-always.json) echo jobinputs ;;
@@ -116,6 +116,8 @@ output_areas() {
       # The Cargo locks (base-autofix.sh --locks) follow every Cargo manifest (autofix-areas.sh locks); before
       # cmux-tui/*, which would claim cmux-app-ffi's lock for formatting.
       Cargo.lock | */Cargo.lock) echo locks ;;
+      # The phone's app-level API contract (base-autofix.sh 5b2); unclaimed, it would never land on a moved tip.
+      cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.json | cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.surface.json) echo phoneapi ;;
       # The iPhone app's uniffi Swift bindings (base-autofix.sh 5a).
       cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/*) echo iosffi ;;
       # Undeclared jobs recorded as runs-always (base-autofix.sh 6, job_inputs.py fix).
@@ -136,7 +138,7 @@ export_of() {
 # The exports a file is generated from (base-autofix.sh). The snapshot is derived again instead.
 built_from() {
   case "$1" in
-    web/data/cmux-shortcuts.generated.json | cmux-tui/crates/cmux-app-host/generated/* \
+    web/data/cmux-shortcuts.generated.json | cmux-tui/crates/cmux-app-host/generated/* | cmux-tui/crates/cmux-app-host/schema/merged/* \
       | Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/*) echo actions ;;
     */generated/strings.json | web/data/next-docs/settings-reference.generated.json) echo settings ;;
     web/data/next-docs/*.generated.json) echo actions ;;
@@ -577,6 +579,9 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
       echo "::error::pushed the repair without its Swift changes, which the build fleet did not pass; not pushed:" >&2
       printf '%s\n' "$compile_held" | sed 's/^/  /' >&2
       echo "next: fix the generator that wrote them (base-autofix.sh), or the base if it does not compile on its own." >&2
+      # CMUX_BASE_AUTOFIX_COMPILE_HELD names a file for them: base-autofix-land.sh fails the run for them
+      # even when it leaves the held files to the next run.
+      [[ -z "${CMUX_BASE_AUTOFIX_COMPILE_HELD:-}" ]] || printf '%s\n' "$compile_held" > "$CMUX_BASE_AUTOFIX_COMPILE_HELD"
       [[ -z "$held" ]] || held_exit=1
       exit 1
     fi

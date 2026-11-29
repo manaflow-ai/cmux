@@ -348,7 +348,11 @@ blob_counts() { # stdin: one REV:PATH per line -> one "lines fns" per line, "0 0
   # One git cat-file stream for every revision. Before, each revision cost two git show
   # processes plus wc and grep, about 7 min on feat-cmux-next's ~200 over-ceiling Rust
   # files (job 140329138064, 2026-11-27). lines is wc -l's count, fns grep -cE's.
-  git -C "$repo" cat-file --batch | GODFILES_FN_RE="$rust_fn_re" LC_ALL=C awk '
+  local specs
+  specs="$(mktemp)"
+  cat > "$specs"
+  prefetch_blobs < "$specs"
+  git -C "$repo" cat-file --batch < "$specs" | GODFILES_FN_RE="$rust_fn_re" LC_ALL=C awk '
     BEGIN { re = ENVIRON["GODFILES_FN_RE"] }
     function done_blob() { print lines, fns; inblob = 0 }
     !inblob {
@@ -365,6 +369,38 @@ blob_counts() { # stdin: one REV:PATH per line -> one "lines fns" per line, "0 0
       if (n <= left) { lines++; left -= n; if (left == 0) { done_blob(); skip = 1 } }
       else done_blob()
     }'
+  rm -f "$specs"
+}
+prefetch_blobs() { # stdin: one REV:PATH per line; fetch the blobs a blobless clone lacks in one fetch
+  # In a partial clone each blob cat-file --batch lacks is its own lazy fetch, one pack each: 1277 packs/h and
+  # 1035 packs in one lane VM's cmux mirror (2026-11-29). Trees are local, so one rev-list per path (lazy
+  # fetch off) names the missing blob ids, and one fetch writes one pack. A full clone skips all of it.
+  if [[ "$(git -C "$repo" config --get remote.origin.promisor 2>/dev/null)" != true ]]; then
+    cat > /dev/null
+    return 0
+  fi
+  local path ids
+  local -a revs
+  ids="$(LC_ALL=C awk '{ i = index($0, ":"); if (i) print substr($0, i + 1) "\t" substr($0, 1, i - 1) }' |
+    LC_ALL=C sort | {
+      path="" revs=()
+      while IFS=$'\t' read -r p rev; do
+        if [[ "$p" != "$path" && -n "$path" ]]; then
+          GIT_NO_LAZY_FETCH=1 git -C "$repo" --literal-pathspecs rev-list --objects --missing=print --no-walk \
+            "${revs[@]}" -- "$path" 2>/dev/null || true
+          revs=()
+        fi
+        path="$p" revs+=("$rev")
+      done
+      if [[ -n "$path" ]]; then
+        GIT_NO_LAZY_FETCH=1 git -C "$repo" --literal-pathspecs rev-list --objects --missing=print --no-walk \
+          "${revs[@]}" -- "$path" 2>/dev/null || true
+      fi
+    } | sed -n 's/^?//p' | LC_ALL=C sort -u)"
+  [[ -n "$ids" ]] || return 0
+  GIT_NO_LAZY_FETCH=1 git -C "$repo" -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags \
+    --no-write-fetch-head --no-auto-maintenance --recurse-submodules=no --filter=blob:none --stdin origin \
+    <<<"$ids" 2>/dev/null || true
 }
 grower() { # key allowed_lines allowed_fns
   local key="$1" allow_lines="$2" allow_fns="$3" commit culprit="" i
