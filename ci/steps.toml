@@ -4898,6 +4898,8 @@ inputs = [
   "scripts/ci/ios_macos_leg.py",
   "scripts/ci/ios_sim_udid.py",
   "scripts/ci/ios-sim-pool.sh",
+  "scripts/ci/fleet_client_fetch.py",
+  "scripts/ci/fleet_ios_build.py",
   # The pool phone runs it at this commit (ios-sim-pool.sh submit).
   "scripts/ci/ios-sim-linux-test.sh",
   ".github/actions/setup-cmux-tui-rust/**",
