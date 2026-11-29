@@ -281,8 +281,11 @@ struct CloudMove {
         let retry = CloudMoveRetries.Retry.show(shown)
         services.cloud.place.begin(session: shown.session, toCloud: true, trigger: invocation["trigger"]?.stringValue, from: CloudPlaceFlows.thisMac,
                                    to: services.machines.machineName(shown.machineID) ?? "", cargo: .init())
-        guard let session = await services.cloud.confirmedSession(shown.machineID) else {
-            // Gone from the loaded machine list: deleted, so a Retry could never reach it and none is kept.
+        let lookup = await services.cloud.confirmedLookup(shown.machineID)
+        guard case .held(let session) = lookup else {
+            // An unread record is not a deleted machine: say why, and keep the Retry.
+            if case .unread(let reason) = lookup { throw Failure(message: reason, retry: retry) }
+            // Gone by its own record: deleted, so a Retry could never reach it and none is kept.
             if services.cloud.hasLoadedCurrentMachines { throw Failure(message: CloudMoveStrings.machineDeleted) }
             throw Failure(message: CloudMoveStrings.noSuchMachine(shown.machineID), retry: retry)
         }

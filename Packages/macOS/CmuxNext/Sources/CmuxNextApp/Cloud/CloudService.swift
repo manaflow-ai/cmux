@@ -519,7 +519,10 @@ final class CloudService {
             loadedAccount = account
             // A machine this list left out stays listed while the app still holds it: its own record decides
             // (``confirmRecord(_:)``), so the sidebar and every send or start agree on which machines exist.
-            listedMachineIDs = Set(list.filter { $0.status != .destroyed }.map(\.id)).union(listedMachineIDs.filter { machines.session($0) != nil })
+            // A row the list marks destroyed is never listed, held or not.
+            let destroyed = Set(list.filter { $0.status == .destroyed }.map(\.id))
+            listedMachineIDs = Set(list.filter { $0.status != .destroyed }.map(\.id))
+                .union(listedMachineIDs.filter { machines.session($0) != nil && !destroyed.contains($0) })
             listLoadedAt = .now
             return true
         } catch {
@@ -640,6 +643,8 @@ final class CloudService {
             // backend blip can leave out a running machine (06:09Z, 2026-11-29: the app forgot a running
             // machine and refused a send to it). Its own record decides: not_found or destroyed removes
             // it, a live record keeps it, an unread record keeps it until the next list asks again.
+            // An omission while this machine's check runs adds nothing: that check's answer decides, and the
+            // next list that leaves it out asks again.
             guard omissionChecks[machineID] == nil, machines.session(machineID) != nil else { continue }
             // task-owner: one record read per omitted machine, cancelled with the account (dropAllMachines).
             // main-hop-allow: one network record read per omitted machine (not per frame); its only main work is
@@ -691,7 +696,7 @@ final class CloudService {
                 guard let self else { throw CancellationError() }
                 return try await self.machineRecord(id)
             })(machineID)
-        } catch let failure as CloudAppOpFailure where ["cmux.cloud.not_found", "cmux.cloud.forbidden"].contains(failure.code) {
+        } catch let failure as CloudAppOpFailure where failure.code == "cmux.cloud.not_found" {
             record = nil // not this account's machine either way
         } catch {
             return .unread(CloudStrings.errorText(error))

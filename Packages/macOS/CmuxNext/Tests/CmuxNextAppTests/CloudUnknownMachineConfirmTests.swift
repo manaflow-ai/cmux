@@ -138,9 +138,12 @@ struct CloudUnknownMachineConfirmTests {
         #expect(f.services.machines.session(f.id) == nil)
     }
 
-    @Test func anOmittedMachineWhoseRecordIsForbiddenIsRemoved() async throws {
-        let f = try await Self.omit { _ in throw CloudAppOpFailure(code: "cmux.cloud.forbidden", message: "not this team's") }
-        #expect(f.services.machines.session(f.id) == nil)
+    /// Forbidden is not gone: a sign-in, SSO, policy or too-old-client answer says nothing about the machine.
+    @Test func anOmittedMachineWhoseRecordIsForbiddenIsKept() async throws {
+        let f = try await Self.omit { _ in throw CloudAppOpFailure(code: "cmux.cloud.forbidden", message: "sso required") }
+        defer { f.services.machines.session(f.id)?.disconnect() }
+        #expect(f.services.machines.session(f.id) != nil)
+        guard case .unread = await f.services.cloud.confirmRecord(f.id) else { Issue.record("forbidden reads as unread"); return }
     }
 
     @Test func anOmittedPausedMachineStays() async throws {
@@ -190,6 +193,15 @@ struct CloudUnknownMachineConfirmTests {
         #expect(!services.cloud.listedMachineIDs.contains("vm-none"))
     }
 
+    /// A move or bring back never calls a machine deleted when its record only could not be read.
+    @Test func anUnreadRecordIsNotAGoneMachine() async {
+        let services = MachineIconTests.services()
+        services.cloud.recordReader = { _ in throw Transient() }
+        guard case .unread = await services.cloud.confirmedLookup("vm-blip") else { Issue.record("a failed read is unread"); return }
+        services.cloud.recordReader = { _ in throw Self.notFound }
+        guard case .gone = await services.cloud.confirmedLookup("vm-blip") else { Issue.record("not_found is gone"); return }
+    }
+
     @Test func aHeldMachineNeedsNoReadForAMove() async {
         let services = MachineIconTests.services()
         let session = MachineIconTests.cloudMachine(services, id: "vm-move")
@@ -201,6 +213,30 @@ struct CloudUnknownMachineConfirmTests {
     }
 
     // MARK: (d) an effect handler
+
+    /// `cloud deliver-secrets --target machine:<id>` with no names on a Cloud machine the app does not hold
+    /// is confirmed by its record, never sent to the own-machine route that refuses it as unknown.
+    @Test func secretDeliveryToAnUnheldCloudMachineConfirmsItFirst() async {
+        for (status, unknown) in [(CloudMachine.Status.running, false), (.destroyed, true)] {
+            let services = MachineIconTests.services()
+            let reads = Reads()
+            services.cloud.recordReader = { id in reads.asked.append(id); return CloudMachine(id: id, status: status, displayName: "Desk") }
+            let context = AppActionContext(services: services)
+            CloudHandlers.bind("cloudDeliverSecrets", services.registry, context, reason: { nil }) { try CloudHandlers.deliverSecrets($0, context) }
+            let invocation = ActionInvocation(target: ActionTargetRef(kind: .machine, id: "vm-keys"), origin: .cli)
+            var captured: (work: [ActionWork], results: [ActionResultWork]) = ([], [])
+            let refusal = services.registry.capturingRefusal {
+                captured = services.registry.capturingRun { _ = services.registry.perform("cloudDeliverSecrets", invocation: invocation) }
+            }
+            var failure: ActionWorkFailure?
+            for work in captured.work { if let failed = await work.value { failure = failed } }
+            let message = failure?.message ?? refusal
+            #expect(reads.asked == ["vm-keys"], "status \(status): the record is read before any refusal")
+            #expect(message != CloudStrings.secretNamesRequired)
+            #expect((message == CloudStrings.unknownMachine("vm-keys")) == unknown, "status \(status): \(String(describing: message))")
+            services.machines.session("vm-keys")?.disconnect()
+        }
+    }
 
     @Test func anEffectHandlerConfirmsAMissBeforeRefusing() async {
         for (status, runs) in [(CloudMachine.Status.running, true), (.destroyed, false)] {

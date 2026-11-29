@@ -11,15 +11,31 @@ extension CloudService {
     /// (a send, a start, a move, a bring back, an effect handler) asks this first. `listed`: the session must
     /// also be on this account's list (``listedMachineIDs``), as a send's and a start's are.
     func confirmedSession(_ machineID: String, listed: Bool = false) async -> CloudMachineSession? {
+        if case .held(let session) = await confirmedLookup(machineID, listed: listed) { return session }
+        return nil
+    }
+
+    /// What ``confirmedSession(_:listed:)`` found: the session, or why there is none (the platform says the
+    /// machine is gone, or its record could not be read), so a refusal never calls an unread machine deleted.
+    enum ConfirmedLookup {
+        case held(CloudMachineSession)
+        case gone
+        case unread(String)
+    }
+
+    func confirmedLookup(_ machineID: String, listed: Bool = false) async -> ConfirmedLookup {
         let held = { [weak self] () -> CloudMachineSession? in
             guard let self, let session = machines.session(machineID), !listed || listedMachineIDs.contains(machineID) else { return nil }
             return session
         }
-        if let session = held() { return session }
+        if let session = held() { return .held(session) }
         await CloudWait.firstList(loaded: { [weak self] in self?.hasLoadedCurrentMachines ?? true },
                                   signedIn: { [weak self] in self?.isSignedIn ?? false }, read: { [weak self] in _ = await self?.refresh() })
-        if let session = held() { return session }
-        guard case .live = await confirmRecord(machineID) else { return nil }
-        return held()
+        if let session = held() { return .held(session) }
+        switch await confirmRecord(machineID) {
+        case .live: return held().map(ConfirmedLookup.held) ?? .gone
+        case .gone: return .gone
+        case .unread(let reason): return .unread(reason)
+        }
     }
 }

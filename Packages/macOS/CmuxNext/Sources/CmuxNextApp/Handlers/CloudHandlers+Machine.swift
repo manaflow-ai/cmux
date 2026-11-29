@@ -445,7 +445,14 @@ extension CloudHandlers {
         // An own machine (an SSH machine or an acpmux peer) over ssh, with the names the person gives
         // (CloudHandlers+OwnMachineSecrets).
         if let target = invocation.target, target.kind == .machine, !isCloudMachine(target.id, context) {
-            return try deliverSecretsToOwnMachine(target.id, names: names, repo: repo, context)
+            if names != nil || sshMachine(target.id, context) != nil {
+                return try deliverSecretsToOwnMachine(target.id, names: names, repo: repo, context)
+            }
+            // No names and no SSH machine by that id is a Cloud machine's call (an own machine needs names) that
+            // the app does not hold yet: the bind confirms it by its own record and runs again
+            // (``confirmingRun``), never the own-machine route's "unknown machine" for a running machine.
+            context.services.cloud.machineMiss = target.id
+            throw ActionFailure.notFound(CloudStrings.unknownMachine(target.id))
         }
         // A Cloud machine's names are the ones its machine config declares.
         guard names == nil else { throw ActionFailure(message: CloudStrings.secretNamesOnCloudMachine) }
