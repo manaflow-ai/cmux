@@ -546,7 +546,7 @@ class PlanTest(unittest.TestCase):
         # A commit moves HEAD and the real index: the copy is made again, and a clean tree is HEAD itself.
         app.write_text("export const title = 'one'\n")
         self.fx.git("add", "webviews/src/app.tsx")
-        self.fx.git("commit", "-q", "-m", "one")
+        self.fx.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one")
         self.assertEqual(hv.snapshot(repo), self.fx.git("rev-parse", "HEAD"))
         self.assertEqual(self.fx.git("status", "--porcelain", "--untracked-files=no"), "")  # nothing staged
 
@@ -1038,12 +1038,12 @@ class PlanTest(unittest.TestCase):
             def app(self):
                 return Path(tmp) / "try-test.app"
 
-            def stop(self):
+            def stop(self, keep_dev_server_of=None):
                 return []
 
         scratch_paths = []
 
-        def apply_overlay(rules, planned, src_tree, side, scratch, settle=True):
+        def apply_overlay(rules, planned, src_tree, side, scratch, settle=True, kept=None):
             self.assertIsInstance(scratch, Path)
             self.assertTrue(scratch.is_dir())
             (scratch / "overlay-input").write_text("payload")
@@ -1487,6 +1487,44 @@ class KeptWebTest(unittest.TestCase):
                 hv.apply_web(Path("/rules"), {"head": self.HEAD}, Path("/tree"), side, Path("/s"), kept=kept)
 
 
+class KeptDevServerTest(unittest.TestCase):
+    # goal team-dev-build-is-swap, probe run 46229652160 (2026-11-29, first run after a Nightly update): no published
+    # bundles for the head, so both tries applied a dev server; the repeat try started it again (apply 9.3 s).
+    TREE = Path("/tree")
+
+    def test_kept_only_for_the_same_checkout_while_it_answers(self):
+        state = {"dev_server_tree": str(self.TREE), "dev_server_port": 5173}
+        with unittest.mock.patch.object(hv, "dev_server_answers", return_value=True):
+            self.assertEqual(hv.kept_dev_server(state, self.TREE), 5173)
+            self.assertIsNone(hv.kept_dev_server(state, Path("/other")))
+            self.assertIsNone(hv.kept_dev_server(state, None))
+            self.assertIsNone(hv.kept_dev_server({}, self.TREE))
+        with unittest.mock.patch.object(hv, "dev_server_answers", return_value=False):
+            self.assertIsNone(hv.kept_dev_server(state, self.TREE))
+
+    def test_a_run_reuses_the_kept_server_port_and_records_a_new_one(self):
+        remembered, ran = [], []
+        side = unittest.mock.Mock(env=lambda: {}, remember=lambda **kw: remembered.append(kw),
+                                  state=lambda: {"dev_server_tree": str(self.TREE), "dev_server_port": 5173})
+
+        def run(argv, **_kw):
+            ran.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        with unittest.mock.patch.object(hv, "tree_web_key", return_value=None), \
+                unittest.mock.patch.object(hv.shutil, "which", return_value="/bin/bun"), \
+                unittest.mock.patch.object(hv, "widen_sparse"), \
+                unittest.mock.patch.object(hv, "dev_server_answers", return_value=True), \
+                unittest.mock.patch.object(hv, "free_port", side_effect=AssertionError("a new port")), \
+                unittest.mock.patch.object(hv.subprocess, "run", side_effect=run):
+            done = hv.apply_web(Path("/rules"), {"head": "a" * 40}, self.TREE, side, Path("/s"), settle=False)
+        self.assertEqual(done["port"], 5173)
+        self.assertIn("reused", done)
+        served = [argv for argv in ran if Path(argv[0]).name == "web-overlay.sh"]
+        self.assertEqual(len(served), 1)
+        self.assertEqual(served[0][-1], "5173")
+        self.assertIn({"dev_server_tree": str(self.TREE), "dev_server_port": 5173}, remembered)
+
+
 class GoldenCopyTest(unittest.TestCase):
     """`cmux app try .` copied only the installed NIGHTLY: a checkout at the feat-cmux-next tip exited 3 against a
     nightly 354 commits behind it whose app FFI pin the commits since had moved (2026-11-18). `run --pick` takes the
@@ -1621,7 +1659,9 @@ class GoldenCopyTest(unittest.TestCase):
             popen.return_value.pid = 4242
             done = hv.apply_web(self.fx.repo, {"head": self.c2}, tree, side, self.root, settle=False)
         self.assertEqual(done, {"how": "published bundles", "key": key, "dev_server_starter_pid": 4242})
-        self.assertEqual(ran, ["web-bundle-key.py", "web-overlay.sh"], "the cached bundles are not fetched again")
+        # The leading git is kept_web's `rev-parse HEAD^{tree}` (on the base since the kept-bundles apply fix): the
+        # tree id the apply records for a repeat try. Not added by the kept dev server change.
+        self.assertEqual(ran, ["git", "web-bundle-key.py", "web-overlay.sh"], "the cached bundles are not fetched again")
         self.assertEqual(slept, [])
         self.assertEqual(popen.call_args.args[0][1:4], ["server", "--local", "--worktree"])
         side.remember.assert_any_call(dev_server=True)

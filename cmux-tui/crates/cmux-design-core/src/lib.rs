@@ -7,6 +7,7 @@
 //! exposes as `cmux_design_call`. A per-frame rule that cannot afford JSON gets a typed
 //! function in [`ffi`] instead, next to its module's op.
 
+pub mod app;
 pub mod dialog;
 pub mod ffi;
 pub mod hover;

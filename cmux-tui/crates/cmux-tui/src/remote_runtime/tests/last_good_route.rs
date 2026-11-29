@@ -165,6 +165,7 @@ async fn a_remembered_route_that_fails_costs_one_attempt_and_is_forgotten() {
     assert_eq!(memory.first(&routes, false), Some(2));
     memory.failed(&routes[2].endpoint);
     assert_eq!(memory.first(&routes, false), None, "a failed memory is forgotten at once");
+    assert!(memory.flush(Duration::from_secs(10)), "the write runs behind; it ends");
     assert_eq!(
         LastGoodRoute::open(Some(state.path()), Some(DAEMON)).unwrap().first(&routes, false),
         None,
@@ -743,6 +744,7 @@ fn a_failure_on_one_network_keeps_the_other_networks_winner() {
     // Route 1 fails at the cafe: forgotten as the latest, kept for the office.
     let cafe = open("cafe");
     cafe.failed(&routes[1].endpoint);
+    assert!(cafe.flush(Duration::from_secs(10)));
     assert_eq!(cafe.first(&routes, false), None);
     assert_eq!(open("cafe").first(&routes, false), None);
     assert_eq!(open("office").first(&routes, false), Some(1));
@@ -801,20 +803,30 @@ async fn braids_racer_and_the_own_loop_time_every_pass_the_same() {
     ];
     let ms = Duration::from_millis;
     let budget = default_attempt_budget();
-    let cases: Vec<(Vec<Duration>, Vec<bool>, Option<usize>, Option<RouteRace>)> = vec![
-        (vec![budget, ms(30), ms(30)], vec![false, true, true], None, Some(RouteRace::after(None))),
-        (vec![ms(600), ms(100), ms(400)], vec![true; 3], None, Some(RouteRace::after(None))),
-        (vec![ms(5), ms(30), ms(30)], vec![false, true, true], None, Some(RouteRace::after(None))),
+    type Case = (Vec<Duration>, Vec<bool>, Option<usize>, Option<RouteRace>, Option<usize>);
+    let raced = Some(RouteRace::after(None));
+    let cases: Vec<Case> = vec![
+        (vec![budget, ms(30), ms(30)], vec![false, true, true], None, raced, None),
+        (vec![ms(600), ms(100), ms(400)], vec![true; 3], None, raced, None),
+        (vec![ms(5), ms(30), ms(30)], vec![false, true, true], None, raced, None),
         (
             vec![ms(10), ms(700), ms(700)],
             vec![true; 3],
             Some(1),
             Some(RouteRace::after(Some(ms(400)))),
+            None,
         ),
-        (vec![ms(900), ms(10), ms(10)], vec![false; 3], None, Some(RouteRace::after(None))),
-        (vec![ms(50), ms(20), ms(20)], vec![false, false, true], Some(2), None),
+        (vec![ms(900), ms(10), ms(10)], vec![false; 3], None, raced, None),
+        (vec![ms(50), ms(20), ms(20)], vec![false, false, true], Some(2), None, None),
+        // A preferred route beside a remembered fallback: it wins, it fails at once, it is
+        // black-holed, and every route fails.
+        (vec![ms(10), ms(60), ms(60)], vec![true; 3], Some(1), raced, Some(0)),
+        (vec![ms(5), ms(60), ms(60)], vec![false, true, true], Some(1), raced, Some(0)),
+        (vec![budget, ms(60), ms(60)], vec![false, true, true], Some(1), raced, Some(0)),
+        (vec![ms(5), ms(300), ms(30)], vec![false, false, true], Some(1), raced, Some(0)),
+        (vec![ms(5), ms(30), ms(40)], vec![false; 3], Some(2), raced, Some(0)),
     ];
-    for (delays, ok, first, race) in cases {
+    for (delays, ok, first, race, beside) in cases {
         let mut runs = Vec::new();
         for own in [true, false] {
             route_race::own_loops_for_test(own);
@@ -822,7 +834,7 @@ async fn braids_racer_and_the_own_loop_time_every_pass_the_same() {
             let started = tokio::time::Instant::now();
             let result = select_initial_route_from(
                 &routes,
-                RouteOrder { first, race, late: 0 },
+                RouteOrder { first, race, late: 0, beside },
                 SessionId([26; 16]),
                 LanePolicy::Single,
                 AuthKind::Enrolled,
@@ -834,7 +846,10 @@ async fn braids_racer_and_the_own_loop_time_every_pass_the_same() {
             runs.push((started.elapsed(), result, attempt.dialed()));
         }
         route_race::own_loops_for_test(false);
-        assert_eq!(runs[0], runs[1], "delays {delays:?} ok {ok:?} first {first:?} race {race:?}");
+        assert_eq!(
+            runs[0], runs[1],
+            "delays {delays:?} ok {ok:?} first {first:?} race {race:?} beside {beside:?}"
+        );
     }
 
     // Reconnect: route 1 black-holed, raced and serial.
@@ -863,5 +878,212 @@ async fn braids_racer_and_the_own_loop_time_every_pass_the_same() {
         }
         route_race::own_loops_for_test(false);
         assert_eq!(took[0], took[1], "reconnect race {race:?}");
+    }
+}
+
+/// No dial waits on the disk (cmuxterm-hq#37116 F2): with every write to the file taking
+/// 400 ms, a connect and five legs' outcomes (a race's winner and its dropped losers) return at
+/// once, and what they changed lands in at most two writes. Before, each one wrote inline: the
+/// six took 2.4 s on the dial's task.
+#[test]
+fn a_dial_never_waits_on_a_slow_disk_and_its_writes_coalesce() {
+    let state = tempfile::tempdir().unwrap();
+    let path = state.path().join(route_last_good::FILE_NAME);
+    let delay = Duration::from_millis(400);
+    *route_last_good::SLOW_DISK.lock().unwrap() = Some((path.clone(), delay));
+    let before = route_last_good::SLOW_WRITES.load(Ordering::SeqCst);
+    let routes = vec![test_route("wss://a.example/v1/link"), test_route("wss://b.example/v1/link")];
+    let memory = LastGoodRoute::open(Some(state.path()), Some(DAEMON)).unwrap();
+
+    let started = std::time::Instant::now();
+    memory.connected_in(&routes[1].endpoint, Duration::from_millis(30));
+    memory.leg(&routes[1].endpoint, cmux_braid_path::Outcome::Won);
+    for _ in 0..4 {
+        memory.leg(&routes[0].endpoint, cmux_braid_path::Outcome::Outrun);
+    }
+    let took = started.elapsed();
+    assert!(took < delay / 4, "the dial waited on the disk: {took:?}");
+
+    assert!(memory.flush(Duration::from_secs(10)));
+    let writes = route_last_good::SLOW_WRITES.load(Ordering::SeqCst) - before;
+    *route_last_good::SLOW_DISK.lock().unwrap() = None;
+    assert!((1..=2).contains(&writes), "six changes took {writes} writes");
+    let file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(file["legs"]["wss"]["won"], 1, "{file}");
+    assert_eq!(file["legs"]["wss"]["outrun"], 4, "{file}");
+    assert_eq!(
+        LastGoodRoute::open(Some(state.path()), Some(DAEMON)).unwrap().first(&routes, false),
+        Some(1),
+        "the connect is on disk"
+    );
+}
+
+/// cmuxterm-hq#37116 F1, the duress number: the preferred route (0, the LAN) was down for one
+/// launch, so the relay (1) won and is remembered with its 60 ms connect. The LAN is back and
+/// connects in 10 ms. Before, the remembered relay led with a 100 ms stagger, connected at
+/// 60 ms, won and was remembered again: the LAN was never dialed on any later launch. Now the
+/// LAN starts beside the relay, wins at 10 ms, is remembered, and leads the next launch.
+/// Virtual (paused) time.
+#[tokio::test(start_paused = true)]
+async fn a_remembered_fallback_gives_way_to_the_preferred_route_once_it_answers() {
+    let routes =
+        vec![test_route("wss://lan.example/v1/link"), test_route("wss://relay.example/v1/link")];
+    let ms = Duration::from_millis;
+    let state = tempfile::tempdir().unwrap();
+    LastGoodRoute::open(Some(state.path()), Some(DAEMON))
+        .unwrap()
+        .connected_in(&routes[1].endpoint, ms(60));
+    let launch = |beside: bool| {
+        let state = state.path().to_owned();
+        let routes = routes.clone();
+        async move {
+            let memory = LastGoodRoute::open(Some(&state), Some(DAEMON)).unwrap();
+            let first = memory.first(&routes, false);
+            let order = RouteOrder::raced(first, RouteRace::after(memory.connect_time()));
+            let order =
+                if beside { order.with_beside(preferred_beside(&routes, first, 0)) } else { order };
+            let attempt = TimedAttempt::new(vec![ms(10), ms(60)], vec![true, true]);
+            let started = tokio::time::Instant::now();
+            let selected = select_initial_route_from(
+                &routes,
+                order,
+                SessionId([28; 16]),
+                LanePolicy::Single,
+                AuthKind::Enrolled,
+                false,
+                &attempt,
+            )
+            .await
+            .unwrap();
+            let took = started.elapsed();
+            memory.connected_in(&routes[selected].endpoint, took);
+            (took, selected, attempt.dialed())
+        }
+    };
+
+    // Before: three launches, the relay every time, the LAN never dialed.
+    for _ in 0..3 {
+        assert_eq!(launch(false).await, (ms(60), 1, vec![1]));
+    }
+    // Now: the LAN wins beside the relay, and the next launch leads with it alone.
+    assert_eq!(launch(true).await, (ms(10), 0, vec![1, 0]));
+    assert_eq!(launch(true).await, (ms(10), 0, vec![0]));
+    eprintln!("LAN back after a relay launch: before 60 ms on the relay forever; now 10 ms");
+}
+
+/// The preferred route started beside a fallback never slows the launch: black-holed or
+/// refused, the fallback still connects when it would alone, and the dead route goes late.
+#[tokio::test(start_paused = true)]
+async fn a_dead_preferred_route_beside_the_fallback_costs_the_launch_nothing() {
+    let routes =
+        vec![test_route("wss://lan.example/v1/link"), test_route("wss://relay.example/v1/link")];
+    let ms = Duration::from_millis;
+    for lan in [default_attempt_budget(), ms(5)] {
+        let attempt = TimedAttempt::new(vec![lan, ms(60)], vec![false, true]);
+        let started = tokio::time::Instant::now();
+        let selected = select_initial_route_from(
+            &routes,
+            RouteOrder::raced(Some(1), RouteRace::after(Some(ms(60)))).with_beside(Some(0)),
+            SessionId([29; 16]),
+            LanePolicy::Single,
+            AuthKind::Enrolled,
+            false,
+            &attempt,
+        )
+        .await
+        .unwrap();
+        assert_eq!((started.elapsed(), selected), (ms(60), 1), "LAN answering at {lan:?}");
+    }
+}
+
+/// Which route starts beside the remembered one: the first candidate ahead of it, skipping a
+/// broken one and an SSH route (its bootstrap is too heavy for every launch); none when the
+/// remembered route is already first or nothing is remembered.
+#[test]
+fn the_route_beside_a_fallback_is_the_first_live_one_ahead_of_it() {
+    let routes = vec![
+        test_route("ssh://box.example"),
+        test_route("wss://lan.example/v1/link"),
+        test_route("wss://direct.example/v1/link"),
+        test_route("wss://relay.example/v1/link"),
+    ];
+    assert_eq!(preferred_beside(&routes, Some(3), 0), Some(1));
+    assert_eq!(preferred_beside(&routes, Some(3), 1 << 1), Some(2));
+    assert_eq!(preferred_beside(&routes, Some(3), (1 << 1) | (1 << 2)), None);
+    assert_eq!(preferred_beside(&routes, Some(1), 0), None);
+    assert_eq!(preferred_beside(&routes, Some(0), 0), None);
+    assert_eq!(preferred_beside(&routes, None, 0), None);
+}
+
+/// hq#37116 F3: a cancelled SSH bootstrap (the client is shutting down mid-install) says nothing
+/// about the route, so the route stays remembered and goes first on the next launch. A bootstrap
+/// that really fails (ssh exits 255) still forgets it.
+#[tokio::test]
+async fn a_cancelled_ssh_bootstrap_keeps_the_remembered_route() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = directory.path().join("client");
+    let endpoint = Url::parse("ssh://cmux@10.0.0.7").unwrap();
+
+    for (case, script, cancelled) in [("cancel", "sleep 30\n", true), ("dead", "exit 255\n", false)]
+    {
+        let ssh_binary = directory.path().join(format!("ssh-{case}"));
+        write_executable(&ssh_binary, format!("#!/bin/sh\n{script}"));
+        let ssh = SshProviderConfig {
+            ssh_binary: ssh_binary.to_string_lossy().into_owned(),
+            ..SshProviderConfig::default()
+        };
+        let mut options = reconnect_test_options(vec![
+            test_route("wss://a.example/v1/link"),
+            test_route("ssh://cmux@10.0.0.7"),
+        ]);
+        options.providers = test_providers(ssh.clone());
+        options.ssh = ssh;
+        options.ssh_bootstrap.forced_command = false;
+        options.ssh_bootstrap.attempt_timeout = Duration::from_secs(30);
+        options.state_dir = state.clone();
+
+        LastGoodRoute::open(Some(&state), Some(DAEMON)).unwrap().connected(&endpoint);
+        let memory = LastGoodRoute::open(Some(&state), Some(DAEMON)).unwrap();
+        assert_eq!(memory.first(&options.routes, false), Some(1), "{case}");
+
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let attempt = RuntimeInitialRouteAttempt {
+            options: &options,
+            shutdown: shutdown_rx,
+            last_good: Some(&memory),
+        };
+        let bootstrap = attempt.bootstrap_ssh(&endpoint, false);
+        tokio::pin!(bootstrap);
+        if cancelled {
+            // The bootstrap is mid-connect (the stand-in ssh hangs) when the client cancels.
+            assert!(
+                tokio::time::timeout(Duration::from_millis(200), &mut bootstrap).await.is_err(),
+                "the hanging bootstrap returned before the cancel"
+            );
+            shutdown_tx.send(true).unwrap();
+        }
+        let Err(error) = tokio::time::timeout(Duration::from_secs(10), bootstrap)
+            .await
+            .expect("the bootstrap did not end")
+        else {
+            panic!("{case}: the bootstrap succeeded");
+        };
+
+        let remembered = if cancelled { Some(1) } else { None };
+        if cancelled {
+            assert!(
+                matches!(
+                    error,
+                    InitialRouteAttemptError::Fatal(ref e) if e.is::<SshBootstrapInterrupted>()
+                ),
+                "a cancel must end selection as a cancel, not a route failure"
+            );
+        }
+        assert_eq!(memory.first(&options.routes, false), remembered, "{case}: in memory");
+        assert_eq!(
+            LastGoodRoute::open(Some(&state), Some(DAEMON)).unwrap().first(&options.routes, false),
+            remembered,
+            "{case}: on disk"
+        );
     }
 }

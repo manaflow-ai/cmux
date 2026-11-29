@@ -751,7 +751,9 @@ async fn stop_and_close_end_an_attempt_in_flight() {
 }
 
 /// A daemon restart drops an attempt in flight (and a waiting retry): the chat's load logs
-/// each entry again with neither, not retryable, once.
+/// each entry again with neither, once. A subagent a transient error failed (a 503) is re-armed
+/// (`rearmed`, still `retryable`), its next attempt planned once the queues resume (#55385); a
+/// later restart re-arms it once more, never twice.
 #[tokio::test]
 async fn a_restart_settles_an_attempt_left_in_flight() {
     let dir = std::env::temp_dir().join(format!("acpmux-inflight-{}", uuid::Uuid::now_v7()));
@@ -795,7 +797,8 @@ async fn a_restart_settles_an_attempt_left_in_flight() {
     for sub in ["s/t1", "s/t2"] {
         let entry = last_entry(&hub, &session, sub).unwrap();
         assert!(none_in_flight(&entry) && entry["retry"].is_null(), "{sub}: {entry}");
-        assert_eq!((&entry["state"], &entry["retryable"]), (&json!("failed"), &json!(false)));
+        assert_eq!((&entry["state"], &entry["retryable"]), (&json!("failed"), &json!(true)));
+        assert_eq!(entry["rearmed"], true, "{entry}");
         assert_eq!(entry["agentId"], format!("agent-{sub}"), "{entry}");
         // An end written after the fact, naming what it was and why it failed: a pane that never
         // read its spawn draws no nameless "Subagent Failed 0s" line for it (cmux#52916).
@@ -803,7 +806,7 @@ async fn a_restart_settles_an_attempt_left_in_flight() {
         assert_eq!(entry["task"], "Push relay", "{entry}");
         assert!(entry["error"].as_str().is_some_and(|e| e.contains("503")), "{entry}");
     }
-    assert!(!retry_open(&session));
+    assert!(retry_open(&session), "re-armed: open until the next attempt is planned");
     // Its queue came back without the retry prompt (`drop_unsent_subagent_retries`), never run.
     hub.resume_queues();
     let refused = || {
@@ -823,19 +826,20 @@ async fn a_restart_settles_an_attempt_left_in_flight() {
     }
     assert!(refused(), "the restored retry prompt settled");
     assert!(session.turn().is_none());
-    let count = entries(&hub, &session, "s/t1").len();
-    let refused = hub.retry_subagent(&session, "s/t1", by_person()).await.unwrap_err();
-    assert_eq!(refused.data.unwrap()["reason"], "retry.unknown_subagent");
+    let rearmed = |hub: &Hub, session: &Session| {
+        entries(hub, session, "s/t1").iter().filter(|e| e["rearmed"] == true).count()
+    };
+    assert_eq!(rearmed(&hub, &session), 1, "re-armed once");
     hub.shutdown_all().await;
     drop((hub, session));
     let hub = reopen();
     let session = hub.resolve(&id).unwrap();
-    assert_eq!(entries(&hub, &session, "s/t1").len(), count, "settled once");
+    assert_eq!(rearmed(&hub, &session), 2, "the next restart re-arms it once more");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A chat imported with a retry in flight (a bundle `acpmux export` wrote): the import settles
-/// its entries, as a restart does.
+/// its entries, as a restart does, and re-arms a subagent a transient error failed (#55385).
 #[tokio::test]
 async fn an_import_settles_an_attempt_left_in_flight() {
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
@@ -865,8 +869,9 @@ async fn an_import_settles_an_attempt_left_in_flight() {
     assert!(imported.meta().name_given, "a name the import gives is someone's (`acpmux ls`)");
     let entry = last_entry(&here, &imported, "s/t1").unwrap();
     assert!(none_in_flight(&entry) && entry["retry"].is_null(), "{entry}");
-    assert_eq!((&entry["state"], &entry["retryable"]), (&json!("failed"), &json!(false)));
-    assert!(!retry_open(&imported));
+    assert_eq!((&entry["state"], &entry["retryable"]), (&json!("failed"), &json!(true)));
+    assert_eq!(entry["rearmed"], true, "{entry}");
+    assert!(retry_open(&imported), "re-armed: open until the next attempt is planned");
     for dir in &dirs {
         let _ = std::fs::remove_dir_all(dir);
     }

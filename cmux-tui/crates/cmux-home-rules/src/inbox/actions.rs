@@ -72,7 +72,7 @@ pub fn addable(contacts: &[Contact], present: &[String], people_only: bool) -> V
         .iter()
         .enumerate()
         .filter(|(_, c)| {
-            !present.contains(&c.id) && !(people_only && c.source == ContactSource::Agent)
+            !(present.contains(&c.id) || people_only && c.source == ContactSource::Agent)
         })
         .map(|(i, _)| i)
         .collect()

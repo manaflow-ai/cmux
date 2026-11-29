@@ -83,6 +83,11 @@
       "after_minutes": 10,
       "note": "Read by ios-sim-screenshot-loop.yml's loop job only; the job is continue-on-error and gates nothing. Leo, 2026-11-29: single-label runners must not take over whole machines (mac-runner-forward, Leo-Ask-Trace ask-ec6d939bba)."
     },
+    "CI_FAST_TIER_FLEET_MAC_ON_LINUX": {
+      "fallback": "unset or any value but 0 (the default), cmux-next fast tier (build fleet Mac)'s waiter runs on the Linux gateway (vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux') and its Mac work is one ledger-admitted cmux-ci run step; an operator sets it to 0 to put the waiter back on the macos-placement gateway runner exactly as before, when no Linux gateway runner takes the job within 10 minutes",
+      "after_minutes": 10,
+      "note": "Read by cmux-next.yml's fast-tier-fleet-mac job only. Leo, 2026-11-29: single-label runners must not take over whole machines (mac-runner-forward)."
+    },
     "CI_GENERATED_FILES_SLOT": {
       "fallback": "unset (the default), cmux-next generated files (Mac fallback) takes the macos-placement runner exactly as before; set, it names a runner-slot label served by several slots on a Linux controller host (cmuxterm-hq build-fleet/runner-slots, RFD 0030), which grant the job's steps to any Mac with 6 free cores. An operator deletes the variable to put the job back on its own Mac labels when no slot takes a job within 10 minutes.",
       "after_minutes": 10,
@@ -369,6 +374,10 @@
     },
     "CI_PR_CONTROL_SKIP_FLEET": {
       "fallback": "an off switch, not a host: unset (or anything but `1`) sends feat-cmux-next's and main's PR and issue bot jobs (risk evidence, merge freeze, labels, triage, PR status...) to cmux-gcp-pr-control-jit-x64, one-job JIT VMs the cmuxterm-hq runner_pool reconciler makes on demand under a warm floor (never one host); `1` restores the CI_TRUSTED_RUNNER selector after it in the same runs-on, Blacksmith 4 vCPU by default. That is the Blacksmith overflow (Leo, 2026-11-19: \"stop ... relying on it\")",
+      "after_minutes": 10
+    },
+    "CI_GATE_SKIP_FLEET": {
+      "fallback": "an off switch, not a host: unset (or anything but `1`) sends backend-migrations.yml's plan, apply-staging, apply-production and gate jobs to cmux-gcp-gate-jit-x64, the reserved required-gate label: one-job GCP JIT VMs the cmuxterm-hq runner_pool reconciler makes on demand under a warm floor (never one host); `1` restores the frozen blacksmith-4vcpu-ubuntu-2404 literal after it in the same runs-on",
       "after_minutes": 10
     },
     "CI_REPAIR_SKIP_FLEET": {

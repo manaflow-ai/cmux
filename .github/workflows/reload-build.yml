@@ -206,7 +206,12 @@ jobs:
 
       - name: Start timer
         id: t0
-        run: echo "epoch=$(date +%s)" >> "$GITHUB_OUTPUT"
+        # JOB_END_EPOCH: when the runner kills this job (timeout-minutes 60, counted from here less the
+        # checkout's seconds), so a wait below stops before it instead of sleeping into the kill.
+        run: |
+          now="$(date +%s)"
+          echo "epoch=$now" >> "$GITHUB_OUTPUT"
+          echo "JOB_END_EPOCH=$((now + 60 * 60 - 120))" >> "$GITHUB_ENV"
 
       - name: Select Xcode
         env:
@@ -228,15 +233,27 @@ jobs:
 
       # The webviews app's `vp build` must run on node: on bun it emits
       # different bytes (build-web-bundles.sh).
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      # setup-node reads node-version-file from the workspace, whose root is another commit
+      # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
+      - name: Check out the Node pins
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: /.node-version*
+          sparse-checkout-cone-mode: false
+      - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version)" || true
 
       - name: Setup Node
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24.22.1"
+          node-version-file: .build/node-pin/.node-version
 
       # reload.sh builds the cmux-next web bundles (build-web-bundles.sh) with
       # the bun webviews/package.json devEngines pins; check-webviews-bun-version.sh
@@ -244,6 +261,8 @@ jobs:
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - name: Setup Bun
@@ -259,8 +278,22 @@ jobs:
         if: ${{ inputs.platform == 'macos' && hashFiles('scripts/cmux-next/build-acpmux.sh') != '' }}
         env:
           ACPMUX_PROFILE: ${{ inputs.release != true && inputs.acpmux_profile || 'release' }}
+          # The step above cleans the workspace (git clean -ffdx), so the tree's own cmux-tui/target is gone and
+          # every run compiled acpmux's 200+ crates cold: 22 min of a frame-pacing build that its 60-minute
+          # limit then cancelled (job 141247389694, 2026-11-29). On a self-hosted runner, for a trusted ref
+          # outside pull requests, the target dir is the host's stable one (scripts/ci/fleet-rust-cache.sh),
+          # so the next commit compiles incrementally. Detector: tests/test_ci_reload_build_no_cold_wait.py.
+          WARM_TARGET: ${{ runner.environment == 'self-hosted' && !startsWith(github.event_name, 'pull_request') && needs.resolve-ref.outputs.trusted_ref == 'true' && '1' || '' }}
         run: |
           set -euo pipefail
+          if [[ -n "$WARM_TARGET" ]]; then
+            # shellcheck disable=SC1091
+            source scripts/ci/fleet-rust-cache.sh
+            if dir="$(fleet_rust_target_dir acpmux-reload-build "" "$PWD/cmux-tui")"; then
+              mkdir -p "$dir" && export CMUX_NEXT_ACPMUX_TARGET_DIR="$dir"
+              echo "acpmux: warm target dir $dir"
+            fi
+          fi
           # tools/devbuild's profile: a one-file change relinks in seconds
           # instead of the full profile's LTO pass. build-acpmux.sh names these
           # overrides in its cache and target-dir keys, so a release-profile
@@ -318,6 +351,10 @@ jobs:
                 client_commit="$(sed -n 's/^commit=//p' <<<"$older")"
                 tree_rev="$(sed -n 's/^tree_from=//p' <<<"$older" | cut -d' ' -f1)"
                 echo "::warning title=cmux-tui client fallback::HEAD's cmux-tui client inputs are not published; bundling the client of tree $(sed -n 's/^key=//p' <<<"$older") from ${tree_rev:0:12} (published by ${client_commit:0:12}, same daemon-capabilities.json), as the nightly does"
+                # The app bundles the same tree, as ios-e2e.yml does: without the key, reload.sh's
+                # pin-cmux-tui.sh fetch waited up to 2700 s for HEAD's own tree, which no run would
+                # publish, and the 60-minute limit cancelled the job (job 141247389694, 2026-11-29).
+                echo "CMUX_TUI_TREE_KEY=$(sed -n 's/^key=//p' <<<"$older")" >> "$GITHUB_ENV"
                 ;;
               3)
                 # HEAD's tree is published under its tree key, by a commit the
@@ -362,7 +399,7 @@ jobs:
           identity="$(printf '%s' "$probe" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("build_identity") or "")')"
           expected_identity="$client_commit"
           if [[ "$identity" != "$client_commit" && "$identity" =~ ^[0-9a-f]{40}$ ]]; then
-            git cat-file -e "$identity^{commit}" 2>/dev/null || git fetch -q --depth=1 origin "$identity" || true
+            git cat-file -e "$identity^{commit}" 2>/dev/null || git fetch --no-recurse-submodules -q --depth=1 origin "$identity" || true
             if git cat-file -e "$identity^{commit}" 2>/dev/null \
               && git diff --quiet "$identity" "$tree_rev" -- cmux-tui ghostty ghostty-next; then
               echo "The cmux-tui client published for $client_commit was built at $identity, with the same cmux-tui and Ghostty trees."
@@ -727,8 +764,20 @@ jobs:
           CMUX_SOURCE_PACKAGES_DIR: ${{ github.workspace }}/.ci-source-packages
           SPM_CACHE_STATUS: ${{ steps.spm_sanitize.outputs.status }}
           DERIVED_DATA_CACHE_STATUS: ${{ steps.derived_data_restore.outputs.status }}
+          # pin-cmux-tui.sh's run check: with a token it reads that no artifacts run will publish the tree
+          # and fails fast; without one a rate limit read as "unknown" and it waited the full wait.
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # A wait for the same-tree cmux-tui stops 20 min before this job's limit, room for the app build.
+          if [[ "${JOB_END_EPOCH:-}" =~ ^[0-9]+$ ]]; then
+            tree_wait="${CMUX_TUI_TREE_WAIT_SECONDS:-2700}"
+            room=$((JOB_END_EPOCH - $(date +%s) - 1200))
+            (( room > 0 )) || room=0
+            (( tree_wait <= room )) || tree_wait="$room"
+            export CMUX_TUI_TREE_WAIT_SECONDS="$tree_wait"
+            echo "same-tree cmux-tui wait: up to ${tree_wait}s (job limit at $JOB_END_EPOCH)"
+          fi
           # Per-run log path: /tmp/reload.log collides across tenants on the
           # multi-tenant self-hosted fleet Macs (tee: Permission denied).
           log="$RUNNER_TEMP/reload.log"
@@ -1187,7 +1236,7 @@ jobs:
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.event_name != 'pull_request' && inputs.platform == 'macos' && inputs.release == true && inputs.publish == true }}
     environment:
       name: artifacts
-      deployment: false
+      deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 20
     permissions:

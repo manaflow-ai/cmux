@@ -51,7 +51,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       # fleet-ab runs the model cases on the fleet when this join is refused.
-      tailnet: ${{ steps.tailnet.outcome }}
+      tailnet: ${{ steps.host.outputs.existing == 'online' && 'success' || steps.tailnet.outcome }}
     permissions:
       # gh run download of the baseline run's chief-evals artifact.
       actions: read
@@ -80,6 +80,7 @@ jobs:
       - name: Build the eval runner and cases
         working-directory: Native/OptChat/optchat-chief
         run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --locked --example chief_eval
           eval_tests=()
           for file in tests/eval_*.rs; do
@@ -92,14 +93,37 @@ jobs:
         # The runner's own tests (case_counts, infra runs, baseline_diff,
         # `chief_eval diff`): no other job runs an example's tests, and they
         # went uncompiled once already.
-        run: cargo test --locked --example chief_eval
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test --locked --example chief_eval
       - name: Deterministic cases (no model call)
         working-directory: Native/OptChat/optchat-chief
         run: evals/run.sh --no-model
+      # A cmux-linux runner on a fleet host that is itself a tailnet node already reaches the model
+      # route. Joining there renames the HOST's node to github-HOST and the action's post-step logout drops the host off
+      # the tailnet (a fleet runner host, 2026-11-29: `Logged out.`, node github-HOST). Use the host's node; join only on a runner
+      # with no Tailscale at all (docs: scripts/e2e/require-fresh-tailnet-host.sh, tests/test_ci_tailscale_action_keeps_host_identity.py).
+      - name: Preserve an existing runner tailnet identity
+        id: host
+        if: github.repository_owner == 'manaflow-ai'
+        run: |
+          set -uo pipefail
+          if ! ./scripts/e2e/require-fresh-tailnet-host.sh >/dev/null 2>&1; then
+            state=$(tailscale status --json 2>/dev/null || true)
+            if printf '%s' "$state" | python3 -c 'import json,sys; s=json.load(sys.stdin); n=s.get("Self") or {}; sys.exit(0 if s.get("BackendState")=="Running" and n.get("Online") and n.get("TailscaleIPs") else 1)' 2>/dev/null; then
+              echo "runner $(hostname) is already on the tailnet: using its own node"
+              echo 'existing=online' >> "$GITHUB_OUTPUT"
+            else
+              echo "::warning::runner $(hostname) runs Tailscale but is not online; leaving its identity alone (no join)"
+              echo 'existing=offline' >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo 'existing=none' >> "$GITHUB_OUTPUT"
+          fi
       - name: Join tailnet (model route)
         id: tailnet
         continue-on-error: true
-        if: github.repository_owner == 'manaflow-ai'
+        if: github.repository_owner == 'manaflow-ai' && steps.host.outputs.existing == 'none'
         uses: tailscale/github-action@d1b6cd204f8dceda5b3eaad7f1f767be390056cd # v4
         with:
           # Needs a trust credential for this branch (agent-evals-DESIGN.md).
@@ -108,12 +132,12 @@ jobs:
           tags: tag:ci
           use-cache: "true"
       - name: Model cases skipped (no tailnet)
-        if: steps.tailnet.outcome != 'success'
+        if: steps.host.outputs.existing != 'online' && steps.tailnet.outcome != 'success'
         run: |
           echo "::warning::Chief model evals skipped: this runner could not join the tailnet (the model route is tailnet-only)"
           echo "Model cases skipped: no tailnet. Run evals/run.sh on a mini." >> "$GITHUB_STEP_SUMMARY"
       - name: Model cases
-        if: steps.tailnet.outcome == 'success'
+        if: steps.host.outputs.existing == 'online' || steps.tailnet.outcome == 'success'
         working-directory: Native/OptChat/optchat-chief
         env:
           OPTCHAT_ANTHROPIC_BASE_URL: ${{ vars.CHIEF_EVAL_BASE_URL || 'http://100.120.48.119:4016' }}

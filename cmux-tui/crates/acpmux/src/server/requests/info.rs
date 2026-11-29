@@ -45,7 +45,7 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
     if params.get("includeLiveTree") == Some(&Value::Bool(true))
         && matches!(conn.origin, Origin::Local | Origin::LocalApp)
     {
-        let cwd = s.meta().cwd;
+        let cwd = s.read_meta(|m| m.cwd.clone());
         detail.set("liveTree", live_tree::read(&cwd).await);
     }
     if let Some(obj) = detail.as_object_mut() {
@@ -73,10 +73,13 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
     if conn.origin == Origin::Local
         && let Some(obj) = detail.as_object_mut()
     {
-        obj.insert("sessionEnv".into(), json!(crate::session_env::shown(&s.meta().session_env)));
+        obj.insert(
+            "sessionEnv".into(),
+            json!(crate::session_env::shown(&s.read_meta(|m| m.session_env.clone()))),
+        );
         // The cmux workspace the chat was recorded for (`workspace_purge.rs`), so the
         // daemon's phone relay can keep an incognito workspace's chats off a phone.
-        obj.insert("workspaceId".into(), json!(s.meta().workspace_id));
+        obj.insert("workspaceId".into(), json!(s.read_meta(|m| m.workspace_id.clone())));
         // The recorded env names a move asks its target about, with the preset that adds env
         // there (`session_manifest::env_to_ask`): names only, and only with the manifest on.
         let m = s.meta();
@@ -84,6 +87,16 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
             crate::session_manifest::env_to_ask(m.manifest.as_ref(), &m.cwd, &m.session_env);
         if !names.is_empty() {
             obj.insert("manifestEnv".into(), json!({"names": names, "preset": m.preset}));
+        }
+        // The tool settings its manifest holds (`session_manifest::tools_shown`): no env, no
+        // value, and only with the manifest on, so a move's check can compare both sides.
+        if let Some(tools) = crate::session_manifest::tools_shown(m.manifest.as_ref()) {
+            obj.insert("manifestTools".into(), tools);
+        }
+        // This daemon's derive counts (`session_manifest::derives_shown`): counts only, and only
+        // with the manifest on, so a move's check can tell the target re-derived nothing.
+        if let Some(derives) = crate::session_manifest::derives_shown() {
+            obj.insert("manifestDerives".into(), derives);
         }
     }
     // One message carries it whole, its largest fields trimmed if need be: a detail refused

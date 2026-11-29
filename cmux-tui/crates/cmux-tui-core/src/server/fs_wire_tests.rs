@@ -472,7 +472,7 @@ fn fs_stat_code(mux: &Arc<Mux>, client: u64) -> Value {
 #[test]
 fn the_fs_hook_refuses_a_revoked_install_and_a_remote_client_without_a_peer() {
     let mux = test_mux();
-    let client = mux.control_clients.register(ClientTransport::Remote, fs_writer().0);
+    let client = mux.control_clients().register(ClientTransport::Remote, fs_writer().0);
     assert_eq!(fs_stat_code(&mux, client), "fs.permission_denied", "no peer bound yet");
     mux.bind_remote_peer(client, &peer()).unwrap();
     assert_eq!(fs_stat_code(&mux, client), "fs.unavailable");
@@ -484,10 +484,10 @@ fn the_fs_hook_refuses_a_revoked_install_and_a_remote_client_without_a_peer() {
 #[test]
 fn the_fs_hook_refuses_on_a_poisoned_registry_lock() {
     let mux = test_mux();
-    let client = mux.control_clients.register(ClientTransport::Unix, fs_writer().0);
+    let client = mux.control_clients().register(ClientTransport::Unix, fs_writer().0);
     assert_eq!(fs_stat_code(&mux, client), "fs.unavailable");
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _held = mux.control_clients.state.lock().unwrap();
+        let _held = mux.control_clients().state.lock().unwrap();
         panic!("poisons the registry lock for a fail-closed test");
     }));
     assert_eq!(fs_stat_code(&mux, client), "fs.permission_denied");
