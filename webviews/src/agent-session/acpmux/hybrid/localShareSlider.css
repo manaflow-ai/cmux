@@ -1,0 +1,167 @@
+/* How much of this Mac AutoCloud may use (LocalShareSlider.tsx). The track is the reasoning slider's
+   (modelPicker.css .acpmux-effort-track): the same tint, fill and thumb, so the popover has one
+   slider look. `thin` puts a hairline of it on the row's line; `split` paints Cloud's part too. */
+.acpmux-local-share {
+  display: block;
+  min-width: 0;
+}
+.acpmux-local-share__head .acpmux-session-info-row__name { flex: none; }
+.acpmux-local-share__value { min-width: 3ch; text-align: end; }
+/* The body sits on the label column (past the row's inset, its icon box and gap), as a note does. */
+.acpmux-local-share__body {
+  padding: 0 var(--grid-gap) 6px calc(var(--grid-gap) * 2 + var(--grid-icon-box));
+}
+.acpmux-local-share[data-bare] .acpmux-local-share__body { padding-inline-start: var(--grid-gap); }
+
+.acpmux-local-share__track {
+  position: relative;
+  display: block;
+  height: 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--agent-text) 14%, transparent);
+}
+.acpmux-local-share__fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--agent-accent, var(--agent-text)) 58%, transparent);
+  transform-origin: left center;
+  transform: scaleX(var(--acpmux-local-share));
+  transition: transform var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+.acpmux-local-share__thumb {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--acpmux-local-share) * 100%);
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border: 1.5px solid color-mix(in srgb, var(--agent-accent, var(--agent-text)) 76%, var(--surface-popup));
+  border-radius: 50%;
+  background: var(--surface-popup);
+  box-shadow: var(--elevation-1);
+  pointer-events: none;
+  box-sizing: border-box;
+  transition: left var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+.acpmux-local-share__range {
+  position: absolute;
+  inset: -6px -8px;
+  width: calc(100% + 16px);
+  height: calc(100% + 12px);
+  margin: 0;
+  opacity: 0;
+  cursor: default;
+}
+.acpmux-local-share__track:has(.acpmux-local-share__range:focus-visible) .acpmux-local-share__thumb {
+  outline: 2px solid color-mix(in srgb, var(--agent-accent, var(--agent-text)) 78%, var(--surface-popup));
+  outline-offset: 2px;
+}
+
+/* Thin: a hairline on the row's own line, between the name and the value. */
+.acpmux-local-share__track[data-look="thin"] {
+  flex: 1 1 auto;
+  min-width: 48px;
+  height: 4px;
+  margin-inline: 4px;
+}
+.acpmux-local-share__track[data-look="thin"] .acpmux-local-share__thumb {
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+}
+
+/* Split: this Mac's part in the accent, Cloud's in the cloud's sky, a gap where they meet. */
+.acpmux-local-share__track[data-look="split"] {
+  height: 10px;
+  background: none;
+}
+.acpmux-local-share__track[data-look="split"] .acpmux-local-share__fill {
+  right: auto;
+  width: calc(var(--acpmux-local-share) * 100% - 1px);
+  transform: none;
+  transition: width var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+.acpmux-local-share__rest {
+  position: absolute;
+  inset-block: 0;
+  right: 0;
+  left: calc(var(--acpmux-local-share) * 100% + 1px);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--agent-text) 22%, transparent);
+  transition: left var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+.acpmux-local-share__track[data-look="split"]:has(.acpmux-local-share__range:focus-visible) {
+  outline: 2px solid color-mix(in srgb, var(--agent-accent, var(--agent-text)) 78%, var(--surface-popup));
+  outline-offset: 2px;
+}
+
+.acpmux-local-share__ends {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  direction: ltr;
+  color: var(--agent-muted);
+  font-size: var(--text-detail);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--text-detail--letter-spacing);
+  line-height: 16px;
+}
+
+/* No plan: dull and still; the row's end names the setup a click opens. */
+.acpmux-local-share[data-locked] .acpmux-local-share__track { opacity: 0.45; }
+.acpmux-local-share[data-locked] .acpmux-local-share__range { pointer-events: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .acpmux-local-share__fill,
+  .acpmux-local-share__thumb,
+  .acpmux-local-share__rest { transition: none; }
+}
+:root[data-cmux-motion="reduced"] :is(.acpmux-local-share__fill, .acpmux-local-share__thumb, .acpmux-local-share__rest),
+:root[data-cmux-motion="off"] :is(.acpmux-local-share__fill, .acpmux-local-share__thumb, .acpmux-local-share__rest) {
+  transition: none;
+}
+
+/* Session Info's place control near the top (SessionInfoPlace.tsx). */
+.acpmux-place-row__end {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.acpmux-place-row__chevron { color: var(--agent-muted); line-height: 1; }
+.acpmux-place-segments {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  margin: 2px var(--grid-gap) 6px calc(var(--grid-gap) * 2 + var(--grid-icon-box));
+  padding: 2px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--agent-text) 8%, transparent);
+}
+.acpmux-place-segments__item {
+  appearance: none;
+  height: 22px;
+  min-width: 0;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--agent-muted);
+  font: inherit;
+  font-size: var(--text-detail);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
+}
+.acpmux-place-segments__item[aria-checked="true"] {
+  background: var(--surface-popup);
+  color: var(--agent-text);
+  box-shadow: var(--elevation-1);
+}
+.acpmux-place-segments__item:focus-visible {
+  outline: 1.5px solid var(--agent-text);
+  outline-offset: -1.5px;
+}
+.acpmux-place-segments__item:disabled { opacity: 0.5; }
