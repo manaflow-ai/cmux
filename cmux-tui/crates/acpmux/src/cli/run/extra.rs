@@ -1108,6 +1108,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     if let Some(line) = crate::hub::views::other_build_hosts_line(&v) {
                         println!("{line}");
                     }
+                    if let Some(line) = crate::hub::breaker_status_line(&v) {
+                        println!("{line}");
+                    }
                     println!(
                         "policy:   {}",
                         v.get("permissionPolicy").and_then(Value::as_str).unwrap_or("")
@@ -1984,8 +1987,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             }
             Ok(())
         }
-        Command::Router(_)
-        | Command::DaemonRun { .. }
+        Command::DaemonRun { .. }
         | Command::Stdio { .. }
         | Command::CliAgent { .. }
         | Command::UniichatAgent { .. }
