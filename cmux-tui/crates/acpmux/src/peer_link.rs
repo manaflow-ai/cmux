@@ -965,6 +965,25 @@ impl PeerState {
     }
 }
 
+/// How recent a hub heartbeat must be to say the machine is up: a few heartbeats
+/// (`mesh_book::PUSHED_FRESH_MS`).
+pub const BEAT_FRESH_MS: u64 = 2 * 60_000;
+
+/// Whether this daemon may tell a watcher the peer is offline. Two independent signals must
+/// agree: the link (two failed dials in a row, not one, since it was last ready) and the hub
+/// (no heartbeat from that machine in [`BEAT_FRESH_MS`]). A link closed because nothing used it
+/// (`Link::idle`), or a daemon restart, starts no outage and is never offline here.
+///
+/// Until 2026-11-29 one failed ssh dial set `down_since` and a watch said "Peer HOST is offline"
+/// at once: a lane VM whose ssh stalled for a few minutes while its daemon still heartbeat to the
+/// hub, its helpers still ran, and `machine doctor` said connected, was called offline every few
+/// minutes.
+pub fn offline_verdict(link: &Link, hub_beat: Option<u64>, now: u64) -> bool {
+    let link_down = !link.is_ready() && link.down_since.is_some() && link.attempts >= 2;
+    let hub_silent = hub_beat.is_none_or(|at| now.saturating_sub(at) > BEAT_FRESH_MS);
+    link_down && hub_silent
+}
+
 /// A link whose peer was heard less than this ago is taken to be on its way back (`Link::coming_back`).
 pub const COMING_BACK_MS: u64 = 30_000;
 
