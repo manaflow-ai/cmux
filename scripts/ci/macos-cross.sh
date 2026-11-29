@@ -493,15 +493,19 @@ cmd_ffi() {
   # Same settings as scripts/cmux-next/build-app-ffi.sh.
   export CARGO_TARGET_DIR="$out/cargo" CARGO_PROFILE_RELEASE_LTO=fat
   export LIBSQLITE3_FLAGS="${LIBSQLITE3_FLAGS:+$LIBSQLITE3_FLAGS }-DSQLITE_WITHOUT_ZONEMALLOC"
-  for h in "$crates/cmux-rd-ffi/include/cmux_rd_ffi.h" "$crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h" "$crates/cmux-palette-ranker/include/cmux_palette_ranker.h"; do
-    grep -oE '\bcmux_[a-z0-9_]+\(' "$h" | tr -d '(' | sort -u | sed 's/^/_/'
-  done | sort -u > "$out/work/exports.txt"
+  # The Mac build's own export list: a copy of its header list here drifted to 3 of its headers.
+  "$repo_root/scripts/cmux-next/build-app-ffi.sh" --list-exports > "$out/work/exports.txt"
   for t in "${TARGETS[@]}"; do
     use_target "$t" 14.0
     (cd "$crates/cmux-app-ffi" && cargo build --locked --release --target "$t")
     "$LLVM_BIN/clang" --target="$(arch_of "$t")-apple-macos14.0" -isysroot "$SYSROOT" --ld-path="$ct-ld" -r -nostdlib \
       -Wl,-force_load,"$CARGO_TARGET_DIR/$t/release/libcmux_app_ffi.a" \
-      -Wl,-exported_symbols_list,"$out/work/exports.txt" -o "$out/work/$t.o"
+      -Wl,-exported_symbols_list,"$out/work/exports.txt" -o "$out/work/$t.ld.o"
+    # cctools-port ld64 keeps the Rust objects' embedded bitcode (__LLVM) in the ld -r output; Apple's ld
+    # drops it. Left in, llvm-nm reads the bitcode instead of the Mach-O symbol table (no _cmux_ exports).
+    # Not cctools bitcode_strip: it relinks and leaves an undefined external _rust_eh_personality.
+    "$LLVM_BIN/llvm-objcopy" --remove-section=__LLVM,__bitcode --remove-section=__LLVM,__cmdline \
+      "$out/work/$t.ld.o" "$out/work/$t.o"
     "$ct-libtool" -static -o "$out/slices/$t.a" "$out/work/$t.o"
     libs+=("$out/slices/$t.a")
   done
