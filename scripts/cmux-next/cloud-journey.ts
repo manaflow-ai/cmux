@@ -7311,6 +7311,33 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       });
     }
 
+    // The reserved chat's start waits on two reads a person's chat never takes: /etc/cmux/vm-kind reading owner and the
+    // ~/chats/.claimed-* baseline. Run in line after the login and the stub they held the first-text window 9.1 s
+    // (rfd0135, run 46216273857: baseline ~1.5 s, owner read 7645 ms on its first try); both are reads, so they start
+    // here beside the login and the stub, and the start still waits for them before session_start.
+    let claimedBefore: Set<string> | null = null;
+    const reservedReads = homeChat === "reserved" && !only.has("chat");
+    const markerBaseline = reservedReads
+      ? (async () => {
+          try {
+            const before = await exec(`${GUEST}${CLAIMED_MARKERS_COMMAND}`);
+            if (before.code === 0) claimedBefore = new Set(parseClaimedMarkers(before.stdout));
+            else J.record({ step: "reserved home marker baseline", status: "skip", ms: 0, detail: `could not read ~/chats/.claimed-* before start (exit ${before.code})` });
+          } catch (error) {
+            J.record({ step: "reserved home marker baseline", status: "skip", ms: 0, detail: `could not read ~/chats/.claimed-* before start: ${String((error as Error)?.message ?? error).slice(0, 240)}` });
+          }
+        })()
+      : null;
+    const ownerKindRead = async () => {
+      if (!provider || team || gatewayAny) return;
+      await J.step("machine kind owner", async () => {
+        const k = await waitOwnerKind(exec);
+        return { value: null, detail: k.tries === 1 ? "/etc/cmux/vm-kind reads owner" : `/etc/cmux/vm-kind read ${k.first}, owner after ${Math.round(k.waitedMs / 1000)} s (${k.tries} tries)` };
+      });
+    };
+    const ownerKindEarly = reservedReads ? ownerKindRead() : null;
+    // Awaited before session_start; a throw is kept for that await, not left unhandled while the login runs.
+    ownerKindEarly?.catch(() => {});
     J.firstText.mark("login");
     if (gatewayAny) {
       J.skip(loginStep, "--gateway: the chat machine gets no login; its model calls go to the team's gateway");
@@ -7425,7 +7452,6 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       });
     }
     let session = `journey-${tag}`;
-    let claimedBefore: Set<string> | null = null;
     // One turn's reply: the session's last message once `acp wait` says the turn ended, or the turn's own error.
     const awaitReply = async (): Promise<string> => {
       const t0 = Date.now();
@@ -7499,15 +7525,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     };
     // An agent with no login to pass (OpenCode on its free Zen models) gets the later turns with --lifecycle.
     const lifecycle = (provider || argv.includes("--lifecycle")) && !gatewayAny && !only.has("chat") && !only.has("lifecycle") && startVia !== "app" && homeChat !== "reserved";
-    if (homeChat === "reserved") {
-      try {
-        const before = await exec(`${GUEST}${CLAIMED_MARKERS_COMMAND}`);
-        if (before.code === 0) claimedBefore = new Set(parseClaimedMarkers(before.stdout));
-        else J.record({ step: "reserved home marker baseline", status: "skip", ms: 0, detail: `could not read ~/chats/.claimed-* before start (exit ${before.code})` });
-      } catch (error) {
-        J.record({ step: "reserved home marker baseline", status: "skip", ms: 0, detail: `could not read ~/chats/.claimed-* before start: ${String((error as Error)?.message ?? error).slice(0, 240)}` });
-      }
-    }
+    await markerBaseline;
     const recordReservedMarker = async () => {
       const markerStarted = Date.now();
       try {
@@ -7533,13 +7551,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     };
     // An owner machine's agents run on what their launch carries only once its kind record reads owner
     // (OWNER_KIND_PROGRAM); both chat starts below wait for it before session_start.
-    const ownerKindStep = async () => {
-      if (!provider || team || gatewayAny) return;
-      await J.step("machine kind owner", async () => {
-        const k = await waitOwnerKind(exec);
-        return { value: null, detail: k.tries === 1 ? "/etc/cmux/vm-kind reads owner" : `/etc/cmux/vm-kind read ${k.first}, owner after ${Math.round(k.waitedMs / 1000)} s (${k.tries} tries)` };
-      });
-    };
+    const ownerKindStep = async () => (ownerKindEarly ? ownerKindEarly : ownerKindRead());
     if (only.has("chat")) {
       J.skip("start agent", "--skip chat");
       await journeyOnly();
