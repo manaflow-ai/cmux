@@ -18,7 +18,9 @@ import unittest
 from pathlib import Path
 
 INTEGRATION = Path(__file__).resolve().parents[1] / "Resources/shell-integration/cmux-zsh-integration.zsh"
-DRIVER = 'source "$1" >/dev/null 2>&1; {hook} >/dev/null 2>&1; print -r -- after-hook'
+# zsh sets $TTY itself at startup (from the terminal it was started on) and ignores the
+# environment's, so the driver sets it as a login shell's would have been.
+DRIVER = 'TTY="$2"; source "$1" >/dev/null 2>&1; {hook} >/dev/null 2>&1; print -r -- after-hook'
 
 
 class ZshTerminalGone(unittest.TestCase):
@@ -29,10 +31,7 @@ class ZshTerminalGone(unittest.TestCase):
 
     def run_hook(self, hook: str, *, tty: str | None, stdin) -> subprocess.CompletedProcess:
         env = {k: v for k, v in os.environ.items() if not k.startswith("CMUX_")}
-        env.pop("TTY", None)
-        if tty is not None:
-            env["TTY"] = tty
-        return subprocess.run([self.zsh, "-f", "-c", DRIVER.format(hook=hook), "_", str(INTEGRATION)],
+        return subprocess.run([self.zsh, "-f", "-c", DRIVER.format(hook=hook), "_", str(INTEGRATION), tty or ""],
                               stdin=stdin, capture_output=True, text=True, timeout=30, env=env)
 
     def test_hooks_exit_when_the_terminal_is_gone(self) -> None:
