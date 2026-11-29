@@ -46,7 +46,7 @@ public nonisolated enum ProfileBarLogic {
     /// `plusRidesContent` at the end of the scrolled dots (a gallery choice).
     public static func strip(count: Int, active: Int?, width: Double, center: Double, minLeading: Double = 0,
                              slot: Double, plus: Double, fullMinimum: Double, compactMinimum: Double,
-                             plusRidesContent: Bool = false) {
+                             plusRidesContent: Bool = false) -> SpaceStrip {
         let request = StripWire(count: count, active: active, width: width, center: center, min_leading: minLeading, slot: slot,
                                 plus: plus, full_minimum: fullMinimum, compact_minimum: compactMinimum,
                                 plus_rides_content: plusRidesContent)
@@ -59,7 +59,7 @@ public nonisolated enum ProfileBarLogic {
 
     /// The hover background of a space (F2): its slot inset by `inset` on
     /// every side, at most as tall as it is wide, centered in the slot.
-    public static func chipRect(slot: CGRect, inset: CGFloat) {
+    public static func chipRect(slot: CGRect, inset: CGFloat) -> CGRect {
         struct Rect: Codable { var x, y, width, height: Double }
         struct Request: Encodable { let op = "chip_rect"; var slot: Rect, inset: Double }
         let sent = Rect(x: slot.minX, y: slot.minY, width: slot.width, height: slot.height)
@@ -74,7 +74,7 @@ public nonisolated enum ProfileBarLogic {
     /// the dragged dot between the first and last centers, so a rule that needed it strictly
     /// beyond a center (the old `firstIndex { x < center }`) never passed the first dot, and no
     /// drag put a space first.
-    public static func dropPosition(from: Int, x: Double, centers: [Double]) {
+    public static func dropPosition(from: Int, x: Double, centers: [Double]) -> Int {
         struct Request: Encodable { let op = "drop_position"; var from: Int, x: Double, centers: [Double] }
         return RowContentFFI.call(Request(from: from, x: x, centers: centers), as: RowContentFFI.Index.self)?.index ?? from
     }
@@ -90,7 +90,7 @@ public nonisolated enum ProfileBarLogic {
     ///   - allowsStay: Whether `to == from` is a (no-op) move rather than a refusal; Move to
     ///     Position allows it, the edge moves refuse it ("already at the edge").
     /// - Returns: The insertion index, or nil when `to` is off the strip or a refused stay.
-    public static func moveInsertion(from: Int, to: Int, count: Int, allowsStay: Bool = false) {
+    public static func moveInsertion(from: Int, to: Int, count: Int, allowsStay: Bool = false) -> Int? {
         struct Request: Encodable { let op = "move_insertion"; var from, to, count: Int, allows_stay: Bool }
         let request = Request(from: from, to: to, count: count, allows_stay: allowsStay)
         return RowContentFFI.call(request, as: RowContentFFI.Index.self)?.index
@@ -98,7 +98,7 @@ public nonisolated enum ProfileBarLogic {
 
     /// The final position a dragged dot at `from` lands in after insertion
     /// at `index` (for local optimistic order). Nil when it does not move.
-    public static func finalIndex(from: Int, insertion index: Int, count: Int) {
+    public static func finalIndex(from: Int, insertion index: Int, count: Int) -> Int? {
         struct Request: Encodable { let op = "final_index"; var from, index, count: Int }
         return RowContentFFI.call(Request(from: from, index: index, count: count), as: RowContentFFI.Index.self)?.index
     }
