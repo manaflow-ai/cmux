@@ -349,7 +349,6 @@ final class ChatNativeRowCell: UICollectionViewCell, UIContextMenuInteractionDel
                 element.accessibilityHint = "Shows details"
                 element.accessibilityValue = "Collapsed"
             }
-            element.accessibilityIdentifier = area.identifier
             element.activate = { [weak self] in
                 guard let self, index < self.hits.count else { return }
                 self.perform(self.hits[index].hit)

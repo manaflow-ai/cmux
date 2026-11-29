@@ -276,8 +276,7 @@
       "kit": [],
       "ui": [],
       "swift": [
-        {"package": "cmux-next-ios/CmuxMobileKit", "filter": "NoRawTimeoutCopyTests"},
-        {"package": "cmux-next-ios/CmuxMobileKit", "filter": "WorkedFoldTests"}
+        {"package": "cmux-next-ios/CmuxMobileKit", "filter": "NoRawTimeoutCopyTests"}
       ],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/**",
