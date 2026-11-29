@@ -79,7 +79,8 @@ mod serve {
     impl std::error::Error for NotOwner {}
 
     fn owner(mux: &Mux, client: u64) -> bool {
-        let unix = matches!(mux.control_clients.transport_of(client), Some(ClientTransport::Unix));
+        let unix =
+            matches!(mux.control_clients().transport_of(client), Some(ClientTransport::Unix));
         (unix && !mux.is_remote_client(client) && mux.conversation_principal(client) == LOCAL_USER)
             || mux.is_native_agent_owner(client)
     }

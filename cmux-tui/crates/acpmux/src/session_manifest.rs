@@ -448,6 +448,31 @@ pub fn for_fork(parent: Option<&SessionManifest>, cwd: &Path) -> Option<SessionM
     parent.filter(|m| m.folder == cwd).cloned()
 }
 
+/// The tool settings a manifest holds, for `_acpmux/info`'s `manifestTools` (step 13): the folder
+/// it holds for, whether its cmux server lists every tool, its MCP server names, and which kind of
+/// answer Codex gave for the person's own `cmux` entry (`none`, `stdio`, `http`; never its command
+/// or arguments). No env name or value, no port: a read for comparing two machines' records, so a
+/// move's live check can tell the tools arrived unchanged. None while the switch is off.
+pub fn tools_shown(manifest: Option<&SessionManifest>) -> Option<Value> {
+    tools_shown_with(on(), manifest)
+}
+
+/// [`tools_shown`] with the switch given.
+pub fn tools_shown_with(on: bool, manifest: Option<&SessionManifest>) -> Option<Value> {
+    let m = manifest.filter(|_| on)?;
+    let codex = m.codex.as_ref().map(|c| match c.entry {
+        RecordedEntry::None => "none",
+        RecordedEntry::Stdio { .. } => "stdio",
+        RecordedEntry::Http => "http",
+    });
+    Some(serde_json::json!({
+        "folder": m.folder,
+        "allTools": m.all_tools,
+        "servers": m.servers,
+        "codex": codex,
+    }))
+}
+
 /// A moved chat's `session.json` (as JSON) with its manifest bound to `cwd`, its folder on this
 /// machine, for a move whose folder plan made it the chat's own: the same branch checked out with
 /// nothing left behind, or its files carried, so the same namespace (Plan 9's `bind`).

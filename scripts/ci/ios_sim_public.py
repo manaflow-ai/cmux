@@ -51,7 +51,7 @@ def token() -> str:
     if not url or not bearer:
         raise Refused(0, "no OIDC token: the job needs permissions: id-token: write")
     req = urllib.request.Request(url + ("&" if "?" in url else "?") + urllib.parse.urlencode({"audience": AUDIENCE}),
-                                 headers={"Authorization": f"Bearer {bearer}"})
+                                 headers={"Authorization": f"Bearer {bearer}", "User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=20) as r:
         return json.load(r)["value"]
 
