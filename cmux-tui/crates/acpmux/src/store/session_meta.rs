@@ -414,6 +414,11 @@ pub struct SessionMeta {
     /// its harness never spawns with a preset's args or system prompt.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub remote_origin: bool,
+    /// The owner's Mac gave this chat a launch credential (`agent_credentials.rs`): a fact, never
+    /// the value or its name. The credential itself lives in memory only, so a chat that says this
+    /// and holds none lost it to a daemon restart, which its sign-in failure says (cmux#57418).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub owner_credential: bool,
     /// A remote-origin session whose caller asked for the VM boundary
     /// (`hub/vm_boundary.rs`): its Claude Code runs without the platform
     /// sandbox while this machine takes the boundary. A fork or sub-session
@@ -522,6 +527,12 @@ pub struct SessionMeta {
     /// recently touched dropped first. A fork starts with none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub touched_files: Vec<crate::touched_files::TouchedFile>,
+    /// Its taint letters (RFD 0179 idea 11, `hub/taint.rs`): each unusual thing its tool calls
+    /// did (a guard override, a forced rerun, an admin merge), by letter, with when it was first
+    /// seen (Unix ms). Kept for the session's life, like a kernel's taint mask. A fork starts
+    /// with none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub taint: BTreeMap<String, u64>,
     /// The session whose agent started this one with its `start_session`
     /// tool (`hub/subsessions.rs`), with its short name and depth. `None`
     /// for a session a person or client started. Never copied to a fork.
