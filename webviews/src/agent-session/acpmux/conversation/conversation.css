@@ -126,7 +126,10 @@
   /* A name chip on a row (AgentTag.css): a quieter wash than the inset surface, and the theme's secondary ink, so the
      chips stop reading as a second row of buttons (same ask; gallery agent-pane.row-air, `data-chip-look`). */
   --cv-chip-bg: color-mix(in srgb, var(--cv-text) 7%, transparent);
-  --cv-chip-ink: color-mix(in srgb, var(--cv-text) 82%, transparent);
+  /* Between the text and the secondary ink, never under the secondary: 53% text over the secondary is the old 82% of
+     the text where the secondary is its plain 62% mix, and darker where the theme fits its secondary up to 4.5:1, as on
+     Rose Pine Dawn, whose 82% read 4.04:1 on the chip (control-contrast cv-agent-tag). */
+  --cv-chip-ink: color-mix(in srgb, var(--cv-text) 53%, var(--cv-text-muted));
   --cv-thought-pitch: var(--instrument-thinking-line-height, 20px); /* an opened thought's line pitch (.cv-thought__text line-height) */
   --cv-glyph-slot: var(--grid-transcript-icon-box);
   --cv-glyph-line: var(--grid-transcript-icon-box);

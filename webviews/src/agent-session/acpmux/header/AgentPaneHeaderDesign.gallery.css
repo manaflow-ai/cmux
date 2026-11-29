@@ -22,7 +22,9 @@
   --chrome-composer-padding: calc(12px * var(--chrome-density));
   --chrome-chevron-size: calc(6px * var(--chrome-density));
   --chrome-border: color-mix(in srgb, currentColor 14%, transparent);
-  --chrome-muted: color-mix(in srgb, currentColor 62%, transparent);
+  /* The theme's muted ink, fitted to 4.5:1 on its page: a fixed 62% of the text read 4.07:1 on Catppuccin
+     Mocha's tab (control-contrast header-design). The light specimen keeps its own paper and share. */
+  --chrome-muted: var(--agent-muted, color-mix(in srgb, currentColor 62%, transparent));
   --chrome-quiet: color-mix(in srgb, currentColor 42%, transparent);
   --chrome-hover: color-mix(in srgb, currentColor 10%, transparent);
   display: flex;
