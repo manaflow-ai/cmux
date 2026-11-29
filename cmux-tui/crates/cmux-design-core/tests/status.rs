@@ -15,7 +15,7 @@ use cmux_design_core::tokens::status::appearance::*;
 use cmux_design_core::tokens::status::icon_set::{self, IconSet};
 use cmux_design_core::tokens::status::mark::{Container, Figure, StatusMark};
 use cmux_design_core::tokens::status::mark_art::{self, Blend, Draw};
-use cmux_design_core::tokens::status::plan::*;
+use cmux_design_core::tokens::status::plan::{self, *};
 use cmux_design_core::tokens::status::spinner;
 use cmux_design_core::tokens::status::static_glyph::{Op, PathOp, op_counts};
 use cmux_design_core::tokens::status::static_glyph_table::StaticStatusGlyph;
@@ -65,8 +65,6 @@ fn make_full(
     input.working = working;
     plan::make(&input)
 }
-
-use cmux_design_core::tokens::status::plan;
 
 fn gray(white: f64) -> Color {
     Color { r: white, g: white, b: white, a: 1.0 }

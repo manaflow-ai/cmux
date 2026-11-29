@@ -89,7 +89,7 @@ pub const THICKNESS_RANGE: (f64, f64) = (0.5, 4.0);
 
 /// `ConfigFieldReader.number`: absent gives nil, a non-number nil plus a diagnostic, out of
 /// range the clamped value plus a diagnostic.
-fn number(
+fn read_number(
     members: &serde_json::Map<String, Value>,
     key: &str,
     range: (f64, f64),
@@ -145,10 +145,10 @@ pub fn parse_settings(root: &Value) -> (Settings, Vec<Diagnostic>) {
             settings.icon_set = Some(v.raw().into());
         }
     }
-    if let Some(v) = number(members, "size", SIZE_RANGE, &mut reader) {
+    if let Some(v) = read_number(members, "size", SIZE_RANGE, &mut reader) {
         settings.scale = v;
     }
-    if let Some(v) = number(members, "thickness", THICKNESS_RANGE, &mut reader) {
+    if let Some(v) = read_number(members, "thickness", THICKNESS_RANGE, &mut reader) {
         settings.thickness = v;
     }
     diagnostics.extend(reader);
