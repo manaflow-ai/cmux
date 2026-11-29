@@ -135,6 +135,9 @@ pub(super) struct Request {
     pub machine: Machine,
     pub wait: bool,
     pub timeout: Duration,
+    /// `--timeout` was given: it bounds every step, with or without a prompt and `--wait`, so a caller that bounds
+    /// the command gets the answer naming the step it stopped in, never a kill with nothing said.
+    pub bounded: bool,
     /// `--make-room`: at a machine cap, free the machine the refusal offers (cap.rs [`cap::room`])
     /// and start again once.
     pub make_room: bool,
@@ -263,6 +266,7 @@ pub(super) fn send_existing(
         wait,
         timeout: timeout.unwrap_or(DEFAULT_TIMEOUT).min(MAX_TIMEOUT),
         make_room: false,
+        bounded: false,
         until: None,
         allow_large: false,
         timings: false,
@@ -379,6 +383,7 @@ pub(super) fn wait_on(
         timeout: timeout.min(MAX_TIMEOUT),
         make_room: false,
         account: None,
+        bounded: false,
         until: None,
         allow_large: false,
         timings: false,
@@ -570,6 +575,7 @@ pub(super) fn parse(
     let mut timings = false;
     let mut no_focus = false;
     let mut timeout = DEFAULT_TIMEOUT;
+    let mut timeout_given = false;
     let (mut effort, mut mode, mut no_folder) = (None, None, false);
     // The prompt came after `--`: text, so `-- -` is "-", not stdin.
     let mut literal = false;
@@ -607,6 +613,7 @@ pub(super) fn parse(
             "--target" => target = Some(value()?),
             "--timeout" => {
                 timeout = super::chat_send::timeout_value(&value()?)?.min(MAX_TIMEOUT);
+                timeout_given = true;
             }
             "--wait" => wait = true,
             "--make-room" => make_room = true,
@@ -716,6 +723,7 @@ pub(super) fn parse(
         wait,
         timeout,
         make_room,
+        bounded: timeout_given,
         until: None,
         allow_large,
         timings,
@@ -1239,8 +1247,8 @@ pub(super) fn start_stage(runner: &mut dyn Runner, started: &Value) -> StartStag
     }
 }
 
-/// `--timeout` as one deadline from the command's start, for a `--wait` with a prompt (none otherwise: without a
-/// turn to wait on, `--timeout` bounds nothing). Every step that does I/O or pauses checks it first and gets at
+/// `--timeout` as one deadline from the command's start, for a `--wait` with a prompt or a `--timeout` given (none
+/// otherwise: the default bounds only a turn waited on). Every step that does I/O or pauses checks it first and gets at
 /// most what is left of it; a step that answers after it is a timeout, never a success.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Deadline(Option<Instant>);
@@ -1250,7 +1258,7 @@ impl Deadline {
         if let Some(until) = request.until {
             return Self(Some(until));
         }
-        let bounded = request.wait && request.prompt.is_some();
+        let bounded = request.bounded || (request.wait && request.prompt.is_some());
         Self(bounded.then(|| began.checked_add(request.timeout).unwrap_or(began)))
     }
 
@@ -1259,7 +1267,7 @@ impl Deadline {
         self.0.map(|end| end.saturating_duration_since(runner.now()))
     }
 
-    /// Whether it bounds anything (`--wait` with a prompt).
+    /// Whether it bounds anything (`--wait` with a prompt, or `--timeout` given).
     pub(super) fn is_bounded(self) -> bool {
         self.0.is_some()
     }
@@ -2259,6 +2267,7 @@ pub(super) fn send(
         wait: false,
         timeout: DEFAULT_TIMEOUT,
         make_room: false,
+        bounded: false,
         until: None,
         allow_large: false,
         timings: false,
