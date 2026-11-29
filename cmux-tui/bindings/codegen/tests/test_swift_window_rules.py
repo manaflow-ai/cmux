@@ -38,6 +38,11 @@ class SwiftWindowRulesTest(unittest.TestCase):
         self.assertIn("try container.encode(configured, forKey: .configured)", editors)
         self.assertIn("self.`default` = `default`", editors)
 
+    def test_a_case_with_a_wire_value_renders_its_raw_value(self):
+        workspaces = render(SPEC)["WindowRules+Workspaces.generated.swift"]
+        self.assertIn('case noQuestion = "none"', workspaces)
+        self.assertIn("    case leaveConversation\n", workspaces)
+
     def test_an_unknown_type_is_refused(self):
         spec = copy.deepcopy(SPEC)
         spec["ops"]["window_target_tab_ids"]["reply"] = {"ids": "[Nope]"}

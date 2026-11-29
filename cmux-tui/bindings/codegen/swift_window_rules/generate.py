@@ -18,7 +18,8 @@ cmux-layout-reducer-ffi's tests/window_rules_spec.rs calls every op of the spec 
            or an op the hand-written Swift still calls with `call("window_...")` itself.
 
 A type marked `"hand": true` stays hand-written (a custom decoder or init is logic, not a mirror): it is not rendered,
-and its `fields` or `cases` describe only its wire shape, for the ops that carry it and the Rust check. An op with
+and its `fields` or `cases` describe only its wire shape, for the ops that carry it and the Rust check. A case is a name,
+[name, doc] or [name, doc, {"wire": raw}] (the raw value on the wire when it is not the name). An op with
 `or` and no `returns` answers its whole reply, `or` when the FFI does not.
 """
 
@@ -191,8 +192,9 @@ def render_type(spec: dict[str, Any], name: str, indent: str) -> list[str]:
     if "cases" in decl:
         lines.append(f"{indent}{access}nonisolated enum {short}: {conforms} {{")
         for case in decl["cases"]:
-            case_name, case_doc = (case, None) if isinstance(case, str) else (case[0], case[1])
-            lines += doc_lines(case_doc, inner) + [f"{inner}case {ident(case_name)}"]
+            case_name, case_doc, opts = (case, None, {}) if isinstance(case, str) else (case[0], case[1], (case[2:] or [{}])[0])
+            raw = f' = "{opts["wire"]}"' if "wire" in opts else ""
+            lines += doc_lines(case_doc, inner) + [f"{inner}case {ident(case_name)}{raw}"]
         return lines + [f"{indent}}}"]
     lines.append(f"{indent}{access}nonisolated struct {short}: {conforms} {{")
     children = [child for child in spec["types"] if child.rsplit(".", 1)[0] == name and "." in child]

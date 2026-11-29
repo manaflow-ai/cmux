@@ -162,8 +162,9 @@ impl Spec {
     }
 }
 
+/// A case's value on the wire: its `wire` when it has one, else its name.
 fn case_name(case: &Value) -> &str {
-    case.as_str().or_else(|| case[0].as_str()).unwrap()
+    case.as_str().or_else(|| case[2]["wire"].as_str()).or_else(|| case[0].as_str()).unwrap()
 }
 
 #[test]

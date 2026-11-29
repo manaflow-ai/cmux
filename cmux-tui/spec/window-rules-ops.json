@@ -42,6 +42,11 @@
     "ClosedHistory": [
       "The daemon's closed history as the app reads it and the undo toast's expected closes",
       "(cmux-window-rules `closed`)."
+    ],
+    "Workspaces": [
+      "The workspace, screen and group verbs' rules (cmux-window-rules `workspaces`): bulk closes and",
+      "their question, the question each destructive action asks, description and status writes, a",
+      "workspace's directory, going to a group, a group's chain, screen closes and moves."
     ]
   },
   "types": {
@@ -281,7 +286,61 @@
         ["token", "UInt64"], ["items", "[String]", {"doc": "Its closed items, in the order recorded (reopen the last first)."}],
         ["tabs", "Int"], ["shows", "Bool", {"doc": "It shows the toast; else it is dropped."}]
       ]
-    }
+    },
+    "BulkClose": {
+      "file": "Workspaces", "conforms": ["Decodable", "Equatable", "Sendable"],
+      "doc": "One bulk close of workspaces: how it finds what closes (`plan`: windowWorkspaces, allWindows, section, otherGroups, othersInGroup, aroundSelection), what it says when that is nothing, and whether it closes group by group.",
+      "fields": [
+        ["id", "String"], ["plan", "String"],
+        ["nothingToClose", "String?", {"doc": "noOtherWorkspaces, noWorkspacesBelow, noWorkspacesAbove, noOtherWorkspacesInGroup; nil: runs."}],
+        ["byGroup", "Bool"]
+      ]
+    },
+    "CloseFacts": {
+      "file": "Workspaces", "doc": "The facts of a workspace close's question.", "conforms": ["Encodable", "Equatable", "Sendable"], "init": true,
+      "fields": [
+        ["count", "Int"], ["programs", "[String]", {"doc": "The foreground programs the closing terminals run."}],
+        ["askWithoutUndo", "Bool", {"doc": "No window stays open to show the undo toast."}], ["incognito", "Bool"],
+        ["titled", "Bool", {"doc": "The caller gives its own title."}]
+      ]
+    },
+    "ClosePrompt": {"file": "Workspaces", "hand": true, "fields": [["title", "ClosePrompt.Title"], ["body", "ClosePrompt.Body"], ["suppressesWarning", "Bool"]]},
+    "ClosePrompt.Title": {"fields": [["kind", "String"], ["count", "Int?"]]},
+    "ClosePrompt.Body": {"fields": [["kind", "String"], ["programs", "[String]?"], ["incognito", "Bool?"]]},
+    "Confirmation": {
+      "file": "Workspaces", "doc": "The question a destructive action's run asks (the Cloud prompts are asked before this).",
+      "conforms": ["Decodable", "Sendable"],
+      "cases": [
+        "inHandler", "groupWorkspaces", "stash", "bulkClose", "browserProfileDelete", "agentExtensions", "spaceDelete",
+        "spaceClearDefaults", "remoteInstall", "tabGroupClose", "killProcess", "deleteChief", "leaveConversation",
+        ["noQuestion", "No question: the action runs.", {"wire": "none"}]
+      ]
+    },
+    "FieldChange": {"file": "Workspaces", "hand": true, "fields": [["kind", "String"], ["value", "String?"]]},
+    "NotesUpdate": {
+      "file": "Workspaces", "doc": "What a description or status action writes, and the capabilities its fields need.",
+      "conforms": ["Decodable", "Equatable", "Sendable"],
+      "fields": [["description", "FieldChange"], ["taskStatus", "FieldChange"], ["capabilities", "[String]"]]
+    },
+    "NotesChoices": {
+      "file": "Workspaces", "doc": "The values Set Workspace Status takes, for its refusal.", "conforms": ["Error", "Equatable", "Sendable"],
+      "init": true, "fields": [["choices", "[String]"]]
+    },
+    "DirectoryTab": {
+      "file": "Workspaces", "doc": "One tab, as a workspace's directory reads it.", "conforms": ["Encodable", "Equatable", "Sendable"],
+      "init": true, "fields": [["id", "String"], ["cwd", "String?"], ["terminal", "Bool"]]
+    },
+    "FocusPlan": {
+      "file": "Workspaces", "doc": "What going to a sidebar group does.", "conforms": ["Decodable", "Equatable", "Sendable"], "init": true,
+      "fields": [
+        ["expands", "Bool", {"doc": "The group is collapsed and opens."}],
+        ["workspace", "String?", {"doc": "The workspace to show: its first not still being created."}],
+        ["reopens", "Bool", {"doc": "An empty saved group reopens."}]
+      ]
+    },
+    "GroupRow": {"file": "Workspaces", "access": "internal", "conforms": ["Encodable"], "fields": [["id", "String"], ["pending", "Bool"]]},
+    "ScreenClose": {"file": "Workspaces", "doc": "Which screens a screen close verb takes.", "conforms": ["Encodable", "Sendable"], "cases": ["others", "toRight", "toLeft"]},
+    "GroupScreen": {"file": "Workspaces", "access": "internal", "conforms": ["Encodable"], "fields": [["group", "String?"], ["pinned", "Bool"]]}
   },
   "ops": {
     "window_target_ordinal": {
@@ -481,6 +540,62 @@
       "file": "ClosedHistory", "method": "undoToastAnswer", "access": "internal",
       "params": [["tabs", "Int"], ["shown", "Int?"], ["allowed", "Bool"]],
       "reply": {"show": "String", "tabs": "Int?"}, "returns": ["show", "tabs"]
+    },
+    "window_workspace_bulk_close": {
+      "file": "Workspaces", "method": "bulkClose", "doc": "The bulk close `id` names, nil for any other action.",
+      "params": [["_ id", "String"]], "reply": {"close": "BulkClose?"}, "returns": "close"
+    },
+    "window_workspace_bulk_close_ids": {
+      "file": "Workspaces", "method": "bulkCloseIDs", "doc": "Every bulk close's action id.",
+      "reply": {"ids": "[String]"}, "returns": "ids", "or": []
+    },
+    "window_workspace_survivor": {
+      "file": "Workspaces", "method": "survivor",
+      "doc": "The window (index into `windows`, each its workspaces) that keeps a workspace after `closing` closes, the active one first; nil when every window closes.",
+      "params": [["active", "Int?"], ["windows", "[[String]]"], ["closing", "[String]"]], "reply": {"window": "Int?"}, "returns": "window"
+    },
+    "window_workspace_rows_window": {
+      "file": "Workspaces", "method": "rowsWindowAnswer", "access": "internal",
+      "params": [["_ owners", "[String?]"]], "reply": {"spans": "Bool", "window": "String?"}, "returns": ["spans", "window"]
+    },
+    "window_workspace_close_prompt": {
+      "file": "Workspaces", "method": "closePrompt", "doc": "The question before a workspace close, or nil to close at once.",
+      "params": [["_ facts", "CloseFacts"]], "request": "whole", "reply": {"prompt": "ClosePrompt?"}, "returns": "prompt"
+    },
+    "window_workspace_confirmation": {
+      "file": "Workspaces", "method": "confirmation",
+      "doc": "The question action `id` asks; `stash`: the app's stash actions list it. Nil when the FFI does not answer.",
+      "params": [["_ id", "String"], ["stash", "Bool"]], "reply": {"confirmation": "Confirmation"}, "returns": "confirmation"
+    },
+    "window_workspace_notes": {
+      "file": "Workspaces", "method": "notesAnswer", "access": "internal", "sample": {"verb": "markDone"},
+      "params": [["verb", "String"], ["text", "String?"], ["current", "String?"], ["status", "String?"]],
+      "reply": {"update": "NotesUpdate?", "choices": "[String]?"}, "returns": ["update", "choices"]
+    },
+    "window_workspace_directory": {
+      "file": "Workspaces", "method": "directory",
+      "doc": "A workspace's directory: the selected tab's while a window shows it, else its first tab's that reports one (`terminalsOnly`: terminal tabs only).",
+      "params": [["_ tabs", "[DirectoryTab]"], ["selected", "String?"], ["terminalsOnly", "Bool"]], "reply": {"cwd": "String?"}, "returns": "cwd"
+    },
+    "window_workspace_group_focus": {
+      "file": "Workspaces", "method": "groupFocusPlan", "access": "internal",
+      "params": [["collapsed", "Bool"], ["pinned", "Bool"], ["workspaces", "[GroupRow]"], ["items", "Int"]], "reply": "FocusPlan"
+    },
+    "window_workspace_group_chain": {
+      "file": "Workspaces", "method": "groupChain", "doc": "The groups from `start` out through each one's parent, innermost first, at most 16.",
+      "params": [["from start", "String?"], ["parents", "[String: String?]"]], "reply": {"chain": "[String]"}, "returns": "chain", "or": []
+    },
+    "window_workspace_screen_close": {
+      "file": "Workspaces", "method": "screenClose", "doc": "The screens (indices) `verb` closes around screen `index`, by which are `pinned`.",
+      "params": [["_ verb", "ScreenClose"], ["index", "Int"], ["pinned", "[Bool]"]], "reply": {"close": "[Int]"}, "returns": "close", "or": []
+    },
+    "window_workspace_screen_move": {
+      "file": "Workspaces", "method": "screenMove", "doc": "Where Move Screen Left/Right puts screen `index`; nil at the edge.",
+      "params": [["_ index", "Int"], ["by offset", "Int"], ["count", "Int"]], "reply": "Index", "returns": "index"
+    },
+    "window_workspace_screen_group_move": {
+      "file": "Workspaces", "method": "screenGroupMoveAnswer", "access": "internal",
+      "params": [["_ group", "String"], ["forward", "Bool"], ["screens", "[GroupScreen]"]], "reply": "Index", "returns": "index"
     }
   }
 }
