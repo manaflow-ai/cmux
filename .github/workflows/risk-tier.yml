@@ -419,9 +419,14 @@ jobs:
             *) state=failure; desc="Could not read the merge freezes (exit $status)" ;;
           esac
           { printf '### merge freeze: %s\n\n%s\n' "$state" "$desc"; [ -z "$out" ] || printf '\n```\n%s\n```\n' "$out"; } >> "$GITHUB_STEP_SUMMARY"
-          GH_TOKEN="$STATUS_TOKEN" gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
+          # The status is a report. A refused POST (GITHUB_TOKEN's installation budget, the only token here with
+          # statuses: write) is a warning, not the step's ##[error]: on cmux#55855 run 46224681913 (2026-11-29
+          # 04:31:53Z) that error sat one step above the job's real red (a takeback) and was read as its cause.
+          if ! err=$(GH_TOKEN="$STATUS_TOKEN" gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
             -f state="$state" -f context="merge freeze / merge freeze" \
-            -f description="${desc:0:140}" -f target_url="$RUN_URL" > /dev/null
+            -f description="${desc:0:140}" -f target_url="$RUN_URL" 2>&1 > /dev/null); then
+            echo "::warning title=merge freeze status not posted::$state was not posted (risk evidence's verdict is unaffected; mergers read the freezes again): $(printf '%s' "$err" | head -n 1 | cut -c1-200)"
+          fi
 
       # Only an unowned takeback keeps this check red (any tier): a squash from a stale base that quietly
       # reverts a change merged in the last week breaks the base. Nothing else does. A BLOCK, or a
