@@ -80,6 +80,24 @@ const LINE_MAX: u64 = 4 * 1024 * 1024;
 /// [`Store::on_rehydrate`]'s hook.
 pub type RehydrateHook = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 
+/// Tests: a chat's log brought back on a tokio runtime worker fails the test that did it. The
+/// decode, hash and directory syncs take seconds for a large archive, and on a worker they stall
+/// every task it would run, a std mutex held meanwhile stalls every worker that waits on it (the
+/// surge-triage wedge, RFD 0124 R2). A caller brings a chat back on the blocking pool
+/// (`spawn_blocking`) or a thread of its own.
+#[cfg(test)]
+fn refuse_on_runtime_worker(id: &str) {
+    let Ok(handle) = tokio::runtime::Handle::try_current() else { return };
+    // `block_on` refuses on a runtime worker and runs on the blocking pool or a plain thread.
+    let wait = std::panic::AssertUnwindSafe(|| handle.block_on(async {}));
+    let on_worker = std::panic::catch_unwind(wait).is_err();
+    assert!(
+        !on_worker,
+        "REHYDRATE-ON-RUNTIME: chat {id}'s cold archive came back on a tokio runtime worker; \
+         bring it back off the runtime (spawn_blocking)"
+    );
+}
+
 #[cfg(test)]
 thread_local! {
     /// Tests: a commit on this thread stops right after the archive is in place and synced, before
@@ -797,6 +815,8 @@ impl LocalStore {
         }
         #[cfg(test)]
         super::log_sync::note(&NOTE_BEFORE_COLD_LOCK, "rehydrate");
+        #[cfg(test)]
+        refuse_on_runtime_worker(id);
         let cold = self.cold.lock(id);
         // From here on, read in the held home (`home_fs`), where the rehydrate writes and
         // removes: the archive it decodes and removes is the held home's (#41462 review F1).
