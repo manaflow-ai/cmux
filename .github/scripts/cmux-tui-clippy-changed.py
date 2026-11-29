@@ -139,6 +139,8 @@ WHOLE_WORKSPACE = frozenset({
 # The workspace manifest and the lockfile are read, not taken as "every member" (narrowed()).
 MANIFEST, LOCKFILE = f"{ROOT}/Cargo.toml", f"{ROOT}/Cargo.lock"
 EVERY_MEMBER = WHOLE_WORKSPACE - {MANIFEST, LOCKFILE}
+# Set when CARGO_TARGET_DIR holds the base's whole-workspace clippy seed (cmux-next-fast-gates.yml compile).
+SEEDED_ENV = "CMUX_CLIPPY_WORKSPACE_SEEDED"
 # The root package's own tables in the workspace manifest (the root is a package too): a change there is the root
 # package's own change.
 PACKAGE_TABLES = frozenset({"package", "lib", "bin", "test", "bench", "example", "dependencies", "dev-dependencies",
@@ -466,6 +468,7 @@ def main(argv: list[str] | None = None) -> int:
             ratchet_inputs_changed = True
     reached = None if paths is None else narrowed(repo, base, paths, workspace, uses)
     skipped: list[str] = []
+    only: set[str] | None = None
     base_reds: dict[str, dict] = {}
     verdict_sha = ""
     if paths is None or reached is None or ratchet_inputs_changed or any(path in EVERY_MEMBER for path in paths):
@@ -516,6 +519,17 @@ def main(argv: list[str] | None = None) -> int:
                                  args.panic_ratchet, compare, libs)
         command = ["cargo", "clippy", "--locked", "--keep-going", *packages, *args_for_lint]
         scope = ", ".join(selected)
+        if os.environ.get(SEEDED_ENV) and not args.autofixed_ok:
+            # A target seeded from the base's whole-workspace build (cmux-tui-clippy-seed.yml): `-p` resolves
+            # features over the selected members only, so units the seed built with the workspace's features
+            # rebuild under other hashes (job 141501601792: 51 registry and 60 path crates rechecked, 12.5 min, of
+            # 10 selected). `--workspace` keeps the seed's features and cargo's fingerprints recheck only what the
+            # change and the base's drift touched; the lints stay the selected members'.
+            command = ["cargo", "clippy", "--locked", "--keep-going", "--workspace",
+                       *[arg for name in skipped for arg in ("--exclude", name)], *args_for_lint]
+            only = set(selected)
+            print(f"cmux-tui-clippy-changed: {SEEDED_ENV} set: checking the whole workspace on the seeded target "
+                  f"(fresh units stay fresh), reporting {scope}", flush=True)
     print(f"cmux-tui-clippy-changed: linting {scope}", flush=True)
     print(" ".join(command), flush=True)
     # From cmux-tui/ so rustup uses its rust-toolchain.toml pin and cargo its workspace.
@@ -523,7 +537,8 @@ def main(argv: list[str] | None = None) -> int:
     lint_started = time.monotonic()
     result = run_clippy(warnings_soft(command, repo), repo / ROOT, repo, text, hidden)
     lint_seconds = time.monotonic() - lint_started
-    report_lints(result.lints, scope)
+    report_lints(result.lints if only is None else
+                 [lint for lint in result.lints if (owner_of(lint["file"], workspace, set()) or ("",))[0] in only], scope)
     if paths is None and (verdict_out := os.environ.get("CMUX_CLIPPY_VERDICT_OUT")):
         # cmux-tui-clippy-seed.yml on feat-cmux-next: the whole workspace's verdict, which pull requests read.
         write_verdict(repo, Path(verdict_out), result, workspace, requires)
