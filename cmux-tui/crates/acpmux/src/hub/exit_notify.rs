@@ -14,6 +14,10 @@
 //! - when no parent is named or every one up the chain is closed (logged);
 //! - when the parent is on a peer (logged; a follow-up sends it through the outbox).
 //!
+//! The record carries its death record (RFD 0179 idea 18): the call it slept on as it ended (read
+//! in the close before its turn's row goes, else the one its last turn ended with,
+//! `Session::last_wchan`) and the host's pressure then (the budget meter's last verdict).
+//!
 //! With `ACPMUX_SUPERVISOR_ACT=1` (default off) a crash's supervisor decision is acted on
 //! (`supervisor.rs`): `restart` sends the closed chat one hub-set prompt after
 //! [`RESTART_AFTER`] ([`Hub::supervisor_restart`]); `escalate` and `restart` add a line to the
@@ -39,7 +43,12 @@ pub(super) struct Route {
 impl Hub {
     /// Captures what the close of `session` hands its parent and sends it in the background
     /// (module docs). Call before `lane_retire`.
-    pub(super) fn exit_record_soon(&self, session: &Arc<Session>, close: CloseRecord) {
+    pub(super) fn exit_record_soon(
+        &self,
+        session: &Arc<Session>,
+        close: CloseRecord,
+        wchan: Option<crate::protocol::session::Wchan>,
+    ) {
         if !crate::exit_record::enabled() {
             return;
         }
@@ -48,7 +57,12 @@ impl Hub {
             links.get(&session.id).map(|l| (l.parent.clone(), Self::lane_link_prs(l)))
         });
         let (link_parent, prs) = link.map_or((None, vec![]), |(p, prs)| (Some(p), prs));
-        let record = session.read_meta(|m| ExitRecord::new(m, close, prs));
+        // Its death record (RFD 0179 idea 18): what it slept on and the host's pressure, the meter's
+        // last verdict (at most a minute old; `peek` never waits).
+        let pressure = crate::host_pressure::Meter::shared().peek();
+        let record = session
+            .read_meta(|m| ExitRecord::new(m, close, prs))
+            .with_death(wchan, pressure.as_ref().map(crate::exit_record::Pressure::from));
         let first = link_parent.or_else(|| session.read_meta(parent_tag));
         use crate::supervisor as sup;
         let acts = sup::acts() && sup::acts_on(&record);
@@ -137,7 +151,7 @@ impl Hub {
         if session.status() != SessionStatus::Closed
             || session.purging.load(Ordering::SeqCst)
             || session.purged.load(Ordering::SeqCst)
-            || session.meta().moved_to.is_some()
+            || session.read_meta(|m| m.moved_to.clone()).is_some()
         {
             tracing::info!(session = %record.session, "supervisor restart skipped: not closed here");
             return;
