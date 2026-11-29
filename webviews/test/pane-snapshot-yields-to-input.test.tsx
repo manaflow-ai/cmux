@@ -98,12 +98,13 @@ const busy = (ms: number) => {
 type Commit = { seq: number; rows: number; folded: string[]; follow: boolean; liveText?: string; shown?: string };
 
 /// The pane as App.tsx draws the direct client's snapshots: one `setSnapshot` per non-streamed snapshot
-/// through `drawPaneSnapshot(drawn, next, pending)`, the streaming row through `useStreamingRow`, a
+/// through `drawPaneSnapshot(drawn, next, pending, frames)`, the streaming row through `useStreamingRow`, a
 /// fold set and a follow flag as urgent state of their own. Each commit records what it showed.
-async function mountPane(first: AcpmuxSnapshot, rowCost: number) {
+async function mountPane(first: AcpmuxSnapshot, rowCost: number, frameMs = 0) {
   const React = await import("react");
   const { createRoot } = await import("react-dom/client");
-  const { drawPaneSnapshot, PendingPaneDraw } = await import("../src/agent-session/acpmux/paneSnapshotLane");
+  const { drawPaneSnapshot, FrameDraws, PendingPaneDraw } =
+    await import("../src/agent-session/acpmux/paneSnapshotLane");
   const { streamingRow, useStreamingRow } = await import("../src/agent-session/acpmux/streamingRow");
   const commits: Commit[] = [];
   const api: {
@@ -114,6 +115,11 @@ async function mountPane(first: AcpmuxSnapshot, rowCost: number) {
   } = {};
   let drawn: AcpmuxSnapshot | undefined;
   const pending = new PendingPaneDraw();
+  // The page's frame, as a task of its own (this DOM has no display frames).
+  const frames = new FrameDraws((cb) => {
+    const timer = setTimeout(cb, frameMs);
+    return () => clearTimeout(timer);
+  });
   function Row({ value }: { value: AcpmuxRow }) {
     busy(rowCost);
     api.rendering?.();
@@ -125,12 +131,13 @@ async function mountPane(first: AcpmuxSnapshot, rowCost: number) {
     const [folded, setFolded] = React.useState<string[]>([]);
     const [follow, setFollow] = React.useState(true);
     const live = useStreamingRow(true);
-    api.receive = (next) => {
-      streamingRow.clear();
-      const before = drawn;
-      drawn = next;
-      drawPaneSnapshot(before, next, pending, () => setSnapshot(next));
-    };
+    // As paneSnapshot.ts `redrawPane`: the streaming row starts over in the draw's own task.
+    api.receive = (next) =>
+      drawPaneSnapshot(drawn, next, pending, frames, () => {
+        streamingRow.clear();
+        drawn = next;
+        setSnapshot(next);
+      });
     api.fold = (id) => setFolded((current) => [...current, id]);
     api.unfollow = () => setFollow(false);
     // The reply row, wherever it is: a tool call may land under it.
@@ -276,6 +283,24 @@ test("snapshots apply in order, none lost or stale, when urgent draws overtake p
       seqs[index - 1]!,
     );
   expect(pane.commits.at(-1)!.rows).toBe(205);
+});
+
+test("snapshots that come within one frame draw the pane once, the newest", async () => {
+  const reply = (text: string) => row("reply", "assistant", text);
+  const first = withSeq(chat(200, [reply("a")]), 1);
+  const pane = await mountPane(first, 0.05, 16);
+  const before = pane.commits.length;
+  // A restored chat's open: the read, its summary, its commands, each its own socket message (a task of
+  // its own), all within one frame.
+  for (let seq = 2; seq <= 5; seq += 1) {
+    pane.api.receive!(withSeq(chat(200, [reply("a"), row(`tool-${seq}`, "tool", `t${seq}`)]), seq));
+    await task();
+  }
+  expect(pane.pending.pending, "the queued draw counts as pending").toBe(true);
+  await until(() => pane.commits.at(-1)!.seq === 5);
+  for (let i = 0; i < 20; i += 1) await task();
+  expect(pane.commits.slice(before).map((commit) => commit.seq)).toEqual([5]);
+  expect(pane.pending.pending).toBe(false);
 });
 
 test("nothing torn while a redraw is pending: fold, follow and the streamed text stay whole", async () => {

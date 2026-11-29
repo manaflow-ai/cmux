@@ -33,7 +33,7 @@ import type { CloudStartPick } from "../newtab/draftFolder";
 import { configurationSessionMatches, pickEffort } from "../configurationActions";
 import { rememberRecentFolders } from "../newtab/recentProject";
 import { publishWarmNewTab } from "../newtab/warmSnapshot";
-import { drawPaneSnapshot, keepDrawnMembers, type PendingPaneDraw } from "../paneSnapshotLane";
+import { drawPaneSnapshot, FrameDraws, keepDrawnMembers, type PendingPaneDraw } from "../paneSnapshotLane";
 import { setBookmarkTransport } from "../threadMinimap/bookmarks";
 import { setSavedPromptsTransport } from "../savedPrompts";
 import { setStashTab, setStashTransport } from "../composer/draftStash";
@@ -933,6 +933,8 @@ export function paneSnapshotEffect({
     },
   });
   let cancelled = false;
+  /// The pane's transition draws, one a frame (paneSnapshotLane.ts `FrameDraws`).
+  const frameDraws = new FrameDraws();
   /// The pane draws `next` (every bypass's store starts over from it). A redraw of the whole pane
   /// is a transition a key can go before, unless it answers what the person just did or opens
   /// another chat (paneSnapshotLane.ts), or the live line ran ahead of a pass that drew the pane's
@@ -942,16 +944,18 @@ export function paneSnapshotEffect({
   /// holds the same data as the drawn one has nothing to redraw (paneSnapshotLane.ts `keepDrawnMembers`).
   let drawnReceived: AcpmuxSnapshot | undefined;
   const redrawPane = (next: AcpmuxSnapshot, urgent: boolean) => {
-    drawnReceived = receivedSnapshot.current;
-    streamingRow.clear();
-    liveSummary.clear();
-    toolOutputEpoch.current = liveToolOutput.redraw();
-    thoughtEpoch.current = liveThought.redraw();
-    liveCallLine.redraw(next);
-    hiddenReply.redraw(next);
-    const drewBefore = drawnSnapshot.current;
-    drawnSnapshot.current = next;
-    const draw = () =>
+    // The whole redraw waits for the frame when it is a transition: the bypass stores start over
+    // in the same task the pane's draw is made in, so no commit shows a cleared store over the
+    // older rows (the streamed text going back).
+    const redraw = () => {
+      drawnReceived = receivedSnapshot.current;
+      streamingRow.clear();
+      liveSummary.clear();
+      toolOutputEpoch.current = liveToolOutput.redraw();
+      thoughtEpoch.current = liveThought.redraw();
+      liveCallLine.redraw(next);
+      hiddenReply.redraw(next);
+      drawnSnapshot.current = next;
       setSnapshot((previous) => {
         if (
           next.canHandoff &&
@@ -962,9 +966,11 @@ export function paneSnapshotEffect({
           return { ...next, handoff: { ...next.handoff, record: previous.handoff.record } };
         return next;
       });
-    if (!urgent) return drawPaneSnapshot(drewBefore, next, pendingPaneDraw, draw);
+    };
+    if (!urgent) return drawPaneSnapshot(drawnSnapshot.current, next, pendingPaneDraw, frameDraws, redraw);
     pendingPaneDraw.drew(next, true);
-    draw();
+    frameDraws.drop();
+    redraw();
   };
   // A pass drew the running turn from the pane's older rows while its line ran ahead on hidden
   // calls (liveCallLine.ts): the client's newest snapshot, at once.
@@ -1426,7 +1432,11 @@ export function paneSnapshotEffect({
           // running turn's closed fold, and those that still redraw the pane (drawnRows.ts).
           const hiddenChange = acpmuxPerf.enabled && received !== undefined && changeHidden(received, next);
           if (hiddenChange) acpmuxPerf.render("record:row-hidden");
-          const at = drawn ? streamedOnly(drawn, next) : -1;
+          // While a redraw waits for its frame, the pane has not drawn `drawn`'s successor yet: every
+          // snapshot goes through that redraw, the newest replacing the queued one, so no bypass
+          // store draws over rows the frame is about to replace.
+          const waiting = frameDraws.waiting;
+          const at = drawn && !waiting ? streamedOnly(drawn, next) : -1;
           if (drawn && at >= 0) {
             streamingRow.set(next.rows[at]!, drawn.rows[at]!);
             liveCallLine.follow(received, next);
@@ -1434,7 +1444,7 @@ export function paneSnapshotEffect({
           }
           // Only a background turn's reply grew while its line hides it (hiddenReply.ts): no row
           // anyone sees changed; the pane, the transcript and the composer keep what they drew.
-          const hidden = drawn ? hiddenReplyOnly(drawn, next) : -1;
+          const hidden = drawn && !waiting ? hiddenReplyOnly(drawn, next) : -1;
           if (drawn && hidden >= 0) {
             hiddenReply.set(next, hidden);
             liveCallLine.follow(received, next);
@@ -1484,7 +1494,7 @@ export function paneSnapshotEffect({
           // the drawn objects, so a redraw rebuilds only what changed.
           // While a bypass store drew past the pane, it redraws even so: the redraw clears that store.
           const steady = drawn ? keepDrawnMembers(drawn, next) : next;
-          if (steady === drawn && received === drawnReceived) {
+          if (!waiting && steady === drawn && received === drawnReceived) {
             drawnReceived = next;
             acpmuxPerf.render("pane:same-snapshot");
             return;
@@ -3292,6 +3302,7 @@ export function paneSnapshotEffect({
   void connectHost();
   return () => {
     cancelled = true;
+    frameDraws.drop();
     unregisterLineFlush();
     unregisterHiddenFlush();
     unregisterViewBridge?.();

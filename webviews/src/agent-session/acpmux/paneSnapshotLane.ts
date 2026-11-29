@@ -127,18 +127,78 @@ export class PendingPaneDraw {
   }
 }
 
-/// Runs `draw` (the pane's `setSnapshot` of `next`) at once or as a transition, given the
-/// snapshot the pane last set (`drawn`), and records it in `pending`.
+/// A frame that does not come in this long (an occluded or hidden page) draws anyway.
+export const NO_FRAME_MS = 50;
+
+/// Runs `cb` in the next display frame, or after NO_FRAME_MS when no frame comes; returns a cancel.
+export type RequestFrame = (cb: () => void) => () => void;
+
+const browserFrame: RequestFrame = (cb) => {
+  let done = false;
+  const run = () => {
+    if (done) return;
+    done = true;
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+    cb();
+  };
+  const frame = requestAnimationFrame(run);
+  const timer = setTimeout(run, NO_FRAME_MS);
+  return () => {
+    done = true;
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+  };
+};
+
+/// The pane's transition draws, at most one a frame. The direct client sends a snapshot per
+/// message, and a restored chat's open sends several within a frame or two (the read, its
+/// summary, its commands, the trust answer). As one transition each, every one that came while
+/// the previous was rendering restarted it, so the pane rendered the same rows again for each: 6
+/// to 7 of the 23 renders a relaunch's open took (bench/first-load-after-restart.bench.ts). Queued
+/// here, the frame's newest is drawn once, as one transition; each queued one replaces the one
+/// before (it holds every change the older did: the client's snapshots are whole). An urgent
+/// draw goes at once and drops the queued one, which is older than it.
+export class FrameDraws {
+  private queued: (() => void) | undefined;
+  private cancel: (() => void) | undefined;
+  constructor(private readonly requestFrame: RequestFrame = browserFrame) {}
+  /// Whether a draw waits for its frame.
+  get waiting(): boolean {
+    return this.queued !== undefined;
+  }
+  queue(draw: () => void): void {
+    this.queued = draw;
+    this.cancel ??= this.requestFrame(() => this.run());
+  }
+  /// Drops the queued draw (an urgent draw overtook it, or the pane went away).
+  drop(): void {
+    this.queued = undefined;
+    this.cancel?.();
+    this.cancel = undefined;
+  }
+  private run(): void {
+    this.cancel = undefined;
+    const draw = this.queued;
+    this.queued = undefined;
+    if (draw) startTransition(draw);
+  }
+}
+
+/// Runs `draw` (the pane's `setSnapshot` of `next`) at once or as a transition in the next frame
+/// (`frames`), given the snapshot the pane last set (`drawn`), and records it in `pending`.
 export function drawPaneSnapshot(
   drawn: AcpmuxSnapshot | undefined,
   next: AcpmuxSnapshot,
   pending: PendingPaneDraw,
+  frames: FrameDraws,
   draw: () => void,
 ): void {
   const urgent = drawsAtOnce(drawn, next);
   pending.drew(next, urgent);
-  if (urgent) draw();
-  else startTransition(draw);
+  if (!urgent) return frames.queue(draw);
+  frames.drop();
+  draw();
 }
 
 /// `next` with each member that holds the same data as the one in `drawn` kept as `drawn`'s object,
