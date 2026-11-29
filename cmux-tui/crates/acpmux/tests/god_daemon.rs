@@ -2735,7 +2735,7 @@ fn size_run(label: &str, bytes: u64) -> Value {
     drop(rpc);
     daemon.stop();
     let home_bytes: u64 = home_files(&home).values().sum();
-    let result = json!({
+    let mut result = json!({
         "size": label, "source": source, "bytes": bytes, "logBytes": w.bytes, "records": w.records,
         "turns": w.turns, "lastSeq": w.last_seq, "segments": segments,
         "loadedLastSeq": last, "generatorMaxLineBytes": (source == "coord-sim").then_some(20 << 10),
@@ -2768,7 +2768,6 @@ fn size_run(label: &str, bytes: u64) -> Value {
         "rssAfterReads": rss_after_reads, "heap": heap,
         "firstSendFirstTokenMs": first_send_ms, "sendFirstTokenUs": spread(later_sends),
         "sendError": send_error,
-        "quietSendFirstTokenUs": spread(&quiet_sends), "quietSendError": quiet_send_error,
         "rss": rss, "peakRss": peak_rss, "shutdownMs": shutdown_ms,
         "adoptionCheckpointMs": adoption_checkpoint_ms, "adoptionCheckpointBytes": adoption_checkpoint_bytes,
         "adoptionCheckpointFields": adoption_checkpoint_fields,
@@ -2791,6 +2790,9 @@ fn size_run(label: &str, bytes: u64) -> Value {
         "secondRestartPeakRss": second_peak_rss,
         "homeBytes": home_bytes, "freeBytes": free,
     });
+    // Beside the macro's own fields: one more there passes its recursion limit.
+    result["quietSendFirstTokenUs"] = spread(&quiet_sends);
+    result["quietSendError"] = quiet_send_error;
     if let Some(out) = std::env::var_os("FAST_CHECKS_OUT") {
         let out = PathBuf::from(out);
         std::fs::create_dir_all(&out).unwrap();
