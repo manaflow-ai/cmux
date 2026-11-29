@@ -107,7 +107,6 @@ src/pages/home-channels/EmojiPicker.tsx	1
 src/pages/home-channels/HomeToolGroup.tsx	1
 src/pages/home-channels/RunCard.tsx	1
 src/pages/home-channels/ScheduledStrip.tsx	1
-src/pages/keybindings/KeybindingsPage.tsx	1
 src/pages/onboarding/AgentsStep.tsx	1
 src/pages/onboarding/ComputerUseStep.tsx	1
 src/pages/onboarding/ImportStep.tsx	1
@@ -145,7 +144,6 @@ src/pages/settings/editors/RowLayoutEditor.tsx	3
 src/pages/shared/PageMenu.tsx	2
 src/pages/shared/signIn/AccountSwitcher.tsx	1
 src/pages/stats/StatsPage.tsx	1
-src/pages/task-manager/TaskManagerPage.tsx	1
 src/pages/tasks/TasksPage.tsx	1
 src/pages/terminal-history/TerminalHistoryPage.tsx	1
 src/sidebar/AgentBadges.tsx	1
