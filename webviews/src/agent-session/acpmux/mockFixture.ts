@@ -1147,7 +1147,7 @@ export function sessionSummary(session: MockSession, now: number, turnCount: num
 
 /// Listed session `index` of a large list (bench/update-one.bench.ts): an idle finished chat with a
 /// title, a status dot and a cost, no history; every tenth one unread. Five wait on the person at every
-/// size from 100 (the first hundred hold them), so the lists the home draws stay the same as it grows.
+/// size from 100 (the first hundred hold them), so what waits on the person stays the same as it grows.
 export function listedSession(index: number, now: number): Record<string, unknown> {
   const waiting = index < 100 && index % 20 === 7;
   return {
