@@ -28,8 +28,11 @@ const TOKEN: &str = "subrouter2";
 /// not permitted" (2026-11-28 23:32Z on). A flag's value (`--settings x/sr2`) is
 /// not a launcher.
 pub(super) fn launcher_at(argv: &[String]) -> Option<usize> {
-    argv.iter().enumerate().position(|(i, w)| {
-        crate::sr2_priority::is_sr2_launcher(w) && (i == 0 || !argv[i - 1].starts_with('-'))
+    let mut before: Option<&String> = None;
+    argv.iter().position(|w| {
+        let flag_value = before.is_some_and(|b| b.starts_with('-'));
+        before = Some(w);
+        crate::sr2_priority::is_sr2_launcher(w) && !flag_value
     })
 }
 
@@ -89,10 +92,13 @@ pub(super) fn sr2_plan(
     };
     let at = launcher_at(&profile.argv).ok_or_else(refused)?;
     let (wrapper, launcher) = profile.argv.split_at(at);
-    let words = &launcher[1..];
-    let agent = usize::from(words.first().is_some_and(|w| claude_word(w)));
-    let kept = &words[agent..];
-    if !claude_words(kept) || !args.starts_with(&profile.argv[1..]) {
+    let words = launcher.get(1..).unwrap_or_default();
+    let kept = match words.split_first() {
+        Some((agent, rest)) if claude_word(agent) => rest,
+        _ => words,
+    };
+    let own = profile.argv.get(1..).unwrap_or_default();
+    if !claude_words(kept) || !args.starts_with(own) {
         return Err(refused());
     }
     let route = route.ok_or(format!(
@@ -109,12 +115,13 @@ pub(super) fn sr2_plan(
             || wrapper.first().is_some_and(|w| base(w) == base(p))
     };
     let claude = claude.filter(|c| !not_claude(c)).unwrap_or_else(|| "claude".into());
-    let extra = args.into_iter().skip(profile.argv.len() - 1);
+    let extra = args.into_iter().skip(own.len());
     let mut argv: Vec<String> = wrapper.to_vec();
     argv.push(claude);
     argv.extend(kept.iter().cloned());
-    let program = argv[0].clone();
-    let args = argv[1..].iter().cloned().chain(extra).collect();
+    let (program, rest) =
+        argv.split_first().map(|(p, r)| (p.clone(), r.to_vec())).unwrap_or_default();
+    let args = rest.into_iter().chain(extra).collect();
     let mut profile = profile.clone();
     profile.argv = argv;
     profile.env.remove(ROUTE_ENV);
