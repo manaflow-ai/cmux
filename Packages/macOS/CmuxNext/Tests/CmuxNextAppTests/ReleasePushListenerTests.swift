@@ -435,7 +435,10 @@ import CmuxNextWakeupsTestSupport
         s.updater.debugIndicatorPhase = .checking
         #expect(s.updater.card == nil, "the pushed build's check showed its progress")
         s.updater.debugIndicatorPhase = .available(version: "2.0.0")
-        #expect(s.updater.availableButton == UpdateAvailableButton(version: "2.0.0"), "the pushed build did not ask")
+        // Downloads off is Notify Only: the found build asks on the notice card, the one the person
+        // sees, not the footer's quiet icon (cmux#66319).
+        #expect(s.updater.card == .available(version: "2.0.0"), "the pushed build did not ask on the card")
+        #expect(s.updater.availableButton == nil, "the pushed build asked twice: the card and the footer icon")
         #expect(downloads == 0 && s.updater.readyCard == nil, "the pushed build downloaded without an answer")
         // Update answers the found step: it downloads, and nothing installs yet.
         s.updater.downloadClicked()
