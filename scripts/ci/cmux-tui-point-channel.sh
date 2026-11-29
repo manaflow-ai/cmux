@@ -62,7 +62,10 @@ fi
 committed_at() {
   local git_dir="${POINT_GIT_DIR:-${GITHUB_WORKSPACE:-.}}" at
   at="$(git -C "$git_dir" show -s --format=%cI "$GITHUB_SHA" 2>/dev/null)" || at=""
-  if [[ -z "$at" ]] && timeout 60 git -C "$git_dir" fetch -q --no-tags --depth=1 --filter=tree:0 origin "$GITHUB_SHA" >/dev/null 2>&1; then
+  # --depth=1 only in a shallow checkout: in a full clone it would write .git/shallow.
+  local depth=()
+  [[ "$(git -C "$git_dir" rev-parse --is-shallow-repository 2>/dev/null)" == true ]] && depth=(--depth=1)
+  if [[ -z "$at" ]] && "$script_dir/timeout.sh" 60 git -C "$git_dir" fetch -q --no-tags ${depth[@]+"${depth[@]}"} --filter=tree:0 origin "$GITHUB_SHA" >/dev/null 2>&1; then
     at="$(git -C "$git_dir" show -s --format=%cI "$GITHUB_SHA" 2>/dev/null)" || at=""
   fi
   echo "$at"

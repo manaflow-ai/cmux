@@ -22,6 +22,14 @@ The pick, in order:
    the delta jobs; minutes), then a holder at or past FINISH_STEPS (notarizing or publishing), then the holder
    that started first. A host that already has a nightly-next-one waiting for it is never picked: a second waiting
    job in its group would get GitHub to replace (cancel) the first.
+Before 1 and 2, a pick that started before this one in another open loop run and whose nightly-next-one does not
+exist yet (pending_picks: its pick-nightly-next-signer job running or done, its build job not created) takes its
+host first, as a waiting claim: the same pick, made for it, in order of its start (then job id). Why: 2026-11-29 the
+picks of runs 46240410133 and 46240936075 ran 6 s apart (verdicts 08:09:40Z and 08:09:46Z), neither saw the other,
+both took cmux15 "an idle signer with no nightly-next-one for it", and the second waited 32 min in
+nightly-next-one-push-cmux15 (08:09:52Z to 08:42:12Z) while ultra1 was wholly free. The earlier pick wins, so two
+concurrent picks compute the same split. A pick that started after this one is not counted (it counts this one),
+and a failed read of this run's own jobs keeps the pick without pending picks (advisory, like failed_last).
 3. Else, and on ANY failure (no census, a read that fails, a malformed answer): host cmux15 and the pin of the label
    alone, which is exactly the routing before this script (one group, either Mac).
 
@@ -69,6 +77,7 @@ HOSTS = ("cmux15", "ultra1")
 FALLBACK_HOST = "cmux15"
 FALLBACK_PIN = json.dumps([SIGNER_LABEL], separators=(",", ":"))
 ONE_JOB = "nightly-next-one"
+PICK_JOB = "pick-nightly-next-signer"
 # nightly-next-one's steps from which a holder is finishing (main's scripts/ci/nightly_next_rolling.py FINISH_STEPS;
 # tests/test_nightly_next_signer_pick.py checks nightly.yml still has both).
 FINISH_STEPS = ("Ask main's nightly-next tick at notarization", "Notarize app ticket through final DMG")
@@ -113,6 +122,17 @@ def pin_for(runner: str) -> str:
     if not RUNNER_PIN.fullmatch(label):
         raise ValueError(f"runner label {label!r} is not a glaeda runner label")
     return json.dumps([SIGNER_LABEL, label], separators=(",", ":"))
+
+
+GUEST_POOL_LABEL = "glaeda-trusted-next-compile-guest"
+
+
+def guest_pin_for(host: str, pin: str) -> str:
+    """The compile-only guest runner on the Mac the signer pick took, or "" when the pick is the label-alone fallback
+    (no known Mac: a guest could compile on a different Mac than the one that signs). hq compile-guest-runner.sh installs it."""
+    if host not in HOSTS or pin == FALLBACK_PIN:
+        return ""
+    return json.dumps([GUEST_POOL_LABEL, f"glaeda-host-{host}-compile-guest"], separators=(",", ":"))
 
 
 def labels_of(runner: Mapping[str, Any]) -> set[str]:
@@ -164,10 +184,35 @@ def failed_last(jobs: Sequence[Mapping[str, Any]], names: Sequence[str]) -> set[
     return {host for host, conclusion in seen.items() if conclusion == "failure"}
 
 
+def pending_picks(jobs_by_run: Mapping[Any, Sequence[Mapping[str, Any]]], own: tuple[str, int]) -> list[tuple[str, int]]:
+    """(started_at, job id) of each other open loop run's pick-nightly-next-signer that started before own
+    ((started_at, job id), so a tie goes to the lower job id) and whose run has no nightly-next-one job yet: a pick whose claim no listing shows."""
+    out = []
+    for jobs in jobs_by_run.values():
+        if any(job.get("name") == ONE_JOB for job in jobs):
+            continue
+        for job in jobs:
+            started = str(job.get("started_at") or "")
+            if job.get("name") == PICK_JOB and job.get("status") in ("in_progress", "completed") and started \
+                    and job.get("conclusion") in (None, "", "success") and (started, int(job.get("id") or 0)) < own:
+                out.append((started, int(job.get("id") or 0)))
+    return sorted(out)
+
+
 def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, Any]],
-         sick: set[str] | frozenset[str] = frozenset()) -> tuple[str, str, str]:
+         sick: set[str] | frozenset[str] = frozenset(), pending: int = 0) -> tuple[str, str, str]:
     """(host, pin, why) from the census runners and the open loop runs' nightly-next-one jobs (not this run's).
-    A host in sick (its last nightly-next-one failed) comes after every healthy one, at each step."""
+    A host in sick (its last nightly-next-one failed) comes after every healthy one, at each step. pending earlier
+    picks (pending_picks) each take the host the same pick gives them first, as a waiting claim on it."""
+    claimed = []
+    for _ in range(pending):
+        host, pin, _ = pick(runners, [*holders, *claimed], sick)
+        if pin == FALLBACK_PIN:
+            break
+        claimed.append({"name": ONE_JOB, "status": "queued", "runner_name": "", "labels": json.loads(pin)})
+    if claimed:
+        host, pin, why = pick(runners, [*holders, *claimed], sick)
+        return host, pin, f"{why}; after {len(claimed)} earlier pick(s) whose build job is not listed yet"
     order = sorted(HOSTS, key=lambda host: host in sick)
     by_host = signers(runners)
     names = [str(r.get("name") or "") for r in runners]
@@ -281,15 +326,26 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
         if len(runs) > MAX_RUNS:
             raise LookupError(f"{len(runs)} open nightly-next loop runs (more than {MAX_RUNS})")
         holders = []
+        jobs_by_run: dict[int, list[Mapping[str, Any]]] = {}
         for run in runs:
-            holders.extend(get(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")["jobs"])
+            jobs_by_run[int(run["id"])] = get(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")["jobs"]
+            holders.extend(jobs_by_run[int(run["id"])])
+        pending = 0
+        if pending_picks(jobs_by_run, ("~", 0)):  # read this run's own pick start only when another pick is pending
+            try:  # advisory: a failed read of this run's own pick start keeps the pick without pending picks
+                own_jobs = get(f"actions/runs/{int(own)}/jobs?filter=latest&per_page=100")["jobs"]
+                mine = next(job for job in own_jobs if job.get("name") == PICK_JOB)
+                if mine.get("started_at"):
+                    pending = len(pending_picks(jobs_by_run, (str(mine["started_at"]), int(mine.get("id") or 0))))
+            except Exception as error:  # noqa: BLE001
+                print(f"::warning title=nightly-next signer pick::own pick start read failed ({type(error).__name__})")
         done = []
         try:  # the health read is advisory: a failure here keeps the pick, without it
             for run in [run for run in listing["workflow_runs"] if loop_run(run, finished=True)][:RECENT_DONE]:
                 done.extend(get(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")["jobs"])
         except Exception as error:  # noqa: BLE001
             print(f"::warning title=nightly-next signer pick::last-outcome read failed ({type(error).__name__})")
-        chosen = pick(runners, holders, failed_last(done, [str(r.get("name") or "") for r in runners]))
+        chosen = pick(runners, holders, failed_last(done, [str(r.get("name") or "") for r in runners]), pending)
         if chosen[1] == FALLBACK_PIN:
             return chosen, ("", "", "no hedge: the pick fell back to the signer label alone")
         return chosen, hedge(runners, holders, chosen[0])
@@ -306,11 +362,13 @@ def main(env: Mapping[str, str] = os.environ) -> int:
         hedge_host, hedge_pin, hedge_why = "", "", "no hedge: the pick was refused"
     if hedge_pin and (hedge_host not in HOSTS or hedge_host == host or not hedge_pin.startswith(f'["{SIGNER_LABEL}",')):
         hedge_host, hedge_pin, hedge_why = "", "", f"no hedge: refused an unexpected hedge ({hedge_host!r}, {hedge_pin!r})"
+    guest_pin = guest_pin_for(host, pin)
     print(f"nightly-next signer: host={host} pin={pin} ({why}); hedge: {hedge_host or 'none'} ({hedge_why})")
     if env.get("GITHUB_OUTPUT"):
         with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
             handle.write(f"host={host}\npin={pin}\nreason={why}\n"
-                         f"hedge_host={hedge_host}\nhedge_pin={hedge_pin}\nhedge_reason={hedge_why}\n")
+                         f"hedge_host={hedge_host}\nhedge_pin={hedge_pin}\nhedge_reason={hedge_why}\n"
+                         f"guest_pin={guest_pin}\n")
     if env.get("GITHUB_STEP_SUMMARY"):
         with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
             handle.write(f"\nnightly-next signer: `{host}`, runs-on `{pin}` ({why})\n"
