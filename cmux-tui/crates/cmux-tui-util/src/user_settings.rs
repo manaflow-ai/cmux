@@ -341,6 +341,33 @@ pub fn agent_share_idle_minutes() -> u64 {
     }
 }
 
+/// `remote.fastRefreshWhileSharing` of a settings file (Fastest Refresh While Sharing): `true`
+/// asks `cmux rd serve` to run the shared display at its fastest refresh for a session
+/// (`raise_refresh` on its setup line). Anything else, and a file that does not parse, is off.
+pub fn fast_refresh_while_sharing_from_config_text(text: &str) -> bool {
+    serde_json::from_str::<Value>(&strip_jsonc(text))
+        .ok()
+        .and_then(|document| {
+            document.pointer("/remote/fastRefreshWhileSharing").and_then(Value::as_bool)
+        })
+        .unwrap_or(false)
+}
+
+/// [`fast_refresh_while_sharing_from_config_text`] of the settings file, read as each session
+/// starts; off without a file, and always off in unit tests.
+pub fn fast_refresh_while_sharing() -> bool {
+    if cfg!(test) {
+        return false;
+    }
+    let path = config_path();
+    match std::fs::metadata(&path) {
+        Ok(metadata) if metadata.is_file() => std::fs::read_to_string(&path)
+            .map(|text| fast_refresh_while_sharing_from_config_text(&text))
+            .unwrap_or(false),
+        _ => false,
+    }
+}
+
 /// The dotted settings key of AutoCloud (schemas/settings/source/machines.json, a hidden toggle,
 /// default off): Auto may start a chat on a Cloud machine, and the hybrid chat start is on
 /// (`cmux-tui` `feature_flags::hybrid_chat_start_flag`).
@@ -728,6 +755,23 @@ mod tests {
         assert_eq!(Placement::current(), Placement::Bottom);
         drop(outer);
         assert_eq!(Placement::current(), Placement::Top);
+    }
+
+    #[test]
+    fn fast_refresh_while_sharing_is_off_unless_the_file_turns_it_on() {
+        use super::{fast_refresh_while_sharing, fast_refresh_while_sharing_from_config_text};
+        assert!(!fast_refresh_while_sharing_from_config_text(""));
+        assert!(!fast_refresh_while_sharing_from_config_text("{}"));
+        assert!(!fast_refresh_while_sharing_from_config_text(
+            r#"{"remote":{"fastRefreshWhileSharing":"yes"}}"#
+        ));
+        assert!(!fast_refresh_while_sharing_from_config_text(
+            r#"{"remote":{"fastRefreshWhileSharing":false}}"#
+        ));
+        assert!(fast_refresh_while_sharing_from_config_text(
+            "// jsonc\n{\"remote\": {\"fastRefreshWhileSharing\": true,},}"
+        ));
+        assert!(!fast_refresh_while_sharing());
     }
 
     #[test]

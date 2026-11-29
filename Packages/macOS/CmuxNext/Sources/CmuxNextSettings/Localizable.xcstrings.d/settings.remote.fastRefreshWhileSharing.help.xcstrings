@@ -1,0 +1,17 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.remote.fastRefreshWhileSharing.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "While a device views this Mac, its display runs at its fastest refresh rate, so typing shows up sooner on the other device. The display goes back to its usual rate when the session ends."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
