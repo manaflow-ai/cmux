@@ -2,7 +2,17 @@ import { sentByPerson, type AcpmuxRow } from "./model";
 
 /// One prompt as the index names it.
 /// `others`: the person did not type it (acpmux's `others`, hub/paging.rs `prompt_index_msg`).
-export type PromptHead = { seq: number; at: number; text: string; promptId?: string; others?: true };
+/// `reply`: the start of the turn's reply (its first assistant text), when the index or the held rows had it: the scroll
+/// rail's card previews it for a turn outside the held window (RFD 0199 §1), cut to `REPLY_HEAD_CHARS`.
+export type PromptHead = { seq: number; at: number; text: string; promptId?: string; others?: true; reply?: string };
+
+/// What of a turn's reply a head keeps: past what the card's preview reads (threadMinimap/model.ts `PREVIEW`, 480
+/// chars of spans) with room for the markdown it drops.
+export const REPLY_HEAD_CHARS = 600;
+
+/// Operation counts the bound tests read (webviews/test/prompt-heads-bounds.test.ts): `idScans` counts prompts a
+/// promptId lookup stepped over, `mergedHeads` the heads a `merged` copied.
+export const promptHeadsStats = { idScans: 0, mergedHeads: 0 };
 
 /// A chat's prompt index (`_acpmux/events` `promptIndex`): each prompt older than the held rows, by seq, oldest first,
 /// with its time, the start of its text and its promptId. It is held as columns, never as an object a prompt: a
@@ -26,6 +36,9 @@ export type PromptHeads = {
   readonly promptIdStarts?: Uint32Array;
   /// 1 for each prompt the person did not type (`PromptHead.others`), when any is.
   readonly others?: Uint8Array;
+  /// Each prompt's reply head (`PromptHead.reply`) the same way, when any prompt has one; an empty one is none.
+  readonly replies?: string;
+  readonly replyStarts?: Uint32Array;
 };
 
 function joined(values: readonly string[]): { text: string; starts: Uint32Array } {
@@ -58,6 +71,9 @@ function of(heads: readonly PromptHead[]): PromptHeads {
   const others = heads.some((head) => head.others)
     ? Uint8Array.from(heads, (head) => (head.others ? 1 : 0))
     : undefined;
+  const replies = heads.some((head) => head.reply)
+    ? joined(heads.map((head) => (head.reply ?? "").slice(0, REPLY_HEAD_CHARS)))
+    : undefined;
   return {
     length: heads.length,
     seqs,
@@ -66,6 +82,7 @@ function of(heads: readonly PromptHead[]): PromptHeads {
     textStarts: texts.starts,
     ...(promptIds ? { promptIds: promptIds.text, promptIdStarts: promptIds.starts } : {}),
     ...(others ? { others } : {}),
+    ...(replies ? { replies: replies.text, replyStarts: replies.starts } : {}),
   };
 }
 
@@ -93,6 +110,29 @@ const promptId = (heads: PromptHeads, index: number): string | undefined =>
     ? undefined
     : heads.promptIds.slice(heads.promptIdStarts[index]!, heads.promptIdStarts[index + 1]!) || undefined;
 
+const reply = (heads: PromptHeads, index: number): string =>
+  heads.replies === undefined || !heads.replyStarts
+    ? ""
+    : heads.replies.slice(heads.replyStarts[index]!, heads.replyStarts[index + 1]!);
+
+/// Each columns' promptId → index map, built once on the first lookup: a hover over an indexed tick asked by key and
+/// scanned the column, 114 µs a miss at 10k prompts (RFD 0199 §1). Keyed by the columns, so every view (`before`,
+/// `length` cuts) shares one; a view checks the index is inside its length.
+const idMaps = new WeakMap<Uint32Array, Map<string, number>>();
+const idMapOf = (ids: string, starts: Uint32Array, count: number): Map<string, number> => {
+  let map = idMaps.get(starts);
+  if (map) return map;
+  map = new Map();
+  for (let index = 0; index < count; index += 1) {
+    const from = starts[index]!;
+    const to = starts[index + 1]!;
+    if (to > from) map.set(ids.slice(from, to), index);
+  }
+  promptHeadsStats.idScans += count;
+  idMaps.set(starts, map);
+  return map;
+};
+
 export const PromptHeads = {
   EMPTY: of([]),
   of,
@@ -112,6 +152,8 @@ export const PromptHeads = {
   id: (heads: PromptHeads, index: number): string => `user-${heads.seqs[index]!}`,
   text,
   promptId,
+  /// The reply head of the prompt at `index`, or "" when the index and the held rows had none.
+  reply,
   /// Whether the person did not type the prompt at `index`.
   others: isOthers,
   /// Only the prompts the person typed: what the scroll rail ticks (Leo, 2026-11-27: "honestly non-user messages
@@ -149,6 +191,7 @@ export const PromptHeads = {
       text: text(heads, index),
       ...(id ? { promptId: id } : {}),
       ...(isOthers(heads, index) ? { others: true as const } : {}),
+      ...(reply(heads, index) ? { reply: reply(heads, index) } : {}),
     };
   },
   /// `heads`' prompts with seq in [from, before) and `extra`'s there, one a seq (`heads`' wins), oldest first: a
@@ -158,12 +201,24 @@ export const PromptHeads = {
     const start = countBefore(heads, from);
     const end = countBefore(heads, before);
     const bySeq = new Map<number, PromptHead>();
-    for (const head of extra)
-      if (head.seq >= from && head.seq < before && PromptHeads.indexOfSeq(heads, head.seq) < 0)
-        bySeq.set(head.seq, head);
-    if (bySeq.size === 0 && start === 0) return end === heads.length ? heads : { ...heads, length: end };
+    // A prompt both hold keeps `heads`' head, with `extra`'s reply when `heads` has none (an index from a daemon that
+    // sends no reply heads, and the held rows' turn that had one).
+    const replies = new Map<number, string>();
+    for (const head of extra) {
+      if (head.seq < from || head.seq >= before) continue;
+      const at = PromptHeads.indexOfSeq(heads, head.seq);
+      if (at < 0) bySeq.set(head.seq, head);
+      else if (head.reply && !reply(heads, at)) replies.set(at, head.reply);
+    }
+    if (bySeq.size === 0 && replies.size === 0 && start === 0)
+      return end === heads.length ? heads : { ...heads, length: end };
     const list: PromptHead[] = [];
-    for (let index = start; index < end; index += 1) list.push(PromptHeads.head(heads, index));
+    promptHeadsStats.mergedHeads += end - start;
+    for (let index = start; index < end; index += 1) {
+      const head = PromptHeads.head(heads, index);
+      const filled = replies.get(index);
+      list.push(filled ? { ...head, reply: filled } : head);
+    }
     list.push(...bySeq.values());
     list.sort((a, b) => a.seq - b.seq);
     return of(list);
@@ -180,15 +235,12 @@ export const PromptHeads = {
     const at = countBefore(heads, seq);
     return at < heads.length && heads.seqs[at] === seq ? at : -1;
   },
-  /// Where the prompt keyed by `id` is, or -1. A scan of the column: callers keep what they found.
+  /// Where the prompt keyed by `id` is, or -1. O(1): the columns' map, built on the first lookup (O(n) once).
   indexOfPromptId(heads: PromptHeads, id: string): number {
     const ids = heads.promptIds;
     const starts = heads.promptIdStarts;
-    if (ids === undefined || !starts) return -1;
-    for (let index = 0; index < heads.length; index += 1) {
-      const from = starts[index]!;
-      if (starts[index + 1]! - from === id.length && ids.startsWith(id, from)) return index;
-    }
-    return -1;
+    if (ids === undefined || !starts || !id) return -1;
+    const at = idMapOf(ids, starts, starts.length - 1).get(id);
+    return at !== undefined && at < heads.length ? at : -1;
   },
 };
