@@ -79,6 +79,37 @@ async fn a_pass_reads_the_chats_a_walk_of_every_session_reads() {
     assert_eq!(gone(&read), ["closed-old", "no-sid", "open-gemini"]);
 }
 
+/// A pass reuses each chat's launch env: it builds it once, and again when its chat changes.
+#[tokio::test]
+async fn a_pass_builds_each_chats_launch_env_once() {
+    // Every pass built every live chat's whole spawn profile (the hub host's DNS lookup on a
+    // joined machine): 50 chats every 5 s spun a lane host's daemon at 50-190% CPU.
+    let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
+    let now = crate::store::now_ms();
+    let mut sessions = Vec::new();
+    for n in 0..3 {
+        let live = meta(&format!("live-{n}"), "claude", Some("s"), "idle", now - n);
+        hub.store.save(&live).unwrap();
+        sessions.push(hub.insert_test_session(live));
+    }
+    for _ in 0..5 {
+        hub.usage_pass_due_for_test();
+        hub.refresh_usage_stats().await;
+    }
+    assert_eq!(hub.usage_passes_for_test(), (5, 3));
+    assert_eq!(hub.usage_launch_envs_for_test(), (3, 3), "once each over five passes");
+
+    // A chat moved to another folder builds its env again; one aged out is no longer kept.
+    hub.edit_test_meta(&sessions[0], |m| m.cwd = "/elsewhere".into());
+    hub.edit_test_meta(&sessions[1], |m| {
+        m.status = SessionStatus::Closed;
+        m.updated_at = now - 2 * DAY_MS;
+    });
+    hub.usage_pass_due_for_test();
+    hub.refresh_usage_stats().await;
+    assert_eq!(hub.usage_launch_envs_for_test(), (4, 2));
+}
+
 /// A whole pass runs over its candidates and reads each of them it should, once.
 #[tokio::test]
 async fn a_whole_pass_counts_the_chats_it_read() {
@@ -438,6 +469,55 @@ async fn an_unprompted_chat_reads_zero_tokens_not_null() {
     assert!(waiting.updated_at >= now, "stamped by this pass");
     assert!(stats("ran").is_none(), "a turn ran and its transcript is not found: unmeasured");
     assert!(stats("resumed").is_none(), "a resumed conversation's spend is not known zero");
+}
+
+/// A chat whose every turn ended with its agent gone before it answered (`agent.exited`: a
+/// launcher that cannot start, a missing binary) never called a model, and Claude Code writes
+/// its transcript before its first call: it reads zero tokens, not null, with or without an
+/// agent session id. A chat with any other turn whose transcript is missing stays unmeasured.
+#[tokio::test]
+async fn a_chat_whose_agent_never_ran_reads_zero_tokens_not_null() {
+    let home = tempfile::tempdir().unwrap();
+    let mut cfg = Config::default();
+    let mut profile = cfg.harnesses.get("claude").cloned().unwrap_or_else(|| {
+        serde_json::from_value(json!({ "argv": ["claude-agent-acp"] })).unwrap()
+    });
+    profile.env.insert("CLAUDE_CONFIG_DIR".into(), home.path().display().to_string());
+    cfg.harnesses.insert("claude".into(), profile);
+    let hub = Hub::new(cfg, Box::new(crate::store::MemoryStore::default()));
+    let now = crate::store::now_ms();
+    let exited = json!({ "status": "failed", "errorKind": "agent.exited",
+        "errorText": "Failed to find executable /usr/local/bin/claude" });
+    let completed = json!({ "status": "completed", "stopReason": "end_turn" });
+    let chats: [(&str, Option<&str>, Vec<&serde_json::Value>); 4] = [
+        ("exited", Some("sid-exited"), vec![&exited, &exited]),
+        ("exited-no-sid", None, vec![&exited]),
+        ("ran-then-exited", Some("sid-ran"), vec![&completed, &exited]),
+        ("still-running", Some("sid-running"), vec![&exited]),
+    ];
+    for (id, sid, results) in chats {
+        let mut m = meta(id, "claude", sid, "idle", now - 1_000);
+        for (seq, result) in results.iter().enumerate() {
+            m.harness_failures.observe(result, seq as u64 + 1, now);
+        }
+        // A second turn still in flight has no result yet.
+        m.turn_count = results.len() as u64 + u64::from(id == "still-running");
+        hub.store.save(&m).unwrap();
+        hub.insert_test_session(m);
+    }
+    hub.refresh_usage_stats().await;
+    let stats = |id: &str| {
+        let session = hub.session_by_id(id).unwrap();
+        hub.usage_stats_of(&session, &session.meta())
+    };
+    for id in ["exited", "exited-no-sid"] {
+        let zero =
+            stats(id).unwrap_or_else(|| panic!("{id}: its agent never ran, so it has stats"));
+        assert_eq!((zero.tokens24h, zero.calls24h), (Some(0), Some(0)), "{id}");
+        assert_eq!(zero.tokens_by_model_previous_utc_hour, Some(Default::default()), "{id}");
+    }
+    assert!(stats("ran-then-exited").is_none(), "a turn ran and its transcript is missing");
+    assert!(stats("still-running").is_none(), "a turn in flight may have called its model");
 }
 
 /// Every turn's end reads its chat's usage: the catalog's prices are built once for the catalog
