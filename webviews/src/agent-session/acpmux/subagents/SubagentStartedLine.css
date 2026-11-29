@@ -12,12 +12,6 @@
   padding-inline-end: var(--ds-space-1);
   margin-inline-end: calc(-1 * var(--ds-space-1));
 }
-/* Once every one ended, the names rest as the line's words, as a finished done line's name does
-   (SubagentDoneLine.css); pointing at one lights its pill (AgentTag.css). */
-.cv-subagent-started[data-ended] button.cv-agent-tag.is-open:not([data-pointed]:hover, :focus-visible, :active) {
-  color: inherit;
-  background: transparent;
-}
 .cv-subagent-started .cv-agent-tag.cv-subagent-started__lead.is-plain {
   margin-inline-start: calc(-1 * var(--cv-disclosure-gap));
 }
@@ -87,6 +81,11 @@
   color: inherit;
   border-radius: 999px;
 }
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
+   OVER A PICTURE): the face keeps its tone, so it lays the stronger backing (2:1 before). */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .cv-subagent-started__face {
+  background-image: var(--ui-picture-backing-strong);
+}
 .cv-subagent-started__face:disabled {
   cursor: default;
 }
@@ -120,13 +119,6 @@
   --cv-finished-face-gap: 5px;
   column-gap: var(--cv-finished-face-gap);
   margin-inline-start: calc(var(--cv-finished-face-gap) - var(--cv-tool-gap) - var(--grid-half-step));
-}
-/* A finished line whose names open nothing (a read-only transcript) rests as plain words too. */
-.cv-subagent-started[data-ended] .cv-agent-tag:not(.is-open) {
-  margin-inline-start: 0;
-  padding-inline: 0;
-  color: inherit;
-  background: transparent;
 }
 .cv-subagent-started__more {
   flex: none;
