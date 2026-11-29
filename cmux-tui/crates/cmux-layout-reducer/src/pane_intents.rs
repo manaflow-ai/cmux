@@ -312,74 +312,6 @@ pub fn pin_route(
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum TabMenuKind {
-    Browser,
-    #[default]
-    Other,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct TabMenuFacts {
-    pub kind: TabMenuKind,
-    pub cef: bool,
-    pub keeps_tab: bool,
-    pub restart_hidden: Vec<String>,
-    pub cloud_hidden: Vec<String>,
-}
-
-/// The tab's promote rows (Swift `TabPromotion.actions`).
-pub const PROMOTE_ROWS: [&str; 2] = ["palette.moveTabToNewWorkspace", "tab.moveToNewWindow"];
-/// A page's rows a terminal drops.
-pub const PAGE_ROWS: [&str; 6] = [
-    "hibernateTab",
-    "wakeTab",
-    "neverHibernateSite",
-    "toggleTabAudioMute",
-    "reloadTab",
-    "tab.pictureInPicture",
-];
-/// A terminal's rows a page drops (besides the other engine).
-pub const TERMINAL_ROWS: [&str; 6] = [
-    "terminal.setTheme",
-    "terminal.clearTheme",
-    "terminal.keep",
-    "tab.restart",
-    "cloudMove",
-    "cloudBringBack",
-];
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TabMenu {
-    pub removing: Vec<String>,
-    pub browser_focused: bool,
-}
-
-/// The rows a tab's context menu drops.
-pub fn tab_menu_removals(facts: &TabMenuFacts) -> TabMenu {
-    let mut removing: Vec<String> = Vec::new();
-    if facts.keeps_tab {
-        removing.extend(PROMOTE_ROWS.iter().map(|row| row.to_string()));
-    }
-    let browser = facts.kind == TabMenuKind::Browser;
-    if browser {
-        removing.push(
-            if facts.cef { "browser.openInChromium" } else { "browser.openInWebKit" }.to_string(),
-        );
-        removing.extend(TERMINAL_ROWS.iter().map(|row| row.to_string()));
-    } else {
-        removing.extend(PAGE_ROWS.iter().map(|row| row.to_string()));
-        removing.extend(facts.restart_hidden.iter().cloned());
-        removing.extend(facts.cloud_hidden.iter().cloned());
-    }
-    removing.sort();
-    removing.dedup();
-    TabMenu { removing, browser_focused: browser }
-}
-
 /// A tab group command (Swift `TabGroupCommand`, and the strip's collapse and move intents).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -465,7 +397,6 @@ pub fn handles(operation: &str) -> bool {
             | "pane_intents_close"
             | "pane_intents_close_settle"
             | "pane_intents_pin"
-            | "pane_intents_tab_menu"
             | "pane_intents_group_command"
             | "pane_intents_group_membership"
     )
@@ -521,7 +452,6 @@ pub fn respond(operation: &str, request: &[u8]) -> Option<Value> {
             let request: PinRequest = read(request)?;
             json!({ "route": pin_route(request.serves_state_resources, request.has_resource, request.tab_metadata) })
         }
-        "pane_intents_tab_menu" => json!(tab_menu_removals(&read(request)?)),
         "pane_intents_group_command" => {
             let request: GroupCommandRequest = read(request)?;
             json!(group_command(request.command, request.state_groups))
