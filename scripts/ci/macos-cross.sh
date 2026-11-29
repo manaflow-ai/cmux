@@ -500,7 +500,12 @@ cmd_ffi() {
     (cd "$crates/cmux-app-ffi" && cargo build --locked --release --target "$t")
     "$LLVM_BIN/clang" --target="$(arch_of "$t")-apple-macos14.0" -isysroot "$SYSROOT" --ld-path="$ct-ld" -r -nostdlib \
       -Wl,-force_load,"$CARGO_TARGET_DIR/$t/release/libcmux_app_ffi.a" \
-      -Wl,-exported_symbols_list,"$out/work/exports.txt" -o "$out/work/$t.o"
+      -Wl,-exported_symbols_list,"$out/work/exports.txt" -o "$out/work/$t.ld.o"
+    # cctools-port ld64 keeps the Rust objects' embedded bitcode (__LLVM) in the ld -r output; Apple's ld
+    # drops it. Left in, llvm-nm reads the bitcode instead of the Mach-O symbol table (no _cmux_ exports).
+    # Not cctools bitcode_strip: it relinks and leaves an undefined external _rust_eh_personality.
+    "$LLVM_BIN/llvm-objcopy" --remove-section=__LLVM,__bitcode --remove-section=__LLVM,__cmdline \
+      "$out/work/$t.ld.o" "$out/work/$t.o"
     "$ct-libtool" -static -o "$out/slices/$t.a" "$out/work/$t.o"
     libs+=("$out/slices/$t.a")
   done
