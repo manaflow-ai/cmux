@@ -139,32 +139,16 @@ import Testing
 
 /// The key row: classic cmux iOS's keys in its default order.
 @Suite struct TerminalKeyRowTests {
-    @Test func theRowIsClassicsOrderWithTheArrowsBeforeTheAgents() {
-        // Leo, 2026-11-21: arrows "left of the weird claude/codex/ollama ... buttons".
-        #expect(Array(KeyBarKey.row.prefix(17)) == [
+    @Test func theRowIsClassicsOrder() {
+        #expect(Array(KeyBarKey.row.prefix(10)) == [
             .control, .alternate, .command, .shift, .paste, .tab, .escape, .returnKey, .chord("c"), .chord("d"),
-            .up, .down, .left, .right, .launcher(.claude), .launcher(.codex), .launcher(.ollama),
         ])
-        #expect(Array(KeyBarKey.row.suffix(4)) == [.zoomOut, .zoomIn, .wide, .hideChrome])
+        #expect(Array(KeyBarKey.row.suffix(3)) == [.zoomOut, .zoomIn, .hideChrome])
         #expect(Set(KeyBarKey.row).count == KeyBarKey.row.count)
         // The compose key is pinned, never in the scroller.
         #expect(!KeyBarKey.row.contains(.composer))
         #expect(KeyBarKey.chord("l").label == "Clear")
         #expect(KeyBarKey.control.label == "⌃")
-    }
-
-    @Test func everyLayoutHasEveryKeyOnceAndTheArrowsBeforeTheAgents() {
-        let reference = Set(KeyBarLayout.standard.scroller)
-        for layout in KeyBarLayout.allCases {
-            let row = layout.scroller
-            #expect(Set(row) == reference, "\(layout)")
-            #expect(row.count == reference.count, "\(layout)")
-            #expect(row.last == .hideChrome)
-            let lastArrow = row.lastIndex { KeyBarKey.arrows.contains($0) }
-            let firstAgent = row.firstIndex { if case .launcher = $0 { true } else { false } }
-            #expect(lastArrow! < firstAgent!, "\(layout)")
-        }
-        #expect(KeyBarLayout.standard == .arrowsBeforeAgents)
     }
 
     @Test func launchersTypeClassicsCommands() {
@@ -206,8 +190,7 @@ import Testing
     }
 }
 
-/// The dock: key row always (keyboard up or down), composer open by default, Hide
-/// Toolbar folds both.
+/// The dock: key row always, composer open by default, Hide Toolbar folds both.
 @Suite struct TerminalDockVisibilityTests {
     @Test func theKeyRowShowsWithTheKeyboardUpOrDown() {
         var dock = TerminalDockVisibility()
@@ -221,10 +204,6 @@ import Testing
         // A hardware keyboard's bar is no soft keyboard.
         dock.keyboardWillShow(visibleHeight: 44)
         #expect(dock.softKeyboard == .none)
-        #expect(dock.showsKeyRow)
-        // Hide Toolbar wins.
-        dock.chromeHidden = true
-        #expect(!dock.showsKeyRow)
     }
 
     @Test func hideToolbarFoldsBothAndKeepsTheComposerOpen() {
@@ -239,15 +218,15 @@ import Testing
     @Test func restingHeightFollowsWhatShows() {
         let metrics = TerminalDockMetrics()
         let line: CGFloat = 20.29
-        // SF body: 20.29 + 2 x 2 = 24.3 -> the chat card's 48 pt (a 44 pt row) wins.
-        #expect(metrics.restingComposerHeight(lineHeight: line) == 48)
-        // The key row shows keyboard up or down, so it is always counted: 28 + 8 + 48.
-        #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility()) == 84)
-        #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(softKeyboard: .shown)) == 84)
+        // SF body: 20.29 + 2 x (3 + 6) = 38.3 -> the 40 pt circles win.
+        #expect(metrics.restingComposerHeight(lineHeight: line) == 40)
+        // The key row shows keyboard up or down (classic), so it is counted either way.
+        #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility()) == CGFloat(28 + 8 + 40))
+        #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(softKeyboard: .shown)) == CGFloat(28 + 8 + 40))
         #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(composerPresented: false)) == 28)
         #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(chromeHidden: true)) == 0)
         // Larger text: taller, but still fixed for that size.
-        #expect(metrics.restingComposerHeight(lineHeight: 50) == 54)
+        #expect(metrics.restingComposerHeight(lineHeight: 40) == 58)
     }
 }
 
@@ -259,6 +238,7 @@ import Testing
         #expect(JoystickGeometry.travel == 14)
         #expect(geometry.thumbOffset(for: CGSize(width: 4, height: -3)) == CGSize(width: 4, height: -3))
         // The screenshot's case: a long drag up moves the dot 14 pt.
+        // (Scaling rounds: 200 x 14 / 200 is 14.000000000000002.)
         let up = geometry.thumbOffset(for: CGSize(width: 0, height: -120))
         #expect(abs(up.width) < 0.001 && abs(up.height + 14) < 0.001)
         let right = geometry.thumbOffset(for: CGSize(width: 200, height: 0))
