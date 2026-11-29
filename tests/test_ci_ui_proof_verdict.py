@@ -18,6 +18,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 import zlib
 from pathlib import Path
 from unittest import mock
@@ -94,6 +95,21 @@ class VerdictTest(unittest.TestCase):
     def v(self, need="app", body="", records=None, ui=(), off=False):
         return u.verdict(need, body, records or {}, list(ui), 7, off=off)
 
+    def test_fix_title_without_new_ui_needs_no_look(self) -> None:
+        # Leo, 2026-11-28 (c-601949839a): "you dont need to be waiting for screenshots in these cases if logically it
+        # shoul go as you expect".
+        for title in ("fix(next): preserve New Tab composer through lazy screen loading", "fix: row gap",
+                      "Fix sidebar caret jump"):
+            self.assertEqual(u.verdict("app", "", {}, [], 7, title=title), ("success", u.FIX_NO_LOOK), title)
+        for title in ("Update cards: fix stale badge", "Gallery health fix: shard timeouts", "Sidebar: fixes caret"):
+            self.assertEqual(u.verdict("app", "", {}, [], 7, title=title), ("success", u.FIX_NO_LOOK), title)
+        for title in ("Popup windows: no omnibar focus ring", "Prefix: add a fixture panel", "Suffix: fixture"):
+            self.assertEqual(u.verdict("app", "", {}, [], 7, title=title)[0], "pending", title)
+        self.assertEqual(u.verdict("app", "", {}, [], 7, title="Split New Tab: composer pre-rendered")[0], "pending")
+        self.assertEqual(u.verdict("app", "", {}, ["webviews/src/New.tsx"], 7, title="fix: add panel")[0], "pending")
+        failed = {"verdict": "fail", "suite": "gui-flows", "runs": [{"name": "tabs", "result": "fail"}]}
+        self.assertEqual(u.verdict("app", "", {"gui-flows": failed}, [], 7, title="fix: row gap")[0], "failure")
+
     def test_nothing_visual_passes_at_once(self) -> None:
         self.assertEqual(self.v(need="")[0], "success")
 
@@ -143,6 +159,27 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(u.classify_merge({"state": "pending", "description": "x"})[0], "bypass")
         self.assertEqual(u.classify_merge({"state": "success", "description": "UI proof is off (x)"})[0], "off")
         self.assertEqual(u.classify_merge({"state": "success", "description": "gui-flows at this head"})[0], "proved")
+
+    def test_report_times_push_to_proof_to_the_posted_record(self) -> None:
+        sha, other = "a" * 40, "b" * 40
+
+        def comment(head, suite, took, pushed, posted):
+            rec = record(suite=suite, head=head)
+            rec["timing"] = {"pushed_at": pushed, "push_to_proof_s": took}
+            return {"body": proof_record.render(rec), "created_at": posted}
+
+        comments = [comment(sha, "ios-flows", 400, "2026-11-29T10:05:50Z", "2026-11-29T12:08:19Z"),
+                    comment(sha, "web-flows", 165, "2026-11-29T13:03:40Z", "2026-11-29T13:06:25Z"),
+                    comment(other, "ios-flows", 60, "2026-11-29T13:03:40Z", "2026-11-29T13:04:40Z"),
+                    {"body": "no record", "created_at": "2026-11-29T13:04:40Z"}]
+        got = u.push_to_proof(comments, sha)
+        self.assertEqual([r["suite"] for r in got], ["ios-flows", "web-flows"])
+        self.assertEqual(got[0]["s"], 7349.0)  # posted 2 h late: the wait counts, not the look's 400 s
+        self.assertEqual(got[1]["s"], 165.0)
+        summary = u.time_summary(got)
+        self.assertEqual(summary["all"]["n"], 2)
+        self.assertEqual(summary["all"]["within_5_min"], 1)
+        self.assertEqual(summary["web-flows"]["p50_min"], 2.8)
 
 
 class PixelDiffTest(unittest.TestCase):
@@ -196,6 +233,22 @@ class RecordTest(unittest.TestCase):
             rec = u.build_record(out, repo="o/r", pr=7, head=HEAD)
             self.assertEqual((rec["suite"], rec["verdict"]), ("web-flows", "fail"))
             self.assertFalse(rec["visual"]["diffed"])
+
+    def test_a_look_without_after_light_names_the_missing_file_and_the_layout(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            (out / "after").mkdir()
+            (out / "after" / "split-open.png").write_bytes(png(2, 2))
+            rec = u.build_record(out, repo="o/r", pr=7, head=HEAD, suite="mac-flows")
+            look = rec["runs"][0]
+            self.assertEqual((look["name"], look["result"], rec["verdict"]), ("look", "fail", "fail"))
+            self.assertIn("missing after/light.png", look["note"])
+            self.assertIn("split-open.png", look["note"])
+            self.assertIn("after/{light,dark}.png", look["note"])
+            (out / "after" / "light.png").write_bytes(png(2, 2))
+            rec = u.build_record(out, repo="o/r", pr=7, head=HEAD, suite="mac-flows")
+            self.assertEqual(rec["runs"][0]["result"], "pass")
+            self.assertNotIn("note", rec["runs"][0])
 
 
     def test_a_look_that_built_the_swift_app_records_mac_flows_the_app_gate_reads(self) -> None:
@@ -373,7 +426,8 @@ class RouterTest(unittest.TestCase):
         wf = yaml.safe_load((ROOT / ".github/workflows/pr-router.yml").read_text())
         route = wf["jobs"]["route"]
         self.assertIn("ui_status", route["outputs"])
-        sparse = route["steps"][0]["with"]["sparse-checkout"]
+        checkout = next(s for s in route["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
+        sparse = checkout["with"]["sparse-checkout"]
         self.assertIn("scripts/ci/ui_proof_verdict.py", sparse)
         self.assertIn("scripts/ci/proof_record.py", sparse)
         self.assertTrue(any(s.get("name") == "Post the UI proof status" for s in route["steps"]))
@@ -393,7 +447,7 @@ class LookFailedTest(unittest.TestCase):
         state, desc = u.look_failed(self.CANCELLED, 61289)
         self.assertEqual(state, "failure")
         self.assertTrue(desc.startswith(u.LOOK_FAILED + ": " + self.CANCELLED))
-        self.assertIn("hot-verify.py look --pr 61289 --record", desc)
+        self.assertIn("cmux-ci hot-verify 61289 --look --record", desc)
         self.assertLessEqual(len(desc), 140)
         self.assertIn("one more look is queued", u.look_failed(self.CANCELLED, 1, again=True)[1])
         self.assertLessEqual(len(u.look_failed("x " * 200, 1)[1]), 140)
@@ -481,7 +535,7 @@ class LookFailedTest(unittest.TestCase):
         self.assertEqual(self.gate(RuntimeError("403"))[0], "pending")
 
     @staticmethod
-    def node(n, state, created, desc="Visual change, no look at this head: hot-verify.py look"):
+    def node(n, state, created, desc="Visual change, no look at this head: cmux-ci hot-verify 1 --look --record"):
         return {"number": n, "headRefOid": f"{n:040d}", "commits": {"nodes": [{"commit": {"status": {"context": (
             {"state": state, "createdAt": created, "description": desc} if state else None)}}}]}}
 
@@ -502,7 +556,7 @@ class LookFailedTest(unittest.TestCase):
         prs = [self.node(61289, "PENDING", "2026-11-27T14:12:00Z"), self.node(2, "PENDING", "2026-11-27T23:00:00Z")]
         with mock.patch.object(u, "open_prs", return_value=prs):
             stale = u.sweep("manaflow-ai/cmux", ["t"], 6, now=now, post=lambda *a: posts.append(a) or True,
-                            answered=lambda pr, sha: "", rerun=lambda sha: self.fail("no record, no rerun"))
+                            answered=lambda pr, sha: "", rerun=lambda sha: self.fail("no record, no rerun"), rules_at="")
         self.assertEqual(len(posts), 1)
         state, desc, repo, sha = posts[0][:4]
         self.assertEqual((state, repo, sha), ("failure", "manaflow-ai/cmux", f"{61289:040d}"))
@@ -519,7 +573,8 @@ class LookFailedTest(unittest.TestCase):
         posts, reruns = [], []
         with mock.patch.object(u, "open_prs", return_value=prs):
             out = u.sweep("manaflow-ai/cmux", ["t"], 6, now=now, post=lambda *a: posts.append(a) or True,
-                          answered=lambda pr, sha: records[pr], rerun=lambda sha: reruns.append(sha) or "reran")
+                          answered=lambda pr, sha: records[pr], rerun=lambda sha: reruns.append(sha) or "reran",
+                          rules_at="")
         self.assertEqual(reruns, [f"{62379:040d}"])
         self.assertEqual([p[3] for p in posts], [f"{8:040d}"])
         self.assertEqual([(s["pr"], "rerun" in s) for s in out], [(62379, True), (8, False)])
@@ -537,7 +592,7 @@ class LookFailedTest(unittest.TestCase):
         with mock.patch.object(u, "open_prs", return_value=prs):
             out = u.sweep("manaflow-ai/cmux", ["t"], 6, now=now, post=lambda *a: posts.append(a) or True,
                           answered=lambda pr, sha: records[pr],
-                          rerun=lambda sha, after="": reruns.append((sha, after)) or "reran")
+                          rerun=lambda sha, after="": reruns.append((sha, after)) or "reran", rules_at="")
         self.assertEqual(reruns, [(f"{63752:040d}", "2026-11-28T11:37:05Z")])
         self.assertEqual(posts, [])
         self.assertEqual([s["pr"] for s in out], [63752])
@@ -554,6 +609,32 @@ class LookFailedTest(unittest.TestCase):
                 mock.patch.object(u.proof_record, "with_tokens", side_effect=lambda f, tokens: f(tokens[0])):
             self.assertIn("already read", u.rerun_gate_rest("r/r", "s", ["t"], "2026-11-28T11:37:05Z"))
 
+    def test_sweep_rejudges_a_pending_posted_before_the_rules_changed(self) -> None:
+        # cmux#62573: pending "Visual change, no look" at 16:01Z, FIX_NO_LOOK from 18:26Z passes it; nothing re-judged.
+        now = u.dt.datetime(2026, 11, 28, 23, 0, tzinfo=u.dt.timezone.utc)
+        prs = [self.node(62573, "PENDING", "2026-11-28T16:01:50Z"),  # older rules: re-judged, no failure
+               self.node(7, "PENDING", "2026-11-28T19:00:00Z"),      # current rules, under 6 h: left
+               self.node(8, "PENDING", "2026-11-28T10:00:00Z")]      # older, but its gate already re-ran: failure
+        reruns, posts, at = [], [], "2026-11-28T18:26:45Z"
+
+        def rerun(sha, after=""):
+            reruns.append((sha, after))
+            return "gate job 5 already read the record" if sha == f"{8:040d}" else "reran ui proof status (job 9)"
+        with mock.patch.object(u, "open_prs", return_value=prs):
+            out = u.sweep("manaflow-ai/cmux", ["t"], 6, now=now, post=lambda *a: posts.append(a) or True,
+                          answered=lambda pr, sha: "", rerun=rerun, rules_at=at)
+        self.assertEqual(reruns, [(f"{62573:040d}", at), (f"{8:040d}", at)])
+        self.assertEqual([p[3] for p in posts], [f"{8:040d}"])
+        self.assertEqual([(s["pr"], bool(s.get("rejudged"))) for s in out], [(62573, True), (8, False)])
+
+    def test_sweep_rejudges_at_most_rejudge_max_a_pass(self) -> None:
+        now = u.dt.datetime(2026, 11, 28, 19, 0, tzinfo=u.dt.timezone.utc)
+        prs = [self.node(n, "PENDING", "2026-11-28T17:00:00Z") for n in range(1, u.REJUDGE_MAX + 6)]
+        with mock.patch.object(u, "open_prs", return_value=prs):
+            out = u.sweep("manaflow-ai/cmux", ["t"], 6, now=now, post=lambda *a: self.fail("under 6 h"),
+                          answered=lambda pr, sha: "", rerun=lambda sha, after="": "reran x")
+        self.assertEqual(sum(1 for s in out if s.get("rejudged")), u.REJUDGE_MAX)
+
     def test_sweep_reads_the_newest_prs_first(self) -> None:
         self.assertIn("orderBy: {field: UPDATED_AT, direction: DESC}", u.SWEEP_QUERY)
 
@@ -561,7 +642,7 @@ class LookFailedTest(unittest.TestCase):
         sha = "a" * 40
         good = {"html_url": "u1", "created_at": "2026-11-27T22:16:00Z", "body": "r"}
         with mock.patch.object(proof_record, "pr_comments", return_value=[good]), \
-                mock.patch.object(proof_record, "find", side_effect=lambda c, suite, h, b: (
+                mock.patch.object(proof_record, "find", side_effect=lambda c, suite, h, b, can_write=None: (
                     {"_comment": "u1"} if suite == "web-flows" and h == sha else None)):
             self.assertEqual(u.record_at("r/r", 1, sha, "t", []), "2026-11-27T22:16:00Z")
             self.assertEqual(u.record_at("r/r", 1, "b" * 40, "t", []), "")
@@ -655,7 +736,17 @@ class LookFailedTest(unittest.TestCase):
         step = next(s for s in wf["jobs"]["publish"]["steps"] if s.get("name") == "Post the proof record")
         # 2026-11-28, cmux#62400: the pool's token alone (pull_requests: read) was refused, and nothing said so.
         posters = re.findall(r"\$\{\{.*?\}\}", step["env"]["POST_TOKENS"])
-        self.assertEqual(posters[0], "${{ steps.cmux-bot-token.outputs.token }}")
+        # The first poster is a cmux-bot App token minted with issues: write (the record is an issue comment), by
+        # step id rather than one pinned name: cmux#65745 moved it to its own step and this test kept the old id.
+        first = re.fullmatch(r"\$\{\{ steps\.([\w-]+)\.outputs\.token \}\}", posters[0])
+        self.assertIsNotNone(first, posters[0])
+        steps = wf["jobs"]["publish"]["steps"]
+        minted = next((s for s in steps if s.get("id") == first.group(1)), None)
+        self.assertIsNotNone(minted, f"no step {first.group(1)} in the publish job")
+        self.assertIn("create-github-app-token", minted["uses"])
+        self.assertEqual(minted["with"]["app-id"], "${{ vars.CMUX_BOT_APP_ID }}")
+        self.assertEqual(minted["with"].get("permission-issues"), "write")
+        self.assertLess(steps.index(minted), steps.index(step))
         self.assertGreater(len(posters), 1)
         self.assertNotIn("github.token", step["env"]["POST_TOKENS"])  # github-actions[bot]: the gate does not trust it
         self.assertIn("ui_proof_verdict.py post-record", step["run"])
@@ -686,6 +777,131 @@ class LookFailedTest(unittest.TestCase):
         self.assertEqual(sj["permissions"].get("statuses"), "write")
         self.assertIn("ui_proof_verdict.py sweep", sj["steps"][-1]["run"])
 
+
+
+class LookHintTest(unittest.TestCase):
+    """The hint an agent is told to run for a waiting look must parse as written: `hot-verify.py look --pr N --record`
+    exits 2 (--source, --app, --out are required); `cmux-ci hot-verify N --look --record` works from any host."""
+
+    WORKS = "cmux-ci hot-verify {pr} --look --record"
+
+    def test_every_look_hint_names_a_command_that_parses(self) -> None:
+        for rel in ("scripts/ci/ui_proof_verdict.py", "scripts/ci/pr_router.py", "scripts/ci/base_red_excuse.py"):
+            text = (ROOT / rel).read_text()
+            self.assertNotRegex(text, r"hot-verify\.py look --pr", f"{rel} hints a look command that exits 2")
+        self.assertEqual(u.LOOK_CMD, self.WORKS)
+
+    def test_pending_and_failed_descriptions_name_the_working_command(self) -> None:
+        self.assertIn(self.WORKS.format(pr=7), u.look_failed("cancelled", 7)[1])
+        state, desc = u.verdict("app", "", {}, [], 7)
+        self.assertEqual(state, "pending")
+        self.assertIn(self.WORKS.format(pr=7), desc)
+        self.assertNotIn("hot-verify.py", desc)
+
+
+class BaseMergeCarryTest(unittest.TestCase):
+    """cmux#46235: a look at 0bbdc46b, the train's base merges to cca4e6ce and 4abda3b6, and each head waited 2 h for
+    a new look."""
+    OLD, MID, NEW, B1, B2 = ("1" * 40, "2" * 40, "3" * 40, "c" * 40, "d" * 40)
+    FILES = ["webviews/src/a.tsx", "README.md"]
+
+    def carry(self, chain, blobs=None, files=None, patches=None):
+        """CHAIN: sha -> parents. BLOBS: ref -> {path: blob} (default: the same blobs at every ref). PATCHES:
+        "BASE...REF" -> {path: patch} (absent: the compare reads no files)."""
+        blobs, patches = blobs or {}, patches or {}
+
+        def call(path, token):
+            if "/compare/" in path:
+                files_ = patches.get(path.split("/compare/", 1)[1], {})
+                return {"files": [{"filename": f, **({} if v is None else {"patch": v})} for f, v in files_.items()]}
+            if "/git/commits/" in path:
+                sha = path.rsplit("/", 1)[1]
+                return {"parents": [{"sha": p} for p in chain.get(sha, [])]}
+            d, ref = path.split("/contents/", 1)[1].split("?ref=")
+            have = blobs.get(ref, {"webviews/src/a.tsx": "x", "README.md": "y"})
+            return [{"path": p, "sha": v} for p, v in have.items() if p.rpartition("/")[0] == urllib.parse.unquote(d)]
+        return u.base_merge_carry("o/r", self.OLD, self.NEW, files or self.FILES, "t", call)
+
+    def test_one_base_merge_carries(self) -> None:
+        self.assertEqual(self.carry({self.NEW: [self.OLD, self.B1]}), "")
+
+    def test_two_base_merges_carry(self) -> None:
+        self.assertEqual(self.carry({self.NEW: [self.MID, self.B2], self.MID: [self.OLD, self.B1]}), "")
+
+    def test_a_push_of_its_own_does_not_carry(self) -> None:
+        self.assertIn("not a merge", self.carry({self.NEW: [self.OLD]}))
+        self.assertIn("not a merge", self.carry({self.NEW: [self.MID, self.B1], self.MID: [self.OLD]}))
+
+    def test_a_changed_pr_file_does_not_carry(self) -> None:
+        moved = {self.NEW: {"webviews/src/a.tsx": "z", "README.md": "y"}}
+        self.assertIn("webviews/src/a.tsx", self.carry({self.NEW: [self.OLD, self.B1]}, moved))
+        gone = {self.OLD: {"README.md": "y"}}  # added by the merge resolution: absent at the look
+        self.assertIn("differ", self.carry({self.NEW: [self.OLD, self.B1]}, gone))
+
+    # cmux#65423, 2026-11-29: looked at 76b57638; the train merged feat-cmux-next (#65784 rewrote ComputerIcon in
+    # ComposerContext.tsx, a file the PR also edits) into 95a67abc. Its own diff stayed byte-identical (git patch-id
+    # equal for all 7 files), but the blob moved and the gate said "the PR's own files differ" and waited for a new look.
+    OWN = "@@ -40,6 +40,7 @@ function BranchChip() {\n   const x = 1;\n+  return <BranchGlyph />;\n }\n"
+    OWN_SHIFTED = "@@ -44,6 +44,7 @@ function BranchChip() {\n   const x = 1;\n+  return <BranchGlyph />;\n }\n"
+
+    def base_rewrote_the_file(self, old_patch, new_patch):
+        moved = {self.NEW: {"webviews/src/a.tsx": "z", "README.md": "y"}}
+        patches = {f"{self.B1}...{self.OLD}": {"webviews/src/a.tsx": old_patch},
+                   f"{self.B1}...{self.NEW}": {"webviews/src/a.tsx": new_patch}}
+        return self.carry({self.NEW: [self.OLD, self.B1]}, moved, patches=patches)
+
+    def test_a_base_edit_to_a_pr_file_carries_when_its_own_patch_is_unchanged(self) -> None:
+        # before: "the PR's own files differ from 111111111111: webviews/src/a.tsx"; after: carries
+        self.assertEqual(self.base_rewrote_the_file(self.OWN, self.OWN_SHIFTED), "")
+
+    def test_a_changed_own_hunk_does_not_carry(self) -> None:
+        resolved = self.OWN_SHIFTED.replace("<BranchGlyph />", "<BranchGlyph small />")  # a conflict resolution
+        self.assertIn("own changes differ", self.base_rewrote_the_file(self.OWN, resolved))
+        self.assertIn("own changes differ", self.base_rewrote_the_file(None, None))  # no patch text: unread
+
+    def test_two_merges_read_the_first_and_last_merged_base(self) -> None:
+        moved = {self.NEW: {"webviews/src/a.tsx": "z", "README.md": "y"}}
+        patches = {f"{self.B1}...{self.OLD}": {"webviews/src/a.tsx": self.OWN},
+                   f"{self.B2}...{self.NEW}": {"webviews/src/a.tsx": self.OWN_SHIFTED}}
+        chain = {self.NEW: [self.MID, self.B2], self.MID: [self.OLD, self.B1]}
+        self.assertEqual(self.carry(chain, moved, patches=patches), "")
+
+    def test_caps_and_unread_carry_nothing(self) -> None:
+        far = {self.NEW: [self.MID, self.B1], self.MID: [self.MID, self.B2]}  # never reaches OLD
+        self.assertIn("within", self.carry(far))
+        self.assertIn("directories", self.carry({self.NEW: [self.OLD, self.B1]},
+                                                files=[f"d{i}/f" for i in range(u.CARRY_MAX_DIRS + 1)]))
+        self.assertIn("unread", u.base_merge_carry("o/r", self.OLD, self.NEW, [], "t", lambda *a: {}))
+
+    def gate(self, carry_why: str) -> tuple[str, str]:
+        rec = record(suite="web-flows", head=self.OLD)
+        comment = {"body": f"<!-- {proof_record.KIND} web-flows {self.OLD} -->", "html_url": "u"}
+
+        def find(comments, suite, sha, *a):
+            return rec if (sha == self.OLD and suite == "web-flows") else None
+
+        def api(path, token, *a, **k):
+            return {"statuses": []} if "/status" in path else {"body": ""}
+        with mock.patch.dict(os.environ, {"CI_UI_PROOF": ""}), \
+                mock.patch.object(u, "changed_files", return_value=self.FILES), \
+                mock.patch.object(u, "added_files", return_value=[]), \
+                mock.patch.object(u, "api", side_effect=api), \
+                mock.patch.object(u, "base_merge_carry", return_value=carry_why), \
+                mock.patch.object(u.proof_record, "writer_check", return_value=lambda login: True), \
+                mock.patch.object(u.proof_record, "pr_comments", return_value=[comment]), \
+                mock.patch.object(u.proof_record, "find", side_effect=find), \
+                contextlib.redirect_stderr(io.StringIO()):
+            return u.gate_now("manaflow-ai/cmux", "7", self.NEW, "t", [])
+
+    def test_gate_carries_an_older_heads_look(self) -> None:
+        state, desc = self.gate("")
+        self.assertEqual(state, "success")
+        self.assertIn(f"carried from {self.OLD[:12]} (base merges only)", desc)
+
+    def test_gate_without_a_carry_still_waits(self) -> None:
+        state, desc = self.gate("x is not a merge commit")
+        self.assertEqual(state, "pending")
+        self.assertTrue(desc.startswith(u.NO_LOOK))
 
 if __name__ == "__main__":
     unittest.main()

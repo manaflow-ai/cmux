@@ -34,6 +34,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -161,7 +162,94 @@ def prompt_driver_failure(prompt: dict) -> str | None:
             f"Accessibility, or install CuaDriver")
 
 
+class CuaSession:
+    """One `cua-driver mcp` stdio session for the whole run. cua-driver keeps a get_window_state snapshot only inside
+    the process that read it, so a `cua-driver call click` in a new process refused the `<snapshot_id>:<index>` token
+    from the read before it ("Call get_window_state, then pass <snapshot_id>:5"): startup-matrix fresh-install step
+    d23d68c1 at 150dce56, all three rounds, Open never pressed. Reading and pressing in one process keeps the snapshot
+    (leo-workspace tools/mac_prompt_sweep.py McpSession, the same cause on cmux18)."""
+
+    def __init__(self, argv: list[str], timeout: float = 60.0):
+        self.timeout, self.n = timeout, 0
+        self.p = subprocess.Popen(argv + ["mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                "clientInfo": {"name": "startup_paths", "version": "1"}})
+        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+        self.p.stdin.flush()
+
+    def rpc(self, method: str, params: dict) -> dict:
+        import select
+        self.n += 1
+        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params}) + "\n")
+        self.p.stdin.flush()
+        end = time.monotonic() + self.timeout
+        while time.monotonic() < end:
+            ready, _, _ = select.select([self.p.stdout], [], [], max(0.0, end - time.monotonic()))
+            if not ready:
+                break
+            line = self.p.stdout.readline()
+            if not line:
+                raise RuntimeError(f"cua-driver mcp {method}: exited")
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            if msg.get("id") == self.n:
+                if "error" in msg:
+                    raise RuntimeError(f"cua-driver mcp {method}: {json.dumps(msg['error'])[:300]}")
+                return msg.get("result") or {}
+        raise RuntimeError(f"cua-driver mcp {method}: no answer in {self.timeout:.0f} s")
+
+    def call(self, tool: str, args: dict) -> dict:
+        """A tools/call answer in `cua call`'s shape: structuredContent's keys (snapshot_id among them) plus the text as
+        `markdown`, or {"error": text} when the driver refused."""
+        res = self.rpc("tools/call", {"name": tool, "arguments": args})
+        text = "\n".join(c.get("text", "") for c in res.get("content") or [] if isinstance(c, dict) and c.get("type") == "text")
+        if res.get("isError"):
+            return {"error": text[-300:] or "refused"}
+        out = dict(res["structuredContent"]) if isinstance(res.get("structuredContent"), dict) else {}
+        if not out and text:
+            try:
+                parsed = json.loads(text)
+                if isinstance(parsed, dict):
+                    return parsed
+            except ValueError:
+                pass
+        if text:
+            out.setdefault("markdown", text)
+        return out
+
+    def close(self) -> None:
+        try:
+            self.p.stdin.close()
+            self.p.wait(timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            self.p.kill()
+
+
+_SESSION: CuaSession | None = None
+_SESSION_DEAD: str | None = None
+
+
 def cua(tool: str, args: dict) -> dict:
+    """One driver call, through the run's `cua-driver mcp` session; a process per call only when no session starts
+    (an older driver without `mcp`), which cannot press a snapshot token."""
+    global _SESSION, _SESSION_DEAD
+    if _SESSION is None and _SESSION_DEAD is None:
+        try:
+            _SESSION = CuaSession(cua_argv())
+            import atexit
+            atexit.register(_SESSION.close)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            _SESSION_DEAD = str(error)[-200:]
+    if _SESSION is not None:
+        try:
+            return _SESSION.call(tool, args)
+        except (OSError, RuntimeError, ValueError) as error:
+            _SESSION.close()
+            _SESSION, _SESSION_DEAD = None, str(error)[-200:]
+            return {"error": f"cua-driver mcp: {_SESSION_DEAD}"}
     code, out = run_text(cua_argv() + ["call", tool, json.dumps(args)], timeout=60)
     try:
         return json.loads(out) if code == 0 else {"error": out[-300:]}
@@ -178,8 +266,8 @@ def walk(obj, pred, out=None) -> list:
     return out
 
 
-def open_button(state: dict) -> tuple[dict | None, list[str]]:
-    """The Open button in a get_window_state reply, and every button's role and name seen. cua-driver's AX tree
+def open_button(state: dict, want: str = "Open") -> tuple[dict | None, list[str]]:
+    """The button named WANT (Open) in a get_window_state reply, and every button's role and name seen. cua-driver's AX tree
     gives each element an element_token and not always a frame, so either one makes it pressable."""
     labels, hit = [], None
     for element in walk(state, lambda o: isinstance(o, dict) and "role" in o
@@ -189,19 +277,101 @@ def open_button(state: dict) -> tuple[dict | None, list[str]]:
         name = next((str(element.get(k)).strip() for k in ("title", "label", "description", "value")
                      if str(element.get(k) or "").strip()), "")
         labels.append(f"{element.get('role')}:{name}"[:60])
-        if hit is None and name == "Open":
+        if hit is None and name == want:
             hit = element
+    if hit is None:
+        # Some cua-driver builds give the tree as text lines (`[12] AXButton "Open"`), not as element objects.
+        for text in walk(state, lambda o: isinstance(o, str) and "button" in o.lower()):
+            for line in text.splitlines():
+                for index, role, name in TEXT_TREE_BUTTON.findall(line):
+                    labels.append(f"{role}:{name}"[:60])
+                    if hit is None and name.strip() == want:
+                        hit = {"role": role, "element_index": int(index), "name": name.strip(), "line": line.strip()[:200]}
+                        token = TEXT_TREE_TOKEN.search(line)
+                        if token:
+                            hit["element_token"] = token.group(1)
+    if hit is not None and "element_index" in hit and "element_token" not in hit:
+        # Text-tree drivers take an index only as `<snapshot_id>:<index>` from the same get_window_state reply
+        # ("Call get_window_state, then pass \"<snapshot_id>:5\"": startup-matrix fresh-install 2026-11-29, step
+        # d20b5883, both rounds refused, so Open was never pressed and the launch sat 150 s on the prompt).
+        sid = snapshot_id(state)
+        if sid:
+            hit["element_token"] = f"{sid}:{hit['element_index']}"
     return hit, labels
 
 
+def snapshot_id(state) -> str | None:
+    """The snapshot id of a get_window_state reply: a snapshot_id key anywhere in it, or `snapshot_id: X` in its text."""
+    for found in walk(state, lambda o: isinstance(o, dict) and o.get("snapshot_id")):
+        return str(found["snapshot_id"])
+    for text in walk(state, lambda o: isinstance(o, str) and "snapshot" in o):
+        m = SNAPSHOT_ID.search(text)
+        if m:
+            return m.group(1)
+    return None
+
+
+SNAPSHOT_ID = re.compile(r'snapshot[_ ]id\W{0,3}([\w.-]+)')
+
+
+TEXT_TREE_BUTTON = re.compile(r'\[(\d+)\]\s*(AX\w*Button)\b[^"\n]*"([^"\n]*)"')
+# A token on a text-tree line (`token=ab12`, `token: ab12`, `element_token ab12`), the key newer drivers press by.
+TEXT_TREE_TOKEN = re.compile(r'(?:element_token|token)\s*[:=]?\s*"?([\w.:-]+)')
+# A driver's refusal of an unknown argument lists the ones it takes: `...; accepted: action, button, ..., y"`.
+ACCEPTED_ARGS = re.compile(r'accepted:\s*([\w, ]+)')
+
+
+def tree_shape(state) -> str:
+    """What a get_window_state reply held when no button was found in it: its top keys, how many element objects
+    and of which roles, and how long its text was, so the round names why Open was never pressed."""
+    elements = walk(state, lambda o: isinstance(o, dict) and "role" in o)
+    roles: dict[str, int] = {}
+    for element in elements:
+        roles[str(element.get("role"))] = roles.get(str(element.get("role")), 0) + 1
+    texts = walk(state, lambda o: isinstance(o, str) and len(o) > 40)
+    top = sorted(state)[:10] if isinstance(state, dict) else type(state).__name__
+    return (f"tree: keys {top}, {len(elements)} elements {dict(sorted(roles.items(), key=lambda kv: -kv[1])[:6])}, "
+            f"text {sum(len(t) for t in texts)} chars{': ' + texts[0][:160] if texts else ''}")
+
+
+def press_candidates(element: dict) -> list[dict]:
+    """The ways to name ELEMENT to the driver's click, best first: its token (an AX press, no pointer move), its
+    text-tree index (older drivers), the index as a token, its name as the click target, then its frame's middle."""
+    out = []
+    if "element_token" in element:
+        out.append({"element_token": element["element_token"]})
+    if "element_index" in element:
+        out += [{"element_index": element["element_index"]}, {"element_token": str(element["element_index"])}]
+    if element.get("name"):
+        out.append({"target": element["name"]})
+    f = element.get("frame")
+    if f:
+        w, h = f.get("w", f.get("width", 0)), f.get("h", f.get("height", 0))
+        out.append({"x": f["x"] + w / 2, "y": f["y"] + h / 2, "scope": "desktop"})
+    return out
+
+
 def press_element(pid: int, window_id: int, element: dict) -> dict:
-    """Press ELEMENT by its token (an AX press, no pointer move), else click the middle of its frame."""
-    for key in ("element_token", "element_index"):
-        if key in element:
-            return cua("click", {"pid": pid, "window_id": window_id, key: element[key], "action": "press"})
-    f = element["frame"]
-    w, h = f.get("w", f.get("width", 0)), f.get("h", f.get("height", 0))
-    return cua("click", {"x": f["x"] + w / 2, "y": f["y"] + h / 2, "scope": "desktop"})
+    """Press ELEMENT by the first of its press_candidates the driver takes. A driver that refuses an argument names
+    the ones it accepts, so a refused key skips every later candidate that uses one it does not take (CuaDriver
+    builds that print the tree as text lines take element_token, not element_index: startup-matrix fresh-install,
+    2026-11-28, both rounds refused and Open was never pressed). The reply keeps each refusal, so a round says why."""
+    accepted: set[str] | None = None
+    tried = []
+    for args in press_candidates(element):
+        if accepted is not None and not set(args) <= accepted:
+            continue
+        extra = {} if "scope" in args else {"pid": pid, "window_id": window_id}
+        if "element_token" in args or "element_index" in args:
+            extra["action"] = "press"
+        reply = cua("click", {**extra, **args})
+        if not reply.get("error"):
+            return {**reply, "pressed_by": sorted(args)[0], **({"refused": tried} if tried else {})}
+        tried.append(f"{sorted(args)[0]}: {str(reply['error'])[-120:]}")
+        listed = ACCEPTED_ARGS.search(str(reply["error"]))
+        if listed:
+            accepted = {k.strip() for k in listed.group(1).split(",") if k.strip()}
+    return {"error": " | ".join(tried)[-400:] or "no way to press it", "element": element.get("line") or element.get("role")}
 
 
 def answer_prompt() -> dict | None:
@@ -228,6 +398,8 @@ def answer_prompt() -> dict | None:
                         **({"error": str(click["error"])[-200:]} if click.get("error") else {})}
             if state.get("error"):
                 seen.append(f"error: {str(state['error'])[-160:]}")
+            elif not labels:
+                seen.append(tree_shape(state))
         # On screen with no Open found: name what the window held, so the round says why it never pressed.
         return {"by": "cua-driver", "click": None, "windows": len(wins), "seen": seen[:12]} if wins else None
     script = ('tell application "System Events" to tell process "CoreServicesUIAgent"\n'
@@ -573,6 +745,61 @@ def self_test() -> int:
     assert prompt_driver_failure({"look_error": "timed out", "clicked_ms": 900}) is None
     assert "Automation" in prompt_driver_failure({"look_error": "osascript timed out after 20 seconds"})
     assert isinstance(cua_argv(), list)
+    hit, labels = open_button({"tree": '[3] AXStaticText "Open cmux?"\n[7] AXButton "Cancel"\n[8] AXButton "Open"'})
+    assert hit == {"role": "AXButton", "element_index": 8, "name": "Open", "line": '[8] AXButton "Open"'} \
+        and labels == ["AXButton:Cancel", "AXButton:Open"], (hit, labels)
+    hit, _ = open_button({"tree_markdown": '[8] AXButton "Open" token=k9x'})
+    assert hit["element_token"] == "k9x", hit
+    assert [sorted(c)[0] for c in press_candidates({"element_index": 8, "name": "Open"})] == \
+        ["element_index", "element_token", "target"]
+    global cua
+    calls, real = [], cua
+    refusal = 'unknown argument element_index; accepted: action, element_token, pid, target, window_id, x, y"'
+    def fake(tool, args):
+        calls.append(args)
+        return {"error": refusal} if "element_index" in args or args.get("element_token") == "8" else {"ok": True}
+    cua = fake
+    try:
+        reply = press_element(1, 2, {"role": "AXButton", "element_index": 8, "name": "Open"})
+    finally:
+        cua = real
+    assert reply.get("ok") and reply["pressed_by"] == "target" and len(reply["refused"]) == 2, (reply, calls)
+    hit, _ = open_button({"snapshot_id": "s42", "tree": '[7] AXButton "Cancel"\n[8] AXButton "Open"'})
+    assert hit["element_token"] == "s42:8" and press_candidates(hit)[0] == {"element_token": "s42:8"}, hit
+    hit, _ = open_button({"tree": 'snapshot_id: s43\n[8] AXButton "Open"'})
+    assert hit["element_token"] == "s43:8", hit
+    hit, labels = open_button({"elements": [{"role": "AXButton", "title": "Open", "element_token": "t1"}]})
+    assert hit and hit["element_token"] == "t1" and labels == ["AXButton:Open"], (hit, labels)
+    # Read and press in one mcp process: the snapshot from get_window_state is still there for the click.
+    d = tempfile.mkdtemp()
+    fake_driver = Path(d) / "cua-driver"
+    fake_driver.write_text("#!" + sys.executable + "\n" + "\n".join([
+        "import json, sys",
+        "snaps = set()",
+        "for line in sys.stdin:",
+        "    m = json.loads(line)",
+        "    if 'id' not in m: continue",
+        "    if m['method'] == 'initialize': r = {'capabilities': {}}",
+        "    elif m['params']['name'] == 'get_window_state':",
+        "        snaps.add('s9'); r = {'content': [{'type': 'text', 'text': '[8] AXButton \"Open\"'}], 'structuredContent': {'snapshot_id': 's9'}}",
+        "    else:",
+        "        ok = m['params']['arguments'].get('element_token', '').split(':')[0] in snaps",
+        "        r = {'content': [{'type': 'text', 'text': 'pressed' if ok else 'stale'}], 'isError': not ok}",
+        "    print(json.dumps({'jsonrpc': '2.0', 'id': m['id'], 'result': r}), flush=True)"]))
+    fake_driver.chmod(0o755)
+    session = CuaSession([str(fake_driver)], timeout=10)
+    try:
+        hit, _ = open_button(session.call("get_window_state", {"pid": 1, "window_id": 2}))
+        assert hit and hit["element_token"] == "s9:8", hit
+        assert session.call("click", {"pid": 1, "window_id": 2, "element_token": hit["element_token"]}) == \
+            {"markdown": "pressed"}
+        assert session.call("click", {"element_token": "s1:8"}) == {"error": "stale"}
+    finally:
+        session.close()
+        fake_driver.unlink()
+        os.rmdir(d)
+    shape = tree_shape({"window": {"role": "AXWindow"}, "markdown": "x" * 50})
+    assert "1 elements {'AXWindow': 1}" in shape and "text 50 chars" in shape, shape
     print("startup_paths self-test: ok")
     return 0
 
