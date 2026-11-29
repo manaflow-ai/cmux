@@ -193,7 +193,7 @@ impl Hub {
             let mut inbox = session.inbox();
             // Read under the inbox's lock: `kill` marks the chat closed before `inbox_closed`
             // takes it, so a message either sees the close or is answered by it.
-            if session.meta().status == SessionStatus::Closed {
+            if session.read_meta(|m| m.status) == SessionStatus::Closed {
                 return Err(super::super::queue::closing_error());
             }
             // A chat being moved to another daemon (`transfer_out.rs`) takes no message: its
@@ -517,12 +517,12 @@ impl Hub {
         // its turn shows (`start_turn` runs after awaits): the queue reads empty and no turn
         // runs, but its turn is coming. Without this a `wait until ready` answered between two
         // queued turns (`transfer_cli` session_move, CI run 46089658670: "b" had not run).
-        if session.meta().status != SessionStatus::Closed
+        if session.read_meta(|m| m.status) != SessionStatus::Closed
             && (super::super::queue::queue_waits(&session) || session.turn_claimed())
         {
             return true;
         }
-        let name = session.meta().name;
+        let name = session.read_meta(|m| m.name.clone());
         let named = |target: &str| {
             target == id
                 || (!name.is_empty() && target == name)

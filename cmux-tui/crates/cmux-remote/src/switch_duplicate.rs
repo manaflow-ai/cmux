@@ -21,9 +21,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
+use cmux_scope::Scope;
 use cmux_remote_protocol::Lane;
 use tokio::sync::{Mutex, mpsc, watch};
-use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::link::{FrameLink, LinkError};
@@ -34,6 +34,8 @@ static WINDOW_OVERRIDE_MS: AtomicU64 = AtomicU64::new(UNSET);
 const PUMP_FRAMES: usize = 64;
 /// Copies queued for the old carrier. A full queue drops the copy: the new carrier has it.
 const COPY_FRAMES: usize = 64;
+/// How long a close waits for a link's own task to stop (it stops at the cancel).
+const TASK_CLOSE: Duration = Duration::from_millis(100);
 // Wire frame header offsets (cmux-remote-protocol `frame.rs`).
 const HEADER_BYTES: usize = 60;
 const LANE_OFFSET: usize = 5;
@@ -66,7 +68,10 @@ pub fn set_window_for_tests(window: Option<Duration>) {
 }
 
 fn frame_lane(frame: &[u8]) -> Option<u8> {
-    (frame.len() >= HEADER_BYTES).then(|| frame[LANE_OFFSET])
+    if frame.len() < HEADER_BYTES {
+        return None;
+    }
+    frame.get(LANE_OFFSET).copied()
 }
 
 fn frame_generation(frame: &[u8]) -> Option<u64> {
@@ -85,14 +90,16 @@ pub(crate) struct PumpedLink {
     inner: Arc<dyn FrameLink>,
     incoming: Mutex<mpsc::Receiver<Received>>,
     retired: watch::Sender<bool>,
-    pump: JoinHandle<()>,
+    /// Owns the pump; dropping the link cancels it.
+    tasks: Scope,
 }
 
 impl PumpedLink {
     pub(crate) fn new(inner: Arc<dyn FrameLink>) -> Arc<Self> {
         let (sender, incoming) = mpsc::channel(PUMP_FRAMES);
         let reader = inner.clone();
-        let pump = tokio::spawn(async move {
+        let tasks = Scope::new("cmux-remote pumped link");
+        tasks.spawn_until_cancelled("pump", async move {
             loop {
                 let received = reader.receive().await;
                 let more = matches!(received, Ok(Some(_)));
@@ -105,7 +112,7 @@ impl PumpedLink {
             inner,
             incoming: Mutex::new(incoming),
             retired: watch::channel(false).0,
-            pump,
+            tasks,
         })
     }
 
@@ -123,12 +130,6 @@ impl PumpedLink {
     async fn receive_any(&self) -> Received {
         let mut incoming = self.incoming.lock().await;
         incoming.recv().await.unwrap_or(Err(LinkError::Closed))
-    }
-}
-
-impl Drop for PumpedLink {
-    fn drop(&mut self) {
-        self.pump.abort();
     }
 }
 
@@ -166,7 +167,9 @@ impl FrameLink for PumpedLink {
     }
 
     async fn close(&self) -> Result<(), LinkError> {
-        self.inner.close().await
+        let closed = self.inner.close().await;
+        self.tasks.close(TASK_CLOSE).await;
+        closed
     }
 }
 
@@ -179,6 +182,8 @@ pub(crate) struct DuplicatingLink {
     until: Instant,
     copies: mpsc::Sender<Bytes>,
     secondary_open: std::sync::atomic::AtomicBool,
+    /// Owns the copy sender; it ends with the window or the link.
+    tasks: Scope,
 }
 
 impl DuplicatingLink {
@@ -191,7 +196,8 @@ impl DuplicatingLink {
         let (copies, mut queued) = mpsc::channel::<Bytes>(COPY_FRAMES);
         let until = Instant::now() + window;
         let old = secondary.clone();
-        tokio::spawn(async move {
+        let tasks = Scope::new("cmux-remote duplicating link");
+        tasks.spawn_until_cancelled("copies", async move {
             loop {
                 let frame = tokio::select! {
                     biased;
@@ -211,6 +217,7 @@ impl DuplicatingLink {
             until,
             copies,
             secondary_open: std::sync::atomic::AtomicBool::new(true),
+            tasks,
         })
     }
 
@@ -272,6 +279,7 @@ impl FrameLink for DuplicatingLink {
 
     async fn close(&self) -> Result<(), LinkError> {
         let (primary, _) = tokio::join!(self.primary.close(), self.secondary.close());
+        self.tasks.close(TASK_CLOSE).await;
         primary
     }
 }
