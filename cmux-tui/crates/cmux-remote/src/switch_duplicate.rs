@@ -70,8 +70,11 @@ fn frame_lane(frame: &[u8]) -> Option<u8> {
 }
 
 fn frame_generation(frame: &[u8]) -> Option<u64> {
-    let bytes = frame.get(GENERATION_OFFSET..GENERATION_OFFSET + 8)?;
-    (frame.len() >= HEADER_BYTES).then(|| u64::from_be_bytes(bytes.try_into().unwrap()))
+    if frame.len() < HEADER_BYTES {
+        return None;
+    }
+    let bytes = frame.get(GENERATION_OFFSET..)?.first_chunk::<8>()?;
+    Some(u64::from_be_bytes(*bytes))
 }
 
 type Received = Result<Option<Bytes>, LinkError>;
