@@ -259,7 +259,7 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
 
     startVm: (_vm, { owns }, priority) => Effect.gen(function* () {
       const id = yield* idOf(owns);
-      const admit = admitSend(config.createAdmission, `start:${crypto.randomUUID()}`, undefined, priority?.background === true, priority?.tenant);
+      const admit = admitSend(config.createAdmission, `start:${crypto.randomUUID()}`, undefined, priority?.background === true, priority?.tenant, undefined, "start");
       const release = yield* (config.createAdmission === undefined ? admit : timedStep("admit", admit));
       // The slot goes back after the answer (waitUntil), not before it: the release was a second round trip to the
       // environment's one queue object on every start's response path (cmuxterm-hq goals/cloud-resume-gap.md). A
