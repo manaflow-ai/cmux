@@ -60,6 +60,15 @@ nonisolated enum RustSidebarRules {
         }
     }
 
+    /// A section's id on the wire: one string per `SectionID`, never two sections alike.
+    static func key(_ id: SectionID) -> String {
+        switch id {
+        case .pinned: "pinned"
+        case let .machine(machine): "machine:" + machine.rawValue
+        case let .custom(custom): "custom:" + custom
+        }
+    }
+
     static func call(_ request: Request) -> Reply? { RustSidebarClient.call("sidebar_rules", request, as: Reply.self) }
 
     static func seed(_ request: Request) -> SeedPlan? { RustSidebarClient.call("sidebar_rules", request, as: SeedPlan.self) }

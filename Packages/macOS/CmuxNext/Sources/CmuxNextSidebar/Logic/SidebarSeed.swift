@@ -18,12 +18,10 @@ public struct SidebarSeed {
     static let placeholderCount = 3
 
     public private(set) var sections: [SidebarSection]
-    /// Once the launch has settled, a later reconnect must not resurrect the
-    /// launch-only placeholder bars.
-    private var settled = false
-    /// A failed first connection is terminal for this seed. If a transient
-    /// status callback still says `connecting`, it must not re-arm the bars.
-    private var suppressedSections: Set<SectionID> = []
+    /// `settled`: once the launch has settled, a later reconnect must not resurrect the launch-only placeholder bars.
+    /// `suppressed`: a failed first connection is terminal for this seed; a transient `connecting` callback must not
+    /// re-arm the bars. Its `saved` is filled from `sections` at each merge.
+    private var state = RustSidebarRules.SeedState()
     public let grace: SidebarPlaceholderGrace
     /// Keeps automatic connection labels quiet while retaining the saved rows (`holdingConnectingLabels`).
     public let connecting: SidebarPlaceholderGrace
@@ -44,10 +42,11 @@ public struct SidebarSeed {
     public mutating func merge(_ live: [SidebarSection], launching: Bool, failed: Set<MachineID> = [],
                                unloaded: Set<MachineID> = []) -> [SidebarSection] {
         var request = RustSidebarRules.Request("seed_merge")
-        request.state = RustSidebarRules.SeedState(saved: sections.map(\.id.rawValue), settled: settled, suppressed: suppressedSections.map(\.rawValue).sorted())
+        state.saved = sections.map { RustSidebarRules.key($0.id) }
+        request.state = state
         (request.launching, request.failed, request.unloaded) = (launching, failed.map(\.rawValue).sorted(), unloaded.map(\.rawValue).sorted())
         request.live = live.map { section in
-            .init(id: section.id.rawValue, machine: section.machine.map {
+            .init(id: RustSidebarRules.key(section.id), machine: section.machine.map {
                 .init(id: $0.id.rawValue, local: $0.kind == .local, status: $0.status.rawValue, needs_attention: $0.status.needsAttention)
             }, has_workspaces: !section.workspaces.isEmpty)
         }
@@ -70,10 +69,9 @@ public struct SidebarSeed {
                 break
             }
         }
-        let byID = Dictionary(sections.map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first })
+        let byID = Dictionary(sections.map { (RustSidebarRules.key($0.id), $0) }, uniquingKeysWith: { first, _ in first })
         let result: [SidebarSection] = plan.order.compactMap { entry in entry.live.map { filled[$0] } ?? entry.saved.flatMap { byID[$0] } }
-        (sections, settled) = (plan.state.saved.compactMap { byID[$0] }, plan.state.settled)
-        suppressedSections = Set(plan.state.suppressed.map(SectionID.init))
+        (sections, state) = (plan.state.saved.compactMap { byID[$0] }, plan.state)
         if plan.keep_listed { grace.keep(Set(live.map(\.id))) }
         return result
     }
