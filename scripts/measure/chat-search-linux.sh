@@ -49,7 +49,7 @@ fi
 echo "host: $host_cpus CPUs (${model:-unknown model}), bench on ${cpus:-$host_cpus}, load $(cut -d' ' -f1-3 /proc/loadavg)"
 status=0
 CHAT_SEARCH_BENCH_CHATS="$chats" CHAT_SEARCH_BENCH_MIB="$mib" \
-  "${pin[@]}" cargo test --locked --release -p acpmux --test chats_search_bench -- --ignored --nocapture 2>&1 | tee "$out/bench.log" \
+  ${pin[@]+"${pin[@]}"} cargo test --locked --release -p acpmux --test chats_search_bench -- --ignored --nocapture 2>&1 | tee "$out/bench.log" \
   || status=$?
 python3 -c 'import json,sys
 rows = [json.loads(l[len("PERF_ROW "):]) for l in open(sys.argv[1]) if l.startswith("PERF_ROW ")]
