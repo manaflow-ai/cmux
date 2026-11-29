@@ -337,6 +337,11 @@ out="$(env GRAPH=false FMT=true CLIPPY=true CLIPPY_CHANGED="$tmp/changed.txt" FA
 grep -qF 'printf '"'"'%s\n'"'"' "$changed" > "$RUNNER_TEMP/changed.txt"' "$workflow" \
   || fail "the autofix job's Changed areas step does not save the changed paths"
 
+# autofix-clippy.sh itself, with a fake cargo: fixes that break a crate's tests (a test-only import deleted)
+# are applied again without unused_imports. It starts cargo (cargo-locks.py), so it runs here, in this
+# whole-tree test, not as a pool command of its own.
+bash "$here/autofix-clippy.test.sh" || fail "autofix-clippy.test.sh failed"
+
 # 9. Swift the repair rewrote (the namespace lint's rewrites) never goes straight onto the branch: this
 #    job cannot compile the app, and 8f33d7030473 pushed a rewrite that broke its Release compile on
 #    every later push. The rest of the repair lands; the Swift goes to a proposal branch, on the
