@@ -258,8 +258,11 @@ export class ProviderUnfinished extends Error {
  * clone 3 took 13.8 s, then its daemon missed the 30 s listen poll but was ready at 145 s: the provider
  * stalled that guest. Such a clone is replaced, and the replacement must pass; a clone that answered
  * promptly and still has no daemon fails the image.
+ * 5 s, not 10 s: across the 14 smokes of 2026-11-29 (70 clones) a healthy guest's first exec came at most 3.4 s
+ * after the create returned (roll 46224219811), and every stalled one at 7.1 s or later. Roll 46265509897's two
+ * clones at 7.1 s and 9.4 s missed the poll, were ready at 67 s and 77 s, and failed the image under a 10 s line.
  */
-export const PROVIDER_STALL_MS = 10_000;
+export const PROVIDER_STALL_MS = 5_000;
 
 /** Why a clone whose daemon missed the listen poll is the provider's stall, or undefined when it is the image's. */
 export function providerStall(createApiMs: number, createToFirstExecMs: number, listenCode: number): string | undefined {
