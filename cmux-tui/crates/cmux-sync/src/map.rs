@@ -262,6 +262,42 @@ impl<K: Ord + Clone, V: Clone> Replica<K, V> {
         }
     }
 
+    /// A journal line: this replica's clock and vectors now, with `edits` (entries written or
+    /// merged since the last line) in `entries`. Constant size in the replica, unlike
+    /// [`snapshot`](Self::snapshot); [`replay`](Self::replay) puts it back.
+    pub fn journal_line(&self, edits: Vec<(K, Entry<V>)>) -> Snapshot<K, V> {
+        Snapshot {
+            clock: self.clock.clone(),
+            vv: self.vv.clone(),
+            acked: self.acked.clone(),
+            entries: edits,
+            history: Vec::new(),
+        }
+    }
+
+    /// Apply a [`journal_line`](Self::journal_line) over a restored snapshot. Idempotent: a line
+    /// the snapshot already holds (a crash between a compaction's save and the journal's removal)
+    /// changes nothing.
+    pub fn replay(&mut self, line: Snapshot<K, V>) {
+        let known = line.entries.iter().all(|(_, e)| self.history.contains_key(&e.dot));
+        if known && self.vv.dominates(&line.vv) {
+            return;
+        }
+        for (key, entry) in line.entries {
+            self.history.entry(entry.dot.clone()).or_insert_with(|| (key.clone(), entry.clone()));
+            let wins = match self.entries.get(&key) {
+                Some(mine) => entry.stamp > mine.stamp,
+                None => true,
+            };
+            if wins {
+                self.entries.insert(key, entry);
+            }
+        }
+        self.vv.join(&line.vv);
+        self.acked.join(&line.acked);
+        self.clock = line.clock;
+    }
+
     pub fn restore(snapshot: Snapshot<K, V>) -> Self {
         let entries: BTreeMap<K, Entry<V>> = snapshot.entries.into_iter().collect();
         // The history is each key's winner (`win`): a snapshot that kept beaten edits, or one from

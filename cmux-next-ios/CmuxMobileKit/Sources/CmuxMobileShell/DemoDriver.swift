@@ -1002,7 +1002,11 @@ struct DemoDriver {
               let model = shell.terminalTabs.model(forTabID: tab.id) else { return step("live-attach no model") }
         await until(30) { model.connectionState.isAttached }
         await pause(1.5)
-        step("live-attach ready")
+        // The leg owns the tray: a tile an earlier leg left in this terminal's composer would be
+        // `attachments.first` (the upload the waits below watch) and an extra tile after the cancel.
+        let stale = model.attachments.count
+        while !model.attachments.isEmpty { model.demoRemoveFirstAttachment() }
+        step("live-attach ready (\(stale) earlier tile(s) cleared)")
         model.demoAttachVideo(at: URL(fileURLWithPath: path))
         step("live-attach tile added: \(model.attachments.count) attachment(s), \(model.demoUploadState())")
         guard await until(180, { model.demoUploadAcked }) else {

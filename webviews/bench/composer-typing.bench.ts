@@ -259,6 +259,29 @@ function printProfileSlice(label: string, profile: CpuProfile, task: { start: nu
   console.log(`LONG-PROFILE ${label} ${ms}ms task, self:\n${top(self, 20)}`);
 }
 
+/// The profile's runs of samples with no idle between them, `minMs` or longer: a long task read from the CPU profile
+/// alone, in its own clock, with no trace to map from.
+function profileBusyRuns(profile: CpuProfile, minMs: number): { start: number; end: number }[] {
+  const byId = new Map(profile.nodes.map((node) => [node.id, node]));
+  const runs: { start: number; end: number }[] = [];
+  let at = profile.startTime;
+  let start: number | undefined;
+  let end = 0;
+  profile.samples.forEach((id, index) => {
+    at += profile.timeDeltas[index] ?? 0;
+    const idle = byId.get(id)?.callFrame.functionName === "(idle)";
+    if (!idle) {
+      start ??= at;
+      end = at + (profile.timeDeltas[index + 1] ?? 0);
+    } else if (start !== undefined) {
+      if (end - start >= minMs * 1000) runs.push({ start, end });
+      start = undefined;
+    }
+  });
+  if (start !== undefined && end - start >= minMs * 1000) runs.push({ start, end });
+  return runs;
+}
+
 /// Per key, ms: each function's inclusive time (once per sample however deep it recurses) and self time.
 function printProfile(length: number, profile: CpuProfile) {
   const byId = new Map(profile.nodes.map((node) => [node.id, node]));
@@ -577,6 +600,15 @@ async function measure(
       // --profile --frames: each long task's own samples, the functions it spent its time in (inclusive and self).
       if (cpuProfile) for (const task of longTasks) printProfileSlice(`${mode} ${rows}rows`, cpuProfile, task);
     }
+    // --profile alone, or a long task the trace's window missed (a stream's turn end past the trace's buffer): the
+    // profile's own busy runs of 50 ms or more, each sliced the same way (`LONG-PROFILE ... busy-run`).
+    if (cpuProfile)
+      for (const run of profileBusyRuns(cpuProfile, 50))
+        printProfileSlice(
+          `${mode} ${rows}rows busy-run +${Math.round((run.start - cpuProfile.startTime) / 1000)}ms`,
+          cpuProfile,
+          run,
+        );
     if (TRACE && mode === "stream") {
       let run: Record<string, any> = {};
       const events = await traceWindow(browser, page, async () => {
