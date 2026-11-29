@@ -44,18 +44,24 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         var seen: [String] = []
         let tabBar = app.tabBars.firstMatch
         for _ in 0..<10 where !tabBar.exists {
+            // The tapped page's controls stay in the tree while it slides out: wait for them to
+            // leave before looking again, so a second tap never lands mid-push.
             if app.buttons["setup.intro.continue"].exists {
                 seen.append("intro")
                 app.buttons["setup.intro.continue"].tap()
+                _ = app.buttons["setup.intro.continue"].waitForNonExistence(timeout: 5)
             } else if app.scrollViews["setup.teams.choose"].exists, app.buttons["Manaflow"].exists {
                 seen.append("team")
                 app.buttons["Manaflow"].tap()
+                _ = app.scrollViews["setup.teams.choose"].waitForNonExistence(timeout: 5)
             } else if app.buttons["setup.pair-mac.cta"].exists {
                 seen.append("pair-mac")
                 app.buttons["setup.pair-mac.cta"].tap()
+                _ = app.buttons["setup.pair-mac.cta"].waitForNonExistence(timeout: 5)
             } else if app.buttons["Not now"].exists {
                 seen.append("not-now")
                 app.buttons["Not now"].tap()
+                _ = app.buttons["Not now"].waitForNonExistence(timeout: 5)
             } else {
                 _ = waitForAny(app, ["setup.intro.continue", "setup.pair-mac.cta", "Not now", "Manaflow"])
             }

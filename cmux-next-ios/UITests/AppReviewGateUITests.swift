@@ -122,8 +122,11 @@ final class AppReviewGateUITests: XCTestCase {
                 seen.append("notifications")
                 capture("onboarding-\(step)-notifications", app)
                 app.buttons["Not now"].tap()
+                _ = app.buttons["Not now"].waitForNonExistence(timeout: 5)
             } else {
-                _ = waitForAny([app.tabBars.firstMatch, app.scrollViews["setup.teams.choose"],
+                // The team page's button, not its scroll view: the page can show before its
+                // teams load, and waiting on the page alone would spend a pass.
+                _ = waitForAny([app.tabBars.firstMatch, app.buttons["Manaflow"],
                                 app.buttons["setup.pair-mac.cta"], app.buttons["Not now"],
                                 app.buttons["setup.intro.continue"]], timeout: 10)
             }
