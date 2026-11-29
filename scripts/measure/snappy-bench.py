@@ -94,6 +94,10 @@ def rows_of(sends, switches, transitions=()):
         **transition_rows(ok, transitions),
         "chat_switch_paint_p50_ms": pct(switch, 0.5),
         "chat_switch_paint_p95_ms": pct(switch, 0.95),
+        # The switch's parts (snappy-probe.js switchResult): the page's own show work against the engine's
+        # wait for its first frame after it (the native view un-hiding, the compositor's first BeginFrame).
+        **{f"chat_switch_{part}_p95_ms": pct([s.get(f"{part}Ms") for s in switches if not s.get("error")], 0.95)
+           for part in ("queued", "showWork", "frameWait")},
         "chat_switches": len(switch),
     }
 
