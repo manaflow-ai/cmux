@@ -1,0 +1,119 @@
+//! The history page's and omnibox's page search at 1x and 10x (RFD 0189 step 3): one profile's
+//! visit log at 10k and 100k visits (100k is `MAX_VISITS`, the most a profile keeps), four
+//! profiles on disk. Per query p50/p95 for: the profile list alone (`read_dir`), an empty query
+//! (the history page opening), a word most visits hold, a word one visit holds, and a word no
+//! visit holds (each keystroke of a search that finds nothing scans the whole log).
+//!
+//! Leo, 2026-11-27: "maybe we ought to optimize our ds & a for our tooling + whatever stuff wrt
+//! the rendering of the app and whatnot".
+//!
+//! Run by hand: `cargo test -p cmux-history --release --test visits_search_scale -- --ignored
+//! --nocapture`. `VISITS_SCALE_SIZES=10000,100000` picks the sizes; the first is the 1x.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use cmux_history::{HistoryQuery, NewVisit, VisitStores};
+
+const ROUNDS: usize = 60;
+const PROFILES: usize = 4;
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir()
+            .join(format!("cmux-history-{name}-{}-{stamp}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn percentiles(mut samples: Vec<Duration>) -> (f64, f64) {
+    samples.sort();
+    let ms = |d: Duration| d.as_secs_f64() * 1e3;
+    (ms(samples[samples.len() / 2]), ms(samples[samples.len() * 95 / 100]))
+}
+
+fn time(mut f: impl FnMut()) -> (f64, f64) {
+    f();
+    percentiles(
+        (0..ROUNDS)
+            .map(|_| {
+                let t = Instant::now();
+                f();
+                t.elapsed()
+            })
+            .collect(),
+    )
+}
+
+#[test]
+#[ignore]
+fn visits_search_scale() {
+    let sizes: Vec<usize> = std::env::var("VISITS_SCALE_SIZES")
+        .ok()
+        .map(|s| s.split(',').map(|n| n.trim().parse().unwrap()).collect())
+        .unwrap_or_else(|| vec![10_000, 100_000]);
+    let now_ms = 1_800_000_000_000i64;
+    for &n in &sizes {
+        let scratch = Scratch::new("visits-scale");
+        let mut stores = VisitStores::new(scratch.0.join("visits"));
+        let fill = Instant::now();
+        for p in 1..PROFILES {
+            stores
+                .record(
+                    &format!("p{p}"),
+                    &NewVisit {
+                        url: format!("https://other{p}.example/"),
+                        title: None,
+                        tab: None,
+                        actor: None,
+                        at_ms: now_ms - 1,
+                    },
+                )
+                .unwrap();
+        }
+        let store = stores.store("main").unwrap();
+        for i in 0..n {
+            let rare = if i == n / 2 { " needle" } else { "" };
+            store
+                .record(&NewVisit {
+                    url: format!("https://site{}.example/docs/page/{i}", i % 997),
+                    title: Some(format!("Common page {i} about rust and sqlite{rare}")),
+                    tab: None,
+                    actor: None,
+                    at_ms: now_ms - 86_400_000 + i as i64,
+                })
+                .unwrap();
+        }
+        let fill_s = fill.elapsed().as_secs_f64();
+        let query = |text: &str| HistoryQuery { text: text.into(), ..HistoryQuery::default() };
+        let cases: [(&str, HistoryQuery); 4] = [
+            ("empty query", query("")),
+            ("common word", query("rust")),
+            ("one-visit word", query("needle")),
+            ("no-match word", query("zzqx")),
+        ];
+        let (p50, p95) = time(|| {
+            std::hint::black_box(stores.profiles().unwrap());
+        });
+        println!(
+            "visits {n:>7} (fill {fill_s:.1} s): {:<15} p50 {p50:8.3} ms p95 {p95:8.3} ms",
+            "profile list"
+        );
+        for (name, q) in &cases {
+            let (p50, p95) = time(|| {
+                std::hint::black_box(stores.entries(q, now_ms, now_ms - 3_600_000).unwrap());
+            });
+            println!("visits {n:>7}: {name:<15} p50 {p50:8.3} ms p95 {p95:8.3} ms");
+        }
+    }
+}
