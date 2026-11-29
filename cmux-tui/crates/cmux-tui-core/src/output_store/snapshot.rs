@@ -37,9 +37,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
-use flate2::Compression;
 use flate2::read::GzDecoder;
-use flate2::write::GzEncoder;
 
 use super::{OutputStore, PersistenceMode, PersistencePolicy, SNAPSHOT_HISTORY_LINES, TerminalLog};
 use crate::Mux;
@@ -849,9 +847,7 @@ pub(super) fn write(
         "rows": rows,
         "written_at_ms": crate::workspace_registry::unix_epoch_ms().unwrap_or(0),
     });
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
-    encoder.write_all(replay)?;
-    let compressed = encoder.finish()?;
+    let compressed = super::gzip::member(replay)?;
     let target = path(directory, terminal_id);
     let staged = target.with_extension(format!("{SUFFIX}.tmp"));
     {
