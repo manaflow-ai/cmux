@@ -232,11 +232,13 @@ jobs:
           [[ -n "$CONTROLLER" ]] || { echo "no CMUX_FLEET_CONTROLLER variable"; exit 1; }
           client="$RUNNER_TEMP/fleet-client"
           mkdir -p "$client"
-          curl -fsS -m 30 "$CONTROLLER/v1/client/manifest" -o "$client/manifest.json"
+          # python3, not curl: the swift container has no curl, so a curl here failed every run (exit 127)
+          # and every listed suite built here, one after another, 24-37 min against the limit.
           python3 - "$client" "$CONTROLLER" <<'PY'
           import hashlib, json, sys, urllib.request
           from pathlib import Path
           root, controller = Path(sys.argv[1]), sys.argv[2]
+          (root / "manifest.json").write_bytes(urllib.request.urlopen(f"{controller}/v1/client/manifest", timeout=30).read())
           for name, digest in json.loads((root / "manifest.json").read_text())["files"].items():
               if "/" in name or name.startswith("."):
                   raise SystemExit(f"bad client file name {name!r}")
