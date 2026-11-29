@@ -215,20 +215,122 @@ pub fn default_cgroup_parent() -> String {
     cgroup_parent_from(&std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default())
 }
 
-/// Put read-only `src` into a chroot at `dst`: a hard link (shared pages, no copy), or a copy
-/// when they are on different filesystems. Root keeps it; the jailed uid reads it (`o+r`).
+/// Put read-only `src` into a chroot at `dst`: a hard link (shared pages, no copy) when `src`
+/// is already world readable, else a copy. Root keeps it; the jailed uid reads it (`o+r`). A hard
+/// link shares its inode with `src`, so a link is never chmodded: that would change the image's
+/// own file.
 pub fn link_in(src: &Path, dst: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     let _ = std::fs::remove_file(dst);
-    if std::fs::hard_link(src, dst).is_err() {
-        std::fs::copy(src, dst)
-            .with_context(|| format!("copy {} -> {}", src.display(), dst.display()))?;
+    let readable = std::fs::metadata(src)
+        .with_context(|| format!("stat {}", src.display()))?
+        .permissions()
+        .mode()
+        & 0o004
+        != 0;
+    if readable && std::fs::hard_link(src, dst).is_ok() {
+        return Ok(());
     }
+    std::fs::copy(src, dst)
+        .with_context(|| format!("copy {} -> {}", src.display(), dst.display()))?;
     let mode = std::fs::metadata(dst)?.permissions().mode();
-    if mode & 0o004 == 0 {
-        std::fs::set_permissions(dst, std::fs::Permissions::from_mode((mode | 0o444) & 0o7555))?;
+    std::fs::set_permissions(dst, std::fs::Permissions::from_mode((mode | 0o444) & 0o7555))?;
+    Ok(())
+}
+
+/// Copy a file a jailed Firecracker wrote (`src`, in its chroot) to a new root-owned file `dst`,
+/// read only. The source must be a plain file with one link, opened without following a symlink,
+/// so a jail can't make root copy a host file. The copy is a new inode the VMM has no fd to, so a
+/// VMM still alive (a live snapshot) can't change it after this returns. A reflink when the
+/// filesystem has them (no data copied), else a sparse copy; either works across filesystems.
+pub fn copy_out(src: &Path, dst: &Path) -> Result<()> {
+    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
+    let from = open_nofollow(src).with_context(|| format!("open {}", src.display()))?;
+    let st = from.metadata()?;
+    anyhow::ensure!(st.file_type().is_file(), "{} is not a plain file", src.display());
+    anyhow::ensure!(st.nlink() == 1, "{} has {} links; refused", src.display(), st.nlink());
+    let _ = std::fs::remove_file(dst);
+    let to = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_CLOEXEC)
+        .open(dst)
+        .with_context(|| format!("create {}", dst.display()))?;
+    let copied = clone_or_copy(&from, &to, st.len());
+    if let Err(e) = copied {
+        let _ = std::fs::remove_file(dst);
+        return Err(e.context(format!("copy {} -> {}", src.display(), dst.display())));
+    }
+    to.set_permissions(std::fs::Permissions::from_mode(0o444))?;
+    Ok(())
+}
+
+fn clone_or_copy(from: &std::fs::File, to: &std::fs::File, len: u64) -> Result<()> {
+    use std::os::fd::AsRawFd as _;
+    // SAFETY: FICLONE takes the source fd as its argument; both fds are open for this call.
+    if unsafe { libc::ioctl(to.as_raw_fd(), libc::FICLONE as _, from.as_raw_fd()) } == 0 {
+        return Ok(());
+    }
+    to.set_len(len)?;
+    let mut off: i64 = 0;
+    let end = i64::try_from(len)?;
+    while off < end {
+        // SAFETY: plain lseek on an open fd.
+        let data = unsafe { libc::lseek(from.as_raw_fd(), off, libc::SEEK_DATA) };
+        if data < 0 {
+            break; // ENXIO: only a hole is left, already there from set_len.
+        }
+        // SAFETY: as above.
+        let hole = unsafe { libc::lseek(from.as_raw_fd(), data, libc::SEEK_HOLE) }.min(end);
+        let (mut i, mut o) = (data, data);
+        while i < hole {
+            let want = usize::try_from(hole - i)?;
+            // SAFETY: copy_file_range between two open fds with offsets we own.
+            let n = unsafe {
+                libc::copy_file_range(from.as_raw_fd(), &mut i, to.as_raw_fd(), &mut o, want, 0)
+            };
+            anyhow::ensure!(n > 0, "copy_file_range: {}", std::io::Error::last_os_error());
+        }
+        off = hole;
     }
     Ok(())
+}
+
+/// A host path in a machine's chroot `dir` as its jailed Firecracker names it (relative to its
+/// `/`). A path outside the chroot comes back as it is.
+pub fn fc_path(dir: &Path, host_path: &Path) -> PathBuf {
+    host_path.strip_prefix(dir).map(Path::to_path_buf).unwrap_or_else(|_| host_path.to_path_buf())
+}
+
+/// `<root>/jail-meta/<id>.held`: the slot of a deleted machine whose cgroup outlived it. Its uid
+/// stays off other machines until the cgroup is gone, across a daemon restart too.
+fn hold_path(root: &Path, id: &str) -> PathBuf {
+    meta_dir(root).join(format!("{id}.held"))
+}
+
+pub fn write_hold(root: &Path, id: &str, slot: u16) {
+    let _ = std::fs::create_dir_all(meta_dir(root));
+    if let Err(e) = std::fs::write(hold_path(root, id), slot.to_string()) {
+        eprintln!("cmux-vmd: recording held slot {slot} of {id}: {e}");
+    }
+}
+
+pub fn clear_hold(root: &Path, id: &str) {
+    let _ = std::fs::remove_file(hold_path(root, id));
+}
+
+/// Every held slot: `(machine id, slot)`.
+pub fn holds(root: &Path) -> Vec<(String, u16)> {
+    let Ok(rd) = std::fs::read_dir(meta_dir(root)) else { return Vec::new() };
+    rd.flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let id = name.strip_suffix(".held")?.to_owned();
+            let slot = std::fs::read_to_string(e.path()).ok()?.trim().parse().ok()?;
+            Some((id, slot))
+        })
+        .collect()
 }
 
 /// Open `path` without following a symlink at its last component: a jail that planted a link
@@ -394,16 +496,88 @@ mod tests {
     }
 
     #[test]
-    fn link_in_makes_a_readable_link_and_seal_locks_it() {
-        use std::os::unix::fs::MetadataExt as _;
-        let dir = std::env::temp_dir().join(format!("cmux-vmd-jail-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let src = dir.join("mem");
-        std::fs::write(&src, b"pages").unwrap();
-        let dst = dir.join("mem-in-chroot");
+    fn link_in_links_a_readable_file_and_copies_a_private_one() {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        let dir = scratch("link-in");
+        let src = dir.join("vmlinux");
+        std::fs::write(&src, b"kernel").unwrap();
+        std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let dst = dir.join("vmlinux-in-chroot");
         link_in(&src, &dst).unwrap();
         assert_eq!(std::fs::metadata(&src).unwrap().ino(), std::fs::metadata(&dst).unwrap().ino());
-        assert_ne!(std::fs::metadata(&dst).unwrap().mode() & 0o004, 0);
+        let private = dir.join("private");
+        std::fs::write(&private, b"k").unwrap();
+        std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let dst2 = dir.join("private-in-chroot");
+        link_in(&private, &dst2).unwrap();
+        let (s, d) = (std::fs::metadata(&private).unwrap(), std::fs::metadata(&dst2).unwrap());
+        assert_eq!(s.mode() & 0o777, 0o600, "the image's own file keeps its mode");
+        assert_ne!(s.ino(), d.ino(), "a private file is copied, never linked and chmodded");
+        assert_ne!(d.mode() & 0o004, 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn copy_out_makes_a_new_read_only_inode_and_refuses_links() {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        let dir = scratch("copy-out");
+        let src = dir.join("mem");
+        let f = std::fs::File::create(&src).unwrap();
+        f.set_len(8 << 20).unwrap();
+        drop(f);
+        std::fs::write(dir.join("head"), b"x").unwrap();
+        let dst = dir.join("snap-mem");
+        copy_out(&src, &dst).unwrap();
+        let (s, d) = (std::fs::metadata(&src).unwrap(), std::fs::metadata(&dst).unwrap());
+        assert_ne!(s.ino(), d.ino(), "the VMM's fd can't reach the copy");
+        assert_eq!(d.len(), 8 << 20);
+        assert_eq!(d.permissions().mode() & 0o777, 0o444);
+        std::os::unix::fs::symlink(dir.join("head"), dir.join("link")).unwrap();
+        assert!(copy_out(&dir.join("link"), &dir.join("out2")).is_err(), "symlink refused");
+        std::fs::hard_link(dir.join("head"), dir.join("hard")).unwrap();
+        assert!(copy_out(&dir.join("hard"), &dir.join("out3")).is_err(), "hard link refused");
+        assert!(!dir.join("out3").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn fc_path_is_chroot_relative_and_the_chroot_sits_in_machines_base() {
+        let fc = Path::new("/usr/local/bin/firecracker");
+        let dir = chroot_dir(Path::new("/r"), fc, "vm-1");
+        assert_eq!(fc_path(&dir, &dir.join("pause.next/mem")), Path::new("pause.next/mem"));
+        assert_eq!(fc_path(&dir, Path::new("/elsewhere/vmlinux")), Path::new("/elsewhere/vmlinux"));
+        // Reattach walks machines_base and takes `<entry>/root` as each machine's directory.
+        assert_eq!(machines_base(Path::new("/r"), fc).join("vm-1").join("root"), dir);
+        assert_eq!(meta_dir(Path::new("/r")), Path::new("/r/jail-meta"));
+    }
+
+    #[test]
+    fn a_held_slot_survives_until_cleared() {
+        let root = scratch("holds");
+        assert!(holds(&root).is_empty());
+        write_hold(&root, "vm-1", 7);
+        std::fs::write(meta_dir(&root).join("vm-2.json"), b"{}").unwrap();
+        assert_eq!(holds(&root), vec![("vm-1".to_owned(), 7)]);
+        clear_hold(&root, "vm-1");
+        assert!(holds(&root).is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Root only (the jail's chowns need it); a plain `cargo test` skips it.
+    #[test]
+    fn as_root_seal_gives_a_file_to_root_read_only() {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        if unsafe { libc::geteuid() } != 0 {
+            return;
+        }
+        let dir = scratch("seal-root");
+        let f = dir.join("vmstate");
+        std::fs::write(&f, b"s").unwrap();
+        own(&f, 2_000_001).unwrap();
+        assert_eq!(std::fs::metadata(&f).unwrap().uid(), 2_000_001);
+        seal(&f).unwrap();
+        let m = std::fs::metadata(&f).unwrap();
+        assert_eq!((m.uid(), m.gid(), m.permissions().mode() & 0o777), (0, 0, 0o444));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

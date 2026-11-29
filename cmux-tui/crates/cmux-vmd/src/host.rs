@@ -226,6 +226,8 @@ fn contract_capacity<'a>(
 const PAUSE_DIR: &str = "pause";
 const PAUSE_NEXT_DIR: &str = "pause.next";
 
+mod paths;
+
 /// How long a machine restored from disk has for its guest agent to answer.
 const DISK_RESUME_READY: Duration = Duration::from_secs(10);
 
@@ -451,6 +453,12 @@ async fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
 /// A jailed machine's directory Firecracker writes a snapshot into, before it moves out.
 const SNAPSHOT_OUT: &str = "snapshot-out";
 
+async fn copy_out(src: PathBuf, dst: PathBuf) -> Result<()> {
+    Ok(tokio::task::spawn_blocking(move || jail::copy_out(&src, &dst))
+        .await
+        .map_err(anyhow::Error::from)??)
+}
+
 async fn copy_disk(src: &Path, dst: &Path) -> Result<()> {
     let mut c = cmux_process::Command::new("cp");
     c.args(["--reflink=auto", "--sparse=always"]).arg(src).arg(dst);
@@ -550,21 +558,37 @@ impl Host {
                 self.lock_state().snapshots.insert(meta.id.clone(), meta);
             }
         }
+        if let Some(j) = &self.cfg.jail {
+            // Slots of deleted machines whose cgroup outlived them: free once it is gone.
+            for (id, slot) in jail::holds(&self.cfg.root) {
+                match j.remove_cgroup(&id).await {
+                    true => jail::clear_hold(&self.cfg.root, &id),
+                    false => drop(self.lock_state().slots.insert(slot)),
+                }
+            }
+        }
         let mut dirs = tokio::fs::read_dir(self.machines_base()).await?;
         while let Some(e) = dirs.next_entry().await? {
             let dir = match self.cfg.jail {
                 Some(_) => e.path().join("root"),
                 None => e.path(),
             };
-            // Jailed, meta sits outside the chroot; a chroot from before that has it inside.
-            let mut bytes = None;
-            if self.cfg.jail.is_some()
-                && let Some(id) = e.file_name().to_str()
-            {
-                bytes = tokio::fs::read(self.meta_path(id)).await.ok();
-            }
-            if bytes.is_none() {
-                bytes = tokio::fs::read(dir.join("meta.json")).await.ok();
+            // Jailed, meta sits outside the chroot. A chroot with it inside is from before that
+            // layout (sockets at its top, not in `run/`): its meta is the jail's to forge, so it
+            // is neither adopted nor killed; its slot stays taken and an operator removes it.
+            let meta_file = match (&self.cfg.jail, e.file_name().to_str()) {
+                (Some(_), Some(id)) => self.meta_path(id),
+                _ => dir.join("meta.json"),
+            };
+            let bytes = tokio::fs::read(&meta_file).await.ok();
+            if bytes.is_none() && self.cfg.jail.is_some() {
+                if let Ok(b) = tokio::fs::read(dir.join("meta.json")).await
+                    && let Ok(m) = serde_json::from_slice::<MachineMeta>(&b)
+                {
+                    eprintln!("cmux-vmd: {} has the old jail layout; left as is", dir.display());
+                    self.lock_state().slots.insert(m.slot);
+                }
+                continue;
             }
             let meta = bytes.and_then(|b| serde_json::from_slice::<MachineMeta>(&b).ok());
             let found = match &meta {
@@ -602,7 +626,7 @@ impl Host {
                     );
                     let _ = net::teardown(&Slot { n: meta.slot }).await;
                     self.kill_vmm(&meta.id, &dir, 0).await;
-                    if !self.remove_machine_files(&dir).await {
+                    if !self.remove_machine_files(&dir, Some(meta.slot)).await {
                         // Its cgroup outlived it: keep the slot (its uid) off other machines.
                         self.lock_state().slots.insert(meta.slot);
                     }
@@ -635,120 +659,6 @@ impl Host {
 
     fn machine(&self, id: &str) -> Result<MachineMeta> {
         self.lock_state().machines.get(id).cloned().ok_or(VmdError::MachineNotFound)
-    }
-
-    /// Machine `id`'s directory: under the jailer, its chroot (Firecracker's `/`).
-    fn machine_dir(&self, id: &str) -> PathBuf {
-        match self.cfg.jail {
-            Some(_) => jail::chroot_dir(&self.cfg.root, &self.cfg.firecracker, id),
-            None => self.cfg.root.join("machines").join(id),
-        }
-    }
-
-    /// The directory each machine's directory (or, jailed, its chroot's parent) is made in.
-    fn machines_base(&self) -> PathBuf {
-        match self.cfg.jail {
-            Some(_) => jail::machines_base(&self.cfg.root, &self.cfg.firecracker),
-            None => self.cfg.root.join("machines"),
-        }
-    }
-
-    /// Firecracker's API socket for machine directory `dir`. Jailed it sits in the chroot's
-    /// `run/`, the one directory the jail owns; the chroot's top stays root's.
-    fn api_sock(&self, dir: &Path) -> PathBuf {
-        match self.cfg.jail {
-            Some(_) => dir.join(jail::RUN_DIR).join("api.sock"),
-            None => dir.join("api.sock"),
-        }
-    }
-
-    /// The vsock's host socket for machine directory `dir`, beside [`Host::api_sock`].
-    fn vsock_path(&self, dir: &Path) -> PathBuf {
-        match self.cfg.jail {
-            Some(_) => dir.join(jail::RUN_DIR).join("v.sock"),
-            None => dir.join("v.sock"),
-        }
-    }
-
-    /// The vsock socket as Firecracker names it (relative to its working directory).
-    fn vsock_uds(&self) -> &'static str {
-        match self.cfg.jail {
-            Some(_) => "run/v.sock",
-            None => "v.sock",
-        }
-    }
-
-    /// Where machine `id`'s `meta.json` lives. Jailed, outside its chroot
-    /// (`<root>/jail-meta/<id>.json`): the jail can write its own `run/`, never what the
-    /// daemon trusts about it (its pid, slot, egress).
-    fn meta_path(&self, id: &str) -> PathBuf {
-        match self.cfg.jail {
-            Some(_) => jail::meta_dir(&self.cfg.root).join(format!("{id}.json")),
-            None => self.machine_dir(id).join("meta.json"),
-        }
-    }
-
-    /// Stop machine `id`'s Firecracker. Jailed, its whole cgroup goes (`cgroup.kill`, then the
-    /// wait for it to empty), so nothing it forked lives on; else, or on a kernel without
-    /// `cgroup.kill`, the pid kill (none for pid 0).
-    async fn kill_vmm(&self, id: &str, dir: &Path, pid: u32) {
-        if let Some(j) = &self.cfg.jail
-            && j.kill(id).await
-        {
-            return;
-        }
-        if pid != 0 {
-            cmd::kill_firecracker(&self.api_sock(dir), pid).await;
-        }
-    }
-
-    /// A host path in machine directory `dir` as its Firecracker names it: the same path, or
-    /// under the jailer the path inside its chroot. Every path handed to Firecracker's API (a
-    /// snapshot it writes or loads, a pause image) goes through this; a file from outside the
-    /// directory has to be put in it first ([`Host::fc_input`]).
-    pub fn fc_path(&self, dir: &Path, host_path: &Path) -> PathBuf {
-        match self.cfg.jail {
-            Some(_) => host_path
-                .strip_prefix(dir)
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|_| host_path.to_path_buf()),
-            None => host_path.to_path_buf(),
-        }
-    }
-
-    /// A read-only file from outside machine directory `dir` (a kernel, a snapshot's state and
-    /// memory) as Firecracker can open it: as it is, or under the jailer hard-linked into the
-    /// chroot as `name`, still root's and read only, so forks of one snapshot share its pages.
-    async fn fc_input(&self, dir: &Path, src: &Path, name: &str) -> Result<PathBuf> {
-        if self.cfg.jail.is_none() {
-            return Ok(src.to_path_buf());
-        }
-        let (src, dst) = (src.to_path_buf(), dir.join(name));
-        tokio::task::spawn_blocking(move || jail::link_in(&src, &dst))
-            .await
-            .map_err(anyhow::Error::from)??;
-        Ok(PathBuf::from(name))
-    }
-
-    /// Remove a machine's directory and, jailed, its chroot, cgroup (the jailer leaves both) and
-    /// meta. False while its cgroup is still there: its slot (its uid) must stay taken.
-    async fn remove_machine_files(&self, dir: &Path) -> bool {
-        match &self.cfg.jail {
-            Some(j) => {
-                let Some(top) = dir.parent() else { return true };
-                let mut gone = true;
-                if let Some(id) = top.file_name().and_then(|n| n.to_str()) {
-                    gone = j.remove_cgroup(id).await;
-                    let _ = tokio::fs::remove_file(self.meta_path(id)).await;
-                }
-                let _ = tokio::fs::remove_dir_all(top).await;
-                gone
-            }
-            None => {
-                let _ = tokio::fs::remove_dir_all(dir).await;
-                true
-            }
-        }
     }
 
     fn snapshot_dir(&self, id: &str) -> PathBuf {
@@ -978,7 +888,7 @@ impl Host {
                     (slot, built)
                 }
                 Err(e) => {
-                    self.remove_machine_files(&dir).await;
+                    self.remove_machine_files(&dir, None).await;
                     return Err(e);
                 }
             },
@@ -988,7 +898,7 @@ impl Host {
             Err(e) => {
                 let _ = net::teardown(&slot).await;
                 self.free_slot(slot.n);
-                self.remove_machine_files(&dir).await;
+                self.remove_machine_files(&dir, Some(slot.n)).await;
                 Err(e.into())
             }
         }
@@ -1004,7 +914,7 @@ impl Host {
         }
         let _ = net::teardown(slot).await;
         // A slot is its jail uid: free it only once that uid's cgroup is gone.
-        if self.remove_machine_files(dir).await {
+        if self.remove_machine_files(dir, Some(slot.n)).await {
             self.free_slot(slot.n);
         }
     }
@@ -1212,11 +1122,6 @@ impl Host {
         let pause = dir.join(PAUSE_DIR);
         let _ = tokio::fs::remove_dir_all(&pause).await;
         tokio::fs::rename(&next, &pause).await?;
-        // The VMM that wrote it is gone (its whole cgroup): give the image back to root, read
-        // only, refusing a symlink or a hard link it planted, before the daemon reads or copies it.
-        if self.cfg.jail.is_some() {
-            jail::seal_dir(&pause, &["vmstate", "mem"])?;
-        }
         for s in [self.api_sock(&dir), self.vsock_path(&dir)] {
             let _ = tokio::fs::remove_file(s).await;
         }
@@ -1231,6 +1136,15 @@ impl Host {
             mm.clone()
         };
         write_json(&self.meta_path(id), &meta).await?;
+        // The VMM that wrote it is gone (its whole cgroup): give the image back to root, read
+        // only. A refusal (a symlink or hard link it planted) leaves the machine on disk with the
+        // image still the jail's: its resume reads it inside the jail, and a snapshot of it goes
+        // through `jail::copy_out`, which refuses the same links, so root never reads through one.
+        if self.cfg.jail.is_some()
+            && let Err(e) = jail::seal_dir(&pause, &["vmstate", "mem"])
+        {
+            eprintln!("cmux-vmd: sealing the pause image of {id}: {e:#}");
+        }
         Ok(
             json!({"pause_ms": pause_ms, "write_ms": write_ms, "mem_bytes": mem_bytes, "on_disk": true}),
         )
@@ -1352,13 +1266,13 @@ impl Host {
         let result = async {
             let t = Instant::now();
             if m.on_disk {
-                // No Firecracker to ask: the pause snapshot already is one. The copies are the
-                // daemon's; jailed, they go back to read only like any snapshot.
+                // No Firecracker to ask: the pause snapshot already is one. Jailed, the copies
+                // never follow a link the jail planted (`jail::copy_out`).
                 let pause = mdir.join(PAUSE_DIR);
                 for f in ["vmstate", "mem"] {
-                    copy_disk(&pause.join(f), &sdir.join(f)).await?;
-                    if self.cfg.jail.is_some() {
-                        jail::seal(&sdir.join(f))?;
+                    match self.cfg.jail {
+                        Some(_) => copy_out(pause.join(f), sdir.join(f)).await?,
+                        None => copy_disk(&pause.join(f), &sdir.join(f)).await?,
                     }
                 }
             } else {
@@ -1384,12 +1298,12 @@ impl Host {
                     })),
                 )
                 .await?;
+                // The VMM is still alive and may hold the files open, so they are copied to new
+                // root-owned inodes (a reflink where it can) rather than moved and sealed.
                 if self.cfg.jail.is_some() {
                     for f in ["vmstate", "mem"] {
-                        tokio::fs::rename(out.join(f), sdir.join(f)).await?;
-                        jail::seal(&sdir.join(f))?;
+                        copy_out(out.join(f), sdir.join(f)).await?;
                     }
-                    let _ = tokio::fs::remove_dir(&out).await;
                 }
             }
             let snapshot_ms = ms(t);
@@ -1405,6 +1319,9 @@ impl Host {
         } else {
             serde_json::Value::Null
         };
+        if self.cfg.jail.is_some() {
+            let _ = tokio::fs::remove_dir_all(mdir.join(SNAPSHOT_OUT)).await;
+        }
         let (snapshot_ms, disk_ms) = match result {
             Ok(r) => r,
             Err(e) => {
@@ -1546,7 +1463,7 @@ impl Host {
         let slot = Slot { n: m.slot };
         let _ = net::teardown(&slot).await;
         let gone = if self.cfg.jail.is_some() {
-            self.remove_machine_files(&self.machine_dir(id)).await
+            self.remove_machine_files(&self.machine_dir(id), Some(m.slot)).await
         } else {
             tokio::fs::remove_dir_all(self.machine_dir(id)).await.or_else(|e| {
                 if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }
