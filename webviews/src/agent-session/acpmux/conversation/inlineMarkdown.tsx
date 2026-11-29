@@ -20,6 +20,7 @@ import { JUMP_CURVE, jumpDuration } from "../threadMinimap/model";
 import { capDataUrls, linkKind, INLINE_RE } from "./markdownModel";
 import { ArxivMark, GitHubMark, Globe } from "./icons";
 import { FileKindIcon } from "../chips/FileKindIcon";
+import { NeedsYouMark } from "../needsYou/NeedsYouMark";
 import { proseText } from "./proseText";
 import { InlineImage } from "./InlineImage";
 import type { ClaimCheck } from "../model";
@@ -215,7 +216,7 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
       else if (ask)
         out.push(
           <button key={k++} type="button" className="cv-link is-needs-you" onClick={() => openNeedsYou(ask)}>
-            <span className="acpmux-needs-you-dot" aria-hidden="true" />
+            <NeedsYouMark size={12} />
             {linkLabel(lm[1], labelOpts)}
           </button>,
         );

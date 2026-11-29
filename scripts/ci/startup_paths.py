@@ -179,8 +179,8 @@ def walk(obj, pred, out=None) -> list:
     return out
 
 
-def open_button(state: dict) -> tuple[dict | None, list[str]]:
-    """The Open button in a get_window_state reply, and every button's role and name seen. cua-driver's AX tree
+def open_button(state: dict, want: str = "Open") -> tuple[dict | None, list[str]]:
+    """The button named WANT (Open) in a get_window_state reply, and every button's role and name seen. cua-driver's AX tree
     gives each element an element_token and not always a frame, so either one makes it pressable."""
     labels, hit = [], None
     for element in walk(state, lambda o: isinstance(o, dict) and "role" in o
@@ -190,7 +190,7 @@ def open_button(state: dict) -> tuple[dict | None, list[str]]:
         name = next((str(element.get(k)).strip() for k in ("title", "label", "description", "value")
                      if str(element.get(k) or "").strip()), "")
         labels.append(f"{element.get('role')}:{name}"[:60])
-        if hit is None and name == "Open":
+        if hit is None and name == want:
             hit = element
     if hit is None:
         # Some cua-driver builds give the tree as text lines (`[12] AXButton "Open"`), not as element objects.
@@ -198,7 +198,7 @@ def open_button(state: dict) -> tuple[dict | None, list[str]]:
             for line in text.splitlines():
                 for index, role, name in TEXT_TREE_BUTTON.findall(line):
                     labels.append(f"{role}:{name}"[:60])
-                    if hit is None and name.strip() == "Open":
+                    if hit is None and name.strip() == want:
                         hit = {"role": role, "element_index": int(index), "name": name.strip(), "line": line.strip()[:200]}
                         token = TEXT_TREE_TOKEN.search(line)
                         if token:
