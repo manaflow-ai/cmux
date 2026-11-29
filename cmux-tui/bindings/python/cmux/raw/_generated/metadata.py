@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = 'd9aa68a5dabb61952b99173ca2112ad420ee5b10901a51c09e56d18abd059208'
+IR_SHA256 = 'ff94a556120ae2e64ed1d5a66413fa37225fb12d7abf4f25bfb2dd4145a03771'
 
 
 @dataclass(frozen=True)
@@ -1549,6 +1549,16 @@ COMMANDS = {
         None,
         {
             'group': CommandFieldMetadata(None, None),
+        },
+    ),
+    'describe-api': CommandMetadata(
+        'describe-api',
+        'control',
+        12,
+        'api-describe-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
         },
     ),
     'detach-attached-view': CommandMetadata(
