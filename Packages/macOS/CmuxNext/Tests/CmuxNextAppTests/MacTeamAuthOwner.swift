@@ -75,10 +75,21 @@ actor MacTeamAuthOwner: InstallAuthTransport {
                           "team": team, "grant": "grant_1", "expires_at": Date().addingTimeInterval(600).timeIntervalSince1970 * 1000])
     }
 
-    /// base64url with or without padding; the Mac no longer links CmuxInstallAuthCore's `Data(base64URLEncoded:)`.
-    static func base64URL(_ text: String) -> Data? {
+    /// base64url with or without padding: the install key's `x`, `y` and signature (CmuxNextCloud has only the encoder
+    /// since the Mac stopped linking CmuxInstallAuthCore, #57047).
+    private static func base64URL(_ text: String) -> Data? {
         var base = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         while base.count % 4 != 0 { base += "=" }
         return Data(base64Encoded: base)
+    }
+}
+
+/// The decoder CmuxInstallAuthCore lent this owner until the Mac stopped linking it (#57047); CmuxNextCloud's
+/// InstallSigners.swift brought only the encoder (`Data.base64URLEncoded`).
+fileprivate extension Data {
+    init?(base64URLEncoded text: String) {
+        var base = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while base.count % 4 != 0 { base += "=" }
+        self.init(base64Encoded: base)
     }
 }
