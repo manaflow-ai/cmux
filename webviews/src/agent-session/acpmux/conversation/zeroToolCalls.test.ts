@@ -60,11 +60,12 @@ for (const quiet of [true, false])
   test(`a ${quiet ? "quiet" : "loud"} turn of a subagent's end alone draws no "0 tool calls" fold`, () => {
     const saved = (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments;
     try {
-      // The default hat (`line`) says a background subagent's end, so the transcript draws none
-      // (#56287, Leo 2026-11-25: "what if we simply put it into the composer hat and iddnt put it
-      // into the transcript?"); the earlier `groups` header keeps it in the transcript.
+      // The `line` hat says a background subagent's end, so the transcript draws none (#56287,
+      // Leo 2026-11-25: "what if we simply put it into the composer hat and iddnt put it into the
+      // transcript?"); the `groups` header and the default crown (#65805) keep it in the transcript.
       for (const [arm, ends] of [
-        [undefined, 0],
+        [undefined, 1],
+        ["line", 0],
         ["groups", 1],
       ] as const) {
         (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = arm

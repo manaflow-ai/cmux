@@ -31,6 +31,7 @@ const BARE_SPINNER_OK: Record<string, string> = {
   "started/SessionStatusLine.tsx": "running work: the session's status",
   "subagents/AgentCard.tsx": "running work: a subagent working",
   "subagents/AgentLine.tsx": "running work: a subagent working",
+  "subagents/SubagentTray.tsx": "running work: a running subagent's crown row (cmux#65805)",
   "summary/SubagentStatusList.tsx": "running work: a working session; retries use WaitSpinner",
   "summary/StateMark.tsx": "running work: a state mark",
   "summary/WorkflowSideTab.tsx": "running work: a workflow step",
