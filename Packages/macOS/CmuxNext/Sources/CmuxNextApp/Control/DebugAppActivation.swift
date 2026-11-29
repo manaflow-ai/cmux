@@ -1,5 +1,6 @@
 #if DEBUG || CMUX_BENCH_HOOKS
 import AppKit
+import CmuxNextDesign
 import CmuxNextSettings
 
 /// `debug.app_activation {active: bool}` (DEBUG builds): what the app sees
@@ -57,7 +58,7 @@ enum DebugAppActivation {
             center.post(name: NSWindow.didResignKeyNotification, object: window)
             center.post(name: NSWindow.didResignMainNotification, object: window)
         }
-        let panels = app.windows.filter { ($0 as? NSPanel)?.hidesOnDeactivate == true && $0.isVisible }
+        let panels = app.windows.filter { (($0 as? NSPanel)?.hidesOnDeactivate == true || ($0 as? ActiveAppKeyPanel)?.hidesWithApp == true) && $0.isVisible }
         hiddenPanels = panels.map { Hidden(panel: $0, parent: $0.parent) }
         for panel in panels { panel.orderOut(nil) }
         center.post(name: NSApplication.didResignActiveNotification, object: app)

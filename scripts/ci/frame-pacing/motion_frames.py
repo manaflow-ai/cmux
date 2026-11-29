@@ -145,15 +145,26 @@ def drive(driver, out: Path) -> None:
         runs_mode: dict[str, dict] = {"reduce_motion": set_reduce.get("reduce_motion")}
         driver.settle(f"{mode}: the window at rest")
 
-        def record(name: str, key: str, modifiers: list[str]) -> dict:
+        def record(name: str, key: str, modifiers: list[str], palette: bool | None = None) -> dict:
+            """`palette`: the palette must be open (True) or closed (False) after the key, read from the app."""
+            if palette is not None:
+                before = _palette_settled(driver, not palette, f"{mode}: the palette {'closed' if palette else 'open'} before {name}")
+                if before is not None:
+                    return {"error": f"the palette was {'open' if before else 'closed'} before {name}"}
             report = _strip(driver, folder / mode / name, key, modifiers)
-            driver.settle(f"{mode}: the window after {name}")
+            if palette is not None:
+                after = _palette_settled(driver, palette, f"{mode}: the palette after {name}")
+                if after is not None and "error" not in report:
+                    report = {"error": f"the palette {'never opened' if palette else 'stayed open'} after {name} "
+                                       f"(debug.focus palette.open {str(after).lower()})"}
+            else:
+                driver.settle(f"{mode}: the window after {name}")
             return _compact(report)
 
         runs_mode["zoom"] = record("zoom", "return", ["command", "shift"])
         runs_mode["unzoom"] = record("unzoom", "return", ["command", "shift"])
-        runs_mode["palette"] = record("palette", "p", ["command"])
-        runs_mode["palette_close"] = record("palette_close", "escape", [])
+        runs_mode["palette"] = record("palette", "p", ["command"], palette=True)
+        runs_mode["palette_close"] = record("palette_close", "escape", [], palette=False)
         # Cmd-D splits the right pane; Cmd-W then closes the new pane's tab, and with it the pane.
         driver.key("d", ["command"])
         driver.settle(f"{mode}: the window after Cmd-D")
@@ -165,6 +176,24 @@ def drive(driver, out: Path) -> None:
     setup["chat"] = chat_setup
     runs["default"].update(chat_runs)
     driver.save("motion_frames", {"setup": setup, "runs": runs})
+
+
+def _palette(driver) -> dict:
+    """The palette as the app holds it (`debug.focus` palette: open, field, query, loading), no page eval."""
+    palette = (driver.read("debug.focus") or {}).get("palette")
+    return palette if isinstance(palette, dict) else {}
+
+
+def _palette_settled(driver, want_open: bool, what: str) -> bool | None:
+    """Until the app's palette is `want_open` and reads the same three times in a row; None then, else what it was.
+
+    The palette arms judged "nothing changed on screen" while the run could not tell an unopened palette from one the
+    capture missed (cmux#67976): this is the app's own word on it, read before and after each palette recording.
+    """
+    if not driver.until(lambda: bool(_palette(driver).get("open")) == want_open, f"{what}: open={want_open}", 10, 0.05):
+        return bool(_palette(driver).get("open"))
+    driver.settle(what, read=lambda: json.dumps(_palette(driver), sort_keys=True), seconds=5)
+    return None
 
 
 def _focused_pane(driver) -> str | None:

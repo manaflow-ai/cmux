@@ -21,6 +21,14 @@ open class ActiveAppKeyPanel: NSPanel {
     public var onKeyElsewhere: (() -> Void)?
     private var keyElsewhereObserver: (any NSObjectProtocol)?
 
+    /// The panel goes away while the app is inactive, as `hidesOnDeactivate` does, except in a
+    /// `CMUX_NEXT_NO_ACTIVATE=1` run: that app is never active, so a hiding panel never reached the
+    /// screen there and a frame strip of the palette saw nothing change (cmux#67976). Use this, not
+    /// `hidesOnDeactivate`; `debug.app_activation` hides and shows these panels as a real Cmd-Tab does.
+    public var hidesWithApp = false {
+        didSet { hidesOnDeactivate = hidesWithApp && !WindowPlacement.noActivate }
+    }
+
     override open var canBecomeKey: Bool { isAppActive() }
 
     override open func makeKey() {
