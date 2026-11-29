@@ -3523,6 +3523,24 @@ button.menu-disclosure {
   visibility: hidden;
 }
 
+.models-dialog-backdrop {
+  /* one-material-allow: the Models dialog's modal scrim (#54956) blurs the page behind the dialog, which is itself on .ui-glass; a scrim, no surface's material */
+  -webkit-backdrop-filter: var(--ds-glass-lens-blur);
+  backdrop-filter: var(--ds-glass-lens-blur);
+}
+
+:root[data-reduce-transparency] .models-dialog-backdrop {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .models-dialog-backdrop {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
 .models-dialog-content,
 .models-form {
   display: grid;
