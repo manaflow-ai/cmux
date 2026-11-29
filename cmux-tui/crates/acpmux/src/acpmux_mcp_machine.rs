@@ -24,7 +24,7 @@ pub(super) fn tools() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "machine": machine,
-                    "op": {"type": "string", "enum": ["read", "list", "glob", "grep"], "description": "read (default): a file's text and sha256. list: a folder. glob: paths under path matching pattern. grep: lines under path matching the regex pattern."},
+                    "op": {"type": "string", "enum": ["read", "list", "glob", "grep"], "description": "read (default): a file's text and sha256. list: a folder. glob: paths under path matching pattern. grep: lines matching regex pattern."},
                     "path": {"type": "string", "description": "The file, or the folder to list or search."},
                     "pattern": {"type": "string", "description": "glob: a glob such as **/*.swift. grep: a regex."},
                     "glob": {"type": "string", "description": "grep: only files matching this glob."},
@@ -37,7 +37,7 @@ pub(super) fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "machine_edit",
-            "description": "Change a file on another of the person's signed-in machines: write its whole text, replace exact strings in it, or apply a unified diff. An edit names the sha256 machine_read gave, so a file changed since is not overwritten. Its cmux files, system paths, credentials and startup files are refused.",
+            "description": "Change a file on another of the person's signed-in machines: write its whole text, replace exact strings, or apply a unified diff. An edit names machine_read's sha256, so a file changed since is not overwritten. Its cmux files, system paths, credentials and startup files are refused.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -54,7 +54,7 @@ pub(super) fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "machine_exec",
-            "description": "Run one command on another of the person's signed-in machines and return its exit code, stdout and stderr (each up to 256 KB). Only for what that machine alone can do; build and test here. Timeout two minutes by default, at most ten. Destructive commands and ones that touch credentials are refused there.",
+            "description": "Run one command on another of the person's signed-in machines: exit code, stdout and stderr (each up to 256 KB). Only for what that machine alone can do; build and test here. Timeout 2 min by default, at most 10. Destructive commands and ones that touch credentials are refused there.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

@@ -42,15 +42,15 @@ pub(super) fn tools() -> Vec<Value> {
         json!({"type": "string", "description": "The task's id, as bg_start or bg_list gave it."});
     let description = json!({"type": "string", "description": "A few words on what this call is for; titles the call."});
     vec![
-        json!({"name": "bg_start", "description": "Start a background command that survives hibernation and restarts. Returns its task id immediately, and not the command or description you just sent (bg_list and bg_output read a stored command back). Use bg_output to read it.",
+        json!({"name": "bg_start", "description": "Start a background command that survives hibernation and restarts. Returns its task id at once, not the command you sent; bg_output reads it.",
             "inputSchema": {"type": "object", "properties": {
                 "command": {"type": "string", "description": "Runs in the agent environment with bash -c (fallback /bin/sh)."},
                 "cwd": {"type": "string", "description": "Working directory (default: chat folder)."},
                 "description": {"type": "string", "description": "Short task title for listings, output and completion."},
                 "notify": {"type": "boolean", "description": "Send exit status and last lines when it ends (default true); a running turn reads it at its next tool step."},
-                "class": {"type": "string", "enum": ["task", "filler"], "description": "filler: work nobody waits on (a cache warm, an index, a soak) runs only on CPU nothing else wants, where the host turns CPU classes on. Default task."}},
+                "class": {"type": "string", "enum": ["task", "filler"], "description": "filler: work nobody waits on (a cache warm, an index) runs only on idle CPU, where the host has CPU classes. Default task."}},
                 "required": ["command"]}}),
-        json!({"name": "bg_list", "description": "Your background tasks (a subagent sees its own), newest 30 first, one line each: id, state, exit code, age, command (cut). The last line says how many more and how to page. Other callers' tasks are counted, not listed, unless all; they are not yours to stop.",
+        json!({"name": "bg_list", "description": "Your background tasks (a subagent sees its own), newest 30 first, one line each: id, state, exit code, age, command (cut). The last line pages. Other callers' tasks are counted, not listed, unless all.",
             "inputSchema": {"type": "object", "properties": {"description": description,
                 "all": {"type": "boolean", "description": "Every task of this chat, with who started it."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Default 30."},
@@ -62,7 +62,7 @@ pub(super) fn tools() -> Vec<Value> {
                 "fromByte": {"type": "integer", "minimum": 0},
                 "maxBytes": {"type": "integer", "minimum": 1, "maximum": 1048576}},
                 "required": ["id"]}}),
-        json!({"name": "bg_stop", "description": "Stop a background task you started: SIGTERM to all its processes, SIGKILL to any left after 5 s; returns once it ended (at once for a task that ends on SIGTERM). Another caller's task is refused, naming who started it.",
+        json!({"name": "bg_stop", "description": "Stop a background task you started: SIGTERM to all its processes, SIGKILL to any left after 5 s; returns once it ended. Another caller's task is refused.",
             "inputSchema": {"type": "object", "properties": {"id": id, "description": description,
                 "force_other_owner": {"type": "boolean", "description": "Stop another caller's task: only when its owner asked or is gone, never as cleanup."}},
                 "required": ["id"]}}),

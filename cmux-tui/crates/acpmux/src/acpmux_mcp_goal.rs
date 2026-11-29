@@ -22,7 +22,7 @@ pub(super) fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": "goal_set",
-            "description": "Set this chat's goal: an objective and a done-when that can be checked (a command that passes, a PR that merged, a page that loads). Both survive compaction, and the person sees the goal above the composer. Without a harness goal, acpmux prompts you to keep going after every turn until goal_update complete or blocked, or a budget runs out. A new goal_set replaces the last and renames the chat. Refused in Codex: use its /goal.",
+            "description": "Set this chat's goal: an objective and a checkable done-when (a command passes, a PR merged, a page loads). Both survive compaction; the person sees the goal above the composer. Without a harness goal, acpmux prompts you on after each turn until goal_update complete or blocked, or a budget runs out. A new goal_set replaces the last and renames the chat. Refused in Codex: use its /goal.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -36,7 +36,7 @@ pub(super) fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "goal_update",
-            "description": "Report on this chat's goal. complete: done-when holds; say the evidence in note (\"bun test: 412 pass, 0 fail\"); acpmux stops prompting. blocked: you need the person (a decision, access, something only they can do); say what in note; acpmux stops prompting and the person sees it. running: going on again after blocked. running needs goal_set. Call complete only after checking done-when yourself.",
+            "description": "Report on this chat's goal. complete: done-when holds, checked yourself; evidence in note (\"bun test: 412 pass, 0 fail\"). blocked: you need the person (a decision, access); say what in note; they see it. Both stop the prompting. running: going on after blocked (needs goal_set).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -48,7 +48,7 @@ pub(super) fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "goal_get",
-            "description": "Read this chat's goal: objective, doneWhen, status (lifecycle running, stalled, paused or done), budgets and what was spent, and how many continuation prompts went. Use it after a compaction to reread done-when. Null with no goal.",
+            "description": "Read this chat's goal: objective, doneWhen, status (lifecycle running, stalled, paused or done), budgets and what was spent, and how many continuation prompts went. Null with no goal.",
             "inputSchema": {"type": "object", "properties": {}}
         }),
     ]

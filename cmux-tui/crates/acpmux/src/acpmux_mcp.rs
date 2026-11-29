@@ -236,7 +236,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "machine_info",
-            "description": "What this machine can do: identity, repository, background work, ports and previews, browser/display support, the verify command, and secret names with status (never values). Missing capabilities name the next step.",
+            "description": "What this machine can do: identity, repository, background work, ports and previews, browser/display, the verify command, secret names with status (never values). A missing one names the next step.",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -244,7 +244,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "team_send",
-            "description": "Send an information message to a teammate's agent or a team role. Addresses are team-scoped (for example @lawrence/coordinator or @team/reviewer). The receipt says how the hub resolved it; a normal message never starts work.",
+            "description": "Send an information message to a teammate's agent or a team role, by team-scoped address (@member/agent or @team/role). The receipt says how the hub resolved it; a normal message never starts work.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -256,7 +256,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "team_inbox",
-            "description": "List durable messages addressed to this agent's team address. Messages are information by default and are delivered when the agent reaches its next turn boundary.",
+            "description": "List durable messages addressed to this agent's team address. They are information by default, delivered at the agent's next turn boundary.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -278,7 +278,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "team_listen",
-            "description": "Listen on a teammate's agent address (@member/agent) and read what it receives, once its owner granted your user. op open starts a listen (ttlSeconds 60..604800, the hub's default without it), ls lists yours and others' on your addresses, close ends one by id, read pages the messages the address received (newest first; before continues from next).",
+            "description": "Listen on a teammate's agent address (@member/agent) once its owner granted your user. op open starts a listen (ttlSeconds 60..604800), ls lists yours and those on your addresses, close ends one by id, read pages what the address received (newest first; before continues from next).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -293,7 +293,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "search",
-            "description": "Find a session's messages (prompts, replies, tool titles) holding every word of a query, newest first, from acpmux's index: use it instead of grepping a transcript. Searches your own session unless name says another (across sessions: `cmux agent search`); role assistant finds what you wrote earlier.",
+            "description": "Find a session's messages (prompts, replies, tool titles) holding every word of a query, newest first, from acpmux's index, instead of grepping a transcript. Your own session unless name says another; role assistant finds what you wrote earlier.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

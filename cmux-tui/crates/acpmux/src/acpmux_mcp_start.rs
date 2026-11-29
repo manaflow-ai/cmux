@@ -41,7 +41,7 @@ pub(super) fn tools() -> Vec<Value> {
         }),
         json!({
             "name": MACHINE_START,
-            "description": "Start a cmux Cloud machine: resume a paused one by name, or make a new one. Returns once it answers (or says it is still starting); then start chats on it with new. With the cmux app, the app may ask the person to confirm.",
+            "description": "Start a cmux Cloud machine: resume a paused one by name, or make one. Returns once it answers (or says it is still starting); then start chats on it with new. The cmux app may ask the person to confirm.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -54,7 +54,7 @@ pub(super) fn tools() -> Vec<Value> {
         }),
         json!({
             "name": NEW,
-            "description": "Start an agent chat with a task, on this machine or another (machines lists them), and return at once with its name and link; use it instead of acpmux new in a shell. It keeps working after this turn; read it with last or info, message it with send.",
+            "description": "Start an agent chat with a task, on this machine or another (machines lists them), and return at once with its name and link (not acpmux new in a shell). It works on after this turn; read it with last or info, message it with send.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
