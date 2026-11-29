@@ -434,7 +434,7 @@ struct CloudStartSession {
             if !cloud.hasLoadedCurrentMachines { await cloud.refresh() }
             try Self.checked(account, now: cloud.account, request.asked(machine: id))
             guard cloud.hasLoadedCurrentMachines else { throw ActionFailure(message: CloudStartSessionStrings.targetUnread(request.asked(machine: id))) }
-            guard let session = await cloud.confirm.session(id, listed: true) else { throw ActionFailure(message: CloudStartSessionStrings.noSuchMachine(id: id, agent: request.agent)) }
+            guard let session = try await cloud.confirm.session(id, listed: true, unread: { ActionFailure(message: $0) }) else { throw ActionFailure(message: CloudStartSessionStrings.noSuchMachine(id: id, agent: request.agent)) }
             return (session, false)
         }
         let name = request.destinationName
