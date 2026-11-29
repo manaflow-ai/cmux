@@ -24,7 +24,7 @@ def row(p95, unit="ms", floor=1.0, budget=None):
     return {"p50": p95, "p95": p95, "unit": unit, "floor": floor, "budget": budget}
 
 
-LINUX_PARTS = ["diff-viewer", "web-ui", "web-ui-scale", "web-ui-growth", "web-ui-god", "infinite-items", "web-ui-million", "web-ui-memory", "web-ui-flat", "web-ui-scroll-up", "web-ui-god-curve", "web-ui-flat-grown", "web-ui-ladder", "web-ui-fidelity", "web-ui-typing", "web-ui-scroll", "web-ui-orchestrator", "web-ui-power-user", "web-ui-settled", "chat-disk", "cloud-claim", "terminal-scroll", "daemon-restart", "coord-sim", "chat-search"]
+LINUX_PARTS = ["diff-viewer", "web-ui", "web-ui-scale", "web-ui-growth", "web-ui-god", "infinite-items", "web-ui-million", "web-ui-memory", "web-ui-flat", "web-ui-scroll-up", "web-ui-god-curve", "web-ui-flat-grown", "web-ui-ladder", "web-ui-fidelity", "web-ui-ladder-500", "web-ui-typing", "web-ui-scroll", "web-ui-orchestrator", "web-ui-power-user", "web-ui-settled", "chat-disk", "cloud-claim", "terminal-scroll", "daemon-restart", "coord-sim", "chat-search"]
 FLEET = [n for n in ALL if n not in ("build", *LINUX_PARTS)]
 # A fresh state's order (part_order): a part with no row anywhere goes before a goal's part, so the goal's parts go last.
 LINUX_FRESH_ORDER = [n for n in LINUX_PARTS if not cron.PART_BY_NAME[n].get("goal")] + \
@@ -1477,6 +1477,32 @@ class WebUiTests(unittest.TestCase):
         self.assertEqual({r["name"]: r["p95"] for r in rw.wake_rows(no_term)}["launch.wake_proxy.missed_rounds"], 1,
                          "and the rounds with no echo count against missed_rounds' budget of 0")
 
+    def test_a_relaunch_bench_that_failed_leaves_its_report_and_its_own_error(self):
+        """cmux#24569, tips 870585ff290 and cdf458eef3c (2026-11-28): the relaunch part's bench failed, the suite
+        exited 1, and the cron, which reads a report only from a step that exited 0, had "step exited 1" and nothing
+        else. The suite exits 0 with the report written; its `incomplete` names the missing rows and the bench's own
+        last line, and keeps the part from being done."""
+        rw = self.relaunch_wake()
+        part = next(p for p in cron.PARTS if p["name"] == "relaunch")
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "bench_relaunch_reconnect.py"), "w") as f:
+                f.write("import sys\nprint('PERF-RELAUNCH-LOAD {}', flush=True)\n"
+                        "print('bench-relaunch: no shown chat opened', file=sys.stderr)\nprint()\nsys.exit(1)\n")
+            real, rw.HERE = rw.HERE, tmp
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    code = rw.main(["--suite=relaunch", "--app", "/nowhere/cmux.app", "--json", os.path.join(tmp, "report.json")])
+            finally:
+                rw.HERE = real
+            report = json.load(open(os.path.join(tmp, "report.json")))
+        self.assertEqual(code, 0, "the step's report is read only when the step exits 0")
+        self.assertEqual(report["rows"], [])
+        self.assertTrue(cron.report_is_incomplete(part, report), "and no row is still no done part")
+        self.assertIn("reconnect: bench-relaunch: no shown chat opened", report["incomplete"])
+        self.assertIn("no launch.relaunch.warm.chat_live_ms", cron.incomplete_why(report))
+        self.assertEqual(rw.last_words(["Traceback\n", "SystemExit: x  y\n", " \n"]), "SystemExit: x y")
+        self.assertEqual(rw.run(["python3", "-c", "import time; time.sleep(30)"], 0.2), (124, "no end in 0 s"))
+
     def test_the_wake_bench_freezes_the_whole_process_tree(self):
         spec2 = importlib.util.spec_from_file_location("wake_proxy", os.path.join(HERE, "..", "wake-proxy-bench.py"))
         wake = importlib.util.module_from_spec(spec2)
@@ -1649,6 +1675,9 @@ class WebUiTests(unittest.TestCase):
         self.assertTrue(cron.is_linux_part("web-ui-flat"))
         self.assertEqual(cron.part_for_row("webui.sim_ladder.ratio_max@linux"), "web-ui-ladder")
         self.assertEqual(cron.linux_bench_runs("/r", "web-ui-ladder")["suite"][0][-1], "sim-ladder")
+        # The 500-tab ladder's rows are their own part's, not the 10/50/100 ladder's (goal sim-fidelity-flat-ladder-500-tabs).
+        self.assertEqual(cron.part_for_row("webui.sim_ladder_500.ratio_max@linux"), "web-ui-ladder-500")
+        self.assertEqual(cron.linux_bench_runs("/r", "web-ui-ladder-500")["suite"][0][-1], "sim-ladder-500")
         self.assertEqual(cron.part_for_row("webui.sim_fidelity.divergence_max@linux"), "web-ui-fidelity")
         self.assertEqual(cron.linux_bench_runs("/r", "web-ui-fidelity")["suite"][0][-1], "sim-fidelity")
         self.assertEqual(cron.part_for_row("webui.chat_100k_flat.ratio_max@linux"), "web-ui-flat")
@@ -5107,6 +5136,42 @@ class LinuxMatrixTests(unittest.TestCase):
         self.assertNotIn("chat-disk", cur["parts_todo"], "a second missing result ends it as failed")
         self.assertEqual(cur["parts"]["chat-disk"]["state"], "failed")
 
+    def test_one_linux_part_reads_its_result_from_the_download_path(self):
+        # download-artifact unpacks a pattern that matched one artifact straight into the path (runs 46244680364 and
+        # 46246349128, cmux#24569): the part's named directory does not exist and the result is one level up.
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "perf-cron-linux")
+            os.makedirs(root)
+            with open(os.path.join(root, "result.json"), "w") as f:
+                json.dump({"state": "done"}, f)
+            named = os.path.join(root, "perf-cron-linux-1-diff-viewer")
+            spec = f"diff-viewer={named}"
+            self.assertEqual(cron.linux_result_dir(named, "diff-viewer", [spec]), root)
+            self.assertEqual(cron.linux_result_dir(named, "diff-viewer", ["launch=/x/perf-cron-part", spec]), root)
+            # Two Linux parts share the path: a stray result.json there is neither's.
+            other = f"chat-disk={os.path.join(root, 'perf-cron-linux-1-chat-disk')}"
+            self.assertEqual(cron.linux_result_dir(named, "diff-viewer", [spec, other]), named)
+            # A Mac part's directory is never moved, and a named directory that exists is the result's.
+            self.assertEqual(cron.linux_result_dir(named, "launch", [f"launch={named}"]), named)
+            os.makedirs(named)
+            self.assertEqual(cron.linux_result_dir(named, "diff-viewer", [spec]), named)
+
+    def test_a_missing_result_after_a_successful_job_says_what_the_download_holds(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "perf-cron-linux")
+            os.makedirs(os.path.join(root, "perf-cron-linux-1-web-ui-scale"))
+            named = os.path.join(root, "perf-cron-linux-1-chat-disk")
+            why = cron.missing_result(named, "chat-disk", "success", "success")["tail"][0]
+            self.assertIn("the chat-disk runner left no result (the linux job ended success: no step failed", why)
+            self.assertIn("not unpacked into perf-cron-linux-1-chat-disk", why)
+            self.assertIn("the download holds perf-cron-linux-1-web-ui-scale", why)
+            self.assertNotIn("timeout", why)
+            self.assertRegex(why, cron.SETUP_FAILURE_RE)
+            failed = cron.missing_result(named, "chat-disk", "failure", "success")["tail"][0]
+            self.assertIn(f"{cron.linux_job_minutes('chat-disk')}-minute timeout", failed)
+        gone = cron.missing_result(os.path.join(d, "perf-cron-linux", "x"), "chat-disk", "success")["tail"][0]
+        self.assertIn("the download left no perf-cron-linux directory", gone)
+
     def test_a_failed_download_counts_one_attempt_not_a_failure(self):
         result = cron.missing_result("/nonexistent", "chat-disk", "success", "failure")
         self.assertEqual((result["state"], result.get("no_result")), ("yielded", True))
@@ -5792,6 +5857,62 @@ class UnreadPartFirstTests(unittest.TestCase):
                              "a store from another tip says nothing of this one")
             self.assertEqual(cron.goal_harness_fixed(self.goal_tip(), state["current"], self.OLD), [], "no newer tip")
 
+    def product_tip(self, stored_at=None):
+        """Tip OLD mid-way with chat-anim (goal typing-latency) still to do, as tip e21b12629599 on 2026-11-29 when the
+        typing fix cmux#65109 merged after it."""
+        state = cron.empty_state(T0)
+        cron.decide(state, T0, self.OLD, None, lambda sha: ALL, None)
+        cur = state["current"]
+        for name in [n for n in cur["parts_todo"] if n not in ("wake", "power", "coord-sim", "chat-anim")]:
+            cron.record_part(cur, name, {"state": "done", "worker": cron.BENCH_WORKER}, "u", T0)
+        when = cron.iso(stored_at or (T0 - datetime.timedelta(hours=cron.PART_STALE_HOURS + 1)))
+        state["part_stored"] = {n: {"sha": "c" * 40, "at": when if n == "chat-anim" else cron.iso(T0), "rows": 1}
+                                for n in ALL if n != "build"}
+        self.assertIn("chat-anim", cur["parts_todo"])
+        return state
+
+    def test_a_goal_part_not_run_yet_gives_way_to_a_product_fix_at_once(self):
+        # 2026-11-29: tip e21b12629599 had chat-anim still to do when cmux#65109 (2c0e0a14) fixed typing latency in
+        # webviews/src/agent-session; chat-anim would have timed the code without it.
+        state = self.product_tip()
+        seen = []
+        with mock.patch.object(cron, "harness_changed", lambda a, b, paths: seen.append((a, b, tuple(paths))) or True):
+            self.assertTrue(cron.wants_newest(state, state["current"], self.NEW))
+            self.assertEqual(cron.goal_product_fixed(state, state["current"], self.NEW), ["chat-anim"])
+            cron.decide(state, at(1), None, None, lambda sha: ALL, None, newest=self.NEW)
+        cur = state["current"]
+        self.assertEqual(seen[0], (self.OLD, self.NEW, ("webviews/src/agent-session",)))
+        self.assertIn("superseded", cur, "no SUPERSEDE_AFTER_HOURS hold")
+        self.assertIn("chat-anim", cur["superseded"]["why"])
+        self.assertFalse([n for n in cur["parts_todo"] if not cron.is_linux_part(n)], "its Mac parts gave way")
+        self.assertEqual(cur["parts"]["chat-anim"]["state"], "superseded")
+        # The next tip runs chat-anim first, and gives way to no later product change before it has.
+        cron.record_part(cur, "coord-sim", {"state": "done", "worker": cron.LEGACY_LINUX_CLASS}, "u", at(2))
+        d = cron.decide(state, at(3), None, None, lambda sha: ALL, None, newest=self.NEW)
+        self.assertEqual(d["action"], "finish")
+        cron.finish_measurement(state, {}, 16.67, "bench", "r", at(3), None)
+        cron.decide(state, at(3), self.NEW, None, lambda sha: ALL, None)
+        nxt = state["current"]
+        self.assertEqual(nxt["sha"], self.NEW)
+        self.assertEqual([p for p in cron.part_order(state, nxt["parts_todo"], at(3)) if p != "build"][0], "chat-anim")
+        with mock.patch.object(cron, "harness_changed", lambda a, b, paths: True):
+            self.assertEqual(cron.goal_product_fixed(state, nxt, "d" * 40), [], "once in a row: no thrash")
+
+    def test_a_goal_part_keeps_the_rotation_without_a_product_change_or_once_fresh_or_run(self):
+        state = self.product_tip()
+        with mock.patch.object(cron, "harness_changed", lambda a, b, paths: False):
+            self.assertFalse(cron.wants_newest(state, state["current"], self.NEW))
+            cron.decide(state, at(1), None, None, lambda sha: ALL, None, newest=self.NEW)
+        self.assertNotIn("superseded", state["current"], "no product change: the tip's reading is as good")
+        with mock.patch.object(cron, "harness_changed", lambda a, b, paths: True):
+            state = self.product_tip(stored_at=T0)
+            self.assertEqual(cron.goal_product_fixed(state, state["current"], self.NEW), [],
+                             "a fresh store is not due: a busy product path would hand over every tip's Mac")
+            state = self.product_tip()
+            cron.record_part(state["current"], "chat-anim", {"state": "done", "worker": cron.BENCH_WORKER}, "u", T0)
+            self.assertEqual(cron.goal_product_fixed(state, state["current"], self.NEW), [], "it ran already")
+            self.assertEqual(cron.goal_product_fixed(self.product_tip(), state["current"], self.OLD), [], "no newer tip")
+
     def test_an_unread_linux_part_gives_the_tip_in_flight_up_too(self):
         # 2026-11-24: web-ui-orchestrator (cmux#54205) merged after tip b76703549055, 13 of 45 parts in 229 h; as a
         # Linux part it never counted as unread, so it could not run until that tip ended.
@@ -6325,9 +6446,9 @@ class SideLinuxRequestTests(unittest.TestCase):
             state["part_stored"][part] = {"sha": self.TIP, "at": cron.iso(t), "rows": 1}
             asked.append(part)
         # The goal parts with no stored rows (fidelity, and orchestrator, settled, memory, god curve and infinite items,
-        # which carry feeds_goal since 11-29) go after every stored one.
+        # which carry feeds_goal since 11-29, and the 500-tab ladder, new on 11-29) go after every stored one.
         unstored = {"web-ui-fidelity", "web-ui-orchestrator", "web-ui-settled", "web-ui-memory", "web-ui-god-curve",
-                    "infinite-items"}
+                    "infinite-items", "web-ui-ladder-500"}
         self.assertEqual(set(asked[4:]), unstored)
         # web-ui-ladder's 45-minute run cap (its noisy tabs rungs read up to 180 s of windows) ties web-ui-flat's 55.
         self.assertEqual(asked[:4], ["web-ui-flat", "web-ui-ladder", "web-ui-flat-grown", "web-ui-god"],
