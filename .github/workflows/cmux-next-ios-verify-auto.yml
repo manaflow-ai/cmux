@@ -324,6 +324,12 @@ jobs:
           # --queue-timeout below (the queue_timeout input, 600 s, 120 s from the requeue) takes precedence and parks
           # the head; this bound is ios_verify.py's fallback when no flag is given.
           IOS_VERIFY_QUEUE_TIMEOUT_S: "3600"
+          # Where the test shards run (cmux#66380). The fleet `simulator` queue waited 215 min p50 for a test step
+          # (319 steps to 02:09Z 11-29) while warm ios-live slots on the same Macs sat free; auto takes a warm slot
+          # (a lease, no fleet queue) and falls back to the fleet when none is free or the slot tooling fails before
+          # the test ran. The same shards, the same record and the same cmux/ios-fast gate either way. pair-e2e and
+          # pinned runs stay on the fleet. vars.CMUX_IOS_VERIFY_VIA=fleet turns the slot route off.
+          CMUX_IOS_VERIFY_VIA: ${{ vars.CMUX_IOS_VERIFY_VIA || 'auto' }}
         run: |
           set -uo pipefail
           # ios_verify.py calls `cmux-ci` by name: the checked client from the controller.
@@ -336,6 +342,12 @@ jobs:
           mkdir -p "$bin"
           ln -sf "$client" "$bin/cmux-ci"
           export PATH="$bin:$PATH"
+          # ios-live reaches the slot Macs with `reach`; a runner without it cannot take a slot, so say so instead of
+          # every shard quietly falling back to the fleet queue.
+          if [[ "$CMUX_IOS_VERIFY_VIA" != fleet ]] && ! command -v reach >/dev/null 2>&1; then
+            echo "::warning title=cmux ios verify (auto)::no \`reach\` on runner $RUNNER_NAME: no ios-live slot route, the test shards wait in the fleet simulator queue"
+            echo "slot route: off on $RUNNER_NAME (no reach); the fleet runs the test shards" >> "$GITHUB_STEP_SUMMARY"
+          fi
           rc=0
           python3 -I scripts/ci/ios_verify.py --pr "$PR" --repo "$REPO" --no-merge-base \
             --queue-timeout "${QUEUE_TIMEOUT:-600}" --queued-out "$RUNNER_TEMP/ios-verify-queued" \
@@ -355,6 +367,9 @@ jobs:
             # (runs 46184439255, 46184226923 went red here after a record was written).
             python3 -I -c 'import json, sys; r = json.load(open(sys.argv[1])); print("### cmux ios verify #%s at %s: %s" % (r["pr"], r["head_sha"][:12], r["verdict"]))' \
               "$RUNNER_TEMP/ios-verify-record.json" >> "$GITHUB_STEP_SUMMARY"
+            # Each test shard's route and its wait, so the slot route's share and the queue it skipped are read
+            # from the run summaries (an ios-live slot run carries slot_wait_s; a fleet run, its step id).
+            python3 -I scripts/ci/ios_verify_routes.py "$RUNNER_TEMP/ios-verify-record.json" >> "$GITHUB_STEP_SUMMARY" || true
           fi
           [[ "$rc" == 75 ]] && { echo "::error title=cmux ios verify (auto)::a step was still queued for a simulator worker at 60 min; no verdict, nothing posted, cmux/ios-fast stays pending"; exit 75; }
           [[ "$rc" -le 1 ]] || { echo "::error title=cmux ios verify (auto)::ios_verify.py exited $rc"; exit "$rc"; }

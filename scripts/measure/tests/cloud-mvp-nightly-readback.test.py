@@ -141,5 +141,52 @@ class ReadTest(unittest.TestCase):
         self.assertIn("--env CMUX_NEXT_ACCESSIBILITY=1", side)
 
 
+
+class AppTrustTest(unittest.TestCase):
+    def test_a_missing_provider_names_the_app_and_daemon_signatures_and_the_relay_log(self):
+        """Run 46228594848 failed "needs the cmux Mac app connected" with no word on which side's proof was refused."""
+        import tempfile
+        app = Path(tempfile.mkdtemp()) / "copy.app"
+        (app / "Contents/MacOS").mkdir(parents=True)
+        (app / "Contents/MacOS/cmux").write_text("")
+        (app / "Contents/Resources/bin").mkdir(parents=True)
+        (app / "Contents/Resources/bin/cmux").write_text("")
+        calls = []
+
+        def run(argv, timeout=30):
+            calls.append(argv)
+            if argv[0] == "codesign":
+                return "TeamIdentifier=7WLXT3NR37\n" if argv[-1].endswith("bin/cmux") else "TeamIdentifier=not set\n"
+            if argv[0] == "ps":
+                return f"  10 1 {app}/Contents/Resources/bin/cmux-tui --session x\n  11 1 /Applications/cmux.app/Contents/Resources/bin/cmux-tui\n"
+            return "2026-11-29 05:30:00 cmux[9] credential provider: not the verified app connection; not registered\n"
+        old = rb._run, rb.lkr.rpc, dict(rb.COPY)
+        rb._run = run
+        rb.COPY.update({"app": str(app), "pid": 9})
+        rb.lkr.rpc = lambda sock, method, timeout=0: (
+            {"signed_in": True} if method == "auth.status" else {"loaded": False, "last_error": "needs the cmux Mac app connected"})
+        try:
+            gate = rb.cloud_gate("sock")
+        finally:
+            rb._run, rb.lkr.rpc = old[0], old[1]
+            rb.COPY.clear(); rb.COPY.update(old[2])
+        trust = gate["app_trust"]
+        self.assertEqual(trust["app_team"], "not set")
+        self.assertEqual(trust["bundled_daemon_team"], "7WLXT3NR37")
+        self.assertEqual(len(trust["daemons_of_copy"]), 1)
+        self.assertEqual(trust["other_daemons"], 1)
+        self.assertIn("not the verified app connection", gate["cause"])
+        self.assertTrue(any(a[0] == "log" and "processID == 9" in " ".join(a) for a in calls))
+
+    def test_a_loaded_list_reads_no_trust(self):
+        old = rb.lkr.rpc
+        rb.lkr.rpc = lambda sock, method, timeout=0: {"signed_in": True} if method == "auth.status" else {"loaded": True, "machines": []}
+        try:
+            gate = rb.cloud_gate("sock")
+        finally:
+            rb.lkr.rpc = old
+        self.assertNotIn("app_trust", gate)
+
+
 if __name__ == "__main__":
     unittest.main()
