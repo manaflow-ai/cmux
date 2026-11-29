@@ -471,19 +471,7 @@ jobs:
           set -uo pipefail
           client="$RUNNER_TEMP/fleet-client"
           mkdir -p "$client" "$RUNNER_TEMP/mac-rows"
-          python3 - "$client" "$CONTROLLER" <<'PY'
-          import hashlib, json, sys, urllib.request
-          from pathlib import Path
-          root, controller = Path(sys.argv[1]), sys.argv[2]
-          (root / "manifest.json").write_bytes(urllib.request.urlopen(f"{controller}/v1/client/manifest", timeout=30).read())
-          for name, digest in json.loads((root / "manifest.json").read_text())["files"].items():
-              if "/" in name or name.startswith("."):
-                  raise SystemExit(f"bad client file name {name!r}")
-              data = urllib.request.urlopen(f"{controller}/v1/client/files/{name}", timeout=30).read()
-              if hashlib.sha256(data).hexdigest() != digest:
-                  raise SystemExit(f"{name}: sha256 mismatch")
-              (root / name).write_bytes(data)
-          PY
+          python3 -I scripts/ci/fleet_client_fetch.py fetch "$client" "$CONTROLLER" --tries 3 || exit 1
           row() {
             local n="$1" kind="$2" package="$3" extra="$4" rc=0
             python3 "$client/ci-client.py" run --class light --kinds mac \
