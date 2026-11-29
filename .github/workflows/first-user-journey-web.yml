@@ -61,6 +61,10 @@ jobs:
             /Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/
             /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
             /web/data/model-catalog/
+            /web/services/upstreamError.ts
+            /clients/ts/cloud/src/generated.ts
+            /Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
+            /first-party-apps/*/preview/**
             /release-notes/next/
             scripts/ci/toolchain-r2.sh
             scripts/ci/toolchain-archives.sha256

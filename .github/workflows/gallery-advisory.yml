@@ -201,6 +201,9 @@ jobs:
             /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Windows/WebTheme.swift
             /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/MetricTunables.swift
             /web/data/model-catalog/
+            /web/services/upstreamError.ts
+            /clients/ts/cloud/src/generated.ts
+            /Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
             /release-notes/next/highlights/
             scripts/ci/toolchain-r2.sh
             scripts/ci/toolchain-archives.sha256
