@@ -1650,6 +1650,11 @@ def _check_matcher(job_id: str, job: dict, where: str) -> dict:
         values = None
         if isinstance(matrix, dict) and set(matrix) == {key} and isinstance(matrix[key], list):
             values = matrix[key]
+        elif (isinstance(matrix, dict) and set(matrix) == {key} and isinstance(matrix[key], str)
+              and matrix[key].strip().startswith("${{") and "uses" not in job):
+            # A computed key (ci-web.yml's Web tests: `shard: ${{ fromJSON(...) }}`, a post-merge probe runs one
+            # shard): the values are known only at run time, but Actions still names each job '<name> (<value>)'.
+            return {"exact": [], "prefixes": [f"{one.group(1)} ("]}
         elif (isinstance(matrix, dict) and set(matrix) == {"include"} and isinstance(matrix["include"], list)
               and all(isinstance(row, dict) and key in row for row in matrix["include"])):
             values = [row[key] for row in matrix["include"]]
@@ -3472,6 +3477,127 @@ def changed_in_full(repo: str, base: str, sha: str, github) -> tuple[set[str], s
             {str(commit.get("sha")) for commit in commits if isinstance(commit, dict)})
 
 
+# fleet/test-compile (fleet-test-compile.yml) runs on pull requests only, at the land handoff (cmux#66643), so no
+# feat-cmux-next run of it ever gives a base verdict, and every PR into a base whose Swift test targets stopped
+# compiling was refused as having none (2026-11-29: CloudIdlePauseTests.swift, LaunchSnapshotKeepsModelsTests.swift and
+# RemoteAcpmuxHostCallTests.swift were red on PRs that touch none of them, fixed by cmux#66621). The other base verdict,
+# the post-merge tip-test-compile, is a Mac compile: it passed at 5235acdb29 while the Linux pool failed those files
+# (Swift 6 Sendable errors are Linux-only), so it is no evidence either way. The verdict this needs is the same pool's
+# compile of the same packages at the PR's merge-base: test_compile_base_verdict asks the build fleet controller for
+# it (fleet_compile_result.read, the job's own reader; the read submits it, keyed by sha and package set, so every PR
+# on that merge-base shares one compile, and it costs nothing while the base compiles). Its rule:
+# - the merge-base compiles: the red is the PR's own (refused, whatever any peer shows);
+# - the head's failing file is one the PR changes: its own (refused);
+# - the head prints more errors than the merge-base: its own (refused);
+# - the merge-base fails with the head's first error, at the same file, line and column: the base's (excused);
+# - anything else (no record yet, a different first error, a log it cannot read): no verdict here, and the job is
+#   judged on as before (other_pr_setup_verdict, other_pr_peer_verdict).
+TEST_COMPILE_WORKFLOW = "fleet-test-compile.yml"
+TEST_COMPILE_JOB = "fleet/test-compile"
+TEST_COMPILE_BASES = frozenset({"feat-cmux-next"})
+# The job's error annotation (fleet-test-compile.yml's `fail)` arm) and its step's env line naming the plan's packages.
+TEST_COMPILE_RED = re.compile(r"A test target this change reaches does not compile: (?P<reason>.+)$")
+TEST_COMPILE_PACKAGES = re.compile(r"^PACKAGES: (?P<packages>[A-Za-z][A-Za-z0-9._ -]*)$")
+# The controller's fail reason (appDebugFailReason): the first compiler error and how many more there were. A test
+# target is in a package under Packages/, which is where the pool's checkout path ends and the repo path starts.
+# The path starts at a boundary (a lookbehind, not a lazy prefix run) and is cut at 400 characters, so a long line costs
+# linear time (PrLogPatternsScale).
+TEST_COMPILE_ERROR = re.compile(r"(?<![^\s:(/])(?P<path>Packages/[^\s:]{1,400}?):(?P<line>\d+):(?P<col>\d+): "
+                                r"error: (?P<message>.+?)(?: \(and (?P<more>\d+) more\))?(?:; https?://\S+)?\)?$")
+# One read of the merge-base's record: a pending one is asked again on the next judgement, never waited on here.
+TEST_COMPILE_WAIT_S = 25
+
+
+def test_compile_error(reason: str) -> dict | None:
+    """The first compiler error of a test-compile fail REASON: {path (repo path), line, col, message, more}, or None."""
+    found = TEST_COMPILE_ERROR.search(reason.strip())
+    if found is None:
+        return None
+    return {"path": found["path"], "line": int(found["line"]), "col": int(found["col"]),
+            "message": found["message"].strip(), "more": int(found["more"] or 0)}
+
+
+def test_compile_head_red(text: str) -> tuple[list[str], dict] | None:
+    """(the plan's packages, the first error) a red fleet/test-compile's failed step TEXT names, or None."""
+    packages, error = None, None
+    for line in lines_of(str(text)):
+        if packages is None and (named := TEST_COMPILE_PACKAGES.match(line)):
+            packages = sorted({x for x in named["packages"].replace(",", " ").split() if x})
+        if error is None and (red := TEST_COMPILE_RED.search(line)):
+            error = test_compile_error(red["reason"])
+    return (packages, error) if packages and error else None
+
+
+def fleet_compile_reader():
+    """fleet_compile_result.py beside this script (the job's own reader), loaded once."""
+    global _FLEET_COMPILE_RESULT
+    if _FLEET_COMPILE_RESULT is None:
+        spec = importlib.util.spec_from_file_location("fleet_compile_result",
+                                                      Path(__file__).with_name("fleet_compile_result.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _FLEET_COMPILE_RESULT = module
+    return _FLEET_COMPILE_RESULT
+
+
+_FLEET_COMPILE_RESULT = None
+
+
+def read_test_compile(repo: str, sha: str, packages: list[str]) -> tuple[str, str]:
+    """(word, reason) of the pool's test-target compile of PACKAGES at SHA (fleet_compile_result.read, no pull request:
+    a base commit), within TEST_COMPILE_WAIT_S; ("none", why) when the reader cannot be loaded."""
+    try:
+        reader = fleet_compile_reader()
+    except (OSError, ImportError, SyntaxError) as why:
+        return "none", f"fleet_compile_result.py could not be loaded ({why})"
+    return reader.read(sha, repo, "", TEST_COMPILE_WAIT_S, TEST_COMPILE_WAIT_S, phase="test-compile",
+                       packages=",".join(packages))
+
+
+def test_compile_base_verdict(repo: str, base: str, sha: str, name: str, workflow_info: dict, text, github,
+                              evidence: "Evidence", read=None) -> tuple[bool, str]:
+    """(True, the audit line) when red fleet/test-compile NAME at SHA (TEXT: its failed step's lines) fails at the
+    merge-base the same way, on a file this PR does not change (the rule above); (False, why not) when the rule has no
+    verdict; raises Refused when it shows the red is the PR's own. READ: read_test_compile (a test's fake)."""
+    if (repo != HOME_REPO or base not in TEST_COMPILE_BASES or name != TEST_COMPILE_JOB
+            or workflow_file(workflow_info) != TEST_COMPILE_WORKFLOW):
+        return False, "not a fleet/test-compile red"
+    if text is None or (head := test_compile_head_red(text)) is None:
+        return False, "its log names no planned package or first compiler error"
+    packages, error = head
+    where = f"{error['path']}:{error['line']}:{error['col']}"
+    merge_base = evidence.merge_base(sha)
+    if not re.fullmatch(r"[0-9a-f]{40}", merge_base or ""):
+        return False, f"no merge-base of {sha[:12]} with {base}"
+    own = changed_in_full(repo, base, sha, github)
+    if own is None:
+        return False, f"its changed files against {base} could not be read in full"
+    if error["path"] in own[0]:
+        raise Refused(f"'{name}': this PR changes {error['path']}, the file that does not compile ({where}: error: "
+                      f"{error['message'][:200]}), so the red is its own")
+    word, why = (read or read_test_compile)(repo, merge_base, packages)
+    if word == "pass":
+        raise Refused(f"'{name}': the merge-base {merge_base[:12]} compiles the test targets of {', '.join(packages)} "
+                      f"on the same pool ({why}), so {where}: error: {error['message'][:200]} is this PR's own")
+    if word != "fail":
+        return False, (f"the pool's compile of {', '.join(packages)} at the merge-base {merge_base[:12]} has no "
+                       f"verdict yet ({word}: {why[:200]}); the read asked for it, so the next check reads it")
+    theirs = test_compile_error(why)
+    if theirs is None:
+        return False, f"the merge-base {merge_base[:12]} fails, but its reason names no compiler error ({why[:200]})"
+    if error["more"] > theirs["more"]:
+        raise Refused(f"'{name}': the head prints {error['more'] + 1} compiler errors and the merge-base "
+                      f"{merge_base[:12]} {theirs['more'] + 1}, so at least one is this PR's own")
+    if (theirs["path"], theirs["line"], theirs["col"], theirs["message"]) != (
+            error["path"], error["line"], error["col"], error["message"]):
+        return False, (f"the merge-base {merge_base[:12]} fails too, but at {theirs['path']}:{theirs['line']}:"
+                       f"{theirs['col']}, not the head's first error {where}")
+    return True, (f"excused '{name}': the base's: its first compiler error ({where}: error: "
+                  f"{error['message'][:200]}) is the merge-base {merge_base[:12]}'s on the same pool and packages "
+                  f"({', '.join(packages)}), {error['more'] + 1} error(s) to its {theirs['more'] + 1}, in a file "
+                  "this PR does not change")
+
+
 def other_pr_peer_verdict(repo: str, base: str, name: str, job: dict, workflow_info: dict, workflow: int,
                           github, seen: dict | None = None) -> tuple[bool, str]:
     """(True, the audit line) for red head JOB (NAME), whose workflow (WORKFLOW, its run WORKFLOW_INFO) has no BASE
@@ -4710,7 +4836,7 @@ def status_job(repo: str, sha: str, name: str, github, base: str | None = None,
     if name == UI_PROOF_STATUS and state in ("failure", "error"):
         description = str(status.get("description") or "no description")
         raise Refused(f"'{name}': {state} at {sha[:12]} ({description[:200]}) is a look's verdict or no look, never a "
-                      "base red: a look at this head clears it (scripts/cmux-next/hot-verify.py look --pr N --record; "
+                      "base red: a look at this head clears it (`cmux-ci hot-verify N --look --record`; "
                       "a look at an older head carries across base merges alone), or a `Visual: none (WHY)` body line "
                       "for a change with no visible output")
     if (name == LINUX_CROSS_STATUS and state in ("failure", "error")
@@ -6511,6 +6637,9 @@ GUARD_WORKFLOWS = {
         "tooling-tests-verdict": "push-only (its `if:`): saves tooling-tests' verdict to the cache "
                                  "(base_red_skip.py record); it checks nothing itself",
         "tooling-tests-fail-fast": _FAIL_FAST,
+        # egress-new-sites: a pull request into feat-cmux-next adds no outbound site outside the egress gate.
+        "egress-new-sites": "judges the outbound sites the change's own diff adds against the merge commit's first "
+                            "parent (egress_new_sites.py), not a declared tree read",
         "tooling-tests-verdict": "push-only: saves tooling-tests' feat-cmux-next verdict for base_red_skip.py (its "
                                  "`if:`); it checks nothing itself",
         # #59643: on a full-ci or ready-to-land label, decides which tier the base merge reruns (head_tier.py).
@@ -6519,6 +6648,9 @@ GUARD_WORKFLOWS = {
         # #56527: actionlint over the merge commit, failing only a finding the change adds against its first parent.
         "workflow-start-lint": "judges the workflow findings the change's own diff adds against the base "
                                "(workflow_start_lint.py), not a declared tree read",
+        # #67012: every pull request head's new outbound sites, against the merge commit's first parent.
+        "egress-new-sites": "judges the outbound sites the change's own diff adds against the merge's first parent "
+                            "(egress_new_sites.py), not a declared tree read",
     },
     "ci-guards.yml": {
         "workflow-guard-submodule-forward-only": "reads the submodules' remote history, not only the tree",
@@ -6651,6 +6783,8 @@ PACKAGE_JOBS = {
                   "schemas/build-identity/",
                   # cmux-wg's smoltcp is the vendored copy ([patch.crates-io] in cmux-next-ios/rust)
                   "cmux-tui/vendor/smoltcp/",
+                  # CmuxDeviceHub's glyph plugin reads the device kinds from the web (#43444)
+                  "webviews/src/ui/deviceGlyphKinds.json",
                   # cmux-mobile-host's tests read the Mac's lane policy to keep the two in step
                   "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/DaemonLanePolicy.swift",
                   # the kit's Swift tests read the shared specs from the repository root at run time
@@ -10990,6 +11124,12 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                 continue
             if (asked := asks_only_rerun(view)) is not None:
                 raise infra(name, job, f"its check could not run and printed only {asked!r}")
+            compiled, why_not_compiled = test_compile_base_verdict(
+                repo, base, sha, name, workflow_info, view_text(view) if isinstance(view, FailedView) else None,
+                github, evidence)
+            if compiled:
+                audit.append(why_not_compiled)  # a test-target compile red the merge-base has (test_compile_base_verdict)
+                continue
             shared, why_not = other_pr_setup_verdict(repo, base, name, job, got, workflow_info, workflow, github,
                                                      run_reads, evidence)
             if shared:
@@ -11012,7 +11152,9 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                           f"and its tip suite runs)" + (f": {dispatch}" if dispatch else "")
                           + (f"; nor on its push branches ({', '.join(searched)})" if searched else "")
                           + f"; not a setup red other PRs share: {why_not}"
-                          + f"; not the workflow's red on other PRs: {why_not_peers}")
+                          + f"; not the workflow's red on other PRs: {why_not_peers}"
+                          + (f"; not a merge-base test-compile red: {why_not_compiled}"
+                             if why_not_compiled != "not a fleet/test-compile red" else ""))
         if name == GUARD_GROUP_JOB:
             audit.append(guard_group(repo, base, name, job, view, base_run, base_job, github, sha, run_reads))
             continue
