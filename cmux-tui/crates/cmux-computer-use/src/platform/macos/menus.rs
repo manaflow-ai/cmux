@@ -898,15 +898,13 @@ impl MacDesktop {
     }
 
     /// Records the menu left open for `t`'s window and reports its items.
-    #[allow(clippy::too_many_arguments)]
     fn leave_open(
         &self,
         t: &Target,
         menu: Ax,
         windows: Vec<u32>,
         all: Vec<Item>,
-        (keyboard_held, nested_hidden): (bool, bool),
-        names_ready: bool,
+        (keyboard_held, nested_hidden, names_ready): (bool, bool, bool),
         route: &str,
     ) -> ActionOutcome {
         let hidden = all.iter().filter(|i| i.denied).count();
@@ -1008,7 +1006,7 @@ impl MacDesktop {
             return Ok(out);
         }
         let mut out =
-            self.leave_open(t, menu, windows, all, (held, nested_hidden), names_ready, route);
+            self.leave_open(t, menu, windows, all, (held, nested_hidden, names_ready), route);
         if let Some(report) = out.menu.as_mut() {
             report.keyboard = keyboard;
         }
