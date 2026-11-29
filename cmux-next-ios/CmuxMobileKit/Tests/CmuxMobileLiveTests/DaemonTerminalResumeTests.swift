@@ -174,7 +174,11 @@ private final class ResumingDaemon: @unchecked Sendable {
         #expect(session.historyRowsOmitted == 0)
         #expect(text(events).hasSuffix(ResumingDaemon.tail + ResumingDaemon.missed), "the return sent only the missed bytes")
         #expect(text(events).components(separatedBy: "\u{1B}c").count == 3, "two replays: the screen and the history, none on the return")
-        #expect(!events.contains { if case .connection(let state) = $0 { !state.isAttached } else { false } })
+        // `start` names the first state ("connecting"); once attached, the
+        // prefetch and the return to live never take the screen off it.
+        let states = events.compactMap { (event) -> TerminalConnectionState? in if case .connection(let state) = event { state } else { nil } }
+        let live = try #require(states.firstIndex { $0.isAttached }, "the first attach reached the screen")
+        #expect(states[live...].allSatisfy { $0.isAttached }, "the screen never left: \(states[live...])")
     }
 
     /// A daemon without a byte resume could not bring the stream back cheaply:
