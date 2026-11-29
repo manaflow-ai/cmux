@@ -3249,6 +3249,12 @@ def evaluate(expression: str, context: dict):
     run was not cancelled). A context name the test does not set reads as '' (unset).
     """
     text = expression.strip()
+    # A value of several `${{ }}` pieces (the concurrency group's ready_for_review suffix) is their strings joined,
+    # with any literal text between them, as GitHub renders it.
+    pieces = re.split(r"\$\{\{(.*?)\}\}", text)
+    if len(pieces) > 3 or len(pieces) == 3 and (pieces[0] or pieces[2]):
+        return "".join(str(evaluate("${{" + piece + "}}", context)) if index % 2 else piece
+                       for index, piece in enumerate(pieces))
     if text.startswith("${{"):
         text = text[3:].rsplit("}}", 1)[0]
     text = text.replace("!cancelled()", "True")
@@ -5218,6 +5224,49 @@ class SwiftPmFetchesStepAroundADeadProxy(unittest.TestCase):
         self.assertIn("github-egress-direct.sh", script)
         self.assertIn("github_egress_probe", script)
         self.assertIn('github_egress_retry_direct "$log"', script)
+
+
+class NetemJobsAskForTheNetemCap(unittest.TestCase):
+    """A job on our Linux labels whose steps need tc netem asks for `cmux-has-netem`: cmux-linux and
+    cmux-fleet-linux-x64 also start on Freestyle fsr-* VMs, whose kernel has no sch_netem (note-206). The
+    screen-share drop gate asked for bare cmux-linux and failed on every fsr-* start (runs 46199228282,
+    46208978674: `tc qdisc replace ... netem` exit 2) while its pool runs passed. A step that applies netem
+    only when the kernel has it (`if sudo tc qdisc ...`, `|| true`) does not need the cap."""
+
+    NETEM_SCRIPTS = ("screen-share-netem.py",)
+
+    def needs_netem(self, code: str) -> bool:
+        if any(f"/{name}" in code or code.startswith(name) for name in self.NETEM_SCRIPTS):
+            return True
+        if re.search(r"\btc qdisc (add|replace|change)\b.*\bnetem\b", code):
+            return not (re.match(r"\s*(if|elif|until|while)\b", code) or "|| true" in code or "|| :" in code)
+        return False
+
+    def test_every_netem_job_on_our_linux_labels_asks_for_the_cap(self):
+        missing = []
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            try:
+                jobs = (load_yaml(path.read_text(encoding="utf-8")) or {}).get("jobs") or {}
+            except yaml.YAMLError:
+                continue
+            for job_id, job in jobs.items():
+                if not isinstance(job, dict):
+                    continue
+                runs_on = str(job.get("runs-on") or "")
+                if not re.search(r"cmux-(linux|fleet-linux-x64)\b", runs_on) or "cmux-has-netem" in runs_on:
+                    continue
+                for step in job.get("steps") or []:
+                    lines = [line.split("#", 1)[0] for line in step_run(step).splitlines()]
+                    if any(self.needs_netem(code) for code in lines if "summary" not in code):
+                        missing.append(f"{path.name}#{job_id}")
+                        break
+        self.assertEqual([], missing)
+
+    def test_the_rule_reads_strict_and_tolerant_netem(self):
+        self.assertTrue(self.needs_netem('sudo -E python3 cmux-tui/crates/cmux-rd-host/scripts/screen-share-netem.py "$BIN" \\'))
+        self.assertTrue(self.needs_netem("sudo tc qdisc replace dev eth0 root netem delay 50ms"))
+        self.assertFalse(self.needs_netem('if sudo tc qdisc replace dev "$dev" root netem delay 150ms; then'))
+        self.assertFalse(self.needs_netem("sudo tc qdisc add dev eth0 root netem loss 1% || true"))
 
 
 if __name__ == "__main__":

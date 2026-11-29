@@ -220,9 +220,10 @@ async fn fork_before_retry_after_lost_reply_and_restart_reuses_configured_child(
         selections(parent.config_options.as_deref())
     );
     assert!(!child.session_env.contains_key("FORK_PARENT_ONLY"));
-    // A fork opens under its parent's title with the fork mark (#52615), not untitled.
-    assert_eq!(child.title.as_deref(), Some("parent title (fork)"));
-    assert_eq!(child.title_source.as_deref(), Some("inherited"));
+    // A fork keeps the name its chat showed (titles.rs `KEPT`): not untitled (#52615), and no fork mark.
+    // The chat's readable name `before-source` named its tab, over its title.
+    assert_eq!(child.title.as_deref(), Some("before-source"));
+    assert_eq!(child.title_source.as_deref(), Some("kept"));
     assert!(child.previous_agent_session_ids.is_empty());
     assert_eq!(hub.sessions().len(), 2);
     hub.shutdown_all().await;

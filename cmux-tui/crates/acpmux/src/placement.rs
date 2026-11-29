@@ -1070,11 +1070,16 @@ pub fn place_demoting(
             "refused": w.refused,
             // Refused only for room, load or swap: it may still take work (`overloaded`).
             "load": w.load,
+            // Its placement cost in dollars (RFD 0182 B7, `placement_cost.rs`); not yet ordered by.
+            "cost": cost::host_cost(registry, &w.name, w.local, work),
             // Its remote chain's recent refusal: it goes after every other host (`place_demoting`).
             "demoted": w.demoted,
         })).collect::<Vec<_>>(),
     })
 }
+
+#[path = "placement_cost.rs"]
+mod cost;
 
 #[cfg(test)]
 #[path = "placement_tests.rs"]
