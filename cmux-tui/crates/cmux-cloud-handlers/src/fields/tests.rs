@@ -476,3 +476,20 @@ fn a_listed_machine_whose_create_retries_carries_its_pending_error() {
     assert_eq!(fields["machines"][0]["error"], Value::Null);
     assert!(fields["machines"][1].get("pending_error").is_none());
 }
+
+/// Production 2026-11-29 (cmux `cloud-chat-proof`, run 46245954782): the CLI's fresh-machine bound read a running
+/// machine at 90 s and could not tell a linked one coming up from the 11-17 hang, so the row says whether it is linked.
+#[test]
+fn a_listed_machine_says_whether_the_apps_link_to_it_holds() {
+    let list: MachineList = serde_json::from_value(json!({
+        "loaded": true, "signedIn": true,
+        "machines": [{"machineId": "vm-1", "title": "up", "status": "running", "linked": true},
+                     {"machineId": "vm-2", "title": "hung", "status": "running", "linked": false},
+                     {"machineId": "vm-3", "title": "old", "status": "running"}],
+    }))
+    .unwrap();
+    let fields = machine_list(&list);
+    assert_eq!(fields["machines"][0]["linked"], json!(true));
+    assert_eq!(fields["machines"][1]["linked"], json!(false));
+    assert!(fields["machines"][2].get("linked").is_none());
+}
