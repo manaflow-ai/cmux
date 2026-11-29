@@ -54,6 +54,8 @@ pub(crate) struct Shared {
     screens: Mutex<Option<Vec<HubScreen>>>,
     /// The share approval nonces this daemon took (`approval.rs`): each tap admits once.
     seen_approvals: Mutex<HashSet<String>>,
+    /// The device-list reads: one at a time, the newest list wins (`hub_read::DeviceReads`).
+    device_reads: Mutex<super::hub_read::DeviceReads>,
 }
 
 /// One of the device hub's records other than this device's: a machine's screen host.
@@ -136,6 +138,7 @@ impl Shared {
             devices: Mutex::new(HashMap::new()),
             screens: Mutex::new(None),
             seen_approvals: Mutex::new(HashSet::new()),
+            device_reads: Mutex::new(super::hub_read::DeviceReads::default()),
         })
     }
 
@@ -148,6 +151,14 @@ impl Shared {
 
     pub(crate) fn hub(&self) -> Arc<Hub> {
         lock(&self.hub).clone()
+    }
+
+    /// Runs `f` on the device-list reads' state.
+    pub(crate) fn with_device_reads<T>(
+        &self,
+        f: impl FnOnce(&mut super::hub_read::DeviceReads) -> T,
+    ) -> T {
+        f(&mut lock(&self.device_reads))
     }
 
     /// A new hub client: the device registered as new after the hub refused the old one.
