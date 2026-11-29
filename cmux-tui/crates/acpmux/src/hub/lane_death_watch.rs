@@ -63,7 +63,9 @@ impl Hub {
         self.scope.spawn_until_cancelled("lane-death-watch", async move {
             let mut every = tokio::time::interval(TICK);
             every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            let mut watch = Watch::new(if intensity_on() { MAX_DEATHS } else { 0 });
+            // A machine is down for this daemon from its start, not from a cached `lastSeen`.
+            let mut watch = Watch::new(if intensity_on() { MAX_DEATHS } else { 0 })
+                .born_at(crate::store::now_ms());
             loop {
                 every.tick().await;
                 let Some(hub) = weak.upgrade() else { break };
@@ -94,6 +96,16 @@ impl Hub {
             |p| local.contains_key(p),
             |host| self.peer_by_name(host).is_some_and(|peer| peer.idle_parked()),
         );
+        if let Some((down, held)) = watch.outage_began() {
+            tracing::warn!(
+                down,
+                held,
+                min = crate::lane_death_watch::OUTAGE_MIN_HOSTS,
+                "lane-death-outage: {down} of {held} machines read down at once; these are this \
+                 daemon's own links, not that many dead machines, so no lane death is told until \
+                 fewer are"
+            );
+        }
         for n in notices.iter().filter(|n| n.deaths >= MAX_DEATHS) {
             tracing::warn!(lane = %n.key, host = %n.host, parent = %n.parent, deaths = n.deaths,
                 window_min = WINDOW_MS / 60_000, max = MAX_DEATHS, handed_over = intensity_on(),

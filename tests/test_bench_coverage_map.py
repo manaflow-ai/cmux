@@ -47,7 +47,7 @@ REQUIRED_RISKY = (
 
 # A bench suite, not a helper: `…Bench`, `…BenchTests`, `…Benchmark`, `…BenchmarkTests`, `…BenchParse`,
 # `…Bench…UITests`, `…PerformanceTests`. `BenchError`, `BenchHost` and `WorkspaceBenchmarkDaemon` are not.
-SUITE_NAME = re.compile(r"^\w+Bench(?:mark)?(?:Tests|UITests|Parse)?$|^\w+Bench\w+UITests$|^\w+PerformanceTests$")
+SUITE_NAME = re.compile(r"^\w+Bench(?:mark)?(?:Tests|UITests|Parse)?$|^\w+Bench\w+UITests$|^\w+Perf(?:ormance)?Tests$")
 SWIFT_ROOTS = ("Packages", "cmux-next-ios")
 
 
@@ -84,7 +84,7 @@ def tracked(*specs: str) -> list[str]:
 
 def swift_suites() -> dict[str, str]:
     """Bench suite types declared under a `…Tests` folder (git grep: one pass, no file reads in Python)."""
-    out = subprocess.run(["git", "grep", "-o", "-E", r"(struct|class|enum|actor) +[A-Za-z0-9_]*(Bench|PerformanceTests)[A-Za-z0-9_]*",
+    out = subprocess.run(["git", "grep", "-o", "-E", r"(struct|class|enum|actor) +[A-Za-z0-9_]*(Bench|PerformanceTests|PerfTests)[A-Za-z0-9_]*",
                           "--", *(f"{root}/*Tests/*.swift" for root in SWIFT_ROOTS)],
                          cwd=ROOT, capture_output=True, text=True)
     if out.returncode not in (0, 1):
@@ -126,7 +126,14 @@ class BenchCoverageMapTest(unittest.TestCase):
         missing = {name: path for name, path in found.items() if name not in listed}
         self.assertFalse(missing, "Swift bench suites missing from the map's Swift table")
         pending = {n for line in body.splitlines() if "| pending lane/" in line for n in re.findall(r"^\|\s*`([^`]+)`", line)}
-        gone = sorted(listed - set(found) - pending)
+        # A row whose own file declares its suite is live even when the name escapes the detector's pattern
+        # (WorkspaceCacheSaveBurstPerfTests, a "PerfTests" suite).
+        rows = [line for line in body.splitlines() if line.startswith("|") and not set(line) <= set("|-: ")]
+        pairs = [(n[0], p[0]) for n, p in ((first_cells(r, 0), first_cells(r, 1)) for r in rows) if n and p]
+        declared = {name for name, path in pairs
+                    if (ROOT / path).is_file() and re.search(
+                        rf"\b(?:struct|class|enum|actor) +{re.escape(name)}\b", (ROOT / path).read_text(encoding="utf-8"))}
+        gone = sorted(listed - set(found) - pending - declared)
         self.assertFalse(gone, "the map's Swift table lists suites that no Tests/ folder defines")
         for path in first_cells(body, 1):
             self.assertTrue((ROOT / path).is_file(), f"the Swift table names {path}, which does not exist")
