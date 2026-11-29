@@ -153,7 +153,8 @@ import UiShellShootKit
         try? FileManager.default.removeItem(at: output)
         _ = NSApplication.shared
         #expect(!UiShellShoot.themeColors(in: UiShellShoot.repoThemes).isEmpty)
-        let receipt = try UiShellShoot.run(UiShellShootOptions(output: output, themes: UiShellShoot.repoThemes))
+        let receipt = try UiShellShoot.run(UiShellShootOptions(output: output, themes: UiShellShoot.repoThemes,
+                                                               appearances: [.light, .dark]))
         for shot in receipt.shots {
             print("ui-shell: \(shot.scene) \(Int(shot.ms)) ms \(shot.files) \(shot.error ?? "")")
             #expect(shot.error == nil, "\(shot.scene): \(shot.error ?? "")")
