@@ -679,11 +679,11 @@ path = "tests/test_ci_no_github_hosted_macos.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_no_github_token_polling.py"
+path = "tests/test_ci_no_github_token_own_run_reads.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_no_github_token_own_run_reads.py"
+path = "tests/test_ci_no_github_token_polling.py"
 lane = "linux-guard"
 
 [[test]]
