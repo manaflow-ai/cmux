@@ -48,6 +48,8 @@ pub mod autocloud_enroll;
 pub mod beads;
 pub mod bg_hook;
 pub mod bg_run;
+#[cfg(unix)]
+pub mod bg_supervisor;
 #[path = "cli/bounded_child.rs"]
 pub(crate) mod bounded_child;
 pub mod build_info;
