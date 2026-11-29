@@ -324,6 +324,10 @@
       "kind": "publish",
       "why": "records the rivals head-to-head on the bench Mac from the base and publishes the page to R2 (rivals/v1); a measurement, not a verdict on a change"
     },
+    "vmd-snapshot-store.yml": {
+      "kind": "publish",
+      "why": "provisions the cmux-vmd snapshot store R2 bucket and checks it from the base"
+    },
     "vault-edge-e2e.yml": {
       "kind": "publish",
       "why": "an end-to-end probe of live vault edge grants on a real Cloud VM; the push only registers it for dispatch"
