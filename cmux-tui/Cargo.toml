@@ -260,6 +260,7 @@ members = [
     # [workspace.dependencies] cover the Mac and the iPhone. The crates stay where they are
     # and name this workspace with package.workspace; the iPhone build settings are
     # [profile.ios-release].
+    "../cmux-next-ios/rust",
     "../cmux-next-ios/rust/crates/cmux-mobile-api",
     "../cmux-next-ios/rust/crates/cmux-mobile-auto",
     "../cmux-next-ios/rust/crates/cmux-mobile-host",

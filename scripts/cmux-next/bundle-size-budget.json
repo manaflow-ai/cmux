@@ -104,7 +104,7 @@
         ]
       },
       {
-        "lockfile": "cmux-next-ios/rust/Cargo.lock",
+        "lockfile": "cmux-tui/Cargo.lock",
         "roots": [
           "cmux-mobile-host"
         ]

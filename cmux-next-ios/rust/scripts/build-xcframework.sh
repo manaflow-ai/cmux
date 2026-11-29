@@ -12,8 +12,11 @@
 #           linkerSettings: [.linkedFramework("Security"), .linkedFramework("SystemConfiguration"),
 #                            .linkedFramework("CFNetwork")]),
 #
+# The crates are members of the cmux-tui Cargo workspace (RFD 0240): one Cargo.lock, cmux-tui/Cargo.lock,
+# and the build settings are its [profile.ios-release] (no LTO, opt-level 3).
+#
 # Environment: JOBS (default 6), IPHONEOS_DEPLOYMENT_TARGET (default 17.0), CARGO_TARGET_DIR
-# (default rust/target; the CI step passes a warm per-worker dir, scripts/ci/ios_ffi_cache.py build),
+# (default cmux-tui/target; the CI step passes a warm per-worker dir, scripts/ci/ios_ffi_cache.py build),
 # DEVELOPER_DIR (default /Applications/Xcode.app/Contents/Developer; the
 # selected command line tools have no iOS SDK). SKIP_VERIFY=1 skips the
 # Swift typecheck and simulator link check.
@@ -21,17 +24,18 @@ set -euo pipefail
 
 rust_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cmux_mobile_dir="$(cd "$rust_dir/.." && pwd)"
+tui_dir="$(cd "$rust_dir/../../cmux-tui" && pwd)"
+profile=ios-release
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}"
-# Thin LTO would leave LLVM bitcode that Apple's ld may not read.
-export CARGO_PROFILE_RELEASE_LTO=off
+# --profile ios-release sets lto = "off": thin LTO would leave LLVM bitcode that Apple's ld may not read.
 jobs="${JOBS:-6}"
-target_dir="${CARGO_TARGET_DIR:-$rust_dir/target}"
+target_dir="${CARGO_TARGET_DIR:-$tui_dir/target}"
 name=CmuxMobileLinkFFIFFI
 lib=libcmux_mobile_link_ffi.a
 targets=(aarch64-apple-ios aarch64-apple-ios-sim)
 
-cd "$rust_dir"
+cd "$tui_dir"
 installed="$(rustup target list --installed)"
 for target in "${targets[@]}"; do
   grep -qx "$target" <<<"$installed" || rustup target add "$target"
@@ -40,7 +44,7 @@ done
 # webrtc-util depends on nix 0.26, whose Apple system-control socket code
 # names libc items (sockaddr_ctl, AF_SYS_CONTROL, SYSPROTO_*) that current libc
 # no longer exports for iOS. For the iOS builds only, patch nix with a copy
-# that defines them itself (the Darwin values). The checked-in Cargo.lock is
+# that defines them itself (the Darwin values). The checked-in cmux-tui/Cargo.lock is
 # restored afterwards; host builds and tests use stock nix. A run killed before
 # that restore (a CI step timeout) leaves the patched lock: put it back first.
 bash "$rust_dir/scripts/restore-ios-patch-lock.sh"
@@ -95,10 +99,10 @@ fi
 # The saved lock lives in this checkout's own target/ (not the shared CARGO_TARGET_DIR) and
 # exists only while the lock is patched; restore-ios-patch-lock.sh reads a leftover one as a
 # killed run's.
-lock_orig="$rust_dir/target/ios-patches/Cargo.lock.orig"
+lock_orig="$tui_dir/target/ios-patches/Cargo.lock.orig"
 mkdir -p "$(dirname "$lock_orig")"
 cp Cargo.lock "$lock_orig"
-restore_lock() { cp "$lock_orig" "$rust_dir/Cargo.lock"; rm -f "$lock_orig"; }
+restore_lock() { cp "$lock_orig" "$tui_dir/Cargo.lock"; rm -f "$lock_orig"; }
 trap restore_lock EXIT
 # An untrapped signal ends bash without its EXIT trap: exit through it instead.
 trap 'exit 129' HUP
@@ -107,8 +111,8 @@ trap 'exit 143' TERM
 ios_patch=(--config "patch.crates-io.nix.path=\"$patched\"")
 
 for target in "${targets[@]}"; do
-  cargo build --release -j "$jobs" -p cmux-mobile-link-ffi --lib --target "$target" "${ios_patch[@]}"
-  exported="$(nm -g "$target_dir/$target/release/$lib" 2>/dev/null | grep -c ' T _uniffi_cmux_mobile_link_ffi_' || true)"
+  cargo build --profile "$profile" -j "$jobs" -p cmux-mobile-link-ffi --lib --target "$target" "${ios_patch[@]}"
+  exported="$(nm -g "$target_dir/$target/$profile/$lib" 2>/dev/null | grep -c ' T _uniffi_cmux_mobile_link_ffi_' || true)"
   echo "$target: $exported exported uniffi symbols"
   [[ "$exported" -gt 0 ]] || { echo "error: $lib for $target exports no uniffi symbols" >&2; exit 1; }
 done
@@ -117,17 +121,17 @@ restore_lock
 trap - EXIT HUP INT TERM
 
 # Bindings come from the host library (uniffi library mode).
-cargo build --release -j "$jobs" -p cmux-mobile-link-ffi --lib
+cargo build --profile "$profile" -j "$jobs" -p cmux-mobile-link-ffi --lib
 gen="$(mktemp -d)"
 trap 'rm -rf "$gen"' EXIT
-cargo run --release -j "$jobs" -p cmux-mobile-link-ffi --features bindgen --bin uniffi-bindgen -- \
-  generate --library "$target_dir/release/libcmux_mobile_link_ffi.dylib" --language swift --out-dir "$gen"
+cargo run --profile "$profile" -j "$jobs" -p cmux-mobile-link-ffi --features bindgen --bin uniffi-bindgen -- \
+  generate --library "$target_dir/$profile/libcmux_mobile_link_ffi.dylib" --language swift --out-dir "$gen"
 
 sources="$cmux_mobile_dir/CmuxMobileKit/Sources/CmuxMobileLinkFFI"
 mkdir -p "$sources"
 cp "$gen/CmuxMobileLinkFFI.swift" "$sources/CmuxMobileLinkFFI.swift"
 
-version="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/cmux-mobile-link-ffi/Cargo.toml | head -1)"
+version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$rust_dir/crates/cmux-mobile-link-ffi/Cargo.toml" | head -1)"
 frameworks="$cmux_mobile_dir/CmuxMobileKit/Frameworks"
 xcf="$frameworks/CmuxMobileLinkFFI.xcframework"
 rm -rf "$xcf"
@@ -137,7 +141,7 @@ add_slice() {
   local slice="$1" supported="$2" variant="$3" target="$4"
   local fw="$xcf/$slice/$name.framework"
   mkdir -p "$fw/Headers" "$fw/Modules"
-  cp "$target_dir/$target/release/$lib" "$fw/$name"
+  cp "$target_dir/$target/$profile/$lib" "$fw/$name"
   cp "$gen/$name.h" "$fw/Headers/"
   printf 'framework module %s {\n    umbrella header "%s.h"\n    export *\n    module * { export * }\n}\n' \
     "$name" "$name" > "$fw/Modules/module.modulemap"

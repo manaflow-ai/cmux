@@ -3127,6 +3127,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-phone-workspace"
+version = "0.0.0"
+
+[[package]]
 name = "cmux-place-cost"
 version = "0.1.0"
 dependencies = [

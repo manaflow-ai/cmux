@@ -226,7 +226,7 @@ jobs:
           workspaces: cmux-next-ios/rust
           # The lockfile and toolchain name the entry: with the environment hash off, a bare key never changed, so the
           # first save was restored forever and its stale third-party crates rebuilt on every run (2026-11-24).
-          key: ios-reliability-matrix-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-next-ios/rust/Cargo.lock', '.cargo/config.toml') }}
+          key: ios-reliability-matrix-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
 
       - name: cargo test (cmux-next-ios/rust workspace, matrix cells included)
         working-directory: cmux-next-ios/rust
@@ -237,7 +237,7 @@ jobs:
           # matrix cells time themselves, so they run one at a time, in
           # release (the app's host and the phone's FFI ship optimized).
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          { cargo test --locked --workspace --no-fail-fast ;
+          { cargo test --locked -p cmux-mobile-api -p cmux-mobile-auto -p cmux-mobile-host -p cmux-mobile-link -p cmux-mobile-link-ffi -p cmux-mobile-tailnet -p cmux-region-pick --no-fail-fast ;
             cargo test --release --locked -p cmux-mobile-host --test reliability_matrix --no-fail-fast -- --ignored --nocapture --test-threads=1 ; } \
             2>&1 | tee "$RUNNER_TEMP/matrix/rust.log" || true
 
@@ -331,7 +331,7 @@ jobs:
           workspaces: cmux-next-ios/rust
           # The lockfile and toolchain name the entry: with the environment hash off, a bare key never changed, so the
           # first save was restored forever and its stale third-party crates rebuilt on every run (2026-11-24).
-          key: ios-reliability-matrix-apple-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-next-ios/rust/Cargo.lock', '.cargo/config.toml') }}
+          key: ios-reliability-matrix-apple-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
 
       - name: Build CmuxMobileLinkFFI.xcframework
         if: steps.ffi.outputs.cache-hit != 'true'

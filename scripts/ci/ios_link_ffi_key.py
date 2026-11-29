@@ -8,7 +8,7 @@ slices, generates its Swift bindings, and typechecks them. What it reads, and so
   cmux-tui/crates and cmux-tui/vendor, followed transitively through each Cargo.toml (normal, build and target
   dependencies, a `workspace = true` dependency by its name in the workspace's `[workspace.dependencies]`, and the
   workspace's `[patch]`); dev-dependencies are not built and stay out, and so do a workspace's other members;
-- the building workspace's (cmux-next-ios/rust) Cargo.toml, Cargo.lock and .cargo/config.toml, and every other
+- the building workspace's (cmux-tui, RFD 0240) Cargo.toml, Cargo.lock and .cargo/config.toml, and every other
   root's Cargo.toml (inherited fields), as files, not a root's whole tree;
 - the pinned Rust toolchain (cmux-tui/rust-toolchain.toml), the build script itself, and the checked-in bindings
   (the workflow's drift check compares the generated ones with them, so a hit means that check passed too).
@@ -67,8 +67,13 @@ def dep_tables(doc: dict) -> list[dict]:
 
 
 def workspace_root(ref: str, directory: str) -> str | None:
-    """The nearest directory at or above DIRECTORY whose Cargo.toml has a [workspace] table."""
+    """The workspace root of DIRECTORY: the one its [package] names, else the nearest directory above whose Cargo.toml has a [workspace] table."""
     here = directory
+    own = manifest(ref, directory)
+    named = ((own or {}).get("package") or {}).get("workspace")
+    if isinstance(named, str):
+        # `workspace = "DIR"` in [package]: the phone crates are members of cmux-tui's workspace (RFD 0240).
+        return posixpath.normpath(posixpath.join(directory, named))
     while True:
         doc = manifest(ref, here)
         if doc is not None and "workspace" in doc:
