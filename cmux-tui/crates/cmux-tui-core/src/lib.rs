@@ -69,6 +69,8 @@ pub mod history_search;
 /// `language_packs.ensure`: the app's languages, downloaded on first use.
 pub(crate) mod language_packs;
 #[cfg(unix)]
+pub mod live_sync;
+#[cfg(unix)]
 pub mod projection;
 #[cfg(unix)]
 pub mod projection_ns;
@@ -85,6 +87,7 @@ mod journal_kernel;
 mod journal_plugin;
 mod journal_reducers;
 pub mod launch_credential;
+mod launch_snapshot_flush;
 use cmux_tui_util::machine_name;
 mod model;
 mod mux;
