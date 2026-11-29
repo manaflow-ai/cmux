@@ -4460,11 +4460,32 @@
     "CreatedBy": {
       "description": "Who created a session (`hub/created_by.rs`), the shape cmux-tui's\n`workspace.create {created_by}` takes.",
       "properties": {
+        "host": {
+          "description": "The machine that decided it (its short host name): this daemon's for a create here, the\nforwarding daemon's for one a peer stamped, so a hub listing names where a remote row's\nlauncher ran.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "kind": {
           "$ref": "#/types/CreatorKind"
         },
+        "launcher": {
+          "description": "For `script`: the program that ran the create, as this machine's kernel shows it\n(`sender_program::launcher`: a script's file, a plain executable, or the boundary it\nstarted under such as `cron` or `claude`). Provenance only, never a proof.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "session": {
           "description": "The acpmux session whose agent created it; only for `agent`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "description": "For `script`: `ssh` when the create's process chain came in over ssh (an `sshd` above\nit), else absent (`sender_program::launcher`). The router's workaround ledger (RFD 0220\nB6) counts bypasses per launcher by it.",
           "type": [
             "string",
             "null"
