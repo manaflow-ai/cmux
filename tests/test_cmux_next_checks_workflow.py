@@ -2775,7 +2775,9 @@ class FastTierStartsWarm(unittest.TestCase):
         # cascade fills it first, so a seed pinned there sat queued (run 39351410275).
         self.assertEqual(pools["blacksmith"]["runner"], "blacksmith-6vcpu-macos-26")
         # blacksmith-root2: the same seed at the owned minis' second seed root's path (owned_spm_scratch).
-        self.assertEqual(set(pools), {"blacksmith", "blacksmith-root2"}, "no GitHub-hosted seed pool")
+        self.assertEqual(set(pools), {"blacksmith", "blacksmith-root2", "blacksmith-root3"}, "no GitHub-hosted seed pool")
+        self.assertEqual(pools["blacksmith-root3"]["workspace"], "/Users/runner/_work/cmux-3/cmux")
+        self.assertEqual(pools["blacksmith-root3"]["runner"], "blacksmith-6vcpu-macos-26")
         self.assertEqual(pools["blacksmith"]["workspace"], "/Users/runner/_work/cmux/cmux")
         self.assertEqual(pools["blacksmith-root2"]["workspace"], "/Users/runner/_work/cmux-2/cmux")
         self.assertEqual(pools["blacksmith-root2"]["runner"], "blacksmith-6vcpu-macos-26")
