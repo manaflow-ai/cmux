@@ -749,14 +749,16 @@ test("Return with the command menu closed sends the typed /word", async () => {
 // mark the row chosen, else Return sent the half-typed prompt.
 test("Return picks the $ row the arrows chose instead of sending the half-typed prompt", async () => {
   const commands = [
-    { name: "browser-use", insert: "@browser-use ", description: "Browser use", source: "extension" as const },
+    // A skill: since #65999 the `/` and `$` menus list no tool rows (those come after `@`).
+    { name: "browser-notes", description: "Browser notes", source: "skill" as const },
   ];
   const { field, sent } = await composer(chat({ commands }), "open it with $brow");
   expect(host.querySelector("#acpmux-slash-menu")).not.toBeNull();
   await dispatch(field, key({ key: "ArrowDown" }));
   const proceeded = await dispatch(field, key({ key: "Enter", keyCode: 13 }));
   expect({ sent, proceeded }).toEqual({ sent: [], proceeded: false });
-  expect(field.textContent).toContain("@browser-use");
+  expect(field.textContent).toContain("browser-notes");
+  expect(field.textContent).not.toContain("$brow ");
 });
 
 test("Shift-Return adds a line and sends nothing", async () => {
