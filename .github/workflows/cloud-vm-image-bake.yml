@@ -308,7 +308,7 @@ jobs:
           git rm -r -q --ignore-unmatch -- "${payload[@]}"
           present=()
           for p in "${payload[@]}"; do git cat-file -e "$HEAD_SHA:$p" 2>/dev/null && present+=("$p"); done
-          [ "${#present[@]}" -eq 0 ] || git checkout "$HEAD_SHA" -- "${present[@]}"
+          [ "${#present[@]}" -eq 0 ] || git checkout "$HEAD_SHA" -- ${present[@]+"${present[@]}"}
           git -c user.name=cmux-image-canary -c user.email=image-canary@invalid commit -q --allow-empty \
             -m "image canary: PR #$PR payload at $HEAD_SHA"
           {
