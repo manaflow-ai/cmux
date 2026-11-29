@@ -135,8 +135,17 @@ final class FeedArrivalShiftUITests: XCTestCase {
                 Thread.sleep(forTimeInterval: 1.2)
             }
         case .fingerResting:
-            // Down and still for 8 s: the touch is held, the offset does not move.
-            list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 8)
+            // Down and still for 8 s on an event row's avatar, where neither a hold nor a lift acts: no
+            // text to select (InPlaceTextSelection begins only over a label), no link (its menu), and the
+            // header's tap, which opens the row, starts 68 pt in. Rows move only up and down, so a row
+            // moving under the finger never brings the header or the body (whose tap opens the row) under
+            // it. At the list's middle the hold landed on body text: where the reader moved under the
+            // finger the hold failed, the lift was a tap on the body, and the row opened (base 41e1c138,
+            // mutant 7ca1839f: the Feed left the screen and the reading with it).
+            guard let avatar = Self.restingPoint(app, list) else {
+                return XCTFail("\(which.rawValue) [\(load)]: setup: no event row's avatar on screen to rest the finger on")
+            }
+            avatar.press(forDuration: 8)
         case .restAfterFling:
             // Slow flings, each left to come to rest: the probe adds a row when the deceleration slows
             // under half a point a frame, so the pill's count rises while the list looks at rest.
@@ -197,7 +206,13 @@ final class FeedArrivalShiftUITests: XCTestCase {
         }
         // At rest: what waited applies (FEED-15), and the measure sees it.
         Thread.sleep(forTimeInterval: 3)
-        XCTAssertTrue(list.exists, "\(which.rawValue) [\(load)]: the Feed list left the screen during the case")
+        // The case's gestures never leave the Feed: if they did, the reading went with it, and that is the
+        // harness failing, never the reader moving (a setup failure, named as one, with what shows instead).
+        guard list.exists, app.navigationBars["Feed"].exists else {
+            let bars = app.navigationBars.allElementsBoundByIndex.map { $0.identifier.isEmpty ? $0.label : $0.identifier }
+            return XCTFail("\(which.rawValue) [\(load)]: setup: the case left the Feed, so nothing was measured (navigation bars \(bars), "
+                + "\(app.menus.count) menus, \(app.alerts.count) alerts, Feed list shown: \(list.exists))")
+        }
         let reading = list.label
         let note = XCTAttachment(string: "\(which.rawValue), load \(load) (\(liveHz) changes/s): \(reading)")
         note.name = "feed15-\(load)-\(String(describing: which))"
@@ -233,6 +248,25 @@ final class FeedArrivalShiftUITests: XCTestCase {
         }
         XCTAssertTrue(maxShift <= 0.5 && shifted == 0,
                       "FEED-15 \(which.rawValue) [\(load)]: the row being read moved \(maxShift) pt in a frame the scroll does not explain, \(Int(shifted)) shifted frames: \(reading)")
+    }
+
+    /// The middle of the avatar of the event row nearest the middle of the screen, (36, 32) in the row
+    /// (FeedRowLayout: a 40 pt avatar 16 pt in and 12 pt down), from one snapshot of the list. Event rows
+    /// only (`feed.row.`): a stack's fold line is a button the whole row wide.
+    @MainActor
+    static func restingPoint(_ app: XCUIApplication, _ list: XCUIElement) -> XCUICoordinate? {
+        guard let tree = try? list.snapshot() else { return nil }
+        let bar = app.navigationBars.firstMatch
+        let tabs = app.tabBars.firstMatch
+        let top = bar.exists ? bar.frame.maxY : tree.frame.minY
+        let bottom = tabs.exists ? tabs.frame.minY : tree.frame.maxY
+        let middle = (top + bottom) / 2
+        let rows = tree.children.filter {
+            $0.elementType == .cell && $0.identifier.hasPrefix("feed.row.") && $0.frame.minY >= top + 8 && $0.frame.minY + 64 <= bottom - 8
+        }
+        guard let row = rows.min(by: { abs($0.frame.minY - middle) < abs($1.frame.minY - middle) }) else { return nil }
+        return list.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: row.frame.minX + 36 - tree.frame.minX, dy: row.frame.minY + 32 - tree.frame.minY))
     }
 
     /// The identifier of a row below the first row on screen whose Show more is on screen, if any,
