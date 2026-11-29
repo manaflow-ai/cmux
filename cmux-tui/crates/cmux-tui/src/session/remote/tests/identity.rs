@@ -212,7 +212,7 @@ fn this_daemons_identify_is_accepted_by_this_client() {
     validate_remote_identity(&json!({
         "app": "cmux-tui",
         "protocol": cmux_tui_core::server::PROTOCOL_VERSION,
-        "min_protocol": cmux_tui_core::server::MIN_CLIENT_PROTOCOL_VERSION,
+        "min_protocol": cmux_tui_core::server::identify_reply::parts::MIN_CLIENT_PROTOCOL_VERSION,
     }))
     .unwrap();
 }
