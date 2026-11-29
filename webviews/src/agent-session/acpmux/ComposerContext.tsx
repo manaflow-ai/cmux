@@ -50,7 +50,9 @@ import {
 } from "./environments";
 import type { PeerLinkDetail } from "./linkState";
 import type { UnavailableGroup } from "./environmentPickerModel";
-import { FolderPopover, isGitHubLocation } from "./FolderPopover";
+import { BranchGlyph } from "./BranchGlyph";
+import { FolderPopover } from "./FolderPopover";
+import { isGitHubLocation } from "./folderRows";
 import { cloudRepositoryPick, cloudSourceFolders, type CloudFolder } from "./sourcePickerModel";
 import { GitHubMark, GitHubGlyph } from "./GitHubIcons";
 import { githubFolderRepo, useGitHubPicker, type GitHubPicker } from "./githubRepos";
@@ -81,7 +83,7 @@ import { machineLoadWarning, type MachineResources } from "./machineResources";
 import { useComposerSettings } from "./composerSettings";
 import { useConnectionQuiet } from "../../ui/lasting";
 import { repickMachine, type RepickMachine } from "./cloudRepick";
-import { CONTEXT_LABELS, splitForMiddleTruncation } from "./composerContextModel";
+import { CONTEXT_LABELS, splitForMiddleTruncation, locationMenuResize } from "./composerContextModel";
 import {
   FOLDER_CHIP_LABELS,
   FOLDERLESS_CLOUD_LABELS,
@@ -93,7 +95,7 @@ import {
   type FolderChipState,
 } from "./folderlessCloud";
 import { chatComputerId, ownMachineName, type ChatPlace, routeOnOwnCloud } from "./chatMachine";
-import { useMachineCard } from "./MachineCard";
+import { useMachineCard } from "./useMachineCard";
 import { AutoIcon } from "./AutoWhere";
 import { AUTO_LOOK } from "./autoWhereModel";
 import { useSameValue } from "./session-info/sameValue";
@@ -1494,14 +1496,7 @@ function BranchPicker({ branch }: { branch: string }) {
         <MenuButton className="acpmux-location-button ui-ghost ui-ghost-sm" label={t("changes.scope.branch")}>
           <LocationFace icon={<BranchIcon />} value={branch} chevron />
         </MenuButton>
-        <MenuPopup
-          side={side}
-          flip={flip}
-          anchor={anchor}
-          className="acpmux-menu acpmux-location-menu"
-          align="end"
-          resize={{ id: "composer.branch" }}
-        >
+        <MenuPopup side={side} flip={flip} anchor={anchor} className="acpmux-menu acpmux-location-menu" align="end">
           <MenuRadioGroup value={branch} onValueChange={() => undefined}>
             <MenuRadioItem value={branch} disabled className="acpmux-menu-item">
               <span className="acpmux-menu-text">
@@ -1515,27 +1510,9 @@ function BranchPicker({ branch }: { branch: string }) {
   );
 }
 
-/// The git-branch glyph Claude and ChatGPT draw for a branch (Leo 2026-11-22: "use the same branch
-/// icon as chatgpt and claude"): a trunk with one branch curving off to a node at its top right.
+/// The composer's branch glyph: the shared ChatGPT/Claude one (BranchGlyph.tsx).
 function BranchIcon() {
-  return (
-    <svg
-      className="acpmux-icon acpmux-location-icon ui-ghost-icon"
-      width={14}
-      height={14}
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.25}
-      strokeLinecap="round"
-      aria-hidden="true"
-    >
-      <path d="M4.5 2.5v8" />
-      <circle cx="11.5" cy="4.5" r="1.75" />
-      <circle cx="4.5" cy="12.25" r="1.75" />
-      <path d="M11.5 6.25a5.25 5.25 0 0 1-5.25 5.25" />
-    </svg>
-  );
+  return <BranchGlyph className="acpmux-icon acpmux-location-icon ui-ghost-icon" size={14} />;
 }
 
 /// The machine a chat runs on: its peer (an SSH or Cloud machine), else its Cloud host, else the page's
@@ -1742,12 +1719,13 @@ function FolderIcon() {
 
 /// The computer chip's icon, in another machine's own color (machineColor); this Mac's stays quiet.
 function ComputerIcon({ name, peer }: { name?: string; peer?: string }) {
-  // The machine's own device glyph once the daemon says what it is (Leo 2026-11-14); this Mac is
-  // the MacBook until then, another machine the laptop it always drew. Only an SSH machine
-  // (`peer`) reads a peer's kind; a Cloud machine keeps the laptop. The box keeps its size.
+  // Another machine draws its own device glyph once its daemon says what it is (Leo 2026-11-14),
+  // else the laptop it always drew. This Mac always draws the MacBook, whatever kind this machine
+  // reports (#65784: "bring back the old icon"). Only an SSH machine (`peer`) reads a peer's kind;
+  // a Cloud machine keeps the laptop. The box keeps its size.
   const local = !name;
-  const reported = useDeviceKind(local ? undefined : (peer ?? ""));
-  const device = local ? (reported ?? "macbook") : reported;
+  const reported = useDeviceKind(local ? "" : (peer ?? ""));
+  const device = local ? "macbook" : reported;
   return (
     <svg
       className={`acpmux-icon acpmux-location-icon ui-ghost-icon${local ? " acpmux-macbook-icon" : ""}${device ? " acpmux-device-icon" : ""}`}
@@ -1827,6 +1805,7 @@ function LocationPicker({
   const [query, setQuery] = useState("");
   const [addingExtra, setAddingExtra] = useState(false);
   const { control, anchor, open, setOpen: setPopoverOpen, side, flip } = useLocationPopover();
+  const resize = locationMenuResize(kind);
   const setOpen = (next: boolean) => {
     if (next && closeOnTrustAsk) return;
     setPopoverOpen(next);
@@ -1921,7 +1900,7 @@ function LocationPicker({
         className="acpmux-menu acpmux-location-menu"
         side={side}
         flip={flip}
-        resize={{ id: "composer.location" }}
+        {...(resize ? { resize } : {})}
       >
         <Combobox
           key={addingExtra ? "extra" : "pick"}

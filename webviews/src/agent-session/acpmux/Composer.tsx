@@ -9,14 +9,14 @@ import { chatPlace } from "./chatMachine";
 import React, {
   useCallback,
   useEffect,
+  useId,
   useImperativeHandle,
+  useInsertionEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
-  useInsertionEffect,
-  useId,
 } from "react";
 import type { ExtraFolderControl } from "./extraFolders";
 import { createPortal, flushSync } from "react-dom";
@@ -31,10 +31,10 @@ import {
   MAX_IMAGE_BYTES,
   placeInline,
   withoutInlineTokens,
-  inlineTokenSpans,
   type ComposerAttachment,
   type DroppedKind,
   type KnownPaths,
+  inlineTokenSpans,
 } from "./attachments";
 import { useReleasedPicks } from "./designSelection";
 import type { SendGesture } from "./heldPrompt";
@@ -56,7 +56,7 @@ import { ownQueue } from "./conversation/queuedMessages";
 import { BuildIcon, PlanIcon, LiveContextRing } from "./ComposerPickers";
 import { type Choice } from "./composerPickerModel";
 import { SendSlotGlyph, SendSlot, StopPulse } from "./composer/SendSlotGlyph";
-import { useStopPresence } from "./composer/turnPresence";
+import { type StopPresence } from "./composer/turnPresence";
 import { SendMenu } from "./composer/SendMenu";
 import { SIDE_COMMAND, sendChoiceForKey, sendMenuChoices, type SendChoice } from "./composer/sendMenuModel";
 import { newSlotMemory, type SlotMemory } from "./composer/sendSlotGlyphModel";
@@ -112,6 +112,7 @@ import { commandWaitsForTurn } from "./cliOnlyCommands";
 import { localCommand, type LocalCommand } from "./localCommands";
 import { HelpSheet } from "./HelpSheet";
 import { SlashMenu } from "./SlashMenu";
+import { slashMenuCommands } from "./toolMentions";
 import {
   cachePersistedDraft,
   draftHistory,
@@ -133,7 +134,12 @@ import {
   restoredPrompt,
   onDraftActionsChanged,
 } from "./composerDraft";
-import { RESTORED_CHAT_EVENT, replacedRestoredDraft, restoredDraft } from "./chatSnapshot/restoredDraft";
+import {
+  RESTORED_CHAT_EVENT,
+  replacedRestoredDraft,
+  restoredDraft,
+  restoredStripSlot,
+} from "./chatSnapshot/restoredDraft";
 import type { MarkdownFieldHandle, MarkdownFieldProps } from "./MarkdownField";
 import { useT } from "./i18n";
 import { sendsHeldForHost } from "./sendWhenReady";
@@ -188,7 +194,8 @@ import { keepSendOrigins, noteSendOrigins } from "./conversation/sendMorph";
 import { playUnpop } from "./conversation/unpopMorph";
 import { sendTucks, tuckContent, tuckSent } from "./conversation/sendTuck";
 import { shouldScrollToBottomAfterSend } from "./sendScrollSetting";
-import { ComposerStatusFoot, statusDotMounts, dotSaysQueuePaused } from "./ComposerStatusDot";
+import { ComposerStatusFoot } from "./ComposerStatusDot";
+import { dotSaysQueuePaused, statusDotMounts } from "./composerStatusDotModel";
 import { peerLink, type PeerLink } from "./peerLink";
 import type { EmojiTrigger } from "./emojiShortcodes";
 import type { MentionTrigger } from "./composer/emojiTokens";
@@ -644,7 +651,7 @@ const noStop = () => {};
 
 /// The chat's snapshot as a relayed composer reads it: its machine and connection, with no turn,
 /// queue, commands, prompt history, suggestion, usage or modes of the chat's.
-export function relayedSnapshot(snapshot: AcpmuxSnapshot): AcpmuxSnapshot {
+function relayedSnapshot(snapshot: AcpmuxSnapshot): AcpmuxSnapshot {
   const {
     sessionId: _session,
     stopping: _stopping,
@@ -1208,6 +1215,8 @@ function ComposerFrame({
     },
     allowImages,
     dropZone: () => composerBox.current?.closest(".acpmux-main") ?? null,
+    // Parked under New Tab (App.tsx `parked`) the card is unseen: New Tab's box takes the drag.
+    dropTarget: () => composerBox.current,
     // A Cloud start is out: the host carries the started chat's text, not its chips, so a file
     // pasted, dropped or picked now is refused with this note rather than lost with this tab.
     refusal: () => attachRefusal ?? (cloudStarting ? t("composer.cloudStartingAttach") : undefined),
@@ -1903,19 +1912,18 @@ function ComposerFrame({
   const facts = usePromptFacts(promptText, recallProbe);
   const recalling = facts.recalling;
   // A `/word` at the prompt's start lists every command; one after a space or line break further
-  // on lists those the agent reads anywhere (slashCommands.ts slashMatches), and opens only on a
-  // match: mid-prompt, `/tmp` with nothing to offer is the person's text, not an empty menu.
+  // on lists those the agent reads anywhere (slashCommands.ts slashMatches). Either opens only on a
+  // match: `/tmp` with nothing to offer is the person's text, not an empty menu.
   const typedSlash = slash !== undefined && !facts.slashDismissed && !recalling ? slash : undefined;
   const query = typedSlash?.query;
-  // The person's saved prompts lead the list (savedPrompts.ts); the prompt colours only the chat's own.
+  // The `/` menu's list, as on the New Tab (slashMenuCommands): the tools only after `@`, the skills
+  // first, A to Z. The person's saved prompts lead it (savedPrompts.ts); the prompt colours only the chat's own.
+  const listed = useMemo(() => slashMenuCommands(commands ?? []), [commands]);
   const slashOpen = typedSlash !== undefined;
   const savedPrompts = useSavedPrompts(slashOpen);
-  const menuCommands = useMemo(
-    () => [...savedPromptCommands(savedPrompts), ...(commands ?? [])],
-    [savedPrompts, commands],
-  );
+  const menuCommands = useMemo(() => [...savedPromptCommands(savedPrompts), ...listed], [savedPrompts, listed]);
   const matches = useMemo(() => (typedSlash ? slashMatches(menuCommands, typedSlash) : []), [menuCommands, typedSlash]);
-  const open = typedSlash !== undefined && (typedSlash.leading || matches.length > 0);
+  const open = typedSlash !== undefined && matches.length > 0;
   const slashNames = useSlashNames(commands);
   // Each opening reads the list again, so a prompt saved in another chat is there.
   useEffect(() => {
@@ -2187,7 +2195,8 @@ function ComposerFrame({
     const isCommand =
       slash !== undefined &&
       (composerCommand(words, snapshot.summary?.harness) !== undefined ||
-        (commands ?? []).some((command) => command.name === slash));
+        // A row that writes its own text (a tool's `@` word, an extension's) is never sent as `/name`.
+        (commands ?? []).some((command) => command.name === slash && !insertsText(command)));
     let placed = isCommand
       ? { text: words, attachments: attachments.map(({ inline: _, ...attachment }) => attachment) }
       : inText;
@@ -2617,10 +2626,9 @@ function ComposerFrame({
   // Whether the slot draws Stop: `running` with hysteresis (composer/turnPresence.ts, the Rust
   // model's copy). A turn shorter than the dwell draws no Stop, a turn's end keeps it a moment, a
   // turn that starts again then pulses it, and no frame shows or hides it for less than the hold.
-  // Only the drawing reads it; Esc, resume and the labels read `running`.
-  const stopPresence = useStopPresence(running, sessionId, lastSent);
-  const stopShown = !shell && stopPresence.shown;
-  const stop = stopShown && facts.empty;
+  // Only the drawing reads it; Esc, resume and the labels read `running`. The send slot owns it
+  // (SendSlot, below): its timer wakes draw the slot alone, never the whole composer, so a
+  // turn's start and end draw the composer once each, as before the hysteresis (#51225).
   const hasDraft = Boolean(!facts.empty || attachments.length || pending.length);
   useEffect(() => onFilled?.(hasDraft), [hasDraft, onFilled]);
   // Esc stops the turn on a double press (escapeStop.ts). The Quick Composer's page-level Esc hides
@@ -2812,7 +2820,8 @@ function ComposerFrame({
     plusDraft.current = undefined;
     if (unrendered) return;
     if (original !== promptRef.current.text) edit(original, original.length);
-    else if (open) promptRef.current.dismiss("slash");
+    // A `/word` with no list yet is dismissed too: a list that arrives later opens no menu over a field out of focus.
+    else if (typedSlash) promptRef.current.dismiss("slash");
     else if (mentionAt) promptRef.current.dismiss("mention");
   };
   // The prompt's context menu, as a text field's (POLISH.md): Undo and Redo, the edit items and
@@ -2933,6 +2942,8 @@ function ComposerFrame({
     session: locationKey,
     queued: ownQueue(snapshot.queue).length > 0,
     stackAbove,
+    // The relaunch copy drew the slot: the live composer keeps it too, so the swap moves nothing.
+    restored: locationSlot.session === undefined && !locationVisible && restoredStripSlot(locationKey),
   });
   // The slot as the last render left it: kept until its session changes (a new object every render).
   if (stripNow.slot.session !== locationSlot.session) setLocationSlot(stripNow.slot);
@@ -3005,32 +3016,33 @@ function ComposerFrame({
   // the first draw or a chat switch (composer/SendSlotGlyph.tsx). The Quick Composer can show both at
   // once, so its glyphs draw at once.
   const morphMemory = onOpenInWindow ? undefined : slotMemory;
-  const stopButton = stopShown ? (
-    <button
-      key="stop"
-      ref={sendButton}
-      type="button"
-      className="acpmux-send acpmux-cancel"
-      data-escape-armed={escapeStop.armed && !stopping ? "" : undefined}
-      data-stopping={stopping ? "" : undefined}
-      // A turn's end keeps Stop a moment (turnPresence.ts): it dims, and pulses if a turn starts again.
-      data-stop-lingering={stopPresence.lingering ? "" : undefined}
-      aria-label={stopLabel}
-      // tooltip-allow: names the icon-only Stop, once armed says to press Esc again, and once sent says it is stopping.
-      title={stopLabel}
-      // Lingering, nothing runs to stop; a turn that starts then makes it live again.
-      onClick={running ? stopTurn : undefined}
-    >
-      {/* The first Esc of the double press keeps the glyph; its color and name say Esc again stops. */}
-      <SendSlotGlyph
-        glyph={stopping ? "stopping" : "stop"}
-        state={stopping ? "stopping" : "stop"}
-        memory={morphMemory}
-        scope={sessionId}
-      />
-      <StopPulse pulses={stopPresence.pulses} />
-    </button>
-  ) : null;
+  const stopButtonFor = (stopPresence: StopPresence) =>
+    !shell && stopPresence.shown ? (
+      <button
+        key="stop"
+        ref={sendButton}
+        type="button"
+        className="acpmux-send acpmux-cancel"
+        data-escape-armed={escapeStop.armed && !stopping ? "" : undefined}
+        data-stopping={stopping ? "" : undefined}
+        // A turn's end keeps Stop a moment (turnPresence.ts): it dims, and pulses if a turn starts again.
+        data-stop-lingering={stopPresence.lingering ? "" : undefined}
+        aria-label={stopLabel}
+        // tooltip-allow: names the icon-only Stop, once armed says to press Esc again, and once sent says it is stopping.
+        title={stopLabel}
+        // Lingering, nothing runs to stop; a turn that starts then makes it live again.
+        onClick={running ? stopTurn : undefined}
+      >
+        {/* The first Esc of the double press keeps the glyph; its color and name say Esc again stops. */}
+        <SendSlotGlyph
+          glyph={stopping ? "stopping" : "stop"}
+          state={stopping ? "stopping" : "stop"}
+          memory={morphMemory}
+          scope={sessionId}
+        />
+        <StopPulse pulses={stopPresence.pulses} />
+      </button>
+    ) : null;
   // A draft of attachments alone is still a draft: it gets Send, never Stop alone. While dictating
   // the slot is Send, draft or not, as Claude's and ChatGPT's are: it ends the session and sends.
   const listening = !shell && dictation !== undefined && isActive(dictation.state);
@@ -3378,82 +3390,82 @@ function ComposerFrame({
     };
   });
   const emptyQuietSlot = quietActions && !shell && !hasDraft && !listening;
-  const sendOrStop =
-    stop && !hasDraft && !listening ? (
-      stopButton
-    ) : canResume ? (
+  // The slot's control when Stop does not take it.
+  const sendOrResume = canResume ? (
+    <button
+      key="resume"
+      ref={sendButton}
+      type="button"
+      className="acpmux-send acpmux-send-ready acpmux-resume"
+      aria-label={t("composer.queueResume")}
+      title={t("composer.queueResume")}
+      aria-busy={resuming || undefined}
+      disabled={resuming}
+      onClick={() => runResume(canResume)}
+    >
+      <SendSlotGlyph glyph="play" state="queued" memory={morphMemory} scope={sessionId} />
+    </button>
+  ) : remote.canSend && (!emptyQuietSlot || buttonsVisible) ? (
+    // One send control in both looks (Leo 2026-10-31: "THE F***ING TWO SEND
+    // BUTTONS"): mid-turn the empty prompt's slot is Stop, and the first letter turns it
+    // into Send, which does what Return does: it steers an agent that steers, else queues.
+    // The quiet footer hides Send at rest unless Always Show Composer Buttons is on;
+    // its one slot sits before the mic with Claude desktop's ↵, so the mic keeps the right edge
+    // through a turn. Codex's look always draws its ↑ disc after the mic (quietActions off).
+    // A right-click or long press on it opens its menu (composer/SendMenu.tsx).
+    <SendMenu key="send" choices={sendChoices} onChoose={chooseSend}>
       <button
-        key="resume"
         ref={sendButton}
-        type="button"
-        className="acpmux-send acpmux-send-ready acpmux-resume"
-        aria-label={t("composer.queueResume")}
-        title={t("composer.queueResume")}
-        aria-busy={resuming || undefined}
-        disabled={resuming}
-        onClick={() => runResume(canResume)}
+        type="submit"
+        disabled={
+          emptyQuietSlot ||
+          (Boolean(authBlock || authBlocked || blockSend || blocked?.reason || startHoldsSend) && !shell)
+        }
+        className={`acpmux-send${(shell ? shellText.trim() : !blockSend && !blocked?.reason && !startHoldsSend && hasDraft) ? " acpmux-send-ready" : ""}`}
+        aria-label={shell ? t("composer.shellRun") : t(COMPOSER_LABELS.send)}
+        title={
+          shell
+            ? t("composer.shellRun")
+            : escapeStop.armed && !stopping
+              ? t(COMPOSER_LABELS.escapeAgainToStop)
+              : authBlock
+                ? authBlock
+                : startHoldsSend
+                  ? t("composer.cloudStartingSend")
+                  : blocked?.reason
+                    ? t(blocked.reason)
+                    : t(
+                        !snapshot.isWorking
+                          ? "composer.sendTooltip"
+                          : returnHolds
+                            ? onOpenInWindow
+                              ? "composer.queueTooltip"
+                              : COMPOSER_LABELS.queueSteerTooltip
+                            : returnSteers && !steersAlways && !onOpenInWindow
+                              ? COMPOSER_LABELS.steerQueueTooltip
+                              : steersAlways || returnSteers
+                                ? "composer.steerTooltip"
+                                : "composer.queueTooltip",
+                      )
+        }
       >
-        <SendSlotGlyph glyph="play" state="queued" memory={morphMemory} scope={sessionId} />
+        <SendSlotGlyph
+          glyph={quietActions && !shell ? "return" : "arrow"}
+          // The slot's state (composer/sendSlotTransitions.ts): a draft to send, a send the host
+          // has not taken yet, or nothing.
+          state={hasDraft || listening ? "send-ready" : sendingShown ? "sending" : "idle"}
+          memory={morphMemory}
+          scope={sessionId}
+        />
       </button>
-    ) : remote.canSend && (!emptyQuietSlot || buttonsVisible) ? (
-      // One send control in both looks (Leo 2026-10-31: "THE F***ING TWO SEND
-      // BUTTONS"): mid-turn the empty prompt's slot is Stop, and the first letter turns it
-      // into Send, which does what Return does: it steers an agent that steers, else queues.
-      // The quiet footer hides Send at rest unless Always Show Composer Buttons is on;
-      // its one slot sits before the mic with Claude desktop's ↵, so the mic keeps the right edge
-      // through a turn. Codex's look always draws its ↑ disc after the mic (quietActions off).
-      // A right-click or long press on it opens its menu (composer/SendMenu.tsx).
-      <SendMenu key="send" choices={sendChoices} onChoose={chooseSend}>
-        <button
-          ref={sendButton}
-          type="submit"
-          disabled={
-            emptyQuietSlot ||
-            (Boolean(authBlock || authBlocked || blockSend || blocked?.reason || startHoldsSend) && !shell)
-          }
-          className={`acpmux-send${(shell ? shellText.trim() : !blockSend && !blocked?.reason && !startHoldsSend && hasDraft) ? " acpmux-send-ready" : ""}`}
-          aria-label={shell ? t("composer.shellRun") : t(COMPOSER_LABELS.send)}
-          title={
-            shell
-              ? t("composer.shellRun")
-              : escapeStop.armed && !stopping
-                ? t(COMPOSER_LABELS.escapeAgainToStop)
-                : authBlock
-                  ? authBlock
-                  : startHoldsSend
-                    ? t("composer.cloudStartingSend")
-                    : blocked?.reason
-                      ? t(blocked.reason)
-                      : t(
-                          !snapshot.isWorking
-                            ? "composer.sendTooltip"
-                            : returnHolds
-                              ? onOpenInWindow
-                                ? "composer.queueTooltip"
-                                : COMPOSER_LABELS.queueSteerTooltip
-                              : returnSteers && !steersAlways && !onOpenInWindow
-                                ? COMPOSER_LABELS.steerQueueTooltip
-                                : steersAlways || returnSteers
-                                  ? "composer.steerTooltip"
-                                  : "composer.queueTooltip",
-                        )
-          }
-        >
-          <SendSlotGlyph
-            glyph={quietActions && !shell ? "return" : "arrow"}
-            // The slot's state (composer/sendSlotTransitions.ts): a draft to send, a send the host
-            // has not taken yet, or nothing.
-            state={hasDraft || listening ? "send-ready" : sendingShown ? "sending" : "idle"}
-            memory={morphMemory}
-            scope={sessionId}
-          />
-        </button>
-      </SendMenu>
-    ) : null;
+    </SendMenu>
+  ) : null;
   // The Quick Composer's Esc hides its panel, so Esc cannot stop a turn there: with a draft typed it
   // keeps Stop beside its one Send (one stop and one send, never two sends).
-  const sendControl =
-    onOpenInWindow && stopShown && hasDraft && sendOrStop ? (
+  const sendControlFor = (stopPresence: StopPresence) => {
+    const stopButton = stopButtonFor(stopPresence);
+    const sendOrStop = stopButton && facts.empty && !hasDraft && !listening ? stopButton : sendOrResume;
+    return onOpenInWindow && stopButton && hasDraft && sendOrStop ? (
       <>
         {stopButton}
         {sendOrStop}
@@ -3461,11 +3473,12 @@ function ComposerFrame({
     ) : (
       sendOrStop
     );
+  };
   // The slot's one reserved cell: Stop comes and goes in it without moving the row, and fades out
   // when it leaves with nothing in its place (composer/SendSlotGlyph.tsx SendSlot).
   const slot = (
-    <SendSlot memory={morphMemory} scope={sessionId}>
-      {sendControl}
+    <SendSlot memory={morphMemory} scope={sessionId} running={running} sentAt={lastSent}>
+      {sendControlFor}
     </SendSlot>
   );
   // The + menu's rows, the same array until what they list changes. ComposerFrame is left
@@ -3641,9 +3654,12 @@ function ComposerFrame({
           className: shell
             ? "acpmux-composer-prompt is-hidden"
             : `acpmux-composer-prompt${dictating ? " is-dictating" : ""}${agentSuggested && suggestionLook === "italic" ? " is-suggestion-italic" : ""}${cloudStarting && startLook === "dimmed" ? " is-cloud-starting" : ""}`,
-          // The editor updates its own content for each key. This value is the frame's last drawn
-          // snapshot, so the box only renders when the prompt's visible facts change.
-          value: facts.text,
+          // The editor updates its own content for each key, and the box only renders when the
+          // prompt's visible facts change. The field takes the prompt's text as it is now, not
+          // facts.text: facts are the snapshot from the last fact change, so two writes in one task
+          // (a restored draft's text, then its trailing space) rendered the older text and the field
+          // rewrote its document with it, dropping the space so "/re" read as "fix it/re".
+          value: promptText.getText(),
           selectionKey: sessionId,
           placeholder: dictating ? t("dictation.listening") : (startingPlaceholder ?? suggested ?? placeholderText),
           placeholderKey:
@@ -3775,7 +3791,7 @@ function ComposerFrame({
             {helpOpen && !open && (
               <ComposerListLayer>
                 <HelpSheet
-                  commands={commands}
+                  commands={listed}
                   onInsert={(command) => {
                     setHelpOpen(false);
                     pickFromPlus(command);
@@ -3794,7 +3810,7 @@ function ComposerFrame({
                   mark={typedSlash?.mark ?? "/"}
                   matches={matches}
                   active={selected}
-                  empty={!commands?.length ? t(COMPOSER_LABELS.noCommands) : t(COMPOSER_LABELS.noMatchingCommands)}
+                  empty={t(COMPOSER_LABELS.noMatchingCommands)}
                   fast={fastModeState(snapshot.summary?.configOptions)}
                   onHover={setActive}
                   onPick={pick}
