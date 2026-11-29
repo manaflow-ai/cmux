@@ -109,6 +109,7 @@ mod fork_through;
 mod forum;
 mod github_lane;
 mod github_prs;
+mod github_write;
 mod goal;
 mod harness_admin;
 mod harness_enable;

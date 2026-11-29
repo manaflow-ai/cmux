@@ -134,18 +134,20 @@ pub struct CarrierAnswer {
     pub peer_host: Option<String>,
     /// Register: the services each key in `peers` serves (RFD 0127 cut 3), by key. A machine the
     /// map names refuses a service it leaves out at the dialer, before any circuit
-    /// ([`HubCarrier::dial_service_on`]); a key it does not name, or an answer with no map (a
-    /// platform from before it), is dialed as before.
+    /// ([`HubCarrier::dial_service_on`]); a key it does not name, or no map, dials as before.
     #[serde(default)]
     pub peer_services: HashMap<String, Vec<String>>,
     /// The other relays the platform may carry this slot on, in its order of preference after
-    /// `relay` (re-homing, `hub_carrier_rehome.rs`). Empty from a platform that knows one relay.
+    /// `relay` (re-homing, `hub_carrier_rehome.rs`).
     #[serde(default)]
     pub relays: Vec<String>,
     /// Relays we placed near the machines (RFD 0060 Weft move 4), each with its own ticket for
-    /// this same slot and permission (`hub_carrier_placed.rs`). Empty from a platform with none.
+    /// this same slot and permission (`hub_carrier_placed.rs`).
     #[serde(default)]
     pub placed: Vec<placed::PlacedTicket>,
+    /// `hub_carrier_reflexive.rs`
+    #[serde(default)]
+    pub stun: Vec<String>,
 }
 
 impl std::fmt::Debug for CarrierAnswer {
@@ -468,6 +470,35 @@ fn service_answer(answer: &Result<(), ServiceRefusal>) -> Bytes {
     };
     Bytes::from(value.to_string())
 }
+
+/// Whether a kept circuit's open that came to `opened` is dialed once more on a fresh circuit.
+/// Only when the far service never answered at all ([`mux::UNANSWERED`]): no refusal, no error,
+/// no admission. Only with no early bytes, so nothing the stream sent can reach the service
+/// twice. And only for a service whose admission asks no person (the acpmux listener, echo, the
+/// iroh address, a punch's offer): a fresh open of any other service could ask the far
+/// machine's owner for consent a second time, so its unanswered open stays the dial's answer.
+fn unanswered_retries(
+    hello: &[u8],
+    early: &[u8],
+    opened: &Result<Result<HubStream, ServiceRefusal>, mux::OpenFailed>,
+) -> bool {
+    let unanswered = matches!(
+        opened,
+        Ok(Err(refusal)) if refusal.reason == "service.bad_answer" && refusal.message == mux::UNANSWERED
+    );
+    unanswered
+        && early.is_empty()
+        && matches!(
+            named_service(hello),
+            Some(Ok(CircuitService::Acpmux
+                | CircuitService::Echo
+                | CircuitService::IrohAddr
+                | CircuitService::DirectOffer))
+        )
+}
+
+/// Why a dial left its kept circuit for a fresh one after [`unanswered_retries`].
+const UNANSWERED_FRESH: &str = "the kept circuit's open went unanswered";
 
 /// The far end's answer record, read back.
 fn read_service_answer(record: &[u8]) -> Result<(), ServiceRefusal> {
@@ -1345,6 +1376,9 @@ impl HubCarrier {
                                 };
                             }
                         }
+                        if unanswered_retries(&hello, early, &first) {
+                            return KeptOpen::Plain(UNANSWERED_FRESH.into());
+                        }
                         match first {
                             Ok(Ok(stream)) => {
                                 record_call(lane, false);
@@ -1386,6 +1420,14 @@ impl HubCarrier {
                 via: direct::Via::Hub,
                 early: early.len(),
             };
+            // Alive, but its service never answered the open: one fresh circuit for this dial
+            // (the caller's plain dial), the kept circuit and its other streams left as they are.
+            if unanswered_retries(&hello, early, &opened) {
+                tracing::info!(
+                    "hub carrier: a kept circuit's open went unanswered; dialing a fresh circuit"
+                );
+                return KeptOpen::Plain(UNANSWERED_FRESH.into());
+            }
             if matches!(opened, Ok(Ok(_))) {
                 crate::gauges::carrier::global().kept_stream(report.stream);
                 record_call(lane, true);
@@ -2006,6 +2048,7 @@ impl HubCarrier {
         };
         set_allowed(&allowed, &answer.peers);
         set_peer_services(&self.peer_services, &answer);
+        self.set_punch_pop_stun(&answer.stun);
         // Registered: from here the peers' Connect tickets are kept ready (cut 5), once per carrier.
         if !self.preminting.swap(true, Ordering::SeqCst) {
             tickets::scope().spawn_named(
