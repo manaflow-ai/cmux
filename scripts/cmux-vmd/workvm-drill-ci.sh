@@ -10,11 +10,19 @@ T="${RUNNER_TEMP:-$(mktemp -d)}"
 sudo chmod 666 /dev/kvm
 nproc; free -m; df -h /
 
+echo "::group::tools"
+command -v jq >/dev/null || timeout 300 sudo apt-get install -y -qq jq >/dev/null
+echo "::endgroup::"
 echo "::group::build"
 command -v cargo >/dev/null || { curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; . "$HOME/.cargo/env"; }
-(cd cmux-tui && timeout 1500 cargo build --release --locked -p cmux-vmd --bin cmux-vmd --bin cmux-vmd-guest)
 mkdir -p "$T/bins"
-install -m 0755 cmux-tui/target/release/cmux-vmd cmux-tui/target/release/cmux-vmd-guest "$T/bins/"
+# CARGO_TARGET_DIR may point anywhere on a runner: take the binaries' paths from cargo itself.
+(cd cmux-tui && timeout 1500 cargo build --release --locked -p cmux-vmd --bin cmux-vmd --bin cmux-vmd-guest \
+   --message-format=json-render-diagnostics) \
+  | jq -r 'select(.reason == "compiler-artifact" and .executable != null) | .executable' \
+  | while read -r exe; do install -m 0755 "$exe" "$T/bins/"; done
+ls -la "$T/bins"
+[ -x "$T/bins/cmux-vmd" ] && [ -x "$T/bins/cmux-vmd-guest" ]
 echo "::endgroup::"
 
 echo "::group::tools"
