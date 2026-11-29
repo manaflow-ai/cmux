@@ -39,3 +39,57 @@ for (const [pin, key] of [
     expect(trigger?.querySelector(".acpmux-session-info-row__end")?.textContent).toBe(translate(key));
   });
 }
+
+// The subscription gate (Leo, 2026-11-29: "these features can only be enabled if you have a subscription with us"):
+// signed out or no plan, Runs On keeps Local open and AutoCloud and Cloud disabled, Keep Running is not drawn, and
+// one line names why with its action.
+function gated(why: "signed-out" | "no-plan", gateLook?: "row" | "note" | "menu"): Document {
+  const html = renderToStaticMarkup(
+    <ul>
+      <SessionInfoCloudRows
+        gateLook={gateLook}
+        control={{
+          view: { lit: false, pin: "local", at: "local", used: 0, total: 3 },
+          setLit: () => undefined,
+          setPin: () => undefined,
+          gate: { why },
+        }}
+      />
+    </ul>,
+  );
+  return new JSDOM(html).window.document;
+}
+
+for (const [why, line, action] of [
+  ["no-plan", "hybrid.gate.no-plan", "computer.action.upgrade"],
+  ["signed-out", "hybrid.gate.signed-out", "harnesses.signIn"],
+] as const) {
+  test(`a ${why} gate draws one upsell row with its action and no Keep Running`, () => {
+    const host = gated(why);
+    const row = host.querySelector<HTMLElement>('[data-testid="session-info-gate"]');
+    expect(row?.getAttribute("data-why")).toBe(why);
+    expect(row?.querySelectorAll("button")).toHaveLength(1);
+    expect(row?.querySelector(".acpmux-hybrid-gate__line")?.textContent).toBe(translate(line));
+    expect(row?.querySelector(".acpmux-hybrid-gate__action")?.textContent).toBe(translate(action));
+    expect(host.querySelector('[data-testid="session-info-keep-running"]')).toBeNull();
+    expect(host.querySelector('[data-testid="session-info-runs-on"]')).not.toBeNull();
+  });
+}
+
+test("the note look is one line with no action word; the menu look draws nothing outside Runs On", () => {
+  const note = gated("no-plan", "note").querySelector('[data-testid="session-info-gate"]');
+  expect(note?.querySelector(".acpmux-hybrid-gate__action")).toBeNull();
+  expect(note?.textContent).toBe(translate("hybrid.gate.no-plan"));
+  expect(gated("no-plan", "menu").querySelector('[data-testid="session-info-gate"]')).toBeNull();
+});
+
+test("no gate draws no upsell", () => {
+  const html = renderToStaticMarkup(
+    <ul>
+      <SessionInfoCloudRows
+        control={{ view: { lit: false, pin: "auto", at: "local", used: 0, total: 3 }, setPin: () => undefined }}
+      />
+    </ul>,
+  );
+  expect(new JSDOM(html).window.document.querySelector('[data-testid="session-info-gate"]')).toBeNull();
+});

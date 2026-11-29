@@ -409,6 +409,8 @@ public final class CloudPlaceFlows {
             if let blocked = answer["blocked"] { place["blocked"] = blocked }
             if let holders = answer["holders"] { place["holders"] = holders }
             if let keep = answer["keep"] { place["keep"] = keep }
+            // The account-wide subscription gate (Rust `Control::gate`): AutoCloud, Cloud and the share slider off.
+            if let gate = answer["gate"] { place["gate"] = gate }
         }
         if let start = start(of: session) { place["start"] = start }
         if let status = keptStatus(session: session, place: place) { place["status"] = status }
