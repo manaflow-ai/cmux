@@ -56,10 +56,30 @@ final class FeedNewPillTapUITests: XCTestCase {
         }
     }
 
+    /// The whole Feed (All), as on Aziz's phone: tall rows (permission cards with long commands,
+    /// questions, code and table cards) above a reader far down, and live rows arriving on top.
+    /// The jump ends with the list's first row flush at the top and the pill gone once it holds. Before
+    /// the fix, 2 of 4 taps stopped 454 and about 669 pt short, the pill already gone: the jump called
+    /// itself landed when the offset touched the top, and UIKit then moved the offset down as it
+    /// measured the tall rows it had only estimated. (The other tests here use Finished: short rows only.)
+    @MainActor
+    func testNewPillOverTallRowsLandsFlushAtTop() {
+        let (app, all, topFrame) = launchFeed(liveHz: 3, filter: "All")
+        for round in 0..<3 {
+            let pill = scrollAway(app, all, round: round, swipes: 40)
+            attach(app, "tall\(round)-before-tap")
+            pill.tap()
+            assertLandedAtTop(app, all, topFrame, "tall rows \(round)")
+            attach(app, "tall\(round)-after-tap")
+        }
+    }
+
     // MARK: Helpers
 
+    /// `filter`: the chip to show. Finished (the default) is plain events only; the rig's live responses
+    /// arrive on top, above the reader, as the pill counts them. All adds the asks and their tall cards.
     @MainActor
-    private func launchFeed(liveHz: Int) -> (XCUIApplication, XCUIElement, CGRect) {
+    private func launchFeed(liveHz: Int, filter: String = "Finished") -> (XCUIApplication, XCUIElement, CGRect) {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_FEED_STRESS"] = "300"
@@ -67,9 +87,7 @@ final class FeedNewPillTapUITests: XCTestCase {
         app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
         app.launch()
         let all = feedChipsAfterSetup(app)
-        // The Finished filter: plain events only; the rig's live responses arrive on top, above the
-        // reader, as the pill counts them.
-        app.buttons["Finished"].firstMatch.tap()
+        app.buttons[filter].firstMatch.tap()
         return (app, all, all.frame)
     }
 
@@ -100,6 +118,12 @@ final class FeedNewPillTapUITests: XCTestCase {
         _ = XCTWaiter.wait(for: [live], timeout: 4)
         XCTAssertEqual(all.frame.minY, topFrame.minY, accuracy: 1,
                        "\(what): pushed off the top by new events\n\(app.tables["feed.list"].value as? String ?? "")")
+        // A full accessibility walk asks every row's frame, so the table asks heights it had only
+        // estimated: rows it had reset to the 140 pt estimate grew back in it with no offset kept, and
+        // the list jumped (cmux#66322). The list is still at its top after one.
+        _ = app.debugDescription
+        XCTAssertEqual(all.frame.minY, topFrame.minY, accuracy: 1,
+                       "\(what): moved off the top by an accessibility walk\n\(app.tables["feed.list"].value as? String ?? "")")
         XCTAssertTrue(app.navigationBars["Feed"].exists, "\(what): a row opened instead of the Feed staying shown")
         // Back to the Feed for the next round when a row opened.
         let back = app.navigationBars.buttons.firstMatch
