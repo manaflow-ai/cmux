@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import subprocess
 import sys
 import unittest
@@ -83,6 +84,13 @@ class StepQueueBoundTest(unittest.TestCase):
 
     def test_reused_signed_step_does_not_count(self) -> None:
         self.assertEqual(self.bound(600, signed=True, reused={"sim2": {}}), 600)
+
+    def test_the_workflow_sets_the_fallback(self) -> None:
+        # Unset, a signed run's other shards would wait unbounded again (to the job's 150 min timeout).
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next-ios-verify-auto.yml").read_text()
+        m = re.search(r'IOS_VERIFY_QUEUE_TIMEOUT_S: "(\d+)"', text)
+        self.assertIsNotNone(m)
+        self.assertTrue(0 < int(m.group(1)) < 150 * 60 - 30 * 60, m.group(1))
 
     def test_no_fallback_set_is_the_old_wait(self) -> None:
         self.assertEqual(self.bound(600, signed=True, env={}), 0)
