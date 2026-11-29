@@ -17,6 +17,6 @@ echo "features: $feat"
 export CMUX_TUI_BUILD_COMMIT=9b1bdf2ac13a$(git -C .. rev-parse HEAD | cut -c13-) CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_INCREMENTAL=false CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=none
 echo "commit $CMUX_TUI_BUILD_COMMIT"
 time cargo zigbuild --config profile.release.package.cmux-tui.codegen-units=16 --config profile.release.package.cmux-tui-core.codegen-units=16 --config profile.release.package.acpmux.codegen-units=8 --release --locked --target $t -p acpmux-standalone --bin acpmux-standalone $feat 2>&1 | tail -5
-b=target/$t/release/acpmux-standalone
+b=${CARGO_TARGET_DIR:-target}/$t/release/acpmux-standalone
 ls -la $b; readelf -S --wide $b | grep -E " \.text| \.rodata| \.symtab"
 cp $b "$FAST_CHECKS_OUT/acpmux-syms"; nm -n -C --defined-only $b > "$FAST_CHECKS_OUT/nm.txt"; gzip -1 "$FAST_CHECKS_OUT/acpmux-syms"; ls -la "$FAST_CHECKS_OUT"
