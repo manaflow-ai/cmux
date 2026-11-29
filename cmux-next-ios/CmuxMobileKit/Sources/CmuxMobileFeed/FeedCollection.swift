@@ -248,9 +248,25 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private(set) var cellsConfigured = 0
     /// A snapshot or a layout batch is still on its way (tests wait for it).
     var hasPendingWork: Bool { applyScheduled || batchInFlight }
-    /// Main-thread seconds spent applying changes (applyPending, commit, the background layouts' hop back):
-    /// FeedApplyCostTests reads it.
-    private(set) var applySeconds: CFTimeInterval = 0
+    #if DEBUG
+    /// The main thread's CPU time (its own: preemption and waits are not counted), in seconds, in the
+    /// list's apply path (applyPending, commit, the background layouts' hop back: the layout passes it
+    /// forces included) and in the table's other layout passes: FeedApplyCostTests reads them, and adds
+    /// them (a pass is in one or the other, never both). Instruments shows the same spans as the
+    /// `feed-list` signpost intervals `FeedApply` and `FeedLayout`.
+    private(set) var applyCPU: Double = 0
+    private(set) var layoutCPU: Double = 0
+    /// Of ``applyCPU``, the layout passes the apply forced (a restore's `layoutIfNeeded`).
+    private(set) var layoutInApplyCPU: Double = 0
+    /// The table's layout passes (``keepReader(during:)``).
+    private(set) var layoutPasses = 0
+    /// An apply is on the stack: its layout passes count in its time.
+    private var applying = false
+    /// When the last commit ran (FeedApplyCostTests: an arrival's time until the table has it).
+    private(set) var lastCommitAt: CFTimeInterval = 0
+    static func threadCPU() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e9 }
+    #endif
+    static let signposter = OSSignposter(subsystem: "dev.cmux.mobile", category: "feed-list")
     /// Changed rows above the screen are laid out before they show (FEED-15). Off only in
     /// FeedApplyCostTests, to measure the rule's cost against the one before it.
     var laysOutRowsAboveScreen = true
@@ -525,10 +541,16 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     }
 
     private func applyPending() {
-        let t0 = CACurrentMediaTime()
-        defer { applySeconds += CACurrentMediaTime() - t0 }
+        let interval = Self.signposter.beginInterval("FeedApply")
+        defer { Self.signposter.endInterval("FeedApply", interval) }
         #if DEBUG
-        defer { FeedCellTiming.log("applyPending y=\(Int(collectionView?.contentOffset.y ?? 0))", t0) }
+        let t0 = CACurrentMediaTime(), cpu0 = Self.threadCPU(), wasApplying = applying
+        applying = true
+        defer {
+            applying = wasApplying
+            if !wasApplying { applyCPU += Self.threadCPU() - cpu0 }
+            FeedCellTiming.log("applyPending y=\(Int(collectionView?.contentOffset.y ?? 0))", t0)
+        }
         #endif
         applyScheduled = false
         guard let next = pending, width > 0, let view = collectionView else { return }
@@ -641,15 +663,19 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    let t0 = CACurrentMediaTime()
+                    #if DEBUG
+                    let cpu0 = Self.threadCPU()
+                    #endif
                     self.batchInFlight = false
                     // A layout for a key that changed meanwhile is dropped (a newer one is or will be cached).
                     let current = Dictionary((self.pending ?? []).map { ($0.id, self.key(for: $0)) }, uniquingKeysWith: { first, _ in first })
                     for layout in built where current[layout.key.item.id].map({ $0 == layout.key }) ?? true {
                         self.layouts.store(layout, for: layout.key)
                     }
+                    #if DEBUG
                     // applyPending counts its own time.
-                    self.applySeconds += CACurrentMediaTime() - t0
+                    self.applyCPU += Self.threadCPU() - cpu0
+                    #endif
                     self.applyScheduled = true
                     self.applyPending()
                 }
@@ -668,6 +694,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         guard let dataSource, let collectionView else { return }
         #if DEBUG
         ListApplyProbe.shared.applied("feed")
+        lastCommitAt = CACurrentMediaTime()
         #endif
         var plan = FeedListPlan(oldOrder: shownOrder, shown: shownKeys, new: keys, unchanged: unchanged)
         if let mounted { plan.reconfigure = plan.reconfigure.filter { mounted.contains($0) } }
@@ -1394,6 +1421,16 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// (rows arriving there show there). After the list placed its rows itself (an apply's restore, a
     /// resize, a jump), the pass keeps them where the list put them.
     func keepReader(during layout: () -> Void) {
+        let interval = Self.signposter.beginInterval("FeedLayout")
+        defer { Self.signposter.endInterval("FeedLayout", interval) }
+        #if DEBUG
+        let cpu0 = Self.threadCPU()
+        layoutPasses += 1
+        defer {
+            let spent = Self.threadCPU() - cpu0
+            if applying { layoutInApplyCPU += spent } else { layoutCPU += spent }
+        }
+        #endif
         guard let collectionView, keepsReaderInLayout else { return layout() }
         let top = -collectionView.adjustedContentInset.top
         let before = collectionView.contentOffset.y
