@@ -136,6 +136,10 @@ export type IncomingMessage = {
   report?: boolean;
   details?: unknown;
   noticeThreads?: readonly { id: string; sender: string }[];
+  /// acpmux's own prompt with words for the agent (a surge digest, the turn cap, an inbox digest), or
+  /// a prompt tooling labeled `_meta.provenance.tooling: true`: a call in its turn's "Worked for", closed as a
+  /// call's is, never a message the person reads in sight (turns.ts `isToolingPrompt`).
+  tooling?: true;
   /// A tool's or reconciler's notice (agentNotice.ts): its severity, title, machine and links. The
   /// line draws the title, never the message's first line; `text` is the body alone.
   notice?: AgentNotice;
@@ -550,7 +554,10 @@ function promptOf(
   // cap's notice, an inbox digest) name no sender, yet are never the person's: they draw as
   // acpmux's message (Leo, 2026-11-12, on a prompt acpmux sent in his chat: "i didnt send it myself").
   if (typeof provenance?.kind === "string" && acpmuxMessageKind(provenance.kind) && provenance.from === undefined)
-    return { kind: "message", message: { name: ACPMUX_SENDER, ...remote, text: text.trim(), raw: text } };
+    return {
+      kind: "message",
+      message: { name: ACPMUX_SENDER, ...remote, text: text.trim(), raw: text, tooling: true },
+    };
   const fromSession =
     provenance?.kind === "subsession_message" ||
     provenance?.kind === "session_message" ||
@@ -744,20 +751,16 @@ function promptOf(
     const name = trimmed(provenance.fromName);
     if (name) return { kind: "message", message: { name, ...remote, ...harness, text: text.trim(), raw: text } };
   }
-  // A prompt some tooling labeled with a kind of its own (`_meta.acpmux.provenance.kind`,
-  // prompt_provenance.rs keeps a local client's), naming no sender, that this page does not know:
-  // tooling's line, folded in its turn's "Worked for" as a call is, never the person's bubble
-  // (Leo, 2026-11-29: "people can label other messages as under hte tool call paradigm aka not
-  // looking like a user message"). The person's own record carries no provenance (`ownerRecord`).
-  if (
-    provenance &&
-    typeof provenance.kind === "string" &&
-    provenance.kind !== "" &&
-    !knownKind(provenance.kind) &&
-    !EVENT_KINDS.has(provenance.kind) &&
-    provenance.from === undefined
-  )
-    return { kind: "message", message: { name: ACPMUX_SENDER, ...remote, text: text.trim(), raw: text } };
+  // A prompt some tooling labeled as its own (`_meta.provenance.tooling: true`, beside the kind it
+  // names; prompt_provenance.rs keeps a local client's), naming no sender: tooling's line, folded in
+  // its turn's "Worked for" as a call is, never the person's bubble (Leo, 2026-11-29: "people can
+  // label other messages as under hte tool call paradigm aka not looking like a user message").
+  // Opt-in: an unlabeled kind keeps its own reading, the person's included.
+  if (provenance?.tooling === true && provenance.from === undefined)
+    return {
+      kind: "message",
+      message: { name: ACPMUX_SENDER, ...remote, text: text.trim(), raw: text, tooling: true },
+    };
   // No proof names its sender: the name it puts first is a claim, and it is never the person's.
   if (provenance?.kind === "unverified") {
     const named = namedFirst(text.trim()) ?? fromFirst(text.trim()) ?? addressedFirst(text.trim(), context);

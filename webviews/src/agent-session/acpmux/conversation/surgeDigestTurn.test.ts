@@ -52,7 +52,7 @@ test("the surge digest is acpmux's line, never the person's bubble", () => {
   const meta = { _meta: { provenance: { kind: "surge_digest" } } };
   expect(incomingPrompt(SURGE, meta)).toEqual({
     kind: "message",
-    message: { name: "acpmux", text: SURGE, raw: SURGE },
+    message: { name: "acpmux", text: SURGE, raw: SURGE, tooling: true },
   });
 });
 
@@ -68,5 +68,8 @@ for (const family of ["claude", "codex"]) {
     const after = shown.slice(shown.findIndex((r) => r.id === "reply") + 1).filter((r) => r.kind === WORKED);
     expect(after).toHaveLength(1);
     expect(after.some((r) => r.durationMs === 200)).toBe(false);
+    // That line holds both digests and the 17 calls, over both turns' time.
+    expect(after[0]!.workedRun?.ids).toEqual(["worked-surge", "worked-surge-2"]);
+    expect(after[0]!.durationMs).toBe(60_200);
   });
 }
