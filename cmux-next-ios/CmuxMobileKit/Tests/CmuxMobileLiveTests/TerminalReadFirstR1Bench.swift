@@ -80,7 +80,7 @@ struct TerminalReadFirstR1Bench {
 
     /// The rows the app keeps for a page whose screen text is `count` rows (`rowsForSaving`).
     nonisolated static func rows(_ tab: Int, count: Int) -> Data {
-        let text = (0..<count).map { row in
+        let text: String = (0..<count).map { (row: Int) -> String in
             String(format: "\u{1B}[32m%06ld\u{1B}[0m tab %ld compiling crate-%ld v0.%ld.%ld (/home/dev/src/project/crates/c%ld) in %ldms",
                    row, tab, row % 977, row % 13, row % 101, row % 31, row % 4099)
         }.joined(separator: "\n")
