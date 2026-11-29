@@ -536,6 +536,19 @@ async fn ip_batch(script: &str, netns: Option<&str>, force: bool) -> Result<()> 
     Ok(())
 }
 
+/// The namespace's own table: tap0 forwards only the guest's own addresses (a spoofed source
+/// would skip the source NAT and leave the host carrying it), then the guest's source NAT.
+/// Chain names must not be nft keywords (`fwd` is one, and fails the whole script).
+fn ns_table(nif: &str, nip: &str, nip6: &str) -> String {
+    format!(
+        "table inet vmdns {{\n  chain forward {{\n    type filter hook forward priority 0; policy accept;\n    \
+         iifname \"tap0\" ip saddr != {GUEST_IP} drop\n    \
+         iifname \"tap0\" ip6 saddr != {GUEST_IP6} drop\n  }}\n  chain postrouting {{\n    type nat hook postrouting priority 100; policy accept;\n    \
+         oifname \"{nif}\" ip saddr {GUEST_IP} snat ip to {nip}\n    \
+         oifname \"{nif}\" ip6 saddr {GUEST_IP6} snat ip6 to {nip6}\n  }}\n}}\n"
+    )
+}
+
 /// Build `slot`'s namespace, veth pair, tap0 and NAT, then its egress policy.
 pub async fn setup(slot: &Slot, egress: &Egress) -> Result<()> {
     let (ns, hif, nif) = (slot.netns(), slot.host_if(), slot.ns_if());
@@ -562,15 +575,7 @@ pub async fn setup(slot: &Slot, egress: &Egress) -> Result<()> {
          addr add {GATEWAY_IP6}/64 dev tap0 nodad\n\
          link set tap0 up\n"
     );
-    // tap0 forwards only the guest's own addresses; a spoofed source would skip the source NAT
-    // below and leave the host carrying it.
-    let ns_nat = format!(
-        "table inet vmdns {{\n  chain fwd {{\n    type filter hook forward priority 0; policy accept;\n    \
-         iifname \"tap0\" ip saddr != {GUEST_IP} drop\n    \
-         iifname \"tap0\" ip6 saddr != {GUEST_IP6} drop\n  }}\n  chain post {{\n    type nat hook postrouting priority 100; policy accept;\n    \
-         oifname \"{nif}\" ip saddr {GUEST_IP} snat ip to {nip}\n    \
-         oifname \"{nif}\" ip6 saddr {GUEST_IP6} snat ip6 to {nip6}\n  }}\n}}\n"
-    );
+    let ns_nat = ns_table(&nif, &nip, &nip6);
     let result = async {
         ip_batch(&host_side, None, false).await?;
         ip_batch(&ns_side, Some(&ns), false).await?;
@@ -625,6 +630,47 @@ mod tests {
     }
 
     use super::*;
+
+    /// `nft -c` (parse and check, no change) on `script` in a throwaway user and network
+    /// namespace, so it needs no root. `None` where this machine has no `unshare` or `nft`.
+    fn nft_check(script: &str) -> Option<Result<(), String>> {
+        let out = Command::new("unshare")
+            .args([
+                "-rn",
+                "sh",
+                "-c",
+                "command -v nft >/dev/null || exit 99; printf %s \"$1\" | nft -c -f -",
+                "sh",
+                script,
+            ])
+            .output()
+            .ok()?;
+        match out.status.code() {
+            Some(0) => Some(Ok(())),
+            Some(99) => None,
+            // unshare itself refused (no user namespaces here).
+            _ if out.stderr.starts_with(b"unshare:") => None,
+            _ => Some(Err(String::from_utf8_lossy(&out.stderr).into_owned())),
+        }
+    }
+
+    /// Every whole script cmux-vmd hands nft parses: a chain named after an nft keyword
+    /// (`fwd`) once failed every machine's setup, and only a root test on real nftables saw it.
+    #[test]
+    fn nft_scripts_parse() {
+        let slot = Slot { n: 5 };
+        for (name, script) in [
+            ("host table, limits off", host_table(&Limits::default())),
+            ("host table, every limit", host_table(&all_limits())),
+            ("namespace table", ns_table(&slot.ns_if(), &slot.ns_ip(), &slot.ns_ip6())),
+        ] {
+            match nft_check(&script) {
+                None => return eprintln!("nft_scripts_parse: skipped, no unshare or nft here"),
+                Some(Err(e)) => panic!("{name} does not parse:\n{e}\n{script}"),
+                Some(Ok(())) => {}
+            }
+        }
+    }
 
     #[test]
     fn slot_addresses_are_unique_per_slot() {
