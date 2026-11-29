@@ -1,0 +1,122 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46322245869",
+  "recorded_at": "2026-11-29T23:47:07Z",
+  "reason": "cmux-tui 41836566fad7 changes the image's cmux-tui (pinned 13228c709c6a)",
+  "dry_run": false,
+  "cmux_tui": "41836566fad7b095969b6ce5f2a6e6c3f8ad58a2",
+  "fixes": [
+    {
+      "sha": "b90fb49e47c7e9bba34e0b41e6b4e9f4dfcf672a",
+      "mergedAt": "2026-11-29T23:01:35Z",
+      "subject": "computer-use: a press on a locked Mac names its window (#68689)"
+    },
+    {
+      "sha": "8315a0b75c8ed540c9250d2a54f6725e80813ebb",
+      "mergedAt": "2026-11-29T23:00:48Z",
+      "subject": "cli: user break-glass verbs: vm pin, vm keep-warm, vm stop --all, move --all --to here (#68195)"
+    },
+    {
+      "sha": "635d73681b585509c57e2465c00ef2d03657a352",
+      "mergedAt": "2026-11-29T22:59:11Z",
+      "subject": "acpmux: split hub/turns.rs, hub/hosts.rs, peer_runtime_io.rs under 90 KB (#68614)"
+    },
+    {
+      "sha": "5137ac666665cae443275ff7251d1cbac9d5da49",
+      "mergedAt": "2026-11-29T22:57:19Z",
+      "subject": "fix(cmux-config): MDM schema description falls back to the title like Swift, so checked_in_schema_matches_the_catalog passes again (#68754)"
+    },
+    {
+      "sha": "2774078e34ff1965cbc0309702017e55fb28a862",
+      "mergedAt": "2026-11-29T14:52:10-08:00",
+      "subject": "Cloud start: faster folder copy engine (#67156)"
+    },
+    {
+      "sha": "6a0b4a846f07b9c1d7ee457d7721768cd10de938",
+      "mergedAt": "2026-11-29T22:50:50Z",
+      "subject": "cmux chat --on cloud --repo: the Cloud chat starts in a clone before its first prompt (#67301)"
+    },
+    {
+      "sha": "96bc05206fa07d53bbea909e2b5a1d192ac5c012",
+      "mergedAt": "2026-11-29T14:44:44-08:00",
+      "subject": "Cloud start: effort and mode ride the link with the first prompt (#66706)"
+    },
+    {
+      "sha": "663cb00b26c19ed6282fdd63e721e60788c7b0d0",
+      "mergedAt": "2026-11-29T22:44:28Z",
+      "subject": "Route sandbox Cloud starts through selected connections (#49784)"
+    },
+    {
+      "sha": "ee5fe8c9e9a64b16ee76f70b8fa825491c1bd819",
+      "mergedAt": "2026-11-29T22:42:12Z",
+      "subject": "cloud: any VCPUxGIB shape is a Cloud machine size (vm new, machine_start, app) (#68300)"
+    },
+    {
+      "sha": "c916d2e7aedc5119f66d1379a0a89f1209647488",
+      "mergedAt": "2026-11-29T22:41:38Z",
+      "subject": "acpmux: a 404 for a session the send relay lists goes through the relay, not back to the sender (#67931)"
+    },
+    {
+      "sha": "c844f759271765df79d8bddcf48719560a3c9cdb",
+      "mergedAt": "2026-11-29T22:35:28Z",
+      "subject": "App health: ask a visible page before reloading it (probePage) (#67249)"
+    },
+    {
+      "sha": "af09564a80b8f4f518d6bcbab303e18e2d73f478",
+      "mergedAt": "2026-11-29T22:33:20Z",
+      "subject": "fix(base-red): acpmux builds for Windows again; cmux-rd-host stream tests lint clean (#68427)"
+    },
+    {
+      "sha": "a5daf9334ed7e2fc0f9d98492b5bc1adc7d73836",
+      "mergedAt": "2026-11-29T22:33:07Z",
+      "subject": "acpmux: with AutoCloud on, others' prompts wait for the chat's owner (owner's own sign-in) (#68508)"
+    },
+    {
+      "sha": "97ccebbe9b3d30312355592b720e091cd62a8480",
+      "mergedAt": "2026-11-29T22:32:08Z",
+      "subject": "acpmux: info shows the manifest's derive counts; live move checks assert the target re-derives nothing (RFD 0181 B7 step 14) (#68525)"
+    },
+    {
+      "sha": "b25152f053d49e736301dd1ed8a3b824b731677d",
+      "mergedAt": "2026-11-29T14:29:10-08:00",
+      "subject": "Move Pane to Workspace…: step B, the re-pinned app FFI has the row"
+    },
+    {
+      "sha": "ee9641aa861a6acba1d50b68e68db167e989437c",
+      "mergedAt": "2026-11-29T14:22:45-08:00",
+      "subject": "base red: one large_enum_variant allow on machine_update's Step"
+    },
+    {
+      "sha": "0a22de074289d093547e4643a361182bbfd09ac1",
+      "mergedAt": "2026-11-29T14:22:44-08:00",
+      "subject": "base red: four acpmux lib tests out of step with their changes"
+    },
+    {
+      "sha": "4ec61e3c902369bb3617c8e2cde7e1aef3a66a75",
+      "mergedAt": "2026-11-29T14:22:44-08:00",
+      "subject": "base red: a replayed sync journal keeps only each key's winner"
+    },
+    {
+      "sha": "b921520b21ce2bd4820ac162d23f41962f1e6f51",
+      "mergedAt": "2026-11-29T22:19:47Z",
+      "subject": "cmux-rd encode-selftest --split 2: two-session split-frame encode probe (measurement) (#68637)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-29T23:47:07Z",
+    "snapshot_id": "sh-a8c509fe45704e0cb2cc9ee87328d354",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46322245869): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8a6ca320d61ca4b5fc2690c7cedcb058898633ee",
+    "image": "cloud-native-auto-41836566-46322245869-1",
+    "revision": "ci-46322245869-1",
+    "at": "2026-11-29T23:47:07Z"
+  },
+  "rolled_back": false
+}
