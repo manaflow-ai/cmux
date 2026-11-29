@@ -218,7 +218,8 @@ cmux-tui/crates/cmux-remote/src/admin.rs	1
 cmux-tui/crates/cmux-remote/src/admin/link.rs	1
 cmux-tui/crates/cmux-remote/src/bridge.rs	1
 cmux-tui/crates/cmux-remote/src/client.rs	2
-cmux-tui/crates/cmux-remote/src/connection.rs	4
+cmux-tui/crates/cmux-remote/src/connection.rs	3
+cmux-tui/crates/cmux-remote/src/connection/redial.rs	1
 cmux-tui/crates/cmux-remote/src/daemon.rs	8
 cmux-tui/crates/cmux-remote/src/http.rs	1
 cmux-tui/crates/cmux-remote/src/identity/auth_database.rs	2
