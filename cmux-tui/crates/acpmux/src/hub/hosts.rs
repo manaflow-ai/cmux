@@ -720,8 +720,8 @@ impl Hub {
     /// Adoption reads the log four times, and on the executor each pass of a 1 GB log was a
     /// stretch nothing could interrupt: a stop waited 583 ms (p50) for the startup task's poll to
     /// return, against none for a small chat (`tests/stop_under_load.rs`). A caller dropped
-    /// meanwhile (a stop aborts startup) leaves the read to end unobserved; what it found is
-    /// applied by the caller, after it.
+    /// meanwhile (a stop aborts startup) leaves the read to end unobserved; the caller applies
+    /// what it found after it.
     async fn read_whole_log<T: Send + 'static>(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -729,20 +729,9 @@ impl Hub {
     ) -> anyhow::Result<T> {
         let (hub, session) = (self.clone(), session.clone());
         // bare blocking (daemon): owned startup, loader, probe, timer, or restore work
-        tokio::task::spawn_blocking(move || {
-            let read = read(&hub, &session);
-            // Each read parses and saves the chat's adoption checkpoint (2.47 MB at 1G) on its
-            // own blocking thread, so glibc keeps what it freed in that thread's arena: a 1G
-            // restart kept three such arenas (10.0, 7.5 and 4.0 MB, none at 1M), 1.21x the 1M
-            // chat's restart peak RSS. Given back as each read ends, the next read's peak
-            // reuses those pages rather than adding its own beside them.
-            if session.seq.load(Ordering::SeqCst) > super::processes::FOLD_WINDOW {
-                crate::heap_return::return_freed();
-            }
-            read
-        })
-        .await
-        .map_err(|e| anyhow::anyhow!("the chat's log was not read: {e}"))
+        tokio::task::spawn_blocking(move || processes::trim(&session, read(&hub, &session)))
+            .await
+            .map_err(|e| anyhow::anyhow!("the chat's log was not read: {e}"))
     }
 
     async fn adopt_held(
