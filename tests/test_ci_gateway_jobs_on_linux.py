@@ -41,6 +41,7 @@ GATEWAY_MAC = frozenset({
     "screen-stream-eval.yml#eval",
     # The fleet controller is tailnet-only and the cmux-linux pool's VMs are not on the tailnet, so these fetch the client on
     # the gateway runner (a fleet-client job on the pool fails "runner NAME has no route to the controller").
+    "acpmux-harness-parity-nightly.yml#parity-fleet",  # #66051: submits one exclusive fleet step and waits, as chat-move
     "bench-baselines-nightly.yml#record-mac-fleet",
     "chat-move-nightly-readback.yml#readback-fleet",  # #65798; the bare `readback` was refused (run 46199736166)
     "chief-evals.yml#fleet-ab",

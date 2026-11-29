@@ -47,7 +47,7 @@ def token() -> str:
     if not url or not bearer:
         raise Refused(0, "no OIDC token: the job needs permissions: id-token: write")
     req = urllib.request.Request(url + ("&" if "?" in url else "?") + urllib.parse.urlencode({"audience": AUDIENCE}),
-                                 headers={"Authorization": f"Bearer {bearer}"})
+                                 headers={"Authorization": f"Bearer {bearer}", "User-Agent": "cmux-ios-sim-public/1"})
     with urllib.request.urlopen(req, timeout=20) as r:
         return json.load(r)["value"]
 
@@ -58,7 +58,8 @@ def call(op: str, tries: int = 4, **body) -> dict:
     for attempt in range(tries):
         try:
             req = urllib.request.Request(ROUTE, data=json.dumps({"op": op, **body}).encode(), method="POST",
-                                         headers={"Authorization": f"Bearer {token()}", "Content-Type": "application/json"})
+                                         headers={"Authorization": f"Bearer {token()}", "Content-Type": "application/json",
+                                                  "User-Agent": "cmux-ios-sim-public/1"})
             with urllib.request.urlopen(req, timeout=30) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
@@ -106,7 +107,8 @@ def put(path: str, digest: str) -> int:
 def download(url: str, out: str) -> bool:
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(url, timeout=300) as r, open(out, "wb") as f:
+            req = urllib.request.Request(url, headers={"User-Agent": "cmux-ios-sim-public/1"})
+            with urllib.request.urlopen(req, timeout=300) as r, open(out, "wb") as f:
                 while chunk := r.read(1 << 20):
                     f.write(chunk)
             return True
