@@ -1167,6 +1167,13 @@ const totalMs = new Map<string, number>();
 /// A built-in's (no url: style reads, layout, DOM calls) self ms by the nearest bundle function that called it.
 const nativeByCaller = new Map<string, number>();
 let profiled = 0;
+/// PROFILE=1 in a relaunch mode: ms by the innermost component (a capitalized bundle function) on the stack, split
+/// by React phase (render: under beginWork; layout, passive: under those effect flushes; other).
+const componentMs = new Map<string, number>();
+const phaseMs = new Map<string, number>();
+/// PROFILE=1 in a relaunch mode: mounted fibers by component name at settled, the last round's.
+let fiberCounts: [string, number][] = [];
+let fiberTotal = 0;
 /// MODE=reopen-spare: how long each adopt event's own task ran (ms), the synchronous React pass
 /// `useSessionAdoption` flushes inside the event, before the browser can paint anything.
 const adoptSyncMs: number[] = [];
@@ -1304,15 +1311,25 @@ function addRelaunchProfile(
     bump(selfMs, nodeKey(node.callFrame), ms);
     const seen = new Set<string>();
     let caller: string | undefined;
+    let component: string | undefined;
+    let phase = "other";
     for (let up: number | undefined = id; up !== undefined; up = parent.get(up)) {
       const one = byId.get(up);
       if (!one || one.callFrame.functionName === "(root)") break;
       const key = nodeKey(one.callFrame);
       if (!seen.has(key)) bump(totalMs, key, ms);
       seen.add(key);
+      const name = one.callFrame.functionName;
+      if (component === undefined && one.callFrame.url && /^[A-Z]/.test(name)) component = name;
+      if (name === "beginWork" || name === "completeWork") phase = "render";
+      else if (name === "flushLayoutEffects") phase = "layout";
+      else if (name === "flushPassiveEffects") phase = "passive";
+      else if (name === "flushMutationEffects" || name === "commitMutationEffects") phase = "mutation";
       if (caller === undefined && up !== id && one.callFrame.url) caller = key;
     }
     if (!node.callFrame.url && caller) bump(nativeByCaller, `${node.callFrame.functionName} <- ${caller}`, ms);
+    bump(phaseMs, phase, ms);
+    bump(componentMs, `${phase.padEnd(8)} ${component ?? (node.callFrame.url ? "(no component)" : node.callFrame.functionName)}`, ms);
   });
   close();
   profiled += 1;
@@ -1335,6 +1352,12 @@ function printProfile(): void {
   );
   top(`${what} profile, inclusive:`, totalMs, Number(process.env.PROFILE_TOP ?? 45));
   top(`${what} profile, built-ins by caller:`, nativeByCaller, 20);
+  if (componentMs.size) {
+    top(`${what} profile, by React phase:`, phaseMs, 8);
+    top(`${what} profile, by phase and innermost component:`, componentMs, Number(process.env.PROFILE_COMPONENTS ?? 70));
+    console.log(`${what}: ${fiberTotal} component fibers mounted at settled (last round), by name:`);
+    console.log(`  ${fiberCounts.map(([name, n]) => `${n} ${name}`).join("; ")}`);
+  }
 }
 
 type Round = {
@@ -2340,6 +2363,38 @@ try {
         const metrics = classifyFrames(got.frames);
         const settledMs = restartSettled(got.frames, metrics, got.liveLatestAt || null).settledMs ?? nowMs;
         addRelaunchProfile(profile, nowMs, metrics.firstContentMs ?? 0, settledMs, profiled + 1);
+        // How many of each component the settled page holds: the volume that first commit mounted.
+        const counted = await page.evaluate(() => {
+          const counts: Record<string, number> = {};
+          let total = 0;
+          const nameOf = (type: unknown): string | null => {
+            if (typeof type === "function") return (type as { displayName?: string; name?: string }).displayName || (type as { name?: string }).name || "(anonymous)";
+            if (type && typeof type === "object") {
+              const inner = (type as { type?: unknown; render?: unknown }).type ?? (type as { render?: unknown }).render;
+              return inner ? nameOf(inner) : null;
+            }
+            return null;
+          };
+          for (const el of Array.from(document.querySelectorAll("*"))) {
+            const key = Object.keys(el).find((k) => k.startsWith("__reactContainer$"));
+            if (!key) continue;
+            const stack: unknown[] = [(el as unknown as Record<string, unknown>)[key]];
+            while (stack.length) {
+              const fiber = stack.pop() as { type?: unknown; child?: unknown; sibling?: unknown } | null;
+              if (!fiber) continue;
+              const name = nameOf(fiber.type);
+              if (name) {
+                counts[name] = (counts[name] ?? 0) + 1;
+                total += 1;
+              }
+              if (fiber.sibling) stack.push(fiber.sibling);
+              if (fiber.child) stack.push(fiber.child);
+            }
+          }
+          return { total, top: Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 60) };
+        });
+        fiberTotal = counted.total;
+        fiberCounts = counted.top;
       }
       if (mode.startsWith("native-ready") && got.readyAnsweredAt < DOWN_MS - 20)
         throw new Error(`native ready delay was not exercised: ${got.readyAnsweredAt}`);
