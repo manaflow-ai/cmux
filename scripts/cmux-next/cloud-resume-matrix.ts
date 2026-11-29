@@ -80,6 +80,12 @@ export type ResumeSample = {
   paused_ms: number | null;
   /** From the pause call's start until the platform read the machine `paused`, ms: the hold starts there, not at the call's answer. */
   pause_landed_ms?: number | null;
+  /** Clock times (runner, ISO) of the pause call and the first `paused` read, to match the platform's own events
+   * (cloud.machine.person_pause_rewoken) against the carrier sleep gate's 10 s idle window. */
+  pause_called_at?: string;
+  paused_at?: string;
+  /** The client dial's last events before the pause call, each stamped with its clock time: the last send before it. */
+  dial_before_pause?: string[];
   answered_ms: number | null;
   running_ms: number | null;
   registered_ms: number | null;
@@ -478,7 +484,9 @@ export async function runResumeMatrix(deps: ResumeDeps, pauses: number[], n: num
             // arm holds its dial through the pause, as the app does.
             const reattach = arm === "reattach";
             if (reattach) chat.suspend();
+            s.dial_before_pause = (chat.dial.events ?? []).slice(-4);
             const pauseCalledAt = now();
+            s.pause_called_at = new Date().toISOString();
             const pauseNow = pauseOf(arm, deps);
             if (typeof pauseNow === "string") { s.cause = "unavailable"; throw new Error(pauseNow); }
             try { await pauseNow(); } catch (e) { s.cause = "pause"; throw new Error(`pause: ${(e as Error).message}`); }
@@ -487,6 +495,7 @@ export async function runResumeMatrix(deps: ResumeDeps, pauses: number[], n: num
               try { s.pause_landed_ms = await awaitPaused(deps.status, pauseCalledAt, PAUSE_LAND_DEADLINE_MS, now, sleep); } catch (e) { s.cause = "pause"; throw e; }
             }
             const pausedAt = now();
+            s.paused_at = new Date().toISOString();
             await sleep(pause_s * 1000);
             // The account's Stack token lives about an hour (RESIGN_AFTER_MS): a 3600 s hold always outlives it, so
             // sign in again before the hold's read and the wake, or the read 401s and the sample reads `unread`

@@ -13,7 +13,8 @@ name: Cloud resume matrix (staging)
 #   resume-matrix: full   also 900 s (4 machines, n = 5 each) and 3600 s (20 machines, n = 1 each), about 3 h 10 min
 #   resume-matrix: long   RFD 0071's long-pause resume: 3600 s, platform arm only (the app's Resume), 75% of the
 #                         guest's memory resident through the pause and walked after the wake (about 3 GiB of a 2 / 4
-#                         machine: 4 GiB touched on a 4 GiB guest leaves it none), n = 20 (4 runners x 5 machines)
+#                         machine: 4 GiB touched on a 4 GiB guest leaves it none), n = 20 (4 runners x 5 machines),
+#                         plus 5 reattach machines (dial closed through the pause) to split a held-dial wake out
 #   resume-matrix: day    the same at 86400 s (24 h), on the machine-day job (26 h); its machines and install are named
 #                         `… day` so no other run's sweep or ttl deletes them mid-hold (cloud-journey.ts DAY_JOURNEY_MS)
 # The last job merges every machine's samples into one p50 / p95 table (job summary and the resume-matrix artifact).
@@ -88,6 +89,9 @@ jobs:
           # Budget: create and chat (about 20 min) plus the hold and its wake, x 1.25, from the step's start.
           if long_:
               shards += [shard(3600, k, 1, 100, 75, "platform", 5) for k in range(4)]
+              # One reattach shard beside them: its dial ends before the pause, so no client probe can reach the guest
+              # in the hold. A stuck `pausing` there is the platform's; only on the platform arm, the held dial's.
+              shards += [shard(3600, 4, 1, 100, 75, "reattach", 5)]
           print("shards=" + json.dumps(shards))
           days = [shard(86400, k, 1, 1500, 75, "platform", 5) for k in range(4)] if day else []
           print("day=" + json.dumps(days))
