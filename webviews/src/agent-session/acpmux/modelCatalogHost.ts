@@ -175,23 +175,23 @@ export function usePickerCatalog(
   const { catalog, user, provisional } = useModelCatalogState();
   const queryClient = useQueryClient();
   const workedKey = workedProfiles(sessions).join("\n");
-  // The callers pass `session` as a new literal on every render: a streamed snapshot (each child's
-  // token in an orchestrator chat) re-joined the whole catalog (buildPickerCatalog, ~20 ms/s in
-  // bench/orchestrator-16.bench.ts). Keyed by what it says, the join runs when the session changes.
-  const sessionKey = session ? JSON.stringify(session) : "";
-  // oxlint-disable-next-line react-hooks/exhaustive-deps -- sessionKey names what the session says.
-  const stableSession = useMemo(() => session, [sessionKey]);
+  // The session by its value: each summary update gives the same harness, model and options in new
+  // objects (18 of a streamed reply's 80 renders here at 6000 rows, composer-typing.bench.ts stream
+  // mode), and each rebuilt the whole picker catalog, 4-8 ms inside a tool call's 60-80 ms commit.
+  const sessionKey = session ? JSON.stringify([session.harness, session.model, session.configOptions]) : "";
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- the session's value is its key.
+  const sameSession = useMemo(() => session, [sessionKey]);
   const picker = useMemo(
     () =>
       buildPickerCatalog({
         catalog,
         user,
         acpmux,
-        session: stableSession,
+        session: sameSession,
         worked: workedKey ? workedKey.split("\n") : [],
         provisional,
       }),
-    [catalog, user, acpmux, stableSession, workedKey, provisional],
+    [catalog, user, acpmux, sameSession, workedKey, provisional],
   );
   return {
     catalog: picker,
