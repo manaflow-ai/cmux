@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46319738213",
+  "recorded_at": "2026-11-29T23:07:36Z",
+  "reason": "cmux-tui 76984d09cf30 changes the image's cmux-tui (pinned 0a99b146850f)",
+  "dry_run": false,
+  "cmux_tui": "76984d09cf30d996404cc64be45cdc09da4f9740",
+  "fixes": [
+    {
+      "sha": "0b8d34de8d73584edaa62cd740a881239b32c933",
+      "mergedAt": "2026-11-29T21:47:07Z",
+      "subject": "acpmux auto pick: skip list, refusal kinds named at each site, and a retry test (#46562)"
+    },
+    {
+      "sha": "7816a8e8d4e6ee56fdd4050ad32b9b5e9e7c733f",
+      "mergedAt": "2026-11-29T21:39:12Z",
+      "subject": "Keeper spawn owned, batch step table, notary test rows (base red fix) (#61515)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-29T23:07:36Z",
+    "snapshot_id": "sh-d5235c5760ac4d86a40bd5de2c4be4a6",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46319738213): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0f2b7670553b77f45916cae334800743b605f06c",
+    "image": "cloud-native-auto-76984d09-46319738213-1",
+    "revision": "ci-46319738213-1",
+    "at": "2026-11-29T23:07:36Z"
+  },
+  "rolled_back": false
+}
