@@ -10579,7 +10579,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                   loading={transcriptLoading(
                                                                     snapshot,
                                                                     transcriptRows.length,
-                                                                    childRows !== undefined,
+                                                                    Boolean(childRows),
                                                                   )}
                                                                   afterLatest={
                                                                     childRows || snapshot.canLoadNewer
