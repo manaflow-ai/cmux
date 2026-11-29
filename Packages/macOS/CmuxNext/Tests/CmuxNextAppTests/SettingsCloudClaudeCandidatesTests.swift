@@ -1,7 +1,7 @@
 @testable import CmuxNextAccounts
 import CmuxNextCloud
 import Observation
-import Synchronization
+import os
 import Testing
 
 /// Leo, 2026-11-29: "damn weren't we migrating more shit off the main thread we'd better keep hill climbing that as
@@ -10,7 +10,7 @@ import Testing
 /// while nothing changed, one when one machine changes, and still wake the pass that shows the pick.
 @MainActor
 struct SettingsCloudClaudeCandidatesTests {
-    private nonisolated final class Woke: Sendable { let flag = Mutex(false) }
+    private nonisolated final class Woke: Sendable { let flag = OSAllocatedUnfairLock(initialState: false) }
 
     @Observable @MainActor
     final class Fleet {
