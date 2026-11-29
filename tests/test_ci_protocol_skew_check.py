@@ -191,6 +191,25 @@ class SkewTests(unittest.TestCase):
         code, out = self.run_gate(base)
         self.assertEqual(code, 0, out)
 
+    def test_sends_reads_the_page_once_and_matches_git_grep(self) -> None:
+        # One read per commit, not one `git grep` per method (a loaded host's pre-push sat 20+ min in that loop).
+        nested = "webviews/src/agent-session/deep/more.tsx"
+        head = self.repo.commit({PAGE: "send('session/new')\nx = `_acpmux/sessions`\n", nested: 'a("initialize")',
+                                 "webviews/src/other.ts": 'send("_acpmux/status")'})
+        calls = []
+        real = skew.git
+        skew.git = lambda *a, **k: (calls.append(a[0]), real(*a, **k))[1]
+        try:
+            for method in ("session/new", "_acpmux/sessions", "initialize", "_acpmux/status", "session", "a"):
+                grep = subprocess.run(["git", "grep", "-q", "-E", f"[\"'`]{__import__('re').escape(method)}[\"'`]",
+                                       head, "--", skew.PAGE]).returncode == 0
+                self.assertEqual(skew.sends(head, method), grep, method)
+        finally:
+            skew.git = real
+        self.assertEqual(calls.count("ls-tree"), 1)
+        self.assertFalse(skew.sends("0" * 40, "session/new"))  # a ref that does not resolve: an empty page
+        self.assertFalse(skew.sends(self.repo.commit({}) + "~99", "session/new"))
+
 
 class FeedTests(unittest.TestCase):
     def test_the_highest_build_names_the_nightly(self) -> None:
