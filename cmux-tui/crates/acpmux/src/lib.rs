@@ -74,6 +74,7 @@ pub mod claude_token;
 pub mod cli;
 pub mod cli_caller;
 pub mod client;
+pub(crate) mod client_deadline;
 pub mod clock;
 pub(crate) mod clock_text;
 pub mod close_why;
@@ -314,6 +315,7 @@ pub mod peer;
 pub mod peer_kept_tokens;
 pub mod peer_last_good;
 pub mod peer_link;
+pub(crate) mod state_read_cache;
 // How good a peer's link is (`quality` in `_acpmux/peers`), and RTT-scaled liveness waits.
 pub mod peer_link_quality;
 pub mod perf_trace;

@@ -1440,6 +1440,8 @@ impl Hub {
                 .harnesses
                 .get("claude")
                 .filter(|c| c.kind == crate::config::HarnessKind::ClaudeStdio)
+                // fleet-only-ok: still the sr2 branch; a `claude` profile that runs sr2 (behind a wrapper too) names no Claude Code.
+                .filter(|c| !sr2::is_sr2(&c.argv))
                 .and_then(|c| c.argv.first().cloned());
             let route = sr2::route(profile); // fleet-only-ok: see the branch above
             let (program, args, routed) = sr2::sr2_plan(profile, plan.args, claude, route)
@@ -1464,9 +1466,10 @@ impl Hub {
         // A chat moved here in full access (a transfer keeps its mode)
         // starts in Claude's asking default instead.
         if let Some(i) = plan.args.iter().position(|a| a == "--permission-mode")
-            && plan.args.get(i + 1).is_some_and(|m| m == "bypassPermissions")
+            && let Some(mode) = plan.args.get_mut(i.saturating_add(1))
+            && mode == "bypassPermissions"
         {
-            plan.args[i + 1] = "default".into();
+            *mode = "default".into();
         }
         let credential = claude_credential(&profile).await.map_err(|why| {
             RpcError::new(-32000, format!("remote chain refused: {why}"))
