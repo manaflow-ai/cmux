@@ -17,7 +17,8 @@ struct UiCloudHostMain {
 
     static func main() {
         UiShellShooter.runIfAsked { _ in scenes() }
-        FileHandle.standardError.write(Data("usage: cmux-ui-cloud --shoot DIR [--scene NAME,...]\n".utf8))
+        let usage = "usage: cmux-ui-cloud --shoot DIR [--scene S] [--variant V] [--appearance light,dark] | --list\n"
+        FileHandle.standardError.write(Data(usage.utf8))
         exit(64)
     }
 

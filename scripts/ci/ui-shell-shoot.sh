@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# A tiny Swift UI build and shoot (Leo 2026-11-29: "if we do indeed have a swift shell then let's just build more
+# swift shells and redirect 99% of these ui things to, if they can't otherwise be hotswapped, do tiny builds"):
+# build only the UI shell host that draws SCENE (Prototypes/UiLayerHost, one SwiftPM product, never the app), shoot
+# the scene, and tar the PNGs with receipt.json (build_s, shoot_s, the host's per-scene receipt).
+#
+#   scripts/ci/ui-shell-shoot.sh --scene tabs [--variant pinned-tabs-gap] [--appearance light,dark] [--out DIR]
+#   scripts/ci/ui-shell-shoot.sh --list            # every host's scenes and variants, JSON (builds every host)
+#   scripts/ci/ui-shell-shoot.sh --build-all       # builds every host product, shoots nothing (the CI job)
+#
+#   cmux-ci run --class light --display --script scripts/ci/ui-shell-shoot.sh --ref SHA \
+#     --arg=--scene --arg=tabs --arg=--appearance --arg=light,dark \
+#     --artifact Prototypes/UiLayerHost/.build/ui-shell-shoot.tar
+#
+# --scene takes a comma list; each scene's host comes from scripts/cmux-next/check-ui-shell-scenes.py
+# --product-for, and only those hosts build. OUT defaults to Prototypes/UiLayerHost/.build/ui-shell-shoot; the tar
+# is OUT's parent's ui-shell-shoot.tar. On a fleet step the Xcode is chosen the way run-swift-testing-suites.sh
+# chooses it. Prints `ui-shell-shoot: {...}` with the timings.
+set -euo pipefail
+
+# The hosts the "ui shells build" job builds (.github/workflows/cmux-next-ui-shells.yml). Every UiShellShootKit
+# executable in Prototypes/UiLayerHost/Package.swift: scripts/cmux-next/check-ui-shell-scenes.py fails one left out.
+HOST_PRODUCTS=(cmux-ui-layer cmux-ui-home cmux-ui-settings cmux-ui-cloud)
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+package="$repo/Prototypes/UiLayerHost"
+out="$package/.build/ui-shell-shoot"
+scenes="" variant="" appearance="" mode=shoot
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --scene) scenes="${2:?--scene needs a name}"; shift 2 ;;
+    --variant) variant="${2:?--variant needs a name}"; shift 2 ;;
+    --appearance) appearance="${2:?--appearance needs light, dark or light,dark}"; shift 2 ;;
+    --out) out="${2:?--out needs a folder}"; shift 2 ;;
+    --list) mode=list; shift ;;
+    --build-all) mode=build; shift ;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+    *) echo "ui-shell-shoot: unknown argument $1" >&2; exit 64 ;;
+  esac
+done
+if [ "$mode" = shoot ] && [ -z "$scenes" ]; then
+  echo "ui-shell-shoot: give --scene NAME[,NAME] (or --list, --build-all)" >&2
+  exit 64
+fi
+
+if [ -n "${CMUX_CI_STEP_KEY:-}" ] && [ -z "${DEVELOPER_DIR:-}" ]; then
+  xcode_env="$(mktemp)"
+  GITHUB_ENV="$xcode_env" CMUX_CI_SKIP_XCODE_SELECT=1 "$repo/scripts/select-ci-xcode.sh" >&2
+  DEVELOPER_DIR="$(sed -n 's/^DEVELOPER_DIR=//p' "$xcode_env" | tail -n 1)"
+  rm -f "$xcode_env"
+  [ -n "$DEVELOPER_DIR" ] || { echo "error: select-ci-xcode.sh selected no Xcode" >&2; exit 1; }
+  export DEVELOPER_DIR
+fi
+
+now() { python3 -c 'import time; print(time.monotonic())'; }
+since() { python3 -c "import sys; print(round(float(sys.argv[2]) - float(sys.argv[1]), 2))" "$1" "$(now)"; }
+
+# The products to build: every host, or the hosts of the scenes asked for (in order, without repeats).
+products=()
+if [ "$mode" = shoot ]; then
+  IFS=',' read -r -a scene_list <<< "$scenes"
+  for scene in "${scene_list[@]}"; do
+    scene="$(echo "$scene" | tr -d '[:space:]')"
+    [ -n "$scene" ] || continue
+    product="$(python3 "$repo/scripts/cmux-next/check-ui-shell-scenes.py" --product-for "$scene")"
+    case " ${products[*]-} " in *" $product "*) ;; *) products+=("$product") ;; esac
+  done
+else
+  products=("${HOST_PRODUCTS[@]}")
+fi
+
+build_args=()
+for product in "${products[@]}"; do build_args+=(--product "$product"); done
+echo "ui-shell-shoot: building ${products[*]} (swift build --package-path Prototypes/UiLayerHost)" >&2
+t=$(now)
+if [ "$mode" = build ] || [ ${#products[@]} -gt 1 ]; then
+  # One product per swift build: `--product` takes one name.
+  for product in "${products[@]}"; do
+    swift build --package-path "$package" --product "$product" 2>&1 | tail -n 5
+    [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "ui-shell-shoot: $product did not build" >&2; exit 1; }
+  done
+else
+  swift build --package-path "$package" --product "${products[0]}" 2>&1 | tail -n 5
+  [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "ui-shell-shoot: ${products[0]} did not build" >&2; exit 1; }
+fi
+build_s=$(since "$t")
+bin_dir="$(swift build --package-path "$package" --show-bin-path)"
+
+if [ "$mode" = build ]; then
+  echo "ui-shell-shoot: {\"mode\": \"build\", \"products\": \"${products[*]}\", \"build_s\": $build_s}"
+  exit 0
+fi
+
+if [ "$mode" = list ]; then
+  for product in "${products[@]}"; do "$bin_dir/$product" --list; done
+  exit 0
+fi
+
+rm -rf "$out"
+mkdir -p "$out"
+host_args=()
+[ -z "$variant" ] || host_args+=(--variant "$variant")
+[ -z "$appearance" ] || host_args+=(--appearance "$appearance")
+status=0
+t=$(now)
+for product in "${products[@]}"; do
+  # Each host shoots its own scenes into its own folder (its receipt.json), merged below.
+  mine=()
+  for scene in "${scene_list[@]}"; do
+    scene="$(echo "$scene" | tr -d '[:space:]')"
+    [ -n "$scene" ] || continue
+    [ "$(python3 "$repo/scripts/cmux-next/check-ui-shell-scenes.py" --product-for "$scene")" = "$product" ] && mine+=("$scene")
+  done
+  joined="$(IFS=,; echo "${mine[*]}")"
+  "$bin_dir/$product" --shoot "$out/.$product" --scene "$joined" ${host_args[@]+"${host_args[@]}"} || status=$?
+done
+shoot_s=$(since "$t")
+
+python3 - "$out" "$build_s" "$shoot_s" "$scenes" "$variant" "$appearance" "${products[@]}" <<'PY'
+import json, os, shutil, socket, sys
+out, build_s, shoot_s, scenes, variant, appearance, *products = sys.argv[1:]
+shots, total_ms = [], 0.0
+for product in products:
+    folder = os.path.join(out, "." + product)
+    receipt = os.path.join(folder, "receipt.json")
+    if not os.path.exists(receipt):
+        shots.append({"product": product, "error": "the host wrote no receipt"})
+        continue
+    data = json.load(open(receipt, encoding="utf-8"))
+    total_ms += data.get("totalMs", 0)
+    for shot in data.get("shots", []):
+        shot["product"] = product
+        for name in shot.get("files", []):
+            shutil.move(os.path.join(folder, name), os.path.join(out, name))
+        shots.append(shot)
+    shutil.rmtree(folder)
+report = {
+    "scenes": scenes.split(","), "variant": variant or None, "appearances": [a for a in appearance.split(",") if a],
+    "products": products, "build_s": float(build_s), "shoot_s": float(shoot_s), "host_total_ms": round(total_ms, 1),
+    "runner": socket.gethostname(), "step": os.environ.get("CMUX_CI_STEP_KEY"),
+    "files": [f for shot in shots for f in shot.get("files", [])], "shots": shots,
+}
+json.dump(report, open(os.path.join(out, "receipt.json"), "w", encoding="utf-8"), indent=2, sort_keys=True)
+summary = {k: report[k] for k in ("scenes", "variant", "appearances", "products", "build_s", "shoot_s", "files")}
+print("ui-shell-shoot:", json.dumps(summary, sort_keys=True))
+PY
+tar -cf "$(dirname "$out")/ui-shell-shoot.tar" -C "$out" .
+echo "ui-shell-shoot: $(dirname "$out")/ui-shell-shoot.tar" >&2
+exit "$status"
