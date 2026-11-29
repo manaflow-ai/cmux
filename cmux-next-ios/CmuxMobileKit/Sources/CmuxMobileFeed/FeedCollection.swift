@@ -742,7 +742,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     // MARK: Row state
 
-    /// `keepsTop`: the person toggled this row (Show more, Show less, a quote, a code block): its top
+    /// `keepsTop`: the person toggled this row (Show more, Show less, a quote, a code block, Reply): its top
     /// stays where it is on screen and only what is below it moves. `then`: see ``refreshRows``.
     private func mutateState(_ id: String, animated: Bool = true, keepsTop: Bool = false, _ change: (inout FeedRowState) -> Void,
                              then: (() -> Void)? = nil) {
@@ -1218,10 +1218,15 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // No scroll before the keyboard rises: a scroll to the row's bottom here moved the row down
         // to where the keyboard then covered the field. The keyboard's frame says whether the field
         // needs a move at all (keyboardWillChangeFrame), and the list makes it with the keyboard. Once
-        // the row's update ends, the field is shown again if the keyboard is up: that end puts back the
-        // offset the update began with, and a keyboard already up (another row's reply) posts no frame.
-        mutateState(id) { $0.replying = opening } then: { [weak self] in
-            guard opening, let self else { return }
+        // the row's update ends, the field is shown again: that end puts back the offset the update
+        // began with, a keyboard already up (another row's reply) posts no frame, and a hardware
+        // keyboard none at all. The row keeps its top, as for Show more: kept from the row below it, a
+        // row whose top is under the bar grew upward and the text being read jumped up by the field.
+        mutateState(id, keepsTop: true) { $0.replying = opening } then: { [weak self] in
+            guard let self else { return }
+            // The keyboard's first frame has come by now, if one comes.
+            if self.replyToReveal == id { self.replyToReveal = nil }
+            guard opening else { return }
             self.withKeyboardAnimation { self.revealReply(id) }
         }
         replyToReveal = opening ? id : nil
@@ -1259,7 +1264,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private var keyboardCurve = UIView.AnimationCurve.easeInOut.rawValue
     /// The list's bottom inset with no keyboard: room for the New Task button over its bottom.
     private var bottomRoom: CGFloat = 0
-    /// The row whose Reply was just tapped: its field shows above the keyboard once the keyboard's frame is known.
+    /// The row whose Reply was just tapped: its field shows above the keyboard once the keyboard's frame is
+    /// known. Only until that row's update ends, and only while its reply is still open.
     private var replyToReveal: String?
 
     func setBottomRoom(_ room: CGFloat) {
@@ -1278,8 +1284,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         guard let list = collectionView, list.window != nil else { return }
         let up = keyboardTop(list) != nil
         // The field that has the keyboard; the one whose Reply just asked for it only for this first
-        // frame (it may not be first responder yet), never for a later keyboard of another field.
-        let reply = up ? visibleCells.first(where: \.replyFocused)?.layout?.key.item.id ?? replyToReveal : nil
+        // frame (it may not be first responder yet), never for a later keyboard of another field, nor
+        // once its reply closed (cancelled, sent).
+        let pending = replyToReveal.flatMap { states[$0]?.replying == true ? $0 : nil }
+        let reply = up ? visibleCells.first(where: \.replyFocused)?.layout?.key.item.id ?? pending : nil
         replyToReveal = nil
         withKeyboardAnimation {
             self.applyBottomInset()
