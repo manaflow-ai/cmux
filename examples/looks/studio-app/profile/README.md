@@ -113,7 +113,7 @@ Shift-Command-F (find) are cmux's defaults already.
 
 ## Motion checklist
 
-23 motions: 15 matched, 2 partial, 6 gap.
+23 motions: 16 matched, 2 partial, 5 gap.
 
 | Motion | The app | Status | How, or the gap |
 | --- | --- | --- | --- |
@@ -126,7 +126,7 @@ Shift-Command-F (find) are cmux's defaults already.
 | Sidebar thread selection highlight | 0 ms | matched | cmux's default motion already matches. |
 | Thread switch: panel state snaps | 0 ms | matched | `ui.animations.panes` false. |
 | Row and button hover (background) | 0 ms | matched | `ui.animations.feedback` false: hover backgrounds change at once. |
-| Button press | 150 ms | gap | cmux: 0 ms; no motion token times it yet (docs/cmux-next/look-addons.md, Motion). |
+| Button press | 150 ms | matched | The look's `--cmux-press-scale: 0.97` (agent-pane/theme.css): a pressed button shrinks to 0.97 over `--cmux-motion-micro` (150 ms); menu triggers keep their size, as the app's do. |
 | Switch toggle thumb | 150 ms | gap | cmux: unmeasured; no motion token times it yet (docs/cmux-next/look-addons.md, Motion). |
 | Streaming assistant text appearance | 0 ms | matched | `agentPane.display.streaming` `instant`: text shows as it arrives, no fade. |
 | Work-log / step row enter | 180 ms | gap | cmux: 120 ms; no motion token times it yet (docs/cmux-next/look-addons.md, Motion). |
