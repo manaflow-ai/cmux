@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileModel
 import SwiftUI
+import Synchronization
 import UIKit
 import WebKit
 
@@ -30,6 +31,52 @@ public final class WebMarkdownRenderer {
     private var heights: [HeightKey: CGFloat] = [:]
     private let maxIdle = 12
     private var measurer: PooledWebView?
+    /// The most web views the app may hold at once. Each live `WKWebView` is its own
+    /// `com.apple.WebKit.WebContent` process (about 13 MB), whatever the process pool says.
+    public static let engineCap = 16
+
+    /// What the renderer's web views are doing now (tests and the DEBUG census read it).
+    public struct Census: Sendable, Equatable, CustomStringConvertible {
+        /// Web views alive (made and not yet deallocated): one WebContent process each.
+        public var live: Int
+        /// The most alive at once since the last `resetPeak()`.
+        public var peak: Int
+        /// Ready in the pool, held by nothing else.
+        public var idle: Int
+        /// The off-screen measurer (0 or 1).
+        public var measuring: Int
+        /// Made and deallocated since launch.
+        public var created: Int
+        public var destroyed: Int
+        /// Held by a host (a Feed row, a transcript block): alive, not idle, not the measurer.
+        public var held: Int { live - idle - measuring }
+
+        public var description: String {
+            "live=\(live) peak=\(peak) held=\(held) idle=\(idle) measuring=\(measuring) created=\(created) destroyed=\(destroyed)"
+        }
+    }
+
+    private var peak = 0
+
+    public var census: Census {
+        let live = PooledWebView.alive.load(ordering: .relaxed)
+        peak = max(peak, live)
+        return Census(live: live, peak: peak, idle: idle.count, measuring: measurer == nil ? 0 : 1,
+                      created: PooledWebView.made.load(ordering: .relaxed),
+                      destroyed: PooledWebView.made.load(ordering: .relaxed) - live)
+    }
+
+    /// Starts the peak again from the web views alive now.
+    public func resetPeak() {
+        peak = PooledWebView.alive.load(ordering: .relaxed)
+    }
+
+    /// Every web view is made here, so the peak sees each one.
+    private func make() -> PooledWebView {
+        let view = PooledWebView(renderer: self)
+        peak = max(peak, PooledWebView.alive.load(ordering: .relaxed))
+        return view
+    }
     private var measureQueue: [(String, Style, CGFloat)] = []
     private var measuring = false
     /// Notifies cells whose height arrived from the prefetcher.
@@ -64,13 +111,13 @@ public final class WebMarkdownRenderer {
     public func prewarm(count: Int = 6) {
         let missing = max(0, count - idle.count)
         for _ in 0..<missing {
-            idle.append(PooledWebView(renderer: self))
+            idle.append(make())
         }
     }
 
     func dequeue() -> PooledWebView {
         if let view = idle.popLast() { return view }
-        return PooledWebView(renderer: self)
+        return make()
     }
 
     func enqueue(_ view: PooledWebView) {
@@ -101,7 +148,7 @@ public final class WebMarkdownRenderer {
 
     private func pumpMeasure() {
         guard !measuring, !measureQueue.isEmpty else { return }
-        let measurer = measurer ?? PooledWebView(renderer: self)
+        let measurer = measurer ?? make()
         self.measurer = measurer
         let (markdown, style, width) = measureQueue.removeFirst()
         if cachedHeight(markdown: markdown, style: style, width: width) != nil {
@@ -137,6 +184,10 @@ private final class MarkdownWebView: WKWebView {
 /// One reusable web view. Holds the template, routes height messages to the current owner.
 @MainActor
 final class PooledWebView: UIView, WKNavigationDelegate {
+    /// Web views alive and made since launch (`WebMarkdownRenderer.census`).
+    nonisolated static let alive = Atomic<Int>(0)
+    nonisolated static let made = Atomic<Int>(0)
+
     fileprivate let webView: MarkdownWebView
     private var isReady = false
     private var pending: (() -> Void)?
@@ -179,6 +230,12 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         if let directory = WebMarkdownRenderer.resourceDirectory {
             webView.loadFileURL(directory.appendingPathComponent("template.html"), allowingReadAccessTo: directory)
         }
+        Self.alive.add(1, ordering: .relaxed)
+        Self.made.add(1, ordering: .relaxed)
+    }
+
+    deinit {
+        Self.alive.subtract(1, ordering: .relaxed)
     }
 
     @available(*, unavailable)

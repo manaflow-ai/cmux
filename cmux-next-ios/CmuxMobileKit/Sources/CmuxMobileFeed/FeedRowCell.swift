@@ -2,6 +2,7 @@
 import CmuxAgentQuestion
 import CmuxSpinner
 import OSLog
+import Synchronization
 import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileMarkdown
@@ -43,6 +44,10 @@ protocol FeedRowCellDelegate: AnyObject {
 final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegate,
     UIContextMenuInteractionDelegate {
     static let reuseID = "FeedRowCell"
+    #if DEBUG
+    /// Feed row cells alive: the table's own, its reuse queue's, and any an accessibility walk built and keeps.
+    nonisolated static let alive = Atomic<Int>(0)
+    #endif
 
     weak var delegate: FeedRowCellDelegate?
     private(set) var layout: FeedRowLayout?
@@ -201,6 +206,9 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         defer { FeedCellTiming.log("init", t0) }
         #endif
         super.init(style: style, reuseIdentifier: reuseIdentifier)
+        #if DEBUG
+        Self.alive.add(1, ordering: .relaxed)
+        #endif
         selectionStyle = .none
         backgroundColor = .cmuxMobileBackground
         contentView.clipsToBounds = true
@@ -296,6 +304,12 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    #if DEBUG
+    deinit {
+        Self.alive.subtract(1, ordering: .relaxed)
+    }
+    #endif
 
     private func makeComposer() -> UIView {
         let composer = UIView()
