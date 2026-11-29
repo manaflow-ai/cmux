@@ -3919,7 +3919,15 @@
     },
     "browser.siteEngines" : {
       "default" : {
-
+        "amazon.com/gp/video" : "webkit",
+        "disneyplus.com" : "webkit",
+        "hulu.com" : "webkit",
+        "max.com" : "webkit",
+        "music.apple.com" : "webkit",
+        "netflix.com" : "webkit",
+        "primevideo.com" : "webkit",
+        "spotify.com" : "webkit",
+        "tv.apple.com" : "webkit"
       },
       "description" : "Sites that always open in chromium or webkit, such as spotify.com.",
       "properties" : {
@@ -5423,6 +5431,12 @@
       "default" : false,
       "description" : "Browse, install and update apps for cmux. Still being shaped.",
       "title" : "Show App Store",
+      "type" : "boolean"
+    },
+    "labs.automations" : {
+      "default" : false,
+      "description" : "Show the cloud automations and webhook editor in Settings. Still being shaped.",
+      "title" : "Automations",
       "type" : "boolean"
     },
     "labs.bundledCodexAppServer" : {
