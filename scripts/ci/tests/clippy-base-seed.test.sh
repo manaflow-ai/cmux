@@ -51,5 +51,24 @@ check "a verdict miss is not fatal" '[[ $rc == 0 ]]'
 : > "$log"; CMUX_CLIPPY_BASE_VERDICT=off verdict "$work/v3" abc123 >/dev/null 2>&1
 check "CMUX_CLIPPY_BASE_VERDICT=off reads nothing" '[[ ! -s "$log" ]]'
 
+# The newest verdict at or before the base, by first-parent order, from a local stand-in for the public URL.
+g() { git -C "$work/repo" -c user.name=t -c user.email=t@t "$@"; }
+g commit -qm c1 --allow-empty; c1="$(g rev-parse HEAD)"
+g commit -qm c2 --allow-empty; c2="$(g rev-parse HEAD)"
+g commit -qm c3 --allow-empty; c3="$(g rev-parse HEAD)"
+g commit -qm c4 --allow-empty; c4="$(g rev-parse HEAD)"
+objs="$work/www/v1/Linux-X64/objects"; mkdir -p "$objs"
+: > "$objs/cmux-tui-clippy-verdict-v1-$c1.tar.zst"; : > "$objs/cmux-tui-clippy-verdict-v1-$c4.tar.zst"
+port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
+python3 -m http.server "$port" --bind 127.0.0.1 --directory "$work/www" >/dev/null 2>&1 & srv=$!
+for _ in $(seq 50); do curl -sf -o /dev/null "http://127.0.0.1:$port/" && break; sleep 0.1; done
+: > "$log"; CI_CACHE_R2_PUBLIC_URL="http://127.0.0.1:$port" verdict "$work/v4" "$c3" >/dev/null 2>&1
+check "verdict reads the newest at or before the base, not a newer one" \
+  'grep -q "^r2 restore $work/v4 cmux-tui-clippy-verdict-v1-$c1 cmux-tui-clippy-verdict-v1-$" "$log"'
+: > "$log"; CI_CACHE_R2_PUBLIC_URL="http://127.0.0.1:$port" verdict "$work/v5" "$c4" >/dev/null 2>&1
+check "verdict reads the base's own when it has one" \
+  'grep -q "^r2 restore $work/v5 cmux-tui-clippy-verdict-v1-$c4 " "$log"'
+kill "$srv" 2>/dev/null
+
 check "usage error without a mode" '! bash "$work/repo/scripts/ci/clippy-base-seed.sh" >/dev/null 2>&1'
 exit $fail
