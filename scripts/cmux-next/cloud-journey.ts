@@ -2336,6 +2336,13 @@ export function capacityHeadroom(plan: any, need: number, team: string, slots?: 
   // 46102010769 (11-28 03:2xZ): "used 6/20 ... room" here, then create refused 16 times over 241 s with "this plan
   // allows 20 machines in all, paused ones included", used 20/20: 14 of the team's 19 listed machines were paused.
   const slot = machineSlotLimit(plan);
+  // cloud.plan.get's `machines_held` is the count create's cap holds the team to (Caps.ts machinesForCap). It can
+  // exceed the list: cloud.machine.list hides reserved rows, and a claimed Scaler spare (`lease-<id>`) is reserved yet
+  // held against the cap. Run 46248567084 (11-29 10:04Z): this preflight read "machines 16/20, need 2: room" from the
+  // list, then create was refused at "used 20/20" naming a paused, never-used `lease-lease_3ab_…`. The hidden ones never
+  // leave on their own, so they add to `held` and not to `leaving`.
+  const planHeld = Number(plan?.machines_held);
+  if (slot !== null && slots && Number.isInteger(planHeld) && planHeld > slots.held) slots = { held: planHeld, leaving: slots.leaving };
   if (slot !== null && slots) {
     const short = slot - slots.held < need;
     if (short && slot - slots.held + slots.leaving < need) return { ok: false, final: true, reason: `cloud.quota.headroom quota_machines:${team} held ${slots.held}/${slot} (paused included), need ${need}, ${slots.leaving} leaving soon` };
