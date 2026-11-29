@@ -2525,7 +2525,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             ],
             resources: [.process("Resources")],
             swiftSettings: uiSwiftSettings,
-            // BackdropArt+Entries.swift (the works' records), from art/manifest.json.
+            // BackdropArt.swift (the enum and titles) and BackdropArt+Entries.swift (the works' records), from art/manifest.json.
             plugins: [.plugin(name: "BackdropArtEntriesPlugin")]
         ),
         // Runs scripts/cmux-next/art/generate_backdrop_art.py --entries-out into its work directory.
@@ -3253,7 +3253,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: ["CmuxNextActions"],
             swiftSettings: uiSwiftSettings
         ),
-    ] + [appFFI, .plugin(name: "DeviceGlyphGeneratorPlugin", capability: .buildTool(), path: "Plugins/DeviceGlyphGeneratorPlugin")]
+        .plugin(name: "DeviceGlyphGeneratorPlugin", capability: .buildTool(), path: "Plugins/DeviceGlyphGeneratorPlugin"),
+    ] + [appFFI]
 
 /// Targets in the Linux shape, each with every dependency it names also in it.
 let linuxTargetNames: Set<String> = [
