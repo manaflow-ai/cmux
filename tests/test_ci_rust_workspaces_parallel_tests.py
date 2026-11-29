@@ -61,6 +61,14 @@ class ParallelTests(unittest.TestCase):
         entry = next(e for e in rw.load_list(ROOT) if e["root"] == "cmux-next-ios/rust")
         self.assertEqual(entry.get("test_jobs"), 4)
 
+    def test_nextest_keeps_its_own_parallel_run(self) -> None:
+        nextest = rw.test_commands(["--locked"], [], nextest=True, doctests=True)
+        self.assertFalse(rw.binaries_at_once(*nextest[0], 4))
+        self.assertFalse(rw.binaries_at_once(*nextest[1], 4))
+        plain = rw.test_commands(["--locked"], [], nextest=False, doctests=True)
+        self.assertTrue(rw.binaries_at_once(*plain[0], 4))
+        self.assertFalse(rw.binaries_at_once(*plain[0], 1))
+
     def test_test_binaries_reads_cargos_executables(self) -> None:
         lines = ('{"reason":"compiler-artifact","executable":"/t/deps/a-1","profile":{"test":true},'
                  '"manifest_path":"/w/a/Cargo.toml","package_id":"a"}\n'

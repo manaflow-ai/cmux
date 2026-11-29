@@ -528,6 +528,13 @@ def parallel_test_jobs(entry: dict, env: dict[str, str]) -> int:
         return 0
 
 
+def binaries_at_once(name: str, command: list[str], test_jobs: int) -> bool:
+    """True when the `test` command runs its binaries JOBS at a time here (test_binaries, run_binaries). Only plain
+    `cargo test`: nextest already runs them side by side and refuses cargo's
+    --message-format=json-render-diagnostics (#67103 met #66916 on feat-cmux-next: job 141296731690)."""
+    return name == "test" and test_jobs > 1 and command[:2] == ["cargo", "test"]
+
+
 def warnings_soft(command: list[str], repo: Path) -> list[str]:
     """COMMAND through scripts/ci/warnings_policy.py when CI_WARNINGS=soft (pull requests: warnings never fail
     their compile; Leo, 2026-11-19), else as written."""
@@ -681,7 +688,7 @@ def run(repo: Path, root: str) -> int:
         for name, command in commands:
             print(f"::group::{root}: {' '.join(command)}", flush=True)
             # From the workspace so rustup uses the nearest rust-toolchain.toml.
-            if name == "test" and test_jobs > 1:
+            if binaries_at_once(name, command, test_jobs):
                 rc, refusals, binaries = test_binaries(command, repo / root, env)
                 print("::endgroup::", flush=True)
                 if rc == 0:
