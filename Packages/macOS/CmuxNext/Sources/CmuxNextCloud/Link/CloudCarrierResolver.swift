@@ -185,14 +185,7 @@ public actor CloudCarrierServe {
         if let supervisor { return supervisor }
         let process: any CloudCarrierSupervisor
         do {
-            // One `carrier supervise-hub` session per serve (``CloudCarrierHub``), not one process per machine.
-            if let hub = connector.hub {
-                process = try hub.open(machine: connector.dial.machine, socket: socket)
-            } else {
-                let child = ChildProcess(executable: connector.cli, arguments: connector.dial.superviseArguments(socket: socket))
-                try child.startHoldingInput()
-                process = child
-            }
+            process = try connector.startSupervisor(socket: socket)
         } catch {
             Self.log.error("carrier supervise \(self.connector.dial.machine, privacy: .public): did not start: \(error.localizedDescription, privacy: .public)")
             finish(Result.failure(CloudLinkError.helperNotRunning(reason: "cmux carrier supervise did not start: \(error.localizedDescription)")))

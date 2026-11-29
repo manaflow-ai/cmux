@@ -127,6 +127,17 @@ extension CloudCarrierSupervisor {
 
 extension ChildProcess: CloudCarrierSupervisor {}
 
+extension CloudCarrierDial.Connector {
+    /// The supervisor of a serve on `socket`: a session on ``hub`` (one process for every serve, not one per
+    /// machine), or its own `carrier supervise` child without one.
+    func startSupervisor(socket: String) throws -> any CloudCarrierSupervisor {
+        if let hub { return try hub.open(machine: dial.machine, socket: socket) }
+        let child = ChildProcess(executable: cli, arguments: dial.superviseArguments(socket: socket))
+        try child.startHoldingInput()
+        return child
+    }
+}
+
 /// Every Cloud session's carrier supervisor in one process: the app starts one `cmux carrier supervise-hub` per
 /// bundled CLI and opens a session on it for each ``CloudCarrierServe``, instead of one `carrier supervise` per
 /// machine it knows (Leo's NIGHTLY ran 88 of them on 2026-11-29, one per Cloud machine, each with its serve child).
