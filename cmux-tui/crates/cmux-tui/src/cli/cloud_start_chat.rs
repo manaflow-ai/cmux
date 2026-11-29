@@ -766,43 +766,6 @@ pub(super) fn parse(
     })))
 }
 
-/// `--repo` and `--ref` as one ask: `OWNER/NAME` (`@REF` or `--ref REF`), never with another
-/// folder flag (`folder`), and `--ref` only with `--repo`.
-fn repo_ask(
-    repo: Option<String>,
-    reference: Option<String>,
-    folder: bool,
-) -> Result<Option<(String, Option<String>)>, UsageError> {
-    let Some(repo) = repo else {
-        return match reference {
-            Some(_) => Err(UsageError::new("--ref goes with --repo")),
-            None => Ok(None),
-        };
-    };
-    if folder {
-        return Err(UsageError::new(REPO_WITH_FOLDER));
-    }
-    let (repo, inline) = match repo.split_once('@') {
-        Some((repo, at)) => (repo.to_owned(), Some(at.to_owned())),
-        None => (repo, None),
-    };
-    let reference = match (inline, reference) {
-        (Some(_), Some(_)) => return Err(UsageError::new("give REPO@REF or --ref REF, not both")),
-        (inline, reference) => inline.or(reference).filter(|r| !r.is_empty()),
-    };
-    if !super::chat_cd::plain(&repo) || !repo.contains('/') {
-        return Err(UsageError::new(format!("--repo {repo:?}: OWNER/NAME")));
-    }
-    if reference.as_deref().is_some_and(|r| !super::chat_cd::plain(r)) {
-        return Err(UsageError::new("--ref: a branch, tag or commit"));
-    }
-    Ok(Some((repo, reference)))
-}
-
-/// Refused: `--repo` with another folder.
-pub(super) const REPO_WITH_FOLDER: &str = "--repo starts the chat in a clone of the repository on the machine; not with --cwd, \
-     --from-folder or --no-folder";
-
 /// Refused: `--no-folder` with a folder.
 pub(super) const NO_FOLDER_WITH_FOLDER: &str = "--no-folder starts the chat in a fresh folder of its own on the machine; not with --cwd or \
      --from-folder";
@@ -1488,82 +1451,6 @@ pub(super) fn run(runner: &mut dyn Runner, request: &Request) -> Outcome {
     super::start_stages::traced(super::account_limit::explain_outcome(outcome, &request.agent))
 }
 
-/// `--make-room` after a cap refusal: free the machine the refusal offers, then start once more. A
-/// delete frees room at once. An archive keeps the machine until its disk is archived, so the run
-/// ends there and says to ask again once it is gone; from the CLI the archive may also need a person
-/// (cloud_retention.rs), which that step's own answer says.
-fn make_room(
-    runner: &mut dyn Runner,
-    request: &Request,
-    began: Instant,
-    outcome: Outcome,
-) -> Outcome {
-    let Outcome::Failed { error, .. } = &outcome else { return outcome };
-    if at(error, "code").as_str() != Some("cloud.machine_cap") {
-        return outcome;
-    }
-    let Some(room) = at(at(error, "details"), "make_room").as_object().and_then(|room| {
-        Some(cap::Room {
-            machine: room.get("machine_id")?.as_str()?.to_owned(),
-            name: room.get("name")?.as_str()?.to_owned(),
-            archive: room.get("how")?.as_str()? == "archive",
-        })
-    }) else {
-        return outcome;
-    };
-    // An archive picks from the Cloud app's own records (keep and last use on every one), never
-    // from the list's rows alone, which have neither.
-    let room = if room.archive {
-        let read = ["apps", "run", "cmux/cloud", "cloud.machine.list", "--args", "{\"limit\":100}"];
-        let records = step_result(&runner.cmux(&read.map(str::to_owned)));
-        match records.ok().and_then(|records| cap::oldest_paused(&cap::machine_rows(&records))) {
-            Some(room) => room,
-            None => {
-                return failed(
-                    "cloud.make_room_failed",
-                    "no paused machine nobody kept could be read to archive; archive one from the \
-                     app's Cloud page, then run this command again",
-                    json!({"make_room": room.json()}),
-                    1,
-                );
-            }
-        }
-    } else {
-        room
-    };
-    // A delete of a machine that is already gone made the room all the same (deleted in the meantime, or the
-    // fault drill's id no machine has, start_fault.rs): the start runs again.
-    if let Err(refused) = step_result(&runner.cmux(&room.command()))
-        && !(!room.archive && machine_gone(&refused))
-    {
-        let message = at(&refused, "message").as_str().unwrap_or("it was refused").to_owned();
-        return failed(
-            "cloud.make_room_failed",
-            format!("could not free {} to make room: {message}", room.name),
-            json!({"make_room": room.json(), "app": refused}),
-            1,
-        );
-    }
-    if room.archive {
-        return failed(
-            "cloud.make_room_archiving",
-            format!(
-                "archiving {}: it is deleted once its archive is ready; then run `{}` again",
-                room.name,
-                again_command(request, &request.machine)
-            ),
-            json!({"make_room": room.json()}),
-            1,
-        );
-    }
-    // The rerun makes a new machine too: one that never comes up is replaced the same way, by the recovery table
-    // that called this (recover.rs). The rerun keeps the run's one deadline: `--timeout` counts from the command's
-    // start, not from here.
-    let until = request.until.or(Deadline::of(request, began).0);
-    let again = Request { make_room: false, until, ..request.clone() };
-    run_once(runner, &again)
-}
-
 /// Whether a machine step was refused because no such machine is left (an app action's `not_found` too).
 fn machine_gone(error: &Value) -> bool {
     matches!(
@@ -1965,68 +1852,6 @@ fn steps(
         deadline,
         progress,
     )
-}
-
-/// `--repo` on a chat that just started and has been sent nothing: the machine's Add repository
-/// clones it into `~/chats/SESSION/NAME`, and the chat goes on in the clone as a new session
-/// (`cmux chat cd SESSION --repo`, chat_cd.rs), so the first prompt runs there. The started session,
-/// empty, is stopped when idle (it stays resumable). `answer` becomes the chat in the clone; `Err` is
-/// the failure, naming the chat that started and the `cmux chat cd` that tries the clone again.
-fn in_clone(
-    runner: &mut dyn Runner,
-    machine_id: &str,
-    session: &str,
-    (repo, reference): &(String, Option<String>),
-    answer: &mut Value,
-    deadline: Deadline,
-) -> Result<String, Outcome> {
-    let cd = super::chat_cd::Cd {
-        session: session.to_owned(),
-        folder: super::chat_cd::Folder::Repo { repo: repo.clone(), reference: reference.clone() },
-        on: Some(format!("vm:{machine_id}")),
-        timeout: deadline.bound(runner, super::chat_cd::DEFAULT_TIMEOUT),
-    };
-    let moved = match super::chat_cd::run(runner, &cd, machine_id) {
-        Ok(moved) => moved,
-        Err(mut error) => {
-            let again = format!(
-                "cmux chat cd {session} --repo {repo}{} --on vm:{machine_id}",
-                reference.as_ref().map_or_else(String::new, |r| format!(" --ref {r}"))
-            );
-            if let Some(map) = error.as_object_mut() {
-                let details = map.entry("details").or_insert_with(|| json!({}));
-                if let Some(details) = details.as_object_mut() {
-                    details.insert("chat".to_owned(), answer.clone());
-                    details.insert("again".to_owned(), json!(again));
-                }
-            }
-            return Err(Outcome::Failed { error, exit: 1 });
-        }
-    };
-    let Some(new) = at(&moved, "session_id").as_str().map(str::to_owned) else {
-        return Err(failed(
-            "chat_cd.fork_failed",
-            "the chat did not go on in the clone",
-            json!({"chat": answer, "answer": moved}),
-            1,
-        ));
-    };
-    // Best effort: the empty first session is stopped only while idle; a failure changes nothing.
-    let _ = exec(
-        runner,
-        machine_id,
-        &format!(
-            "{GUEST_PRELUDE}\"$c\" acp session stop {} --if-idle >/dev/null 2>&1; echo \"@@exit $?\"",
-            shell_quote(session)
-        ),
-    );
-    answer.set("session_id", json!(new));
-    answer.set("started_as", json!(session));
-    answer.set("cwd", at(&moved, "cwd").clone());
-    answer.set("folder", json!("repo"));
-    answer.set("repo", at(&moved, "repo").clone());
-    answer.set("follow_up", follow_ups(machine_id, &new));
-    Ok(new)
 }
 
 /// The answer for a start the app answered `pending` for: where it is stuck, and the same command again to keep
@@ -3584,12 +3409,18 @@ mod folder;
 mod fresh;
 mod internal;
 mod link_send;
+mod make_room;
 use link_send::{link_send_landed, send_over_link};
+use make_room::make_room;
 mod no_connection;
 mod recover;
 use no_connection::app_failure;
 mod refusal;
+mod repo;
 use refusal::{machine_not_running, machine_unknown, unknown_machine_again};
+#[cfg(test)]
+use repo::REPO_WITH_FOLDER;
+use repo::{in_clone, repo_ask};
 mod settings_exec;
 use settings_exec::{apply_settings, settings_script};
 mod chat_name;
