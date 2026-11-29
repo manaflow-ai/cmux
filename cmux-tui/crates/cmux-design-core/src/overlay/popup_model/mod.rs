@@ -215,7 +215,7 @@ pub fn call(name: &str, request: &Value) -> OpResult {
             Some(model) => Ok(json!({"valid": true, "model": reply(&model)?})),
             None => Ok(json!({"valid": false})),
         },
-        "validate" => match serde::Deserialize::deserialize(request) {
+        "validate" => match Deserialize::deserialize(request) {
             Ok(model) => Ok(match validate::validate(&model) {
                 Ok(()) => json!({"valid": true}),
                 Err(rule) => json!({"valid": false, "rule": rule}),
@@ -243,7 +243,7 @@ pub fn call(name: &str, request: &Value) -> OpResult {
             let mut r: InputRecord = parse(request)?;
             match r.allocated {
                 Some(sequence) => {
-                    r.state.record(&r.id, &r.value, r.model.as_ref(), Some(&move |_| sequence))
+                    r.state.record(&r.id, &r.value, r.model.as_ref(), Some(&move |_| sequence));
                 }
                 None => r.state.record(&r.id, &r.value, r.model.as_ref(), None),
             }
