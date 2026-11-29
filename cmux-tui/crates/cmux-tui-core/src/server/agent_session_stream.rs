@@ -173,6 +173,8 @@ pub(super) fn connect_and_attach(
         permissions: Mutex::default(),
         prompts: Mutex::default(),
         children: Mutex::default(),
+        person: !read_only && super::super::activity::is_chat_person(&mux, client),
+        echo_key: NEXT_ECHO_KEY.fetch_add(1, Ordering::Relaxed),
     });
     if attachment.author.is_none()
         && let Ok(watched) = &watched
@@ -208,6 +210,11 @@ pub(super) fn connect_and_attach(
     }
     let replied = ok(&writer, id, page);
     drop(shared);
+    // A person's chat attached: a new attach whose first echo the Cloud agent times
+    // (`activity::ECHO_CAPABILITY`), as a person's terminal attach is.
+    if replied && attachment.person {
+        mux.activity.note_chat_attach();
+    }
     {
         // The held notifications go out after the reply, in order, before
         // any later one (the reader waits on this lock meanwhile).
@@ -225,6 +232,9 @@ pub(super) fn connect_and_attach(
         attachment.end(None);
     }
 }
+
+/// Each attachment's key in the daemon's echo marks.
+static NEXT_ECHO_KEY: AtomicU64 = AtomicU64::new(0);
 
 /// `page` with at most [`MAX_PAGE_BYTES`] of records: a newest-first page
 /// drops its oldest records, a forward page its newest; `hasMore` then says
@@ -371,6 +381,8 @@ pub(super) fn deliver(attachment: &Attachment, inbound: Inbound) {
             // overflow text), and the client replays from what it holds.
             if attachment.writer.send_stream(&event, &attachment.outbound).is_err() {
                 attachment.end_unsent();
+            } else {
+                attachment.note_streamed();
             }
         }
         "_acpmux/permission_pending" if same_session => {
