@@ -691,10 +691,11 @@ fn a_restart_whose_answer_was_lost_still_ends_as_a_restart_in_place() {
         .unwrap();
     assert!(
         out.status.success(),
-        "restart failed after {:?}: {}{}",
+        "restart failed after {:?}: {}{} config: {}",
         began.elapsed(),
         String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+        String::from_utf8_lossy(&out.stderr),
+        std::fs::read_to_string(&path).unwrap_or_default()
     );
     assert!(began.elapsed() < Duration::from_secs(10), "took {:?}", began.elapsed());
     let status = status_after(&socket, Duration::from_secs(30), |s| s["handoffs"] == 1);
