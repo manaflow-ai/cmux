@@ -1285,6 +1285,3 @@ fieldset.acpmux-permission-card:focus:not(:focus-visible) {
 .acpmux-extension-chips{display:flex;flex-wrap:wrap;gap:var(--grid-half-step);padding:0 var(--grid-composer-inset) var(--grid-half-step)}
 .acpmux-extension-chip{border:1px solid var(--acpmux-composer-edge);border-radius:999px;background:transparent;color:var(--agent-muted);font:inherit;font-size:var(--text-detail);line-height:var(--text-detail--line-height);padding:0 var(--grid-gap);cursor:default}
 .acpmux-extension-chip:hover{color:var(--agent-text)}
-
-/* probe (uncommitted): composited scroll for the transcript */
-.acpmux-scroll{will-change:scroll-position}
