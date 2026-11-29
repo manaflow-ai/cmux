@@ -65,9 +65,10 @@ extension SessionTransferService {
         var environment = ProcessInfo.processInfo.environment
         environment["ACPMUX_SOCKET"] = socket
         if let home = item.acpmuxHome { environment["ACPMUX_HOME"] = home }
-        struct Arguments: Codable { var session: String, to: String, interrupt: Bool, cwd: String?, arguments: [String]? }
-        guard let arguments = CloudMoveCore().call("transfer_chat", Arguments(session: session, to: own.socketPath, interrupt: interrupt, cwd: cwd),
-                                                   as: Arguments.self).arguments else { throw Failure.unavailable }
+        struct Chat: Encodable { var session: String, to: String, interrupt: Bool, cwd: String? }
+        struct Arguments: Decodable { var arguments: [String] }
+        guard let arguments = CloudMoveCore().call("transfer_chat", Chat(session: session, to: own.socketPath, interrupt: interrupt, cwd: cwd),
+                                                   as: Arguments.self)?.arguments else { throw Failure.unavailable }
         // A pull past its deadline starts no move nobody waits for.
         try Task.checkCancellation()
         guard let result = try await Self.runToEnd(own.executable, arguments, environment: environment, limit: Self.chatMoveLimit) else {
