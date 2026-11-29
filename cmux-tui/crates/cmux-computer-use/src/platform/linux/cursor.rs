@@ -1,4 +1,7 @@
-//! The agent cursor on Linux: a cmux-blue arrow in a click-through overlay.
+//! The agent cursor on Linux: the Mac's blue kite (crate::cursor_kite) in a
+//! click-through overlay, shown while an agent acts and hidden when its
+//! Computer Use ends or no act moved it for [`LINGER`] (as on macOS), so a
+//! Cloud machine's desktop never keeps a cursor no agent moves.
 //!
 //! - X11: an override-redirect 32-bit ARGB window (falls back to a shaped
 //!   opaque window with no compositor) with an empty input shape, so every
@@ -13,7 +16,9 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
-use crate::cursor::{CMUX_BLUE, CursorEvent, CursorSink, NoCursor, OUTLINE};
+use crate::cursor::{CursorEvent, CursorSink, NoCursor};
+use crate::cursor_draw::{Draw, LINGER, Track, glide};
+use crate::cursor_kite;
 use crate::desktop::Point;
 
 mod layer;
@@ -44,68 +49,18 @@ pub fn open() -> Arc<dyn CursorSink> {
     Arc::new(NoCursor)
 }
 
-/// The arrow, premultiplied BGRA (the byte order of X11 ARGB visuals and
-/// wl_shm ARGB8888), plus a 1-bit mask of its opaque pixels.
-pub fn arrow() -> (Vec<u8>, Vec<bool>) {
-    // The classic pointer outline, tip at (1,1), in a 24x24 box.
-    const POLY: [(f64, f64); 7] = [
-        (1.0, 1.0),
-        (1.0, 19.0),
-        (6.0, 14.5),
-        (9.5, 22.0),
-        (13.0, 20.5),
-        (9.5, 13.5),
-        (16.0, 13.5),
-    ];
-    let n = SIZE as usize;
-    let mut px = vec![0u8; n * n * 4];
-    let mut mask = vec![false; n * n];
-    for y in 0..n {
-        for x in 0..n {
-            let (cx, cy) = (x as f64 + 0.5, y as f64 + 0.5);
-            let inside = point_in_poly(cx, cy, &POLY);
-            let near = POLY
-                .iter()
-                .zip(POLY.iter().cycle().skip(1))
-                .map(|(a, b)| seg_dist(cx, cy, *a, *b))
-                .fold(f64::MAX, f64::min);
-            let color = if inside && near > 1.4 {
-                Some(CMUX_BLUE)
-            } else if inside || near <= 1.0 {
-                Some(OUTLINE)
-            } else {
-                None
-            };
-            if let Some([r, g, b]) = color {
-                let i = (y * n + x) * 4;
-                if let Some(dst) = px.get_mut(i..i + 4) {
-                    dst.copy_from_slice(&[b, g, r, 255]);
-                }
-                if let Some(m) = mask.get_mut(y * n + x) {
-                    *m = true;
-                }
-            }
-        }
-    }
-    (px, mask)
+/// The kite (crate::cursor_kite) at one pixel a point: premultiplied BGRA
+/// (the byte order of X11 ARGB visuals and wl_shm ARGB8888), plus a mask of
+/// its own pixels for a window with no alpha.
+pub fn kite() -> (Vec<u8>, Vec<bool>) {
+    let (pixels, _, mask) = cursor_kite::bitmap(1.0);
+    (pixels, mask)
 }
 
-fn point_in_poly(x: f64, y: f64, poly: &[(f64, f64)]) -> bool {
-    let mut inside = false;
-    // Each vertex with the one before it (the last one before the first).
-    let previous = poly.iter().cycle().skip(poly.len().saturating_sub(1));
-    for (&(xi, yi), &(xj, yj)) in poly.iter().zip(previous) {
-        if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
-            inside = !inside;
-        }
-    }
-    inside
-}
-
-fn seg_dist(x: f64, y: f64, a: (f64, f64), b: (f64, f64)) -> f64 {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let t = (((x - a.0) * dx + (y - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-    ((x - a.0 - t * dx).powi(2) + (y - a.1 - t * dy).powi(2)).sqrt()
+/// The cursor box's top-left for a tip at `p` (the kite's tip is at
+/// [`cursor_kite::TIP`] inside it).
+pub fn origin(p: Point) -> (i32, i32) {
+    ((p.x - cursor_kite::TIP.0).round() as i32, (p.y - cursor_kite::TIP.1).round() as i32)
 }
 
 /// What an overlay can do; the shared glide loop drives it.
@@ -122,77 +77,77 @@ impl CursorSink for Channel {
     }
 }
 
-/// Glides the overlay to each event's point and hides it when its session's
-/// Computer Use ends ([`CursorEvent::Hide`], or a refusal that ends it); it
-/// stays through the agent's pauses. One overlay, the latest session's
-/// position.
+/// Glides the overlay to each event's point ([`Track`] decides where and
+/// when, as on macOS) and hides it when every session's Computer Use ended
+/// ([`CursorEvent::Hide`], or a refusal that ends it) or no act moved it for
+/// [`LINGER`]; it stays through the agent's pauses shorter than that. Looks
+/// do not count: a Cloud machine's preview takes a display screenshot every
+/// second or two, which must not keep a cursor up that no agent moves.
 pub(crate) fn run(mut overlay: impl Overlay, rx: Receiver<CursorEvent>) {
+    run_with(&mut overlay, rx, LINGER);
+}
+
+pub(crate) fn run_with(overlay: &mut impl Overlay, rx: Receiver<CursorEvent>, linger: Duration) {
+    let mut track = Track::default();
     let mut at: Option<Point> = None;
-    let mut glide: Option<(Point, Point, Instant)> = None;
-    let mut owner = String::new();
+    let mut gliding: Option<(Point, Point, Instant)> = None;
+    let mut last_event = Instant::now();
     loop {
-        // Between glides nothing changes until the next event: block on it.
-        let next = if glide.is_some() {
-            rx.recv_timeout(FRAME)
-        } else {
-            rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        let wait = match (gliding.is_some(), track.shown()) {
+            (true, _) => FRAME,
+            (false, true) => linger.saturating_sub(last_event.elapsed()),
+            // Nothing on screen: nothing changes until the next event.
+            (false, false) => Duration::from_secs(3600),
         };
-        match next {
-            Ok(ev) => {
-                let ends = matches!(
-                    ev,
-                    CursorEvent::Hide { .. } | CursorEvent::Refused { ends: true, .. }
-                );
-                if ends {
-                    let session = ev.session();
-                    if session == owner || owner.is_empty() {
-                        overlay.hide();
-                        at = None;
-                        glide = None;
-                    }
-                    continue;
+        match rx.recv_timeout(wait) {
+            Ok(event) => {
+                let draw = track.apply(&event);
+                // Only an act moves the cursor and keeps it up: a look (a screenshot, the
+                // person's preview polling its own session) never does.
+                if matches!(draw, Draw::Glide(_)) {
+                    last_event = Instant::now();
                 }
-                owner = ev.session().to_string();
-                if let Some(to) = target_of(&ev) {
-                    match at {
+                match draw {
+                    Draw::Glide(to) => match at {
                         Some(from) if distance(from, to) > 1.0 => {
-                            glide = Some((from, to, Instant::now()));
+                            gliding = Some((from, to, Instant::now()));
                         }
                         _ => {
                             at = Some(to);
                             overlay.show_at(to);
                         }
+                    },
+                    Draw::Hide => {
+                        overlay.hide();
+                        at = None;
+                        gliding = None;
                     }
+                    Draw::Nothing => {}
                 }
             }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Timeout) => {
+                if gliding.is_none()
+                    && last_event.elapsed() >= linger
+                    && track.expire() == Draw::Hide
+                {
+                    overlay.hide();
+                    at = None;
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                overlay.hide();
+                return;
+            }
         }
-        if let Some((from, to, start)) = glide {
+        if let Some((from, to, start)) = gliding {
             let t = (start.elapsed().as_secs_f64() / GLIDE.as_secs_f64()).min(1.0);
-            let e = 1.0 - (1.0 - t).powi(3);
-            let p = Point { x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e };
+            let p = glide(from, to, t);
             overlay.show_at(p);
             at = Some(p);
             if t >= 1.0 {
-                glide = None;
+                gliding = None;
             }
         }
-    }
-}
-
-fn target_of(ev: &CursorEvent) -> Option<Point> {
-    match ev {
-        CursorEvent::Move { at, .. }
-        | CursorEvent::Click { at, .. }
-        | CursorEvent::Scroll { at, .. }
-        | CursorEvent::Drag { to: at, .. } => Some(*at),
-        CursorEvent::Typing { at, .. }
-        | CursorEvent::Keys { at, .. }
-        | CursorEvent::Look { at, .. }
-        | CursorEvent::Paused { at, .. }
-        | CursorEvent::Refused { at, .. } => *at,
-        CursorEvent::Hide { .. } => None,
     }
 }
 

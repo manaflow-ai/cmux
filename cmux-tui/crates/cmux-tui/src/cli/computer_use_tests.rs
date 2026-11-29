@@ -457,3 +457,15 @@ fn the_cli_session_key_is_cli_or_its_named_one() {
     assert_eq!(super::session_key(Some("a\u{7}b")), "cli:ab");
     assert_eq!(super::session_key(Some(&"x".repeat(200))), format!("cli:{}", "x".repeat(64)));
 }
+
+/// https://github.com/manaflow-ai/cmux/issues/66185: the Chief's cloud_computer keeps its cursor up between its calls (one process each);
+/// a call without the env idles the session as before (its cursor hides).
+#[test]
+fn a_call_leaves_the_cursor_up_only_when_asked() {
+    use super::idles_after;
+    assert!(idles_after(None));
+    assert!(idles_after(Some("")));
+    assert!(idles_after(Some(" 0 ")));
+    assert!(!idles_after(Some("1")));
+    assert!(!idles_after(Some("yes")));
+}

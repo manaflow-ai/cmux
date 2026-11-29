@@ -79,7 +79,7 @@ fn cloud_machines_lists_the_apps_machines_and_this_chiefs_computer() {
 }
 
 #[test]
-fn an_input_op_reads_the_lease_then_drives_cmux_cua_on_the_chiefs_computer() {
+fn an_input_op_reads_the_lease_then_drives_cmux_computer_use_on_the_chiefs_computer() {
     let fake = Fake {
         chief_computer: Some("vm-1".into()),
         action_answers: answers(&[
@@ -101,9 +101,13 @@ fn an_input_op_reads_the_lease_then_drives_cmux_cua_on_the_chiefs_computer() {
     assert_eq!(runs[1]["action"], "cloud exec");
     assert_eq!(runs[1]["target"], "machine:vm-1");
     let script = runs[1]["args"]["command"].as_str().unwrap();
-    assert!(script.contains("sudo -n systemctl start cmux-agent-cua.service"), "{script}");
-    assert!(script.contains("set_config '{\"capture_scope\":\"desktop\"}'"), "{script}");
-    assert!(script.ends_with("cua click '{\"button\":\"left\",\"x\":10,\"y\":20}'"), "{script}");
+    assert!(script.contains("CMUX_COMPUTER_USE_SESSION=chief"), "{script}");
+    assert!(script.contains("--session cloud computer-use"), "{script}");
+    assert!(!script.contains("cmux-cua"), "{script}");
+    assert!(
+        script.ends_with("cu_shown click '{\"button\":\"left\",\"x\":10,\"y\":20}'"),
+        "{script}"
+    );
 
     // Named keys and typed text are one quoted JSON word each.
     let mut server = serve(Fake {
@@ -134,7 +138,7 @@ fn an_input_op_reads_the_lease_then_drives_cmux_cua_on_the_chiefs_computer() {
         execs[0]["args"]["command"]
             .as_str()
             .unwrap()
-            .ends_with("cua_win '' type_text '{\"text\":\"it'\\''s $HOME\"}'"),
+            .ends_with("cu_front type_text '{\"text\":\"it'\\''s $HOME\"}'"),
         "{}",
         execs[0]["args"]["command"]
     );
@@ -142,7 +146,7 @@ fn an_input_op_reads_the_lease_then_drives_cmux_cua_on_the_chiefs_computer() {
         execs[1]["args"]["command"]
             .as_str()
             .unwrap()
-            .ends_with("cua_win '' hotkey '{\"keys\":[\"ctrl\",\"l\"]}'"),
+            .ends_with("cu_front press_key '{\"keys\":\"ctrl+L\"}'"),
         "{}",
         execs[1]["args"]["command"]
     );
@@ -186,7 +190,7 @@ fn a_screenshot_reads_the_lease_then_the_chief_holding_it_gets_the_image() {
         chief_computer: Some("vm-1".into()),
         action_answers: answers(&[
             ("cloud.computerControl", holder("chief")),
-            ("cloud exec", exec("")),
+            ("cloud exec", exec("{\"width\":1456,\"height\":819,\"target\":\"d:main\"}")),
             ("cloud file-read", Ok(json!({"data_base64": "iVBORw0K"}))),
         ]),
         ..Fake::default()
@@ -194,6 +198,10 @@ fn a_screenshot_reads_the_lease_then_the_chief_holding_it_gets_the_image() {
     let mut server = serve(fake);
     let shot = call(&mut server, "cloud_computer", json!({"op": "screenshot"}));
     assert_eq!(shot["isError"], false, "{shot}");
+    // The size is the worker's own for the screenshot: the pixels the next click takes.
+    let said: serde_json::Value =
+        serde_json::from_str(shot["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!((said["width"].as_u64(), said["height"].as_u64()), (Some(1456), Some(819)));
     assert_eq!(
         shot["content"][1],
         json!({"type": "image", "data": "iVBORw0K", "mimeType": "image/png"})
@@ -203,7 +211,12 @@ fn a_screenshot_reads_the_lease_then_the_chief_holding_it_gets_the_image() {
     assert_eq!(runs[0]["action"], "cloud.computerControl");
     assert_eq!(runs[0]["args"], json!({"machine": "vm-1", "action": "status"}));
     assert_eq!(runs[1]["action"], "cloud exec");
-    assert!(runs[1]["args"]["command"].as_str().unwrap().contains("get_desktop_state"));
+    assert!(
+        runs[1]["args"]["command"]
+            .as_str()
+            .unwrap()
+            .ends_with("shot /home/cmux/.cache/cmux-computer/screen.png")
+    );
     assert_eq!(runs[2]["action"], "cloud file-read");
     assert_eq!(runs[2]["target"], "machine:vm-1");
 }
