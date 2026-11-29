@@ -1451,6 +1451,7 @@ inputs = [
   "scripts/cmux-next/**/*.swift",
   "scripts/cmux-next/state-roots-baseline.tsv",
   "scripts/cmux-next/classic-ids-baseline.tsv",
+  "scripts/cmux-next/classic-ids-baseline.d/*.tsv",
   "scripts/ci/new_red_only.sh",
 ]
 ignore = [

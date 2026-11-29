@@ -39,7 +39,8 @@
 # an assembled `appendingPathComponent("cmux")` / `.join("cmux")`. Scope:
 # Swift under Packages/macOS, Rust under cmux-tui/crates, webviews/ and
 # scripts/cmux-next, without tests and fixtures; comment lines do not count.
-# Allowed texts are rows of scripts/cmux-next/classic-ids-baseline.tsv:
+# Allowed texts are rows of scripts/cmux-next/classic-ids-baseline.tsv (frozen) and of
+# classic-ids-baseline.d/<path, / as %2F>.tsv (a new row's file):
 # path<TAB>matched text<TAB>count<TAB>keep|move<TAB>reason. `keep` = a reviewed
 # Classic read by design (session transfer, MDM forced prefs, the Classic
 # importer, harnesses that drive Classic); `move` = reason starts `lane A`
@@ -227,8 +228,8 @@ ids_report="$( { (( ${#ids_baselines[@]} )) && cat "${ids_baselines[@]}" | sed '
     $1 == "F" { key = $2 FS $3; seen[key] = 1
       l = (key in lim) ? lim[key] : 0
       if ($4 > l) printf "  %s has %d x %s, baseline %d (names a Classic path or id)\n", $2, $4, $3, l
-      else if ($4 < l) printf "  %s has %d x %s, baseline %d: lower its row in scripts/cmux-next/classic-ids-baseline.tsv\n", $2, $4, $3, l }
-    END { for (k in lim) if (!(k in seen) && lim[k] > 0) { split(k, p, FS); printf "  %s no longer has %s: delete its row in scripts/cmux-next/classic-ids-baseline.tsv\n", p[1], p[2] } }' )"
+      else if ($4 < l) printf "  %s has %d x %s, baseline %d: lower its row in scripts/cmux-next/classic-ids-baseline.tsv or .d/\n", $2, $4, $3, l }
+    END { for (k in lim) if (!(k in seen) && lim[k] > 0) { split(k, p, FS); printf "  %s no longer has %s: delete its row in scripts/cmux-next/classic-ids-baseline.tsv or .d/\n", p[1], p[2] } }' )"
 ids_stale="$(printf '%s\n' "$ids_report" | grep -E ': (lower|delete) its row in ' || true)"
 [[ -n "$ids_stale" ]] && stale_rows+="$ids_stale"$'\n'
 ids_report="$(printf '%s\n' "$ids_report" | grep -vE ': (lower|delete) its row in ' || true)"
