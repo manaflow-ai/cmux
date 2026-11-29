@@ -1,0 +1,33 @@
+{
+  "_doc": "Allowances (ms, or the metric's own unit) acpmux may add over each harness run directly, per harness and metric, beyond scripts/measure/acpmux-overhead.sh's guard_ms and noise. Each entry is a known gap with its issue; a fix lowers or removes it. An unlisted metric has no allowance. cmux#65869.",
+  "budgets": {
+    "codex": {
+      "request_kb": {
+        "ms": 20,
+        "why": "cmux guidance in the developer message (6 KB), the mcp__cmux tool (10.4 KB) and Codex's MCP resource tools (1.9 KB): +18.0 KB on the 2026-11-28 fleet baseline. cmux's tools, attached to every chat by design (kept, 2026-11-28), ride every model request; raw runs have none. cmux#65869."
+      },
+      "warm_first": {
+        "ms": 13,
+        "why": "Codex builds and sends the larger request, and its title thread (cmux-codex-acp) can hold a prompt sent right after turn 0: +11.8 ms on the 2026-11-28 fleet baseline; acpmux's own prompt path is 2-4 ms. cmux's tools, attached to every chat by design (kept, 2026-11-28), ride every model request; raw runs have none. cmux#65869."
+      },
+      "warm_end": {
+        "ms": 16,
+        "why": "As warm_first: +15.0 ms on the 2026-11-28 fleet baseline. cmux's tools, attached to every chat by design (kept, 2026-11-28), ride every model request; raw runs have none. cmux#65869."
+      }
+    },
+    "opencode": {
+      "request_kb": {
+        "ms": 80,
+        "why": "The cmux tool list (about 72 KB) on every request: +72.4 KB on the 2026-11-28 fleet baseline. cmux's tools, attached to every chat by design (kept, 2026-11-28), ride every model request; raw runs have none. cmux#65869."
+      },
+      "warm_first": {
+        "ms": 14,
+        "why": "OpenCode builds and sends the larger request: +12.3 ms on the 2026-11-28 fleet baseline, +0.3 ms with ACPMUX_AGENT_TOOLS=0. cmux's tools, attached to every chat by design (kept, 2026-11-28), ride every model request; raw runs have none. cmux#65869."
+      },
+      "warm_end": {
+        "ms": 16,
+        "why": "As warm_first: +14.9 ms on the 2026-11-28 fleet baseline. cmux's tools, attached to every chat by design (kept, 2026-11-28), ride every model request; raw runs have none. cmux#65869."
+      }
+    }
+  }
+}

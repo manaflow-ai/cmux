@@ -457,6 +457,20 @@ held_pr() {
     echo "#$number's head ${previous:0:12} is $age min old (hold $hold_min min): moving it" >&2
     return 1
   fi
+  # A head far behind the tip is rebuilt at the tip on the newest release, not held. 2026-11-28: cmux#65686 sat at
+  # c55f0e5b, 53 commits behind feat-cmux-next, its fleet compile red on the drift, and the hold kept it while the
+  # app FFI pin fell 251 min behind (goal cloud-merge-to-live-5min, bound 120). A few commits behind still holds:
+  # moving a head on every base commit is the cancel loop the hold exists to stop. An unreadable count holds.
+  # The count only moves a head past REPIN_BEHIND_MIN_AGE: feat-cmux-next took 111 commits from 05:00Z to 05:46Z on
+  # 2026-11-29, so 20 commits came every 8 minutes, and #66334 was moved at 04:11Z, 05:18Z, 05:22Z and 05:38Z
+  # ("b3d87ee6 is 33 commits behind", 16 min after its push) before any head finished its app compile, while the pin
+  # fell 225 min behind (goal fix-running-ffi-pin, bound 120). A head the drift broke fails a check, which moves it.
+  local behind
+  behind="$(git rev-list --count "$previous..$tip" 2>/dev/null)" || behind=""
+  if [[ "$behind" =~ ^[0-9]+$ ]] && (( behind >= ${REPIN_BEHIND_MAX:-20} && age >= ${REPIN_BEHIND_MIN_AGE:-40} )); then
+    echo "#$number's head ${previous:0:12} is $behind commits behind feat-cmux-next (max ${REPIN_BEHIND_MAX:-20}) and $age min old (min ${REPIN_BEHIND_MIN_AGE:-40}): moving it" >&2
+    return 1
+  fi
   # Every page of check runs, at the head and at the base commit it was staged on: a check that fails the same way
   # on the base is not the head's own, so it does not move the head. One page, any failure counted: #44074
   # (2026-11-16) had about 200 check runs and the cmux-next checks job red on base reds, so every publish moved it
@@ -520,6 +534,7 @@ held_pr() {
   [[ "$running" =~ ^[0-9]+$ ]] || return 2
   if (( failed > 0 && running > 0 )); then
     echo "kept #$number at ${previous:0:12}: pushed $age min ago (hold $hold_min min), $failed failed check(s) with $running still running; it moves once they finish or the hold ends"
+    ask_compile "$number"
     return 0
   fi
   if (( failed > 0 )); then
@@ -527,6 +542,19 @@ held_pr() {
     return 1
   fi
   echo "kept #$number at ${previous:0:12}: pushed $age min ago (hold $hold_min min), no check failed; it lands first and its merge re-pins $TAG (app-ffi-repin.yml)"
+  ask_compile "$number"
+}
+# A kept head lands only after the build fleet's app compile of it (cmux-next/compile, the last required check), and
+# that compile is never asked for again once the head is kept. 2026-11-28: release run 46198581574 kept cmux#65686 at
+# c55f0e5b ("no check failed; it lands first") while the fleet had no record of that head ("fleet compile result ...
+# none"), no land row held it, and the app FFI pin fell 125 min behind (goal fix-running-ffi-pin, bound 120). A read
+# that names the pull request submits the compile when none is recorded (scripts/ci/fleet_compile_result.py), so each
+# keep asks for it; a head already compiled or compiling answers its record and nothing runs twice.
+ask_compile() {
+  local verdict
+  verdict="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$previous" --repo "$GITHUB_REPOSITORY" --pr "$1" \
+    --wait "${REPIN_KEEP_COMPILE_WAIT_S:-20}" --no-record 10 2>/dev/null)" || verdict=none
+  echo "asked the build fleet for #$1's app compile at ${previous:0:12} (cmux-next/compile): ${verdict:-none}"
 }
 # The labels (why: at label_open_repin's call before the pin push below) go on a kept PR too: the hold exits before
 # that push, and cmux#60965 was kept from 06:59Z with neither label, so its compile sat in the background tier.

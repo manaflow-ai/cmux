@@ -61,7 +61,7 @@ phone from its DEBUG launch environment (CMUX_MOBILE_STACK_REFRESH_TOKEN, adopte
 session), the Mac from its own token store file, written before its launch. The refresh token is
 never printed, and is in no argv and no artifact.
 """
-import argparse, calendar, glob, hashlib, json, math, os, plistlib, pwd, re, secrets, shutil, signal, socket, stat, statistics, subprocess, sys, threading, time
+import argparse, calendar, glob, hashlib, json, math, os, plistlib, pwd, re, secrets, shutil, signal, socket, stat, statistics, subprocess, sys, tempfile, threading, time, traceback
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../.."))
 sys.path.insert(0, os.path.join(ROOT, "scripts/cmux-next"))
@@ -181,6 +181,41 @@ def mac_workspace(app, sock, home, session=None, rpc=None):
     return f"created {str(ws)[:8]}, terminal {str(term)[:8] if term else 'none'} (CLI; app newTab: {why})"
 
 
+WEB_PANE = {
+    "open": re.compile(r"agent pane: transport\.open connection (\d+) on acpmux"),
+    "frame": re.compile(r"agent pane: first acpmux frame on connection (\d+) after (\d+) ms"),
+    "loaded": re.compile(r"agent pane: page loaded after (\d+) ms"),
+    "composer": re.compile(r"agent pane: composer drawn after (\d+) ms"),
+    "failed": re.compile(r"agent pane: (page failed: .*|no composer .*)$"),
+}
+
+
+def web_pane_leg(simctl, udid, bundle_id, ios_app, phone_env, phone_log, phone_shot, note):
+    """The Mac's React agent pane on the paired phone, against the rig Mac's real acpmux over the link
+    (DEBUG `-cmux-mobile-web-pane`: AgentPaneWebView full screen once acpmux is live). Passes on the
+    app's own lines: the page loaded from the app's bundled agent-pane/, a page connection opened an
+    acpmux channel, acpmux's first frame (the initialize reply) reached it, and the pane drew its composer."""
+    bundled = os.path.isfile(os.path.join(ios_app, "agent-pane", "index.html"))
+    note(f"- web pane: agent-pane/ {'bundled in the app' if bundled else 'NOT in the app (no bun on this host?)'}")
+    since = time.monotonic()
+    subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True)
+    subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-web-pane"],
+                   env=phone_env, check=True, capture_output=True)
+    seen = {}
+    for step in ("loaded", "open", "frame", "composer"):
+        hit = phone_log.wait_at(re.compile(WEB_PANE[step].pattern + "|" + WEB_PANE["failed"].pattern), 120, since=since)
+        if not hit or not WEB_PANE[step].search(hit[1].group(0)):
+            why = hit[1].group(0) if hit else f"no `{step}` line in 120 s"
+            note(f"- web pane: FAIL at {step}: {why}; {phone_shot('web-pane-fail')}")
+            return False
+        seen[step] = WEB_PANE[step].search(hit[1].group(0))
+    time.sleep(2)  # the transcript's first page lands after the composer
+    note(f"- web pane: PASSED: page loaded in {seen['loaded'].group(1)} ms, acpmux's first frame "
+         f"{seen['frame'].group(2)} ms after transport.open, composer drawn {seen['composer'].group(1)} ms after "
+         f"the load began; {phone_shot('web-pane')}")
+    return True
+
+
 def attach_leg(simctl,udid, bundle_id, phone_env, phone_log, phone_shot, work, note):
     """A picked 8 GiB video in the paired Mac's first terminal composer (DEBUG demo `live-attach`)
     shows progress on its tile while it uploads to the real Mac's hostd, then is removed mid-send
@@ -191,14 +226,20 @@ def attach_leg(simctl,udid, bundle_id, phone_env, phone_log, phone_shot, work, n
     source = os.path.join(data, "tmp", ATTACH_NAME)
     os.makedirs(os.path.dirname(source), exist_ok=True)
     sparse_file(source, ATTACH_BYTES)
+    image_root = os.path.realpath(tempfile.mkdtemp(prefix="attachment-image-", dir=work))
+    for folder in ("picked", "sent"):
+        os.mkdir(os.path.join(image_root, folder))
     since = time.monotonic()
     try:
         subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True)
         subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-demo", "live-attach",
-                                 "-CmuxMobileAttachE2EFile", source], env=phone_env, check=True, capture_output=True)
+                                 "-CmuxMobileAttachE2EFile", source, "-CmuxMobileAttachE2ERoot", image_root],
+                       env=phone_env, check=True, capture_output=True)
         seen = {}
+        image_receipt = None
         for step, shot in (("tile", "attach-1-tile"), ("progress", "attach-2-progress"), ("progress-later", "attach-3-progress-later"),
-                           ("cancelled-and-sent", "attach-4-cancelled-typed"), ("shown", "attach-5-terminal")):
+                           ("cancelled-and-sent", "attach-4-cancelled-typed"), ("image-ready", "attach-5-image-ready"),
+                           ("image-sent", "attach-6-image-sent"), ("shown", "attach-7-terminal")):
             hit = phone_log.wait_at(re.compile(r"demo step: live-attach (%s|no \S+)\b ?(.*)" % re.escape(step)), 300, since=since)
             if not hit:
                 note(f"- attach: FAIL, no `live-attach {step}` line in 300 s")
@@ -209,6 +250,16 @@ def attach_leg(simctl,udid, bundle_id, phone_env, phone_log, phone_shot, work, n
                 return False
             seen[step] = hit[1].group(2)
             note(f"- attach {step}: {seen[step]} -> {phone_shot(shot)}")
+            try:
+                if step == "image-ready":
+                    image_receipt = attachment_image_ready(image_root, seen[step])
+                    note(f"- attach received image: {json.dumps(image_receipt, sort_keys=True)}")
+                elif step == "image-sent":
+                    receipt = attachment_image_sent(image_root, seen[step], image_receipt)
+                    note(f"- attach received destination image: {json.dumps(receipt, sort_keys=True)}")
+            except (ValueError, OSError, subprocess.SubprocessError) as error:
+                note(f"- attach: FAIL, receiving Mac image validation: {error}")
+                return False
             since = hit[0]
         sent = seen["cancelled-and-sent"]
         ok = "attachments=0" in sent and "uploading=false" in sent and "composerFree=true" in sent and "text=sent" in sent
@@ -220,6 +271,49 @@ def attach_leg(simctl,udid, bundle_id, phone_env, phone_log, phone_shot, work, n
             os.unlink(source)
         except OSError:
             pass
+        shutil.rmtree(image_root)
+
+
+def attachment_image_receipt(directory, path, original, transferred):
+    """Read actual received bytes, refusing an old destination or an unoptimized image."""
+    directory, path = os.path.realpath(directory), os.path.realpath(path)
+    if os.path.commonpath([directory, path]) != directory or not os.path.isfile(path):
+        raise ValueError("image did not land in the expected destination")
+    size, digest = sha256(path)
+    if not 0 < size == transferred < original:
+        raise ValueError("received byte count must match the upload and be smaller than the original")
+    result = subprocess.run(["/usr/bin/sips", "-g", "pixelWidth", "-g", "pixelHeight", path],
+                            capture_output=True, text=True, check=True, timeout=15)
+    dimensions = [int(value) for value in re.findall(r"pixel(?:Width|Height):\s*(\d+)", result.stdout)]
+    if len(dimensions) != 2 or not all(0 < value <= 2048 for value in dimensions):
+        raise ValueError("received image must decode with both dimensions at most 2048")
+    return {"bytes": size, "sha256": digest, "width": dimensions[0], "height": dimensions[1],
+            "original": original}
+
+
+def attachment_image_ready(root, event):
+    match = re.fullmatch(r"original=(\d+) payload=(\d+) confirmed=(\d+) sent=(\d+) path=(.+)", event)
+    if not match:
+        raise ValueError("missing image pretransfer receipt")
+    return attachment_image_receipt(os.path.join(root, "picked"), match[5], int(match[1]), int(match[2]))
+
+
+def attachment_image_sent(root, event, ready):
+    match = re.fullmatch(r"readback=image-[A-Fa-f0-9]+ original=(\d+) destination=(.+)", event)
+    destination = os.path.join(root, "sent")
+    if not match or match[2] != destination or ready is None or int(match[1]) != ready["original"]:
+        raise ValueError("missing terminal read-back at the new destination")
+    # The host places uploads below .cmux/attachments/phone-<session>, inside this rig-owned folder.
+    files = glob.glob(os.path.join(destination, "**", "*.jpg"), recursive=True)
+    # glob does not descend into .cmux on Python 3.9.
+    files += glob.glob(os.path.join(destination, ".cmux", "attachments", "**", "*.jpg"), recursive=True)
+    files = sorted(set(files))
+    if len(files) != 1:
+        raise ValueError("expected exactly one received image at the new destination")
+    receipt = attachment_image_receipt(destination, files[0], ready["original"], ready["bytes"])
+    if receipt != ready:
+        raise ValueError("destination change altered the optimized image")
+    return receipt
 
 
 def sha256(path):
@@ -407,6 +501,11 @@ def main():
     # The reconnect leg (flows.json reconnect-after-drop, cmux-next-ios-sim.sh's reconnect-drops=10,60): the Mac's
     # link drops for each of these seconds; the phone must reattach by itself.
     ap.add_argument("--reconnect-drops", default="")
+    # The screens leg (the commit's Pair-E2E-Screens: 1 trailer, ask-02dd2cc9ee): with the Mac linked, Home, Workspaces,
+    # the terminal, Chief and Chief's settings, each screenshotted, and none may say the Mac is offline.
+    ap.add_argument("--screens", action="store_true")
+    # The web pane leg (cmux-next-ios-sim.sh pair-e2e's webpane word): only that leg after pairing.
+    ap.add_argument("--web-pane", action="store_true")
     a = ap.parse_args()
     drops = [int(x) for x in a.reconnect_drops.split(",") if x.strip()]
     proof_path = os.environ.get("CMUX_IOS_CLOUD_PROOF_FILE")
@@ -559,6 +658,10 @@ def main():
     open_live_runs = int(os.environ.get("CMUX_PAIR_E2E_OPEN_LIVE_RUNS") or 0)
     live_ok = not open_live_runs
     reconnect_ok = not drops
+    # The commit's Pair-E2E-Screens: 1 trailer turns the leg on (cmux-next-ios-sim.sh and the controller's
+    # word allowlist are reviewed-only, so a trailer runs it with neither changed).
+    a.screens = a.screens or commit_trailer("Pair-E2E-Screens") == "1"
+    screens_ok = not a.screens
     keychain = RigKeychain(a.mac_app)
     try:
         note(f"- Keychain: {keychain.start()}")
@@ -685,7 +788,11 @@ def main():
             phone_log.wait(re.compile(r"live data on"), 60)
             phone_settled()  # the Devices list loads from the service after live data starts
             note(f"- phone Settings > Devices after pairing: {phone_shot('phone-devices-paired')}")
-            if paired and connect_runs:
+            if paired and a.web_pane:
+                # Only the web pane leg: the theme, upload, attach and restart legs are the ordinary runs'.
+                uploaded, attach_ok, restart_ok = True, True, True
+                theme_ok = web_pane_leg(simctl, a.udid, a.bundle_id, a.ios_app, phone_env, phone_log, phone_shot, note)
+            elif paired and connect_runs:
                 # A measurement run (the commit's Connect-Timeline-Runs trailer): only the connect
                 # leg; the theme, upload and restart legs are left to the ordinary pair-e2e runs.
                 theme_ok, uploaded, ask_ok, restart_ok = True, True, True, True
@@ -698,7 +805,9 @@ def main():
                 except Exception as error:  # noqa: BLE001  the leg fails; the legs after it still run
                     theme_ok = False
                     note(f"- theme-file repaint: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
-            if paired and probe and not connect_runs:
+            if paired and a.screens:
+                screens_ok = screens_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, phone_shot, note)
+            if paired and probe and not connect_runs and not a.web_pane:
                 # The phone lists this Mac by the rig's device name (CMUX_NEXT_MOBILE_DEVICE_NAME), not the
                 # page's MacName: the probe waits for a link to that name (since 2026-10-29 it never matched).
                 uploaded, line = upload_leg(simctl, a.udid, a.bundle_id, phone_env, upload_root, RIG_MAC_NAME,
@@ -707,13 +816,13 @@ def main():
                 note(f"- upload: {line}")
             # Connect-timeline runs measure only connection recovery. Keep the expensive 8 GiB
             # attachment leg out of those runs; ordinary pair-e2e runs still exercise it.
-            attach_ok = run_attachment_leg(
+            attach_ok = attach_ok if a.web_pane else run_attachment_leg(
                 paired,
                 attach,
                 connect_runs,
                 lambda: attach_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, phone_shot, a.work, note),
             )
-            if drops and paired and not connect_runs:
+            if drops and paired and not connect_runs and not a.web_pane:
                 try:
                     reconnect_ok = reconnect_after_drop(app, drops, simctl, a.udid, a.out, status, phone_log,
                                                         phone_shot, note)
@@ -727,7 +836,7 @@ def main():
                 except Exception as error:  # noqa: BLE001  the leg fails; the legs after it still run
                     live_ok = False
                     note(f"- open-live: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
-            if discovery and paired and not connect_runs:  # last: it quits and restarts the Mac
+            if discovery and paired and not connect_runs and not a.web_pane:  # last: it quits and restarts the Mac
                 app, restart_ok = discovery_restart(app, exe, env, a.out, support, status, phone_log, streams,
                                                     phone_shot, note)
         note(f"- scanner sheet: {scanner(a.udid, phone_shot)}")
@@ -771,7 +880,7 @@ def main():
     if open_live_runs:
         # open-live judges pairing and its own leg; the other legs are reported, not required.
         return 0 if paired and live_ok else 1
-    return 0 if paired and uploaded and attach_ok and theme_ok and cloud_ok and ask_ok and restart_ok and reconnect_ok else 1
+    return 0 if paired and uploaded and attach_ok and theme_ok and cloud_ok and ask_ok and restart_ok and reconnect_ok and screens_ok else 1
 
 
 # The connect-timeline leg (RFD 0049's connect rows): the paired phone's own ConnectTimeline marks
@@ -1166,6 +1275,43 @@ def terminal_share(bmp_path, colors, tolerance=12):
                 if abs(r - tr) <= tolerance and abs(g - tg) <= tolerance and abs(b - tb) <= tolerance:
                     hits[i] += 1
     return [h / total for h in hits] if total else None
+
+
+SCREENS = ("home", "workspaces", "terminal", "chief", "chief-settings")
+SCREEN_LINE = re.compile(r"demo step: live-screens (%s|no \S+|end) ?(.*)" % "|".join(re.escape(n) for n in SCREENS))
+
+
+def screens_leg(simctl, udid, bundle_id, phone_env, phone_log, phone_shot, note):
+    """With the Mac linked, every screen that says whether the Mac is there (DEBUG demo `live-screens`): Home,
+    Workspaces, the Mac's terminal, Chief and Chief's settings, a screenshot of each at its
+    `demo step: live-screens <name> <presence>` line. Passes when every screen came up with the one Mac state
+    (MacPresence) `up` (ask-02dd2cc9ee: "im also getting this in several screens despite my mac being connected")."""
+    since = time.monotonic()
+    subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True)
+    subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-demo", "live-screens"],
+                   env=phone_env, check=True, capture_output=True)
+    seen, missing = {}, []
+    while True:
+        hit = phone_log.wait_at(SCREEN_LINE, 240, since=since)
+        if not hit:
+            missing.append("timed out")
+            break
+        since, match = hit[0] + 1e-6, hit[1]
+        name, rest = match.group(1), match.group(2).strip()
+        if name == "end":
+            break
+        if name.startswith("no "):
+            missing.append(name)
+            if name == "no link":
+                break
+            continue
+        seen[name] = rest
+        note(f"- screens: {name} (Mac {rest or '?'}) {phone_shot('screens-' + name)}")
+    up = [n for n in SCREENS if seen.get(n) == "up"]
+    ok = len(up) == len(SCREENS)
+    note(f"- screens: {'PASS' if ok else 'FAIL'}, Mac up on {len(up)} of {len(SCREENS)}"
+         f"{'' if not missing else ' (' + ', '.join(missing) + ')'}")
+    return ok
 
 
 def theme_file_leg(simctl, udid, bundle_id, phone_env, phone_log, mac_log, phone_shot, rpc, screens, themes_dir,
@@ -1582,9 +1728,13 @@ class RigKeychain:
 
     NO_DEFAULT = "A default keychain could not be found"
 
-    def __init__(self, app):
-        self.bundle, tag, _ = step_tag(app)
-        self.dir = os.path.join(os.path.dirname(os.path.realpath(app)), f"pair-rig-keychain-{tag}")
+    def __init__(self, app, bundle=None, label=None):
+        # The pair rig's tagged app names its own bundle and tag; another fleet step's app (the Cloud MVP
+        # readback's side copy, cloud-mvp-nightly-readback.py) passes its bundle id and a label.
+        if bundle is None:
+            bundle, label, _ = step_tag(app)
+        self.bundle = bundle
+        self.dir = os.path.join(os.path.dirname(os.path.realpath(app)), f"pair-rig-keychain-{label}")
         self.path = os.path.join(self.dir, "rig.keychain-db")
         self.state = os.path.join(self.dir, "state.json")
 
@@ -1857,4 +2007,22 @@ if __name__ == "__main__":
         for line in sys.stdin:
             sys.stdout.write(redact(line))
         sys.exit(0)
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except SystemExit as stop:
+        # A reason given as text (SystemExit("...")) goes to stderr, which the simulator step's log can
+        # lose (aws-m4pro-4, step 39e3f0d5: exit 1 right after "- pairing:", no reason). Say it on stdout
+        # and in SUMMARY.md too, so a failed run names its cause.
+        if isinstance(stop.code, str):
+            line = f"- FAIL: {stop.code}"
+            print(line, flush=True)
+            if "--summary" in sys.argv[1:-1]:
+                try:
+                    with open(sys.argv[sys.argv.index("--summary") + 1], "a") as f:
+                        f.write(line + "\n")
+                except OSError:
+                    pass
+        raise
+    except Exception:
+        traceback.print_exc(file=sys.stdout)  # the same reason: a traceback on stderr alone can be lost
+        raise

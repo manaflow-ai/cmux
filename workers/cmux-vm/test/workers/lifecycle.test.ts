@@ -188,6 +188,33 @@ describe("createVm", () => {
     expect(JSON.stringify(body)).not.toContain("capacity queue wait expired");
   });
 
+  it("names a create refused because the team's private network is full, without its words", async () => {
+    const t = await harness();
+    const key = await t.addKey(TENANT_A, ["vm:write"]);
+    t.upstream.fail("create", 422, 1, { message: "the team's private network is full, no free addresses" });
+
+    const response = await createVm(t, key);
+
+    expect(response.status).toBe(503);
+    const body = await json(response);
+    expect(body).toMatchObject({ _tag: "ServiceUnavailable", message: "The cmux VM service is temporarily unavailable (vm-provider.capacityFull)" });
+    expect(JSON.stringify(body)).not.toContain("no free addresses");
+  });
+
+  it("names a 409 from a full network (Freestyle's words), and a plain 409 stays a conflict", async () => {
+    const t = await harness();
+    const key = await t.addKey(TENANT_A, ["vm:write"]);
+    t.upstream.fail("create", 409, 1, { message: "vpc vpc-1 has no free addresses in 10.166.100.0/24" });
+    const full = await createVm(t, key);
+    expect(full.status).toBe(503);
+    expect(await json(full)).toMatchObject({ message: "The cmux VM service is temporarily unavailable (vm-provider.capacityFull)" });
+
+    const u = await harness();
+    const other = await u.addKey(TENANT_A, ["vm:write"]);
+    u.upstream.fail("create", 409, 1, { message: "slug already exists" });
+    expect((await createVm(u, other)).status).toBe(409);
+  });
+
   it("answers a VM call past the rate limit 429 before 404, though both are read at once", async () => {
     const t = await harness({ ratePerMinute: { write: 2 } });
     const { vmId } = t.addVm(TENANT_A, "stopped");
