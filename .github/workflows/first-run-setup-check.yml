@@ -60,6 +60,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
           sparse-checkout: |
+            /.gitmodules
             scripts/ci/fleet_compile_result.py
             scripts/ci/fleet_client_fetch.py
           sparse-checkout-cone-mode: false
