@@ -48,6 +48,8 @@ async fn link_against(init: Value) -> (Result<(), String>, Value) {
     let mut out_rx = peer.out_rx.lock().await.take().unwrap();
     let link = peer.clone();
     let mut serving = tokio::spawn(async move { link.serve(client, &mut out_rx).await });
+    // One deadline for the whole wait: each notice that is not `Connected` does not restart it.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     let outcome = loop {
         tokio::select! {
             ended = &mut serving => {
@@ -56,12 +58,12 @@ async fn link_against(init: Value) -> (Result<(), String>, Value) {
                     Err(e) => Err(e),
                 };
             }
-            notice = notices.recv() => {
-                if matches!(notice, Some((_, _, PeerNotice::Connected))) {
-                    break Ok(());
-                }
-            }
-            _ = tokio::time::sleep(Duration::from_secs(5)) => break Err("timed out".to_owned()),
+            notice = tokio::time::timeout_at(deadline, notices.recv()) => match notice {
+                Ok(Some((_, _, PeerNotice::Connected))) => break Ok(()),
+                Ok(Some(_)) => {}
+                Ok(None) => break Err("the link's notices closed".to_owned()),
+                Err(_) => break Err("timed out".to_owned()),
+            },
         }
     };
     serving.abort();
