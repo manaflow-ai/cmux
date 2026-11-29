@@ -495,7 +495,7 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         let reach = store.macReachability(mac)
         #expect(reach == .noAnswer(listedOnline: true, lastSeenAt: nil))
         #expect(reach.offersRetry, "a long outage offers Retry")
-        #expect(reach.statusText(now: Date()) == "Online · No reply")
+        #expect(reach.statusText(now: Date()) == "Online · Didn't answer")
         #expect(session.terminalsOffline, "its terminals say offline (their Reconnect)")
         dialer.setUnreachable("m1", false)
     }
