@@ -784,7 +784,11 @@ try {
   // the final public model env, including Claude's isolated team config home.
   // (The static codex config those shells wrote
   // is the same bytes on every machine and stays; the verifier checks it.)
-  await step("clean", `rm -rf /var/lib/apt/lists/* /root/.npm/_cacache ${WORK_HOME}/.npm/_cacache 2>/dev/null; rm -f /root/.claude.json ${WORK_HOME}/.claude.json; ${devboxJournalResetCommand}; sync; true`);
+  // The Claude team configs go too: claude-onboarding.py skips a file that exists, and acpmux's
+  // own Claude starts while the daemon runs (the model probes, which since #66791 wait for the
+  // first model-list read, i.e. the daemon-ready check) rewrite it (rebake 46248413354). The
+  // daemon is parked by now, so the seed below is the last writer and the settle check proves it.
+  await step("clean", `rm -rf /var/lib/apt/lists/* /root/.npm/_cacache ${WORK_HOME}/.npm/_cacache 2>/dev/null; rm -f /root/.claude.json ${WORK_HOME}/.claude.json /root/.config/cmux/claude-team/.claude.json ${WORK_HOME}/.config/cmux/claude-team/.claude.json; ${devboxJournalResetCommand}; sync; true`);
   await step("claude-onboarding", `. ${VM_GUEST_MODEL_PLANE_ENV_PATH} && python3 -I /etc/cmux/claude-onboarding.py /root/.claude.json /root/.config/cmux/claude-team/.claude.json && sudo -n -u ${WORK_USER} env ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" python3 -I /etc/cmux/claude-onboarding.py ${WORK_HOME}/.claude.json ${WORK_HOME}/.config/cmux/claude-team/.claude.json && echo claude-onboarding-seeded`);
   await step("claude-settings-defaults", devboxClaudeSettingsDefaultsCommand());
   // After the bake's last shell: the timer is enabled but stopped and the

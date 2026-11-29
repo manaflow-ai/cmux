@@ -1237,6 +1237,18 @@ test "$daemon_pid" = fixture
     expect(readScript("verify-devbox-image.ts")).toContain("  devboxClaudeTeamCloneCheckCommand(),");
   });
 
+  // Rebake 46248413354: a Claude start by the running daemon rewrote the team config before
+  // the seed step, which leaves an existing file alone. The bake removes it first.
+  test("the bake removes the Claude team configs before the final seed, after the daemon is parked", () => {
+    const bake = readScript("build-devbox-freestyle.ts");
+    const steps = [...bake.matchAll(/await step\(\s*"([^"]+)"/g)].map((match) => match[1]);
+    expect(steps.indexOf("cmux-tui-daemon-park")).toBeLessThan(steps.indexOf("clean"));
+    expect(steps.indexOf("clean")).toBeLessThan(steps.indexOf("claude-onboarding"));
+    const clean = bake.match(/await step\("clean", `([^`]*)`/)?.[1] ?? "";
+    expect(clean).toContain("/root/.config/cmux/claude-team/.claude.json");
+    expect(clean).toContain("${WORK_HOME}/.config/cmux/claude-team/.claude.json");
+  });
+
   test("the Claude team seed check passes on the seed and fails on the config a Claude start rewrote", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "cmux-claude-team-seed-"));
     try {
