@@ -84,11 +84,10 @@ export function MachinePlace({
         <MenuButton
           className="acpmux-session-info-link acpmux-session-info-row__end acpmux-machine-place"
           data-menu="MachinePlace"
-          data-testid="session-info-machine-place"
           label={label}
         >
           {t(MACHINE_PLACE_KEYS[pin])}
-          <Icon name="chevron.down" size={rowIconSize(10)} />
+          <Icon name="disclosure.expanded" size={rowIconSize(10)} />
         </MenuButton>
         <MenuPopup align="end" label={label} className="acpmux-menu acpmux-picker-menu acpmux-hybrid-pin-menu">
           <MenuRadioGroup value={pin} onValueChange={(next) => control.setPin(next as HybridPin)}>
