@@ -12939,6 +12939,7 @@ CmuxNextSidebar	struct	SidebarDocItem	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sou
 CmuxNextSidebar	struct	SidebarDocMachineNodes	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Store/SidebarDocMachineNodes.swift	per-machine node builder for the projection
 CmuxNextSidebar	struct	SidebarDocPendingRecords	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Store/SidebarDocPendingRecords.swift	pending record overlay for rename/recolor/new group until echo
 CmuxNextSidebar	enum	SidebarDocPendingWire	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Store/SidebarDocPendingWire.swift	wire of the Rust sidebar_pending_records op (item records) and its FFI call
+CmuxNextSidebar	enum	RustArchiveMarks	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/AutoArchive/RustArchiveMarks.swift	wire of the Rust sidebar_archive_marks op (records, candidates) and its call
 CmuxNextSidebar	struct	SidebarDocProjection	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Store/SidebarDocProjection.swift	builds layout sections and workspace list from mirror rows
 CmuxNextSidebar	struct	SidebarDocProjectionCache	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Store/SidebarDocProjectionCache.swift	projection cache keyed by version and live order
 CmuxNextSidebar	struct	SidebarDocRecords	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Store/SidebarDoc.swift	from struct SidebarDocWorkspaceRef:10: client copy of document records (names, bodies by id) and refs
