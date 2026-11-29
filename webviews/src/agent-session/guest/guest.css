@@ -415,3 +415,30 @@
 .guest-composer__note {
   flex-basis: 100%;
 }
+/* "Fork into my cloud" (GuestFork.tsx): at the header's end, beside the faces. */
+.guest-fork {
+  flex: 0 1 auto;
+  min-width: 0;
+  /* The chat's title keeps the rest of a phone's header. */
+  max-width: 60%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+}
+.guest-fork__state {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--agent-muted);
+}
+.guest-fork__button,
+.guest-fork__open {
+  flex: none;
+  white-space: nowrap;
+}
+.guest-fork__button:disabled {
+  opacity: 0.5;
+}
