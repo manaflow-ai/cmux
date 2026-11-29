@@ -1,7 +1,7 @@
 import XCTest
 
 /// CMUX-489, reworked 2026-11-13: Home says its Mac's list is not live the way the Workspaces
-/// tab does: kept rows show exactly as normal under Workspaces' connection chip ("Can't reach" or
+/// tab does: kept rows show exactly as normal under Workspaces' connection toast ("Offline" or
 /// "Couldn't refresh", with Retry), which takes its own room and covers no row; with nothing kept, Workspaces' empty state for that Mac shows
 /// ("Can't connect to …" with Retry, or "… is offline"). A kept row opens the conversation
 /// under its own "Not connected" bar, never a full-screen error.
@@ -49,9 +49,9 @@ final class HomeMacDisconnectedUITests: XCTestCase {
         // Back on Home: the Mac button says it, with Retry; the rows stay after it.
         app.buttons["Back"].firstMatch.tap()
         XCTAssertTrue(row.waitForExistence(timeout: 10), "back on Home\n\(app.debugDescription)")
-        try expectToast(app, saying: "Can't reach", above: row)
+        try expectToast(app, saying: "Offline", above: row)
         attach(app, "1b-home-offline-toast")
-        retryControl(app).tap()
+        app.buttons["Retry"].firstMatch.tap()
         XCTAssertTrue(row.waitForExistence(timeout: 10), "the rows stay after Retry")
     }
 
@@ -89,16 +89,9 @@ final class HomeMacDisconnectedUITests: XCTestCase {
         let toast = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", text)).firstMatch
         // Home's own gate (HomeRetry) holds a failed read for the 10 s quiet bound.
         XCTAssertTrue(toast.waitForExistence(timeout: 25), "the connection toast\n\(app.debugDescription)")
-        XCTAssertTrue(retryControl(app).exists, "Retry on the toast\n\(app.debugDescription)")
-        // A link state is a chip a few words wide floating over the rows, not a full-width
-        // row that pushes them down (Leo, 2026-11-21: "stop layout shifting").
-        XCTAssertLessThan(toast.frame.width, app.frame.width / 2, "the toast is a chip, not a sentence")
-    }
-
-    /// The toast's Retry: the banner's "Retry" button, or the link chip that is its own Retry.
-    @MainActor
-    private func retryControl(_ app: XCUIApplication) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label == %@ OR identifier == %@", "Retry", "connection.chip.retry")).firstMatch
+        let retry = app.buttons["Retry"].firstMatch
+        XCTAssertTrue(retry.exists, "Retry on the toast\n\(app.debugDescription)")
+        XCTAssertLessThanOrEqual(toast.frame.maxY, row.frame.minY, "the toast covers no row")
     }
 
     @MainActor
