@@ -58,6 +58,8 @@ public protocol TerminalTabContent: AnyObject {
     /// (TabsKit owns the toolbar, so this is where the keyboard toggle,
     /// Files and Links, and the control keys live).
     func actions(for tab: WorkspaceTab, in workspace: Workspace) -> [TerminalTabAction]
+    /// A direct action in the terminal title capsule; the menu remains available.
+    func titleAction(for tab: WorkspaceTab, in workspace: Workspace) -> TerminalTabAction?
     /// The tab grid is about to open with `tab` active: refresh its card.
     func overviewWillAppear(active tab: WorkspaceTab)
     /// The tab grid is about to open: the other terminal cards ask the Mac
@@ -78,6 +80,13 @@ public protocol TerminalTabContent: AnyObject {
     /// New Tab from Text's `!command`: the command waits in the terminal's composer, typed and
     /// not run (the Mac's `newTab.submit` types it into the new terminal), with the keyboard up.
     func draft(_ text: String, for tab: WorkspaceTab, in workspace: Workspace)
+    /// A prompt sent from the tab's Chat face (Toggle Terminal and Chat): typed into the terminal
+    /// with Return, since the terminal runs the session and its View Only chat takes no prompt.
+    /// False when the terminal cannot take it now.
+    func sendPrompt(_ text: String, for tab: WorkspaceTab, in workspace: Workspace) -> Bool
+    /// Stop on the tab's Chat face: interrupts the agent's turn in the terminal (Esc). False when
+    /// the terminal cannot take it now.
+    func interruptAgent(for tab: WorkspaceTab, in workspace: Workspace) -> Bool
     /// Replaces the title pill's subtitle (the working directory) while the
     /// tab's state matters more, e.g. "Reattaching…" after a slow reattach
     /// (design/terminal P5). Nil keeps the directory. Read during view
@@ -109,6 +118,7 @@ public protocol TerminalTabContent: AnyObject {
 extension TerminalTabContent {
     public func accessory(for tab: WorkspaceTab, in workspace: Workspace, context: TerminalTabContext) -> AnyView? { nil }
     public func actions(for tab: WorkspaceTab, in workspace: Workspace) -> [TerminalTabAction] { [] }
+    public func titleAction(for tab: WorkspaceTab, in workspace: Workspace) -> TerminalTabAction? { nil }
     public func prepareCard(for tab: WorkspaceTab, in workspace: Workspace) {}
     public func overviewWillAppear(active tab: WorkspaceTab) {}
     public func overviewWillAppear(inactive tabs: [WorkspaceTab]) {}
@@ -117,6 +127,8 @@ extension TerminalTabContent {
     public func overviewScrollingChanged(_ scrolling: Bool) {}
     public func focusInput(for tab: WorkspaceTab, in workspace: Workspace) {}
     public func draft(_ text: String, for tab: WorkspaceTab, in workspace: Workspace) {}
+    public func sendPrompt(_ text: String, for tab: WorkspaceTab, in workspace: Workspace) -> Bool { false }
+    public func interruptAgent(for tab: WorkspaceTab, in workspace: Workspace) -> Bool { false }
     public func statusSubtitle(for tab: WorkspaceTab) -> String? { nil }
     public func sceneActiveChanged(_ active: Bool) {}
     public func observeOutput(_ owner: AnyObject, _ handler: @escaping @MainActor (String?, String) -> Void) {}
@@ -131,14 +143,16 @@ public struct TerminalTabAction {
     public var systemImage: String
     public var isEnabled: Bool
     public var isDestructive: Bool
+    public var isSelected: Bool
     public var perform: @MainActor () -> Void
 
-    public init(title: String, systemImage: String, isEnabled: Bool = true, isDestructive: Bool = false,
+    public init(title: String, systemImage: String, isEnabled: Bool = true, isDestructive: Bool = false, isSelected: Bool = false,
                 perform: @escaping @MainActor () -> Void) {
         self.title = title
         self.systemImage = systemImage
         self.isEnabled = isEnabled
         self.isDestructive = isDestructive
+        self.isSelected = isSelected
         self.perform = perform
     }
 }

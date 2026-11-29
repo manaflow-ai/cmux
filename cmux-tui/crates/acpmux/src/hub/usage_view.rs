@@ -20,6 +20,12 @@
 //! pass finished waits for one, at most [`READ_WAIT`]. A pass ends when every chat's new lines
 //! are read (at most 64 MiB a file); nothing outlives it but each chat's offsets, minute buckets
 //! and stats, and a closed or purged chat's go on the next pass.
+//!
+//! Each chat's tracker is saved to `usage-trackers/<id>.json` beside the session store at most
+//! once a minute when it read anything ([`Tracker::save_if_due`]), and a daemon's first read of a
+//! chat starts from its saved one: a restart reads on from where the last daemon stopped, so its
+//! counts are known on its first pass. A saved tracker of a chat no pass reads goes with the
+//! hourly sweep ([`sweep_saved`]).
 
 use super::{Hub, Session};
 use crate::protocol::session::UsageStats;
@@ -29,6 +35,7 @@ use cmux_chat_index::{AdapterKind, ChatChange, ChatKey};
 use cmux_tag_cache::{Stamp, TagCache};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
@@ -42,6 +49,45 @@ const REFRESH_EVERY_MS: u64 = 5_000;
 const READ_WAIT: Duration = Duration::from_millis(750);
 /// How many chats' stats are kept: a pass reads the live chats and those of the last day.
 const USAGE_ENTRIES: usize = 16_384;
+/// How long a pass reuses a chat's launch env ([`Hub::launch_env`]) before building it again.
+/// Building it is a whole spawn profile: Settings, preset, vault and sign-in reads, and the hub
+/// host's DNS lookup on a joined machine. Every pass (every 5 s while transcripts change) built it
+/// for every live chat, so a lane host with 50 chats spun its daemon at 50-190% CPU across tokio
+/// workers (cmux#64924 to here, 2026-11-29). A running agent's home is the one it was spawned
+/// with, so a kept env is no less true; the bound only lets a Settings change reach chats that
+/// have not started yet.
+const LAUNCH_ENV_TTL_MS: u64 = 10 * 60_000;
+
+/// A chat's launch env as a pass last built it: what it was built from, when, and the env
+/// (none when its spawn would refuse).
+type LaunchEnv = Option<(bool, BTreeMap<String, String>)>;
+
+/// The parts of a chat's metadata its launch env is built from that change after it is made: a
+/// change to any of them builds it again before [`LAUNCH_ENV_TTL_MS`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LaunchKey {
+    harness: String,
+    cwd: PathBuf,
+    remote_origin: bool,
+    preset: Option<String>,
+    model_request: Option<String>,
+    credential_connection: Option<String>,
+    session_env: BTreeMap<String, String>,
+}
+
+impl LaunchKey {
+    fn of(m: &SessionMeta) -> Self {
+        Self {
+            harness: m.harness.clone(),
+            cwd: m.cwd.clone(),
+            remote_origin: m.remote_origin,
+            preset: m.preset.clone(),
+            model_request: m.model_request.clone(),
+            credential_connection: m.credential_connection.clone(),
+            session_env: m.session_env.clone(),
+        }
+    }
+}
 
 /// What a chat's stats were read from: an invalidation of either leaves them stale.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -113,6 +159,10 @@ fn transcript_key(source: &Source) -> Option<ChatKey> {
 
 pub(crate) struct UsageCache {
     trackers: Arc<StdMutex<HashMap<String, Tracker>>>,
+    /// Where each chat's tracker is saved, beside the session store; none for a memory store.
+    saved: Option<Arc<Path>>,
+    /// When the last sweep of saved trackers ran ([`sweep_saved`]).
+    swept_at: Arc<std::sync::atomic::AtomicU64>,
     pub(crate) stats: Arc<StdMutex<UsageStatsCache>>,
     /// Held for a pass, with when the last one started: a read that comes
     /// meanwhile waits for it instead of reading the stats it is about to replace.
@@ -128,6 +178,12 @@ pub(crate) struct UsageCache {
     /// its chat's usage, and rebuilding them from the whole catalog each time was 8.5% of a
     /// host's CPU in a 2,000-chat prompt burst (coord-sim fan-in ramp, 2026-11-25).
     models: StdMutex<Option<(Arc<crate::catalog::Catalog>, Arc<Models>)>>,
+    /// Each chat's launch env, kept [`LAUNCH_ENV_TTL_MS`] ([`Hub::usage_launch_env`]); a whole
+    /// pass drops the chats it no longer reads.
+    launch_envs: StdMutex<HashMap<String, (LaunchKey, u64, LaunchEnv)>>,
+    /// How many launch envs were built (a test counts the passes that built none).
+    #[cfg(test)]
+    launch_envs_built: std::sync::atomic::AtomicU64,
     /// How many whole passes ran, and how many chats the last one read: a gate's timed pass is
     /// one that ran, over the sources it says.
     #[cfg(test)]
@@ -143,12 +199,17 @@ impl Default for UsageCache {
     fn default() -> Self {
         Self {
             trackers: Arc::default(),
+            saved: None,
+            swept_at: Arc::default(),
             stats: Arc::new(StdMutex::new(UsageStatsCache::default())),
             pass: tokio::sync::Mutex::new(0),
             dirty: AtomicBool::new(false),
             warm: Arc::new(AtomicBool::new(false)),
             behind: AtomicBool::new(false),
             models: StdMutex::new(None),
+            launch_envs: StdMutex::new(HashMap::new()),
+            #[cfg(test)]
+            launch_envs_built: Default::default(),
             #[cfg(test)]
             passes: Default::default(),
             #[cfg(test)]
@@ -160,9 +221,43 @@ impl Default for UsageCache {
 }
 
 impl UsageCache {
+    /// A cache whose trackers are saved in `dir` and read back from it (none: kept in memory).
+    pub(crate) fn saved_in(dir: Option<PathBuf>) -> Self {
+        Self { saved: dir.map(Arc::from), ..Self::default() }
+    }
+
     fn stats(&self) -> std::sync::MutexGuard<'_, UsageStatsCache> {
         self.stats.lock().unwrap_or_else(|e| e.into_inner())
     }
+}
+
+/// How often a whole pass removes the saved trackers of chats no pass reads.
+const SWEEP_EVERY_MS: u64 = HOUR_MS;
+
+/// Where chat `id`'s tracker is saved in `dir`; none for an id that is not a plain name.
+pub(super) fn saved_path(dir: &Path, id: &str) -> Option<PathBuf> {
+    let plain =
+        !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    plain.then(|| dir.join(format!("{id}.json")))
+}
+
+/// Removes from `dir` the saved trackers of chats not in `listed` (a whole pass's chats: closed a
+/// day ago, or purged), as the pass drops their trackers ([`prune_unlisted`]); only the files
+/// [`saved_path`] names. Returns how many went.
+pub(super) fn sweep_saved(dir: &Path, listed: &HashSet<&str>) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    let mut gone = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".json")) else { continue };
+        if listed.contains(id) || saved_path(dir, id).is_none() {
+            continue;
+        }
+        if std::fs::remove_file(entry.path()).is_ok() {
+            gone += 1;
+        }
+    }
+    gone
 }
 
 /// Drops the trackers and stats ids of chats not in `sources` (a whole pass's chats): closed a
@@ -422,8 +517,18 @@ impl Hub {
                 .unwrap_or_default()
                 .to_owned();
             let sid = m.agent_session_id.clone().unwrap_or_default();
-            let (claude_stdio, env) = self.harness_env(&m).await;
-            let mut env = crate::route_account::spawn_env(&m, env);
+            // Where its agent writes: the env its spawn builds ([`Hub::launch_env`]), else (a
+            // spawn that would refuse now) its profile's, preset's and chat's own.
+            let (claude_stdio, mut env) = match self.usage_launch_env(&m, now).await {
+                Some(launch) => launch,
+                None => {
+                    let (claude_stdio, mut env) = self.harness_env(&m).await;
+                    for (k, v) in self.config.read().await.defaults_for(&m.harness).env {
+                        env.entry(k).or_insert(v);
+                    }
+                    (claude_stdio, crate::route_account::spawn_env(&m, env))
+                }
+            };
             if family == "codex" {
                 per_chat_codex_home(&mut env, &m.id);
             }
@@ -449,6 +554,30 @@ impl Hub {
             sources.push((m.id.clone(), source));
         }
         sources
+    }
+
+    /// `m`'s launch env for a pass: the one kept for it, else [`Hub::launch_env`] built and kept
+    /// ([`LAUNCH_ENV_TTL_MS`]).
+    async fn usage_launch_env(&self, m: &SessionMeta, now: u64) -> LaunchEnv {
+        let key = LaunchKey::of(m);
+        {
+            let kept = self.usage_stats.launch_envs.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((of, at, env)) = kept.get(&m.id)
+                && *of == key
+                && now.saturating_sub(*at) < LAUNCH_ENV_TTL_MS
+            {
+                return env.clone();
+            }
+        }
+        let env = self.launch_env(m).await;
+        #[cfg(test)]
+        self.usage_stats.launch_envs_built.fetch_add(1, Ordering::SeqCst);
+        self.usage_stats
+            .launch_envs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(m.id.clone(), (key, now, env.clone()));
+        env
     }
 
     /// Reads one chat's usage and leaves it to run: its turn ended, so its spend changed. The
@@ -487,6 +616,14 @@ impl Hub {
     async fn read_usage(&self, sessions: Vec<Arc<Session>>, whole: bool) {
         let now = crate::store::now_ms();
         let sources = self.usage_sources(&sessions, now).await;
+        if whole {
+            let listed: HashSet<&str> = sources.iter().map(|(id, _)| id.as_str()).collect();
+            self.usage_stats
+                .launch_envs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|id, _| listed.contains(id.as_str()));
+        }
         #[cfg(test)]
         if whole {
             self.usage_stats.sources_read.store(sources.len(), Ordering::SeqCst);
@@ -502,6 +639,7 @@ impl Hub {
         #[cfg(test)]
         let delay = Duration::from_millis(cache.read_delay_ms.load(Ordering::SeqCst));
         let warm = cache.warm.clone();
+        let (saved, swept_at) = (cache.saved.clone(), cache.swept_at.clone());
         let pass = tokio::task::spawn_blocking(move || {
             let mut trackers = trackers.lock().unwrap_or_else(|e| e.into_inner());
             // Taken before the files are read: a turn's end or a transcript change meanwhile
@@ -516,13 +654,20 @@ impl Hub {
                     fresh.push((id.clone(), found, vec![UsageTag::Chat(id.clone())]));
                     continue;
                 }
-                let tracker = trackers.entry(id.clone()).or_default();
+                let path = saved.as_deref().and_then(|dir| saved_path(dir, id));
+                // A chat this daemon has not read yet goes on from what the last one saved.
+                let tracker = trackers
+                    .entry(id.clone())
+                    .or_insert_with(|| path.as_deref().and_then(Tracker::load).unwrap_or_default());
                 let now = crate::store::now_ms();
                 // An unprompted chat with no transcript spent nothing: zeros, tagged by the
                 // transcript it will write, so its first turn's records are read at once.
                 let found = tracker
                     .refresh(source, now, &models)
                     .or_else(|| source.unprompted.then(|| no_model_stats(source, now)));
+                if let Some(path) = &path {
+                    tracker.save_if_due(path, now);
+                }
                 if let Some(found) = found {
                     let mut tags = vec![UsageTag::Chat(id.clone())];
                     tags.extend(transcript_key(source).map(UsageTag::Transcript));
@@ -544,6 +689,15 @@ impl Hub {
             if whole {
                 gone = prune_unlisted(&mut *trackers, &stats.keys, &sources);
                 gone.retain(|id| stats.remove(id));
+                let now = crate::store::now_ms();
+                let last = swept_at.load(Ordering::SeqCst);
+                if let Some(dir) = saved.as_deref()
+                    && now >= last.saturating_add(SWEEP_EVERY_MS)
+                {
+                    swept_at.store(now, Ordering::SeqCst);
+                    let listed: HashSet<&str> = sources.iter().map(|(id, _)| id.as_str()).collect();
+                    sweep_saved(dir, &listed);
+                }
             }
             // A turn's own read announces its chat's whether or not a list's pass read the
             // turn first, so every turn's end is followed by its usage.
@@ -641,12 +795,22 @@ impl Hub {
         self.usage_stats.read_delay_ms.store(ms, Ordering::SeqCst);
     }
 
+    /// How many launch envs the passes built, and how many are kept.
+    pub(crate) fn usage_launch_envs_for_test(&self) -> (u64, usize) {
+        let cache = &self.usage_stats;
+        let kept = cache.launch_envs.lock().unwrap_or_else(|e| e.into_inner()).len();
+        (cache.launch_envs_built.load(Ordering::SeqCst), kept)
+    }
+
     /// How many whole passes ran, and how many chats the last one read.
     pub(crate) fn usage_passes_for_test(&self) -> (u64, usize) {
         let cache = &self.usage_stats;
         (cache.passes.load(Ordering::SeqCst), cache.sources_read.load(Ordering::SeqCst))
     }
 }
+
+#[path = "purged_spend.rs"]
+mod purged_spend;
 
 #[cfg(test)]
 #[path = "usage_view_tests.rs"]
