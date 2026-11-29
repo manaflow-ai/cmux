@@ -834,7 +834,7 @@ def ui_status(event: dict, files: list[str] | None) -> tuple[str, str]:
         need = "app"
     if not need:
         return "success", "Touches nothing a user sees (docs, copy, tests, CI, iOS has cmux/ios-fast)"
-    return "pending", f"Visual change ({need}): waiting for a look at this head (hot-verify.py look --record)"
+    return "pending", f"Visual change ({need}): waiting for a look at this head (cmux-ci hot-verify N --look --record)"
 
 
 def plan_for(decided: tuple[str, str], facts: dict | None, callees: dict) -> tuple[set[str], set[str]]:
