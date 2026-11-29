@@ -306,7 +306,9 @@ class WorkflowWiring(unittest.TestCase):
         self.assertTrue(upload["uses"].startswith("actions/upload-artifact@"))
         self.assertTrue(upload.get("continue-on-error"))
         self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/api-workerd-verdict/${{ matrix.shard }}")
-        self.assertGreaterEqual(upload["with"]["retention-days"], 30, "a re-run needs the passing shards' verdicts")
+        # A re-run needs the passing shards' verdicts, inside the 1-3 day upload cap (#60144,
+        # tests/test_ci_upload_artifact_retention.py MAX_DAYS): a re-run comes within hours, not weeks.
+        self.assertIn(upload["with"]["retention-days"], (1, 2, 3), "verdicts outlive a re-run but stay under the cap")
         self.assertIn("${{ github.run_attempt }}", record["run"])
         marker = test_step["env"]["API_WORKERD_NO_VERDICT_FILE"]
         self.assertEqual(marker, "${{ runner.temp }}/api-workerd-no-verdict")
