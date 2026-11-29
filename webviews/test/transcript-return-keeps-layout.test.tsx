@@ -57,7 +57,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { layoutAhead } = await import("../src/agent-session/acpmux/VirtualTranscript");
+const { layoutAhead } = await import("../src/agent-session/acpmux/transcriptKeptLayouts");
 const { defaultRegistry } = await import("../src/agent-session/acpmux/rows/registry");
 
 afterAll(async () => {

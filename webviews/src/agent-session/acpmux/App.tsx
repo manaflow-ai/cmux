@@ -767,7 +767,8 @@ import { MEMORY_OFFER } from "./conversation/memoryInbox";
 import { ReadOnlyPromptCoachRow } from "./rows/PromptCoachRow";
 import { PROMPT_COACH } from "./conversation/promptCoach";
 import { PRESET_APPROVAL } from "./conversation/presetApproval";
-import { type ScrollAnchor, VirtualTranscript, layoutAhead } from "./VirtualTranscript";
+import { type ScrollAnchor, VirtualTranscript } from "./VirtualTranscript";
+import { layoutAhead } from "./transcriptKeptLayouts";
 import { NO_ROWS, rowKind } from "./virtualTranscriptModel";
 import { turnEndedBetween, cachedSnapshot } from "./snapshotCache";
 import { shownChrome } from "./shownChrome";
@@ -2834,7 +2835,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     });
     aheadFolds.current.set(warmed.sessionId, expanded);
     // Its rows as the transcript draws them (`turnRowsShownFrom`: no shell run or ask is known yet), measured
-    // ahead in an idle slot (VirtualTranscript `layoutAhead`).
+    // ahead in an idle slot (transcriptKeptLayouts.ts `layoutAhead`).
     const shaped = leftChatTurns.current.get(warmed.sessionId);
     if (shaped) layoutAhead(warmed.sessionId, shaped.subagents.rows);
     // ends: each pass deletes the oldest key, so the map holds no more chats than turns kept ahead

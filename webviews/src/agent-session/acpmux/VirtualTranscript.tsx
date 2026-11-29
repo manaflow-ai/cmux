@@ -21,7 +21,7 @@ import { rowPresence, type RowPresenceHints } from "./conversation/rowPresence";
 import { LayeredMap } from "./conversation/layeredMap";
 import { setEffectKeyframes } from "./conversation/keyframeKinds";
 import { dockClearSpans, dockClearStops } from "./conversation/dockClear";
-import { KeptLayouts } from "./conversation/keptLayouts";
+import { keptLayouts } from "./transcriptKeptLayouts";
 import { isAgentMotionOff } from "../shared/motion";
 import { LoadFadeWindow } from "../shared/loadFade";
 import { entranceAllowed, pageAway } from "../shared/pageReveal";
@@ -775,16 +775,6 @@ function coldOpenRoughAbove(
   const openAt = view.openAt;
   if (openAt && rows.some((row) => row.id === openAt.rowId)) return undefined;
   return (HISTORY_VIEWPORTS + 2) * view.height;
-}
-
-/// The layouts of the chats this page's transcripts showed (conversation/keptLayouts.ts).
-const keptLayouts = new KeptLayouts<DrawnHeights, AcpmuxRow>();
-
-/// A chat likely shown next, folded and shaped ahead while the page is idle (App.tsx `shapeAheadFrom`):
-/// a transcript measures its rows in an idle slot, so its first show seeds its estimates from them as a
-/// switch back does (conversation/keptLayouts.ts `offerAhead`).
-export function layoutAhead(sessionId: string, rows: readonly AcpmuxRow[]): void {
-  keptLayouts.offerAhead(sessionId, rows);
 }
 
 function TranscriptView({
