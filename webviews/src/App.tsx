@@ -1080,7 +1080,7 @@ function useViewedFilesBootstrap(scope: ViewedScope | null, dispatch: React.Disp
  * large badge with a "Load diff" button while such a file is still collapsed.
  * Clicks stop propagating so Pierre's own header collapse toggle stays put.
  */
-function FileReviewControls({
+export function FileReviewControls({
   item,
   label,
   onLoadDiff,
