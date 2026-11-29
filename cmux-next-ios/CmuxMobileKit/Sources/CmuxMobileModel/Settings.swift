@@ -220,7 +220,7 @@ public final class SettingsStore {
     /// Settings → Terminal → Terminal and Chat Toggle (off by default). Read by the workspace tabs
     /// (`CmuxMobilePreferences.terminalChatToggle`) through the same key.
     public var terminalChatToggle: Bool { didSet { save(terminalChatToggle, "terminalChatToggle") } }
-    /// Settings → Terminal → Plain Scroll in Full-Screen Apps (on by default). Read by the terminal
+    /// Settings → Terminal → Plain Scroll in Full-Screen Apps (off by default). Read by the terminal
     /// (`CmuxMobilePreferences.terminalPlainScroll`) at each drag through the same key.
     public var terminalPlainScroll: Bool { didSet { save(terminalPlainScroll, "terminalPlainScroll") } }
     /// Settings → Terminal → Zoom Full-Screen Apps (off by default). Read by the terminal
