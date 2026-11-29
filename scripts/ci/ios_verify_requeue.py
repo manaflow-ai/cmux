@@ -31,7 +31,8 @@ import subprocess
 import sys
 
 PARKED_PREFIX = "ios-verify-parked-"
-KEY = re.compile(r"^ios-verify-parked-(\d+)-([0-9a-f]{40})-([0-9a-f.]+)$")
+# `none`: a request job parked a head no fleet step holds yet (it got no dispatch through a spent rate limit).
+KEY = re.compile(r"^ios-verify-parked-(\d+)-([0-9a-f]{40})-([0-9a-f.]+|none)$")
 # The controller's states for a step that has not ended yet (build-fleet/ci-client.py); any other answer, an unread
 # step included, ends the wait: the dispatched run reattaches by key, or runs the step again.
 LIVE = {"queued", "claimed", "leased", "preparing", "running", "artifact_pending"}
@@ -49,7 +50,7 @@ def parse(key: str) -> tuple[int, str, list[str]] | None:
     m = KEY.match(key)
     if not m:
         return None
-    ids = [i for i in m.group(3).split(".") if i]
+    ids = [] if m.group(3) == "none" else [i for i in m.group(3).split(".") if i]
     return int(m.group(1)), m.group(2), ids
 
 

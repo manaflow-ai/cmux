@@ -274,12 +274,20 @@ public final class CloudAgentCredentials {
         keyDeliveries[chat]?.withdrawalPending = false
         guard connection.enabled, connection.signedIn else { return false }
         do {
-            guard let credential = try await boundCredential(delivery.binding, model: delivery.model, harness: delivery.harness) else { return false }
+            // A Cloud machine back from a pause (a new link) or a pane reattached reads the credential again from this
+            // Mac's acpmux, which may not answer for a moment: read again within the bound, as a start does (cmux#64262).
+            guard let credential = try await Self.retryingUnavailable({
+                try await self.boundCredential(delivery.binding, model: delivery.model, harness: delivery.harness)
+            }) else { return false }
             guard await send(credential, to: chat, delivery: delivery) == .delivered,
                   keyDeliveries[chat]?.id == delivery.id else { return false }
             trackRefresh(credential, chat: chat, delivery: delivery)
             delivery.onDelivered()
             return true
+        } catch Failure.unavailable(_) {
+            // Still unread: no notice ("temporarily unavailable" over an idle chat's composer was a dead end, cmux#66354).
+            // The next key sync reads it again (a minute later, or on the next connection change or link).
+            if keyDeliveries[chat]?.id == delivery.id { keyReadPending = true }
         } catch let failure as Failure {
             if keyDeliveries[chat]?.id == delivery.id { delivery.onRefusal(failure) }
         } catch {}
@@ -395,6 +403,10 @@ public final class CloudAgentCredentials {
         var sent = 0
         for (chat, delivery) in keyDeliveries where chat.machine == machine {
             if await reconcile(chat, delivery: delivery, state: state) { sent += 1 }
+        }
+        // A credential this Mac's acpmux did not give yet is read again by a key sync, as a connection change would.
+        if keyReadPending, keySync == nil {
+            withdrawalRetry.scheduleIfIdle(after: CloudAgentCredentialRefresher.retry) { @MainActor [weak self] in self?.queueKeySync() }
         }
         return sent
     }
