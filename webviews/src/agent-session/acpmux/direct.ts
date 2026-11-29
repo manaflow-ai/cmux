@@ -11028,49 +11028,51 @@ export class AcpmuxDirectClient {
           this.openCarriedTurn(keptSteer, typeof msg.turnId === "string" ? msg.turnId : undefined, event.at);
           if (fallbackPromptId) this.setDelivery(fallbackPromptId, { state: "read", readAt: event.at }, keptSteer);
         }
-        if (keptSteer === undefined) this.rows.set(durableRowId, {
-          id: durableRowId,
-          version: (optimisticRow?.version ?? 0) + 1,
-          at: event.at,
-          kind: "user",
-          ...shown,
-          ...(untyped ? { untyped } : {}),
-          ...(sentByChief(msg) ? { from: "chief" as const } : {}),
-          ...(!untyped && promptAuthor(msg) ? { author: promptAuthor(msg) } : {}),
-          ...(!untyped && cliHost(msg.client) ? { viaCli: cliHost(msg.client) } : {}),
-          // Where it came from, under the person's prompt or another agent's message alike: a
-          // harness shell's send names its sender and carries its claim too.
-          ...((!untyped || incoming?.kind === "message") && promptId && this.sentFromPrompts.has(promptId)
-            ? { sentFrom: this.sentFromPrompts.get(promptId) }
-            : {}),
-          ...(!untyped && recordedAgentText(msg.agentText) ? { agentText: recordedAgentText(msg.agentText) } : {}),
-          ...(received ? { received } : {}),
-          ...(steer ? { steer } : {}),
-          ...(continues ? { continues } : {}),
-          ...(steer === "waiting" && promptId ? { steerPromptId: promptId } : {}),
-          ...(promptId ? { promptId } : {}),
-          ...(typeof msg.turnId === "string" ? { turnId: msg.turnId } : {}),
-          // Each image keeps the bytes and size the pane's own row drew it with, so the echo lands
-          // at the same size (imageEntries.ts withSentShapes). A prompt that waited in the queue has
-          // no row of its own: its attachments are the shape source.
-          ...(promptImages(msg.images).length > 0 && {
-            images: withSentShapes(
-              promptImages(msg.images),
-              optimisticRow?.images ??
-                (fallbackPromptId
-                  ? attachedImages(this.optimisticPromptAttachments.get(fallbackPromptId) ?? [])
-                  : undefined),
-            ),
-          }),
-          ...(inlineParts?.length ? { inlineParts } : {}),
-          // The blocks the composer sent as pastes, by where they sit in the text acpmux recorded;
-          // only while the row shows that text as recorded (a harness note it hides moves them).
-          ...(shown.text === raw &&
-            pasteRanges(msg.pasted, raw).length > 0 && { pasted: pasteRanges(msg.pasted, raw) }),
-          ...(fallbackPromptId && this.optimisticPromptAttachments.get(fallbackPromptId)?.length
-            ? { retryAttachments: this.optimisticPromptAttachments.get(fallbackPromptId) }
-            : {}),
-        });
+        if (keptSteer === undefined) {
+          this.rows.set(durableRowId, {
+            id: durableRowId,
+            version: (optimisticRow?.version ?? 0) + 1,
+            at: event.at,
+            kind: "user",
+            ...shown,
+            ...(untyped ? { untyped } : {}),
+            ...(sentByChief(msg) ? { from: "chief" as const } : {}),
+            ...(!untyped && promptAuthor(msg) ? { author: promptAuthor(msg) } : {}),
+            ...(!untyped && cliHost(msg.client) ? { viaCli: cliHost(msg.client) } : {}),
+            // Where it came from, under the person's prompt or another agent's message alike: a
+            // harness shell's send names its sender and carries its claim too.
+            ...((!untyped || incoming?.kind === "message") && promptId && this.sentFromPrompts.has(promptId)
+              ? { sentFrom: this.sentFromPrompts.get(promptId) }
+              : {}),
+            ...(!untyped && recordedAgentText(msg.agentText) ? { agentText: recordedAgentText(msg.agentText) } : {}),
+            ...(received ? { received } : {}),
+            ...(steer ? { steer } : {}),
+            ...(continues ? { continues } : {}),
+            ...(steer === "waiting" && promptId ? { steerPromptId: promptId } : {}),
+            ...(promptId ? { promptId } : {}),
+            ...(typeof msg.turnId === "string" ? { turnId: msg.turnId } : {}),
+            // Each image keeps the bytes and size the pane's own row drew it with, so the echo lands
+            // at the same size (imageEntries.ts withSentShapes). A prompt that waited in the queue has
+            // no row of its own: its attachments are the shape source.
+            ...(promptImages(msg.images).length > 0 && {
+              images: withSentShapes(
+                promptImages(msg.images),
+                optimisticRow?.images ??
+                  (fallbackPromptId
+                    ? attachedImages(this.optimisticPromptAttachments.get(fallbackPromptId) ?? [])
+                    : undefined),
+              ),
+            }),
+            ...(inlineParts?.length ? { inlineParts } : {}),
+            // The blocks the composer sent as pastes, by where they sit in the text acpmux recorded;
+            // only while the row shows that text as recorded (a harness note it hides moves them).
+            ...(shown.text === raw &&
+              pasteRanges(msg.pasted, raw).length > 0 && { pasted: pasteRanges(msg.pasted, raw) }),
+            ...(fallbackPromptId && this.optimisticPromptAttachments.get(fallbackPromptId)?.length
+              ? { retryAttachments: this.optimisticPromptAttachments.get(fallbackPromptId) }
+              : {}),
+          });
+        }
         if (optimisticRowId && keptSteer === undefined) this.rows.adoptEventOrder(durableRowId);
         // A steer sits where the person sent it, not where acpmux heard it (`keepSentPlace`).
         if (steer === "waiting") this.rows.keepSentPlace(durableRowId);
