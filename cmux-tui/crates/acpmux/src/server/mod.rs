@@ -181,6 +181,8 @@ mod outbound;
 #[cfg(test)]
 mod outbound_queue_tests;
 pub(crate) mod outbox;
+/// A delivery the hub does not list, handed to the send relay that does (`outbox_broker.rs`).
+mod outbox_broker;
 mod pairing;
 mod parked_waits;
 mod paused_files;
