@@ -82,6 +82,10 @@
         // A5 (lane cloud-control-plane-users): manaflow tenants' creates and starts queue as background, so the provider
         // create queue's last slot stays a customer's. Staging first; production stays off until read back here.
         "INTERNAL_CREATES_BACKGROUND": "1",
+        // A person's start of a machine they have takes one of 2 provider slots beside the 3 create slots, not a create's
+        // (limits/create-admission.ts startSlots). Production 2026-11-29 07:45Z, paused-claim probe run 46239432160: the
+        // resume waited 6371 ms for a slot held by creates. Staging first; production stays off until read back here.
+        "PROVIDER_START_SLOTS": "2",
         "STACK_API_URL": "https://api.stack-auth.com",
         "UPSTREAM_API_URL": "https://api.freestyle.sh",
         // Immutable development images approved for the Cloud backend services (cloud-native: the root Native receiver, bake run 41315172830;
