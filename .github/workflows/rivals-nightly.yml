@@ -105,6 +105,7 @@ jobs:
             .github/actions/fleet-client
             scripts/perf-bench
             scripts/bench
+            .gitmodules
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client

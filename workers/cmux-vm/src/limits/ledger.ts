@@ -22,7 +22,7 @@ export type { LedgerStorage } from "./storage.ts";
 
 /** The subset of Durable Object storage the ledger uses. Values come back untyped and are checked on read. */
 
-export type RateClass = "read" | "write" | "exec" | "files";
+export type RateClass = "read" | "write" | "exec" | "files" | "mesh";
 
 export interface RateRule {
   /** Requests allowed per minute (also the burst size). */
