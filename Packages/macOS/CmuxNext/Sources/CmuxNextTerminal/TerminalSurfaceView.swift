@@ -29,6 +29,11 @@ public final class TerminalSurfaceView: NSView {
 
     /// The pixel size last given to `ghostty_surface_set_size` (``setSurfacePixels(_:on:)``).
     private var lastSurfacePixels: (width: UInt32, height: UInt32)?
+    /// Ghostty was given a size while shown: a frame of its own drew (a workspace shown again waits for it to draw at
+    /// its new size, ``hasShownFrame``).
+    private(set) var wasSizedWhileShown = false
+    /// Work that waits for the frame drawn at the size a reveal gave it (``whenRedrawnAfterReveal(_:)``).
+    var revealRedrawWaiters: [() -> Void] = []
 
     /// Which grid the surface renders and reports (``TerminalGridPolicy``):
     /// the PTY owner's announced grid once there is one; the view's grid is
@@ -294,6 +299,7 @@ public final class TerminalSurfaceView: NSView {
         syncWindowState()
         // In another window, its last shown-size change's commit is reported by that window's presenter.
         frameOwnershipDidReveal()
+        if window == nil { flushRevealRedraws() }
     }
 
     public override func viewDidHide() {
@@ -305,6 +311,7 @@ public final class TerminalSurfaceView: NSView {
         linkPointer.exited()
         observeWindow(false)
         updateOcclusion()
+        flushRevealRedraws() // hidden again: nothing it shows is waited for
     }
 
     public override func viewDidUnhide() {
@@ -595,6 +602,7 @@ public final class TerminalSurfaceView: NSView {
         let size = (width: UInt32(pixels.width), height: UInt32(pixels.height))
         guard lastSurfacePixels?.width != size.width || lastSurfacePixels?.height != size.height else { return }
         lastSurfacePixels = size
+        wasSizedWhileShown = true
         ghostty_surface_set_size(surface, size.width, size.height)
     }
 

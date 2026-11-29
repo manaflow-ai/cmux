@@ -309,6 +309,13 @@ extension TerminalSurfaceView {
     func frameDidLand() {
         copyMode.syncCursor()
         updateSurfaceSize()
+        resolveRevealRedraws()
+    }
+
+    /// A size went to Ghostty whose frame has not shown yet: its window's commit waits for it (``place(_:anchor:)``,
+    /// ``requestPresentIfNeeded()``).
+    var awaitsSizedFrame: Bool {
+        isShown && (frameOwnership.inFlight != nil || framePresenter?.isWaiting(self) == true)
     }
 
     /// Shown again while Ghostty leaves new sizes to cmux: its commit is reported once its frame shows.

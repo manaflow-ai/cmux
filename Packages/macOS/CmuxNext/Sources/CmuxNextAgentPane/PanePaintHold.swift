@@ -298,6 +298,13 @@ public protocol WorkspacePageRedrawing: AnyObject {
     var hasDrawnFrame: Bool { get }
     /// Runs `body` once it drew at the size it shows at after the next layout.
     func whenRedrawn(_ body: @escaping () -> Void)
+    /// The layout that gives it the size it shows at is done (``WorkspaceFirstFrame/whenReady(_:)``): a page that
+    /// learns of its new size only from that layout (a terminal) answers now when it has nothing more to draw.
+    func revealLayoutDone()
+}
+
+extension WorkspacePageRedrawing {
+    public func revealLayoutDone() {}
 }
 
 extension AgentPaneView: WorkspacePageRedrawing {
@@ -337,6 +344,11 @@ public struct DrawnPages {
                 if left == 0 { body() }
             }
         }
+    }
+
+    /// The layout ``whenRedrawn(_:)`` was asked before is done.
+    public func layoutDone() {
+        for page in pages { page.revealLayoutDone() }
     }
 }
 
