@@ -12,13 +12,6 @@ extension WindowRules {
         }
     }
 
-    /// The editor table (`window_editors_table`); nil when the FFI does not answer.
-    public func editorsTable() -> [Editor]? {
-        struct Request: Encodable {}
-        struct Reply: Decodable { var editors: [Editor] }
-        return call("window_editors_table", Request(), as: Reply.self)?.editors
-    }
-
     /// The pick among `installed` editor ids, with the person's `editor.default` (`configured`).
     public func pickEditor(installed: [String], configured: String?) -> EditorPick? {
         struct Request: Encodable {

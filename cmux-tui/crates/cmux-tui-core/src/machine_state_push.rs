@@ -312,7 +312,7 @@ impl Host for MuxHost {
 
     fn forward(&self, data: &Value) -> bool {
         let Some(mux) = self.0.upgrade() else { return false };
-        let supervisor = mux.control_clients.apps.get_or_init(&mux);
+        let supervisor = mux.apps.get_or_init(&mux);
         push::handed_off(supervisor.team_event("cloud.machine.state", data).ok().as_ref())
     }
 
