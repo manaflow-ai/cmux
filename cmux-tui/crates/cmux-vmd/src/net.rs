@@ -293,18 +293,18 @@ fn guest_port_rule(port: u16) -> String {
 
 /// Point `slot`'s veth at a chain holding `egress`'s rules (replacing any earlier policy).
 pub async fn apply_egress(slot: &Slot, egress: &Egress) -> Result<()> {
+    nft(&egress_script(slot, egress)?, None).await
+}
+
+fn egress_script(slot: &Slot, egress: &Egress) -> Result<String> {
     let (chain, ifname) = (slot.chain(), slot.host_if());
     let rules = slot_rules(slot, egress)?;
-    nft(
-        &format!(
-            "add chain inet {TABLE} {chain}\nflush chain inet {TABLE} {chain}\n\
-             add rule inet {TABLE} {chain} {rules}\n\
-             add element inet {TABLE} egress {{ \"{ifname}\" : jump {chain} }}\n"
-        )
-        .replace("\n    ", &format!("\nadd rule inet {TABLE} {chain} ")),
-        None,
+    Ok(format!(
+        "add chain inet {TABLE} {chain}\nflush chain inet {TABLE} {chain}\n\
+         add rule inet {TABLE} {chain} {rules}\n\
+         add element inet {TABLE} egress {{ \"{ifname}\" : jump {chain} }}\n"
     )
-    .await
+    .replace("\n    ", &format!("\nadd rule inet {TABLE} {chain} ")))
 }
 
 /// Run `script` (one `ip` command per line) in a single `ip -batch` process, inside `netns`
@@ -324,6 +324,19 @@ async fn ip_batch(script: &str, netns: Option<&str>, force: bool) -> Result<()> 
         bail!("ip -batch failed: {}\n{script}", String::from_utf8_lossy(&out.stderr).trim());
     }
     Ok(())
+}
+
+// tap0 forwards only the guest's own addresses; a spoofed source would skip the source NAT below
+// and leave the host carrying it. Chain names avoid nft keywords (`fwd` is one: a chain named so
+// fails to parse and every warm slot fails, ovh-1 2026-11-29).
+fn ns_nat(nif: &str, nip: &str, nip6: &str) -> String {
+    format!(
+        "table inet vmdns {{\n  chain spoof {{\n    type filter hook forward priority 0; policy accept;\n    \
+         iifname \"tap0\" ip saddr != {GUEST_IP} drop\n    \
+         iifname \"tap0\" ip6 saddr != {GUEST_IP6} drop\n  }}\n  chain post {{\n    type nat hook postrouting priority 100; policy accept;\n    \
+         oifname \"{nif}\" ip saddr {GUEST_IP} snat ip to {nip}\n    \
+         oifname \"{nif}\" ip6 saddr {GUEST_IP6} snat ip6 to {nip6}\n  }}\n}}\n"
+    )
 }
 
 /// Build `slot`'s namespace, veth pair, tap0 and NAT, then its egress policy.
@@ -352,15 +365,7 @@ pub async fn setup(slot: &Slot, egress: &Egress) -> Result<()> {
          addr add {GATEWAY_IP6}/64 dev tap0 nodad\n\
          link set tap0 up\n"
     );
-    // tap0 forwards only the guest's own addresses; a spoofed source would skip the source NAT
-    // below and leave the host carrying it.
-    let ns_nat = format!(
-        "table inet vmdns {{\n  chain fwd {{\n    type filter hook forward priority 0; policy accept;\n    \
-         iifname \"tap0\" ip saddr != {GUEST_IP} drop\n    \
-         iifname \"tap0\" ip6 saddr != {GUEST_IP6} drop\n  }}\n  chain post {{\n    type nat hook postrouting priority 100; policy accept;\n    \
-         oifname \"{nif}\" ip saddr {GUEST_IP} snat ip to {nip}\n    \
-         oifname \"{nif}\" ip6 saddr {GUEST_IP6} snat ip6 to {nip6}\n  }}\n}}\n"
-    );
+    let ns_nat = ns_nat(&nif, &nip, &nip6);
     let result = async {
         ip_batch(&host_side, None, false).await?;
         ip_batch(&ns_side, Some(&ns), false).await?;
@@ -398,6 +403,43 @@ pub async fn teardown(slot: &Slot) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// Every ruleset vmd hands nft parses: `nft -c` in a throwaway user and network namespace
+    /// (no root). A chain named after an nft keyword (`fwd`) passed every string test and failed
+    /// every warm slot on ovh-1; skipped only where nft or unprivileged namespaces are missing.
+    #[test]
+    fn every_generated_ruleset_parses_in_nft() {
+        use std::io::Write as _;
+        use std::process::{Command, Stdio};
+        let slot = Slot { n: 3 };
+        let mut host = host_table();
+        for egress in [
+            Egress::None,
+            Egress::Internet,
+            Egress::Allow { cidrs: vec!["1.2.3.0/24".into(), "2001:db8::/32".into()] },
+        ] {
+            host += &egress_script(&slot, &egress).unwrap();
+        }
+        for ruleset in [ns_nat(&slot.ns_if(), &slot.ns_ip(), &slot.ns_ip6()), host] {
+            let Ok(mut child) = Command::new("unshare")
+                .args(["-rn", "nft", "-c", "-f", "-"])
+                .stdin(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+            else {
+                eprintln!("skipped: no unshare");
+                return;
+            };
+            child.stdin.take().unwrap().write_all(ruleset.as_bytes()).unwrap();
+            let out = child.wait_with_output().unwrap();
+            let err = String::from_utf8_lossy(&out.stderr);
+            if !out.status.success() && !err.contains("Error:") {
+                eprintln!("skipped: {err}");
+                return;
+            }
+            assert!(out.status.success(), "nft refused:\n{err}\n{ruleset}");
+        }
+    }
+
     #[test]
     fn guest_port_rule_opens_one_port_from_guest_veths_only() {
         let r = guest_port_rule(7071);
