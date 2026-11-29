@@ -858,12 +858,15 @@ async fn a_chat_asleep_through_a_daemon_crash_wakes_on_its_sent_login() {
 }
 
 /// cmux#57418 (staging journey, 2 of 16 fresh-account runs): a Cloud chat created with the
-/// owner's sent login, its daemon ended (a take-over or a crash) before its first start ran.
+/// owner's sent login, its daemon ended (a take-over or a crash) with its agent before the chat
+/// ever slept. A create starts its agent before it returns (`lifecycle.rs`
+/// `ensure_checked_child`), so the gap is any chat that never slept, not only one whose agent
+/// never started.
 /// No agent carried the login and the chat was not asleep, so the next daemon held none and the
 /// first reply said "this Cloud machine lost the Claude sign-in your Mac sent". It starts on
 /// the login it was sent. Where the kernel keeps no key (no keyring here) the test says so.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_chat_whose_daemon_ends_before_its_first_start_starts_on_its_sent_login() {
+async fn a_chat_whose_daemon_ends_before_it_ever_slept_starts_on_its_sent_login() {
     let hub = hub();
     let session = hub
         .new_session(NewRequest {
@@ -873,7 +876,7 @@ async fn a_chat_whose_daemon_ends_before_its_first_start_starts_on_its_sent_logi
         })
         .await
         .unwrap();
-    assert!(session.child.lock().await.is_none(), "its first start already ran");
+    assert_eq!(launched(&session).get(CLAUDE_OAUTH).map(String::as_str), Some(FIRST));
     let meta = session.meta();
     assert!(meta.owner_credential);
     assert_eq!(meta.hibernated_ms, 0);
