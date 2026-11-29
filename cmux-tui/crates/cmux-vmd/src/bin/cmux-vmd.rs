@@ -101,12 +101,14 @@ async fn main() -> Result<()> {
         std::sync::Arc::new(cmux_vmd::ingress::NetnsDial),
     )?;
     ingress.spawn_sweeper();
+    // Owns the front door's listeners; they end with the daemon.
+    let listeners = cmux_scope::Scope::new("cmux-vmd ingress listeners");
     if let Some(addr) = &ingress_listen {
         let l =
             tokio::net::TcpListener::bind(addr).await.with_context(|| format!("bind {addr}"))?;
         eprintln!("cmux-vmd: ingress (http) on {addr}");
         let ing = std::sync::Arc::clone(&ingress);
-        tokio::spawn(async move {
+        listeners.spawn_until_cancelled("ingress-http", async move {
             if let Err(e) = cmux_vmd::ingress::serve_plain(l, ing).await {
                 eprintln!("cmux-vmd: ingress (http) stopped: {e}");
             }
@@ -118,7 +120,7 @@ async fn main() -> Result<()> {
         eprintln!("cmux-vmd: ingress (https) on {addr}");
         cert.spawn_watcher();
         let ing = std::sync::Arc::clone(&ingress);
-        tokio::spawn(async move {
+        listeners.spawn_until_cancelled("ingress-https", async move {
             if let Err(e) = cmux_vmd::ingress::serve_tls(l, ing, cert).await {
                 eprintln!("cmux-vmd: ingress (https) stopped: {e:#}");
             }
@@ -126,5 +128,6 @@ async fn main() -> Result<()> {
     }
     let app = cmux_vmd::server::router_with(host, own, Some(ingress), token);
     axum::serve(listener, app).await?;
+    drop(listeners);
     Ok(())
 }
