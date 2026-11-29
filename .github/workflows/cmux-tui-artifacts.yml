@@ -2015,7 +2015,17 @@ jobs:
               exit 0
             fi
           fi
-          names="$(gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" --jq '.artifacts[].name')"
+          # ARTIFACTS_UNREAD_STILL_FALLS_BACK: run 46179078616's plan died on "API rate limit exceeded for
+          # installation" reading the artifacts (both CI pool tokens 401, github.token spent), so the tree
+          # its nightly waited on never got its macOS build. A failed read now plans the whole macOS set on
+          # a Mac and skips the Linux-leg refusal it cannot read: publish still waits on build-linux, so
+          # nothing ships without the Linux targets; the cost is at most one Mac build the read would have
+          # spared.
+          unread=""
+          if ! names="$(gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" --jq '.artifacts[].name')"; then
+            unread=1; names=""
+            echo "::warning title=macOS fallback without the artifacts read::this run's artifacts could not be read (see the gh error above); planning every macOS target on a Mac. Publish still waits on build-linux"
+          fi
           # A target is built when all three of its artifacts are there. The Linux
           # ones are build's (fat); build-linux's are named machine-channel-*.
           have() { for kind in cmux-tui cmux-relay chatmux-relay; do grep -qx "$kind-$1" <<<"$names" || return 1; done; }
@@ -2027,6 +2037,7 @@ jobs:
           # A jobs read that fails or finds no such leg refuses, as before.
           legs=""; legs_read=""
           for linux in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            [[ -n "$unread" ]] && break
             have "$linux" && continue
             if [[ -z "$legs_read" ]]; then
               legs_read=1
