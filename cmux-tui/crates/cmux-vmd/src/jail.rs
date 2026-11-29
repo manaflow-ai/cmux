@@ -123,25 +123,61 @@ impl Jail {
         Path::new(CGROUP_ROOT).join(self.cgroup_parent.trim_start_matches('/')).join(id)
     }
 
+    /// Kill every process in machine `id`'s cgroup (`cgroup.kill`, Linux 5.14+), not only the
+    /// pid the daemon knows: a VMM that forked leaves nothing behind. Waits (3 s at most) for the
+    /// cgroup to empty. False when the cgroup can't be killed this way (no cgroup, older kernel):
+    /// the caller falls back to its pid kill.
+    pub async fn kill(&self, id: &str) -> bool {
+        let dir = self.cgroup_dir(id);
+        if tokio::fs::write(dir.join("cgroup.kill"), b"1").await.is_err() {
+            return false;
+        }
+        let start = std::time::Instant::now();
+        while start.elapsed() < std::time::Duration::from_secs(3) {
+            match tokio::fs::read_to_string(dir.join("cgroup.procs")).await {
+                Ok(p) if !p.trim().is_empty() => {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+                _ => return true,
+            }
+        }
+        eprintln!("cmux-vmd: cgroup of {id} still has processes 3 s after cgroup.kill");
+        true
+    }
+
     /// Remove the machine's cgroup once its Firecracker is gone (the jailer leaves it behind).
-    /// A just-killed VMM can hold it busy for a moment while its memory is freed.
-    pub async fn remove_cgroup(&self, id: &str) {
+    /// A just-killed VMM can hold it busy for a moment while its memory is freed. True once it
+    /// is gone: until then its uid (its slot) must not go to another machine.
+    pub async fn remove_cgroup(&self, id: &str) -> bool {
         let dir = self.cgroup_dir(id);
         for _ in 0..80 {
             match tokio::fs::remove_dir(&dir).await {
-                Ok(()) => return,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+                Ok(()) => return true,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
                 Err(e) if e.raw_os_error() == Some(libc::EBUSY) => {
+                    // Something still lives in it: kill it again, then retry.
+                    let _ = tokio::fs::write(dir.join("cgroup.kill"), b"1").await;
                     tokio::time::sleep(std::time::Duration::from_millis(25)).await;
                 }
                 Err(e) => {
                     eprintln!("cmux-vmd: removing cgroup of {id}: {e}");
-                    return;
+                    return false;
                 }
             }
         }
         eprintln!("cmux-vmd: cgroup of {id} still busy after 2 s; left at {}", dir.display());
+        false
     }
+}
+
+/// The directory in a chroot the jailed Firecracker owns and makes its sockets in. Everything
+/// else at the chroot's top is root's, so the jail can't plant a name root later opens.
+pub const RUN_DIR: &str = "run";
+
+/// `<root>/jail-meta`: each jailed machine's `meta.json` as `<id>.json`, outside its chroot so
+/// the jail can't rewrite what the daemon trusts (its pid, slot, egress).
+pub fn meta_dir(root: &Path) -> PathBuf {
+    root.join("jail-meta")
 }
 
 /// `<root>/jail`: the jailer's `--chroot-base-dir`.
@@ -195,12 +231,55 @@ pub fn link_in(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-/// After a jailed Firecracker wrote snapshot files, give them back to root, read only.
+/// Open `path` without following a symlink at its last component: a jail that planted a link
+/// there gets an error, not root acting on the link's target.
+fn open_nofollow(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .open(path)
+}
+
+/// Give file or directory `path` to `uid`, never through a symlink: the chown goes to the opened
+/// fd, after checking it is a plain file or directory. NotFound comes back as it is.
+pub fn own(path: &Path, uid: u32) -> std::io::Result<()> {
+    let f = open_nofollow(path)?;
+    let ft = f.metadata()?.file_type();
+    if !ft.is_file() && !ft.is_dir() {
+        return Err(std::io::Error::other(format!(
+            "{} is not a plain file or directory",
+            path.display()
+        )));
+    }
+    std::os::unix::fs::fchown(&f, Some(uid), Some(uid))
+}
+
+/// After a jailed Firecracker wrote snapshot files, give them back to root, read only. The file
+/// must be a plain file the VMM made (one link): a symlink or a hard link to something else is
+/// refused rather than handed to root.
 pub fn seal(file: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
-    std::os::unix::fs::chown(file, Some(0), Some(0))
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    let f = open_nofollow(file).with_context(|| format!("open {}", file.display()))?;
+    let st = f.metadata()?;
+    anyhow::ensure!(st.file_type().is_file(), "{} is not a plain file", file.display());
+    anyhow::ensure!(st.nlink() == 1, "{} has {} links; refused", file.display(), st.nlink());
+    std::os::unix::fs::fchown(&f, Some(0), Some(0))
         .with_context(|| format!("chown {}", file.display()))?;
-    std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o444))?;
+    f.set_permissions(std::fs::Permissions::from_mode(0o444))?;
+    Ok(())
+}
+
+/// Give a directory a dead VMM wrote (`pause/`) back to root, 0755, its files sealed.
+pub fn seal_dir(dir: &Path, files: &[&str]) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let f = open_nofollow(dir).with_context(|| format!("open {}", dir.display()))?;
+    anyhow::ensure!(f.metadata()?.file_type().is_dir(), "{} is not a directory", dir.display());
+    std::os::unix::fs::fchown(&f, Some(0), Some(0))?;
+    f.set_permissions(std::fs::Permissions::from_mode(0o755))?;
+    for name in files {
+        seal(&dir.join(name))?;
+    }
     Ok(())
 }
 
@@ -215,6 +294,43 @@ mod tests {
             cgroup_parent: "cmux-vmd.slice/cmux-vmd-vms".into(),
             mem_overhead_mib: 256,
         }
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = Path::new("/tmp").join(format!("cmux-vmd-jail-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_planted_symlink_is_never_chowned_or_sealed_through() {
+        let d = scratch("symlink");
+        let target = d.join("host-file");
+        std::fs::write(&target, b"secret").unwrap();
+        let link = d.join("rootfs.ext4");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let me = unsafe { libc::geteuid() };
+        assert!(own(&link, me).is_err(), "own must refuse a symlink");
+        assert!(seal(&link).is_err(), "seal must refuse a symlink");
+        let dir_link = d.join("pause");
+        std::os::unix::fs::symlink(&d, &dir_link).unwrap();
+        assert!(seal_dir(&dir_link, &[]).is_err(), "seal_dir must refuse a symlink");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn seal_refuses_a_hard_link_and_own_takes_a_plain_file() {
+        let d = scratch("hardlink");
+        let a = d.join("vmlinux");
+        std::fs::write(&a, b"k").unwrap();
+        std::fs::hard_link(&a, d.join("mem")).unwrap();
+        assert!(seal(&d.join("mem")).is_err(), "a hard link to another file is refused");
+        let me = unsafe { libc::geteuid() };
+        std::fs::write(d.join("plain"), b"x").unwrap();
+        own(&d.join("plain"), me).unwrap();
+        assert_eq!(own(&d.join("missing"), me).unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

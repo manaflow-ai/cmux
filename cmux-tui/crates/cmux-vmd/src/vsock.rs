@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
 
 use crate::proto::{GUEST_AGENT_PORT, GuestRequest, GuestResponse, MAX_FRAME};
 
@@ -22,9 +21,7 @@ pub async fn request(
 }
 
 async fn request_inner(vsock_uds: &Path, req: &GuestRequest) -> Result<GuestResponse> {
-    let stream = UnixStream::connect(vsock_uds)
-        .await
-        .with_context(|| format!("connect {}", vsock_uds.display()))?;
+    let stream = crate::cmd::connect_owned(vsock_uds).await?;
     let mut stream = BufReader::new(stream);
     stream.get_mut().write_all(format!("CONNECT {GUEST_AGENT_PORT}\n").as_bytes()).await?;
     let mut line = String::new();

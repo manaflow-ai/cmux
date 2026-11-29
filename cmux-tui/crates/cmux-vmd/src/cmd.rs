@@ -30,10 +30,37 @@ pub async fn output(mut cmd: Command, stdin: Option<Vec<u8>>) -> Result<Output> 
     .context("command task")?
 }
 
-/// The pid of the Firecracker listening on `dir/api.sock`, from the socket's peer credentials.
-pub async fn firecracker_pid(dir: &Path) -> Option<u32> {
-    let connect = tokio::net::UnixStream::connect(dir.join("api.sock"));
-    let stream = tokio::time::timeout(Duration::from_secs(1), connect).await.ok()?.ok()?;
+/// Connect to the Unix socket at `sock`, served by the uid that owns its directory.
+///
+/// A jailed Firecracker owns its socket directory (`run/` in its chroot) and can put anything
+/// there, a symlink to a host socket or to another machine's included. The directory's owner is
+/// set by root and the jail can't change it, so a socket whose server is any other uid (root's
+/// services, another machine's VMM) is refused. Unjailed, root owns the directory and serves it.
+pub async fn connect_owned(sock: &Path) -> Result<tokio::net::UnixStream> {
+    use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
+    let st =
+        std::fs::symlink_metadata(sock).with_context(|| format!("lstat {}", sock.display()))?;
+    anyhow::ensure!(st.file_type().is_socket(), "{} is not a socket", sock.display());
+    let parent = sock.parent().context("socket path has no directory")?;
+    let owner = std::fs::symlink_metadata(parent)
+        .with_context(|| format!("lstat {}", parent.display()))?
+        .uid();
+    let stream = tokio::net::UnixStream::connect(sock)
+        .await
+        .with_context(|| format!("connect {}", sock.display()))?;
+    let peer = stream.peer_cred().context("peer credentials")?.uid();
+    anyhow::ensure!(
+        peer == owner,
+        "{} is served by uid {peer}, not its directory's owner {owner}; refused",
+        sock.display()
+    );
+    Ok(stream)
+}
+
+/// The pid of the Firecracker listening on API socket `api`, from the socket's peer credentials.
+pub async fn firecracker_pid(api: &Path) -> Option<u32> {
+    let stream =
+        tokio::time::timeout(Duration::from_secs(1), connect_owned(api)).await.ok()?.ok()?;
     stream.peer_cred().ok()?.pid().and_then(|p| u32::try_from(p).ok())
 }
 
@@ -51,10 +78,10 @@ fn gone(pid: libc::pid_t) -> bool {
     rc != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
-/// SIGKILL the Firecracker behind `dir` when it is still `pid`, then wait (3 s at most) for it to
+/// SIGKILL the Firecracker behind API socket `api` when it is still `pid`, then wait (3 s at most) for it to
 /// go.
-pub async fn kill_firecracker(dir: &Path, pid: u32) {
-    if firecracker_pid(dir).await != Some(pid) {
+pub async fn kill_firecracker(api: &Path, pid: u32) {
+    if firecracker_pid(api).await != Some(pid) {
         return;
     }
     let Ok(p) = libc::pid_t::try_from(pid) else { return };
