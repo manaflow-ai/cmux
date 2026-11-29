@@ -100,6 +100,30 @@ import Testing
         #expect(h.sparkle.cancels == 1 && h.sparkle.backgroundChecks == 1)
     }
 
+    /// The same pulled staged build on an app whose install needs an administrator's password: nobody asked, so
+    /// the newest good build is not downloaded (the password dialog would hold the app with nobody to answer
+    /// it); the fetch ends and the build waits for a click instead of a "Getting the Newest Build" card.
+    @Test func aPulledStagedBuildsReplacementThatNeedsAPasswordWaitsForAClick() async throws {
+        let h = Base.make(ring: "nightly", replaceable: false, pulled: ["300"])
+        var downloads = 0, clicks = 0
+        h.updater.acceptAvailable = { downloads += 1 }
+        h.updater.acceptAvailableByPerson = { clicks += 1 }
+        h.updater.installNeedsPassword = { true }
+        await h.updater.pulledWatch.refresh().value
+        #expect(h.updater.newestFetch == .stagedPulled)
+
+        h.sparkle.staged = nil
+        h.updater.debugIndicatorPhase = .hidden
+        h.updater.debugIndicatorPhase = .checking
+        h.updater.debugIndicatorPhase = .available(version: "4.0.0")
+        #expect(downloads == 0, "the newest build downloaded with no one asking, and its install needs a password")
+        #expect(h.updater.newestFetch == nil, "the newest-build fetch kept waiting on a download that never starts")
+        #expect(h.updater.card == .available(version: "4.0.0") || h.updater.availableButton != nil,
+                "the newest build is not offered: card \(String(describing: h.updater.card))")
+        h.updater.downloadClicked()
+        #expect(clicks == 1 && downloads == 0, "the click did not reach the person's download (clicks \(clicks), automatic \(downloads))")
+    }
+
     /// With downloads asking first, a cached appcast offers the pulled build again on the update-found
     /// step: it shows no card and no Update Available button, never downloads, and its Sparkle prompt
     /// ends. A found build the list marks pulled later leaves the step the same way.

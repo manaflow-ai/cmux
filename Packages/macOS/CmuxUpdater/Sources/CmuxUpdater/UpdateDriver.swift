@@ -201,6 +201,8 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
         if installsInBackground && downloadsInBackground && !asksBeforeInstalling {
             // Background mode never asks anything: Sparkle's password dialog would hold the main thread with
             // nobody to answer it (``UpdateInstallAuthorization``). A click's install may ask; a person is there.
+            // A check the person started waits for that click too: a check can come from a script, and the
+            // dialog comes when the download ends, so the click is the moment someone is known to be there.
             guard installNeedsPassword() else { return acceptInBackground(available) }
             log.append("not downloading \(appcastItem.versionString) by itself: installing it needs an administrator's password; it waits for a click")
         }

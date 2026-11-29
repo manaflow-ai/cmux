@@ -36,10 +36,10 @@ struct Harness {
         )
     }
 
-    /// An app folder in this process's temporary folder: writable, and owned by this account.
+    /// An app folder in the temporary folder (one for every run): writable, and owned by this account.
     static let ownedAppBundle: Bundle = {
         let app = FileManager.default.temporaryDirectory
-            .appending(path: "cmux-updater-tests-\(getpid())/cmux.app", directoryHint: .isDirectory)
+            .appending(path: "cmux-updater-tests/cmux.app", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
         return Bundle(url: app)!
     }()
