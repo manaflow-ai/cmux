@@ -152,7 +152,9 @@ const LINE_LOOK: { [K in keyof Line]-?: Same<Line[K]> | null } = {
   // A row's own words read these (`useLineState`).
   session: Object.is,
   waits: Object.is,
-  now: Object.is,
+  // The status clock's reading: the state words read it only for the status, which `status` (from the
+  // same reading) already compares, so a status change on one line draws no other line.
+  now: null,
   working: Object.is,
   // Its time's range; SubagentTime ticks the time itself, so a second draws no line.
   since: Object.is,
