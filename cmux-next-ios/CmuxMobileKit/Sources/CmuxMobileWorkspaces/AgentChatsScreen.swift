@@ -325,7 +325,7 @@ struct AgentChatsScreen: View {
     private var linkChip: some View {
         Group {
             if model.reconnecting {
-                ConnectionChip((model.stale ? ListStatusRow.State.stale : .reconnecting).chip, downSince: nil) // the model held it past the quiet gate
+                ConnectionChip((model.stale ? ListStatusRow.State.stale : .reconnecting).chip) // the model held it past the quiet gate
                     .placeholderBound("agentChats.connection.chip", .milliseconds(0))
                     .padding(.top, 8)
                     .accessibilityIdentifier("agentChats.reconnecting")

@@ -417,11 +417,11 @@ public struct RecoveryGalleryRoot: View {
                 }
                 if showsVariant("b") {
                     galleryLabel("B · top leading")
-                    list(.topLeading) { ConnectionChip(ConnectionBannerState.reconnecting(to: "Mac Studio").chip!, downSince: nil) }
+                    list(.topLeading) { ConnectionChip(ConnectionBannerState.reconnecting(to: "Mac Studio").chip!) }
                 }
                 if showsVariant("c") {
                     galleryLabel("C · symbol only, top trailing · Mac offline")
-                    list(.topTrailing) { ConnectionChip.SymbolOnly(ConnectionBannerState.macOffline("Mac Studio").chip!, downSince: nil) }
+                    list(.topTrailing) { ConnectionChip.SymbolOnly(ConnectionBannerState.macOffline("Mac Studio").chip!) }
                 }
             }
             .padding(.vertical, 60)

@@ -764,7 +764,7 @@ struct AgentChatConnectionLine: View {
     var body: some View {
         Group {
             if let line = store.connectionLine {
-                ConnectionChip(.init(.connecting, sentence: line), downSince: nil) // the store held it (QuietStatusGate)
+                ConnectionChip(.init(.connecting, sentence: line)) // the store held it (QuietStatusGate)
                     .padding(.leading, 20)
                     .alignmentGuide(.top) { $0[.bottom] + 8 }
                     .accessibilityIdentifier("agentChat.connectionLine")

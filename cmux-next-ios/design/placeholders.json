@@ -384,7 +384,7 @@
   "exempt": [
     {
       "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/QuietUpdatingGallery.swift",
-      "text": "ConnectionChip(.init(.macOffline, sentence: \"Mac Studio is offline.\"), downSince: nil)",
+      "text": "ConnectionChip(.init(.macOffline, sentence: \"Mac Studio is offline.\"))",
       "reason": "design gallery: the quiet-updating variants drawn for review, not in a flow"
     },
     {
@@ -399,17 +399,17 @@
     },
     {
       "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RecoveryGalleryRoot.swift",
-      "text": "list(.topLeading) { ConnectionChip(ConnectionBannerState.reconnecting(to: \"Mac Studio\").chip!, downSince: nil) }",
+      "text": "list(.topLeading) { ConnectionChip(ConnectionBannerState.reconnecting(to: \"Mac Studio\").chip!) }",
       "reason": "design gallery"
     },
     {
       "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/TerminalChipPage.swift",
-      "text": "case .a: ConnectionChip(state, downSince: nil, retry: state.symbol == nil ? nil : {})",
+      "text": "case .a: ConnectionChip(state, retry: state.symbol == nil ? nil : {})",
       "reason": "design gallery (chip variants)"
     },
     {
       "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/TerminalChipPage.swift",
-      "text": "case .b: ConnectionChip(state, downSince: nil)",
+      "text": "case .b: ConnectionChip(state)",
       "reason": "design gallery (chip variants)"
     },
     {
@@ -419,12 +419,12 @@
     },
     {
       "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RecoveryGalleryRoot.swift",
-      "text": "list(.topTrailing) { ConnectionChip.SymbolOnly(ConnectionBannerState.macOffline(\"Mac Studio\").chip!, downSince: nil) }",
+      "text": "list(.topTrailing) { ConnectionChip.SymbolOnly(ConnectionBannerState.macOffline(\"Mac Studio\").chip!) }",
       "reason": "design gallery"
     },
     {
       "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/TerminalChipPage.swift",
-      "text": "case .c: ConnectionChip.SymbolOnly(state, downSince: nil)",
+      "text": "case .c: ConnectionChip.SymbolOnly(state)",
       "reason": "design gallery (chip variants)"
     },
     {
