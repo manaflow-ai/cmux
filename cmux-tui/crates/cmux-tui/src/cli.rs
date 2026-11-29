@@ -241,6 +241,8 @@ mod vm_exec_input;
 #[cfg(unix)]
 mod vm_gcp;
 #[cfg(unix)]
+mod vm_logout;
+#[cfg(unix)]
 mod vm_ready;
 #[cfg(unix)]
 mod vm_short;

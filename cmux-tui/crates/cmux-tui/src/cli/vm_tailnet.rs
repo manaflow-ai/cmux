@@ -1223,7 +1223,7 @@ fn release_before_delete(
         .map_err(|why| format!("your vault did not take {vm_id}'s tailnet node ({why})"))
 }
 
-fn with_guest<T>(
+pub(super) fn with_guest<T>(
     vm_id: &str,
     env: &dyn Fn(&str) -> Option<String>,
     body: impl FnOnce(&mut dyn Guest) -> Result<T, String>,
