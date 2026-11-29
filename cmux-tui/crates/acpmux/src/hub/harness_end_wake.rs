@@ -61,7 +61,17 @@ impl Hub {
         provenance.set("processId", json!(end.id));
         let harness = crate::web_modes::family_of(&session.meta());
         let prompt_id = format!("{PROMPT_PREFIX}{harness}-{}", end.task);
-        let task = TaskEnd { prompt_id, text, provenance, ok: end.ok, orphan: false };
+        // A harness's own process: no daemon task of the chat joins it, and it wakes the chat as the
+        // harness run in a terminal would.
+        let task = TaskEnd {
+            prompt_id,
+            text,
+            provenance,
+            ok: end.ok,
+            orphan: false,
+            company: false,
+            polling: false,
+        };
         self.deliver_task_end(session, task, || {}).await;
     }
 }
@@ -84,7 +94,7 @@ fn notice_body(end: &HarnessEnd) -> String {
     }
     let text = end.tail.as_deref().unwrap_or_default();
     let lines: Vec<&str> = text.lines().collect();
-    let tail = &lines[lines.len().saturating_sub(NOTICE_LINES)..];
+    let tail = lines.get(lines.len().saturating_sub(NOTICE_LINES)..).unwrap_or_default();
     if tail.iter().all(|l| l.trim().is_empty()) {
         body.push_str("\nIt printed nothing.");
     } else {
@@ -127,8 +137,9 @@ mod tests {
         assert!(notice_body(&ok).contains("It printed nothing."));
     }
 
-    /// A wait that went well, in an idle chat, waits `OWN_END_HOLD_MS` in its inbox (so ends
-    /// that come together wake it once), carrying its output; the same end again adds nothing.
+    /// A wait that went well, in an idle chat, waits only the inbox's burst window (so ends that
+    /// come together wake it once, as soon as the harness run in a terminal would wake), carrying
+    /// its output; the same end again adds nothing.
     #[tokio::test]
     async fn a_terminal_end_that_went_well_waits_briefly_in_an_idle_chats_inbox() {
         let mut cfg = crate::config::Config::default();
@@ -148,7 +159,7 @@ mod tests {
         assert_eq!(inbox.items.len(), 1, "once");
         let item = &inbox.items[0];
         assert_eq!(item.prompt_id, "bg-done-codex-1004");
-        assert_eq!(item.within, Some(super::super::bg_notify::OWN_END_HOLD_MS));
+        assert_eq!(item.within, Some(crate::hub::inbox::WAKE_DEBOUNCE_MS));
         assert!(
             item.text.contains("job1: passed") && item.text.contains("exit 0"),
             "{}",
