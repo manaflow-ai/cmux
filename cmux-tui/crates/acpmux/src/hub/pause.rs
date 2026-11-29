@@ -95,7 +95,7 @@ impl Hub {
             let reason = if running { "running" } else { "stopped" };
             return Ok(json!({"sessionId": session.id, "woke": false, "reason": reason}));
         }
-        if session.meta().watching.is_some() {
+        if session.read_meta(|m| m.watching.clone()).is_some() {
             return Err(RpcError::invalid_params(
                 "this chat is watched: it starts no agent until Take Over",
             ));

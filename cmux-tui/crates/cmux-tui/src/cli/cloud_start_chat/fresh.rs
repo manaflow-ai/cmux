@@ -31,7 +31,7 @@
 //! already running at the bound (the 11-17 bad image pin: running, its session host never on the relay) is given up
 //! there, as before.
 
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Value, json};
 
@@ -270,7 +270,7 @@ pub(super) fn stuck(
 struct Released {
     /// Its id, when the app listed it.
     machine_id: Option<String>,
-    /// It is gone: deleted now, or never listed and no create of it on its way.
+    /// It is gone: deleted now, or never listed by a list that read cleanly and no create of it on its way.
     gone: bool,
     /// Why it is not gone.
     error: Option<Value>,
@@ -313,6 +313,8 @@ for h in $(sudo -n grep -rhoE 'https://[A-Za-z0-9.-]+' /etc/cmux 2>/dev/null | c
 done
 for u in cmux-host cmux-server; do printf '%s: %s
 ' "$u" "$(systemctl is-active "$u" 2>&1)"; done
+printf 'chats: %s
+' "$(sudo -n find /home/cmux/.acpmux/sessions /root/.acpmux/sessions -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')"
 sudo -n journalctl -u cmux-host -u cmux-server -n 15 --no-pager -o short-iso 2>&1 | cut -c1-240"#;
 
 /// The machine `id` asked [`LOOK`] within [`LOOK_BOUND`] (and the run's deadline): its exit code and output, or
@@ -359,12 +361,20 @@ const RELEASE_EVERY: Duration = Duration::from_secs(3);
 /// still on its way, the machine pausing) is tried again every [`RELEASE_EVERY`] for up to [`RELEASE_WAIT`], within
 /// the run's deadline.
 ///
-/// With `looked` (a stuck machine), the machine is first asked [`LOOK`], once, so what it says outlives it.
-fn release(runner: &mut dyn Runner, name: &str, deadline: Deadline, looked: bool) -> Released {
+/// With `looked` (a stuck machine), the machine is first asked [`LOOK`], once, so what it says outlives it; one
+/// that answers it has chats, or that the service says was made before `run_began` (so not this run's), is kept
+/// ([`keep_reason`]).
+fn release(
+    runner: &mut dyn Runner,
+    name: &str,
+    deadline: Deadline,
+    looked: bool,
+    run_began: Option<SystemTime>,
+) -> Released {
     let until = runner.now() + deadline.bound(runner, RELEASE_WAIT);
     let mut guest = (!looked).then_some(Value::Null);
     loop {
-        let mut released = release_once(runner, name, &mut guest, deadline);
+        let mut released = release_once(runner, name, &mut guest, deadline, run_began);
         if released.gone || !not_yet(&released) || runner.now() + RELEASE_EVERY > until {
             released.guest = guest.filter(|guest| !guest.is_null());
             return released;
@@ -409,8 +419,16 @@ fn listed_facts(row: &Value) -> Value {
 
 /// The delete failed only for now: the machine's create is still on its way, or it is pausing.
 fn not_yet(released: &Released) -> bool {
+    if kept(released).is_some() {
+        return false;
+    }
     let message = released.error.as_ref().map(|e| at(e, "message").as_str().unwrap_or_default());
     message.is_some_and(|m| m.contains("still on its way") || m.contains("is pausing"))
+}
+
+/// Why `released` was kept on purpose ([`keep_reason`]), when it was.
+fn kept(released: &Released) -> Option<&str> {
+    released.error.as_ref().and_then(|error| at(error, "kept").as_str())
 }
 
 /// One delete of the machine named `name` this run made: its id from the app's list, then `cloud kill-machine`.
@@ -420,6 +438,7 @@ fn release_once(
     name: &str,
     guest: &mut Option<Value>,
     deadline: Deadline,
+    run_began: Option<SystemTime>,
 ) -> Released {
     let listed = match step_result(&runner.cmux(&words(&["cloud", "list-machines", "--json"]))) {
         Ok(listed) => listed,
@@ -447,10 +466,26 @@ fn release_once(
     else {
         // A create of it still on its way has no id to delete yet: it is not gone. Its row says how far it got.
         let creating = rows("creating").into_iter().find(|row| named(row, "name"));
-        let error = creating
-            .as_ref()
-            .map(|row| json!({"message": "its create is still on its way", "creating": listed_facts(row)}));
-        return Released { machine_id: None, gone: creating.is_none(), error, guest: None };
+        if let Some(row) = creating {
+            let error = json!({"message": "its create is still on its way", "creating": listed_facts(&row)});
+            return Released { machine_id: None, gone: false, error: Some(error), guest: None };
+        }
+        // A list whose last read failed (production 2026-11-29 06:11Z "Durable Object is overloaded") may omit a
+        // create that lands later. Calling that machine gone made the retry create a second one under the same
+        // name and orphan the first (four `lane-slot-death-at-cause-p1-…` machines). It is waited on like a create
+        // on its way; past the release wait the run stops and names the machine to find, rather than duplicating it.
+        if let Some(reason) = at(&listed, "last_error").as_str().filter(|reason| !reason.is_empty())
+        {
+            let message =
+                format!("its create is maybe still on its way: the machine list reports {reason}");
+            return Released {
+                machine_id: None,
+                gone: false,
+                error: Some(json!({"message": message, "list_error": reason})),
+                guest: None,
+            };
+        }
+        return Released { machine_id: None, gone: true, error: None, guest: None };
     };
     if guest.is_none() {
         let mut found = look(runner, &id, deadline);
@@ -462,7 +497,54 @@ fn release_once(
         }
         *guest = Some(found);
     }
+    if let Some(reason) = keep_reason(&row, guest.as_ref(), run_began) {
+        runner.say(&format!("Machine `{name}` ({id}) didn't come up, but it was kept: {reason}"));
+        return Released {
+            machine_id: Some(id),
+            gone: false,
+            error: Some(json!({"message": format!("it was kept: {reason}"), "kept": reason})),
+            guest: None,
+        };
+    }
     release_id(runner, &id)
+}
+
+/// How much earlier than the run's start a machine's listed creation may be and still be this run's: the clocks of
+/// the Cloud service and this Mac differ by a little.
+const MADE_SLACK: Duration = Duration::from_secs(60);
+
+/// Why a stuck machine named for this run must not be deleted, or `None` when it may be. 2026-11-29 06:09Z
+/// (cmuxterm-hq `reaper-ends-live-work-it-cannot-see`): a list that is loaded but short (the Cloud service
+/// overloaded right after the app relaunched) names a live lane machine as no machine, so a `--name lane-X` start
+/// takes it for one it makes ([`own`]); stuck, it would be deleted with the lane's chat on it. A machine whose look
+/// counts chats on it ([`LOOK`]'s `chats:` line), or that the service lists as made before this run began, is
+/// someone's: it is kept and named, never deleted.
+fn keep_reason(
+    row: &Value,
+    guest: Option<&Value>,
+    run_began: Option<SystemTime>,
+) -> Option<String> {
+    let chats = guest
+        .and_then(|guest| at(guest, "stdout").as_str())
+        .and_then(|out| out.lines().find_map(|line| line.strip_prefix("chats: ")))
+        .and_then(|count| count.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    if chats > 0 {
+        return Some(format!("it has {chats} chat(s) on it"));
+    }
+    let made_ms = ["created_at", "createdAt"].iter().find_map(|key| match row.get(*key)? {
+        // The app lists seconds; the service's own rows are milliseconds.
+        Value::Number(n) => n.as_f64().map(|n| if n < 1e11 { n * 1000.0 } else { n } as i64),
+        Value::String(text) => cmux_chat_index::time::parse_rfc3339_ms(text),
+        _ => None,
+    })?;
+    let began_ms = run_began?
+        .checked_sub(MADE_SLACK)?
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .ok()
+        .and_then(|since| i64::try_from(since.as_millis()).ok())?;
+    (made_ms < began_ms)
+        .then(|| "it was made before this run began, so it is not this run's".to_owned())
 }
 
 fn release_id(runner: &mut dyn Runner, id: &str) -> Released {
@@ -509,7 +591,7 @@ pub(super) fn release_refused(
     }
     let released = match (made, fresh_name) {
         (Some(id), _) => release_id(runner, id),
-        (None, Some(name)) => release(runner, name, deadline, false),
+        (None, Some(name)) => release(runner, name, deadline, false, None),
         (None, None) => return outcome,
     };
     // An absent machine was never deleted; preserve the original refusal and its retry.
@@ -560,7 +642,9 @@ pub(super) fn replace_stuck(
         let Some(name) = at(details, "machine_name").as_str().map(str::to_owned) else { break };
         let why = at(details, "why").clone();
         let stage = at(details, "stage").clone();
-        let released = release(runner, &name, deadline, true);
+        let run_began =
+            SystemTime::now().checked_sub(runner.now().saturating_duration_since(began));
+        let released = release(runner, &name, deadline, true, run_began);
         let mut row = released.json(&name, &why);
         if !stage.is_null()
             && let Some(fields) = row.as_object_mut()
@@ -568,6 +652,15 @@ pub(super) fn replace_stuck(
             fields.insert("stage".to_owned(), stage);
         }
         replaced.push(row);
+        if let Some(reason) = kept(&released) {
+            if let Outcome::Failed { error, .. } = &mut outcome
+                && let Some(message) = error.get("message").and_then(Value::as_str)
+            {
+                let message = format!("{message}. It was kept, not deleted: {reason}");
+                error["message"] = json!(message);
+            }
+            break;
+        }
         if !released.gone {
             // The very command `release` ran, so the person's retry of it is the same step.
             let delete = released.machine_id.as_ref().map_or_else(
@@ -612,6 +705,7 @@ pub(super) fn replace_stuck(
             if at(error, "code").as_str() == Some(STUCK_CODE)
                 && let Some(message) = error.get("message").and_then(Value::as_str)
                 && !message.contains("could not be deleted")
+                && !message.contains("It was kept")
             {
                 // retry-prompt-ok: another start makes a new machine, billed by the hour; the person chooses.
                 let message = format!(

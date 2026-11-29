@@ -138,7 +138,7 @@ impl Hub {
         let sender = crate::prompt_provenance::sender_record(Some(provenance), None, None);
         let fresh = {
             let mut inbox = session.inbox();
-            if session.meta().status == SessionStatus::Closed {
+            if session.read_meta(|m| m.status) == SessionStatus::Closed {
                 return false;
             }
             let known = inbox.items.iter().any(|i| i.prompt_id == prompt_id)
