@@ -5,8 +5,20 @@
 # ran the inline block.
 set -euo pipefail
 bin="$RUNNER_TEMP/checks-venv/bin"
-python3 -m venv "$RUNNER_TEMP/checks-venv"
-"$bin/python" -m pip install --disable-pip-version-check --no-input PyYAML==6.0.3 Pillow==11.3.0
+venv="$RUNNER_TEMP/checks-venv"
+pkgs=(PyYAML==6.0.3 Pillow==11.3.0)
+# Why: base tier run 46269923001 (ovh-3, 2026-11-29) died in `python3 -m venv`'s ensurepip step, which took the
+# whole checks job red. A failed ensurepip is retried once on a fresh dir, then the venv is made without pip and
+# filled by uv or the runner's own pip (`pip --python`), so one runner's broken ensurepip never reds every PR.
+if python3 -m venv "$venv" || { rm -rf "$venv"; sleep 2; python3 -m venv "$venv"; }; then
+  "$bin/python" -m pip install --disable-pip-version-check --no-input "${pkgs[@]}"
+else
+  echo "::warning title=checks preflight::${RUNNER_NAME:-this runner}: python3 -m venv failed twice (ensurepip); using a venv without pip"
+  rm -rf "$venv"
+  python3 -m venv --without-pip "$venv"
+  { command -v uv >/dev/null && uv pip install --python "$bin/python" "${pkgs[@]}"; } \
+    || python3 -m pip --python "$bin/python" install --disable-pip-version-check --no-input "${pkgs[@]}"
+fi
 # Why: docs/ci/cmux-next-workflow-notes.md#note-533
 if ! command -v timeout >/dev/null; then
   if command -v gtimeout >/dev/null; then
