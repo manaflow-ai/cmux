@@ -15,6 +15,7 @@ pub mod cdp;
 #[cfg(unix)]
 pub mod cli;
 pub mod cookie_backups;
+pub mod describe;
 pub mod driver;
 mod egress_devtools;
 mod egress_holders;

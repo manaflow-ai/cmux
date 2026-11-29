@@ -59,7 +59,7 @@ const REPORT_OPERATIONS: [ResourceOperation; 9] = [
 /// Not `detach-client` (it detaches another viewer) or
 /// `set-terminal-command-history` (it writes a setting). Sorted (binary
 /// search).
-pub(super) const LEGACY_ALLOWED: [&str; 77] = [
+pub(super) const LEGACY_ALLOWED: [&str; 78] = [
     "cloud-attachment-read",
     "cloud-conversation-history",
     "cloud-conversation-run",
@@ -82,6 +82,7 @@ pub(super) const LEGACY_ALLOWED: [&str; 77] = [
     "conversation-search",
     "conversation-snapshot",
     "conversation-thread",
+    "describe-api",
     "export-layout",
     "feed-local-list",
     "feed-local-read",

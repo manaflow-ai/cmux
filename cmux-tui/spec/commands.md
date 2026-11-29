@@ -472,6 +472,35 @@ Example:
 {"id":2,"ok":true,"data":{"accepted":true,"pid":12345,"generation":"boot-uuid"}}
 ```
 
+### describe-api
+
+| Field | Value |
+| --- | --- |
+| name | `describe-api` |
+| status | implemented |
+| since | protocol 12 |
+| capability | `api-describe-v1` |
+
+What this daemon serves, one section per `spec/api-registry.json` surface it answers on this socket
+(`mux` and `resource-api-v2`), so a client of another build can tell before calling what it may use
+(hq RFD versioned-method-registry). A daemon without `api-describe-v1` in `identify` answers
+`unknown command`; fall back to `identify {"revisions": true}`.
+
+Params: none.
+
+Result:
+
+```text
+object{registry:"cmux.api-registry/1",surfaces:array<object{id:string,protocol:uint32|string,version:uint32,min_version:uint32,api_version?:string|null,min_api_version?:string|null,capabilities:array<string>,digest:string,counts:object}>}
+```
+
+`version` and `min_version` are the newest and oldest revision served (`mux`: `api_revision` and
+`min_api_revision`; `resource-api-v2`: the catalog's `schema_version`). `capabilities` is
+`identify`'s list for `mux` and the operation names for `resource-api-v2`. `digest` and `counts` are
+the registry row's: equal digests mean equal method lists. Built once per process.
+
+Errors: none.
+
 ### ping
 
 | Field | Value |
