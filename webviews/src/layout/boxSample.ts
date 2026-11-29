@@ -142,6 +142,12 @@ export function sampleBoxes(doc: Document, target: StepTargets, extra: Element[]
     const rect = element.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) continue;
     if (rect.bottom <= 0 || rect.right <= 0 || rect.top >= height || rect.left >= width) continue;
+    // A box nobody sees moves for nobody: a chat view parked under a New Tab page or a loading
+    // screen (App.tsx PARKED_STYLE, `visibility: hidden`, #44638) has a layout that the page in front
+    // of it pushes around, and the browser's own layout-shift entries skip it too. It read as the composer dropping 366 / 406 px on load (app.window#new-tab,
+    // agent-pane.history#chats). A box that comes back into view starts resting again.
+    if (typeof element.checkVisibility === "function" && !element.checkVisibility({ visibilityProperty: true }))
+      continue;
     const row = element.hasAttribute("data-row-id");
     const box = { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
     const { shown, port } = view ? shownBox(element, box, view, !row, clips) : { shown: box, port: undefined };
