@@ -4,20 +4,28 @@
 //!
 //! - `ask-browser-wall`: the agent's tab met a page. Returns the chip to
 //!   draw when the page is a sign-in wall this session was not asked about
-//!   yet (once per site per session), else `{chip: null}`.
+//!   yet (once per site per session), else `{chip: null}`; `{chip: null,
+//!   off: true}` while `browser.agents.wallChip` is off (its default, the UI
+//!   hold). The page is a
+//!   `url` (with `password_field` when it shows one), or a browser host
+//!   `refusal` error as the agent's tool got it (a lease refusal is a wall).
 //! - `answer-browser-wall`: the person clicked Read or Read and act, maybe
 //!   with "Remember for this workspace". Writes the `browser_grants` row
-//!   (`granted_via: chip`). Only the person answers: the verified app.
+//!   (`granted_via: chip`) and returns the session's live `leases` in the
+//!   browser host's `browser.repl.leases` form. Only the person answers:
+//!   the verified app.
 //! - `end-browser-wall-session`: the session ended; its walls ask again.
 
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-use cmux_browser_grants::{CHIP_CHOICES, Tier, WallAsks, WallChip, WallSignal, sign_in_wall};
+use cmux_browser_grants::{
+    CHIP_CHOICES, Tier, WallAsks, WallChip, WallSignal, lease_refused_url, sign_in_wall,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::Mux;
-use crate::workspace_registry::BrowserGrantInput;
+use crate::workspace_registry::{BrowserGrantHolder, BrowserGrantInput};
 
 /// Which walls each session was asked about. Daemon-wide: a session's
 /// asks end with it (`end-browser-wall-session`) or the daemon.
@@ -61,7 +69,11 @@ impl Asker {
 pub(super) struct AskParams {
     #[serde(flatten)]
     asker: Asker,
+    #[serde(default)]
     url: String,
+    /// A browser host refusal, as the agent's tool got it.
+    #[serde(default)]
+    refusal: Option<String>,
     /// The browser host refused the page for want of a lease.
     #[serde(default)]
     lease_refused: bool,
@@ -103,12 +115,27 @@ pub(super) fn chip_json(chip: &WallChip) -> Value {
         "text": chip.text(),
         "choices": choices,
         "offers_remember": chip.offers_remember(),
+        "remember_label": WallChip::REMEMBER_LABEL,
     })
 }
 
-pub(super) fn ask(params: AskParams) -> anyhow::Result<Value> {
-    let url = params.url.as_str();
-    let signal = if params.lease_refused {
+/// The setting that turns the chip on (schemas/settings/source/browser.json).
+pub(super) const WALL_CHIP_SETTING: &str = "browser.agents.wallChip";
+
+fn chip_on(mux: &std::sync::Arc<Mux>) -> bool {
+    let target = cmux_config::Target::Key(WALL_CHIP_SETTING.to_string());
+    mux.with_settings(|state| state.get(&target).row.and_then(|row| row.value))
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
+}
+
+pub(super) fn ask(mux: &std::sync::Arc<Mux>, params: AskParams) -> anyhow::Result<Value> {
+    if !chip_on(mux) {
+        return Ok(json!({"chip": null, "off": true}));
+    }
+    let refused = params.refusal.as_deref().and_then(lease_refused_url);
+    let url = refused.unwrap_or(params.url.as_str());
+    let signal = if params.lease_refused || refused.is_some() {
         WallSignal::LeaseRefused { url }
     } else {
         WallSignal::Page { url, password_field: params.password_field }
@@ -172,10 +199,26 @@ pub(super) fn answer_as_person(
         expires_at: Some(grant.expires_at_ms),
         granted_via: grant.granted_via.into(),
     };
-    let (grant, changed) = mux.personal_mutation(|registry| {
-        registry.grant_browser_site(input, now_ms).map(|grant| (grant, true))
+    let asker = &params.asker;
+    let holder = BrowserGrantHolder {
+        session: &asker.session,
+        agent: Some(&asker.agent),
+        workspace: asker.workspace.as_deref().filter(|w| !w.trim().is_empty()),
+    };
+    let ((grant, leases), changed) = mux.personal_mutation(|registry| {
+        let grant = registry.grant_browser_site(input, now_ms)?;
+        let leases = registry.live_browser_leases(&asker.profile, &holder, now_ms)?;
+        Ok(((grant, leases), true))
     })?;
-    Ok(json!({"browser_grant": grant, "changed": changed}))
+    // What the browser host takes (`browser.repl.leases`, host/leases.rs).
+    let leases: Vec<Value> = leases
+        .0
+        .iter()
+        .map(|lease| {
+            json!({"site": lease.site, "tier": lease.tier.as_str(), "expiresAt": lease.expires_at_ms})
+        })
+        .collect();
+    Ok(json!({"browser_grant": grant, "changed": changed, "leases": leases}))
 }
 
 pub(super) fn end_session(params: EndParams) -> anyhow::Result<Value> {
@@ -188,3 +231,7 @@ fn now_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
 }
+
+#[cfg(test)]
+#[path = "browser_wall_tests.rs"]
+mod tests;

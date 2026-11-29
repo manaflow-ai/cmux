@@ -271,6 +271,7 @@ use cmd_sizing::{optional_surface_size, paired_surface_size};
 pub use size_lease::{SIZE_LEASE_CAPABILITY, SIZE_LEASE_V2_CAPABILITY};
 mod cmd_subscribe;
 mod cmd_tabs;
+use cmd_tabs::{resolve_tab_refs, validate_client_transaction};
 mod cmd_terminal_find;
 mod cmd_terminal_io;
 mod cmd_terminals;
@@ -2123,7 +2124,7 @@ enum Command {
     UpdateBrowserProfile(browser_profiles::UpdateParams),
     MoveBrowserProfile(browser_profiles::MoveParams),
     DeleteBrowserProfile(browser_profiles::DeleteParams),
-    /// The ask at the sign-in wall (RFD 0125 D7.3, server/browser_wall.rs).
+    /// RFD 0125 D7.3 (server/browser_wall.rs).
     AskBrowserWall(browser_wall::AskParams),
     AnswerBrowserWall(browser_wall::AnswerParams),
     EndBrowserWallSession(browser_wall::EndParams),
@@ -2781,37 +2782,8 @@ enum PaneRef {
     Public(String),
 }
 
-fn resolve_tab_refs(mux: &Mux, refs: &[TabRef]) -> anyhow::Result<Vec<SurfaceId>> {
-    mux.with_state(|state| {
-        refs.iter()
-            .map(|reference| match reference {
-                TabRef::Surface(surface) => Ok(*surface),
-                TabRef::Public(id) => state
-                    .resource_indexes
-                    .tabs
-                    .iter()
-                    .find_map(|(tab, surface)| (tab.as_str() == id).then_some(*surface))
-                    .ok_or_else(|| anyhow::anyhow!("unknown tab {id}")),
-            })
-            .collect()
-    })
-}
-
 /// Upper bound on one `close-tabs` request; larger sets split into several.
 const MAX_CLOSE_TABS_SURFACES: usize = 4096;
-
-/// A client transaction id: opaque, 1-128 printable ASCII characters.
-fn validate_client_transaction(transaction: Option<&str>) -> anyhow::Result<()> {
-    if let Some(transaction) = transaction {
-        anyhow::ensure!(
-            !transaction.is_empty()
-                && transaction.len() <= 128
-                && transaction.bytes().all(|byte| byte.is_ascii_graphic()),
-            "bad request: transaction must be 1-128 printable ASCII characters"
-        );
-    }
-    Ok(())
-}
 
 /// The pane that anchors a column drop: the given pane, or the active pane of the given screen.
 fn column_anchor(
@@ -3386,9 +3358,6 @@ mod personal_terminal_tests;
 #[cfg(test)]
 #[path = "server/browser_profile_tests.rs"]
 mod browser_profile_tests;
-#[cfg(test)]
-#[path = "server/browser_wall_tests.rs"]
-mod browser_wall_tests;
 
 #[cfg(test)]
 #[path = "server/creation_burst_tests.rs"]
