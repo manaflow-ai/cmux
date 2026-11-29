@@ -389,6 +389,20 @@ mod imp {
         (set == 0).then_some(socket)
     }
 
+    /// The kernel event subclasses the watch's sockets are filtered to (0: the whole class).
+    #[cfg(target_os = "macos")]
+    pub fn subclasses() -> Vec<u32> {
+        vec![0]
+    }
+
+    impl Socket {
+        /// The kernel sockets the watch waits on.
+        #[cfg(target_os = "macos")]
+        pub fn fds(&self) -> Vec<&OwnedFd> {
+            vec![&self.0]
+        }
+    }
+
     #[cfg(target_os = "macos")]
     const KEV_VENDOR_APPLE: u32 = 1;
     #[cfg(target_os = "macos")]

@@ -74,3 +74,32 @@ fn only_address_and_link_events_are_a_change() {
     assert!(!imp::is_change(&event(1, 9)), "an ARP failure");
     assert!(imp::is_change(&[]), "an overflow counts");
 }
+
+/// The kernel hands the watch only the subclasses that can be a change (daemon_idle on the fleet,
+/// 2026-11-29: with the whole network class, `cmux-network-watch` still ran in 4 of 6 idle windows,
+/// each time for an IPv6 router advertisement, `KEV_ND6_SUBCLASS` code `KEV_ND6_RA`, that
+/// [`is_change_event`] then threw away). A kernel filter takes one subclass, so the watch keeps one
+/// socket for each.
+#[test]
+fn the_kernel_hands_the_watch_only_subclasses_that_can_change() {
+    let subclasses = imp::subclasses();
+    assert!(
+        !subclasses.contains(&0),
+        "subclass 0 is the whole network class: every event wakes the watch"
+    );
+    for subclass in 0..64 {
+        if (0..64).any(|code| is_change_event(subclass, code)) {
+            assert!(
+                subclasses.contains(&subclass),
+                "subclass {subclass} can be a change and is not watched"
+            );
+        } else {
+            assert!(
+                !subclasses.contains(&subclass),
+                "subclass {subclass} is never a change and wakes the watch"
+            );
+        }
+    }
+    let socket = imp::open().expect("the watch's sockets");
+    assert_eq!(socket.fds().len(), subclasses.len(), "one filtered socket for each subclass");
+}
