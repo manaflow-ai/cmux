@@ -72,7 +72,7 @@ pub(super) enum OpenedWs {
 }
 
 /// An ssh path probe's own `ssh -W` process (spawned `kill_on_drop`) and its stderr reader.
-type ProbeTunnel = (tokio::process::Child, ssh_errors::Capture);
+type ProbeTunnel = (Option<super::wanted::Tunnel>, ssh_errors::Capture);
 
 /// The WebSocket the cold connect opened (its path comes back beside it from `race`).
 pub(super) struct Opened {
@@ -868,7 +868,6 @@ impl Peer {
                     Some(&token),
                     peer_token.as_deref(),
                 )?;
-                let stream: BoxDuplex = Box::new(stream);
                 // A peer forwards the pane's prompts and their images: the listener's limits.
                 let upgrade = tokio::time::timeout(
                     self.timings.connect,
@@ -1199,13 +1198,12 @@ impl Peer {
                 let (token, peer_token) = self
                     .direct_credentials(None)
                     .ok_or_else(|| "no token for the peer yet".to_owned())?;
-                let (child, stream, remote_port, errors) = self.spawn_tunnel().await?;
+                let (carrier, stream, remote_port, errors) = self.spawn_tunnel().await?;
                 let req = self.ws_request(
                     &format!("ws://127.0.0.1:{remote_port}"),
                     Some(&token),
                     peer_token.as_deref(),
                 )?;
-                let stream: BoxDuplex = Box::new(stream);
                 let (ws, _) = tokio_tungstenite::client_async_with_config(
                     req,
                     Heard::default().wrap(stream),
@@ -1214,7 +1212,7 @@ impl Peer {
                 .await
                 .map_err(|e| e.to_string())?;
                 self.note_token_path(via, false);
-                Ok((OpenedWs::Boxed(Box::new(ws)), Some((child, errors))))
+                Ok((OpenedWs::Boxed(Box::new(ws)), Some((carrier, errors))))
             }
             Via::Hub => Err("the hub relay carries no live link yet".to_owned()),
         }
