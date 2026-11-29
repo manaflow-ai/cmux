@@ -4510,6 +4510,32 @@ export function stubCodexAuth(seed = randomBytes(16).toString("hex"), now = new 
 }
 
 /**
+ * --model stub, Claude: the Python program (argv: the stub's port, then the agent-auth folder) that points Claude Code at the stub through
+ * ~/.claude/settings.json ANTHROPIC_BASE_URL and marks the machine's Claude login as its own.
+ *
+ * placeholderKey adds ANTHROPIC_API_KEY=journey-stub (unless the file already has a key, or a login was copied to
+ * ~/.claude/.credentials.json): since the launch stopped passing the plane's placeholder key, a Claude with no key took
+ * the edge, not the stub (#67137, the reserved home chat). It must stay off when the journey has a login to pass
+ * (#67634): settings.json's key outranks the CLAUDE_CODE_OAUTH_TOKEN a launch-credential start passes, so every turn
+ * went out on journey-stub and the stub step failed "a chat turn did not carry the login the journey passed" in every
+ * move drill leg that reached it (cloud-move-kill run 46241763436; it passed at 04:59Z in run 46223036523).
+ */
+export function claudeStubSettingsProgram(placeholderKey: boolean): string {
+  return [
+    "import json, pathlib, sys",
+    "p = pathlib.Path('/home/cmux/.claude/settings.json')",
+    "c = json.loads(p.read_text()) if p.exists() else {}",
+    "c.setdefault('env', {})['ANTHROPIC_BASE_URL'] = 'http://127.0.0.1:' + sys.argv[1]",
+    ...(placeholderKey ? ["if not pathlib.Path('/home/cmux/.claude/.credentials.json').exists(): c['env'].setdefault('ANTHROPIC_API_KEY', 'journey-stub')"] : []),
+    "p.write_text(json.dumps(c))",
+    "d = pathlib.Path(sys.argv[2])",
+    "d.mkdir(parents=True, exist_ok=True)",
+    "(d / 'claude').write_text('own\\n')",
+    "print('stub-ready')",
+  ].join("\n");
+}
+
+/**
  * --model stub, Codex: the Python program (argv: the stub's port, then config.toml, by default the work user's) that
  * points Codex at the stub. A model provider on the stub's /v1 that uses the ChatGPT sign-in, and:
  * - model "stub-model": a catalog model (the default) gets Code Mode, one JavaScript exec tool sent as an
@@ -6805,8 +6831,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     }
     // The stub listens on the machine's loopback only; the harness's own settings point it there, after the login
     // copy (whose installer refuses a custom endpoint), so the forwarded login is sent nowhere but the stub:
-    // Claude Code's settings.json ANTHROPIC_BASE_URL (with a placeholder ANTHROPIC_API_KEY when no login was copied:
-    // since the launch stopped passing the plane's placeholder key, a keyless Claude took the edge, not the stub), or a Codex model provider that uses the ChatGPT sign-in (CODEX_STUB_CONFIG).
+    // Claude Code's settings.json ANTHROPIC_BASE_URL (claudeStubSettingsProgram: with a placeholder key only when the
+    // journey has no login to pass), or a Codex model provider that uses the ChatGPT sign-in (CODEX_STUB_CONFIG).
     const stubLog = "/home/cmux/.cmux/journey-model-stub.log";
     const setUpModelStub = async (machine: string, run: Exec): Promise<string | undefined> => {
       const file = "/home/cmux/.cmux/journey-model-stub.py";
@@ -6820,7 +6846,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       // Port 0: the stub binds a free port and writes it to the ready file.
       const point = provider === "codex"
         ? `python3 - "$port" <<'PY'\n${CODEX_STUB_CONFIG}\nPY`
-        : `python3 - "$port" ${shq(GUEST_AGENT_AUTH_DIR)} <<'PY'\nimport json, pathlib, sys\np = pathlib.Path('/home/cmux/.claude/settings.json')\nc = json.loads(p.read_text()) if p.exists() else {}\nc.setdefault('env', {})['ANTHROPIC_BASE_URL'] = 'http://127.0.0.1:' + sys.argv[1]\nif not pathlib.Path('/home/cmux/.claude/.credentials.json').exists(): c['env'].setdefault('ANTHROPIC_API_KEY', 'journey-stub')\np.write_text(json.dumps(c))\nd = pathlib.Path(sys.argv[2])\nd.mkdir(parents=True, exist_ok=True)\n(d / 'claude').write_text('own\\n')\nprint('stub-ready')\nPY`;
+        : `python3 - "$port" ${shq(GUEST_AGENT_AUTH_DIR)} <<'PY'\n${claudeStubSettingsProgram(!login)}\nPY`;
       const r = await run(
         `rm -f ${shq(stubLog)} ${shq(ready)} ${shq(pidFile)}; (nohup python3 ${shq(file)} --port 0 --script ${shq(script)} --nonce ${shq(nonce)} --log ${shq(stubLog)} --ready-file ${shq(ready)} >${shq(stubLog)}.out 2>&1 & echo $! >${shq(pidFile)}); ` +
           `for i in $(seq 50); do [ -s ${shq(ready)} ] && break; sleep 0.2; done; ` +
