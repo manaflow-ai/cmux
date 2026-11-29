@@ -113,6 +113,18 @@ jobs:
       - name: A DevTools call naming a docked frontend reaches it
         if: ${{ !cancelled() }}
         run: ./scripts/cmux-next/test-shim-devtools-call-target-cpp.sh
+      # The packed-page test includes zlib.h, which this runner's image does not ship (run 46278466830:
+      # "'zlib.h' file not found"). The pipeline's shim-cpp step gets it from ci/steps.toml's `zlib` tool
+      # (needs = ["zlib"]); this job runs the same tool, so both build against the same pinned zlib.
+      - name: zlib for the packed-page test (ci/steps.toml's zlib tool)
+        if: ${{ !cancelled() }}
+        run: |
+          CI_TOOLS="$RUNNER_TEMP/ci-tools"
+          mkdir -p "$CI_TOOLS"
+          export CI_TOOLS
+          python3 -c "import tomllib; print(tomllib.load(open('ci/steps.toml', 'rb'))['tools']['zlib'])" > "$RUNNER_TEMP/zlib-tool.sh"
+          bash -euo pipefail "$RUNNER_TEMP/zlib-tool.sh"
+          echo "CI_TOOLS=$CI_TOOLS" >> "$GITHUB_ENV"
       - name: cmux-page:// paths, MIME types and ids
         if: ${{ !cancelled() }}
         run: ./scripts/cmux-next/test-cmux-page-path-cpp.sh

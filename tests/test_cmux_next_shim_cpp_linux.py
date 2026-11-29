@@ -57,6 +57,16 @@ class ShimCppLinuxTests(unittest.TestCase):
         steps = "\n".join(step.get("run", "") for step in shim["steps"])
         self.assertNotIn("select-ci-xcode", steps)
 
+    def test_packed_page_test_gets_the_tables_zlib_first(self) -> None:
+        # Run 46278466830: the runner image has no zlib.h, and only the pipeline's shim-cpp step got the
+        # table's zlib tool. This job runs the same tool before the packed-page test.
+        steps = job()["steps"]
+        runs = [step.get("run", "") for step in steps]
+        page = next(i for i, run in enumerate(runs) if "test-cmux-page-path-cpp.sh" in run)
+        tool = next(i for i, run in enumerate(runs) if "['tools']['zlib']" in run)
+        self.assertLess(tool, page)
+        self.assertIn('CI_TOOLS=$CI_TOOLS" >> "$GITHUB_ENV"', runs[tool])
+
 
 if __name__ == "__main__":
     unittest.main()
