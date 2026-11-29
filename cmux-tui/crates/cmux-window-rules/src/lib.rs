@@ -74,6 +74,9 @@
 //! - [`sidebar_group_drag`]: a dragged sidebar group's drop rules (the
 //!   top-level blocks of the list, the slot a card's centre takes and which
 //!   slots accept it, the card's height, where a group from another window lands).
+//! - [`onboarding_first_run`]: the first run's project scan ranking and
+//!   folder rules, the Set Up card's launch route and Chief form, the
+//!   Opacity slider's step and the classic migration's next step.
 //! - [`naming`]: the names a workspace takes (from a moved tab, its front
 //!   tab while no one named it, Name from Activity's prompt and reply).
 //! - [`onboarding_steps`]: the onboarding window's Computer Use step (which
@@ -112,6 +115,7 @@ pub mod notification_policy;
 pub mod notification_rings;
 pub mod notifications;
 pub mod onboarding;
+pub mod onboarding_first_run;
 pub mod onboarding_steps;
 pub mod remote;
 pub mod restore;

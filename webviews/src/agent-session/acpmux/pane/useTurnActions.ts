@@ -42,7 +42,7 @@ import {
   withoutHeldRows,
 } from "../conversation/turnEndHold";
 import { retryFailedPrompt, sendUntilTaken } from "../conversation/turnRetry";
-import { NO_MESSAGE_BREAKS, trayWaitAgents, turnViewFrom, type TurnView } from "../conversation/turns";
+import { NO_MESSAGE_BREAKS, trayWaitAgents, turnViewFrom, warmLiveTurn, type TurnView } from "../conversation/turns";
 import type { Folds } from "../conversation/viewFolds";
 import type { AcpmuxDirectClient, WarmedChat } from "../direct";
 import { currentTranslator, translate } from "../i18n";
@@ -213,6 +213,9 @@ export function shapeAhead(
   const subagents = subagentRowsFrom(projectInboxRows(turns.rows, undefined, turns.reusedRows), expanded);
   pastTurns.set(warmed.sessionId, { sessionId: warmed.sessionId, turns, subagents });
   readRunningCommands(warmed.rows);
+  // Its last turn as a running one is shaped (turns.ts `warmLiveTurn`): a switch to a chat that streams
+  // shapes its live turn first, and that first run on a page is cold.
+  warmLiveTurn(warmed.rows);
   // ends: each pass deletes the oldest key, so the map shrinks to PAST_TURNS_KEPT
   while (pastTurns.size > PAST_TURNS_KEPT) pastTurns.delete(pastTurns.keys().next().value!);
 }
