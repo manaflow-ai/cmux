@@ -1229,7 +1229,7 @@ describe("auto-roll scripts", () => {
     expect(steps[fetch]!.run).toContain("for try in 1 2 3");
     expect(steps[fetch]!.run).not.toContain("refs/heads/*");
     const run = steps.find((s) => s.id === "plan")!.run!;
-    expect(run).toContain('git fetch -q --filter=blob:none origin "$pinned"; fi');
+    expect(run).toContain('git fetch --no-recurse-submodules -q --filter=blob:none origin "$pinned"; fi');
     expect(run).not.toMatch(/--depth 1/);
   });
 });
