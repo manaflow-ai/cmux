@@ -2,6 +2,7 @@
 import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextRemote
+import CmuxNextWakeups
 import Foundation
 import Testing
 
