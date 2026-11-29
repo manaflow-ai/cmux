@@ -7510,7 +7510,6 @@ CmuxNextDesign	enum	AppearanceProperty	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sou
 CmuxNextDesign	enum	ArtBlur	0	MIXED	40	0	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/WindowMaterialView+ArtBlur.swift	ArtBlur: decides blur radius and caching per picture (logic) via CoreImage blur (platform)
 CmuxNextDesign	enum	AttentionHighlightLook	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/AttentionHighlightLook.swift	AppKit/SwiftUI view, drawing, styling, tokens or window plumbing
 CmuxNextDesign	enum	BackdropAppearance	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropAppearance.swift	AppKit/SwiftUI view, drawing, styling, tokens or window plumbing
-CmuxNextDesign	enum	BackdropArt	0	GENERATED	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropArt.swift	generated from art/manifest.json by generate_backdrop_art.py (header)
 CmuxNextDesign	enum	BackdropArtCollection	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropArt+Library.swift	art collections grouping for the picker
 CmuxNextDesign	enum	BackdropDynamicMode	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropDynamicFrames.swift	backdrop dynamic-wallpaper setting values
 CmuxNextDesign	enum	BackdropPin	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropPin.swift	scope pin enum (follow, plain glass, selection)
