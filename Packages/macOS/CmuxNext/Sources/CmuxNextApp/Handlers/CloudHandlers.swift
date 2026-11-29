@@ -62,8 +62,8 @@ enum CloudHandlers {
                 let missed = cloud?.machineMiss
                 cloud?.machineMiss = nil
                 guard let registry else { return }
-                guard let missed, (error as? ActionFailure)?.isNotFound == true, invocation.target?.kind == .machine,
-                      invocation.target?.id == missed else { return registry.refuse(thrown: error) }
+                // The miss is this run's own (cleared before the body): a machine target, or a `machine` argument a handler checked.
+                guard let missed, (error as? ActionFailure)?.isNotFound == true else { return registry.refuse(thrown: error) }
                 registry.settle(confirmingRun(missed, registry, context, body: body, invocation), of: id, invocation)
             }
         })
@@ -94,6 +94,33 @@ enum CloudHandlers {
             do { try body(invocation) } catch { registry?.refuse(thrown: error) }
             return nil
         })
+    }
+
+    /// ``confirmingRun`` for an effect handler: `effect` runs on a session the app holds; one it does not hold
+    /// is confirmed by its own record first (``CloudService/confirmedSession(_:listed:)``), so an effect never
+    /// refuses a running machine the last list left out.
+    static func bindConfirmingEffect(_ id: ActionID, _ registry: ActionRegistry, _ context: AppActionContext, reason: @escaping @MainActor () -> String?,
+                                     _ effect: @escaping @MainActor (ActionInvocation, CloudMachineSession) -> ActionEffect) {
+        registry.bindEffect(id, unavailable: reason) { [weak registry] invocation in
+            let cloud = context.services.cloud
+            cloud.machineMiss = nil
+            do { return effect(invocation, try machine(invocation, context)) } catch {
+                let missed = cloud.machineMiss
+                cloud.machineMiss = nil
+                guard let registry, let missed, (error as? ActionFailure)?.isNotFound == true else { return .refused(RefusalStrings.describe(error)) }
+                let unknown = ActionWorkFailure(refusal: .notFound, reason: CloudStrings.unknownMachine(missed))
+                let found = ConfirmedMachine()
+                // action-wait-allow: only a miss waits, on the network (the first list, then the machine's record).
+                return registry.trackedWorkEffect(cancellationFailure: unknown, authorize: {
+                    found.session = await cloud.confirmedSession(missed)
+                    return found.session == nil ? unknown : nil
+                }, start: { [weak registry] in
+                    guard let session = found.session, let registry else { return unknown }
+                    registry.settle(effect(invocation, session), of: id, invocation)
+                    return nil
+                })
+            }
+        }
     }
 
     static func bindMachineCreation(into registry: ActionRegistry, context: AppActionContext, reason: @escaping @MainActor () -> String?) {
@@ -417,4 +444,9 @@ enum CloudHandlers {
         let settled = await CloudWait.settle(of: { session.machine.shownStatus }, within: limit, waking: { [weak session] in session?.waking?($0) }) { await session.refresher?(false) }
         if settled != .proceed { try requireAttachableState(session) }
     }
+}
+
+/// The session a confirming effect's record read found (``CloudHandlers/bindConfirmingEffect``), handed from its wait to its start.
+@MainActor final class ConfirmedMachine {
+    var session: CloudMachineSession?
 }

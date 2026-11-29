@@ -104,9 +104,8 @@ struct CloudUnknownMachineConfirmTests {
         let reads = Reads()
         services.cloud.recordReader = { asked in reads.asked.append(asked); return try await record(asked) }
         services.cloud.reconcile([], read: services.cloud.beginRecordRead())
-        try await CloudIdlePauseTests.waitUntil { reads.asked == [id] && services.cloud.recordReadsOutstanding.isEmpty }
-        // The check task clears itself after the read applies; let it.
-        try await Task.sleep(for: .milliseconds(50))
+        // The check task clears itself once its read applied and its verdict landed.
+        try await CloudIdlePauseTests.waitUntil { reads.asked == [id] && services.cloud.recordReadsOutstanding.isEmpty && services.cloud.omissionChecks.isEmpty }
         return (services, id, reads)
     }
 
@@ -131,5 +130,98 @@ struct CloudUnknownMachineConfirmTests {
         let f = try await Self.omit { _ in throw Transient() }
         defer { f.services.machines.session(f.id)?.disconnect() }
         #expect(f.services.machines.session(f.id) != nil, "an unread record never drops a machine")
+    }
+
+    @Test func anOmittedMachineWhoseRecordFailedIsRemoved() async throws {
+        // A failed, deleting or unknown record (a retired provider row the list filters) goes, as the omission said.
+        let f = try await Self.omit { CloudMachine(id: $0, status: .failed, displayName: "Broken") }
+        #expect(f.services.machines.session(f.id) == nil)
+    }
+
+    @Test func anOmittedMachineWhoseRecordIsForbiddenIsRemoved() async throws {
+        let f = try await Self.omit { _ in throw CloudAppOpFailure(code: "cmux.cloud.forbidden", message: "not this team's") }
+        #expect(f.services.machines.session(f.id) == nil)
+    }
+
+    @Test func anOmittedPausedMachineStays() async throws {
+        let f = try await Self.omit { CloudMachine(id: $0, status: .paused, displayName: "Asleep") }
+        defer { f.services.machines.session(f.id)?.disconnect() }
+        #expect(f.services.machines.session(f.id) != nil)
+    }
+
+    /// A second list that leaves the machine out while the first omission's record read is still in flight
+    /// must not make that read's not_found land as stale.
+    @Test func aSecondOmissionDuringTheCheckStillRemovesAGoneMachine() async throws {
+        let services = MachineIconTests.services()
+        let id = "vm-race-\(UUID().uuidString.prefix(8))"
+        _ = MachineIconTests.cloudMachine(services, id: id)
+        let gate = AsyncStream<Void>.makeStream()
+        let reads = Reads()
+        services.cloud.recordReader = { asked in
+            reads.asked.append(asked)
+            for await _ in gate.stream { break }
+            throw Self.notFound
+        }
+        services.cloud.reconcile([], read: services.cloud.beginRecordRead())
+        try await CloudIdlePauseTests.waitUntil { reads.asked == [id] }
+        services.cloud.reconcile([], read: services.cloud.beginRecordRead())
+        gate.continuation.yield(); gate.continuation.finish()
+        try await CloudIdlePauseTests.waitUntil { services.cloud.omissionChecks.isEmpty && services.cloud.recordReadsOutstanding.isEmpty }
+        #expect(services.machines.session(id) == nil, "the check's not_found removes the machine")
+        #expect(!services.cloud.listedMachineIDs.contains(id))
+    }
+
+    // MARK: (c) the send, start, move and bring back lookups
+
+    @Test func aConfirmedSessionIsListedSoASendAndTheSidebarAgree() async {
+        let services = MachineIconTests.services()
+        services.cloud.recordReader = { id in CloudMachine(id: id, status: .running, displayName: "Late VM") }
+        let found = await services.cloud.confirmedSession("vm-send", listed: true)
+        defer { services.machines.session("vm-send")?.disconnect() }
+        #expect(found?.machineID == "vm-send", "a send pinned to a running machine the list left out finds it")
+        #expect(services.cloud.listedMachineIDs.contains("vm-send"))
+    }
+
+    @Test func aConfirmedSessionThePlatformDoesNotKnowIsNil() async {
+        let services = MachineIconTests.services()
+        services.cloud.recordReader = { _ in throw Self.notFound }
+        #expect(await services.cloud.confirmedSession("vm-none", listed: true) == nil)
+        #expect(await services.cloud.confirmedSession("vm-none") == nil)
+        #expect(!services.cloud.listedMachineIDs.contains("vm-none"))
+    }
+
+    @Test func aHeldMachineNeedsNoReadForAMove() async {
+        let services = MachineIconTests.services()
+        let session = MachineIconTests.cloudMachine(services, id: "vm-move")
+        defer { session.disconnect() }
+        let reads = Reads()
+        services.cloud.recordReader = { id in reads.asked.append(id); throw Self.notFound }
+        #expect(await services.cloud.confirmedSession("vm-move") === session)
+        #expect(reads.asked.isEmpty)
+    }
+
+    // MARK: (d) an effect handler
+
+    @Test func anEffectHandlerConfirmsAMissBeforeRefusing() async {
+        for (status, runs) in [(CloudMachine.Status.running, true), (.destroyed, false)] {
+            let services = MachineIconTests.services()
+            services.cloud.recordReader = { id in CloudMachine(id: id, status: status, displayName: "Desk") }
+            let context = AppActionContext(services: services)
+            var ran: String?
+            CloudHandlers.bindConfirmingEffect("palette.cloud.status", services.registry, context, reason: { nil }) { _, session in
+                ran = session.machineID
+                return .done
+            }
+            let invocation = ActionInvocation(target: ActionTargetRef(kind: .machine, id: "vm-desk"), origin: .cli)
+            var captured: (work: [ActionWork], results: [ActionResultWork]) = ([], [])
+            let refusal = services.registry.capturingRefusal {
+                captured = services.registry.capturingRun { _ = services.registry.perform("palette.cloud.status", invocation: invocation) }
+            }
+            var failure: ActionWorkFailure?
+            for work in captured.work { if let failed = await work.value { failure = failed } }
+            #expect(ran == (runs ? "vm-desk" : nil), "status \(status)")
+            if runs { #expect(refusal == nil && failure == nil) } else { #expect((failure?.message ?? refusal) == CloudStrings.unknownMachine("vm-desk")) }
+            services.machines.session("vm-desk")?.disconnect()
+        }
     }
 }

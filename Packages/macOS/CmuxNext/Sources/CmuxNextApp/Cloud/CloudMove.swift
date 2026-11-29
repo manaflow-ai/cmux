@@ -281,7 +281,7 @@ struct CloudMove {
         let retry = CloudMoveRetries.Retry.show(shown)
         services.cloud.place.begin(session: shown.session, toCloud: true, trigger: invocation["trigger"]?.stringValue, from: CloudPlaceFlows.thisMac,
                                    to: services.machines.machineName(shown.machineID) ?? "", cargo: .init())
-        guard let session = services.machines.session(shown.machineID) else {
+        guard let session = await services.cloud.confirmedSession(shown.machineID) else {
             // Gone from the loaded machine list: deleted, so a Retry could never reach it and none is kept.
             if services.cloud.hasLoadedCurrentMachines { throw Failure(message: CloudMoveStrings.machineDeleted) }
             throw Failure(message: CloudMoveStrings.noSuchMachine(shown.machineID), retry: retry)
@@ -358,7 +358,7 @@ struct CloudMove {
         // The machine a chat leaves is never its target (an update of it names it as the machine to rerun on).
         if let named, (named.hasPrefix("machine:") ? String(named.dropFirst("machine:".count)) : named) != except {
             let id = named.hasPrefix("machine:") ? String(named.dropFirst("machine:".count)) : named
-            guard let session = machines.session(id) else { throw Failure(message: CloudMoveStrings.noSuchMachine(id), retry: .move(machineID: id)) }
+            guard let session = await services.cloud.confirmedSession(id) else { throw Failure(message: CloudMoveStrings.noSuchMachine(id), retry: .move(machineID: id)) }
             progress?.reaching(session.machine)
             return try await Self.connected(session, invocation)
         }
