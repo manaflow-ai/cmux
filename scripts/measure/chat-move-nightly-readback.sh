@@ -15,6 +15,7 @@
 #     --artifact .build/chat-move-nightly-readback/report.tgz --timeout 2400
 #   build=VERSION  a NIGHTLY's build number (CFBundleVersion, e.g. 4612541169301): its DMG on files-next.cmux.com
 #   dmg=URL        any NIGHTLY DMG (default: the newest in the NEXT feed)
+#   local-only=1   the rig's own check, signed out (no --sign-in): make, launch, start the chat, read it local
 # Leo, 2026-11-25 (ask-af0e3bf355): "cli stuff/agents being able to toggle to and from and whatever
 # autocloud and such".
 # Prints CMV PASS/FAIL lines with ms, then the receipt (CHAT_MOVE_READBACK {json}); report.tgz holds
@@ -25,11 +26,12 @@ cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/chat-move-nightly-readback"
 rm -rf "$out" && mkdir -p "$out"
-dmg="" build=""
+dmg="" build="" local_only=""
 for arg in "$@"; do
   case "$arg" in
     dmg=https://*) dmg="${arg#dmg=}" ;;
     build=*) build="${arg#build=}" ;;
+    local-only=1) local_only=1 ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
@@ -44,7 +46,7 @@ fi
 [[ "$dmg" == https://* ]] || { echo "no nightly DMG in the feed" >&2; exit 3; }
 echo "CMV host macOS $(sw_vers -productVersion) dmg $dmg"
 # A move to the Cloud needs the account: signed out, the run is the rig's (exit 3), not the product's.
-[[ -n "${CMUX_CI_SIGNIN_FILE:-}" ]] || { echo "CMV FAIL rig: no CMUX_CI_SIGNIN_FILE (send the step with --sign-in agent)"; exit 3; }
+[[ -n "$local_only" || -n "${CMUX_CI_SIGNIN_FILE:-}" ]] || { echo "CMV FAIL rig: no CMUX_CI_SIGNIN_FILE (send the step with --sign-in agent)"; exit 3; }
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/chat-move-readback.XXXXXX")"
 mkdir -p "$work/side" "$work/chat"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMUX_SIDE_ROOT
@@ -80,11 +82,12 @@ git -C "$folder" init -q && git -C "$folder" add -A \
 python3 scripts/measure/cloud-mvp-nightly-readback.py prepare --app "$app" --config "$config" --out "$out" \
   | sed 's/^CMR /CMV /'
 [[ ${PIPESTATUS[0]} -eq 0 ]] || exit 3
-[[ -s "$out/token-store-path" ]] || { echo "CMV FAIL rig: the copy was not signed in"; exit 3; }
+[[ -n "$local_only" || -s "$out/token-store-path" ]] || { echo "CMV FAIL rig: the copy was not signed in"; exit 3; }
 
 eval "$("$side" env "$name")"
 "$side" launch "$name" -- --skip-onboarding >&2 || exit 3
 python3 scripts/measure/chat-move-nightly-readback.py --app "$app" --folder "$folder" --dmg "$dmg" --out "$out" \
+  ${local_only:+--local-only} \
   2>&1 | tee "$out/run.log"
 status=${PIPESTATUS[0]}
 # The copy's own output: why its daemon or a chat did not start (side-instance.sh logs).

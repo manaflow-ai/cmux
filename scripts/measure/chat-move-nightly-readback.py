@@ -217,6 +217,8 @@ def main() -> int:
     parser.add_argument("--folder", required=True)
     parser.add_argument("--dmg", default="")
     parser.add_argument("--out", required=True)
+    parser.add_argument("--local-only", action="store_true",
+                        help="stop once the chat started and reads local (the rig's own check, signed out)")
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -243,6 +245,10 @@ def main() -> int:
     except Rig as rig:
         print(f"CMV FAIL rig: {rig}")
         return finish(receipt, out, 3)
+    if args.local_only:
+        receipt["local_only"] = True
+        print("CMV PASS local-only: the chat started on the copy and reads local (no move was asked)")
+        return finish(receipt, out, 0)
     failed = False
     for n, (frm, to) in enumerate(DIRECTIONS, 1):
         step = move(cli, env, sid, frm, to, out, n)
