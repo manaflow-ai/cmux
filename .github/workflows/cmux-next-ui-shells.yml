@@ -2,7 +2,7 @@ name: ui shells build
 
 # Leo 2026-11-29: "if we do indeed have a swift shell then let's just build more swift shells and redirect 99% of
 # these ui things to, if they can't otherwise be hotswapped, do tiny builds". The UI shell hosts
-# (Prototypes/UiLayerHost: cmux-ui-layer, cmux-ui-home, cmux-ui-settings, cmux-ui-cloud) are the tiny builds an agent
+# (Prototypes/UiLayerHost: cmux-ui-layer and the heavy hosts, HOST_PRODUCTS in ui-shell-shoot.sh) are the tiny builds an agent
 # shoots a UI change with (scripts/ci/ui-shell-shoot.sh) instead of the app build. A pull request into
 # feat-cmux-next that touches a CmuxNext source or the shell (scripts/ci/pr_router.json `paths`) checks they still
 # build, so a module change never breaks the tiny build on the next agent:
