@@ -43,11 +43,11 @@ export function JumpToLatest({
 }) {
   const t = useT();
   const [look] = useState(() => experimentArm(jumpPairLook));
-  // A look's working dots (thinkingLook.ts `jumpButton: "dots"`, off by default): drawn over the arrow's
-  // cell while the agent works; the arrow comes back on hover and focus (JumpDots.css). `jumpButton:
-  // "glyph"` plays the look's thinking glyph in that cell instead, at `glyphSize` (ThinkingGlyph.css).
+  // A look's working dots (thinkingLook.ts `jumpButton: "dots"`, off by default), or its thinking glyph
+  // (`jumpButton: "glyph"`, at `glyphSize` points a dot; #47525): drawn over the arrow's cell while the
+  // agent works; the arrow comes back on hover and focus (JumpDots.css, ThinkingGlyph.css).
   const thinking = useThinkingLook();
-  const trigger = useLiveGlyphTrigger();
+  const glyphTrigger = useLiveGlyphTrigger();
   const glyph = working && thinking.jumpButton === "glyph" ? thinking.glyph : null;
   const dots = working && (thinking.jumpButton === "dots" || glyph !== null);
   if (needsYou && needsYou.count > 0) return <NeedsYouPill {...needsYou} shown={shown} lift={lift} onJump={onJump} />;
@@ -82,7 +82,7 @@ export function JumpToLatest({
           <ThinkingGlyph
             className="cv-jump-glyph"
             doc={glyph}
-            trigger={trigger}
+            trigger={glyphTrigger}
             size={thinking.glyphSize > 0 ? thinking.glyphSize : undefined}
           />
         ) : (
