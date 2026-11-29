@@ -93,9 +93,12 @@ pub fn restored_frame(frame: &Rect, display: Option<&str>, screens: &[Screen]) -
     if !display_gone && screens.iter().any(|s| can_grab_title_bar(frame, &s.visible)) {
         return *frame;
     }
+    let Some((first, rest)) = screens.split_first() else {
+        return *frame;
+    };
     // `max(by:)` keeps the first of equal areas.
-    let mut shown = &screens[0];
-    for screen in &screens[1..] {
+    let mut shown = first;
+    for screen in rest {
         if shown_area(&shown.visible, frame) < shown_area(&screen.visible, frame) {
             shown = screen;
         }
@@ -103,7 +106,7 @@ pub fn restored_frame(frame: &Rect, display: Option<&str>, screens: &[Screen]) -
     if shown_area(&shown.visible, frame) > 0.0 {
         return contain(frame, &shown.visible);
     }
-    let target = saved.unwrap_or(&screens[0]).visible;
+    let target = saved.unwrap_or(first).visible;
     let (width, height) = (frame.width.min(target.width), frame.height.min(target.height));
     Rect::new(mid_x(&target) - width / 2.0, mid_y(&target) - height / 2.0, width, height)
 }
@@ -200,7 +203,7 @@ pub fn unpark_windows(windows: &[UnparkWindow]) -> Vec<usize> {
 /// and the first other screen; `None` when the copy does not unpark.
 pub fn unpark_screens(test: Option<TestScreen>, names: &[String]) -> Option<(usize, usize)> {
     let park = screen_index(Some(test?), None, names.len() as i64)? as usize;
-    if !is_park_display(&names[park]) {
+    if !is_park_display(names.get(park)?) {
         return None;
     }
     let target = (0..names.len()).find(|&i| i != park)?;
