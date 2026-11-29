@@ -24,6 +24,7 @@ import UniformTypeIdentifiers
 /// mean Rec. 709 luminance (0...1), and `peak`, the brightest of its 64 cells.
 /// A flash test asserts that neither rises over the window at rest
 /// (scripts/ci/frame-pacing/dark_load_flash.py). One per app (``AppServices/windowRecord``).
+/// Chromium pages are painted in from Chromium's own image (``RecordedPageLayers``; `pageAgeMs`, `pagesMissing`).
 @MainActor
 final class DebugWindowRecord {
     private var running: Recorder?
@@ -45,7 +46,7 @@ final class DebugWindowRecord {
     /// recording at once. Each frame also carries its time since the process
     /// started (`processMs`), the launch marks' clock. Looks for 30 s.
     /// Runs from the app delegate as soon as the services exist, before the first window is made.
-    func watchLaunch(services: AppServices) {
+    func watchLaunch(services: AppServices? = nil) {
         guard let request = Self.launchRequest, launchWatch == nil else { return }
         let watch = FrameClient(owner: "debug.record_launch", isAnimation: false, on: .app) { [weak self] _ in
             guard let self else { return false }
@@ -54,8 +55,7 @@ final class DebugWindowRecord {
                 let dir = URL(fileURLWithPath: request.dir).appendingPathComponent("window-\(launchSeen.count)")
                 guard (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil else { continue }
                 let id = ObjectIdentifier(window)
-                let recorder = Recorder(window: window, dir: dir, seconds: request.seconds, sinceLaunch: true,
-                                        pages: PagePictures { [weak services] window in services.map { AppWindowImage.pageSources(in: window, services: $0) } ?? [] }) { [weak self] in
+                let recorder = Recorder(window: window, dir: dir, seconds: request.seconds, sinceLaunch: true, services: services) { [weak self] in
                     self?.launchRecorders.removeAll { ObjectIdentifier($0.window) == id }
                 }
                 launchRecorders.append(recorder)
@@ -77,30 +77,17 @@ final class DebugWindowRecord {
         do { try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true) } catch {
             return .object(["error": .string("cannot create \(dir)")])
         }
-        let recorder = Recorder(window: window, dir: URL(fileURLWithPath: dir), seconds: seconds) { [weak self] in self?.running = nil }
+        let recorder = Recorder(window: window, dir: URL(fileURLWithPath: dir), seconds: seconds, services: services) { [weak self] in self?.running = nil }
         running = recorder
         recorder.start()
         return .object(["dir": .string(dir), "seconds": .number(seconds)])
     }
 
-    /// One moved view of a launch frame: its type name and its rect before and after, `[x, y, w, h]` in window points.
-    private struct MovedRect: Sendable {
-        let name: String
-        let from: [Double]
-        let to: [Double]
-
-        init(name: String, from: CGRect, to: CGRect) {
-            self.name = name
-            self.from = [from.minX, from.minY, from.width, from.height].map { Double($0) }
-            self.to = [to.minX, to.minY, to.width, to.height].map { Double($0) }
-        }
-
-        var json: [String: Any] { ["name": name, "from": from, "to": to] }
-    }
-
     @MainActor
     private final class Recorder {
         let window: NSWindow
+        /// Chromium's own images of the window's pages; nil without the app's services.
+        private let pages: RecordedPageLayers?
         let dir: URL
         let seconds: Double
         let done: () -> Void
@@ -119,7 +106,7 @@ final class DebugWindowRecord {
         /// Per frame, the views that moved since the frame before with their old and new rects (`movedRects`, at most
         /// ``WindowViewGeometry/moves(since:limit:)``'s 24), and the window's alpha (`alpha`): launch_shift.py's
         /// shift score and alpha changes.
-        private var movedRects: [[MovedRect]] = []
+        private var movedRects: [[WindowViewMove]] = []
         private var alphas: [Double] = []
         /// Launch recordings: Chromium's images of the window's pages painted over each frame (``PagePictures``), and per
         /// frame how many pages showed and were painted (fewer painted: launch_shift.py's blind frames).
@@ -139,8 +126,17 @@ final class DebugWindowRecord {
         /// Per-frame brightness, touched only on `encoder`.
         private let brightness: WindowFrameBrightness
 
-        init(window: NSWindow, dir: URL, seconds: Double, sinceLaunch: Bool = false, pages: PagePictures? = nil, done: @escaping () -> Void) {
-            (self.window, self.dir, self.seconds, self.sinceLaunch, self.pages, self.done) = (window, dir, seconds, sinceLaunch, pages, done)
+        init(window: NSWindow, dir: URL, seconds: Double, sinceLaunch: Bool = false, services: AppServices? = nil, done: @escaping () -> Void) {
+            self.window = window
+            pages = services.map { [weak window] services in RecordedPageLayers { [weak services] in
+                guard let window, let services else { return ([], 0) }
+                let found = await AppWindowImage.pageLayers(in: window, services: services)
+                return (found.layers, found.failed)
+            } }
+            self.dir = dir
+            self.seconds = seconds
+            self.sinceLaunch = sinceLaunch
+            self.done = done
             // A launch recording also keeps each frame's 16x16 luminance grid: what changed where after the first frame.
             brightness = WindowFrameBrightness(grid: sinceLaunch)
         }
@@ -174,7 +170,9 @@ final class DebugWindowRecord {
             guard now - t0 <= seconds else { finish(); return false }
             // The window's first link frame can report the frame taken at start.
             if let last = times.last, now - t0 <= last { return true }
+            pages?.refresh(at: now)
             guard let image = window.compositedSnapshot(adding: overlayPanels()) else { return true }
+            let layers = pages?.frame(at: now) ?? [], windowSize = window.frame.size
             // A launch recording's time zero is its first captured frame (its 30 s limit above ends it if none comes).
             start0 = t0
             let index = times.count
@@ -188,10 +186,12 @@ final class DebugWindowRecord {
             let painting = pages?.frame(of: window, now: now), size = window.frame.size
             if let painting { pagesShown.append(painting.shown); pagesPainted.append(painting.painted) }
             encoder.async {
-                let frame = painting.flatMap { WindowImageLayer.composite(base: image, windowSize: size, layers: $0.layers) } ?? image
-                // Off the main thread, beside the encode (the page paint and the brightness resample): this is a frame of a recording
-                // other scenarios read for motion proof, so the display-link tick must not grow by a resample per frame. The queue
-                // is serial, so the arrays stay in frame order and `finish`, queued last, sees all of them.
+                // Off the main thread, beside the encode: this is a frame of a
+                // recording other scenarios read for motion proof, so the
+                // display-link tick must not grow by a resample per frame. The
+                // queue is serial, so the two arrays stay in frame order and
+                // `finish`, queued last, sees all of them.
+                let frame = WindowImageLayer.composite(base: image, windowSize: windowSize, layers: layers) ?? image
                 brightness.measure(frame)
                 guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { return }
                 CGImageDestinationAddImage(dest, frame, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
@@ -210,7 +210,7 @@ final class DebugWindowRecord {
             geometry = now
             moved.append(change.total)
             movedViews.append(change.lines)
-            movedRects.append(moves.map { MovedRect(name: $0.name, from: $0.from, to: $0.to) })
+            movedRects.append(moves.map { WindowViewMove(name: $0.name, from: $0.from, to: $0.to) })
             alphas.append((Double(window.alphaValue) * 1000).rounded() / 1000)
             let guardian = LayoutPassGuard.shared
             let first = viewLayouts.isEmpty
@@ -244,10 +244,12 @@ final class DebugWindowRecord {
                                                                 // The launch marks so far: launch_shift.py's tti.
                                                                 "launchMarks": DebugTimings.launchMarkTimes()] : [:]
             let movedRects = sinceLaunch ? self.movedRects : []
+            let pageAges = pages?.ages ?? [], pagesMissing = pages?.missing ?? []
             encoder.async {
                 let series = brightness.series
                 var frames: [String: Any] = ["times": times, "luminance": series.means, "peak": series.peaks]
                 if !processMs.isEmpty { frames["processMs"] = processMs }
+                for (key, value) in RecordedPageLayers.json(ages: pageAges, missing: pagesMissing) { frames[key] = value }
                 if !series.cells.isEmpty { frames["cells"] = series.cells }
                 for (key, value) in launch { frames[key] = value }
                 if !movedRects.isEmpty { frames["movedRects"] = movedRects.map { frame in frame.map { $0.json } } }
