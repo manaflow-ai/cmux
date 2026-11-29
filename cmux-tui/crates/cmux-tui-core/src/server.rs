@@ -202,6 +202,7 @@ mod bookmarks;
 mod bookmarks_routed;
 mod browser_host_command;
 mod browser_profiles;
+mod browser_wall;
 pub(crate) mod clipboard_read;
 mod close_tabs_command;
 use close_tabs_command::batch_close_terminals_json;
@@ -2122,6 +2123,10 @@ enum Command {
     UpdateBrowserProfile(browser_profiles::UpdateParams),
     MoveBrowserProfile(browser_profiles::MoveParams),
     DeleteBrowserProfile(browser_profiles::DeleteParams),
+    /// The ask at the sign-in wall (RFD 0125 D7.3, server/browser_wall.rs).
+    AskBrowserWall(browser_wall::AskParams),
+    AnswerBrowserWall(browser_wall::AnswerParams),
+    EndBrowserWallSession(browser_wall::EndParams),
     /// Bookmark trees (`bookmarks-v1`, server/bookmarks.rs).
     ListBookmarks(bookmarks::ListParams),
     CreateBookmark(bookmarks::CreateParams),
@@ -3381,6 +3386,9 @@ mod personal_terminal_tests;
 #[cfg(test)]
 #[path = "server/browser_profile_tests.rs"]
 mod browser_profile_tests;
+#[cfg(test)]
+#[path = "server/browser_wall_tests.rs"]
+mod browser_wall_tests;
 
 #[cfg(test)]
 #[path = "server/creation_burst_tests.rs"]
