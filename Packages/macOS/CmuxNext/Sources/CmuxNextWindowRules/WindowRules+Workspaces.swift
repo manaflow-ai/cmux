@@ -65,12 +65,6 @@ extension WindowRules {
         return call("window_workspace_group_focus", request, as: FocusPlan.self)
     }
 
-    /// Where Move Screen Left/Right puts screen `index`; nil at the edge.
-    public func screenMove(_ index: Int, by offset: Int, count: Int) -> Int? {
-        struct Request: Encodable { var index: Int, offset: Int, count: Int }
-        return call("window_workspace_screen_move", Request(index: index, offset: offset, count: count), as: Index.self)?.index
-    }
-
     /// Where Move Screen Group Left/Right puts `group` among `screens` (group, pinned); nil at the edge.
     public func screenGroupMove(_ group: String, forward: Bool, screens: [(group: String?, pinned: Bool)]) -> Int? {
         struct Screen: Encodable { var group: String?, pinned: Bool }

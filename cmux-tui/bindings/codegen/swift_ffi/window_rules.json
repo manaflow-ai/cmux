@@ -495,6 +495,15 @@
     "memoryRoute": {"op": "window_chat_agent_memory_route", "args": "server: String?, chief: String?", "field": "route", "reply": "String", "doc": ["The persisted route of `server`'s Chief, else Chief `chief` on this Mac, else this Mac's default Chief."]},
     "memoryPlace": {"op": "window_chat_agent_memory_place", "args": "_ route: String", "field": "place", "reply": "ChiefPlace?", "doc": ["The Chief a persisted route names; nil for a route this build cannot read (or no answer)."]},
     "modelCatalog": {"op": "window_chat_agent_model_catalog", "args": "_ harnesses: [HarnessModels]", "field": "harnesses", "reply": "[HarnessChoices]", "doc": ["The model picker's catalog by harness name, each harness also under its id's last `/` component (none when two", "harnesses share it)."]},
-    "sessionPlacement": {"op": "window_chat_agent_session_placement", "args": "group: Bool, top: Bool", "reply": "SessionPlacement"}
+    "sessionPlacement": {"op": "window_chat_agent_session_placement", "args": "group: Bool, top: Bool", "reply": "SessionPlacement"},
+    "ordinal": {"op": "window_target_ordinal", "args": "_ number: Int, count: Int, pastEnd: PastEnd", "field": "index", "reply": "Int?", "doc": ["The index `number` (1-based; 9 is the last) picks among `count`; nil picks nothing."]},
+    "step": {"op": "window_target_step", "args": "_ index: Int, by offset: Int, count: Int", "field": "index", "reply": "Int?", "doc": ["The index `offset` steps from `index` among `count`, wrapping around; nil for an empty list."]},
+    "named": {"op": "window_target_named", "args": "_ text: String, folded: String, among candidates: [Named]", "field": "index", "reply": "Int?", "doc": ["The candidate `text` names: by id, else by `folded` name; nil when none does."]},
+    "explicitTarget": {"op": "window_target_explicit", "args": "_ candidates: [TargetRef?], kinds: [String]", "field": "index", "reply": "Int?", "doc": ["The first of `candidates` (target, then arguments; nil where absent) of one of `kinds`."]},
+    "newestClosed": {"op": "window_close_history_newest", "args": "_ entries: [OwnerFacts], window: String?", "field": "index", "reply": "Int?", "doc": ["Cmd-Shift-T's entry (index into `entries`, newest first) for `window`: the newest that left it,", "else the newest no live window owns."]},
+    "screenMove": {"op": "window_workspace_screen_move", "args": "_ index: Int, by offset: Int, count: Int", "field": "index", "reply": "Int?", "doc": ["Where Move Screen Left/Right puts screen `index`; nil at the edge."]},
+    "chatDestination": {"op": "window_chat_destination", "args": "windows: [ChatWindow], workspaces: [ChatWorkspace]", "field": "destination", "reply": "ChatDestination?", "doc": ["A scripted chat's pane by the windows' focus (active window first); nil: none, or no answer."]},
+    "latestChatPane": {"op": "window_chat_latest", "args": "_ workspaces: [ChatWorkspace]", "field": "destination", "reply": "ChatDestination?", "doc": ["The pane focused last across `workspaces` with a key."]},
+    "chatTarget": {"op": "window_chat_target", "args": "kind: String, id: String, workspaces: [ChatWorkspace]", "field": "destination", "reply": "ChatDestination?", "doc": ["The pane a chat's target names (`kind` `pane` or `workspace`) in `workspaces`, every machine's in order."]}
   }
 }

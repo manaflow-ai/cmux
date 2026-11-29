@@ -110,26 +110,6 @@ extension WindowRules {
         return call("window_chat_column", Request(pane: pane, columns: columns, recent: recent, zoomed: zoomed, moving: moving),
                     as: ChatColumnRead.self)
     }
-
-    private struct DestinationReply: Decodable { var destination: ChatDestination? }
-
-    /// A scripted chat's pane by the windows' focus (active window first); nil: none, or no answer.
-    public func chatDestination(windows: [ChatWindow], workspaces: [ChatWorkspace]) -> ChatDestination? {
-        struct Request: Encodable { var windows: [ChatWindow], workspaces: [ChatWorkspace] }
-        return call("window_chat_destination", Request(windows: windows, workspaces: workspaces), as: DestinationReply.self)?.destination
-    }
-
-    /// The pane focused last across `workspaces` with a key.
-    public func latestChatPane(_ workspaces: [ChatWorkspace]) -> ChatDestination? {
-        struct Request: Encodable { var workspaces: [ChatWorkspace] }
-        return call("window_chat_latest", Request(workspaces: workspaces), as: DestinationReply.self)?.destination
-    }
-
-    /// The pane a chat's target names (`kind` `pane` or `workspace`) in `workspaces`, every machine's in order.
-    public func chatTarget(kind: String, id: String, workspaces: [ChatWorkspace]) -> ChatDestination? {
-        struct Request: Encodable { var kind: String, id: String, workspaces: [ChatWorkspace] }
-        return call("window_chat_target", Request(kind: kind, id: id, workspaces: workspaces), as: DestinationReply.self)?.destination
-    }
 }
 
 extension WindowRules.DockedOpen {

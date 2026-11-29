@@ -25,13 +25,6 @@ extension WindowRules {
         }
     }
 
-    /// Cmd-Shift-T's entry (index into `entries`, newest first) for `window`: the newest that left it,
-    /// else the newest no live window owns.
-    public func newestClosed(_ entries: [OwnerFacts], window: String?) -> Int? {
-        struct Request: Encodable { var entries: [OwnerFacts], window: String? }
-        return call("window_close_history_newest", Request(entries: entries, window: window), as: Index.self)?.index
-    }
-
     /// A user's close of `tabs` (id, place before the close) from `panes` in one gesture named `token`.
     /// Nil when the FFI does not answer (nothing waits).
     public func expectClose(_ state: UndoState, token: UInt64, tabs: [(id: String, index: Int)], panes: [String],
