@@ -8,10 +8,12 @@
 //
 //   - the first frame of a switch to a chat folded ahead draws the very row objects folded ahead;
 //   - the turns shaped ahead are reused whole by that frame's shaping;
-//   - a chat that ran on after it was folded ahead draws what it says now, not the rows folded ahead.
+//   - a chat that ran on after it was folded ahead draws what it says now, not the rows folded ahead;
+//   - an idle page folds each kept tail once, then stops: more recent chats than it keeps folded did
+//     not fold the evicted ones again in every idle slot (composer-typing bench: 2.4 ms of each key).
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { WarmedChat, AcpmuxDirectClient as DirectClient } from "../src/agent-session/acpmux/direct";
+import type { AcpmuxDirectClient as DirectClient, WarmedChat } from "../src/agent-session/acpmux/direct";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import type { TurnView } from "../src/agent-session/acpmux/conversation/turns";
 import type { SubagentRows } from "../src/agent-session/acpmux/subagents/subagentRows";
@@ -61,9 +63,9 @@ const DONE: Step = ["mux", "turn_result", { status: "completed" }];
 class Daemon {
   readonly sessionA: string;
   readonly sessionB: string;
+  /** More listed chats past A and B. */
+  readonly more: string[] = [];
   readonly pages = new Map<string, Step[]>();
-  /** More chats the watch lists after A and B. */
-  readonly others: string[] = [];
   hold?: string;
   private held?: { socket: Socket; message: Message };
   private holding?: () => void;
@@ -114,9 +116,7 @@ class Daemon {
     if (message.method === "initialize")
       result = { protocolVersion: 1, _meta: { acpmux: { origin: "local", extensions: [], operations: [] } } };
     else if (message.method === "_acpmux/watch")
-      result = {
-        sessions: [this.sessionA, this.sessionB, ...this.others].map((sessionId) => this.summary(sessionId)),
-      };
+      result = { sessions: [this.sessionA, this.sessionB, ...this.more].map((id) => this.summary(id)) };
     else if (message.method === "_acpmux/attach") {
       const records = (this.pages.get(sessionId) ?? []).map(([dir, kind, msg], at) => ({
         sessionId,
@@ -258,34 +258,30 @@ test("a chat that ran on after it was folded ahead draws what it says now", asyn
   }
 });
 
-test("with more chats to warm than it keeps, the idle warm pass ends", async () => {
-  // READ_AHEAD_RECENT reads past WARMED_ROWS_KEPT: the chat `warmedRows` let go read as never warmed and
-  // was folded again, one per idle slot, for as long as the page showed (chat_100k_flat grown x20).
-  const daemon = new Daemon("warm-ends");
+test("an idle page with more kept chats than it keeps folded folds each once, then stops", async () => {
+  const daemon = new Daemon("warm-bounded");
   const A = daemon.sessionA;
-  daemon.others.push(...Array.from({ length: 6 }, (_, at) => `warm-ends-${at}`));
-  const tailed = [daemon.sessionB, ...daemon.others];
-  daemon.pages.set(A, [prompt("Look at the retry path"), reply(A, "Retry added."), DONE]);
-  for (const sessionId of tailed) {
-    daemon.pages.set(sessionId, [prompt("Docs"), reply(sessionId, `Docs for ${sessionId}.`), DONE]);
-    const earlier = await connect(daemon, sessionId);
-    await earlier.client.select(A);
-    earlier.client.close();
-  }
+  daemon.more.push(...Array.from({ length: 5 }, (_, at) => `warm-bounded-${at}`));
+  for (const sessionId of [A, daemon.sessionB, ...daemon.more])
+    daemon.pages.set(sessionId, [prompt(`Work in ${sessionId}`), reply(sessionId, "Done."), DONE]);
+  // An earlier page showed every chat, so each has a kept tail.
+  const earlier = await connect(daemon, daemon.sessionB);
+  for (const sessionId of [...daemon.more, A]) await earlier.client.select(sessionId);
+  earlier.client.close();
   const { client } = await connect(daemon, A);
   const folds: string[] = [];
-  const stop = client.onWarmed((warmed) => folds.push(warmed.sessionId));
+  let fourth: () => void = () => undefined;
+  const folded = new Promise<void>((resolve) => (fourth = resolve));
+  const stop = client.onWarmed((warmed) => {
+    folds.push(warmed.sessionId);
+    if (folds.length === 4) fourth();
+  });
   try {
-    const deadline = Date.now() + 3000;
-    let settledAt = Date.now();
-    let seen = 0;
-    while (Date.now() < deadline && Date.now() - settledAt < 600) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      if (folds.length !== seen) [seen, settledAt] = [folds.length, Date.now()];
-    }
-    expect(folds.length).toBeGreaterThan(0);
-    // Each chat folds ahead at most once: none is folded again after it was let go.
-    expect(new Set(folds).size).toBe(folds.length);
+    await folded;
+    // Six chats it could fold, four it keeps: four folds, each a different chat, and none is left to
+    // fold (before, the fifth evicted the first, which came back as the next to fold, forever).
+    expect(new Set(folds).size).toBe(4);
+    expect((client as unknown as { nextToWarm(): string | undefined }).nextToWarm()).toBeUndefined();
   } finally {
     stop();
     client.close();
