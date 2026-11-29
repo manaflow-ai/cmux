@@ -43,7 +43,7 @@ extension MachineRegistry {
     /// from the home daemon), else its device (`SidebarMapping.deviceSymbol`: a Cloud machine's cloud, a Mac mini...).
     func withMachineIcons(_ sections: [SidebarRowSection]) -> [SidebarRowSection] {
         let asset = IconAssetImages.shared.sidebarIcon(owner: local) // records by machine: one parse a pass, not one a header (176 machines)
-        let recorded = local.store.personal.sessionIcons.reduce(into: [:]) { if let m = Self.machineID(transport: $1.transport), $0[m] == nil { $0[m] = $1.id } }
+        let recorded = local.store.personal.sessionIcons.reduce(into: [String: String]()) { if let m = Self.machineID(transport: $1.transport), $0[m] == nil { $0[m] = $1.id } }
         return sections.map { section in
             guard case .machine(var machine) = section.kind else { return section }
             machine.icon = SidebarMapping.machineIcon(icon(machine: machine.id.rawValue, recorded: recorded), asset: asset, device: SidebarMapping.deviceSymbol(kind: machine.kind, reported: anyDaemon(machine: machine.id.rawValue)?.store.identity?.machineSymbol))
