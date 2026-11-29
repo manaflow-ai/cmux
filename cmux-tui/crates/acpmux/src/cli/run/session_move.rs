@@ -1986,15 +1986,13 @@ impl Targets {
         if let Some(t) = &self.here {
             return Ok(t.clone());
         }
-        // A machine a person works at is never a target: moving there is what a move off one
-        // avoids (`server/place.rs`), nor one that cannot sign the chat's harness in
-        // (`placement::signed_in`). A named one is the caller's choice.
+        // A machine a person works at is never a target: a move off one avoids it
+        // (`server/place.rs`). A named one is the caller's choice.
         let observer = self.observer.as_deref().unwrap_or(src);
         let verdict = observer
             .request(
                 "_acpmux/place",
-                json!({"work": "agent", "offInteractive": true, "outdatedOk": true,
-                    "harness": harness}),
+                json!({"work":"agent","offInteractive":true,"outdatedOk":true,"harness":harness}),
             )
             .await?;
         let hosts = verdict.get("hosts").and_then(Value::as_array).cloned().unwrap_or_default();
