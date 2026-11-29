@@ -2710,6 +2710,12 @@ if [[ "$mode" == pair-e2e ]]; then
   fleet_zig=/Users/Shared/cmux-build-fleet/tools/bin/zig
   vt_zig="${ZIG:-}"
   [[ -z "$vt_zig" && -x "$fleet_zig" ]] && vt_zig="$fleet_zig"
+  # The Mac app compiles Metal shaders, and Xcode can ship without its separately
+  # downloaded Metal Toolchain: reload.sh then fails late with "cannot execute tool
+  # 'metal' due to missing Metal Toolchain" (step 476a7cbe, 2026-11-29). The script
+  # is a no-op when the toolchain is there and downloads it for this Xcode otherwise.
+  ./scripts/ensure-metal-toolchain.sh >"$work/metal-toolchain.log" 2>&1 ||
+    { tail -20 "$work/metal-toolchain.log"; echo "error: the Metal Toolchain is missing and could not be downloaded" >&2; exit 1; }
   # A fleet build (CMUX_FLEET_BUILD_TAG) builds acpmux, optchat-chief and
   # cmux-mobile-host on a cache miss and requires them in the bundle.
   set +e
