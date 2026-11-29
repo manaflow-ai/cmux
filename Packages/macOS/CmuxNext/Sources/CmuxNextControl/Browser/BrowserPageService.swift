@@ -51,14 +51,15 @@ public struct BrowserPageService: Sendable {
     ///     (hosts without settings) uses the defaults, human motion with a 350 ms cap.
     ///   - mirrors: lists a tab in a second pane (``BrowserTabMirrorHost``); nil serves
     ///     `browser.page.mirror` as unavailable and mirrors no agent tab into Home.
-    ///   - environment: the process environment; raw captures are allowed only when
+    ///   - environment: the process environment (nil: this process's); raw captures are allowed only when
     ///     ``allowsCITestCapture(environment:debugBuild:)`` says so (a CI test build).
     public init(engine: any BrowserPageEngine, passkeys: BrowserPasskeyRequests? = nil,
                 agentMouse: (@Sendable () async -> AgentMouseSetting.Value)? = nil,
                 mirrors: (any BrowserTabMirrorHost)? = nil,
-                environment: [String: String] = ProcessInfo.processInfo.environment) {
+                environment: [String: String]? = nil) {
         self.init(engine: engine, leases: BrowserTabLeases(), passkeys: passkeys, agentMouse: agentMouse,
-                  allowsUnsafeCapture: Self.allowsCITestCapture(environment: environment), mirrors: mirrors)
+                  allowsUnsafeCapture: Self.allowsCITestCapture(environment: environment ?? ProcessInfo.processInfo.environment),
+                  mirrors: mirrors)
     }
 
     init(engine: any BrowserPageEngine, leases: BrowserTabLeases, passkeys: BrowserPasskeyRequests? = nil,
