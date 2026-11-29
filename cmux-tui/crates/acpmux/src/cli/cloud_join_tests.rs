@@ -725,3 +725,12 @@ fn concurrent_join_is_refused_before_a_second_redeem() {
     assert!(super::join_lock_at(dir.path()).is_ok());
     drop(inherited);
 }
+
+#[test]
+fn a_named_hub_passes_the_egress_gate_and_nothing_else_does() {
+    cmux_egress::set_mode(cmux_egress::Mode::Enforce);
+    let hub = origin(Some("https://cloud-join-named-test.org".into())).unwrap();
+    assert_eq!(hub, "https://cloud-join-named-test.org");
+    assert!(cmux_egress::check("cloud-join-named-test.org", "test").is_ok());
+    assert!(cmux_egress::check("unrelated-cloud-join-test.org", "test").is_err());
+}
