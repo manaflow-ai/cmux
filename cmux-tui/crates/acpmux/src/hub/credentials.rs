@@ -70,9 +70,7 @@ impl Hub {
     /// stays. A withdrawn one or the machine's Claude login takes none. Whether one was.
     pub(crate) fn restore_kept_credential(&self, session: &Session) -> bool {
         if session.read_meta(|meta| {
-            !meta.owner_credential
-                || meta.credential_withdrawn
-                || uses_claude_machine_login(meta)
+            !meta.owner_credential || meta.credential_withdrawn || uses_claude_machine_login(meta)
         }) {
             return false;
         }
