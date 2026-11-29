@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # How often a hub-carrier TCP punch actually connects two peers, before and after the claim nonce (Leo,
 # 2026-11-29: "why don't we do mac side connect + measure more numbers and do more stuff"). What it measures: the
-# real acpmux punch code (the ignored test hub_carrier_punch::tests::punch_pair_side, one process per side) between
+# real acpmux punch code (the ignored test hub_carrier::punch::tests::punch_pair_side, one process per side) between
 # network namespaces: a public host, a public router, and two hosts each behind a port-keeping NAT that drops
 # unsolicited inbound SYNs (one NAT adds 20 ms). Per pair class and mode, n timed punches (each 6 s apart, both sides
 # start on a shared clock); a punch counts when the dialing side and the answering side meet on one connection, the
@@ -53,6 +53,8 @@ for l in sys.stdin:
     if j.get("reason") == "compiler-artifact" and j.get("executable") and j["target"]["name"] == "acpmux" and j["profile"]["test"]:
         print(j["executable"])' | tail -n 1)
 [[ -x "$bin" ]] || { echo "nat-punch-pair.sh: acpmux test binary build failed" >&2; exit 1; }
+test=hub_carrier::punch::tests::punch_pair_side
+"$bin" --list --ignored 2>/dev/null | grep -qx "$test: test" || { echo "nat-punch-pair.sh: $test is not in the test binary" >&2; exit 1; }
 work=$(mktemp -d); cp "$bin" "$work/acpmux-test"; chmod 755 "$work" "$work/acpmux-test"; bin="$work/acpmux-test"
 
 p="np$$"; pub="$p-pub" rtr="$p-rtr" nat="$p-nat" rtr2="$p-rtr2" nat2="$p-nat2"
@@ -83,10 +85,19 @@ S ip netns exec "$rtr2" tc qdisc add dev "${p}c1" root netem delay 20ms
 pair() {
   local t0; t0=$(python3 -I -c 'import time; print(int(time.time()) + 3)')
   side() { S ip netns exec "$1" env PUNCH_PAIR="$2 $6 $n $t0 $3 $7" "$bin" --ignored --exact \
-    hub_carrier_punch::tests::punch_pair_side --nocapture --test-threads 1 2>/dev/null \
-    | grep '^{"role"' | sed "s/^{/{\"class\":\"$4\",/" >"$5" || true; }
+    "$test" --nocapture --test-threads 1 >"$5.log" 2>&1 || true
+    grep '^{"role"' "$5.log" | sed "s/^{/{\"class\":\"$4\",/" >"$5" || true; }
   side "$2" dial "$3" "$1" "$work/d" "$6" "$7" & side "$4" answer "$5" "$1" "$work/a" "$6" "$7" &
-  wait; cat "$work/d" "$work/a" >>"$rows"
+  wait
+  # A side that printed fewer rows than punches ran wrong (the test missing, a panic, a namespace): stop with its
+  # log, never let missing rows read as failed punches.
+  for s in d a; do
+    if (( $(wc -l <"$work/$s") != n )); then
+      echo "nat-punch-pair.sh: $1 $7: the $s side printed $(wc -l <"$work/$s")/$n rows; its log:" >&2
+      tail -n 40 "$work/$s.log" >&2; exit 1
+    fi
+  done
+  cat "$work/d" "$work/a" >>"$rows"
 }
 base=47100
 for mode in legacy claim; do
