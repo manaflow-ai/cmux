@@ -5452,6 +5452,29 @@ class TypingLoadPartTests(unittest.TestCase):
     def test_its_rows_route_to_the_part(self):
         self.assertEqual(cron.part_for_row("typing.agentpane.L4.after_frame"), "typing-load")
 
+    def test_a_ladder_part_runs_only_where_the_suite_lists_its_entry(self):
+        # ea55962b89f8 (2026-11-29): the bench file and the sim-ladder and sim-fidelity entries, no sim-ladder-500.
+        old = 'name: "sim-ladder",\n file: "sim-ladder.bench.ts"\n name: "sim-fidelity",\n'
+        new = old + '  name: "sim-ladder-500",\n'
+        self.assertEqual(cron.suite_bench_of("web-ui-ladder-500"), "sim-ladder-500")
+        self.assertIsNone(cron.suite_bench_of("motion"))
+        self.assertTrue(cron.suite_has_bench(old, "sim-ladder"))
+        self.assertFalse(cron.suite_has_bench(old, "sim-ladder-500"))
+        self.assertTrue(cron.suite_has_bench(new, "sim-ladder-500"))
+        self.assertFalse(cron.suite_has_bench(None, "sim-ladder-500"), "no suite file at the commit")
+        self.assertFalse(cron.suite_has_bench(new, None))
+
+        def git(args, **_kw):
+            if args[3] == "show" and args[4].endswith("web-ui-suite.ts"):
+                return mock.Mock(returncode=0, stdout=new if args[4].startswith("new") else old)
+            return mock.Mock(returncode=0, stdout="")
+        with mock.patch.object(cron.subprocess, "run", git):
+            at_old, at_new = cron.supported_parts_at("old"), cron.supported_parts_at("new")
+        self.assertIn("web-ui-ladder", at_old)
+        self.assertIn("web-ui-fidelity", at_old)
+        self.assertNotIn("web-ui-ladder-500", at_old, "the part is not planned where the suite cannot run it")
+        self.assertIn("web-ui-ladder-500", at_new)
+
     def test_the_part_runs_only_where_the_bench_has_the_load_modes(self):
         def git(args, **_kw):
             if args[3] == "show" and args[4].endswith("typing-frame-bench.py"):
@@ -5918,14 +5941,26 @@ class UnreadPartFirstTests(unittest.TestCase):
             self.assertFalse(cron.wants_newest(state, state["current"], self.NEW))
             cron.decide(state, at(1), None, None, lambda sha: ALL, None, newest=self.NEW)
         self.assertNotIn("superseded", state["current"], "no product change: the tip's reading is as good")
-        with mock.patch.object(cron, "harness_changed", lambda a, b, paths: True):
+        with mock.patch.object(cron, "harness_changed", lambda a, b, paths: a != "c" * 40):
             state = self.product_tip(stored_at=T0)
             self.assertEqual(cron.goal_product_fixed(state, state["current"], self.NEW), [],
-                             "a fresh store is not due: a busy product path would hand over every tip's Mac")
+                             "a fresh store that has the change is not due: a busy path would hand over every tip's Mac")
+        with mock.patch.object(cron, "harness_changed", lambda a, b, paths: True):
             state = self.product_tip()
             cron.record_part(state["current"], "chat-anim", {"state": "done", "worker": cron.BENCH_WORKER}, "u", T0)
             self.assertEqual(cron.goal_product_fixed(state, state["current"], self.NEW), [], "it ran already")
             self.assertEqual(cron.goal_product_fixed(self.product_tip(), state["current"], self.OLD), [], "no newer tip")
+
+    def test_a_fresh_goal_store_from_before_the_product_fix_still_gives_way(self):
+        # 2026-11-29 17:54Z: after cmux#68209 the tick kept tip e21b12629599: chat-anim's rows (870585ff, stored
+        # 2026-11-28 08:05Z) were 14 h old at e21b's start, under PART_STALE_HOURS, yet predate cmux#65109 as well.
+        state = self.product_tip(stored_at=T0)
+        with mock.patch.object(cron, "harness_changed", lambda a, b, paths: True):
+            self.assertTrue(cron.wants_newest(state, state["current"], self.NEW))
+            self.assertEqual(cron.goal_product_fixed(state, state["current"], self.NEW), ["chat-anim"])
+            cron.decide(state, at(1), None, None, lambda sha: ALL, None, newest=self.NEW)
+        self.assertIn("superseded", state["current"])
+        self.assertEqual(state["current"]["parts"]["chat-anim"]["state"], "superseded")
 
     def test_an_unread_linux_part_gives_the_tip_in_flight_up_too(self):
         # 2026-11-24: web-ui-orchestrator (cmux#54205) merged after tip b76703549055, 13 of 45 parts in 229 h; as a
@@ -6485,7 +6520,9 @@ class SideLinuxRequestTests(unittest.TestCase):
         self.assertEqual(cron.SIDE_ASKS_MAX, 3)
         self.assertEqual(len(asked), cron.SIDE_ASKS_MAX, "one new ask per tick, up to SIDE_ASKS_MAX waiting")
         self.assertEqual(len(set(asked)), len(asked), "each of another part")
-        self.assertEqual(asked, ["web-ui-flat", "web-ui-ladder", "web-ui-flat-grown"], "oldest first, shortest on a tie")
+        # web-ui-flat last of the three since cmux#68306 gave it 90 minutes (the test above); this line, written for
+        # cmux#68430 before that merged, still had it first.
+        self.assertEqual(asked, ["web-ui-ladder", "web-ui-flat-grown", "web-ui-flat"], "oldest first, shortest on a tie")
         later = t + datetime.timedelta(minutes=30)
         self.assertEqual(cron.side_linux_pick(state, self.TIP, later, True, True), "", "three wait: no fourth")
         state["side_asks"]["web-ui-ladder"]["answered_at"] = cron.iso(later)

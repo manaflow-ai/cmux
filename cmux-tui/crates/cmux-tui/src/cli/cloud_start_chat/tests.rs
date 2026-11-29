@@ -35,6 +35,8 @@ mod recover;
 mod refusal_tests;
 #[path = "send_wait_tests.rs"]
 mod send_wait;
+#[path = "settings_link_tests.rs"]
+mod settings_link;
 #[path = "stall_tests.rs"]
 mod stall;
 #[path = "start_fault_tests.rs"]
@@ -66,6 +68,26 @@ fn the_model_is_taken_from_model_or_agent_and_checked() {
             .is_err()
     );
     assert!(TAKES_VALUE.contains(&"--model"));
+}
+
+#[test]
+fn a_selected_connection_is_parsed_and_forwarded_to_start_session() {
+    let asked = request(&["--connection", "personal-1", "--prompt", "go", "--name", "dev"]);
+    assert_eq!(asked.connection.as_deref(), Some("personal-1"));
+    assert!(
+        again_command(&asked, &Machine::Named("dev".into())).contains("--connection personal-1")
+    );
+    let mut fake = Fake::new(vec![
+        signed_in(),
+        started(),
+        exec_out("@@history\n{\"turns\":[]}\n@@send\nd\n@@exit 0\n"),
+    ]);
+    let Outcome::Done(_) = run(&mut fake, &asked) else { panic!("{:?}", fake.ran) };
+    assert!(
+        fake.ran[1].windows(2).any(|pair| pair == ["--connection", "personal-1"]),
+        "{:?}",
+        fake.ran[1]
+    );
 }
 
 #[test]
@@ -168,6 +190,7 @@ fn parse_takes_the_prompt_and_defaults_to_claude_on_a_new_machine() {
             environment: None,
             provider: None,
             account: None,
+            connection: None,
             machine: Machine::New,
             wait: false,
             timeout: Duration::from_secs(900),
@@ -548,13 +571,15 @@ impl Runner for Fake {
         &mut self,
         socket: &str,
         surface: u64,
-        _prompt_id: &str,
-        text: &str,
+        settings: &[link_wait::Setting],
+        prompt: Option<(&str, &str)>,
         _wait: Duration,
     ) -> Result<Value, link_wait::SendFailure> {
+        let settings: Vec<Value> = settings.iter().map(|set| set.frame(surface)).collect();
         self.called.push((
             "send_link".to_owned(),
-            json!({"socket": socket, "surface": surface, "text": text}),
+            json!({"socket": socket, "surface": surface, "text": prompt.map(|(_, text)| text),
+                   "settings": settings}),
         ));
         self.clock += Duration::from_millis(100);
         self.link_sends
@@ -3314,6 +3339,7 @@ fn a_prompt_to_a_running_chat_on_a_vm_sends_and_waits_without_a_start() {
         environment: None,
         provider: None,
         account: None,
+        connection: None,
         machine: Machine::Target("vm-1".into()),
         wait: true,
         timeout: Duration::from_secs(60),
@@ -3360,6 +3386,7 @@ fn a_send_to_a_running_chat_past_its_deadline_sends_nothing_and_says_how_to_send
         environment: None,
         provider: None,
         account: None,
+        connection: None,
         machine: Machine::Target("vm-1".into()),
         wait: true,
         timeout: Duration::from_secs(secs),

@@ -102,7 +102,7 @@ const GROUPS: &[Group] = &[
             ),
             verb(
                 "new-machine",
-                "[--size small|medium|large|xlarge] [--name NAME] [--persistent] [--repo OWNER/NAME[@REF]] [--environment ENV] [--machine-config FILE] [--bootstrap lane] [--bootstrap-script FILE]",
+                "[--size small|medium|large|xlarge|VCPUxGIB] [--name NAME] [--persistent] [--repo OWNER/NAME[@REF]] [--environment ENV] [--machine-config FILE] [--bootstrap lane] [--bootstrap-script FILE]",
                 "Create a machine; answers its machine_id",
                 "マシンを作成し、machine_id を返す",
             ),
@@ -715,6 +715,7 @@ usage: cmux cloud start-chat [--prompt TEXT] [--agent AGENT] [--model MODEL]
                              [--effort EFFORT] [--mode MODE]
                              [--cwd DIR | --from-folder PATH [--allow-large] | --no-folder]
                              [--environment ENV]
+                             [--account ACCOUNT] [--connection CONNECTION]
                              [--provider gcp|own-host|freestyle]
                              [--name VM | --target vm:VM_ID]
                              [--chat-name NAME [--force]]
@@ -772,6 +773,7 @@ older name; both run the same start.
   --account ACCOUNT  Start and send only while the app is signed in to this
                      account (user:ID|team:ID or user:ID|personal), and only
                      to a machine its list shows
+  --connection ID    The local Cloud model connection used by the agent launch
   --wait             Wait for the turn to end and print the reply (no
                      prompt: the chat is ready, nothing to wait for)
   --timeout SECONDS  How long --wait waits (default 900)
