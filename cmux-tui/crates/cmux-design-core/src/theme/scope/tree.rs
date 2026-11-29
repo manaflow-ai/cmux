@@ -142,6 +142,22 @@ pub struct ScopeResolved {
 /// One link a scope chain follows: to the parent or to the shown scope.
 type Step = fn(&ScopeNode) -> Option<usize>;
 
+/// What `node` answers for an index past the end: a root config scope with nothing set.
+static OUT_OF_RANGE: ScopeNode = ScopeNode {
+    level: ThemeLevel::Config,
+    parent: None,
+    shown: None,
+    backdrops_hidden: false,
+    selected: None,
+    pins_no_backdrop: false,
+    is_pinned: false,
+    pinned_tint: None,
+    window_tint: None,
+    has_spec: false,
+    has_override_input: false,
+    full_emphasis: true,
+};
+
 /// A scope tree.
 pub struct ScopeTree<'a> {
     nodes: &'a [ScopeNode],
@@ -166,15 +182,17 @@ impl<'a> ScopeTree<'a> {
                     if hops > nodes.len() {
                         return Err(bad(&format!("{step} chain loops"), i));
                     }
-                    at = next(&nodes[j]);
+                    at = nodes.get(j).and_then(next);
                 }
             }
         }
         Ok(ScopeTree { nodes })
     }
 
+    /// Scope `i`. Every parent and shown link is in range (checked in `new`), and the op checks
+    /// the asked scope; an index past the end reads as an empty root scope rather than panicking.
     fn node(&self, i: usize) -> &ScopeNode {
-        &self.nodes[i]
+        self.nodes.get(i).unwrap_or(&OUT_OF_RANGE)
     }
 
     /// `hidesBackdrops` (ThemeScope.swift:55).

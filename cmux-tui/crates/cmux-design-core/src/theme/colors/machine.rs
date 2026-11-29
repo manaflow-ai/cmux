@@ -41,7 +41,11 @@ pub fn presence_rgb_of(color: GroupColor, tokens: &ThemeTokens) -> Rgb {
 
 /// The presence colour a key draws (`AgentPresenceColor(key:).rgb(tokens:)`).
 pub fn presence_color(key: &str) -> GroupColor {
-    PRESENCE_ORDER[presence_index(key, PRESENCE_ORDER.len())]
+    // `presence_index` is below the count, so the fallback is never taken.
+    PRESENCE_ORDER
+        .get(presence_index(key, PRESENCE_ORDER.len()))
+        .copied()
+        .unwrap_or(GroupColor::Red)
 }
 
 /// `GroupColor.ink(on:)` (GroupColor+Theme.swift:110-113): `0x1F1F1F` unless white reads better.
@@ -163,7 +167,7 @@ pub fn tone_valid(tone: Option<i64>) -> Option<i64> {
 /// `AgentIdentityTone.rgb(_:tokens:)` (AgentIdentityTone.swift:12-17).
 pub fn tone_rgb(tone: Option<i64>, is_dark: bool, ansi: &[Rgb], text_primary: Rgb) -> Option<Rgb> {
     let tone = tone_valid(tone)?;
-    let index = [2, 5, 3, 6, 13][tone as usize];
+    let index = [2, 5, 3, 6, 13].get(usize::try_from(tone).ok()?).copied()?;
     let base = ansi.get(index)?;
     Some(base.mixed(text_primary, if is_dark { 0.28 } else { 0.42 }))
 }

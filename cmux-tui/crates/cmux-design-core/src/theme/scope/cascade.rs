@@ -258,10 +258,12 @@ impl PaneTint {
 /// Swift `UInt32(_:radix: 16)`: an optional `+` or `-` sign, then hex digits; a minus only
 /// reads zero.
 fn swift_u32_hex(text: &str) -> Option<u32> {
-    let (negative, digits) = match text.as_bytes().first() {
-        Some(b'+') => (false, &text[1..]),
-        Some(b'-') => (true, &text[1..]),
-        _ => (false, text),
+    let (negative, digits) = if let Some(rest) = text.strip_prefix('+') {
+        (false, rest)
+    } else if let Some(rest) = text.strip_prefix('-') {
+        (true, rest)
+    } else {
+        (false, text)
     };
     if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
