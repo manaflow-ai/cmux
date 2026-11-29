@@ -1,5 +1,6 @@
 import AppKit
 public import CmuxNextDesign
+import CmuxNextRemoteView
 
 /// How look A's floating bar comes back once it fades while live (Debug Settings `macScreen.topBarReveal`). Leo
 /// 2026-11-29: "i feel like the buttons are placed kinda funkily, idk how to get the top bar to appear when i want it".
@@ -31,50 +32,33 @@ public nonisolated enum MacScreenTopBarReveal: String, Sendable, CaseIterable, H
     @MainActor var rules: MacScreenTopBarRules { Self.rdRules[self] ?? MacScreenTopBarRules(rd: [:]) }
 
     @MainActor private static let rdRules: [MacScreenTopBarReveal: MacScreenTopBarRules] = Dictionary(
-        uniqueKeysWithValues: allCases.map { ($0, MacScreenTopBarRules(rd: RdUI.call("viewerLook.topBar", ["reveal": $0.rawValue]) as? [String: Any] ?? [:])) }
+        uniqueKeysWithValues: allCases.map { ($0, MacScreenTopBarRules.of($0.rawValue)) }
     )
 }
 
-/// Rust's `TopBar`: how a fading bar comes back and how its buttons sit.
-struct MacScreenTopBarRules: Equatable {
-    var autoHide: Bool
-    var handle: Bool
-    var pin: Bool
-    var releaseReveals: Bool
-    var leaveApart: Bool
+/// Rust's `TopBar`, shared with Open Desktop's viewer (``RemoteTopBarRules``): how a fading bar comes back and how its
+/// buttons sit.
+typealias MacScreenTopBarRules = RemoteTopBarRules
 
-    init(rd: [String: Any]) {
-        autoHide = rd["autoHide"] as? Bool ?? true
-        handle = rd["handle"] as? Bool ?? false
-        pin = rd["pin"] as? Bool ?? false
-        releaseReveals = rd["releaseReveals"] as? Bool ?? false
-        leaveApart = rd["leaveApart"] as? Bool ?? false
-    }
-}
-
-/// The handle a hidden bar leaves at the top center of the pane: a short glass capsule with a chevron, which says the
-/// bar is there and brings it back on a hover or a click. Reusable by any viewer that hides a top bar (`onReveal`).
+/// The handle a hidden bar leaves at the top center of the pane: Open Desktop's shared handle (``RemoteTopBarHandle``),
+/// in Mac Screen's theme, under Mac Screen's identifier and label.
 @MainActor
 final class MacScreenTopBarHandle: MacScreenThemedView {
-    static let size = CGSize(width: 44, height: 14)
+    static let size = RemoteTopBarHandle.size
     /// The bar comes back: a hover or a click on the handle.
-    var onReveal: () -> Void = {}
-    private let glyph = MacScreenGlyph("chevron.compact.down", font: MacScreenType.caption, ink: \.secondary)
-    private let surface = MacScreenLookA.glass(cornerRadius: MacScreenTopBarHandle.size.height / 2)
-    private var tracking: NSTrackingArea?
+    var onReveal: () -> Void {
+        get { handle.onReveal }
+        set { handle.onReveal = newValue }
+    }
+    private let handle = RemoteTopBarHandle(accessibilityIdentifier: "macScreen.toolbarHandle")
 
     init() {
         super.init(frame: CGRect(origin: .zero, size: Self.size))
-        wantsLayer = true
-        surface.frame = bounds
-        addSubview(surface)
-        glyph.translatesAutoresizingMaskIntoConstraints = true
-        addSubview(glyph)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-        setAccessibilityLabel(L.t("macScreen.toolbar.showToolbar", "Show Toolbar"))
-        setAccessibilityIdentifier("macScreen.toolbarHandle")
-        themedToolTip = L.t("macScreen.toolbar.showToolbar", "Show Toolbar")
+        handle.frame = bounds
+        handle.autoresizingMask = [.width, .height]
+        handle.setAccessibilityLabel(L.t("macScreen.toolbar.showToolbar", "Show Toolbar"))
+        handle.themedToolTip = L.t("macScreen.toolbar.showToolbar", "Show Toolbar")
+        addSubview(handle)
     }
 
     @available(*, unavailable)
@@ -82,23 +66,11 @@ final class MacScreenTopBarHandle: MacScreenThemedView {
 
     override var isFlipped: Bool { true }
 
-    override func layout() {
-        super.layout()
-        surface.frame = bounds
-        let size = glyph.intrinsicContentSize
-        glyph.frame = CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
-                             width: size.width, height: size.height).integral
-    }
+    /// The pane's overlay hands a click inside the handle to this view: it is the handle's click.
+    override func mouseDown(with event: NSEvent) { handle.onReveal() }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self)
-        addTrackingArea(area)
-        tracking = area
+    override func colorsChanged() {
+        handle.tint = colors.secondary
+        super.colorsChanged()
     }
-
-    override func mouseEntered(with event: NSEvent) { onReveal() }
-    override func mouseDown(with event: NSEvent) { onReveal() }
-    override func accessibilityPerformPress() -> Bool { onReveal(); return true }
 }
