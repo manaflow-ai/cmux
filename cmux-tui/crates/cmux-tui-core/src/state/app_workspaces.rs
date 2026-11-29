@@ -152,7 +152,7 @@ impl Mux {
                 ResourceError::validation_invalid(Some("name"), error.to_string())
             })?;
         }
-        if !self.control_clients.apps().app_active(self, app) {
+        if !self.apps.app_active(self, app) {
             return Err(ResourceError::validation_invalid(
                 Some("app"),
                 format!("app {app} is not installed and enabled"),

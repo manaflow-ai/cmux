@@ -33,6 +33,13 @@ on:
 
 permissions: {}
 
+# A tip push keys on its sha and never cancels: the window's first push must run (base-coalesce.yml decides the
+# skips), and a pending run replaced by a newer one would drop that window. A pr-router.yml call is held by the
+# caller's group (whose same-head handoffs queue on purpose), so it takes its own run's group here.
+concurrency:
+  group: nightly-pr-build-${{ github.workflow == 'nightly pr build' && github.event_name == 'push' && github.sha || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: false
+
 jobs:
   # One run per 30-minute window on the tip: the first push of each window runs the jobs below over every commit
   # since the last tip this ran on (needs.coalesce.outputs.base); the window's other pushes skip them, no runner
@@ -81,7 +88,7 @@ jobs:
         run: |
           base='HEAD^1'
           if [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$BASE" != 0000000000000000000000000000000000000000 ]] &&
-            git -c protocol.version=2 fetch --no-tags --depth=1 --filter=blob:none origin "$BASE"; then
+            git -c protocol.version=2 fetch --no-recurse-submodules --no-tags --depth=1 --filter=blob:none origin "$BASE"; then
             base="$BASE"
           fi
           python3 scripts/ci/nightly_pr_build.py route --base "$base" --rev HEAD | tee -a "$GITHUB_OUTPUT"
@@ -93,7 +100,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           RECIPE_SHA: ${{ github.sha }}
         run: |
-          git -c protocol.version=2 fetch --no-tags --depth=1 --filter=blob:none origin "$HEAD_SHA"
+          git -c protocol.version=2 fetch --no-recurse-submodules --no-tags --depth=1 --filter=blob:none origin "$HEAD_SHA"
           python3 scripts/ci/nightly_pr_build.py keys --rev "$HEAD_SHA" --recipe-rev "$RECIPE_SHA" | tee -a "$GITHUB_OUTPUT"
 
   # The gateway runner's hook takes only job ids ending in -fleet; `swift` was refused (run 45799805163).
@@ -310,7 +317,7 @@ jobs:
         env:
           RECIPE_SHA: ${{ github.sha }}
         run: |
-          git -c protocol.version=2 fetch --no-tags --depth=1 --filter=blob:none origin "$RECIPE_SHA"
+          git -c protocol.version=2 fetch --no-recurse-submodules --no-tags --depth=1 --filter=blob:none origin "$RECIPE_SHA"
           git checkout "$RECIPE_SHA" -- scripts/ci/nightly_pr_build.py
       - name: Install Linux build dependencies
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}

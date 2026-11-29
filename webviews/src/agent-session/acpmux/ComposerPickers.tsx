@@ -15,6 +15,7 @@ import React, {
 } from "react";
 import type { SignIn } from "./signIn";
 import { useChatAccounts } from "./chatAccounts";
+import { useModelMenuAccountRow, useModelMenuSearchField } from "./chatDisplay";
 import { useClaudeConnectFlow } from "./useClaudeConnectFlow";
 import { CLAUDE_CONNECT_BRAND, CODEX_CONNECT_BRAND } from "./claudeConnect";
 import { CloudServedContext } from "./cloudServed";
@@ -32,12 +33,12 @@ import {
   resolvedModel,
 } from "./defaultChoice";
 import {
+  loadLastChips,
+  rememberLastChips,
   type ChipPlace,
   lastChipsKey,
   levelPicked,
-  loadLastChips,
   noteLevelPicked,
-  rememberLastChips,
 } from "./chipMemory";
 import type { AcpmuxSnapshot, AcpmuxUsageLimits } from "./model";
 import { useComposerContribution } from "./composer/extensionCommands";
@@ -69,11 +70,11 @@ import { postNative } from "./native";
 import { rememberPick } from "./lastPick";
 import {
   cloudPickerEntries,
-  cloudServedEntries,
   cloudSignedOut,
   openCloudSettings,
   pickerOnCloud,
   useCloudFamilies,
+  cloudServedEntries,
 } from "./cloudPickerEntries";
 import { dropHandedCloudStart, handCloudStart, handoffStore } from "./commandPlace";
 import { defaultModel } from "./harnessSwitch";
@@ -280,6 +281,10 @@ export function ComposerPickers({
   const { showContextUsage, harnessSwitch, reasoningSlider, reasoningSliderStyle } = useComposerSettings();
   const studio = useComposerLook() === "studio";
   const chatAccounts = useChatAccounts();
+  // A look's compact model menu (customize-app-profiles): when its search field shows, and whether it
+  // draws the Account row (chatDisplay.ts MODEL_MENU_SEARCH_FIELD_KEY, MODEL_MENU_ACCOUNT_ROW_KEY).
+  const menuSearchField = useModelMenuSearchField();
+  const menuAccountRow = useModelMenuAccountRow();
   // With no Claude connection that serves Cloud, the Claude section's Connect row and its dialog.
   const claudeConnect = useClaudeConnectFlow();
   const summary = snapshot.summary;
@@ -1411,7 +1416,7 @@ export function ComposerPickers({
         : undefined;
   // Accounts are this Mac's acpmux routes: a chat on another machine has none here.
   const quickAccount: QuickMenuExtras["account"] =
-    chatAccounts && summary?.sessionId && !summary.host && summary.hostKind !== "cloud" && !onCloud
+    menuAccountRow && chatAccounts && summary?.sessionId && !summary.host && summary.hostKind !== "cloud" && !onCloud
       ? { sessionId: summary.sessionId, accounts: chatAccounts }
       : undefined;
   // Fast mode is one checkbox row in the menu, after Account. On is any tier past off;
@@ -1430,16 +1435,55 @@ export function ComposerPickers({
     // The sign-in the chat's agent really runs on, on this Mac or a Cloud machine (cmux#63167).
     ...(summary?.authSource ? { signIn: summary.authSource } : {}),
     ...(quickFast ? { fast: quickFast } : {}),
+    // "always" is the menu's own default, so it adds nothing.
+    ...(menuSearchField !== "always" ? { searchField: menuSearchField } : {}),
   };
   // The button names the effort after the model ("Opus 5.5  Medium"), and its short name for a
   // narrow row ("Med"). Before the session reports, it names the held pick.
   // Studio's look (composerLook.ts) draws the effort as its own chip after the model's, as the
   // reference composer does, so the model chip names only the model there.
   const studioEffort = studio && !held ? quickEffort : undefined;
+  // The person's own level (Settings row, else saved pick) that the model this chat starts on does not
+  // offer (acpmux `start.effortUnfit`, hub/start_defaults.rs): the chip keeps naming their level,
+  // marked, its title naming the level the chat starts on, until they pick one or the chat reports
+  // (Leo 2026-11-28: "Never silently change the model when reasoning effort is unsupported; show the
+  // incompatibility and keep the human's choice."). Cloud's chip names Cloud's own level, never this Mac's.
+  const startUnfit =
+    awaiting && !opensListed && !effortLabel && !cloudStartChip && !studioEffort
+      ? snapshot.catalog.find((entry) => entry.id === chipHarness)?.start?.effortUnfit
+      : undefined;
+  const unfitShown =
+    startUnfit &&
+    named.id === startUnfit.model &&
+    !(heldPick && heldPick.harness === chipHarness) &&
+    !(startLevel && startLevel.harness === chipHarness)
+      ? startUnfit
+      : undefined;
+  const unfitKey = unfitShown ? LEVEL_KEYS[unfitShown.effort] : undefined;
+  const unfitName = unfitShown ? (unfitKey ? t(unfitKey) : unfitShown.effort) : undefined;
+  const unfitShortKey = unfitShown ? SHORT_LEVEL_KEYS[unfitShown.effort] : undefined;
+  const unfitNote =
+    unfitShown && unfitName
+      ? t("effort.unfit", {
+          model: modelName ?? unfitShown.model,
+          level: unfitName,
+          start: heldChoice?.name ?? pendingEffort ?? startEffort ?? "",
+        })
+      : undefined;
   const quickDetail = studioEffort
     ? undefined
-    : (effortLabel ?? (awaiting ? (heldChoice?.name ?? pendingEffort) : undefined));
-  const quickShort = studioEffort ? undefined : effortLabel ? effortShort : awaiting ? heldShort : undefined;
+    : (unfitName ?? effortLabel ?? (awaiting ? (heldChoice?.name ?? pendingEffort) : undefined));
+  const quickShort = studioEffort
+    ? undefined
+    : unfitName
+      ? unfitShortKey
+        ? t(unfitShortKey)
+        : undefined
+      : effortLabel
+        ? effortShort
+        : awaiting
+          ? heldShort
+          : undefined;
   const usageNote =
     showContextUsage && contextPercent !== undefined
       ? t(PICKER_LABELS.context, { percent: contextPercent })
@@ -1487,6 +1531,7 @@ export function ComposerPickers({
     : faceFor(named.id, modelName ?? t(PICKER_LABELS.model), chipMark, {
         ...(quickDetail ? { detail: quickDetail } : {}),
         ...(quickShort ? { detailShort: quickShort } : {}),
+        ...(unfitNote ? { detailUnfit: unfitNote } : {}),
       });
   // A New Tab on a Mac whose acpmux names no default (only the built-in Chief and UniiChat) starts
   // on no agent (newTabStart): its chip is Add harness, as with none installed.
@@ -1563,7 +1608,13 @@ export function ComposerPickers({
               : undefined
           }
           usage={usageNote}
-          quick={reasoningMenu && (held || switching) ? { ...quick, effort: undefined } : quick}
+          // Studio's look already draws the effort as its own chip (studioEffort below), so a profile's
+          // separate reasoning menu would draw a second one beside it ("Medium Medium").
+          quick={
+            reasoningMenu && (held || switching || (reasoningMenu === "separate" && studioEffort))
+              ? { ...quick, effort: undefined }
+              : quick
+          }
           reasoningMenu={reasoningMenu}
           {...(held
             ? heldDetail
@@ -1798,6 +1849,15 @@ function AccessMenu({
     ? { id: value, name: t(PICKER_LABELS.approvesAll), icon: "shield-alert" }
     : reportedMode;
   const fullAccess = answeredForYou || unrestricted(value);
+  // The label holds the room of the longest name a pick can show (composerLocation.css draws it
+  // unseen under the shown one), so picking another mode never resizes the chip: the model chip
+  // beside it stays where it is (Leo, cmux#53226: "the model picker doesn't move around and stuff
+  // when i select cloud, change modes and stuff"). A wider mode at 400 px took the row's room, and
+  // the row's fit shortened the model's level to "Med" to make it.
+  const widest = [...modes.map((choice) => choice.name), offMenu?.name, currentMode?.name].reduce<string>(
+    (longest, name) => (name && name.length > longest.length ? name : longest),
+    "",
+  );
   const pick = (next: string) => {
     if (blocked(next)) return;
     const pick = { sessionId, modeId: next, from: current };
@@ -1891,7 +1951,7 @@ function AccessMenu({
           aria-haspopup="menu"
         >
           <ModeIcon modeId={value} icon={currentMode?.icon} />
-          <span className="acpmux-mode-text" data-fit-part="access" data-fit-forms="full">
+          <span className="acpmux-mode-text" data-fit-part="access" data-fit-forms="full" data-widest={widest}>
             {currentMode?.name ?? label}
           </span>
           <ChevronIcon />
