@@ -1,0 +1,127 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46251465737",
+  "recorded_at": "2026-11-29T10:33:16Z",
+  "reason": "cmux-tui 6e5f123ecac4 changes the image's cmux-tui (pinned 7889b8f24411)",
+  "dry_run": false,
+  "cmux_tui": "6e5f123ecac44d85675a27191f145e90650b8059",
+  "fixes": [
+    {
+      "sha": "fa90ea1754fe6ca36d0ec36e832def4fe3afbb3b",
+      "mergedAt": "2026-11-29T09:42:23Z",
+      "subject": "cloud exec: check an unknown-machine refusal against the loaded list before believing it (#67042)"
+    },
+    {
+      "sha": "3e613763823388ca9cc47910f23bdf6e0fe6dde7",
+      "mergedAt": "2026-11-29T09:42:19Z",
+      "subject": "acpmux: a person's Send now goes alone, and a fork's Session Info copies no history (inbox base reds) (#66114)"
+    },
+    {
+      "sha": "0df41d9e09dea0fd8cf6ad3f9b56141c319d6207",
+      "mergedAt": "2026-11-29T09:39:41Z",
+      "subject": "acpmux: a hub move's forget asks with a new key each lease, so one expired ask no longer freezes the chat (#67291)"
+    },
+    {
+      "sha": "c0fca34d5030522c0d5269fde7fc89bb039426bf",
+      "mergedAt": "2026-11-29T01:38:01-08:00",
+      "subject": "cmux-next: bundle the Cloud app server as bin/cmux-cloud-plugin, not bin/cmux-cloud (CMUX-938) (#67233)"
+    },
+    {
+      "sha": "55c559ed3c3a25216905a73e36e91d318186bdc6",
+      "mergedAt": "2026-11-29T09:35:58Z",
+      "subject": "Open an agent's terminal tab right after its own tab (#67316)"
+    },
+    {
+      "sha": "994e69eef907e8055f1c1b1e86d21c150bcbd8cc",
+      "mergedAt": "2026-11-29T09:34:01Z",
+      "subject": "refactor(acpmux): move inline test modules to sibling _tests.rs files (polish, no behavior change) (#62725)"
+    },
+    {
+      "sha": "c80a4ec61bcdb8d21a855aa24ea88a411bb74f0d",
+      "mergedAt": "2026-11-29T09:33:36Z",
+      "subject": "cloud start-chat: --timeout bounds every start, each step said on stderr, the stalled step named (#66939)"
+    },
+    {
+      "sha": "17d1a026f60586105454f6661bd580bdfea330aa",
+      "mergedAt": "2026-11-29T09:32:32Z",
+      "subject": "wan-pair mac_agent: the forked child leaves its caller's pipe (#66951)"
+    },
+    {
+      "sha": "626509eb1f5f9445a8360c1855015fb3720aef8a",
+      "mergedAt": "2026-11-29T09:29:59Z",
+      "subject": "carrier: a full connect log moves aside instead of dropping every later route line (#67290)"
+    },
+    {
+      "sha": "d77e6dea11aab61953e332cefbdd2266a43776cf",
+      "mergedAt": "2026-11-29T09:28:43Z",
+      "subject": "acpmux vault egress: a restarted daemon serves the hub credential to the agents from before (#66561)"
+    },
+    {
+      "sha": "e590d5d12a4c6657ef225a68436496603b544ef2",
+      "mergedAt": "2026-11-29T09:25:49Z",
+      "subject": "acpmux: usage passes read evicted chats, so their rows keep usageStats (#67260)"
+    },
+    {
+      "sha": "3731a81d54e3db51bd46a8400865f0cdc7c2c5b4",
+      "mergedAt": "2026-11-29T09:23:55Z",
+      "subject": "acpmux: journal the synced replica instead of rewriting 6 MB per edit (#66942)"
+    },
+    {
+      "sha": "a92aa30165ffcc48ffdf81112ba5b8f9722272ef",
+      "mergedAt": "2026-11-29T09:23:47Z",
+      "subject": "cmux-rd-host: import REATTACH_GRACE_NS into the stream tests (base red) (#66555)"
+    },
+    {
+      "sha": "c1a77d356117ec0b9dbff6225b26abbd9cb3aa55",
+      "mergedAt": "2026-11-29T09:23:35Z",
+      "subject": "Move the closed tabs feed rules to Rust (swift-out step A) (#59165)"
+    },
+    {
+      "sha": "57ba29d339e37e432a4e60d862a66c644fa7ade5",
+      "mergedAt": "2026-11-29T09:22:12Z",
+      "subject": "cmux-vmd: pause to disk, evict paused machines on a full host, capacity for placement (#66661)"
+    },
+    {
+      "sha": "865828f7b49cf6882f94f3204a12546704b46ba0",
+      "mergedAt": "2026-11-29T09:20:59Z",
+      "subject": "web OTA: rollout.pct stages the pointer per Mac with cmux-rollout's bucket (RFD 0224 phase 3) (#65407)"
+    },
+    {
+      "sha": "c420115b2a45db6f65ef6cc1b50e772afcadb40d",
+      "mergedAt": "2026-11-29T09:19:39Z",
+      "subject": "acpmux: a pushed update names its caller in the swap line and the host's restart ledger (#67192)"
+    },
+    {
+      "sha": "2e7baa68d52e56639a2e5091538de6d16caf563a",
+      "mergedAt": "2026-11-29T09:19:08Z",
+      "subject": "acpmux: bound the inbox restore at start (no record clones, 2 MiB of text a chat) (#67099)"
+    },
+    {
+      "sha": "b6c4f7152466f5ffbc4e948fe345f82f65f80ba5",
+      "mergedAt": "2026-11-29T09:18:24Z",
+      "subject": "fix(acpmux): wrap_up refuses an ask for a reversible decision the agent can make (flagged off) (#66936)"
+    },
+    {
+      "sha": "a3f3fe3e8846877536ec903639ea735eb1370728",
+      "mergedAt": "2026-11-29T09:17:06Z",
+      "subject": "cmux egress status: the gate's mode, where it came from, and unlisted hosts (#67222)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-29T10:33:16Z",
+    "snapshot_id": "sh-de03b35557374f4db8f8e75e5ac8851a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46251465737): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ba9e204c100017aa63412c33941c14ad6c0cae99",
+    "image": "cloud-native-auto-6e5f123e-46251465737-1",
+    "revision": "ci-46251465737-1",
+    "at": "2026-11-29T10:33:16Z"
+  },
+  "rolled_back": false
+}
