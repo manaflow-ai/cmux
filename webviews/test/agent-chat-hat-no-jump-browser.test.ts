@@ -293,8 +293,6 @@ await requireBrowserLane("agent-chat-hat-no-jump-browser.test.ts", async () => {
         if (step === "commands start" || step === "checks run")
           expect(await page.locator(".acpmux-running-tray").count()).toBeGreaterThan(0);
       }
-      const text = await page.locator(".acpmux-scroll").innerText();
-      expect(text).toContain("Both finished");
       for (const report of reports)
         console.log(
           `hat-no-jump ${engine}${seeded ? " (seeded)" : ""} ${report.step}: ${report.moves.length} row moves, stray ${report.stray}px ${report.moves.slice(0, 2).join("; ")} ${report.strays.join("; ")}`.slice(
@@ -302,6 +300,10 @@ await requireBrowserLane("agent-chat-hat-no-jump-browser.test.ts", async () => {
             400,
           ),
         );
+      // The turn drew what it plays: the two commands' rows and its live Thinking line.
+      const text = await page.locator(".acpmux-scroll").innerText();
+      expect(text).toContain("bun run check");
+      expect(text).toMatch(/Thinking/);
       return reports;
     } finally {
       await page.close();
