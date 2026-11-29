@@ -14,6 +14,13 @@ pub const GUEST_AGENT_PORT: u32 = 52;
 /// Largest frame either side accepts (files and exec output ride in frames).
 pub const MAX_FRAME: usize = 256 * 1024 * 1024;
 
+/// Largest reply the host reads to a request that carries no data back (ping, clock, write).
+pub const MAX_CONTROL_REPLY: usize = 64 * 1024;
+
+/// Largest reply the host reads to an exec or a file read: the guest is not trusted, so a
+/// reply is bounded well below [`MAX_FRAME`] and its buffer grows only as bytes arrive.
+pub const MAX_DATA_REPLY: usize = 64 * 1024 * 1024;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum GuestRequest {
@@ -51,6 +58,18 @@ pub enum GuestRequest {
         /// Host `CLOCK_REALTIME` in nanoseconds since the Unix epoch, read just before sending.
         unix_ns: u64,
     },
+}
+
+impl GuestRequest {
+    /// The largest reply the host reads to this request.
+    pub fn reply_limit(&self) -> usize {
+        match self {
+            GuestRequest::Exec { .. } | GuestRequest::ReadFile { .. } => MAX_DATA_REPLY,
+            GuestRequest::Ping | GuestRequest::WriteFile { .. } | GuestRequest::SetClock { .. } => {
+                MAX_CONTROL_REPLY
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,15 +120,39 @@ pub fn write_frame<W: Write, T: Serialize>(w: &mut W, value: &T) -> io::Result<(
 }
 
 pub fn read_frame<R: Read, T: for<'de> Deserialize<'de>>(r: &mut R) -> io::Result<T> {
+    read_frame_max(r, MAX_FRAME)
+}
+
+/// [`read_frame`] refusing a frame over `max` bytes. The buffer grows as bytes arrive, so a
+/// length prefix alone allocates nothing.
+pub fn read_frame_max<R: Read, T: for<'de> Deserialize<'de>>(
+    r: &mut R,
+    max: usize,
+) -> io::Result<T> {
     let mut len = [0u8; 4];
     r.read_exact(&mut len)?;
-    let len = u32::from_be_bytes(len) as usize;
-    if len > MAX_FRAME {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
+    let len = frame_len(len, max)?;
+    let mut body = Vec::with_capacity(len.min(FRAME_PREALLOC));
+    r.take(len as u64).read_to_end(&mut body)?;
+    if body.len() != len {
+        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "frame cut short"));
     }
-    let mut body = vec![0u8; len];
-    r.read_exact(&mut body)?;
     serde_json::from_slice(&body).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+/// The most a frame read reserves before its bytes arrive.
+pub const FRAME_PREALLOC: usize = 64 * 1024;
+
+/// A frame's length prefix, refused when over `max`.
+pub fn frame_len(prefix: [u8; 4], max: usize) -> io::Result<usize> {
+    let len = u32::from_be_bytes(prefix) as usize;
+    if len > max {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("frame of {len} bytes is over the {max}-byte limit"),
+        ));
+    }
+    Ok(len)
 }
 
 #[cfg(test)]
@@ -154,6 +197,41 @@ mod tests {
         assert_eq!(clock_step_ns(11 * hour, 10 * hour), -3_600_000_000_000);
         assert_eq!(clock_step_ns(0, u64::MAX), i64::MAX);
         assert_eq!(clock_step_ns(u64::MAX, 0), i64::MIN);
+    }
+
+    #[test]
+    fn replies_are_capped_per_operation() {
+        let exec = GuestRequest::Exec {
+            program: "x".into(),
+            args: vec![],
+            env: vec![],
+            cwd: None,
+            stdin: String::new(),
+            timeout_ms: 0,
+        };
+        assert_eq!(exec.reply_limit(), MAX_DATA_REPLY);
+        assert_eq!(GuestRequest::ReadFile { path: "/x".into() }.reply_limit(), MAX_DATA_REPLY);
+        assert_eq!(GuestRequest::Ping.reply_limit(), MAX_CONTROL_REPLY);
+        assert_eq!(GuestRequest::SetClock { unix_ns: 1 }.reply_limit(), MAX_CONTROL_REPLY);
+        const { assert!(MAX_DATA_REPLY < MAX_FRAME) };
+        // A pong fits; a control reply padded past its cap is refused before it is read.
+        let mut buf = Vec::new();
+        write_frame(&mut buf, &GuestResponse::Pong { uptime_ms: 1 }).unwrap();
+        read_frame_max::<_, GuestResponse>(&mut buf.as_slice(), MAX_CONTROL_REPLY).unwrap();
+        let mut big = u32::try_from(MAX_CONTROL_REPLY + 1).unwrap().to_be_bytes().to_vec();
+        big.extend_from_slice(b"{}");
+        let err =
+            read_frame_max::<_, GuestResponse>(&mut big.as_slice(), MAX_CONTROL_REPLY).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn a_length_with_no_bytes_behind_it_fails_without_allocating_it() {
+        // 200 MB promised, 2 bytes sent: the read ends at EOF instead of reserving 200 MB.
+        let mut buf = 200_000_000u32.to_be_bytes().to_vec();
+        buf.extend_from_slice(b"{}");
+        let err = read_frame::<_, GuestResponse>(&mut buf.as_slice()).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
     }
 
     #[test]
