@@ -3,7 +3,7 @@
 # 2026-11-29: "why don't we do mac side connect + measure more numbers and do more stuff"). What it measures: the
 # real acpmux punch code (the ignored test hub_carrier::punch::tests::punch_pair_side, one process per side) between
 # network namespaces: a public host, a public router, and two hosts each behind a port-keeping NAT that drops
-# unsolicited inbound SYNs (one NAT adds 20 ms). Per pair class and mode, n timed punches (each 6 s apart, both sides
+# unsolicited inbound SYNs (one NAT adds 20 ms). Per pair class and mode, n timed punches (each 10 s apart, both sides
 # start on a shared clock); a punch counts when the dialing side and the answering side meet on one connection, the
 # dialer writing the initiator's bytes and the answerer the responder's. mode=legacy is the rule before the claim
 # nonce (every accepted connection is the responder's); mode=claim is the claim preamble that decides the roles.

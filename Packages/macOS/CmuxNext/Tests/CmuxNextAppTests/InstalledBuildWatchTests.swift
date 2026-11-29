@@ -77,6 +77,21 @@ import Testing
         #expect(relaunches == 1)
     }
 
+    /// Leo 2026-11-29: "restart to update is sometimes unresponsive/i click and it doesnt seem to do
+    /// anything". The relaunch into the installed build started but the app did not quit (a refused or
+    /// stalled terminate): the card says Installing… and stays clickable, and a repeat click relaunches again.
+    @Test func aRepeatClickOnTheInstalledBuildRelaunchesAgainAndTheCardShowsIt() {
+        var relaunches = 0
+        let updater = Self.updater(running: "100") { InstalledBuild(build: "101", shortVersion: "1.0.1") }
+        updater.relaunchInstalledBuild = { relaunches += 1 }
+        updater.checkInstalledBuild()
+        updater.installClicked()
+        #expect(updater.readyCard?.buttonTitle == UpdaterStrings.installing, "the card shows nothing of the click")
+        #expect(updater.readyCard?.isInstalling == false, "the button must stay clickable for a repeat click")
+        updater.installClicked()
+        #expect(relaunches == 2, "a repeat click did nothing")
+    }
+
     @Test func theSameBuildOnDiskOffersNothing() {
         let updater = Self.updater(running: "100") { InstalledBuild(build: "100", shortVersion: "1.0.0") }
         updater.relaunchInstalledBuild = {}

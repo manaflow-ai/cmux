@@ -636,7 +636,9 @@ async fn punch_pair_side() {
         let toward: Vec<SocketAddr> =
             peers.split(',').map(|ip| SocketAddr::new(ip.parse().unwrap(), port)).collect();
         let nonce = claim.then_some(0x1000 + u64::from(run));
-        let start = t0 + f64::from(run) * 6.0;
+        // 10 s apart: a side takes up to ~7.3 s per punch (window, late handover, read), so 6 s let
+        // the two sides drift out of step from run to run.
+        let start = t0 + f64::from(run) * 10.0;
         let listener = punch_listener(port).unwrap();
         let punches = Arc::new(Punches::default());
         let (tx, mut rx) = tokio::sync::oneshot::channel();
@@ -759,4 +761,71 @@ async fn punch_pair_side() {
 
 fn toward_any() -> SocketAddr {
     SocketAddr::from(([0, 0, 0, 0], 0))
+}
+
+#[test]
+fn pop_stun_is_off_unless_named_on() {
+    for off in [None, Some(""), Some("0"), Some("off"), Some("nope")] {
+        assert!(!reflexive::pop_stun_enabled_by(off), "{off:?}");
+    }
+    for on in ["1", "true", " on ", "yes"] {
+        assert!(reflexive::pop_stun_enabled_by(Some(on)), "{on}");
+    }
+}
+
+#[test]
+fn pop_stun_keeps_valid_host_ports_without_repeats_up_to_the_cap() {
+    let named: Vec<String> = [
+        "pop-fsn.relay.cmux.dev:443",
+        "stun:POP-ASH.relay.cmux.dev:443",
+        "pop-fsn.relay.cmux.dev:443",
+        "no-port",
+        "bad host:3478",
+        "-dash.example:3478",
+        "zero.example:0",
+        "big.example:70000",
+        "203.0.113.7:3478",
+        "a.example:1",
+        "b.example:2",
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    assert_eq!(
+        reflexive::valid_pop_stun(&named),
+        vec![
+            "pop-fsn.relay.cmux.dev:443",
+            "pop-ash.relay.cmux.dev:443",
+            "203.0.113.7:3478",
+            "a.example:1",
+        ]
+    );
+}
+
+#[test]
+fn pops_go_first_only_when_on_and_the_public_servers_stay_after() {
+    let udp: Vec<String> = reflexive::UDP_SERVERS.iter().map(|s| (*s).to_owned()).collect();
+    let pops = vec!["pop-fsn.relay.cmux.dev:443".to_owned(), "stun.cloudflare.com:3478".to_owned()];
+    assert_eq!(reflexive::pop_first(false, &pops, &udp), udp);
+    assert_eq!(reflexive::pop_first(true, &[], &udp), udp);
+    assert_eq!(
+        reflexive::pop_first(true, &pops, &udp),
+        vec![
+            "pop-fsn.relay.cmux.dev:443",
+            "stun.cloudflare.com:3478",
+            "stun.l.google.com:19302",
+            "stun1.l.google.com:19302",
+        ]
+    );
+}
+
+#[test]
+fn an_answer_names_its_pop_stun_servers_and_an_old_one_names_none() {
+    let base = serde_json::json!({"relay": "wss://r.example", "slot": "s", "ticket": "t", "expires_at": 1});
+    let old: crate::hub_carrier::CarrierAnswer = serde_json::from_value(base.clone()).unwrap();
+    assert!(old.stun.is_empty());
+    let mut named = base;
+    named["stun"] = serde_json::json!(["pop-fsn.relay.cmux.dev:443"]);
+    let new: crate::hub_carrier::CarrierAnswer = serde_json::from_value(named).unwrap();
+    assert_eq!(new.stun, vec!["pop-fsn.relay.cmux.dev:443"]);
 }
