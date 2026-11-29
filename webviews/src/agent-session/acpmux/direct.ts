@@ -10975,10 +10975,14 @@ export class AcpmuxDirectClient {
         // Its queued line, if the result waited, gives way to this prompt's.
         if (received) this.rows.delete(`received-${received.offerId}`);
         if (received) this.receivedOffers.add(received.offerId);
-        // The steer this prompt is (its turn ended first) was never read: its row gives way to this one.
+        // The steer this prompt is (its turn ended first, unread) keeps its place and reads as read; this
+        // record opens its turn as a hidden row (`openCarriedTurn`, design S2: its place is its send).
         const steered = msg.steer !== true && promptId ? this.steerRows.get(promptId) : undefined;
+        const keptSteer = steered !== undefined && this.rows.get(steered)?.kind === "user" ? steered : undefined;
         if (promptId && steered) {
-          this.rows.delete(steered);
+          const kept = this.rows.get(steered);
+          if (kept?.kind === "user" && kept.steer !== "landed")
+            this.rows.set(steered, { ...kept, steer: "landed", version: kept.version + 1 });
           this.steerRows.delete(promptId);
           this.waitingSteers = this.waitingSteers.filter((waiting) => waiting.rowId !== steered);
         }
@@ -10997,13 +11001,17 @@ export class AcpmuxDirectClient {
         if (continues) this.continueTurn(promptId!);
         else if (this.awaiting !== undefined && msg.steer !== true) this.dropContinuation(this.awaiting);
         const durableRowId =
-          optimisticRowId ??
-          (fallbackPromptId ? this.promptRowKeys.get(fallbackPromptId) : undefined) ??
-          `user-${event.seq}`;
-        if (fallbackPromptId) this.promptRowKeys.set(fallbackPromptId, durableRowId);
+          keptSteer !== undefined
+            ? `carried-${keptSteer}`
+            : (optimisticRowId ??
+              (fallbackPromptId ? this.promptRowKeys.get(fallbackPromptId) : undefined) ??
+              `user-${event.seq}`);
+        // The row that shows the person's message: the kept steer's, when this record opens its turn.
+        const personRowId = keptSteer ?? durableRowId;
+        if (fallbackPromptId) this.promptRowKeys.set(fallbackPromptId, personRowId);
         if (incoming?.kind === "inbox")
           for (const thread of incoming.notice.threads)
-            for (const id of thread.promptIds) this.inboxClaimRows.set(id, durableRowId);
+            for (const id of thread.promptIds) this.inboxClaimRows.set(id, personRowId);
         // A new list, never one changed in place: the snapshot names its rows by the list's identity.
         if (steer === "waiting") this.waitingSteers = [...this.waitingSteers, { rowId: durableRowId, promptId }];
         if (steer === "waiting" && promptId) this.steerRows.set(promptId, durableRowId);
@@ -11016,7 +11024,11 @@ export class AcpmuxDirectClient {
         )
           this.lateSteers = [...this.lateSteers, durableRowId];
         const optimisticRow = optimisticRowId ? this.rows.get(optimisticRowId) : undefined;
-        this.rows.set(durableRowId, {
+        if (keptSteer !== undefined) {
+          this.openCarriedTurn(keptSteer, typeof msg.turnId === "string" ? msg.turnId : undefined, event.at);
+          if (fallbackPromptId) this.setDelivery(fallbackPromptId, { state: "read", readAt: event.at }, keptSteer);
+        }
+        if (keptSteer === undefined) this.rows.set(durableRowId, {
           id: durableRowId,
           version: (optimisticRow?.version ?? 0) + 1,
           at: event.at,
@@ -11059,10 +11071,10 @@ export class AcpmuxDirectClient {
             ? { retryAttachments: this.optimisticPromptAttachments.get(fallbackPromptId) }
             : {}),
         });
-        if (optimisticRowId) this.rows.adoptEventOrder(durableRowId);
+        if (optimisticRowId && keptSteer === undefined) this.rows.adoptEventOrder(durableRowId);
         // A steer sits where the person sent it, not where acpmux heard it (`keepSentPlace`).
         if (steer === "waiting") this.rows.keepSentPlace(durableRowId);
-        if (fallbackPromptId) {
+        if (fallbackPromptId && keptSteer === undefined) {
           const attachments = this.optimisticPromptAttachments.get(fallbackPromptId);
           if (attachments?.length) this.retryAttachments.set(durableRowId, attachments);
           const input = this.optimisticPromptInputs.get(fallbackPromptId);
@@ -11128,7 +11140,7 @@ export class AcpmuxDirectClient {
         this.turnPrompt = typeof msg.promptId === "string" && msg.promptId ? promptRoot(msg.promptId) : undefined;
         if (startedTurnId) this.currentToolScope = `turn:${startedTurnId}`;
         else if (agentStarted) this.currentToolScope = `event:${event.seq}`;
-        this.carryPrompts(msg.carried, startedTurnId);
+        this.carryPrompts(msg.carried, startedTurnId, event.at);
         this.turnOpen = true;
         this.turnEndSeen = false;
         this.turnStartedAtMs = event.at;
@@ -11977,13 +11989,17 @@ export class AcpmuxDirectClient {
   }
 
   /// The prompts a turn ended without reading, which acpmux carried into this new turn
-  /// (`turn_started.carried.promptIds`): sent as steers into the turn before, they were never part
-  /// of it. Each row moves to where this turn starts and opens it, so the earlier turn's reply (one
-  /// to a background notice, say) no longer draws under the person's message as if it answered it
-  /// (Leo, 2026-11-12, on a "No change." under his "hm? what happened here").
-  private carryPrompts(carried: unknown, turnId: string | undefined): void {
+  /// (`turn_started.carried.promptIds`). A steer the person sent into the turn before keeps its
+  /// place: its place is its send, never its read (hq docs/design/transcript-steer-and-fold-order.md
+  /// S2), and the ended turn draws prompt, Worked for, steer, reply (S8, conversation/turns.ts
+  /// `lateSteersLast`). It reads as read now, and a hidden row opens the carried turn under the ended
+  /// one (`openCarriedTurn`). Moved to where this turn starts, the person's message jumped under the
+  /// reply he had sent it before (Leo, 2026-11-29, on his message dropping under a reply he sent it
+  /// during: the ordering broke entirely). A carried prompt that drew no steer row moves here as before.
+  private carryPrompts(carried: unknown, turnId: string | undefined, at: number): void {
     const ids = (carried as { promptIds?: unknown } | undefined)?.promptIds;
     if (!Array.isArray(ids)) return;
+    let opener: string | undefined;
     for (const id of ids) {
       if (typeof id !== "string") continue;
       const rowId = this.steerRows.get(id) ?? this.promptRowKeys.get(id);
@@ -11992,6 +12008,11 @@ export class AcpmuxDirectClient {
       this.steerRows.delete(id);
       this.waitingSteers = this.waitingSteers.filter((waiting) => waiting.rowId !== rowId);
       this.lateSteers = this.lateSteers.filter((late) => late !== rowId);
+      if (row.steer !== undefined) {
+        if (row.steer !== "landed") this.rows.set(rowId, { ...row, steer: "landed", version: row.version + 1 });
+        opener ??= rowId;
+        continue;
+      }
       const { steer: _steer, steerPromptId: _steerPromptId, ...rest } = row;
       this.rows.set(rowId, {
         ...rest,
@@ -12000,6 +12021,27 @@ export class AcpmuxDirectClient {
       });
       this.rows.adoptEventOrder(rowId);
     }
+    if (opener !== undefined) this.openCarriedTurn(opener, turnId, at);
+  }
+
+  /// The hidden prompt row that opens a turn carrying the person's steer `person`, which keeps its
+  /// place in the turn before (`carryPrompts`): the carried turn's rows draw as their own turn, under
+  /// the ended one's footer, with no second copy of the message. Never a silent turn
+  /// (silentTurns.ts): it answers the person.
+  private openCarriedTurn(person: string, turnId: string | undefined, at: number): void {
+    const id = `carried-${person}`;
+    const prior = this.rows.get(id);
+    this.rows.set(id, {
+      id,
+      version: (prior?.version ?? 0) + 1,
+      at,
+      kind: "user",
+      text: "",
+      untyped: true,
+      incoming: { kind: "hidden" },
+      carries: person,
+      ...(turnId !== undefined ? { turnId } : {}),
+    });
   }
 
   /// The waiting steers (or the one `promptId` names) were read: their rows say so.
