@@ -23,12 +23,14 @@ struct ChromiumNewTabFrameTests {
     /// A size no other test stores a New Tab frame at (the frames are the app's, shared).
     private static let size = NSSize(width: 813, height: 611)
 
-    /// A New Tab page in Chromium, laid out at `size` out of any window (a parked spare), shown in Chromium.
-    private func chromiumNewTabPage() async throws -> (AgentPaneView, FakeChromiumHosting) {
+    /// A New Tab page in Chromium, laid out at `size` out of any window (a parked spare), shown in Chromium; a chat's
+    /// page (a relaunched chat over its last frame) when `chat`.
+    private func chromiumNewTabPage(chat: Bool = false) async throws -> (AgentPaneView, FakeChromiumHosting) {
         _ = NSApplication.shared
         let file = try #require(AgentPageTestRoot.page)
         let hosting = FakeChromiumHosting()
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent)),
+        let model = chat ? AgentPaneModel(host: NoHost(), sessionId: "relaunched-chat") : AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent))
+        let view = try #require(AgentPaneView(model: model,
                                               source: .bundled(file), pageHost: true, testRoot: true, chromium: hosting))
         if let page = view.page { await page.chromiumStart?.value }
         view.frame = NSRect(origin: .zero, size: Self.size)
@@ -72,8 +74,13 @@ struct ChromiumNewTabFrameTests {
         #expect(page.calls.filter { $0.method == "Page.captureScreenshot" }.count == 1, "a frame already held is not pictured again")
     }
 
-    @Test func aChromiumNewTabPageThatHasNotPaintedLiesOutsideTheWindowUntilItPaints() async throws {
-        let (view, _) = try await chromiumNewTabPage()
+    /// A relaunched chat in Chromium over its last frame is held the same way: left in place, its paint report took the
+    /// picture while Chromium had not drawn the chat there, and the pane showed blank for 150 to 460 ms (relaunch-shift
+    /// frames, run eb16d28784c6; Leo, paraphrased: the loading after restarting is really bad).
+    @Test(arguments: [false, true])
+    func aChromiumPageThatHasNotPaintedLiesOutsideTheWindowUntilItPaints(chat: Bool) async throws {
+        let (view, _) = try await chromiumNewTabPage(chat: chat)
+        #expect((view.model.newTab == nil) == chat)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.size), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }

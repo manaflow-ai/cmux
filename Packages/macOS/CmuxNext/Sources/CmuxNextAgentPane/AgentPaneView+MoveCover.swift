@@ -27,13 +27,17 @@ extension AgentPaneView {
         }
     }
 
-    /// A New Tab page in Chromium that has not painted, over the pane's picture of the New Tab page: Chromium draws in
-    /// its own window over the pane, so the page lies outside the window until it reports its first frame and comes
-    /// back in that turn, with the picture's clearing (``AgentPaneModel/whenPainted(_:)``). It never draws over the
-    /// picture in pieces (the composer row drawn twice, 2026-10-24) and the picture is what the pane shows meanwhile.
-    /// `rebuilt`: a shown chat built again over its own picture (`AgentPageRendererPacking`) is held the same way.
-    public func holdChromiumPageUntilPainted(rebuilt: Bool = false) {
-        guard pageDrawsOverCovers, model.newTab != nil || rebuilt, !model.hasPainted, !holdsPageAway else { return }
+    /// A Chromium page that has not painted, over the pane's picture of it (a relaunch's last frame of the chat, the New
+    /// Tab frame, a chat built again for its renderer, `AgentPageRendererPacking`): Chromium draws in its own window over
+    /// the pane, so the page lies outside the window, drawing there, until it reports its first frame and comes back in
+    /// that turn, with the picture's clearing (``AgentPaneModel/whenPainted(_:)``). It never draws over the picture in
+    /// pieces (the composer row drawn twice, 2026-10-24) and the picture is what the pane shows meanwhile.
+    ///
+    /// Every such page, not only New Tab and rebuilt ones: a relaunched chat left in place showed its ground, then a
+    /// blank Chromium page, for 150 to 460 ms after its paint report took the picture away, in each of 3 relaunches
+    /// (relaunch-shift frames, run eb16d28784c6; Leo, paraphrased: the loading after restarting is really bad).
+    public func holdChromiumPageUntilPainted() {
+        guard pageDrawsOverCovers, !model.hasPainted, !holdsPageAway else { return }
         holdPageAway(moved: { [weak self] in self?.page?.chromiumWindowMoved() })
     }
 

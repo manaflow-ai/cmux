@@ -116,12 +116,12 @@ final class AgentPageHibernation: HiddenChatPagesHost {
         livePages = { cef.rendererPages.map { .init(browser: $0.browserID, origin: $0.origin, rendererClients: $0.rendererClients, exited: $0.exited) } }
         browserID = { cef.browserID(showing: $0.focusTarget) }
         reshow = { [weak services] key, swap in
-            guard let services, let tabs = services.madeAgentTabs, let pane = services.cache.presenter(of: key) as? PaneController,
+            guard let services, services.madeAgentTabs != nil, let pane = services.cache.presenter(of: key) as? PaneController,
                   pane.currentTabKey == key else { return false }
             pane.letGo(key, parks: false)
             swap()
-            tabs.rebuiltAway.insert(key)
-            if services.presentation.showNow(pane) { tabs.rebuiltAway.remove(key) } // shown: its page is held already
+            // Its next build lies off the window until it painted, over the old page's picture, as every Chromium page over its picture.
+            _ = services.presentation.showNow(pane)
             return true
         }
         packing = RendererPackingRun(host: self, cap: CEFEngine.cmuxPagesPerRenderer, timer: DemandTimer(owner: "AgentPageRendererPacking"))
