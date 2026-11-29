@@ -4534,7 +4534,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // The chat view is opt-in: only a page the host named as a chat (`initialChat`) draws it before the
   // handshake. A page with no word either way draws no chat screen until a New Tab context, the
   // handshake or a host error says what it is (ask-acaf57cddd; Lucas 2026-10-24: Cmd-T spam flashed it).
-  const optsIntoChat = initialChat !== undefined;
+  // A restored chat's tail drawn in the page (watchRestoredTail) names it a chat too.
+  const [optsIntoChat, setOptsIntoChat] = useState(() => initialChat !== undefined);
   // A context that came by `newTab.context` (not injected) carries the start too: drawn with it.
   const takeEarlyNewTab = useCallback((host: NewTabHost) => {
     pickedProject.current = undefined;
@@ -7924,7 +7925,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       acpmuxPerf.markLaunch("restoredTailDrawn");
       setSnapshot(next);
       setRestoredTailSession(next.sessionId);
-      setContextKnown(true);
+      setOptsIntoChat(true);
     });
   }, []);
   // What this frame drew, not only that it drew: a chat taken from a kept tail is on screen in the
