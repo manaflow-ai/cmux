@@ -38,7 +38,8 @@ final class FeedShowMoreAnchorUITests: XCTestCase {
     func testShowMoreDeepInTheListHoldsAfterTheWalk() {
         let (app, list) = launch(stress: "24")
         for _ in 0..<3 { drag(app, list, by: 340) }
-        guard let (row, restTop) = placeUnderBar(app, list) else { return }
+        // Held drags a screen's half at a time: a fling could pass every row with a Show more.
+        guard let (row, restTop) = placeUnderBar(app, list, scan: { self.drag(app, list, by: 300) }) else { return }
         expandHolds(app, row, restTop: restTop, "deep-")
     }
 
@@ -63,7 +64,8 @@ final class FeedShowMoreAnchorUITests: XCTestCase {
     /// A row with a Show more, its top 30 pt under the bar with its Show more still on screen: the first
     /// row on screen, partly read, the case that jumped (the list kept the row after it, so the growing
     /// row pushed its own top up). Its cell and where its top rests.
-    @MainActor private func placeUnderBar(_ app: XCUIApplication, _ list: XCUIElement) -> (XCUIElement, CGFloat)? {
+    @MainActor private func placeUnderBar(_ app: XCUIApplication, _ list: XCUIElement,
+                                          scan: (() -> Void)? = nil) -> (XCUIElement, CGFloat)? {
         let barBottom = app.navigationBars["Feed"].frame.maxY
         let tabBarTop = app.tabBars.firstMatch.exists ? app.tabBars.firstMatch.frame.minY : list.frame.maxY
         let under: CGFloat = 30
@@ -84,7 +86,7 @@ final class FeedShowMoreAnchorUITests: XCTestCase {
         }
         var found = pick()
         for _ in 0..<15 where found == nil {
-            app.swipeUp(velocity: .slow)
+            if let scan { scan() } else { app.swipeUp(velocity: .slow) }
             found = pick()
         }
         guard let found else {
@@ -138,16 +140,17 @@ final class FeedShowMoreAnchorUITests: XCTestCase {
                     thenHoldForDuration: 0.5)
     }
 
-    /// Waits until the row's frame stops changing (the resize animation ended).
+    /// Waits until the row's frame stops changing (the resize animation ended). The frame is read between
+    /// waits, never inside one: on iOS 27 a query can take a second, and a waiter that ends mid-query
+    /// fails the test ("Interrupted by waiter").
     @MainActor private func settle(_ row: XCUIElement) {
         var last = row.frame
-        let still = NSPredicate { _, _ in
+        for _ in 0..<15 {
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "a frame apart")], timeout: 0.2)
             let now = row.frame
-            defer { last = now }
-            return now == last
+            if now == last { return }
+            last = now
         }
-        let wait = expectation(for: still, evaluatedWith: nil)
-        _ = XCTWaiter.wait(for: [wait], timeout: 3)
     }
 
     @MainActor private func attach(_ app: XCUIApplication, _ name: String) {

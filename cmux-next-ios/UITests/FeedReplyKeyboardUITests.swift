@@ -95,8 +95,10 @@ final class FeedReplyKeyboardUITests: XCTestCase {
 
     /// The first row on screen with its top under the bar (its first lines scrolled away) and its Reply
     /// in the upper half: the field opens under the row's text and the row keeps its top, so the text
-    /// being read stays where it is. Before, the list kept the row below in place, and the row grew
-    /// upward: its text jumped up by the field's height.
+    /// being read stays where it is. Before, the list kept the row below in place and the row grew
+    /// upward: the list moved up by the field's height (its trace's `restore`), and the text jumped up
+    /// until the table's update ended and put the old offset back. The settled frames match either way,
+    /// so the case also reads the list's DEBUG trace: the tap must move nothing.
     @MainActor
     func testRowUnderTheBarKeepsItsText() {
         let (app, list) = launch()
@@ -108,6 +110,7 @@ final class FeedReplyKeyboardUITests: XCTestCase {
             return XCTFail("no row with its top under the bar and its Reply in the upper half\n\(app.debugDescription)")
         }
         let rowTop = list.cells[row.id].frame.minY
+        let traced = Set(trace(list))
         attach(app, "under-before")
 
         list.cells[row.id].buttons["Reply"].firstMatch.tap()
@@ -115,6 +118,8 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         attach(app, "under-open")
         note("under-open", ["row": row.frame, "reply": row.reply ?? .zero, "field": field, "keyboard": keyboard, "list": list.frame],
              extra: "row top \(rowTop) -> \(list.cells[row.id].frame.minY)\n\(list.value as? String ?? "")")
+        let moves = trace(list).filter { !traced.contains($0) && $0.contains(" restore ") }
+        XCTAssertTrue(moves.isEmpty, "Reply moved the list on the tap, the row's text jumping by the field's height: \(moves)")
         assertAboveKeyboard(field, keyboard, area: area, "under the bar")
         XCTAssertEqual(list.cells[row.id].frame.minY, rowTop, accuracy: 1,
                        "Reply moved the text of a row whose top is under the bar by \(list.cells[row.id].frame.minY - rowTop) pt")
@@ -290,6 +295,11 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         }.sorted { $0.frame.minY < $1.frame.minY }
     }
 
+    /// The list's DEBUG trace (its accessibility value): what moved it, newest last, one line each.
+    @MainActor private func trace(_ list: XCUIElement) -> [String] {
+        (list.value as? String ?? "").split(separator: "\n").map(String.init)
+    }
+
     /// Between the navigation bar and the tab bar.
     @MainActor private func visibleArea(_ app: XCUIApplication) -> CGRect {
         let top = app.navigationBars["Feed"].frame.maxY
@@ -356,17 +366,18 @@ final class FeedReplyKeyboardUITests: XCTestCase {
         settle { self.rows(list).map(\.frame) }
     }
 
-    /// Waits until `read` gives the same frames on two polls in a row (the animations ended).
-    @MainActor private func settle(timeout: TimeInterval = 6, _ read: @escaping () -> [CGRect]) {
+    /// Waits until `read` gives the same frames on two polls in a row (the animations ended). The frames
+    /// are read between waits, never inside one: on iOS 27 a query can take a second, and a waiter that
+    /// ends mid-query fails the test ("Interrupted by waiter").
+    @MainActor private func settle(timeout: TimeInterval = 6, _ read: () -> [CGRect]) {
         var last = read()
-        var polls = 0
-        let still = NSPredicate { _, _ in
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "a poll apart")], timeout: 0.25)
             let now = read()
-            defer { last = now }
-            polls += 1
-            return polls > 1 && now == last
+            if now == last { return }
+            last = now
         }
-        _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: still, object: nil)], timeout: timeout)
     }
 
     // MARK: Evidence
