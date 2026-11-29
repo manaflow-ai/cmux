@@ -15,6 +15,7 @@ mod machine_pipe;
 pub mod overlay;
 mod proxied;
 mod relay;
+#[cfg(unix)]
 pub(crate) mod socks;
 mod ssh;
 mod stream;

@@ -14,6 +14,7 @@
 use std::fmt;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,6 +26,7 @@ use tokio::net::UnixStream;
 use zeroize::Zeroizing;
 
 use crate::link::LinkError;
+#[cfg(unix)]
 use crate::provider::socks;
 use crate::provider::tailnet::{
     TailnetCarrierMode, TailnetHints, direct_candidates, merge_direct_candidates,
@@ -164,6 +166,7 @@ pub const PER_ADDRESS_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// the rest of the caller's deadline (a cold tunnel's first WireGuard
 /// handshake retries at 5 s, so the only address must not be cut at 5 s).
 /// `Err(())` means the bound passed.
+#[cfg(unix)]
 async fn bounded_unless_last<T>(last: bool, connect: impl Future<Output = T>) -> Result<T, ()> {
     if last {
         Ok(connect.await)
@@ -310,6 +313,7 @@ impl HubClientToken {
         &self.0
     }
 
+    #[cfg(unix)]
     pub(crate) fn as_bytes(&self) -> &[u8] {
         self.0.as_bytes()
     }
