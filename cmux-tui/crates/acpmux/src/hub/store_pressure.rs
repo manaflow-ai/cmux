@@ -218,8 +218,9 @@ impl Hub {
         }
         let report = self.store_pressure_pass(store, before);
         let mut memo = self.store_pressure_memo.lock().unwrap_or_else(|e| e.into_inner());
-        memo.futile = (report["stillOver"] == json!(true)).then(|| {
-            let free = report["after"]["freeBytes"].as_u64().unwrap_or(before.free);
+        memo.futile = (report.get("stillOver") == Some(&json!(true))).then(|| {
+            let free =
+                report.pointer("/after/freeBytes").and_then(Value::as_u64).unwrap_or(before.free);
             (std::time::Instant::now(), free)
         });
         Some(report)
