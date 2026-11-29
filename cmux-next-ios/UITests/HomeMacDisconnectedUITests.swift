@@ -86,8 +86,7 @@ final class HomeMacDisconnectedUITests: XCTestCase {
     @MainActor
     private func expectToast(_ app: XCUIApplication, saying text: String, above row: XCUIElement) throws {
         let toast = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", text)).firstMatch
-        // A link chip waits the 10 s quiet bound before it shows.
-        XCTAssertTrue(toast.waitForExistence(timeout: 25), "the connection toast\n\(app.debugDescription)")
+        XCTAssertTrue(toast.waitForExistence(timeout: 10), "the connection toast\n\(app.debugDescription)")
         XCTAssertFalse(app.buttons["Retry"].firstMatch.exists, "no Retry on the toast\n\(app.debugDescription)")
         XCTAssertLessThanOrEqual(toast.frame.maxY, row.frame.minY, "the toast covers no row")
     }
