@@ -103,7 +103,9 @@ import {
   withCloudStartFolder,
   withCloudStartPick,
 } from "./newtab/draftFolder";
-import { clearCloudModePick, cloudModePickFor as cloudModeFor, useCloudModePick } from "./cloudModePick";
+import { clearCloudModePick, useCloudModePick } from "./cloudModePick";
+import { forgetNewChatMode, newChatModeFor, useNewChatMode } from "./newChatMode";
+import { cachedStartMode } from "./startMode";
 import {
   cloudAgentPick,
   cloudStartPick,
@@ -4934,8 +4936,58 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// Never on a page of another machine (`onOtherMachinePage`): a Cloud pick carried over from the chat before
   /// is no Cloud start there, the send starts the chat in this pane on that machine.
   const cloudPicked = sandbox.mode === "cloud" && !onOtherMachinePage && (!snapshot.sessionId || emptyLocalChat);
-  // The permission mode picked for that Cloud start (cloudModePick.ts).
-  const cloudModePick = useCloudModePick();
+  // The permission mode picked for that Cloud start, else Cloud's last pick (cloudModePick.ts).
+  const cloudModePick = useCloudModePick(snapshot.summary?.harness);
+  // A new chat this Mac starts begins in its bucket's last mode pick (newChatMode.ts, cmux#57157): This
+  // Mac's, or Cloud's for Auto (one bucket for Cloud and Auto). An empty session the page already has (a
+  // new workspace's, tab's or split's chat) is moved to it once per pick; a page with no session yet
+  // holds it for its first send's start (direct.ts holdStartMode), which sets it before the prompt goes.
+  // A Cloud start carries its own (cloudModePick.ts above); another machine's chat keeps its daemon's.
+  const startBucket = cloudPicked ? undefined : autoPicked ? ("cloud" as const) : ("local" as const);
+  const startHarness = snapshot.summary?.harness;
+  const rememberedMode = useNewChatMode(startBucket ?? "local", startHarness);
+  const rememberedModeApplied = useRef<string | undefined>(undefined);
+  const emptySessionModes = emptyLocalChat ? snapshot.summary?.modes : undefined;
+  const emptySessionId = emptyLocalChat ? snapshot.summary?.sessionId : undefined;
+  const emptySessionCwd = emptyLocalChat ? snapshot.summary?.cwd : undefined;
+  const sessionlessStart =
+    !snapshot.sessionId &&
+    freshChat &&
+    !onOtherMachinePage &&
+    snapshot.origin !== "remote" &&
+    snapshot.origin !== "peer";
+  useEffect(() => {
+    if (!startBucket) return;
+    if (emptySessionId && emptySessionModes && rememberedMode) {
+      const key = `${emptySessionId}\u0000${rememberedMode}`;
+      if (rememberedModeApplied.current === key) return;
+      rememberedModeApplied.current = key;
+      if (emptySessionModes.currentModeId === rememberedMode) return;
+      if (!emptySessionModes.availableModes.some((mode) => mode.id === rememberedMode)) return;
+      // Only a chat still in the mode acpmux starts new chats in: one started in a mode it was asked for
+      // (`cmux agents chat new --mode`, a preset, a profile that pins one) keeps it.
+      if (cachedStartMode(startHarness, emptySessionCwd)?.modeId !== emptySessionModes.currentModeId) return;
+      // A mode the agent refuses (managed off, gone from its list) stops being asked for.
+      void callNative("chat.mode", { modeId: rememberedMode, expectedSessionId: emptySessionId }).catch(() =>
+        forgetNewChatMode(startBucket, startHarness, rememberedMode),
+      );
+      return;
+    }
+    const client = directClient.current;
+    if (!sessionlessStart || !client || client.startsOnSend) return;
+    // The page names its agent only once it draws one; the start's own agent otherwise.
+    const mode = rememberedMode ?? newChatModeFor(startBucket, client.startHarness);
+    if (mode) client.holdStartMode(mode);
+  }, [
+    startBucket,
+    startHarness,
+    rememberedMode,
+    emptySessionId,
+    emptySessionCwd,
+    emptySessionModes,
+    sessionlessStart,
+    newTabGeneration,
+  ]);
   // A warm machine is reserved wherever Cloud is offered: before a chat opened here, or in an empty local chat,
   // whose reserve names the chat its Send replaces (the host reserves for a tab with a chat only for that one).
   cloudComposeEligible.current = cloudPicked && cloudOfferable ? { replaces: cloudReserveReplaces } : false;
@@ -8013,10 +8065,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       // place Auto then decides (model-picker-local-cloud-state).
       ...(!cloudPicked && autoPicked && { cloudPicker: true as const }),
       // Its permission mode pick, for the harness the chat starts on (cloudModePick.ts).
-      ...(cloudPicked &&
-        cloudModeFor(cloudModePick, snapshot.summary?.harness) !== undefined && {
-          cloudStartMode: cloudModeFor(cloudModePick, snapshot.summary?.harness),
-        }),
+      ...(cloudPicked && cloudModePick !== undefined && { cloudStartMode: cloudModePick }),
     };
     // Prompts still waiting for a new chat to take them follow acpmux's queue, then the prompts the
     // folder's trust holds (trustHeld.ts). The first is the transcript's row (`withStartingPrompt`).
