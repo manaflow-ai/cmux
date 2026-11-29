@@ -11,7 +11,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { Thinking } from "./Thinking";
 import { JumpToLatest } from "../VirtualTranscript";
-import { JUMP_LATEST } from "../transcriptSelectors";
 import { setChatDisplay } from "../chatDisplay";
 import {
   resolveThinkingLook,
@@ -22,6 +21,7 @@ import {
 import { glyphExtent, glyphTrigger, setLiveGlyphTrigger } from "./thinkingGlyphModel";
 import { orbitGlyph, tradeGlyph, waveGlyph } from "./thinkingGlyphSamples";
 import { parseChoreography } from "../../../apps/scene/choreography";
+import { JUMP_LATEST } from "../transcriptSelectors";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

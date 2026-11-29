@@ -12,7 +12,7 @@
 //   only the transcript knows (a peer's chat, whose end never arrived) does not pin the tray.
 // - The tray's lines are the summary card's Subagents rows: one component (AgentLine.tsx).
 import { PHASE_DWELL_MS } from "../src/agent-session/acpmux/subagents/hatStep";
-import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test, afterEach } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { teardownDom } from "./support/domTeardown";
 import type { trayFoldHeadLook } from "../src/agent-session/acpmux/subagents/trayFoldHead.experiment";
@@ -499,16 +499,21 @@ describe("the tray", () => {
   test("several get a header and start folded to it, however few (cmux#28875)", async () => {
     pinFoldHead("counts");
     const now = Date.now();
-    // A known harness no mark draws ("acme"): since #62299 the stack leaves a harnessless agent's
-    // slot blank, and a harness with no logo draws the sparkle in its tone, which this checks.
     const few = trayItems(
-      [agent("A", { startedAt: now - 5000, harness: "acme" }), agent("B", { startedAt: now - 4000, harness: "acme" })],
+      [agent("A", { startedAt: now - 5000 }), agent("B", { startedAt: now - 4000 })],
       [command("bg1", { command: "bun run dev", startedAt: now - 3000 })],
       NONE,
       true,
     );
+    // The chat has a harness with no mark of its own: the hat draws no glyph while the harness is
+    // unknown (#62299), so each line's mark is the subagent fallback in its tone.
+    const { SubagentHarnessContext } = await import("../src/agent-session/acpmux/subagents/subagentGroupModel");
     const shown = await render(
-      createElement(SubagentTray, { items: few, working: true, waiting: new Set<string>(), onOpen: () => {} }),
+      createElement(
+        SubagentHarnessContext.Provider,
+        { value: "fixture-harness" },
+        createElement(SubagentTray, { items: few, working: true, waiting: new Set<string>(), onOpen: () => {} }),
+      ),
     );
     try {
       const head = shown.root.querySelector<HTMLButtonElement>(".acpmux-running-tray__head")!;
@@ -688,7 +693,8 @@ describe("the tray", () => {
     // Header totals and elapsed time need the running state; the folded header names only the faces
     // that fit its row (HatFaces.tsx faceLayout: at most FACE_CAP wide at FACE_MIN_STEP apart, #49824).
     // More reads than that prove the component constructed hidden AgentLine elements.
-    const { faceLayout, FACE_CAP } = await import("../src/agent-session/acpmux/subagents/HatFaces");
+    const { FACE_CAP } = await import("../src/agent-session/acpmux/subagents/HatFaces");
+    const { faceLayout } = await import("../src/agent-session/acpmux/subagents/hatFacesModel");
     const faceCap = faceLayout(300, 0, FACE_CAP).shown;
     for (const item of items) {
       if (item.kind !== "agent") continue;
@@ -885,7 +891,7 @@ describe("the tray", () => {
       expect(opened).toEqual(["agent:Watcher"]);
       for (const line of lines.slice(1))
         await act(async () =>
-          // A command's detail leads with its Shell block, so its own Open in terminal is named (#53464).
+          // A command's detail is the chat's Shell block (#53464), whose own Wrap and Copy come first.
           (
             line.closest("li")!.querySelector<HTMLButtonElement>("[data-line-detail] .acpmux-running-tray__terminal") ??
             line.closest("li")!.querySelector<HTMLButtonElement>("[data-line-detail] button")!
@@ -1030,7 +1036,6 @@ describe("a tray line says what it is and what a click does", () => {
       // It expands to its tail in place; the tail's button opens its terminal.
       await act(async () => button.click());
       expect(opened).toEqual([]);
-      // The detail leads with the chat's Shell block; Open in terminal is its foot's named button (#53464).
       await act(async () =>
         line
           .closest("li")!

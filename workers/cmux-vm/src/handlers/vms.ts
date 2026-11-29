@@ -23,7 +23,7 @@ import { retireVm } from "./retire.ts";
 import { VmInstanceIdentity } from "../api/instance-identity.ts";
 import { INSTANCE_IDENTITY_SCHEME } from "../../../../libs/vm-instance-identity/src/identity.ts";
 import { name, type Named } from "@gdp-ts/core";
-import { Cause, Clock, Effect, Either, Exit, Option, Schema } from "effect";
+import { Cause, Clock, Effect, Either, Exit, FiberRef, Option, Schema } from "effect";
 import { idempotent, requestFingerprint } from "./idempotency.ts";
 import type { VmCreationProbe, RetainedVmCreation } from "../domain/vm-creation.ts";
 import { CREATE_SEND_GRACE_MS, createSendOpen, type IdempotencyProgress, type ForkCaptureProgress } from "../limits/ledger.ts";
@@ -56,6 +56,7 @@ import {
 } from "../errors.ts";
 import { newSnapshotId, newVmId, parseMeshId, parseSnapshotId, parseVmId, TenantId, type MeshId, type SnapshotId } from "../lib/ids.ts";
 import { logTimedEvent, timedPhase, type TimedPhases } from "../lib/timing.ts";
+import { UpstreamTime } from "../upstream/timing.ts";
 import { TenantLimits } from "../limits/service.ts";
 import { resolveIdleTimeout, TenantPolicy } from "../policy.ts";
 import { keyHasScope, type KeyHasScope } from "../proofs/key-has-scope.ts";
@@ -76,6 +77,9 @@ const onVm =
 /** Provider failures reading a VM: 404 means it is gone; anything else is ours. */
 const onRead = (error: UpstreamError): NotFound | ServiceUnavailable => (error.status === 404 ? vmNotFound() : unavailable(error));
 
+/** The 503's dependency name for a create the provider refused for room; read by the platform, so it never changes. */
+export const CAPACITY_FULL_DEPENDENCY = "vm-provider.capacityFull";
+
 /** Provider failures on a create. */
 const onCreate = (error: UpstreamError): BadRequest | Conflict | NotFound | QuotaExceeded | ServiceUnavailable => {
   // The key's ledger refused the create intent for good: a 503 here was retried by the platform until create_overdue
@@ -86,11 +90,13 @@ const onCreate = (error: UpstreamError): BadRequest | Conflict | NotFound | Quot
   // The provider create queue had no slot within the create's budget (limits/create-admission.ts): nothing was sent,
   // and the same key's retry is welcome. Named, so the platform's line says why instead of "(no response)".
   if (error.operation === CREATE_QUEUE_FULL) return unavailable(`vm-provider.${CREATE_QUEUE_FULL}`);
+  // The provider had no room (its start queue, its hosts or the team's network full) and made nothing: named in fixed
+  // words, so the platform can place the machine on another provider at once (src/server/cloud/vmapi/CloudProvider.ts).
+  if (error.kind === "capacity_overloaded") return unavailable(CAPACITY_FULL_DEPENDENCY);
   // The source snapshot expired upstream after it was recorded.
   if (error.status === 404) return snapshotNotFound();
   if (error.status === 400) return badRequest("The VM could not be created as asked (check its snapshot and sizes)");
   if (error.status === 409) return conflict("No capacity is available for a new VM right now; retry later");
-  if (error.kind === "capacity_overloaded") return unavailable(error);
   if (error.status === 429) return new QuotaExceeded({ message: "VM capacity is exhausted for now; retry later", retryAfterSeconds: 60, budget: "capacity" });
   return unavailable(error);
 };
@@ -688,20 +694,41 @@ const createVm = (requested: CreateVmRequest, idempotencyKey: string | undefined
  * ownMs is entry to proven ownership (scope, rate limit, ownership read); gateMs is a budgeted key's running and spend
  * check (it reads the VM and the key's live VMs only when the key sets a cap), so totalMs - startMs names its step.
  */
-/** Records ownMs: the time from the handler's entry to proven ownership, once the route is inside withOwnedVm. */
+/**
+ * Records ownMs: the time from the handler's entry to proven ownership, once the route is inside withOwnedVm. Its two
+ * halves, which withOwnedVm runs at once, go on the line too: rateMs the tenant limits object's rate spend, ownReadMs
+ * the Postgres ownership read (the request's `rate` and `read` steps). Staging 2026-11-28 18:51-19:10Z: ownMs was
+ * ~0.1 s in 12 of 19 starts and 0.9-1.7 s in 7, and the line could not say which read held it. dbConnectMs is the
+ * request's Postgres handshake up to then, which the ownership read waits for when it is the request's first query.
+ */
 const ownedAt = (phases: TimedPhases) =>
-  Effect.flatMap(Clock.currentTimeMillis, (at) => Effect.sync(() => {
+  Effect.flatMap(Clock.currentTimeMillis, (at) => Effect.flatMap(FiberRef.get(UpstreamTime), (tally) => Effect.sync(() => {
     if (typeof phases["enteredAt"] === "number") phases["ownMs"] = at - phases["enteredAt"];
-  }));
+    const steps = tally?.steps;
+    if (steps?.["rate"] !== undefined) phases["rateMs"] = Math.round(steps["rate"]);
+    if (steps?.["read"] !== undefined) phases["ownReadMs"] = Math.round(steps["read"]);
+    if (steps?.["connect"] !== undefined) phases["dbConnectMs"] = Math.round(steps["connect"]);
+  })));
+
+/**
+ * admitMs is the start's wait for a provider slot (the request's `admit` step, upstream/live.ts startVm), which startMs
+ * includes, so startMs - admitMs is the provider's own start call. Staging 2026-11-29 04:14-04:22Z: startMs was p50
+ * 2.0 s and 15-36 s in 4 of 23 starts, while the creates beside them waited 0.8-53 s for a slot in 29 of 54; the line
+ * could not say whether a start's time was that queue or the provider. Absent when the environment has no queue.
+ */
+const admitOf = Effect.map(FiberRef.get(UpstreamTime), (tally) => tally?.steps?.["admit"]);
 
 const timedStart = <A, E, R>(route: "start" | "resume", run: (phases: TimedPhases) => Effect.Effect<A, E, R>) =>
   Effect.flatMap(Clock.currentTimeMillis, (entered) => {
     const phases: TimedPhases = { enteredAt: entered };
     return run(phases).pipe(Effect.onExit((exit) => "startMs" in phases
-      ? Effect.flatMap(Clock.currentTimeMillis, (at) => logTimedEvent("vm_start", {
+      ? Effect.flatMap(Effect.zip(Clock.currentTimeMillis, admitOf), ([at, admit]) => logTimedEvent("vm_start", {
           vmId: phases["vmId"] ?? null, route, ok: Exit.isSuccess(exit), stateBefore: phases["stateBefore"] ?? null, stateAfter: phases["stateAfter"] ?? null,
           ...("readMs" in phases ? { readMs: phases["readMs"] } : {}),
           ...("ownMs" in phases ? { ownMs: phases["ownMs"] } : {}), ...("gateMs" in phases ? { gateMs: phases["gateMs"] } : {}),
+          ...("rateMs" in phases ? { rateMs: phases["rateMs"] } : {}), ...("ownReadMs" in phases ? { ownReadMs: phases["ownReadMs"] } : {}),
+          ...("dbConnectMs" in phases ? { dbConnectMs: phases["dbConnectMs"] } : {}),
+          ...(admit === undefined ? {} : { admitMs: Math.round(admit) }),
           startMs: phases["startMs"], totalMs: at - entered,
         }))
       : Effect.void));
