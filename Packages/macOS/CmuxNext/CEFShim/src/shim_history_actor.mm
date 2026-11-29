@@ -2,6 +2,8 @@
 
 #include "shim_internal.h"
 
+using namespace cmux_shim;
+
 extern "C" {
 
 int cmux_shim_tab_set_history_actor(int browser_id, int is_agent) {

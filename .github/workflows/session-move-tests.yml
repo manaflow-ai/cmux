@@ -105,7 +105,9 @@ jobs:
       - name: Build transfer_cli
         working-directory: cmux-tui
         timeout-minutes: 20
-        run: cargo test --locked -p acpmux --test transfer_cli --no-run
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test --locked -p acpmux --test transfer_cli --no-run
 
       # One build, every transfer_cli test (the move matrix, history, pause, attachments, live moves). A run past
       # 10 min is a hung test: timeout ends it, and libtest's "has been running for over 60 seconds" lines name it.
@@ -117,6 +119,7 @@ jobs:
         run: |
           set -o pipefail
           echo "Commit: $SHA" >> "$GITHUB_STEP_SUMMARY"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           rc=0
           timeout -k 30s 10m cargo test --locked -p acpmux --test transfer_cli --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/transfer_cli.log" || rc=$?
           if [[ "$rc" == 124 || "$rc" == 137 ]]; then
