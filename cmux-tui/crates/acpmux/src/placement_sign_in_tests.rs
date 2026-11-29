@@ -59,7 +59,7 @@ fn a_long_detail_is_capped() {
 fn a_peer_reading_keeps_its_sign_in_census() {
     let sign_in = census([ev("claude", MIN, Seen::SignedOut)], NOW);
     let trimmed =
-        crate::peer_health::trim(json!({"cpus": 4, "signIn": sign_in.clone(), "uptimeSecs": 9}));
+        crate::peer::health::trim(json!({"cpus": 4, "signIn": sign_in.clone(), "uptimeSecs": 9}));
     assert_eq!(trimmed, json!({"cpus": 4, "signIn": sign_in}));
     assert!(broken(&trimmed, "claude", 0).is_some());
 }
