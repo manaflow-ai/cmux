@@ -120,7 +120,9 @@ jobs:
 
       - name: Build cas-replay
         working-directory: cmux-tui
-        run: cargo build --release --locked -p cmux-cas --bin cas-replay
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo build --release --locked -p cmux-cas --bin cas-replay
 
       - name: Stage cas-replay and provenance manifest
         env:
@@ -231,7 +233,9 @@ jobs:
 
       - name: cargo test -p cmux-cas
         working-directory: cmux-tui
-        run: cargo test -p cmux-cas --locked
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test -p cmux-cas --locked
 
       - name: Download cas-replay executable from R2
         if: needs.cas_replay_build.outputs.artifact_transport == 'r2'
@@ -515,7 +519,9 @@ jobs:
       - name: Build cas-replay
         if: steps.seen.outputs.cache-hit != 'true'
         working-directory: cmux-tui
-        run: cargo build --release --locked -p cmux-cas --bin cas-replay
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo build --release --locked -p cmux-cas --bin cas-replay
 
       - name: Replay the newest published acpmux builds (A1)
         if: steps.seen.outputs.cache-hit != 'true'

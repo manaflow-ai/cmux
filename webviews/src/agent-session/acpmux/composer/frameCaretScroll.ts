@@ -23,8 +23,15 @@ export function frameCaretScroll(): Plugin {
     if (!view || view.isDestroyed) return;
     through = true;
     try {
-      // An empty transaction that asks for the scroll: ProseMirror's own path, this time let through.
-      view.dispatch(view.state.tr.scrollIntoView());
+      // ProseMirror's own scroll (the other handleScrollToSelection props still asked, a
+      // NodeSelection's rect as before), called without a transaction: an empty
+      // `tr.scrollIntoView()` dispatch ran the key's whole pipeline a second time (every plugin's
+      // apply and appendTransaction, the plugin views, the field's update listener; two
+      // whole-document walks per key in a long draft). The dispatch stays as the fallback for a
+      // ProseMirror without the method.
+      const scroll = (view as unknown as { scrollToSelection?: () => void }).scrollToSelection;
+      if (typeof scroll === "function") scroll.call(view);
+      else view.dispatch(view.state.tr.scrollIntoView());
     } finally {
       through = false;
     }
