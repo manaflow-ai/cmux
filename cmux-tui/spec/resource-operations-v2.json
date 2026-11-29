@@ -41554,6 +41554,14 @@
           "pane": "optional"
         },
         "fields": {
+          "after": {
+            "required": false,
+            "type": {
+              "kind": "selector",
+              "resource": "tab"
+            },
+            "description": "A tab of the target pane the new terminal goes right after, instead of the end of the pane's strip (tab-create-terminal-after-v1). With no pane selector it names a tab of the pane the tab lands in; a tab of another pane is refused. An agent's cmux tab create terminal or MCP tab_create_terminal with no place names its own latest tab in that pane, else the pane's selected tab."
+          },
           "created_by": {
             "required": false,
             "type": {
