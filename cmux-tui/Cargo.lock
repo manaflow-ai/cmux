@@ -66,12 +66,14 @@ dependencies = [
  "cmux-netwatch",
  "cmux-palette-ranker",
  "cmux-panic-log",
+ "cmux-place-cost",
  "cmux-pool-pod",
  "cmux-presence",
  "cmux-process",
  "cmux-relay",
  "cmux-remote",
  "cmux-remote-protocol",
+ "cmux-rollout",
  "cmux-scope",
  "cmux-sdk",
  "cmux-server",
@@ -2127,7 +2129,9 @@ dependencies = [
 name = "cmux-design-core"
 version = "0.1.0"
 dependencies = [
+ "cmux-config",
  "cmux-motion",
+ "cmux-theme-tokens",
  "serde",
  "serde_json",
 ]
@@ -2428,6 +2432,7 @@ dependencies = [
  "cmux-json",
  "cmux-link",
  "cmux-process",
+ "cmux-rollout",
  "cmux-server",
  "cmux-server-core",
  "cmux-signed-envelope",
@@ -2681,10 +2686,13 @@ dependencies = [
 name = "cmux-mobile-ffi"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "cmux-cloud-config",
  "cmux-conversation",
  "cmux-feed-push-core",
  "cmux-mobile-core",
  "cmux-rd-screen",
+ "serde",
  "serde_json",
  "uniffi",
 ]
@@ -2828,6 +2836,13 @@ dependencies = [
 
 [[package]]
 name = "cmux-phone-page"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "cmux-place-cost"
 version = "0.1.0"
 dependencies = [
  "serde_json",
@@ -3148,6 +3163,15 @@ name = "cmux-repro"
 version = "0.1.0"
 dependencies = [
  "cmux-process",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "cmux-rollout"
+version = "0.1.0"
+dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3669,6 +3693,7 @@ dependencies = [
  "cmux-remote",
  "cmux-remote-protocol",
  "cmux-repro",
+ "cmux-rollout",
  "cmux-scope",
  "cmux-sdk",
  "cmux-server",
@@ -3775,6 +3800,7 @@ dependencies = [
  "rand_core 0.6.4",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "url",
  "zeroize",
 ]
@@ -4003,6 +4029,7 @@ dependencies = [
  "cmux-remote",
  "cmux-remote-protocol",
  "cmux-repro",
+ "cmux-rollout",
  "cmux-scope",
  "cmux-sdk",
  "cmux-server",
@@ -4308,6 +4335,7 @@ dependencies = [
  "axum",
  "base64",
  "chrono",
+ "cmux-egress",
  "cmux-process",
  "cmux-scope",
  "cmux-tui-machine-protocol",
