@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation
 import Observation
 import Testing
@@ -47,16 +48,17 @@ struct LaunchSnapshotKeepsModelsTests {
     /// Calls `body` and says whether any list a window's views observe (the workspaces, each one's screens, each
     /// screen's panes, each pane's tabs) or a tab's title changed while it ran.
     private static func observedChange(_ store: DaemonStore, during body: () -> Void) -> Bool {
-        var changed = false
+        // onChange is @Sendable: a captured var cannot be mutated from it, so it counts in an atomic.
+        let changes = Atomic<Int>(0)
         withObservationTracking {
             for workspace in store.workspaces {
                 for screen in workspace.screens {
                     for pane in screen.panes { for tab in pane.tabs { _ = tab.titleText } }
                 }
             }
-        } onChange: { changed = true }
+        } onChange: { changes.wrappingAdd(1, ordering: .relaxed) }
         body()
-        return changed
+        return changes.load(ordering: .relaxed) > 0
     }
 
     @Test func aLiveTreeEqualToTheSnapshotKeepsEveryModelAndChangesNothingObserved() {
