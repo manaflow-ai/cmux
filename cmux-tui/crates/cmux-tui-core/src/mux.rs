@@ -277,9 +277,9 @@ pub use events::{
 mod notification_types;
 mod notifications;
 pub use notification_types::{
-    NOTIFICATION_DESKTOP_CAPABILITY, NOTIFICATION_REPLY_CAPABILITY, NotificationEvent,
-    NotificationPost, NotificationPoster, NotificationSource, ResourceNotification,
-    SurfaceNotification,
+    DELIVERY_REASONS, NOTIFICATION_DESKTOP_CAPABILITY, NOTIFICATION_REPLY_CAPABILITY,
+    NotificationDelivery, NotificationDesktopOutcome, NotificationEvent, NotificationPost,
+    NotificationPoster, NotificationSource, ResourceNotification, SurfaceNotification,
 };
 pub(crate) use notifications::NotificationClearScope;
 mod notification_level;
@@ -951,7 +951,7 @@ pub struct Mux {
     /// The launch snapshot file while its writer runs (`launch-snapshot-v1`).
     launch_snapshot_path: Mutex<Option<std::path::PathBuf>>,
     /// Immediate-write requests to that writer (`flush-launch-snapshot`).
-    launch_snapshot_flush: Mutex<Option<Arc<crate::server::LaunchSnapshotFlush>>>,
+    launch_snapshot_flush: Mutex<Option<Arc<crate::launch_snapshot_flush::LaunchSnapshotFlush>>>,
     /// The settings owner (the settings file), started on first use or at
     /// daemon start (mux/settings.rs).
     settings: settings::SettingsSlot,
@@ -969,7 +969,8 @@ pub struct Mux {
     pub(crate) shell_runs: crate::shell_runs::ShellRuns,
     /// The history module's session state: journal folds and revision.
     pub(crate) history: crate::history_ops::HistoryHost,
-    pub(crate) surface_operation_admission: Arc<crate::server::ServerSurfaceOperationAdmission>,
+    pub(crate) surface_operation_admission:
+        Arc<crate::worker_admission::ServerSurfaceOperationAdmission>,
     pairing: PairingBroker,
     #[cfg(test)]
     test_surface_runtime: bool,
