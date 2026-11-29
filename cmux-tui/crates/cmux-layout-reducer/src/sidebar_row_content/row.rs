@@ -307,13 +307,8 @@ fn layout_text(token: &str, facts: &Facts, limit: usize) -> Option<String> {
         "pullRequest" => non_empty(facts.pull_request.as_deref()),
         "log" => non_empty(facts.log.as_deref()),
         "agentStatus" => {
-            let entries: Vec<&str> = facts
-                .entries
-                .iter()
-                .flatten()
-                .take(limit)
-                .map(String::as_str)
-                .collect();
+            let entries: Vec<&str> =
+                facts.entries.iter().flatten().take(limit).map(String::as_str).collect();
             if entries.is_empty() {
                 non_empty(facts.status.as_deref())
             } else {

@@ -191,7 +191,9 @@ impl Swipe {
 
     /// The gesture so far can no longer turn horizontal (`isVertical`).
     pub fn is_vertical(&self) -> bool {
-        self.active && self.dy.abs() * 2.0 >= self.dx.abs() && self.dx.abs().max(self.dy.abs()) > 4.0
+        self.active
+            && self.dy.abs() * 2.0 >= self.dx.abs()
+            && self.dx.abs().max(self.dy.abs()) > 4.0
     }
 
     /// Feeds one scroll event: -1 (previous) or 1 (next) once per qualifying gesture (`feed`).

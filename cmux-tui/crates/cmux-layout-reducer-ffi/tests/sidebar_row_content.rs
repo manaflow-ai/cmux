@@ -34,7 +34,10 @@ fn a_row_title_crosses_the_abi() {
         "op": "row_title", "mode": "breadcrumb", "title": "Sidebar breadcrumb",
         "tabs": [{ "id": "a", "title": "zsh" }], "focused": "a",
     }));
-    assert_eq!(reply, json!({ "title": "Sidebar breadcrumb › zsh", "spoken": "Sidebar breadcrumb › zsh" }));
+    assert_eq!(
+        reply,
+        json!({ "title": "Sidebar breadcrumb › zsh", "spoken": "Sidebar breadcrumb › zsh" })
+    );
 }
 
 #[test]

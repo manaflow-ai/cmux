@@ -101,7 +101,11 @@ fn by_default_a_row_is_working_ready_or_needs_you() {
     let cases: Vec<(State, Unread, Vec<State>)> = vec![
         (State::Idle, Unread::None, vec![]),
         (WORKING, Unread::None, vec![WORKING]),
-        (State::Working { progress: Some(0.4) }, Unread::None, vec![State::Working { progress: Some(0.4) }]),
+        (
+            State::Working { progress: Some(0.4) },
+            Unread::None,
+            vec![State::Working { progress: Some(0.4) }],
+        ),
         (State::Busy { progress: None }, Unread::None, vec![State::Busy { progress: None }]),
         (WAITING, Unread::None, vec![WAITING]),
         (waiting(BlockedKind::Question), Unread::None, vec![WAITING]),
@@ -116,7 +120,11 @@ fn by_default_a_row_is_working_ready_or_needs_you() {
         (WORKING, Unread::Dot, vec![State::Success]),
     ];
     for (activity, unread, simple) in cases {
-        assert_eq!(badges::badges(unread, activity, false).items, simple, "{activity:?} {unread:?}");
+        assert_eq!(
+            badges::badges(unread, activity, false).items,
+            simple,
+            "{activity:?} {unread:?}"
+        );
     }
 }
 
@@ -143,7 +151,10 @@ fn badges_cross_the_wire() {
     }))
     .unwrap();
     let reply = respond(request);
-    assert_eq!(reply["items"], json!([{ "state": "waiting", "kind": "permission" }, { "state": "success" }]));
+    assert_eq!(
+        reply["items"],
+        json!([{ "state": "waiting", "kind": "permission" }, { "state": "success" }])
+    );
 }
 
 #[test]
@@ -284,8 +295,14 @@ fn rows_carry_only_chips_that_ask_for_the_person() {
 fn a_local_session_label_repeating_the_title_is_dropped() {
     use row::non_redundant_detail as detail;
     assert_eq!(detail(Some("local · demo-session"), "demo-session"), None);
-    assert_eq!(detail(Some("build-mac · demo-session"), "demo-session").as_deref(), Some("build-mac · demo-session"));
-    assert_eq!(detail(Some("local · ~/work/demo"), "demo-session").as_deref(), Some("local · ~/work/demo"));
+    assert_eq!(
+        detail(Some("build-mac · demo-session"), "demo-session").as_deref(),
+        Some("build-mac · demo-session")
+    );
+    assert_eq!(
+        detail(Some("local · ~/work/demo"), "demo-session").as_deref(),
+        Some("local · ~/work/demo")
+    );
     assert_eq!(detail(Some("local · Waiting"), "demo-session").as_deref(), Some("local · Waiting"));
     assert_eq!(detail(Some(""), "x"), None);
     assert!(row::same_title(" Café ", "cafe"));
@@ -339,7 +356,10 @@ fn a_one_line_status_moves_to_the_names_line() {
     };
     let r = row::row(&two);
     assert_eq!(r.trailing_status, None);
-    assert_eq!(r.status, Some(row::StatusBlock { entries: true, log: false, progress_label: false }));
+    assert_eq!(
+        r.status,
+        Some(row::StatusBlock { entries: true, log: false, progress_label: false })
+    );
 }
 
 #[test]
@@ -387,8 +407,16 @@ fn an_expanded_row_falls_back_through_its_facts() {
 #[test]
 fn a_template_row_words_its_tokens() {
     let request = row::LayoutRequest {
-        facts: row::Facts { tab_count: 3, entries: Some(strings(&["a", "b", "c", "d"])), ..facts() },
-        lines: vec![strings(&["name", "branch"]), strings(&["agentStatus", "tabCount"]), strings(&["nope"])],
+        facts: row::Facts {
+            tab_count: 3,
+            entries: Some(strings(&["a", "b", "c", "d"])),
+            ..facts()
+        },
+        lines: vec![
+            strings(&["name", "branch"]),
+            strings(&["agentStatus", "tabCount"]),
+            strings(&["nope"]),
+        ],
         entry_limit: 3,
         ..row::LayoutRequest::default()
     };

@@ -79,8 +79,7 @@ pub fn row_title(request: &TitleRequest) -> String {
     if request.mode == Mode::Workspace {
         return title.to_owned();
     }
-    let focused =
-        request.focused.as_deref().and_then(|id| tabs.iter().find(|tab| tab.id == id));
+    let focused = request.focused.as_deref().and_then(|id| tabs.iter().find(|tab| tab.id == id));
     let tab_title = focused.and_then(|tab| named(&tab.title)).filter(|name| !same(name, title));
     match request.mode {
         Mode::Workspace => title.to_owned(),
