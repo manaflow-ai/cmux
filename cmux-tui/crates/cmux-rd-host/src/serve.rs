@@ -9,7 +9,8 @@
 //!    "stun":["host:port",..],"display":"main","max_fps":60,"max_width":null,
 //!    "max_kbps":null,"cursor":null (the viewer's Customize wishes, src/serve_wish.rs),
 //!    "window":null (or a window id from the `windows` line: share that one window),
-//!    "capture":"x11"|"portal" (Linux, optional)}
+//!    "capture":"x11"|"portal" (Linux, optional),
+//!    "raise_refresh":false (macOS: the display's fastest refresh while sharing, opt-in)}
 //! On Linux the display is the session's X display (`--display`, else `$DISPLAY`, else
 //! `:0`; `--xauthority` or `XAUTHORITY` for its cookie) and the capture backend is
 //! `capture_backend::CaptureBackend` (`--capture`, else portal in a Wayland session).
@@ -97,6 +98,11 @@ struct Setup {
     /// The profile the viewer asks for (`standard` or `ultra`, the person's choice).
     #[serde(default)]
     encode_profile: Option<String>,
+    /// macOS: the person sharing asked for the display's fastest refresh while sharing (default
+    /// off). The window server shows a commit about one refresh late, so key to screen halves at
+    /// 120 Hz; the mode is this process's only and goes back when it exits.
+    #[serde(default)]
+    raise_refresh: bool,
 }
 
 /// The session's profile: the viewer's choice, else `--encode-profile`, else standard. A
@@ -373,6 +379,8 @@ pub fn run(opts: &Opts) -> Res<()> {
     io::stdin().lock().read_line(&mut first)?;
     let setup: Setup = serde_json::from_str(&first).map_err(|e| format!("setup line: {e}"))?;
     let peer_key = unhex32(&setup.peer_key).ok_or("peer_key must be 64 hex characters")?;
+    #[cfg(target_os = "macos")]
+    crate::mac::capture::set_raise_refresh(setup.raise_refresh);
     let (stun, stun_later) = crate::carrier::stun_servers(&setup.stun, setup.relay_only);
     // Linux: the X cookie (`--xauthority`, else the session's XAUTHORITY, which x11rb reads),
     // the capture backend and the display, before any X connection.
