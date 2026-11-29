@@ -126,16 +126,16 @@ public final class AutoArchiveCoordinator {
     /// group), last used first: the Archived page's rows.
     public func archivedWorkspaces() -> [AutoArchivePlanner.Candidate] {
         guard let store = activeStore() else { return [] }
-        let records = store.records
-        return host.autoArchiveCandidates().compactMap { candidate in
-            let under = groups(of: candidate.item, in: records).contains { records.isArchived(item: $0) }
-            guard records.isArchived(item: candidate.item) || under else { return nil }
-            var row = candidate
-            row.archived = true
-            row.lastActive = [candidate.lastActive, ledger.lastSeen(candidate.workspace)].compactMap { $0 }.max()
-            return row
+        let candidates = host.autoArchiveCandidates()
+        var request = RustArchiveMarks.Request("archived", store.records)
+        request.used = candidates.map { .init(item: $0.item, last_active: $0.lastActive?.timeIntervalSinceReferenceDate,
+                                              seen: ledger.lastSeen($0.workspace)?.timeIntervalSinceReferenceDate) }
+        return (RustArchiveMarks.call(request)?.rows ?? []).map { row in
+            var candidate = candidates[row.index]
+            candidate.archived = true
+            candidate.lastActive = row.last_active.map(Date.init(timeIntervalSinceReferenceDate:))
+            return candidate
         }
-        .sorted { ($0.lastActive ?? .distantPast) > ($1.lastActive ?? .distantPast) }
     }
 
     /// Runs the background pass now (tests, and the deadline).
@@ -170,15 +170,13 @@ public final class AutoArchiveCoordinator {
             if let rule = item.autoArchive { rules[item.id] = rule }
         }
         var candidates = host.autoArchiveCandidates()
+        var request = RustArchiveMarks.Request("marks", records)
+        (request.candidates, request.shown) = (candidates.map(RustArchiveMarks.Candidate.init), shown.sorted())
         var seen: [String: Date] = [:]
-        for index in candidates.indices {
-            var candidate = candidates[index]
-            seen[candidate.workspace] = ledger.lastSeen(candidate.workspace)
-            candidate.shown = candidate.shown || shown.contains(candidate.workspace)
-            candidate.archived = candidate.archived || records.isArchived(item: candidate.item)
-            candidate.pinned = candidate.pinned || records.isPinned(item: candidate.item)
-            candidate.groups = groups(of: candidate.item, in: records)
-            candidates[index] = candidate
+        for candidate in candidates { seen[candidate.workspace] = ledger.lastSeen(candidate.workspace) }
+        for (index, mark) in zip(candidates.indices, RustArchiveMarks.call(request)?.marks ?? []) {
+            (candidates[index].shown, candidates[index].archived, candidates[index].pinned, candidates[index].groups) =
+                (mark.shown, mark.archived, mark.pinned, mark.groups)
         }
         let snoozedUntil = ledger.snoozedUntil.map(Date.init(timeIntervalSince1970:))
         let plan = planner.plan(candidates, seen: seen, rules: rules, policy: host.autoArchivePolicy(), trigger: trigger,
@@ -188,17 +186,6 @@ public final class AutoArchiveCoordinator {
         if !plan.firstSight.isEmpty { markDirty() }
         if !plan.snoozed { ledger.keep(only: Set(candidates.map(\.workspace)), items: Set(records.items.keys)) }
         return plan
-    }
-
-    /// The group items above `item`, nearest first (bounded by the document's nesting limit).
-    private func groups(of item: String, in records: SidebarDocRecords) -> [String] {
-        var out: [String] = []
-        var parent = records.items[item]?.parent
-        while let id = parent, out.count < 16, !out.contains(id) {
-            out.append(id)
-            parent = records.items[id]?.parent
-        }
-        return out
     }
 
     // MARK: - Act
@@ -220,11 +207,9 @@ public final class AutoArchiveCoordinator {
     /// and not archived yet, by itself or under an archived group.
     public func archivableItems(workspaces: [String]) -> [String] {
         guard let records = activeStore()?.records else { return [] }
-        var seen = Set<String>()
-        return workspaces.compactMap { host.autoArchiveItem(workspace: $0) }.filter { item in
-            records.items[item] != nil && seen.insert(item).inserted && !records.isPinned(item: item) && !records.isArchived(item: item)
-                && !groups(of: item, in: records).contains { records.isArchived(item: $0) }
-        }
+        var request = RustArchiveMarks.Request("archivable", records)
+        request.items = workspaces.map { host.autoArchiveItem(workspace: $0) }
+        return RustArchiveMarks.call(request)?.archivable ?? []
     }
 
     /// Archives `workspaces` a person named (the bulk archive rows): their ``archivableItems(workspaces:)``
