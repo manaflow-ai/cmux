@@ -18286,7 +18286,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : false,
+      "default" : true,
       "default_label" : null,
       "group" : {
         "key" : "settings.group.cloudWorkspaces",
@@ -18294,7 +18294,7 @@
       },
       "help" : {
         "key" : "settings.cloud.useMyGitHubLogin.help",
-        "text" : "Cloud machines use the cmux GitHub App by default. Turn this on to share this Mac’s personal GitHub CLI login with machines you start. To remove a shared login, run cmux github login forget on that machine."
+        "text" : "Cloud machines you start use this Mac’s GitHub CLI login for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine."
       },
       "kept_on_reset_all" : false,
       "key" : "cloud.useMyGitHubLogin",

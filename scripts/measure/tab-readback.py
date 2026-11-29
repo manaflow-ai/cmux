@@ -349,10 +349,13 @@ def main() -> int:
     if not sock:
         receipt["error"] = "the copy's control socket never answered"
     else:
-        time.sleep(4)
-        if not ax_elements(pid):
+        # A loaded Mac can take longer than a few seconds to give the copy's first window a tree, so read
+        # until one comes back (45 s) instead of once at 4 s; an empty tree after that is the rig, and the
+        # receipt keeps the driver's raw replies so the red says whether it erred or saw no window.
+        if not lkr.wait_for(lambda: ax_elements(pid), 45, step=3):
             # An empty tree is the rig (cua-driver grant, memory pressure), not the app: say so, exit 3.
             receipt["error"] = "rig: cua-driver read no accessibility elements from the copy's windows"
+            receipt["raw_if_empty"] = list(AX_EMPTY_RAW)
             lkr.say("TRB FAIL rig: " + receipt["error"])
             (out / "result.json").write_text(json.dumps(receipt, indent=2))
             return 3
