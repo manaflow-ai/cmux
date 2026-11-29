@@ -1050,6 +1050,9 @@
       "/session/tags/*": {
         "ty": "string"
       },
+      "/session/taint": {
+        "ty": "string"
+      },
       "/session/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -1354,6 +1357,11 @@
       },
       "/session/usageStats/tokensByModelPreviousUtcHour/*": {
         "ty": "uint64"
+      },
+      "/session/usageStats/unknownWhy": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
       },
       "/session/usageStats/updatedAt": {
         "ty": "uint64",
@@ -25340,6 +25348,9 @@
       "/data/session/tags/*": {
         "ty": "string"
       },
+      "/data/session/taint": {
+        "ty": "string"
+      },
       "/data/session/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -25647,6 +25658,11 @@
       },
       "/data/session/usageStats/tokensByModelPreviousUtcHour/*": {
         "ty": "uint64"
+      },
+      "/data/session/usageStats/unknownWhy": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
       },
       "/data/session/usageStats/updatedAt": {
         "ty": "uint64",
@@ -27014,6 +27030,9 @@
       "/data/sessions/*/tags/*": {
         "ty": "string"
       },
+      "/data/sessions/*/taint": {
+        "ty": "string"
+      },
       "/data/sessions/*/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -27318,6 +27337,11 @@
       },
       "/data/sessions/*/usageStats/tokensByModelPreviousUtcHour/*": {
         "ty": "uint64"
+      },
+      "/data/sessions/*/usageStats/unknownWhy": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
       },
       "/data/sessions/*/usageStats/updatedAt": {
         "ty": "uint64",
@@ -28328,6 +28352,9 @@
       "/data/sessions/*/tags/*": {
         "ty": "string"
       },
+      "/data/sessions/*/taint": {
+        "ty": "string"
+      },
       "/data/sessions/*/timeBreakdown": {
         "ty": "object",
         "nullable": true
@@ -28632,6 +28659,11 @@
       },
       "/data/sessions/*/usageStats/tokensByModelPreviousUtcHour/*": {
         "ty": "uint64"
+      },
+      "/data/sessions/*/usageStats/unknownWhy": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
       },
       "/data/sessions/*/usageStats/updatedAt": {
         "ty": "uint64",
