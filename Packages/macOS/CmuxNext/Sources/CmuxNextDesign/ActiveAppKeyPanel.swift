@@ -81,3 +81,14 @@ open class ActiveAppKeyPanel: NSPanel {
         }
     }
 }
+
+public extension NSApplication {
+    /// The visible panels a deactivation hides: `hidesOnDeactivate` ones and every `ActiveAppKeyPanel` with
+    /// `hidesWithApp` (in a no-activate run those keep `hidesOnDeactivate` off, cmux#67976). `debug.app_activation`
+    /// orders these out and back as a real Cmd-Tab away and back does.
+    var visiblePanelsThatHideWithTheApp: [NSWindow] {
+        windows.filter {
+            $0.isVisible && (($0 as? NSPanel)?.hidesOnDeactivate == true || ($0 as? ActiveAppKeyPanel)?.hidesWithApp == true)
+        }
+    }
+}
