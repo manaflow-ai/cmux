@@ -169,7 +169,12 @@ final class TerminalChatFaceRelaunchUITests: XCTestCase {
         let field = app.textViews["chat.composer.field"].firstMatch
         if !field.waitForExistence(timeout: 5) {
             XCTAssertTrue(bar.waitForExistence(timeout: 15), "the Chat face shows a composer\n\(app.debugDescription)")
-            bar.tap()
+            // On the Chat face a status-bar tap can leave the page menu open (step 12's screenshot,
+            // run 4a32a3ce): the first tap on the capsule then only closes the menu. Tap again.
+            for _ in 0..<3 where !field.exists {
+                if bar.exists { bar.tap() }
+                _ = field.waitForExistence(timeout: 4)
+            }
         }
         XCTAssertTrue(field.waitForExistence(timeout: 10), "the composer opens\n\(app.debugDescription)")
         attach(app, "13-chat-face-composer")
