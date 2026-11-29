@@ -2143,3 +2143,21 @@ async fn byo_endpoint_preflight_checks_typed_models_before_the_profile_is_saved(
     assert_eq!(headers.lock().unwrap().len(), 2);
     assert_eq!(draft.models, ["served-b"]);
 }
+
+/// Seeded secret on the wire (cmux_egress::capture) through [`check_cloudflare`]: the gateway
+/// key rides only in the `cf-aig-authorization` header of the one hello, never in the URL or
+/// body. tests/egress_seeded.json names this test for `acpmux::byo_endpoint`.
+#[tokio::test]
+async fn seeded_cloudflare_key_rides_only_in_the_gateway_header() {
+    cmux_egress::capture::install().unwrap();
+    let key = "SEEDbyoCloudflareKey-6e0b";
+    let base =
+        "https://gateway.ai.cloudflare.com/v1/0123456789abcdef0123456789abcdef/default/compat";
+    let _ = check_cloudflare(base, "workers-ai/@cf/meta/model", key).await;
+    assert_eq!(
+        cmux_egress::capture::leaks(key),
+        ["gateway.ai.cloudflare.com POST \
+             /v1/0123456789abcdef0123456789abcdef/default/compat/chat/completions: \
+             header cf-aig-authorization"],
+    );
+}

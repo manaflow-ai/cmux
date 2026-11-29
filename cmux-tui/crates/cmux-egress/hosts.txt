@@ -329,6 +329,11 @@ fonts.gstatic.com
 # when: when a Homebrew-installed cmux CLI checks for a newer version
 # off: no setting yet
 formulae.brew.sh
+# the Cloudflare AI Gateway, when you add it as a custom endpoint
+# sends: your gateway key and a one-token hello to the model you picked, to check the connection
+# when: when you save or check a Cloudflare AI Gateway endpoint
+# off: remove the endpoint in Settings > Models
+gateway.ai.cloudflare.com
 # the Google AI API, when you give an agent a Google AI API key
 # sends: your prompts, the files and output the agent sends, and your Google AI key
 # when: when an agent uses your Google AI key or sign-in

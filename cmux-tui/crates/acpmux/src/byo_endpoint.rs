@@ -833,7 +833,7 @@ fn certificate_error(error: &reqwest::Error) -> bool {
 /// using the same authorization header and a one-token hello.
 pub(crate) async fn check_cloudflare(base: &str, model: &str, key: &str) -> Result<(), String> {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let client = reqwest::Client::builder()
+    let client = cmux_egress::client_builder("acpmux::byo_endpoint")
         .timeout(FETCH_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .build()

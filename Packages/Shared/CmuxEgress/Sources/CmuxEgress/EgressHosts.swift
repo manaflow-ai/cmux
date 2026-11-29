@@ -67,6 +67,7 @@ enum EgressHosts {
         "fonts.googleapis.com",
         "fonts.gstatic.com",
         "formulae.brew.sh",
+        "gateway.ai.cloudflare.com",
         "generativelanguage.googleapis.com",
         "geocoding-api.open-meteo.com",
         "github.com",
