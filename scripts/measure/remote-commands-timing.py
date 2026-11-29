@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+"""Seconds from viewing a machine to a command's output, through Screen Sharing's More menu (cmux#67638).
+
+Leo, 2026-11-29: "oh and we should be able to just send commands to the remote machine by default, mac or
+linux or windows". Run by .github/workflows/screen-share-remote-commands-timing.yml's viewer job on an
+ephemeral macOS VM, against a tagged DEV app of the commit under test that `reload.sh --auth-profile agent
+--credentials-file FILE` built (the staging agent account, read by the app at launch, never here).
+
+  remote-commands-timing.py --app APP --tag TAG --target NAME --ssax DRIVER --runs 5 --out DIR
+                            [--wait-online-s 900] [--done-command]
+
+1. Launch the app on its own socket, signed in (cloud-chat-proof.py's launch: `open -W -g -n` with
+   CMUX_NEXT_SOCKET_PATH, CMUX_AUTH_CREDENTIALS_FILE and CMUX_DEV_AUTH_PROFILE=agent through --env).
+2. Wait for TARGET (a machine joined to the same account by the workflow's other job) to be listed online.
+3. Open it in Full Control (`cmux tab new-mac-screen --device TARGET --scope full --autoconnect`) and wait
+   for the viewer's More button (`macScreen.more`): viewing.
+4. Run Command, RUNS times: t0 is the click on More; then More › Run Command on TARGET… (an AX press),
+   the command typed into the cmux dialog and Run pressed (`debug.dialog`, the same center path a click
+   takes); t1 is the moment the new terminal on TARGET shows the command's output
+   (`cmux terminal ID screen wait --pattern`). The command prints a marker only its output can contain.
+5. Open Terminal, RUNS times: t0 the click on More; t1 the new terminal's first prompt.
+6. With --done-command, one last Run Command touches the target's done marker, so its hold ends at once.
+Each opened workspace is closed after its sample. Writes DIR/results.json and DIR/summary.md (p50/p95 per
+action, every sample's seconds and what stopped a failed one). Prints nothing secret: no address, no token.
+Exit 0 when every sample passed, 1 when any failed, 2 for a refused invocation, 3 when setup failed.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import plistlib
+import re
+import statistics
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "cmux-next"))
+from app_launch_env import launch_env  # noqa: E402  (cloud-chat-proof.py's launch environment)
+
+NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
+RUN_DIALOG = "cmux.dialog.macScreen.runCommand"
+REFUSED_DIALOG = "cmux.dialog.viewedTerminal.refused"
+
+
+def parse() -> argparse.Namespace:
+    p = argparse.ArgumentParser()
+    p.add_argument("--app", required=True)
+    p.add_argument("--tag", required=True)
+    p.add_argument("--target", required=True, help="the joined machine's name, as `cmux device list` shows it")
+    p.add_argument("--ssax", required=True, help="scripts/measure/screen-share-ax-walk.swift, compiled")
+    p.add_argument("--runs", type=int, default=5)
+    p.add_argument("--out", required=True)
+    p.add_argument("--wait-online-s", type=int, default=900)
+    p.add_argument("--done-command", action="store_true")
+    a = p.parse_args()
+    if not NAME.match(a.target) or not NAME.match(a.tag) or not 1 <= a.runs <= 20:
+        print("refused: --target and --tag are plain names, --runs 1..20", file=sys.stderr)
+        sys.exit(2)
+    return a
+
+
+ARGS = parse()
+OUT = Path(ARGS.out)
+OUT.mkdir(parents=True, exist_ok=True)
+APP = str(Path(ARGS.app).resolve())
+CLI = str(Path(APP, "Contents", "Resources", "bin", "cmux"))
+SOCKET = f"/tmp/cmux-debug-{ARGS.tag}.sock"
+ENV = {**os.environ, "CMUX_SOCKET_PATH": SOCKET, "CMUX_NEXT_SOCKET_PATH": SOCKET}
+with open(Path(APP, "Contents", "Info.plist"), "rb") as handle:
+    BUNDLE = plistlib.load(handle)["CFBundleIdentifier"]
+LOG = open(OUT / "driver.log", "a", encoding="utf-8")
+RESULTS: dict = {"target": ARGS.target, "runs": ARGS.runs, "bundle": BUNDLE, "steps": [], "samples": []}
+
+
+def say(line: str) -> None:
+    stamp = time.strftime("%H:%M:%S", time.gmtime())
+    print(f"RCT {line}", flush=True)
+    LOG.write(f"{stamp} {line}\n")
+    LOG.flush()
+
+
+def run(argv: list[str], timeout: float = 60) -> tuple[int, str, str]:
+    try:
+        done = subprocess.run(argv, env=ENV, capture_output=True, text=True, timeout=timeout)
+        LOG.write(f"$ {' '.join(argv[:6])} -> {done.returncode}\n{done.stdout[-2000:]}{done.stderr[-1000:]}\n")
+        return done.returncode, done.stdout, done.stderr
+    except subprocess.TimeoutExpired:
+        return 124, "", f"timed out after {timeout}s"
+
+
+def cmux(*words: str, timeout: float = 60) -> tuple[int, str, str]:
+    return run([CLI, *words], timeout)
+
+
+def ssax(*words: str, timeout: float = 30) -> tuple[int, str, str]:
+    return run([ARGS.ssax, BUNDLE, *words], timeout)
+
+
+def as_json(text: str):
+    for line in reversed(text.strip().splitlines()):
+        try:
+            return json.loads(line)
+        except ValueError:
+            continue
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
+
+
+def call(method: str, params: dict, timeout: float = 30):
+    code, out, _ = cmux("app", "call", method, json.dumps(params), timeout=timeout)
+    return as_json(out) if code == 0 else None
+
+
+def step(name: str, ok: bool, **extra) -> None:
+    RESULTS["steps"].append({"step": name, "ok": ok, **extra})
+    say(f"step {name} {'ok' if ok else 'FAIL'} {json.dumps(extra, sort_keys=True)[:300]}")
+
+
+def finish(code: int) -> None:
+    RESULTS["summary"] = summarize()
+    (OUT / "results.json").write_text(json.dumps(RESULTS, indent=2, sort_keys=True))
+    (OUT / "summary.md").write_text(markdown())
+    # Sign the staging account out of this app before it quits (the workflow's cleanup asks for it).
+    code_out, _, _ = cmux("app", "call", "action.run",
+                          json.dumps({"action": "palette.auth.signOut", "args": {}, "origin": "script"}), timeout=60)
+    say(f"sign out: {'ok' if code_out == 0 else f'exit {code_out}'}")
+    cmux("app", "call", "debug.quit", "{}", timeout=20)
+    sys.exit(code)
+
+
+def terminals() -> set[str]:
+    code, out, _ = cmux("terminal", "list", "--json", timeout=30)
+    rows = as_json(out) if code == 0 else None
+    return {row["id"] for row in rows or [] if isinstance(row, dict) and isinstance(row.get("id"), str)}
+
+
+def new_terminal(before: set[str], deadline: float) -> str | None:
+    while time.monotonic() < deadline:
+        fresh = sorted(terminals() - before)
+        if fresh:
+            return fresh[0]
+        time.sleep(0.1)
+    return None
+
+
+def dialogs() -> list[dict]:
+    value = call("debug.dialog", {})
+    rows = value.get("dialogs") if isinstance(value, dict) else value
+    return [row for row in rows or [] if isinstance(row, dict)]
+
+
+def wait_dialog(identifier: str, deadline: float) -> dict | None:
+    while time.monotonic() < deadline:
+        for row in dialogs():
+            if identifier in (row.get("identifier"), row.get("id")):
+                return row
+        time.sleep(0.05)
+    return None
+
+
+def refused() -> str | None:
+    for row in dialogs():
+        if REFUSED_DIALOG in (row.get("identifier"), row.get("id")):
+            lines = row.get("lines") or []
+            call("debug.dialog", {"id": row.get("id"), "press": "ok"})
+            return " ".join(str(x) for x in lines)[:240]
+    return None
+
+
+def open_menu_item(label: str) -> str | None:
+    """Click More, then press LABEL in its menu. None when done, else what stopped it."""
+    code, _, err = ssax("click", "macScreen.more")
+    if code != 0:
+        return f"click More: {err.strip()[:160]}"
+    for _ in range(40):
+        code, _, err = ssax("menuitem", label, timeout=10)
+        if code == 0:
+            return None
+        time.sleep(0.05)
+    ssax("key", "escape")
+    return f"menu item {label!r}: {err.strip()[:160]}"
+
+
+def close_workspace_of(terminal: str) -> None:
+    # The opened workspace's one tab (`terminal show` names the tab, not the workspace); closing it ends the
+    # remote terminal, so the next sample starts from the viewer alone.
+    code, out, _ = cmux("terminal", terminal, "show", "--json", timeout=20)
+    tab = (as_json(out) or {}).get("tab_id") if code == 0 else None
+    if isinstance(tab, str) and tab:
+        cmux("tab", tab, "close", timeout=20)
+    else:
+        cmux("terminal", terminal, "close", timeout=20)
+
+
+def sample_run(i: int) -> dict:
+    marker = f"RCT-{i}-done"
+    # printf's format and argument hold the marker in two parts, so only the output line matches the pattern.
+    line = f"printf 'RCT%s\\n' '-{i}-done'; echo {i} >> \"$HOME/.remote-commands-timing-marks\""
+    before = terminals()
+    t0 = time.monotonic()
+    stop = open_menu_item(f"Run Command on {ARGS.target}…")
+    if stop:
+        return {"action": "run_command", "i": i, "ok": False, "stop": stop}
+    dialog = wait_dialog(RUN_DIALOG, t0 + 15)
+    if not dialog:
+        return {"action": "run_command", "i": i, "ok": False, "stop": "no Run Command dialog"}
+    t_dialog = time.monotonic()
+    call("debug.dialog", {"id": dialog.get("id"), "set": {"command": line}})
+    call("debug.dialog", {"id": dialog.get("id"), "press": "run"})
+    t_typed = time.monotonic()
+    terminal = new_terminal(before, t0 + 90)
+    if not terminal:
+        why = refused() or "no new terminal within 90 s"
+        return {"action": "run_command", "i": i, "ok": False, "stop": why}
+    t_terminal = time.monotonic()
+    code, _, err = cmux("terminal", terminal, "screen", "wait", "--pattern", re.escape(marker), "--timeout-ms", "60000",
+                        timeout=75)
+    t1 = time.monotonic()
+    close_workspace_of(terminal)
+    if code != 0:
+        return {"action": "run_command", "i": i, "ok": False, "stop": f"no output: {err.strip()[:160]}"}
+    return {"action": "run_command", "i": i, "ok": True, "seconds": round(t1 - t0, 3),
+            "menu_to_dialog_s": round(t_dialog - t0, 3), "typed_to_terminal_s": round(t_terminal - t_typed, 3),
+            "terminal_to_output_s": round(t1 - t_terminal, 3)}
+
+
+def sample_open(i: int) -> dict:
+    before = terminals()
+    t0 = time.monotonic()
+    stop = open_menu_item(f"Open Terminal on {ARGS.target}")
+    if stop:
+        return {"action": "open_terminal", "i": i, "ok": False, "stop": stop}
+    terminal = new_terminal(before, t0 + 90)
+    if not terminal:
+        return {"action": "open_terminal", "i": i, "ok": False, "stop": refused() or "no new terminal within 90 s"}
+    t_terminal = time.monotonic()
+    code, _, err = cmux("terminal", terminal, "wait", "--until", "prompt", "--timeout", "60s", timeout=75)
+    t1 = time.monotonic()
+    close_workspace_of(terminal)
+    if code != 0:
+        return {"action": "open_terminal", "i": i, "ok": False, "stop": f"no prompt: {err.strip()[:160]}"}
+    return {"action": "open_terminal", "i": i, "ok": True, "seconds": round(t1 - t0, 3),
+            "menu_to_terminal_s": round(t_terminal - t0, 3), "terminal_to_prompt_s": round(t1 - t_terminal, 3)}
+
+
+def pct(values: list[float], q: float) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    # Nearest rank: p95 of 5 samples is the slowest one.
+    return ordered[min(len(ordered) - 1, max(0, int(-(-q * len(ordered) // 1)) - 1))]
+
+
+def summarize() -> dict:
+    out = {}
+    for action in ("run_command", "open_terminal"):
+        rows = [s for s in RESULTS["samples"] if s["action"] == action]
+        ok = [s["seconds"] for s in rows if s.get("ok")]
+        out[action] = {"samples": len(rows), "passed": len(ok), "p50_s": round(statistics.median(ok), 3) if ok else None,
+                       "p95_s": pct(ok, 0.95), "min_s": min(ok) if ok else None, "max_s": max(ok) if ok else None}
+    return out
+
+
+def markdown() -> str:
+    s = summarize()
+    lines = [f"### Viewing {ARGS.target} to command output (More menu, Full Control, cmux#67638)", "",
+             "| Action | Passed | p50 s | p95 s | min s | max s |", "|---|---|---|---|---|---|"]
+    for action, label in (("run_command", "Run Command → output"), ("open_terminal", "Open Terminal → prompt")):
+        r = s[action]
+        lines.append(f"| {label} | {r['passed']}/{r['samples']} | {r['p50_s']} | {r['p95_s']} | {r['min_s']} | {r['max_s']} |")
+    lines += ["", "Each sample starts at the click on More and stops when the new terminal on that machine shows the "
+              "command's output (Run Command) or its first prompt (Open Terminal)."]
+    stops = [f"- {x['action']} #{x['i']}: {x['stop']}" for x in RESULTS["samples"] if not x.get("ok")]
+    if stops:
+        lines += ["", "Failed samples:", *stops]
+    if RESULTS.get("viewing_s") is not None:
+        lines += ["", f"Open in Full Control to the viewer's toolbar: {RESULTS['viewing_s']} s."]
+    return "\n".join(lines) + "\n"
+
+
+# 1. Launch, signed in.
+creds = os.environ.get("RCT_CREDENTIALS_FILE", "")
+launch = ["/usr/bin/open", "-W", "-g", "-n", "--env", f"CMUX_NEXT_SOCKET_PATH={SOCKET}",
+          "--env", "CMUX_NEXT_ALLOW_SECOND_INSTANCE=1"]
+if creds:
+    launch += ["--env", f"CMUX_AUTH_CREDENTIALS_FILE={creds}", "--env", "CMUX_DEV_AUTH_PROFILE=agent",
+               "--env", "CMUX_DEV_AUTH_REPLACE_SESSION=1"]
+launch += ["--stdout", str(OUT / "app.stdout"), "--stderr", str(OUT / "app.stderr"), APP, "--args", "--skip-onboarding"]
+subprocess.Popen(launch, env=launch_env(ENV), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+deadline = time.monotonic() + 240
+while time.monotonic() < deadline:
+    code, out, _ = cmux("app", "identify", "--json", timeout=15)
+    if code == 0 and (as_json(out) or {}).get("pid"):
+        break
+    time.sleep(2)
+else:
+    step("launch", False, why="the app never answered on its socket in 240 s")
+    finish(3)
+step("launch", True)
+code, out, err = ssax("trusted")
+if code != 0:
+    step("accessibility", False, why="the driver has no Accessibility grant; the More menu cannot be pressed")
+    finish(3)
+
+# 2. The target online in this account's device list.
+deadline = time.monotonic() + ARGS.wait_online_s
+online = False
+while time.monotonic() < deadline:
+    code, out, _ = cmux("device", "list", "--json", "--no-probe", timeout=60)
+    listed = as_json(out) if code == 0 else None
+    rows = []
+    if isinstance(listed, dict):
+        for value in listed.values():
+            if isinstance(value, list):
+                rows += [r for r in value if isinstance(r, dict)]
+    match = [r for r in rows if r.get("name") == ARGS.target]
+    if match and any(r.get("online", r.get("found") is not None) for r in match):
+        online = True
+        break
+    time.sleep(10)
+step("target online", online)
+if not online:
+    finish(3)
+
+# 3. Viewing in Full Control.
+t_view = time.monotonic()
+code, _, err = cmux("tab", "new-mac-screen", "--device", ARGS.target, "--scope", "full", "--autoconnect", timeout=60)
+code2, waited, _ = ssax("wait", "macScreen.more", "120", timeout=140)
+RESULTS["viewing_s"] = round(time.monotonic() - t_view, 3) if code2 == 0 else None
+step("viewing", code == 0 and code2 == 0, open_exit=code, toolbar=as_json(waited))
+if code2 != 0:
+    finish(3)
+
+# 4-5. The samples.
+for i in range(1, ARGS.runs + 1):
+    RESULTS["samples"].append(sample_run(i))
+    say(f"sample {json.dumps(RESULTS['samples'][-1], sort_keys=True)}")
+for i in range(1, ARGS.runs + 1):
+    RESULTS["samples"].append(sample_open(i))
+    say(f"sample {json.dumps(RESULTS['samples'][-1], sort_keys=True)}")
+
+# 6. End the target's hold now rather than at its time bound.
+if ARGS.done_command:
+    before = terminals()
+    if open_menu_item(f"Run Command on {ARGS.target}…") is None:
+        dialog = wait_dialog(RUN_DIALOG, time.monotonic() + 15)
+        if dialog:
+            call("debug.dialog", {"id": dialog.get("id"), "set": {"command": 'touch "$HOME/.remote-commands-timing-done"'}})
+            call("debug.dialog", {"id": dialog.get("id"), "press": "run"})
+            terminal = new_terminal(before, time.monotonic() + 60)
+            if terminal:
+                time.sleep(3)
+                close_workspace_of(terminal)
+finish(0 if RESULTS["samples"] and all(s.get("ok") for s in RESULTS["samples"]) else 1)
