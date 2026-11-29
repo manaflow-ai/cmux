@@ -126,19 +126,36 @@ fn run_in_conpty(shell: &str, command: &str) -> String {
     cmd.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command]);
     let spawned = pair.spawn(cmd).expect("PowerShell in the ConPTY");
     let mut reader = spawned.master.try_clone_reader().expect("the terminal's output");
+    let mut writer = spawned.master.take_writer().expect("the terminal's input");
     let mut child = spawned.child;
     let output = Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = Arc::clone(&output);
     let pump = std::thread::spawn(move || {
         let mut buf = [0u8; 4096];
+        let mut answered = false;
         while let Ok(n) = reader.read(&mut buf) {
             if n == 0 {
                 break;
             }
-            sink.lock().unwrap().extend_from_slice(&buf[..n]);
+            let mut seen = sink.lock().unwrap();
+            seen.extend_from_slice(&buf[..n]);
+            // portable-pty's PSEUDOCONSOLE_INHERIT_CURSOR asks the terminal for the cursor first,
+            // and ConPTY shows nothing until it is answered; answer as a terminal would.
+            if !answered && seen.windows(4).any(|w| w == b"\x1b[6n") {
+                answered = writer.write_all(b"\x1b[1;1R").and_then(|()| writer.flush()).is_ok();
+            }
         }
     });
-    let _ = child.wait();
+    // A bound, so a stuck shell fails the test with its output instead of hanging it.
+    let deadline = Instant::now() + Duration::from_secs(45);
+    while child.try_wait().ok().flatten().is_none() {
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let seen = String::from_utf8_lossy(&output.lock().unwrap()).escape_debug().to_string();
+            panic!("PowerShell still ran after 45 s: {seen}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
     // ConPTY keeps its output pipe open until its master is closed.
     drop(spawned.master);
     let _ = pump.join();
