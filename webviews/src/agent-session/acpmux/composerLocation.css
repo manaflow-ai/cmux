@@ -2185,10 +2185,9 @@
   height: var(--ui-ghost-icon-size);
 }
 
-/* A location menu sized by a drag (ui/PopupResize.tsx, cmux#51745): its list takes the height the
-   person gave it, not its own cap, and scrolls inside it; the search field and the actions keep theirs.
-   A popover only: a location menu that is a menu (Branch, Cloud environment) scrolls its rows in the
-   menu's own scroller (popupSurface.css). */
+/* The folder location menu sized by a drag (ui/PopupResize.tsx, cmux#51745): its list takes the
+   height the person gave it, not its own cap, and scrolls inside it; the search field and the actions
+   keep theirs. A popover only: a location menu that is a menu (Branch) does not resize. */
 .acpmux-menu.acpmux-location-menu[data-resized-height]:not(.ui-menu, .acpmux-folder-popover) {
   display: flex;
   flex-direction: column;
