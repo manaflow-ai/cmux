@@ -36,6 +36,7 @@ on:
     paths:
       - scripts/cmux-next/rfd0135_gates.py
       - tests/test_rfd0135_gates.py
+      - scripts/ci/job_deadline.py
       - cmux-tui/crates/cmux-tui/tests/lid_close_gate.rs
       - cmux-tui/crates/cmux-tui/tests/move_times.rs
       - cmux-tui/crates/cmux-tui/tests/phone_direct_gate.rs
@@ -62,7 +63,9 @@ jobs:
           ref: ${{ (github.event_name == 'schedule' || github.ref_name == 'main') && 'feat-cmux-next' || '' }}
           persist-credentials: false
           sparse-checkout: |
+            .github/workflows
             scripts/cmux-next
+            scripts/ci
             tests
       - name: Gate runner tests
         run: python3 tests/test_rfd0135_gates.py
@@ -153,7 +156,9 @@ jobs:
           # A schedule (and a dispatch from main) runs main's copy of this file; the gates are feat-cmux-next's code.
           ref: ${{ (github.event_name == 'schedule' || github.ref_name == 'main') && 'feat-cmux-next' || '' }}
           persist-credentials: false
-          sparse-checkout: scripts/cmux-next
+          sparse-checkout: |
+            scripts/cmux-next
+            scripts/ci
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: rfd0135-gate-*-${{ github.run_id }}
