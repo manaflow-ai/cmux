@@ -315,6 +315,9 @@ function ChatHeaderToolsView({
     // The folded panel toggle (Session Info or the summary), clicked from its "..." row: the hidden button itself.
     panelFolded: false,
   });
+  // The tools row: declared before "..."'s rows, which a published (native) menu builds during render
+  // and which read the folded panel toggle from it.
+  const toolsRef = useRef<HTMLDivElement>(null);
   live.current = {
     actions,
     tabTools,
@@ -524,7 +527,6 @@ function ChatHeaderToolsView({
       ? topRightLayout
       : undefined;
   // A pane too narrow for every button folds the trailing ones into "..." instead of cutting them off.
-  const toolsRef = useRef<HTMLDivElement>(null);
   const webButtons = !native && !trio && tabTools && actions.length > 0;
   // The plain row's own buttons: a consolidated layout draws its set instead.
   const rowButtons = webButtons && !consolidated;
