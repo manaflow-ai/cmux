@@ -39,8 +39,7 @@ public nonisolated struct AddressBarSurface: Hashable, Sendable {
         background = tokens.surfaceBackground.withAlpha(1)
         text = tokens.textPrimary.withAlpha(1)
         isDark = tokens.isDark
-        // A NaN opacity reads as 0, as the Rust surface does (JSON has no NaN).
-        self.windowOpacity = windowOpacity.isNaN ? 0 : min(max(windowOpacity, 0), 1)
+        self.windowOpacity = min(max(windowOpacity, 0), 1)
     }
 
     /// The bar's fill in `state` at the user's `coverage` (0...1).
@@ -63,7 +62,10 @@ public nonisolated struct AddressBarSurface: Hashable, Sendable {
 
     /// This surface on the wire (`SurfaceWire`).
     var wire: SurfaceWire {
-        SurfaceWire(background: OmnibarInk.Wire(background), text: OmnibarInk.Wire(text), isDark: isDark, windowOpacity: windowOpacity)
+        // JSON has no NaN. A NaN opacity (kept as is above, as before) failed both `windowOpacity < 1` tests, so it
+        // reads as opaque; its toolbar grounds stay in Swift (``toolbarGrounds``).
+        SurfaceWire(background: OmnibarInk.Wire(background), text: OmnibarInk.Wire(text), isDark: isDark,
+                    windowOpacity: windowOpacity.isNaN ? 1 : windowOpacity)
     }
 
     nonisolated struct SurfaceWire: Encodable, Hashable, Sendable {

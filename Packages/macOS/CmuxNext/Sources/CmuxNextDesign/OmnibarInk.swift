@@ -124,7 +124,11 @@ public extension AddressBarSurface {
     @MainActor var desktops: [ThemeRGB] { resolved(0).desktops.map(\.rgb) }
 
     /// The toolbar behind the bar over each desktop: the theme background at the window's opacity.
-    @MainActor var toolbarGrounds: [ThemeRGB] { resolved(0).toolbarGrounds.map(\.rgb) }
+    @MainActor var toolbarGrounds: [ThemeRGB] {
+        // A NaN opacity composites in Swift, as before: Rust takes no NaN.
+        guard !windowOpacity.isNaN else { return desktops.map { background.withAlpha(windowOpacity).composited(over: $0) } }
+        return resolved(0).toolbarGrounds.map(\.rgb)
+    }
 
     /// Every opaque ground the bar can show its ink on with `backing`: rest and hover, over each desktop,
     /// and the opaque card the bar becomes while editing (`tokens.omnibar_ink_grounds`).
