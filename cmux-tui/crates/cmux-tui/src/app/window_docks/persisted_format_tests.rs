@@ -54,7 +54,7 @@ fn whole_record() -> WindowFrameRecord {
         }],
         dock_orientation: DockOrientation::RowMajor,
         stage_key: Some("s".into()),
-        unread: UnreadFrame::default(),
+        ..WindowFrameRecord::default()
     }
 }
 
