@@ -620,7 +620,7 @@ pub fn collect_strings(value: &plist::Value, found: &mut Vec<String>, depth: usi
             }
         }
         plist::Value::Array(items) => {
-            items.iter().for_each(|item| collect_strings(item, found, next))
+            items.iter().for_each(|item| collect_strings(item, found, next));
         }
         plist::Value::Dictionary(dict) => {
             let mut keys: Vec<&String> = dict.keys().collect();
