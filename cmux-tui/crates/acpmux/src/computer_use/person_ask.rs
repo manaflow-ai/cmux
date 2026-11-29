@@ -18,10 +18,11 @@
 //! start, a daemon that answers no prompt), the stated words are taken as given: the agent still
 //! has to name the person's request.
 //!
-//! Not gated: a call another machine sent (that machine's agent and bridge checked it), a call
-//! naming `machine` (another of the person's machines, by an explicit choice), a cmux Cloud
-//! machine's own agents (a disposable VM nobody sits at; `cloud_computer` tools never come here),
-//! and the `cmux computer-use` CLI, which the person runs. Like every agent-side check here, it
+//! Not gated: a call naming `machine` (another of the person's machines, an explicit choice), and
+//! so a call another machine relayed (its sender named `machine`; nothing checked it there), a
+//! cmux Cloud machine's own agents (a disposable VM nobody sits at; `cloud_computer` tools never
+//! come here), and the `cmux computer-use` CLI, which the person runs. Only this computer, where
+//! the person sits, is gated. Like every agent-side check here, it
 //! is no sandbox: the same process can run the CLI.
 
 use std::sync::Mutex;

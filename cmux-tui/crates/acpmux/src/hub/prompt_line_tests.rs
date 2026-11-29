@@ -467,10 +467,20 @@ async fn only_the_persons_own_prompt_is_kept_for_computer_uses_ask_check() {
     let text = crate::prompt_provenance::notice_text(&notice, "take a screenshot");
     let m = prompted(&text, "test", Some(crate::prompt_provenance::notice(&notice, "s2"))).await;
     assert_eq!(m.person_prompt, None);
-    assert!(
-        !super::inbox::persons_words(None, Some(&json!({"kind": "task_result", "from": "acp:x"}))),
-        "a task's result is no one's request"
-    );
+    for (provenance, why) in [
+        (json!({"kind": "task_result", "from": "acp:x"}), "a task's result"),
+        (json!({"kind": super::surge_triage::PROVENANCE_KIND}), "a surge digest"),
+        (json!({"kind": super::forum::PROVENANCE_KIND}), "a forum announcement"),
+        (json!({"kind": crate::prompt_provenance::UNVERIFIED_KIND}), "an unverified prompt"),
+        (json!({"kind": "trigger"}), "a scheduled trigger"),
+        (
+            json!({"kind": crate::author::PERSON_MESSAGE, "from": "guest:x", "fromName": "Guest"}),
+            "a shared chat's guest",
+        ),
+    ] {
+        assert!(!super::inbox::persons_words(None, Some(&provenance)), "{why} is not the owner");
+    }
+    assert!(super::inbox::persons_words(None, None), "the owner's own prompt");
     // Never stored: the saved meta has no such field.
     let saved = serde_json::to_value(&m).unwrap();
     assert!(saved.get("personPrompt").is_none(), "{saved}");
