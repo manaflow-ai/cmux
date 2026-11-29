@@ -51,12 +51,8 @@ final class MacScreenHomeView: MacScreenThemedView {
     private(set) var built: MacScreenHomeSnapshot?
     /// Holds This Mac's joining note until the join has lasted the quiet bound (`hubNoteShows`).
     private lazy var hubJoining = MacScreenHomeSnapshot.hubJoiningHold()
-    /// Device rows of the last build by device and state, reused while their ``RowKey`` is unchanged.
-    var rowCache: [String: (key: RowKey, view: NSView)] = [:]
-    /// The rows the build under way used (it becomes ``rowCache`` when the build ends).
-    var rowsUsed: [String: (key: RowKey, view: NSView)] = [:]
-    /// The wrapping labels of the last build, which `layoutPage` fits to their width (no walk of every row's views).
-    private var wrappingLabels: [MacScreenText] = []
+    /// Rows kept across builds, and the build's wrapping labels.
+    let rows = MacScreenRowCache()
     /// `.frame(maxWidth: 620).padding(.horizontal, 32)`: the column's width for the page's.
     private lazy var columnWidth = column.widthAnchor.constraint(equalToConstant: 620)
 
@@ -118,7 +114,7 @@ final class MacScreenHomeView: MacScreenThemedView {
         for _ in 0..<4 {
             column.layoutSubtreeIfNeeded()
             var changed = false
-            for label in wrappingLabels where label.fitLines() { changed = true }
+            for label in rows.wrappingLabels where label.fitLines() { changed = true }
             if !changed { break }
         }
         let height = max(scroll.contentSize.height, ceil(column.fittingSize.height) + 72)
@@ -210,9 +206,7 @@ final class MacScreenHomeView: MacScreenThemedView {
         }
         if let sharing = snapshot.sharing { MacScreenStack.addFullWidth(sharingSection(sharing, look: snapshot.sharingLook), to: column) }
         if let keyboard = snapshot.keyboard { MacScreenStack.addFullWidth(keyboardSection(keyboard), to: column) }
-        rowCache = rowsUsed
-        rowsUsed = [:]
-        wrappingLabels = views(under: column).compactMap { ($0 as? MacScreenText).flatMap { $0.wraps ? $0 : nil } }
+        rows.endBuild(labels: views(under: column))
         paint(column)
     }
 
