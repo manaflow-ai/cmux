@@ -103,7 +103,7 @@ await requireBrowserLane("ui-scale-chat-column.test.ts", async () => {
   /// capped by the pane; conversation.css --cv-column), with fractional insets (`--cv-inset`).
   const transcriptBox = (effectiveScale: number): Box => {
     const pane = Math.round(PANE / effectiveScale) * effectiveScale;
-    return { left: (pane - 800) / 2, width: 800 };
+    return { left: (pane - 800) / 2, width: 800, lead: 0 };
   };
 
   test("the chat column and New Tab composer share one column across scale combinations", async () => {
