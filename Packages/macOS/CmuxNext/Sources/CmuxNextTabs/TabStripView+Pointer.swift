@@ -5,14 +5,18 @@ import QuartzCore
 extension TabStripView {
     // MARK: - Hit testing
 
-    func tabID(at point: CGPoint) -> TabID? {
+    /// `shown`: the tab drawn under `point` now, where a strip move in flight shows it (hover and its card: what a still
+    /// pointer is over while the tabs slide under it); else the tab whose resting place is there (a click).
+    func tabID(at point: CGPoint, shown: Bool = false) -> TabID? {
         let local = convert(point, to: tabsClip)
         guard local.x >= 0, local.x <= tabsClip.bounds.width else { return nil }
         // An unpinned tab scrolled under the fixed pinned band is hidden there: only pinned tabs hit.
         let showsUnpinned = scrollMapping.showsUnpinned(at: local.x)
+        let now = CACurrentMediaTime()
         for item in displayed where item.isPinned || showsUnpinned {
-            guard let cell = cells[item.id], cell.frame.width > 0.5 else { continue }
-            let frame = cell.frame
+            guard let cell = cells[item.id] else { continue }
+            let frame = shown ? hoverFrame(cell, at: now) : cell.frame
+            guard frame.width > 0.5 else { continue }
             // The full strip height is the hit area, not just the tab body.
             if local.x >= frame.minX, local.x < frame.maxX, local.y >= 0, local.y <= tabsClip.bounds.height {
                 return item.id
@@ -21,21 +25,30 @@ extension TabStripView {
         return nil
     }
 
-    func isInCloseButton(_ id: TabID, _ point: CGPoint) -> Bool {
+    func isInCloseButton(_ id: TabID, _ point: CGPoint, shown: Bool = false) -> Bool {
         guard let cell = cells[id], let rect = cell.closeButtonRect else { return false }
         let local = convert(point, to: tabsClip)
-        let inCell = CGPoint(x: local.x - cell.frame.minX, y: local.y - cell.frame.minY)
+        let frame = shown ? hoverFrame(cell, at: CACurrentMediaTime()) : cell.frame
+        let inCell = CGPoint(x: local.x - frame.minX, y: local.y - frame.minY)
         return cell.metrics.closeHitRect(rect).contains(inCell)
     }
 
     /// Whether `point` (strip coordinates) is on tab `id`'s speaker, with a
     /// little slack around the small glyph.
-    func isInAudioButton(_ id: TabID, _ point: CGPoint) -> Bool {
+    func isInAudioButton(_ id: TabID, _ point: CGPoint, shown: Bool = false) -> Bool {
         // The close button wins where the slack reaches it.
-        guard let cell = cells[id], let rect = cell.audioButtonRect, !isInCloseButton(id, point) else { return false }
+        guard let cell = cells[id], let rect = cell.audioButtonRect, !isInCloseButton(id, point, shown: shown) else { return false }
         let local = convert(point, to: tabsClip)
-        let inCell = CGPoint(x: local.x - cell.frame.minX, y: local.y - cell.frame.minY)
+        let frame = shown ? hoverFrame(cell, at: CACurrentMediaTime()) : cell.frame
+        let inCell = CGPoint(x: local.x - frame.minX, y: local.y - frame.minY)
         return rect.insetBy(dx: -3, dy: -4).contains(inCell)
+    }
+
+    /// `cell`'s frame as drawn at media time `time`: its resting frame plus every strip move in flight on it (the
+    /// resting frame alone, with no work, when none is).
+    func hoverFrame(_ cell: TabCell, at time: CFTimeInterval) -> CGRect {
+        guard cell.layer.animationKeys()?.contains(where: { $0.hasPrefix(TabStripMove.keyPrefix) }) == true else { return cell.frame }
+        return TabStripMove.shownFrame(cell.layer, at: time)
     }
 
     func isInNewTabButton(_ point: CGPoint) -> Bool {
@@ -63,16 +76,19 @@ extension TabStripView {
         let dragging = drag != nil || detachedID != nil || dropPlaceholderIndex != nil
             || groups.drag != nil || groups.detachedGroupID != nil
         let chip = dragging ? nil : chipGroup(at: point)
-        let id = dragging || chip != nil ? nil : tabID(at: point)
+        // The tab drawn under the pointer: an open, close or scroll slides the tabs under a still pointer, and the
+        // highlight stays on the tab it is over, never jumping to the one whose resting place is there while that one
+        // is still a slot away (ask-3fda3b3a7e: the highlight stepped about 45 pt right on Cmd-T, then slid back).
+        let id = dragging || chip != nil ? nil : tabID(at: point, shown: true)
         setHovered(id)
         setHoveredChip(chip)
-        let closeID = id.flatMap { isInCloseButton($0, point) ? $0 : nil }
+        let closeID = id.flatMap { isInCloseButton($0, point, shown: true) ? $0 : nil }
         if closeID != closeHoveredID {
             if let closeHoveredID { cells[closeHoveredID]?.isCloseHovered = false }
             closeHoveredID = closeID
             if let closeID { cells[closeID]?.isCloseHovered = true }
         }
-        setAudioHovered(id.flatMap { isInAudioButton($0, point) ? $0 : nil })
+        setAudioHovered(id.flatMap { isInAudioButton($0, point, shown: true) ? $0 : nil })
         newTabButton.isHovered = !dragging && isInNewTabButton(point)
 
         // The coordinator hit-tests the pointer itself (`TabHoverCardController.target`).
