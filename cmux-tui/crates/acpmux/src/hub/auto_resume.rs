@@ -189,7 +189,10 @@ pub const CAPACITY_MAX_WAIT_MS: u64 = 300_000;
 pub(in crate::hub) fn waits_it_out(reason: RetryReason, error: &str, delays: &[u64]) -> bool {
     let outage = match reason {
         RetryReason::Capacity | RetryReason::RateLimit | RetryReason::Disk => true,
-        RetryReason::Transport => super::turn_errors::is_refused_connection(error),
+        RetryReason::Transport => {
+            super::turn_errors::is_refused_connection(error)
+                || super::turn_errors::is_route_refused(error)
+        }
         RetryReason::AgentExited | RetryReason::Context => false,
     };
     outage && !delays.is_empty()
