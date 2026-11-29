@@ -283,6 +283,14 @@ class GpuSampler:
         return gpu_summary(self.samples)
 
 
+def daemon_sockets(paths):
+    """The acpmux daemon's own control sockets among the unix socket paths it holds open (pure): `<home>/acpmux.sock`
+    or `/tmp/acpmux-<uid>/<hash>.sock`. Its MCP pool's `*.mcp.sock` beside it (acpmux mcp_pool.rs) is not one: a CLI
+    pointed there waits for an answer that never comes (capture ca807031, aws-m4pro-7, 2026-11-29: "daemon 79334 ...
+    has not answered .../acpmux.mcp.sock for 170s")."""
+    return [p for p in paths if p.endswith(".sock") and "acpmux" in p and not p.endswith(".mcp.sock")]
+
+
 def process_table():
     rows = []
     out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout
@@ -1382,8 +1390,7 @@ class FakeChats:
                     listed = subprocess.run(["lsof", "-a", "-p", str(pid), "-U", "-Fn"],
                                             capture_output=True, text=True, timeout=30).stdout
                     # `<home>/acpmux.sock`, or `/tmp/acpmux-<uid>/<hash>.sock` when that path is too long.
-                    paths = [line[1:] for line in listed.splitlines()
-                             if line.startswith("n/") and line.endswith(".sock") and "acpmux" in line]
+                    paths = daemon_sockets(line[1:] for line in listed.splitlines() if line.startswith("n/"))
                     if paths:
                         return paths[0]
             time.sleep(1)  # test script: waiting for the app's acpmux to listen

@@ -50,5 +50,16 @@ class DaemonHome(unittest.TestCase):
         self.assertEqual(env, {"HOME": "/step/home", "ACPMUX_SOCKET": SOCK, "ACPMUX_HOME": HOME})
 
 
+
+class DaemonSocketsTest(unittest.TestCase):
+    """Capture ca807031 (2026-11-29): lsof listed the MCP pool's acpmux.mcp.sock first and the CLI waited on it."""
+
+    def test_the_mcp_pool_socket_is_not_the_daemons(self):
+        home = "/tmp/cbw-1/tab-switch-x/h/.acpmux"
+        self.assertEqual(bm.daemon_sockets([f"{home}/acpmux.mcp.sock", f"{home}/acpmux.sock"]), [f"{home}/acpmux.sock"])
+        self.assertEqual(bm.daemon_sockets(["/tmp/acpmux-501/c8f8.mcp.sock", "/tmp/acpmux-501/c8f8.sock"]),
+                         ["/tmp/acpmux-501/c8f8.sock"])
+        self.assertEqual(bm.daemon_sockets(["/tmp/other.sock"]), [])
+
 if __name__ == "__main__":
     unittest.main()
