@@ -1,0 +1,28 @@
+{
+  "_doc": "Desired values of manaflow-ai/cmux's CI routing repository variables. A merge to main that changes this file runs .github/workflows/ci-repo-variables-apply.yml, which checks these values with scripts/ci/check_repo_variables.py and then sets each changed one. Only names in scripts/ci/apply_repo_variables.py ALLOWED are accepted; never put a secret here.",
+  "variables": {
+    "CI_OWNED_POOL_SLOTS": {
+      "glaeda-std-xcode-27.2": 60,
+      "glaeda-light-xcode-27.2": 23,
+      "glaeda-root-std-xcode-27.2": 23,
+      "glaeda-root-light-xcode-27.2": 7,
+      "glaeda-gui-std-xcode-27.2": 10,
+      "glaeda-ios-sim": 36
+    },
+    "CMUX_CI_XCODE_APP_PR": "/Applications/Xcode_27.2.app",
+    "CI_COMPILE_CHECK_GATEWAY": "glaeda-gateway-xcode-27.2",
+    "CI_EVAL_STEP_GATEWAY": "glaeda-gateway-xcode-27.2",
+    "CI_TEST_COMPILE_GATEWAY": "glaeda-gateway-xcode-27.2",
+    "CI_TIP_TEST_COMPILE_GATEWAY": "glaeda-gateway-xcode-27.2",
+    "CI_LIGHT_LANE_RUNNER": "glaeda-side-light-xcode-27.2",
+    "CI_NIGHTLY_NEXT_BUILD_RUNNER": "glaeda-nightly-std-xcode-27.2",
+    "CI_NIGHTLY_NEXT_TRUSTED_POOL": "glaeda-trusted-light-xcode-27.2",
+    "CI_SEED_TRUSTED_POOL": "glaeda-trusted-std-xcode-27.2",
+    "CI_SIDE_LANE_RUNNER": "glaeda-side-std-xcode-27.2",
+    "MACOS_RUNNER_15": "glaeda-std-xcode-27.2",
+    "MACOS_RUNNER_26_LARGE": "glaeda-std-xcode-27.2",
+    "MACOS_RUNNER_DISPLAY": "glaeda-gui-std-xcode-27.2",
+    "MACOS_RUNNER_DUAL_XCODE": "blacksmith-6vcpu-macos-26",
+    "MACOS_RUNNER_PR": "glaeda-std-xcode-27.2"
+  }
+}
