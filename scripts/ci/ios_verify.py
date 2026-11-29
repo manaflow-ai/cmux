@@ -68,6 +68,13 @@ import select_flows  # noqa: E402
 TOOL = (HERE / "ios_verify.py", HERE / "proof_record.py", Path(select_flows.__file__).resolve())
 TOOL_LOADED = {f: f.read_bytes() for f in TOOL}
 REEXEC_HEAD = "CMUX_IOS_VERIFY_MERGED_HEAD"
+# Any checkout runs it, not only one already at the PR's head (merge-flow lane, 2026-11-29; Leo, 02:05Z: "IMPROVE ALL
+# OF THEM"). It refused with "this checkout is at X, the PR head is Y" from any other worktree, and a --no-merge-base or
+# --plan run there read a head it had never fetched and ran the flows' scripts from the wrong tree. Now the head is
+# fetched (refs/pull/N/head) into a detached worktree this loop owns, under the checkout's git dir; the merge-base run
+# re-executes there (it merges and pushes from that tree), and the others run the flows' scripts there (--scripts-at).
+# HEAD_TREE marks the re-executed run, so a tree that still is not at the head stops instead of looping.
+HEAD_TREE = "CMUX_IOS_VERIFY_HEAD_TREE"
 
 SUITE = "ios-flows"
 SIM_SCRIPT = "scripts/ci/cmux-next-ios-sim.sh"
@@ -101,8 +108,21 @@ def now() -> str:
     return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# A gh call that died of a signal or a transient answer is tried again. The proof of cmux#66163 (2026-11-29,
+# AppReviewGateUITests green) was lost to one `gh pr view` that died of SIGPIPE (-13, no stderr): the gh shim's
+# request to its hub hit a closed socket. A signal death happens before gh answers, so trying again is safe.
+GH_TRIES = max(int(os.environ.get("CMUX_IOS_VERIFY_GH_TRIES", "4")), 1)
+GH_BACKOFF_S = float(os.environ.get("CMUX_IOS_VERIFY_GH_BACKOFF_S", "5"))
+
 def sh(*cmd: str, check: bool = True, cwd: Path | None = None) -> str:
-    p = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
+    tries = GH_TRIES if cmd and cmd[0] == "gh" else 1
+    for i in range(tries):
+        p = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
+        if not p.returncode or i + 1 == tries or not proof_record.gh_transient(p.returncode, p.stderr):
+            break
+        print(f"ios verify: {' '.join(cmd[:3])} failed ({p.returncode}): {p.stderr.strip()[-200:]}; "
+              f"trying again ({i + 2}/{tries})", file=sys.stderr, flush=True)
+        time.sleep(GH_BACKOFF_S * (i + 1))
     if check and p.returncode:
         raise SystemExit(f"ios verify: {' '.join(cmd[:3])} failed ({p.returncode}): {p.stderr.strip()[-600:]}")
     return p.stdout
@@ -126,8 +146,9 @@ def workers_from(spec: str) -> list[str]:
 
 # ---------- plan ----------
 
-def plan(selection: dict, flows: list[dict], workers: list[str], pair: str) -> list[dict]:
-    """Plan automatic fleet shards, or one shard per explicit worker, plus pair-e2e when it applies."""
+def plan(selection: dict, flows: list[dict], workers: list[str], pair: str, slim: bool = False) -> list[dict]:
+    """Plan automatic fleet shards, or one shard per explicit worker, plus pair-e2e when it applies. SLIM (the head's
+    simulator script takes `slim`) asks the test steps for an artifact without the app zip and the full video."""
     steps = []
     placements = workers or [None] * DEFAULT_SHARDS
     lines = select_flows.sim_args(selection, len(placements)) if selection["ios"] else []
@@ -135,6 +156,8 @@ def plan(selection: dict, flows: list[dict], workers: list[str], pair: str) -> l
         words = line.split()
         if words[0] == "test":
             words.append("video")
+            if slim:
+                words.append("slim")
         steps.append({"name": f"sim {i + 1}/{len(lines)}: {line}", "mode": words[0], "args": words,
                       "worker": placements[i % len(placements)]})
     if pair == "never":
@@ -242,11 +265,11 @@ def step_key(step: dict, head: str, pr: int, strict: bool = False, attempt: str 
     return f"ios-verify-{pr}-{head}-{step['mode']}-{shard}{pinned}-{digest}"
 
 
-def stream(cmd: list[str], tag: str) -> tuple[int, str]:
+def stream(cmd: list[str], tag: str, env: dict | None = None) -> tuple[int, str]:
     """Run CMD, echo each line to stderr as "[TAG] line" while it runs, and return its exit code and output. A
     capture-only run printed nothing until the step ended, so a step waiting in the fleet queue (a pinned worker busy
     with a runner job) looked hung: two proofs sat silent for 90 min and ended at the caller's timeout, exit 124."""
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=env)
     lines = []
     for line in p.stdout:
         lines.append(line)
@@ -338,7 +361,10 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
     else:
         wait = 0
     t0 = time.monotonic()
-    code, text = stream(cmd, step["name"])
+    # CMUX_CI_PR names the PR to cmux-ci: where the controller is out of reach (a 429, a Freestyle lane) its broker
+    # route runs the PR's head only with the number, and a detached checkout of the head has no branch to read it
+    # from (2026-11-29: cmux#66373's proof, attempt r3, refused "not a commit of main" on all four steps).
+    code, text = stream(cmd, step["name"], {**os.environ, "CMUX_CI_PR": str(pr)})
     m = BROKER_ID.search(text) or STEP_ID.search(text)
     return {"name": step["name"], "mode": step["mode"], "worker": step["worker"], "args": step["args"],
             "step": m.group(1) if m else None,
@@ -360,13 +386,23 @@ def finished_step(step: dict, head: str, ids: list[str]) -> dict | None:
             job = json.loads(p.stdout) if p.returncode == 0 else {}
         except ValueError:
             job = {}
-        if job.get("ref") != head or job.get("script") != SIM_SCRIPT or job.get("args") != step["args"]:
+        if job.get("ref") != head or job.get("script") != SIM_SCRIPT or unslim(job.get("args")) != unslim(step["args"]):
             continue
         ok = job.get("state") == "done" and job.get("exit_code") == 0
         return {"name": step["name"], "mode": step["mode"], "worker": job.get("worker") or step["worker"],
                 "args": step["args"], "step": sid, "result": "pass" if ok else "fail",
                 "exit": job.get("exit_code"), "seconds": 0, "tail": f"read from finished step {sid} ({job.get('state')})"}
     return None
+
+
+def unslim(args) -> list | None:
+    """ARGS without `slim`: it changes only what the artifact packs, so a step run with or without it is this work."""
+    return [a for a in args if a != "slim"] if isinstance(args, list) else args
+
+
+def head_takes_slim(head: str) -> bool:
+    """Whether HEAD's simulator script takes `slim` (a head forked before it would exit 2 on the unknown word)."""
+    return "slim) ui_slim=1" in git("show", f"{head}:{SIM_SCRIPT}", check=False)
 
 
 # Where a flow's `scripts` run, and with which environment. By default the checkout this tool runs from (a person's
@@ -398,32 +434,105 @@ def run_script(script: str) -> dict:
 
 # ---------- captures ----------
 
-FETCH_TIMEOUT_S = int(os.environ.get("CMUX_IOS_VERIFY_FETCH_TIMEOUT_S", "240"))
+# An artifact read is bounded by progress, not by a fixed total. The fixed 240 s dropped the screens of cmux#66163's
+# proof (2026-11-29): its test step's evidence.zip held the app zip and the full video, 500+ MB, and the lane VM's
+# proxy route reads ~0.5 MB/s, so a read that was moving all along was cut at 240 s. Steps now run `slim` (no app
+# zip, no full video), and a read stops only when no byte came for FETCH_STALL_S or it passed FETCH_TIMEOUT_S.
+FETCH_STALL_S = int(os.environ.get("CMUX_IOS_VERIFY_FETCH_STALL_S", "180"))
+FETCH_TIMEOUT_S = int(os.environ.get("CMUX_IOS_VERIFY_FETCH_TIMEOUT_S", "2700"))
+FETCH_POLL_S = 5.0
 
 
-def fetch(step_id: str, into: Path, timeout: int | None = None) -> list[Path]:
-    """STEP_ID's screenshots and video, or none when its artifact cannot be read within TIMEOUT seconds.
+def bytes_in(d: Path) -> int:
+    """Bytes in D's files: the client downloads into D (its .fleet-download-* temp file, then evidence.zip)."""
+    total = 0
+    for f in d.iterdir():
+        try:
+            total += f.stat().st_size if f.is_file() else 0
+        except OSError:
+            pass
+    return total
 
-    The download had no bound: from a lane VM the artifact route ran at ~35 KB/s, so cmux#62161's proof (12/12 green
-    on cmux28) died to its caller's timeout twice while fetching evidence, and baseline() fetches up to 15 more zips.
-    The verdict comes from the steps, not the pictures, so a slow route costs the screen diff, never the post."""
+
+FETCH_TRIES = 3
+
+
+def fetch_read(step_id: str, into: Path, timeout: int | None = None,
+               stall: int | None = None) -> tuple[list[Path], str | None]:
+    """STEP_ID's screenshots and video, and why none were read (None when they were).
+
+    The read stops when no byte arrived for STALL seconds or it ran past TIMEOUT; the verdict comes from the steps,
+    not the pictures, so an unread artifact costs the screen diff, never the post, and the record says so. A read
+    the client gave up on (a controller 503 mid-resume ended one at 566 MB, 2026-11-29) is tried again while time
+    is left."""
+    bound = FETCH_TIMEOUT_S if timeout is None else timeout
+    deadline = time.monotonic() + bound
+    for i in range(FETCH_TRIES):
+        got, why = read_once(step_id, into, max(int(deadline - time.monotonic()), 1), stall)
+        if not why or not why.startswith("cmux-ci artifact exited") or deadline - time.monotonic() < 30 \
+                or i + 1 == FETCH_TRIES:
+            return got, why
+        print(f"ios verify: artifact of step {step_id}: {why}; reading again ({i + 2}/{FETCH_TRIES})",
+              file=sys.stderr, flush=True)
+        time.sleep(FETCH_POLL_S)
+    return got, why
+
+
+def read_once(step_id: str, into: Path, timeout: int | None, stall: int | None) -> tuple[list[Path], str | None]:
     into.mkdir(parents=True, exist_ok=True)
     z = into / "evidence.zip"
     bound = FETCH_TIMEOUT_S if timeout is None else timeout
-    try:
-        p = subprocess.run(["cmux-ci", "artifact", step_id, str(z)], capture_output=True, timeout=bound)
-    except subprocess.TimeoutExpired:
-        print(f"ios verify: artifact of step {step_id} not read within {bound} s; posting without its screens",
-              file=sys.stderr, flush=True)
+    quiet = FETCH_STALL_S if stall is None else stall
+    log = into.parent / f".{into.name}-artifact.log"
+    t0 = last_t = time.monotonic()
+    last_n, why = -1, None
+    with open(log, "wb") as err:
+        p = subprocess.Popen(["cmux-ci", "artifact", step_id, str(z)], stdout=subprocess.DEVNULL, stderr=err,
+                             start_new_session=True)
+        while p.poll() is None:
+            try:
+                p.wait(timeout=FETCH_POLL_S)
+                break
+            except subprocess.TimeoutExpired:
+                pass
+            t, n = time.monotonic(), bytes_in(into)
+            if n != last_n:
+                last_n, last_t = n, t
+            if t - last_t >= quiet:
+                why = f"no byte for {quiet} s at {n / 1e6:.1f} MB"
+            elif t - t0 >= bound:
+                why = f"still reading after {bound} s at {n / 1e6:.1f} MB"
+            if why:
+                try:
+                    os.killpg(p.pid, 9)
+                except OSError:
+                    p.kill()
+                p.wait()
+                break
+    tail = log.read_text(errors="replace").strip().splitlines()[-1:] if log.exists() else []
+    log.unlink(missing_ok=True)
+    if why is None and (p.returncode or not z.is_file()):
+        why = f"cmux-ci artifact exited {p.returncode}" + (f": {tail[0][-200:]}" if tail else "")
+    if why is None:
+        try:
+            with zipfile.ZipFile(z) as zf:
+                for n in zf.namelist():
+                    if n.endswith((".png", ".mp4")) and ".." not in n and not n.startswith("/"):
+                        zf.extract(n, into)
+        except (zipfile.BadZipFile, OSError) as e:
+            why = f"evidence.zip unreadable: {e}"
+    if why:
+        for f in into.glob(".fleet-download-*"):
+            f.unlink(missing_ok=True)
         z.unlink(missing_ok=True)
-        return []
-    if p.returncode or not z.is_file():
-        return []
-    with zipfile.ZipFile(z) as zf:
-        for n in zf.namelist():
-            if n.endswith((".png", ".mp4")) and ".." not in n and not n.startswith("/"):
-                zf.extract(n, into)
-    return sorted(p for p in into.rglob("*") if p.suffix in (".png", ".mp4"))
+        print(f"ios verify: artifact of step {step_id} not read ({why}); its screens are left out and the record "
+              "says so", file=sys.stderr, flush=True)
+        return [], why
+    return sorted(p for p in into.rglob("*") if p.suffix in (".png", ".mp4")), None
+
+
+def fetch(step_id: str, into: Path, timeout: int | None = None) -> list[Path]:
+    return fetch_read(step_id, into, timeout)[0]
 
 
 def diff_ratio(a: Path, b: Path) -> float | None:
@@ -498,10 +607,16 @@ def in_nightly(sha: str | None, nightly: str | None) -> bool:
     return subprocess.run(["git", "-C", str(REPO_ROOT), "merge-base", "--is-ancestor", sha, nightly]).returncode == 0
 
 
-def baseline(repo: str, base_ref: str, work: Path) -> tuple[dict | None, dict[str, Path]]:
+BASELINE_S = int(os.environ.get("CMUX_IOS_VERIFY_BASELINE_S", "1500"))
+
+
+def baseline(repo: str, base_ref: str, work: Path, budget: int | None = None,
+             notes: list[str] | None = None) -> tuple[dict | None, dict[str, Path]]:
     """The screens to diff against: the newest passing ios-flows proof on a PR merged into BASE_REF whose merge commit
     is in the NIGHTLY (NIGHTLY_TAG), so a diff reads as against NIGHTLY. With none in the NIGHTLY yet, the newest
-    merged proof, labelled source "merged" so Tier 1 can tell; none at all is no baseline."""
+    merged proof, labelled source "merged" so Tier 1 can tell; none at all is no baseline. The reads share BUDGET
+    seconds (BASELINE_S); past it the best found so far is the baseline, with `unread` saying why."""
+    deadline = time.monotonic() + (BASELINE_S if budget is None else budget)
     nightly = nightly_sha()
     try:
         items = search_prs(repo, f"is:pr is:merged base:{base_ref} \"{proof_record.KIND} {SUITE}\" in:comments")
@@ -510,9 +625,17 @@ def baseline(repo: str, base_ref: str, work: Path) -> tuple[dict | None, dict[st
     fallback: tuple[dict | None, dict[str, Path]] = (None, {})
     for item in items[:15]:
         number = item["number"]
+        left = int(deadline - time.monotonic())
+        if left <= 0:
+            if notes is not None:
+                notes.append(f"the baseline search ran out of its {BASELINE_S if budget is None else budget} s "
+                             f"at #{number}")
+            break
         try:
             merge = (gh_json("api", f"repos/{repo}/pulls/{number}") or {}).get("merge_commit_sha")
-            comments = gh_json("api", f"repos/{repo}/issues/{number}/comments?per_page=100")
+            # `or []`: an empty answer (the lane broker's, on a busy minute) parses to None, and iterating it
+            # crashed the poster after every step had passed (cmux#65567 attempt 2, 12/12 green, no proof posted).
+            comments = gh_json("api", f"repos/{repo}/issues/{number}/comments?per_page=100") or []
         except SystemExit:
             continue
         nightly_hit = in_nightly(merge, nightly)
@@ -522,7 +645,10 @@ def baseline(repo: str, base_ref: str, work: Path) -> tuple[dict | None, dict[st
                 for r in [proof_record.parse(c.get("body") or "")] if r and r["verdict"] == "pass"]
         for r in reversed(recs):
             run = next((x for x in r["runs"] if x.get("step") and x.get("mode") == "test"), None)
-            shots = [s for s in fetch(run["step"], work / f"base-{number}") if s.suffix == ".png"] if run else []
+            got, why = fetch_read(run["step"], work / f"base-{number}", timeout=left) if run else ([], None)
+            shots = [s for s in got if s.suffix == ".png"]
+            if why and notes is not None:
+                notes.append(f"#{number}'s step {run['step']}: {why}")
             if not shots:
                 continue
             meta = {"source": "nightly" if nightly_hit else "merged", "nightly_tag": NIGHTLY_TAG,
@@ -565,13 +691,55 @@ def pr_view(pr: str | None, repo: str | None) -> dict:
     return gh_json(*args)
 
 
-def merge_base_first(view: dict) -> tuple[str, bool]:
-    """Merge the moved base into the checked-out head and push; returns (head, merged)."""
-    git("fetch", "-q", "origin", view["baseRefName"], view["headRefName"])
+def fetch_head(view: dict) -> str:
+    """Fetch the PR's base and head (refs/pull/N/head: any checkout of the repo has it, whatever branch it is on)."""
+    git("fetch", "-q", "origin", view["baseRefName"], f"refs/pull/{view['number']}/head", check=False)
+    oid = view["headRefOid"]
+    if not git("cat-file", "-t", f"{oid}^{{commit}}", check=False):
+        git("fetch", "-q", "origin", oid)  # a head not yet under refs/pull: GitHub serves a reachable commit by id
+    return oid
+
+
+def head_tree(view: dict) -> Path:
+    """A detached worktree at the PR's head, made or moved there; this checkout itself when it is at the head."""
+    oid = fetch_head(view)
+    if git("rev-parse", "HEAD", check=False) == oid:
+        return REPO_ROOT
+    common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+    tree = common / "cmux-ios-verify" / f"pr-{view['number']}"
+    git("worktree", "prune", check=False)
+    if (tree / ".git").exists():
+        sh("git", "-C", str(tree), "checkout", "-q", "--force", "--detach", oid)
+        sh("git", "-C", str(tree), "clean", "-qfd", check=False)
+    else:
+        git("worktree", "add", "-q", "--force", "--detach", str(tree), oid)
+    print(f"ios verify: this checkout is not at #{view['number']}'s head; using a worktree there: {tree}",
+          file=sys.stderr)
+    return tree
+
+
+def run_in_head_tree(view: dict, argv: list[str]) -> None:
+    """Re-execute the loop from a worktree at the PR's head, so it merges, pushes and verifies that head."""
+    if os.environ.get(HEAD_TREE):
+        raise SystemExit(f"ios verify: the head worktree {REPO_ROOT} is not at {view['headRefOid'][:10]}")
+    tree = head_tree(view)
+    script = tree / "scripts" / "ci" / "ios_verify.py"
+    if not script.is_file():
+        raise SystemExit(f"ios verify: #{view['number']}'s head {view['headRefOid'][:10]} has no scripts/ci/ios_verify.py;"
+                         " merge the base into it first")
+    pinned = argv if "--pr" in argv or any(x.startswith("--pr=") for x in argv) else ["--pr", str(view["number"]), *argv]
+    os.chdir(tree)
+    os.execve(sys.executable, [sys.executable, "-I", str(script), *pinned], {**os.environ, HEAD_TREE: "1"})
+
+
+def merge_base_first(view: dict, argv: list[str] | None = None) -> tuple[str, bool]:
+    """Merge the moved base into the checked-out head and push; returns (head, merged). A checkout at another commit
+    re-executes the loop from a worktree at the head (run_in_head_tree)."""
+    fetch_head(view)
+    git("fetch", "-q", "origin", view["headRefName"], check=False)
     head = git("rev-parse", "HEAD")
     if head != view["headRefOid"]:
-        raise SystemExit(f"ios verify: this checkout is at {head[:10]}, the PR head is {view['headRefOid'][:10]}: "
-                         "push or pull first, the proof is for the PR's head")
+        run_in_head_tree(view, sys.argv[1:] if argv is None else argv)
     base = f"origin/{view['baseRefName']}"
     if subprocess.run(["git", "-C", str(REPO_ROOT), "merge-base", "--is-ancestor", base, head]).returncode == 0:
         return head, False
@@ -597,9 +765,9 @@ def rerun_gate(repo: str, sha: str) -> str:
     """Rerun the PR's `cmux/ios-fast` job at SHA so it reads the proof; a job not run yet reads it when it runs."""
     try:
         runs = gh_json("api", f"repos/{repo}/actions/workflows/pr-router.yml/runs?head_sha={sha}&per_page=5")
-        for run in runs.get("workflow_runs", []):
+        for run in (runs or {}).get("workflow_runs", []):
             jobs = gh_json("api", f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100")
-            for j in jobs.get("jobs", []):
+            for j in (jobs or {}).get("jobs", []):
                 if j["name"] == GATE_JOB and j.get("status") == "completed" and j.get("conclusion") != "skipped":
                     how = proof_record.rerun_gate_job(repo, run["id"], j["id"])
                     return f"reran {GATE_JOB} (job {j['id']}; {how})"
@@ -689,6 +857,49 @@ def post_proof(repo: str, number: int, head: str, record: dict, body: str, work:
     return True
 
 
+# A proof that could not be posted is kept, never dropped: its comment and record go to SPOOL, `--repost DIR` posts
+# it, and every later run of this tool on the machine posts what it finds there first (while the head still matches).
+SPOOL = Path(os.environ.get("CMUX_IOS_VERIFY_SPOOL") or Path.home() / ".cache" / "cmux-ios-verify" / "unposted")
+SPOOLED_EXIT = 5  # main(): the proof is ready but posting failed; it is kept in SPOOL and the repost command printed
+
+
+def spool(repo: str, number: int, head: str, record: dict, body: str) -> Path:
+    d = SPOOL / f"{repo.replace('/', '-')}-{number}-{head[:12]}"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "comment.md").write_text(body)
+    (d / "post.json").write_text(json.dumps({"repo": repo, "pr": number, "head": head, "record": record}, indent=1))
+    return d
+
+
+def repost(d: Path) -> str:
+    """Post the spooled proof in D: "posted", "stale" (the PR head moved; nothing to post), or raise SystemExit."""
+    meta = json.loads((d / "post.json").read_text())
+    ok = post_proof(meta["repo"], meta["pr"], meta["head"], meta["record"], (d / "comment.md").read_text(), d)
+    for f in ("comment.md", "post.json", "pr-body.md"):
+        (d / f).unlink(missing_ok=True)
+    d.rmdir()
+    return "posted" if ok else "stale"
+
+
+def flush_spool() -> None:
+    """Post every spooled proof; one that still fails stays for the next run."""
+    for d in sorted(SPOOL.glob("*/")) if SPOOL.is_dir() else []:
+        if not (d / "post.json").is_file():
+            continue
+        try:
+            print(f"ios verify: spooled proof {d.name}: {repost(d)}", file=sys.stderr, flush=True)
+        except (SystemExit, OSError, ValueError, KeyError) as e:
+            print(f"ios verify: spooled proof {d.name} still not posted: {e}", file=sys.stderr, flush=True)
+
+
+def unread_md(record: dict) -> list[str]:
+    out = []
+    for u in record.get("unread") or []:
+        out.append(f"Screens not read from {u['what']}: {u['why']}." +
+                   (f" Post them with `{u['rerun']}`." if u.get("rerun") else ""))
+    return out
+
+
 def summary_md(record: dict) -> str:
     t = record["timing"]
     lines = [f"**`cmux ios verify`** at `{record['head_sha'][:10]}`: **{record['verdict']}**"
@@ -701,6 +912,7 @@ def summary_md(record: dict) -> str:
     lines += ["", f"Screens: {len(record.get('captures', []))}, " +
               (f"vs #{b['pr']} at `{b['sha'][:10]}`: {len(changed)} differ" + (f" ({', '.join(changed[:8])})" if changed else "")
                if b else "no baseline yet (no passing proof merged into the base)")]
+    lines += unread_md(record)
     bad = unjustified(record.get("captures", []))
     if bad:
         lines.append(f"**{len(bad)} screens changed over {FAIL_RATIO:.0%} with no `Visual-change:` line** "
@@ -742,14 +954,21 @@ def main(argv: list[str] | None = None) -> int:
                     f"nothing is posted, exit {QUEUED_EXIT} (default: IOS_VERIFY_QUEUE_TIMEOUT_S, unset: wait without limit)")
     ap.add_argument("--queued-out", metavar="PATH", help=f"on exit {QUEUED_EXIT}, write the queued step ids here, "
                     "joined by '.' (the workflow's parked key)")
+    ap.add_argument("--repost", metavar="DIR", help=f"post a proof kept after its post failed (exit {SPOOLED_EXIT} "
+                    "printed DIR) and exit")
     ap.add_argument("--plan", action="store_true")
     ap.add_argument("--no-post", action="store_true")
     ap.add_argument("--out", help="write the record here too")
     ap.add_argument("--scripts-at", help="run the flows' scripts in this tree (a head worktree), with no token in "
                     "their environment")
     a = ap.parse_args(argv)
+    if a.repost:
+        print(f"ios verify: {repost(Path(a.repost))}", file=sys.stderr)
+        return 0
+    if not (a.plan or a.no_post):
+        flush_spool()
+    global SCRIPTS_AT
     if a.scripts_at:
-        global SCRIPTS_AT
         SCRIPTS_AT = Path(a.scripts_at).resolve()
     t_start = time.monotonic()
     workers = workers_from(a.workers)
@@ -761,17 +980,18 @@ def main(argv: list[str] | None = None) -> int:
     if os.environ.get(REEXEC_HEAD):
         head, merged = os.environ[REEXEC_HEAD], True
     elif a.no_merge_base or a.plan:
-        git("fetch", "-q", "origin", view["baseRefName"], check=False)
-        head = view["headRefOid"]
+        head = fetch_head(view)
+        if SCRIPTS_AT is None and not a.plan and git("rev-parse", "HEAD", check=False) != head:
+            SCRIPTS_AT = head_tree(view)
     else:
-        head, merged = merge_base_first(view)
+        head, merged = merge_base_first(view, argv)
         if merged and tool_changed():
             reexec(head, sys.argv[1:] if argv is None else argv)
     base_sha = git("merge-base", f"origin/{view['baseRefName']}", head)
     manifest = json.loads(select_flows.MANIFEST.read_text())
     changed = select_flows.changed_from_git(base_sha, head)
     selection = select_flows.select(manifest, changed, edited=select_flows.edited_flows(manifest, base_sha, head))
-    steps = plan(selection, manifest["flows"], workers, a.pair_e2e)
+    steps = plan(selection, manifest["flows"], workers, a.pair_e2e, slim=head_takes_slim(head))
     if a.plan:
         print(json.dumps({"head": head, "ios": selection["ios"], "flows": selection["flows"],
                           "steps": steps, "scripts": selection["scripts"], "delegated": delegated(selection)}, indent=1))
@@ -786,7 +1006,7 @@ def main(argv: list[str] | None = None) -> int:
         # `cmux/ios-fast` pending with no way out, as cmux#62950 was for the gate's own files: post the selection's
         # answer as the proof instead, a pass with one run, so the gate reads it.
         runs = [no_flows_run(changed)]
-        video, base_meta, captures = None, None, []
+        video, base_meta, captures, unread = None, None, [], []
     else:
         reused = {}
         for s in steps if a.from_step else []:
@@ -839,13 +1059,22 @@ def main(argv: list[str] | None = None) -> int:
                   "step keeps its place and a rerun at this head picks it up by its key. No verdict, nothing posted: "
                   "cmux/ios-fast stays pending", file=sys.stderr, flush=True)
             return QUEUED_EXIT
-        shots, video = [], None
-        for r in runs:
-            if r.get("step") and r["mode"] == "test":
-                got = fetch(r["step"], work / r["step"])
+        shots, video, unread, base_notes = [], None, [], []
+        tests = [r for r in runs if r.get("step") and r["mode"] == "test"]
+        # The head's reads and the baseline's run at once: each is network-bound, and in turn they added up.
+        with cf.ThreadPoolExecutor(max_workers=len(tests) + 1) as pool:
+            base_fut = pool.submit(baseline, repo, view["baseRefName"], work, None, base_notes)
+            reads = [(r, pool.submit(fetch_read, r["step"], work / r["step"])) for r in tests]
+            again = (f"python3 scripts/ci/ios_verify.py --pr {view['number']} --repo {repo} --no-merge-base " +
+                     " ".join(f"--from-step {r['step']}" for r in runs if r.get("step")))
+            for r, f in reads:
+                got, why = f.result()
+                if why:
+                    unread.append({"what": f"step {r['step']} ({r['name']})", "why": why, "rerun": again})
                 shots += [p for p in got if p.suffix == ".png"]
                 video = video or next((str(p.relative_to(work)) for p in got if p.name == "ui-video-small.mp4"), None)
-        base_meta, base_shots = baseline(repo, view["baseRefName"], work)
+            base_meta, base_shots = base_fut.result()
+        unread += [{"what": "the baseline", "why": n} for n in base_notes]
         captures = compare(shots, base_shots, view.get("body") or "")
     proof_at = now()
     pushed = pushed_at(repo, head)
@@ -857,7 +1086,7 @@ def main(argv: list[str] | None = None) -> int:
         "merged_base": merged,
         "selection": {k: selection[k] for k in ("flows", "kit", "ui", "swift", "scripts", "compile")},
         "runs": public_runs(runs),
-        "captures": captures, "baseline": base_meta, "video": video,
+        "captures": captures, "baseline": base_meta, "video": video, "unread": unread,
         "visual": visual(captures, base_meta, video),
         "verdict": verdict(runs, captures),
         "timing": {"pushed_at": pushed, "proof_at": proof_at, "push_to_proof_s": p2p,
@@ -876,7 +1105,15 @@ def main(argv: list[str] | None = None) -> int:
     if a.out:
         Path(a.out).write_text(json.dumps(record, indent=1))
     if not a.no_post:
-        if not post_proof(repo, view["number"], head, record, body, work):
+        try:
+            posted = post_proof(repo, view["number"], head, record, body, work)
+        except SystemExit as e:
+            kept = spool(repo, int(view["number"]), head, record, body)
+            print(f"{e}\nios verify: {record['verdict']} at {head[:10]}, not posted; the proof is kept in {kept}. "
+                  f"Post it with: python3 scripts/ci/ios_verify.py --repost {kept} (the next run of this tool here "
+                  "posts it too)", file=sys.stderr, flush=True)
+            return SPOOLED_EXIT
+        if not posted:
             print("ios verify: PR head moved; proof was not applied to the new head", file=sys.stderr)
             return 1
         print(rerun_gate(repo, head), file=sys.stderr)
