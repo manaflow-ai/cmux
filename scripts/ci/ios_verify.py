@@ -173,9 +173,15 @@ def plan(selection: dict, flows: list[dict], workers: list[str], pair: str, slim
 
 
 def delegated(selection: dict) -> list[dict]:
-    return [{"name": f"swift {s['package']} {s['filter']}", "result": "skipped",
+    return [{"name": f"swift {s['package']} {s['filter']}", "result": "skipped", "mode": "delegated",
              "note": "delegated: pr pipeline / mac runs it on this head"} for s in selection.get("swift", [])]
 
+
+
+def test_runs(runs: list[dict]) -> list[dict]:
+    """The simulator test runs whose evidence post_proof reads. A run without a mode (a delegated swift row
+    before it carried one) is not a test: r["mode"] raised KeyError after every shard passed (cmux#66329)."""
+    return [r for r in runs if r.get("mode") == "test" and (r.get("step") or r.get("evidence"))]
 
 # ---------- run ----------
 
@@ -242,7 +248,19 @@ STALE_TOOLING_EXIT = 4  # main(): --no-merge-base on a head older than a fix to 
 # The simulator steps run at --ref HEAD (cmux-ci run takes one ref), so cmux-next-ios-sim.sh and the pair harness are
 # the head's copies even when this loop is the base's (cmux-next-ios-verify-auto.yml). cmux#62242 at 964d43e3 forked
 # before cmux#65147: a 71 min Mac app build, then pair-e2e failed at its credential, a fix the base already had.
-SIM_TOOLING = (SIM_SCRIPT, "scripts/ci/cmux_next_pair_e2e.py", "scripts/ci/ios_verify.py", "scripts/ci/proof_record.py")
+STEP_TOOLING = (SIM_SCRIPT, "scripts/ci/cmux_next_pair_e2e.py")  # what a simulator step runs at --ref HEAD
+LOOP_TOOLING = ("scripts/ci/ios_verify.py", "scripts/ci/proof_record.py")  # what this loop runs, wherever it runs from
+SIM_TOOLING = STEP_TOOLING + LOOP_TOOLING
+# The loop's own files count only when the loop is the head's copy (a run from the head checkout, no --scripts-at).
+# With --scripts-at the loop runs from this checkout (feat-cmux-next in cmux-next-ios-verify-auto.yml), so a base
+# change to ios_verify.py or proof_record.py is already in what runs. Counting them anyway refused #54206 eight times
+# in a day (runs 46250980788, 46255168145, 46260121483, 46274049238): the base changes ios_verify.py about hourly,
+# so a PR could never merge the base fast enough, and each refusal ended green with nothing re-requested.
+
+
+def tooling_for(scripts_at: Path | None) -> tuple[str, ...]:
+    """The tooling files whose head copy this run would execute: the steps' always, the loop's only from the head."""
+    return STEP_TOOLING if scripts_at is not None else SIM_TOOLING
 
 
 def stale_tooling(head: str, base_ref: str, files: tuple[str, ...] = SIM_TOOLING) -> list[str]:
@@ -255,6 +273,27 @@ def stale_tooling(head: str, base_ref: str, files: tuple[str, ...] = SIM_TOOLING
     return [f for f in changed
             if git("rev-parse", "-q", "--verify", f"{head}:{f}", check=False)
             != git("rev-parse", "-q", "--verify", f"{base_ref}:{f}", check=False)]
+
+
+def head_edited(head: str, base_ref: str, files: list[str]) -> list[str]:
+    """Of FILES, the ones HEAD itself changed since it forked from BASE_REF: a harness edit of the PR's own that the
+    base also changed, so running either copy tests something the merge will not have."""
+    fork = git("merge-base", base_ref, head, check=False)
+    if not fork:
+        return list(files)
+    return [f for f in files
+            if git("rev-parse", "-q", "--verify", f"{head}:{f}", check=False)
+            != git("rev-parse", "-q", "--verify", f"{fork}:{f}", check=False)]
+
+
+# The automatic run (--scripts-at) goes on past base-only step tooling changes. Refusing them made a merge-the-base
+# treadmill: feat-cmux-next changes cmux-next-ios-sim.sh several times a day (#67715 merged at 15:14Z, one minute after
+# #54206 merged the base at ae42bdcb, which its verify then refused as well), so a PR could rarely reach a verify. The
+# head carries the harness as it forked; a fail on a fix the base has since gained is a red record its owner reads,
+# and that costs one run where the refusal cost the PR every run. A head that edited a step file the base also changed
+# still refuses: its copy and the base's differ in ways the merge decides.
+def auto_tolerates(head: str, base_ref: str, stale: list[str]) -> bool:
+    return SCRIPTS_AT is not None and bool(stale) and not head_edited(head, base_ref, stale)
 
 
 def unsigned_pair(steps: list[dict], reused: dict) -> list[str]:
@@ -352,7 +391,8 @@ def slot_owner(step: dict, pr: int, attempt: str) -> str:
 def slot_step(step: dict, head: str, pr: int, attempt: str = "1") -> dict | None:
     """STEP run as `ios-live test` on a slot of its own, or None when it could not run there (no free slot, a slot
     tooling failure before the test ran): the caller then sends it to the fleet."""
-    if step["mode"] != "test" or not IOS_LIVE.is_file():
+    # test and build (the plan's only modes a slot takes; pair-e2e needs two signed-in apps, the fleet's).
+    if step["mode"] not in ("test", "build") or not IOS_LIVE.is_file():
         return None
     env = {**os.environ, "IOS_LIVE_OWNER": slot_owner(step, pr, attempt)}
     t0 = time.monotonic()
@@ -1327,7 +1367,13 @@ def main(argv: list[str] | None = None) -> int:
             if got is None:
                 raise SystemExit(f"ios verify: no --from-step ran {s['name']} at {head[:12]}")
             reused[s["name"]] = got
-        stale = [] if merged or a.stale_tooling_ok or not steps else stale_tooling(head, f"origin/{view['baseRefName']}")
+        stale = [] if merged or a.stale_tooling_ok or not steps else stale_tooling(head, f"origin/{view['baseRefName']}",
+                                                                                    tooling_for(SCRIPTS_AT))
+        if stale and auto_tolerates(head, f"origin/{view['baseRefName']}", stale):
+            print(f"ios verify: {view['baseRefName']} changed {', '.join(stale)} after {head[:12]} forked and the head "
+                  "never edited them: running the head's copy (a fail on a base-only harness fix merges the base)",
+                  file=sys.stderr, flush=True)
+            stale = []
         if stale:
             print(f"ios verify: base-merge first: {view['baseRefName']} changed {', '.join(stale)} after {head[:12]} "
                   "forked, and the simulator steps run the head's copy, so this run would test the old harness and can "
@@ -1376,7 +1422,7 @@ def main(argv: list[str] | None = None) -> int:
                   "cmux/ios-fast stays pending", file=sys.stderr, flush=True)
             return QUEUED_EXIT
         shots, video, unread, base_notes = [], None, [], []
-        tests = [r for r in runs if r["mode"] == "test" and (r.get("step") or r.get("evidence"))]
+        tests = test_runs(runs)
         # The head's reads and the baseline's run at once: each is network-bound, and in turn they added up.
         with cf.ThreadPoolExecutor(max_workers=len(tests) + 1) as pool:
             base_fut = pool.submit(baseline, repo, view["baseRefName"], work, None, base_notes)
