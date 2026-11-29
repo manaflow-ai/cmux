@@ -367,11 +367,11 @@ pub fn stamp_agent_hook_observed_now(ingress: &mut JournalIngress) {
     }
 }
 
-/// `normalized.supervisor` of a Claude hook whose launch `sr2 claude` supervises.
-pub const SUPERVISOR_SR2: &str = "sr2";
+/// `normalized.supervisor` of a hook whose launch a supervisor compacts itself.
+pub const SUPERVISOR_MANAGED: &str = "managed";
 
-/// Stamp the program that supervises the agent's launch (`normalized.supervisor`), e.g.
-/// [`SUPERVISOR_SR2`]: the daemon's terminal warm compaction leaves such a session to it.
+/// Stamp that a supervisor runs the agent's launch and compacts it (`normalized.supervisor`, e.g.
+/// [`SUPERVISOR_MANAGED`]): the daemon's terminal warm compaction leaves such a session to it.
 pub fn stamp_agent_hook_supervisor(ingress: &mut JournalIngress, supervisor: &str) {
     if let Some(normalized) = ingress.payload.get_mut("normalized").and_then(Value::as_object_mut) {
         normalized.insert("supervisor".into(), Value::String(supervisor.into()));

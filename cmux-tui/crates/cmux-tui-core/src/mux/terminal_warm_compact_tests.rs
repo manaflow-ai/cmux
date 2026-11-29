@@ -500,7 +500,7 @@ fn a_plain_claude_arms_and_an_sr2_supervised_one_is_left_to_sr2() {
         }
         other => panic!("plain claude should arm, got {other:?}"),
     }
-    let sr2 = stop_payload(Some(crate::agent_hooks::SUPERVISOR_SR2));
+    let sr2 = stop_payload(Some(crate::agent_hooks::SUPERVISOR_MANAGED));
     assert!(matches!(
         command_for("agent.turn.completed", &sr2, &id),
         Some(Command::Forget(terminal)) if terminal == id
@@ -520,7 +520,7 @@ fn the_supervisor_stamp_lands_in_normalized() {
         json!({"session_id":"s-1","transcript_path":"/tmp/t.jsonl"}),
     )
     .unwrap();
-    crate::stamp_agent_hook_supervisor(&mut ingress, crate::SUPERVISOR_SR2);
+    crate::stamp_agent_hook_supervisor(&mut ingress, crate::SUPERVISOR_MANAGED);
     assert_eq!(ingress.kind, "agent.turn.completed");
     assert!(matches!(
         command_for(&ingress.kind, &ingress.payload, &terminal(1)),

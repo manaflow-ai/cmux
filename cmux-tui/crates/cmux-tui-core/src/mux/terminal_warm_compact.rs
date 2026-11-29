@@ -33,7 +33,7 @@
 //! - it has not already compacted after that request.
 //!
 //! Other harnesses (Codex, OpenCode, ...) arm nothing: their transcripts name no cache expiry.
-//! Nor does a Claude under `sr2 claude`: sr2's supervisor already compacts it ([`command_for`]).
+//! Nor does a Claude whose launch a supervisor already compacts ([`command_for`]).
 //!
 //! The timer: one thread, started with the daemon ([`Mux::start_terminal_warm_compact`]), holding
 //! only a weak reference to the mux; a command channel carries finished turns to it, and the
@@ -521,10 +521,9 @@ impl Mux {
 
 /// What a committed agent hook tells the timer, if anything.
 ///
-/// A Claude that `sr2 claude` supervises (the hook helper stamps `normalized.supervisor` `sr2`
-/// when `SR2_CLAUDE2_HOOK_SOCKET` is set) is forgotten instead of armed: sr2's own supervisor
-/// types `/compact` into its idle prompt on the same lead (subrouter-internal#108), so arming here
-/// too would compact one session twice (cmux#56072).
+/// A Claude whose hook names a supervisor (`normalized.supervisor`, which the hook helper stamps
+/// when the launch's supervisor compacts its idle prompt itself) is forgotten instead of armed:
+/// arming here too would compact one session twice (cmux#56072).
 fn command_for(kind: &str, payload: &Value, terminal: &TerminalPublicId) -> Option<Command> {
     match kind {
         "agent.turn.completed" => {
@@ -532,8 +531,10 @@ fn command_for(kind: &str, payload: &Value, terminal: &TerminalPublicId) -> Opti
                 return None;
             }
             let normalized = payload.get("normalized");
-            if normalized.and_then(|n| n.get("supervisor")).and_then(Value::as_str)
-                == Some(crate::agent_hooks::SUPERVISOR_SR2)
+            if normalized
+                .and_then(|n| n.get("supervisor"))
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty())
             {
                 return Some(Command::Forget(terminal.clone()));
             }
