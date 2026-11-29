@@ -299,10 +299,12 @@ struct ChiefComputerControlTests {
         #expect(store.state(.agent(Self.agent)) == .chief, "a reset lease (since_ms 0) lands")
     }
 
-    @Test func aMachineSourceOpensTheDesktopAndSendsNoInput() throws {
+    /// https://github.com/manaflow-ai/cmux/issues/66185: a machine's source sends the person's input as the machine's
+    /// cmux Computer Use, and can still open its desktop.
+    @Test func aMachineSourceSendsInputAndOpensTheDesktop() throws {
         let services = Self.services()
         let source = try #require(services.chiefComputerControlSource(agent: nil, machine: Self.machine()))
-        #expect(source.send == nil)
+        #expect(source.send != nil)
         #expect(source.openInteractive != nil)
         #expect(services.chiefComputerControlSource(agent: nil, machine: nil) == nil)
         #expect(services.chiefComputerControlSource(agent: "not an agent", machine: nil) == nil)
