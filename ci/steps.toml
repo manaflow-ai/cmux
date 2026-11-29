@@ -3151,6 +3151,53 @@ export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
 cargo bench --profile gate -p acpmux --bench icount --locked -- check
 '''
 
+# The panic ratchet on the feat-cmux-next tip, naming the merges that took a crate over its row. A pull request's
+# check (cmux-tui-spec.yml's clippy job) charges a change only the hits on lines it adds (#60657), and the post-merge
+# batch's strict run comes hours later and bisects to one commit; so acpmux indexing_slicing reached 881 against its
+# row of 869 (5 hit lines added after the row was written, by several landings) and no run said whose they were. Here
+# cmux-tui-clippy-changed.py lints the packages the commits since the last green tip reach, strictly against
+# rust-panic-baseline.json, and a crate over its row is red with each merge since that tip that added a hit line
+# (rust_panic_ratchet.py --name-merges, by `git blame --first-parent`). Push tier only: the pull request's run skips
+# it, and a pull request run (the full-ci label) exits at once, so what a pull request's check refuses is unchanged.
+[step.next-rust-panic-ratchet-base]
+job = "linux"
+tier = "push"
+# A clippy build of the reached packages (minutes cold); alone so it does not slow the job's fast steps.
+alone = true
+reuse = false
+timeout = 3000
+title = "Rust panic ratchet on the base (names the merges over a row)"
+about = "on the feat-cmux-next tip, no cmux-tui crate reached since the last green tip is over its rust-panic-baseline.json row; a red names the merges that added the hits"
+needs = ["rust"]
+inputs = [
+  "cmux-tui/crates/**/*.rs",
+  "cmux-tui/crates/**/Cargo.toml",
+  "cmux-tui/Cargo.toml",
+  "cmux-tui/Cargo.lock",
+  "cmux-tui/rust-toolchain.toml",
+  "scripts/cmux-next/rust_panic_ratchet.py",
+  "scripts/cmux-next/rust-panic-baseline.json",
+  ".github/scripts/cmux-tui-clippy-changed.py",
+]
+run = '''
+if [[ "${GITHUB_EVENT_NAME:-}" != push ]]; then
+  echo "base only: a pull request's panic ratchet is cmux-tui-spec.yml's clippy job (this run: ${GITHUB_EVENT_NAME:-local})"
+  exit 0
+fi
+head="$(git rev-parse HEAD)"
+# SINCE_SHA: the last green tip cmux-next-base-linux.yml routed this run from; without one, the newest landing.
+since="${SINCE_SHA:-$(git rev-parse HEAD^1)}"
+git cat-file -e "$since^{commit}"
+# The checkout is shallow (the tip, its parent and SINCE): blame needs the commits between to name a merge.
+git fetch --quiet --no-tags --shallow-since="$(git show -s --format=%cI "$since")" origin "$GITHUB_SHA" \
+  || echo "::warning::could not deepen the checkout to $since: a red names the range, not each merge"
+channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' cmux-tui/rust-toolchain.toml)"
+rustup toolchain install "$channel" --profile minimal --component clippy
+export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
+PANIC_RATCHET_NAME_MERGES="$since" python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$PWD" --base "$since" \
+  --panic-ratchet "${RUNNER_TEMP:-/tmp}/panic-base-$head.jsonl"
+'''
+
 # Per-PR memory: Leo, 2026-11-22 (ask-5b56389121), "i also want us to keep pursuing the ability to have infinite
 # f***ing tabs and workspaces and s*** without getting starved of cpu/ram". The Mac bench (infinite-tabs.sh) needs
 # the exclusive class and queues about 17 h at p90; this builds the base (HEAD^1 of the merge commit) and the merge
