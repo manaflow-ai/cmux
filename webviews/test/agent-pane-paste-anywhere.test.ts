@@ -66,7 +66,8 @@ await requireBrowserLane("agent-pane-paste-anywhere.test.ts", async () => {
     const { port } = vite!.httpServer!.address() as { port: number };
     await page.goto(`http://127.0.0.1:${port}/`);
     await page.locator(PROMPT).waitFor();
-    if (attachmentView) await page.evaluate((view) => window.cmuxAcpmuxComposer?.({ attachmentView: view }), attachmentView);
+    if (attachmentView)
+      await page.evaluate((view) => window.cmuxAcpmuxComposer?.({ attachmentView: view }), attachmentView);
     await page.waitForFunction(() => document.activeElement?.classList.contains("ProseMirror"));
     await page.keyboard.type("compare the retry policies");
     // Send stays disabled while the chat's sign-in preflight reads (App.tsx authBlock, "Checking…"),
