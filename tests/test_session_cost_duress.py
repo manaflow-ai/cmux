@@ -48,6 +48,16 @@ class SessionCostDuressTests(unittest.TestCase):
         self.assertEqual(used, {1: 2.0, 5: 0.5, 6: 0.2, 7: 0.0})
         self.assertEqual(scd.pct(60, 120), 50.0)
 
+    def test_command_delta(self):
+        before = {"commands": {"rows": [{"name": "ping", "kind": "app", "count": 10, "total_ns": 1_000_000}]}}
+        after = {"commands": {"rows": [{"name": "ping", "kind": "app", "count": 30, "total_ns": 5_000_000},
+                                       {"name": "list", "kind": "cli", "count": 2, "total_ns": 9_000_000},
+                                       {"name": "idle", "kind": "app", "count": 0, "total_ns": 0}]}}
+        self.assertEqual(scd.command_delta(before, after), [
+            {"name": "list", "kind": "cli", "count": 2, "busy_ms": 9.0},
+            {"name": "ping", "kind": "app", "count": 20, "busy_ms": 4.0}])
+        self.assertEqual(scd.command_delta(None, None), [])
+
 
 if __name__ == "__main__":
     unittest.main()
