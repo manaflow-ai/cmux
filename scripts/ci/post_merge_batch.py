@@ -35,6 +35,25 @@ commits take about log2(N) runs of one job; a range of one commit needs none.
 """
 
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 
 import argparse
 import fnmatch
@@ -153,6 +172,18 @@ DEFAULT_STALL_MINUTES = 200
 # A stalled run still live this long past the stall bound did not take its cancel (a job stuck in runner setup):
 # the tick force-cancels it.
 FORCE_CANCEL_AFTER_MINUTES = 60
+# Past the stall bound a batch is stalled only when a job of it has waited this long for a runner (queued): a batch
+# whose jobs all run is slow, not stalled, and its jobs carry their own timeout-minutes. Until 2026-11-29 age alone
+# was the test, and once pr-pipeline-linux took 151 to 207+ min the tick cancelled healthy batches: run 46231028589
+# (05:52Z, the first batch after cmux#66170) was cancelled at 207 min with 128 of 129 jobs done and linux running, so
+# its judge never ran; a batch whose runtime passes the bound is cancelled every time and no base red is judged.
+QUEUED_STALL_MINUTES = 30
+# A batch live this long with no judge is superseded even with every job running (a job hung under a long bound:
+# linux's is 2880 min). Sized from measured batches: 176 and 207 min (jobs 141198680755, 141246839536) and 216 min
+# (46246862008, 11-29: its alone steps ran unbudgeted on a green job, now bounded by ci_steps.py). The linux batch
+# job is now its parallel phase (about 45 min) plus CI_ALONE_BUDGET_MINUTES (120): about 165 min. 270 is 1.25x the
+# slowest measured batch; at 480 that batch's hang would have held every later batch for 8 h, not 4.5.
+RUNNING_STALL_MINUTES = 270
 SHA_RE =re.compile(r"^[0-9a-f]{40}$")
 PR_RE = re.compile(r"\(#(\d+)\)\s*$")
 PIECES_DRILL = "lane/post-merge-drill-pieces-"
@@ -270,11 +301,12 @@ def gh_api(path: str, *, method: str = "GET", fields: dict | None = None, run=su
                 if not out.returncode or RATE_LIMITED.search(text) or not TRANSIENT_READ.search(text):
                     break
                 print(f"gh api {method} {path}: {text[-200:]}; retrying in {wait} s", file=sys.stderr)
-                sleep(wait)
+                job_deadline.sleep(wait, "gh api (rate limit)", sleep=sleep)
                 out = run(argv, input=data, capture_output=True, text=True, env=env)
             if not out.returncode:
                 return json.loads(out.stdout) if out.stdout.strip() else None
-            text = (out.stderr or out.stdout).strip()
+            from github_refusal import gh_reason  # noqa: PLC0415 - only a failure needs it
+            text = gh_reason(out.stderr) if out.stderr and out.stderr.strip() else (out.stdout or "").strip()
             if not RATE_LIMITED.search(text):
                 raise RuntimeError(f"gh api {method} {path}: {text[-400:]}")
             if i + 1 < len(tokens):
@@ -736,15 +768,28 @@ def tick_decision(tip: str, runs: list[dict], now: datetime, window_minutes: int
     return "dispatch", f"tip {tip[:11]} is untested; last batch run {newest.get('id')} on {str(newest.get('head_sha'))[:11]}, {age:.0f} min ago"
 
 
+def waiting_on_runner(jobs: list[dict], now: datetime) -> bool:
+    """A job of the run has sat queued (no runner) at least QUEUED_STALL_MINUTES."""
+    return any(j.get("status") in ("queued", "waiting", "pending") and j.get("created_at")
+               and (now - parse_time(j["created_at"])).total_seconds() / 60 >= QUEUED_STALL_MINUTES for j in jobs)
+
+
 def stalled_batches(runs: list[dict], now: datetime, stall: int, judging=lambda run_id: True,
-                    self_run_id: int = 0) -> list[dict]:
-    """The live batch runs (never self_run_id) at least stall minutes old whose judge job has not started
-    (judging(run id) is False): the tick supersedes them. stall 0: none."""
+                    self_run_id: int = 0, waiting=lambda run_id: True) -> list[dict]:
+    """The live batch runs (never self_run_id) whose judge job has not started (judging(run id) is False) and that
+    are at least stall minutes old with a job waiting on a runner (waiting(run id)), or RUNNING_STALL_MINUTES old
+    (at least stall) with every job running: the tick supersedes them. stall 0: none."""
     if stall <= 0:
         return []
+
+    def stalled(r: dict) -> bool:
+        age = (now - parse_time(r["created_at"])).total_seconds() / 60
+        if age < stall or judging(r["id"]):
+            return False
+        return age >= max(stall, RUNNING_STALL_MINUTES) or waiting(r["id"])
+
     return [r for r in runs
-            if is_batch(r) and r.get("status") != "completed" and r.get("id") != self_run_id
-            and (now - parse_time(r["created_at"])).total_seconds() / 60 >= stall and not judging(r["id"])]
+            if is_batch(r) and r.get("status") != "completed" and r.get("id") != self_run_id and stalled(r)]
 
 
 def superseded(runs: list[dict], stalled: list[dict]) -> list[dict]:
@@ -856,18 +901,27 @@ def tick(args: argparse.Namespace) -> int:
 
     self_run_id = int(getattr(args, "self_run_id", 0) or 0)
 
+    live_jobs: dict[int, list[dict]] = {}
+
+    def jobs_of(run_id: int) -> list[dict]:
+        if run_id not in live_jobs:
+            live_jobs[run_id] = run_jobs(args.repo, run_id)
+        return live_jobs[run_id]
+
     def judging(run_id: int) -> bool:
-        return any(j.get("name") == "judge" and j.get("status") in ("in_progress", "completed")
-                   for j in run_jobs(args.repo, run_id))
+        return any(j.get("name") == "judge" and j.get("status") in ("in_progress", "completed") for j in jobs_of(run_id))
 
     now = datetime.now(timezone.utc)
     stall = stall_minutes(getattr(args, "stall_minutes", None))
-    stalled = stalled_batches(runs, now, stall, judging, self_run_id)
+    stalled = stalled_batches(runs, now, stall, judging, self_run_id,
+                              waiting=lambda run_id: waiting_on_runner(jobs_of(run_id), now))
     for r in stalled:
         age = (now - parse_time(r["created_at"])).total_seconds() / 60
-        how = "force-cancel" if age >= stall + FORCE_CANCEL_AFTER_MINUTES else "cancel"
+        bound = stall if age < max(stall, RUNNING_STALL_MINUTES) else max(stall, RUNNING_STALL_MINUTES)
+        how = "force-cancel" if age >= bound + FORCE_CANCEL_AFTER_MINUTES else "cancel"
         print(f"supersede: batch run {r.get('id')} on {str(r.get('head_sha'))[:11]} is {r.get('status')} {age:.0f} min "
-              f"with no judge started (bound {stall} min): {how}")
+              f"with no judge started (bound {stall} min with a job waiting on a runner, else "
+              f"{max(stall, RUNNING_STALL_MINUTES)} min): {how}")
         if not args.dry_run:
             try:
                 gh_api(f"repos/{args.repo}/actions/runs/{r['id']}/{how}", method="POST")
