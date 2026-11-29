@@ -2921,15 +2921,15 @@ jobs:
       group: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || github.event_name == 'push' && format('cmux-next-push-{0}-fast-tier-fleet-mac', github.ref) || format('cmux-next-run-{0}-fast-tier-fleet-mac', github.run_id) }}
       cancel-in-progress: false
     # Why: note-190, 2026-11-29-fast-tier-fleet-mac-linux.md
-    runs-on: ${{ vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0' && (vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux') || needs.fast-tier-rerun-placement.outputs.gateway_attempt == format('{0}', github.run_attempt) && needs.fast-tier-rerun-placement.outputs.gateway_runner || needs.macos-placement.outputs.gateway_runner }}
+    runs-on: ${{ (vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX || '0') != '0' && (vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux') || needs.fast-tier-rerun-placement.outputs.gateway_attempt == format('{0}', github.run_attempt) && needs.fast-tier-rerun-placement.outputs.gateway_runner || needs.macos-placement.outputs.gateway_runner }}
     permissions:
       contents: read
     # Why: note-191
-    timeout-minutes: ${{ vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0' && 70 || 50 }}
+    timeout-minutes: ${{ (vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX || '0') != '0' && 70 || 50 }}
     outputs:
       verdict: ${{ steps.client.outputs.verdict }}
     steps:
-      - if: ${{ vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0' }}
+      - if: ${{ (vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX || '0') != '0' }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           sparse-checkout: |
@@ -2938,9 +2938,9 @@ jobs:
             scripts/ci/cmux-next-steps/fast-tier-fleet-mac-submit.sh
             scripts/ci/reset-stale-submodules.sh
           persist-credentials: false
-      - if: ${{ vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0' }}
+      - if: ${{ (vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX || '0') != '0' }}
         run: scripts/ci/reset-stale-submodules.sh
-      - if: ${{ vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0' }}
+      - if: ${{ (vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX || '0') != '0' }}
         continue-on-error: true
         timeout-minutes: 3
         uses: ./.github/actions/fleet-client
@@ -2950,7 +2950,7 @@ jobs:
         id: client
         env:
           # A Linux waiter holds no Mac, so it waits out a full fleet queue instead of handing the suites to one.
-          QUEUE_WAIT: ${{ vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX != '0' && 2400 || 1200 }}
+          QUEUE_WAIT: ${{ (vars.CI_FAST_TIER_FLEET_MAC_ON_LINUX || '0') != '0' && 2400 || 1200 }}
           # Why: note-192
           REF: ${{ github.sha }}
           # Why: note-193
@@ -3876,7 +3876,7 @@ jobs:
   # Why: 2026-11-29-swift-test-fleet.md
   swift-test-fleet:
     needs: [path_route, push-head-preflight, web-bundles]
-    if: ${{ !cancelled() && !(github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && needs.path_route.outputs.swift == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && vars.CI_CMUX_NEXT_SWIFT_TEST_STEP != '0' && github.event_name != 'pull_request' && needs.path_route.outputs.generated_host != 'swift-test' }}
+    if: ${{ !cancelled() && !(github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && needs.path_route.outputs.swift == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && (vars.CI_CMUX_NEXT_SWIFT_TEST_STEP || '0') != '0' && github.event_name != 'pull_request' && needs.path_route.outputs.generated_host != 'swift-test' }}
     name: cmux-next swift test (build fleet)
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux' }}
     permissions:
@@ -3945,6 +3945,24 @@ jobs:
       CMUX_NEXT_FOLD_GENERATED: ${{ needs.path_route.outputs.generated_host == 'swift-test' }}
     steps:
       # Why: note-219
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
       - name: Give this job its own acpmux home
         run: *give-this-job-its-own-acpmux-home-run
 
@@ -3954,7 +3972,14 @@ jobs:
           ws="${GITHUB_WORKSPACE:-$PWD}"
           rm -f "$ws/.git/index.lock" 2>/dev/null || true
 
+      - name: Checkout (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
       - name: Checkout
+        if: steps.mirror-1.outputs.served != 'true'
         id: checkout
         continue-on-error: true
         timeout-minutes: 6
@@ -4401,9 +4426,16 @@ jobs:
 
   # Why: note-55
   # Why: 2026-11-29-daemon-test-fleet.md
+      - name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          d="$GITHUB_WORKSPACE"
+          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   daemon-test-fleet:
     needs: [path_route, push-head-preflight, web-bundles]
-    if: ${{ inputs.same_tree_origin != 'push' && !cancelled() && github.event_name != 'pull_request' && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && ((inputs.same_tree_sha == '' && needs.path_route.outputs.daemon == 'true' && needs.push-head-preflight.outputs.current == 'true' && needs.path_route.outputs.tree_state == 'ready') || (inputs.same_tree_sha != '' && inputs.same_tree_state == 'ready' && contains(inputs.same_tree_tiers, 'daemon'))) && needs.path_route.outputs.at_land != 'true' && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && vars.CI_CMUX_NEXT_DAEMON_TEST_STEP != '0' && needs.path_route.outputs.generated_host != 'daemon-test' }}
+    if: ${{ inputs.same_tree_origin != 'push' && !cancelled() && github.event_name != 'pull_request' && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && ((inputs.same_tree_sha == '' && needs.path_route.outputs.daemon == 'true' && needs.push-head-preflight.outputs.current == 'true' && needs.path_route.outputs.tree_state == 'ready') || (inputs.same_tree_sha != '' && inputs.same_tree_state == 'ready' && contains(inputs.same_tree_tiers, 'daemon'))) && needs.path_route.outputs.at_land != 'true' && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && (vars.CI_CMUX_NEXT_DAEMON_TEST_STEP || '0') != '0' && needs.path_route.outputs.generated_host != 'daemon-test' }}
     name: cmux-next daemon tests (build fleet)
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux' }}
     permissions:
@@ -4463,6 +4495,24 @@ jobs:
       CMUX_NEXT_FOLD_GENERATED: ${{ needs.path_route.outputs.generated_host == 'daemon-test' }}
     steps:
       # Why: note-246
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
       - name: Give this job its own acpmux home
         run: *give-this-job-its-own-acpmux-home-run
 
@@ -4472,7 +4522,16 @@ jobs:
           ws="${GITHUB_WORKSPACE:-$PWD}"
           rm -f "$ws/.git/index.lock" 2>/dev/null || true
 
+      - name: Checkout (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ inputs.same_tree_sha || '' }}
       - name: Checkout
+        if: steps.mirror-1.outputs.served != 'true'
         id: checkout
         continue-on-error: true
         timeout-minutes: 6
@@ -4892,6 +4951,13 @@ jobs:
           overwrite: true
 
   # Why: 2026-11-24-daemon-test-2.md, note-556
+      - name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          d="$GITHUB_WORKSPACE"
+          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   generated-files-base-red:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     needs: [path_route]
@@ -5103,6 +5169,24 @@ jobs:
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
     steps:
       # Why: note-267
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
       - name: Give this job its own acpmux home
         run: *give-this-job-its-own-acpmux-home-run
 
@@ -5112,7 +5196,14 @@ jobs:
           ws="${GITHUB_WORKSPACE:-$PWD}"
           rm -f "$ws/.git/index.lock" 2>/dev/null || true
 
+      - name: Checkout (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
       - name: Checkout
+        if: steps.mirror-1.outputs.served != 'true'
         id: checkout
         continue-on-error: true
         timeout-minutes: 6
@@ -5496,6 +5587,13 @@ jobs:
           overwrite: true
 
   # Why: note-63
+      - name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          d="$GITHUB_WORKSPACE"
+          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   generated-verdict:
     needs: [path_route, swift-test, daemon-test]
     if: ${{ !cancelled() && ((needs.path_route.outputs.generated_host == 'swift-test' && needs.swift-test.result != 'skipped' || needs.path_route.outputs.generated_host == 'daemon-test' && needs.daemon-test.result != 'skipped')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
@@ -6034,7 +6132,7 @@ jobs:
   # Why: 2026-11-29-dev-release-fleet.md
   dev-release-fleet:
     needs: [path_route, push-head-preflight, dev-daily-tree-wait, web-bundles]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.dev_daily == true && github.ref == 'refs/heads/feat-cmux-next' && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && ((inputs.same_tree_sha == '' && inputs.dev_daily_sha == github.sha && needs.path_route.outputs.scheme == 'true' && needs.push-head-preflight.outputs.current == 'true' && (needs.path_route.outputs.tree_state == 'ready' || needs.dev-daily-tree-wait.outputs.tree_state == 'ready')) || (inputs.same_tree_sha != '' && inputs.dev_daily_sha == inputs.same_tree_sha && inputs.same_tree_state == 'ready' && contains(inputs.same_tree_tiers, 'scheme'))) && needs.path_route.outputs.at_land != 'true' && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && vars.CI_DEV_RELEASE_FLEET != '0' && vars.CMUX_NEXT_HYBRID_REF_CAPTURE != '1' && inputs.hybrid_ref_capture != true }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.dev_daily == true && github.ref == 'refs/heads/feat-cmux-next' && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && ((inputs.same_tree_sha == '' && inputs.dev_daily_sha == github.sha && needs.path_route.outputs.scheme == 'true' && needs.push-head-preflight.outputs.current == 'true' && (needs.path_route.outputs.tree_state == 'ready' || needs.dev-daily-tree-wait.outputs.tree_state == 'ready')) || (inputs.same_tree_sha != '' && inputs.dev_daily_sha == inputs.same_tree_sha && inputs.same_tree_state == 'ready' && contains(inputs.same_tree_tiers, 'scheme'))) && needs.path_route.outputs.at_land != 'true' && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && (vars.CI_DEV_RELEASE_FLEET || '0') != '0' && vars.CMUX_NEXT_HYBRID_REF_CAPTURE != '1' && inputs.hybrid_ref_capture != true }}
     name: cmux NEXT DEV Release compile (build fleet)
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux' }}
     permissions:

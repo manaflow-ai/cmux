@@ -180,8 +180,8 @@
 .acpmux-hat-hide-bar:focus-visible {
   background: var(--ds-surface-hover-layer), var(--ds-surface-card);
 }
-.acpmux-running-tray:hover > .acpmux-hat-hide-bar > svg,
-.acpmux-running-tray:has([data-popup-open]) > .acpmux-hat-hide-bar > svg,
+.acpmux-running-tray:hover > .acpmux-hat-hide-bar > svg[data-icon],
+.acpmux-running-tray:has([data-popup-open]) > .acpmux-hat-hide-bar > svg[data-icon],
 .acpmux-hat-hide-bar:focus-visible > svg {
   opacity: 1;
   transition: opacity var(--cv-actions-in, 80ms) var(--cv-actions-in-ease, ease-out);
