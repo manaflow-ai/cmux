@@ -131,4 +131,166 @@ Rust/CLI/app-op: 15 sites, 5 actionable.
 
 ## Native app (Swift)
 
-SWIFT_SECTION
+`S/` is `Packages/macOS/CmuxNext/Sources/`. "untagged" means no `cause:` is set: the toast draws inside a person's
+action or when it has a real action button, and goes to the log otherwise. Details (`revealsDetails`) is not a real
+action.
+
+### Close, undo, archive
+| Source | Trigger | Text | Cause | Button | Actionable? |
+|---|---|---|---|---|---|
+| S/CmuxNextApp/Handlers/CloseUndoToasts.swift:308 | Close tabs | `handlers.misc.closed.toast` "Closed “%@”" / `…toastTabs` | untagged | Undo | yes |
+| S/CmuxNextApp/Handlers/WorkspaceGroupClose.swift:55 (from :42, WorkspaceBulkClose.swift:134, WorkspaceSelectionClose.swift:48) | Close a group, bulk, or selected workspaces | `workspaceGroup.closedToast` / `workspaces.closedToast` "Closed N workspaces" | untagged | Undo | yes |
+| S/CmuxNextApp/Handlers/WorkspaceGroupUndo.swift:44 | Ungroup / delete a group | `workspaceGroup.ungroupedToast` / deletedToast | untagged | Undo | yes |
+| S/CmuxNextApp/Handlers/RoomStrings.swift:122 | Delete a space | `rooms.deletedToast` "Space “%@” deleted" | untagged | Reopen | yes |
+| S/CmuxNextAgentLanes/AgentPriorityChats.swift:332 | Archive a chat from the priority sidebar | `sidebarSections.priority.archivedToast` | untagged | Undo | yes |
+| S/CmuxNextApp/AppServices+AutoArchiveHost.swift:14 ← S/CmuxNextSidebar/AutoArchive/AutoArchiveCoordinator.swift:215 | Idle auto-archive timer | `autoArchive.toast.archived` "Archived N idle workspaces" | untagged (timer) | Undo | yes, though the person did not cause it |
+| same ← AutoArchiveCoordinator.swift:244 | Archive by hand | `autoArchive.byHand.toast` | untagged | Undo | yes |
+| S/CmuxNextHomeEngine/HomeListActions.swift:85 | Delete a Home conversation | `handlers.misc.home.conversationDeleted` | untagged | Undo | yes |
+| S/CmuxNextApp/Stash/StashHandlers.swift:189 | Stash tabs/workspaces | `stash.saved` "Saved to Stashed Tabs" | untagged | Undo | yes |
+| S/CmuxNextHistoryPages/StashPageProvider.swift:117 | Delete a stash | `stash.deleted.tab` / `.group` | untagged | Undo | yes |
+| S/CmuxNextApp/Remote/RemoteForgetUndo.swift:19 | Forget an SSH machine | `remote.forgot.toast` "Forgot %@" | untagged | Undo | yes |
+| S/CmuxNextSidebar/Logic/ClosingWorkspaces.swift:45 | Daemon refuses a workspace close | `sidebar.close.refused` or the daemon's reason | untagged | no | no |
+
+### Refusals and errors
+| Source | Trigger | Text | Cause | Button | Actionable? |
+|---|---|---|---|---|---|
+| S/CmuxNextFocusUI/Refusals/RefusalHUD.swift:44 ← S/CmuxNextApp/Handlers/AppActionContext+Targets.swift:34 (~468 `.refuse(` sites) | A key or menu action refuses ("Not enough room to split this column") | the reason, 4 s | untagged | Sign In when the reason asks | mostly no |
+| RefusalHUD ← AppActionContext+Targets.swift:40 | Daemon rolled back a local change | rollback notice | untagged | no | no |
+| RefusalHUD ← AgentChatKeyHandlers.swift:35, LinkHandlers.swift:52, ChatsOpenCoordinator.swift:24/63, DeepLinkNavigator.swift:142/164, AgentHandlers.swift:471 | Chat key, link, chat open, deep link failed | reason or `localizedDescription` | untagged | Sign In when asked | mostly no |
+
+### Cloud
+| Source | Trigger | Text | Cause | Button | Actionable? |
+|---|---|---|---|---|---|
+| S/CmuxNextApp/Cloud/CloudMove.swift:137/139/234 (via :442) | Move to Cloud starts / progresses | `CloudMoveStrings.moving` + line, working | untagged | no | no: progress |
+| CloudMove.swift:150 | Move done | `CloudMoveStrings.moved(machine)` | untagged | no | no |
+| CloudMove.swift:194 | Move failed | failure | untagged | Retry when retryable | yes with Retry |
+| S/CmuxNextApp/Cloud/CloudBringBack.swift:110/112/221 | Bring back starts / progresses | `CloudBringBackStrings.bringing`, working | untagged | no | no: progress |
+| CloudBringBack.swift:125 | Bring back done | `broughtBack` / `moved` | untagged | no | no |
+| CloudBringBack.swift:165 | Bring back failed | failure | untagged | Retry when retryable | yes with Retry |
+| S/CmuxNextApp/Cloud/CloudPresenter.swift:23 ← ChiefMoveHandlers.swift:106, CloudGitHubHandlers.swift:53/62, CloudHandlers+Browser.swift:277, CloudHandlers+Results.swift:34 | A Cloud command's result | "%title: %first line" | untagged | Copy when copyable | partly |
+| CloudPresenter.swift:31 ← CloudHandlers+Account.swift:273 | Diagnostics report | title + summary | untagged | Copy details | weak |
+| S/CmuxNextApp/AppActions+Workspaces.swift:214 | Workspace opened on a Cloud machine | cloudNotice | untagged | no | no |
+| AppActions+Workspaces.swift:300 | First close of a Cloud workspace | `cloud.workspace.closeKeepsMachine` "The Cloud machine is kept…" | untagged | no | no: explains |
+| S/CmuxNextCloudUI/CloudChangeRequest.swift:58 | Cloud change request answered | title, 3 s | person | no | no: confirms |
+| S/CmuxNextAccounts/GitHubConnections+Completion.swift:61 | GitHub connect returns | `CompletionNotice.message` | untagged | Retry / Connect GitHub | yes |
+| GitHubConnections+Completion.swift:74 | Finishing connect failed | `github.completeNoAnswer` "…Try again." | untagged | no | half: no button |
+
+### Crash, recovery, state loss
+| Source | Trigger | Text | Cause | Button | Actionable? |
+|---|---|---|---|---|---|
+| S/CmuxNextApp/Crash/CrashRecoveryService.swift:93 | Launch after a crash | `app.restart.notice` "cmux restarted after a problem.", stays | untagged | Report / Show Crash Log | yes |
+| S/CmuxNextApp/Quit/RecoveryNotice.swift:17 | Recovered unsaved draft | "Recovered unsaved changes in …" | untagged | Open | yes |
+| S/CmuxNextApp/Handlers/FilePageHandlers.swift:40 | Restored draft's file changed on disk | `filePages.restoreConflict` | untagged | no | weak: warns |
+| S/CmuxNextApp/Pages/Files/FilePageService.swift:240 | File too large for crash recovery (once per file) | `filePages.noRecovery` | untagged | no | no |
+| S/CmuxNextAgentPane/AgentPaneStateLoss.swift:136 | Unsent draft lost at quit | draft-lost notice | background | no | no: log only, never drawn |
+| AgentPaneStateLoss.swift:140 | iPhone pairing seal cleared | "iPhone pairing changes were lost… Pair again." | background | no | no: log only, never drawn |
+| S/CmuxNextDaemonRecovery/DaemonRecoveryNotice.swift:118 | Daemon failed to start | `DaemonRecoveryStrings.startFailed`, stays | untagged | Restart | yes |
+| S/CmuxNextApp/HostPressure/HostPressureIndicatorView.swift:236 | Host load critical (once per spell) | `hostPressure.banner` "This Mac is overloaded: %@", stays | untagged | Show Details | yes |
+
+### Updates
+| Source | Trigger | Text | Cause | Button | Actionable? |
+|---|---|---|---|---|---|
+| S/CmuxNextApp/ServerUpdates/ServerUpdatePresenter.swift:105 | Server update available/needed | `notice.toastMessage`, stays | untagged | Restart… | yes |
+| ServerUpdatePresenter.swift:132 | Server restart outcome | outcome | untagged | Retry on failure | yes on failure |
+| S/CmuxNextUpdater/UpdateStatusAction.swift:15 | `updates.status` run | status, 3 s | untagged | no | no |
+
+### Import and onboarding
+| Source | Trigger | Text | Cause | Button | Actionable? |
+|---|---|---|---|---|---|
+| S/CmuxNextApp/Bookmarks/BookmarkBrowserImport.swift:184 | Bookmark import done | summary | untagged | Undo when added | yes |
+| S/CmuxNextApp/Onboarding/BrowserFileImport.swift:53 ← :47 | Browser file import failed | failures | untagged | no | no |
+| same ← BrowserFileImport+Archive.swift:64 | History imported | `import.files.historyImported` | untagged | no | no |
+| same ← OnboardingHandlers.swift:26 | Imported profile removed | removalText | untagged | no | no |
+| same ← OnboardingService.swift:64 | Cookie sync stopped | sync-stopped | untagged (background) | no | no: log only |
+| same ← AppServices+AgentShareHost.swift:25 | Agent share notice | message | untagged | no | no |
+| same ← AgentHandlers.swift:100 | Git repository action announce | message | untagged | no | no |
+| S/CmuxNextImportCards/ClassicImportPrompt.swift:56 ← OnboardingHandlers.swift:199 | Classic import result | summary | untagged | Import Again | sometimes |
+| S/CmuxNextImportCards/ConductorImport.swift:214 ← :61/71/83/150/152/154 | Conductor import result | `conductorImport.toast.*` | untagged | no | no |
+| S/CmuxNextImportCards/MoveToAutoCloudImport.swift:217 ← :122/126/142/157/160 | Move-to-AutoCloud import result | moved / allMoved / nothing / unfinished / failed | untagged | no | no |
+| S/CmuxNextCookieImport/CookieImportService.swift:129 | Cookie import done | `cookieImport.toast.done` | untagged | no | no |
+| S/CmuxNextApp/Onboarding/BrowserImportConflictOffer.swift:15 | Password import conflicts | `PasswordCSVStrings.conflicts(n)` | untagged | Replace | yes |
+| BrowserImportConflictOffer.swift:31 | Replace done/failed | result | untagged | no | no |
+| S/CmuxNextApp/Onboarding/PasswordCSVFiles.swift:119 | CSV import with conflicts | summary | untagged | Replace | yes |
+| PasswordCSVFiles.swift:161 | CSV moved to Trash | `passwords.csv.trashed` | untagged | Undo | yes |
+| PasswordCSVFiles.swift:173 | CSV left in place | `plaintextWarning` | untagged | Move to Trash | yes |
+| S/CmuxNextApp/SessionTransfer/SessionMoveFromBuild.swift:63 | Session moved from another build | outcome.notice | untagged | no | no |
+
+### Settings, customize, appearance
+| Source | Trigger | Text | Cause | Button | Actionable? |
+|---|---|---|---|---|---|
+| S/CmuxNextSettings/SettingsDiagnosticToasts.swift:101 | Bad or refused setting in cmux.json | diagnostic | untagged (often a file watch) | Open File / Show in Settings | yes |
+| S/CmuxNextPages/CustomizeDoctorNotice.swift:114 | Customize doctor finds problems | doctor line | untagged | Review | yes |
+| S/CmuxNextPages/CustomizeExperiments.swift:80 | Turning off experiments failed | `customizeExperiments.turnOffFailed` | untagged | no | no |
+| S/CmuxNextApps/Customization/CustomizeTryOnPage+Revert.swift:21 | Revert run | action title, 3 s | untagged | no | no: echo |
+| S/CmuxNextAgentLanes/CustomSidebarToggle.swift:65 | Custom sidebar created | `customSidebar.created` + path | untagged | no | weak |
+| S/CmuxNextApp/Handlers/KeymapHandlers.swift:47 | Base keymap applied (text from Rust `keymap_toast`) | `keymap.title` "Base Keymap: %@" | untagged | Undo when changed | yes |
+| S/CmuxNextApp/Handlers/NowPlayingCardHandlers.swift:56 | Media card off | `nowPlaying.toast.disabled` | untagged | Undo | yes |
+| S/CmuxNextApp/Handlers/FilePageHandlers.swift:83 | Editor settings copied | `filePages.editorSettings.copied` | untagged | no | no |
+| S/CmuxNextApp/Density/DensityController.swift:85 | Density changed | "Density: %@", 3 s | untagged | no | no: echo |
+| S/CmuxNextDesign/Toast/SurfaceZoomIndicator.swift:13 | Zoom | "NN%", 1 s | untagged | no | no: live feedback |
+
+### Hints
+| Source | Trigger | Text | Cause | Button | Actionable? |
+|---|---|---|---|---|---|
+| S/CmuxNextTerminal/TerminalSelectionHint.swift:55 | Drag in a terminal with mouse reporting on | `terminal.selectionHint` "Option or Shift + drag selects text" | untagged | no | yes: teaches a modifier |
+| S/CmuxNextLayout/Views/DividerDrag+Hint.swift:49 | Divider drag | hint, 30 s | untagged | no | weak |
+
+### CLI, dev tools, palette, apps
+| Source | Trigger | Text | Cause | Button | Actionable? |
+|---|---|---|---|---|---|
+| S/CmuxNextApp/Handlers/CLIInstallHandlers.swift:108 | CLI install result / replace offer | install message | untagged | optional (Replace, fix PATH) | yes with the action |
+| S/CmuxNextAppTry/CLIRowToast.swift:57 ← AppTryActions.swift:46/52 | `cmux app try` run / undo | `appTry.running` then last stdout line | untagged | no | no |
+| CLIRowToast ← S/CmuxNextApp/Handlers/LiveWebHandlers.swift:34/60/67/68/94 | Live web/Swift start, stop, fallback, failure | `liveWeb.*` | untagged | no | no |
+| CLIRowToast ← AppServices+PaletteVerbHost.swift:21 ← CmuxNextDaemonService/PaletteVerbActions.swift:96/167/172 | Palette verb result | `paletteVerb.*` | untagged | no | no |
+| S/CmuxNextApp/AppServices+CatalogRequestHost.swift:14 ← CmuxNextDaemonService/CatalogRequestHandlers.swift:89 | Daemon/agent runs a catalog action | action title, 3 s | untagged | no | no: echo |
+| S/CmuxNextAppInstallLink/AppInstallLink.swift:130 | App install link | result | untagged | no | no |
+| S/CmuxNextApps/Operations/ToastAppOps.swift:67 | An app's `cmux.toast` | title + "From %@" | untagged | no | no |
+| S/CmuxNextApp/Home/HomeHostView+StopAll.swift:36 | Stop All Agents in Home | `HomeStopAllStrings.message` | untagged | Restart when subagents stopped | sometimes |
+
+### Agent pane bridge and remote
+| Source | Trigger | Text | Cause | Button | Actionable? |
+|---|---|---|---|---|---|
+| S/CmuxNextAgentPane/AgentPaneModel+Header.swift:301 → AgentPaneView.swift:426 | Webview `pane.toast` | page text, `agentPane.<group>` | untagged | no | per webview rows |
+| S/CmuxNextMacScreen/CmuxRemote/CmuxRemoteShareNotice.swift:50 | Another device views this Mac's screen | "Shared by …" | untagged (remote event) | no | no |
+| S/CmuxNextMacScreen/CmuxRemote/CmuxRemoteAgentShare.swift:79 | Remote agent sharing | message | untagged | Turn Off | yes with the button |
+
+### Debug only
+| Source | Trigger | Text | Cause | Button | Actionable? |
+|---|---|---|---|---|---|
+| S/CmuxNextApp/Control/DebugToast.swift:70/87/100 | `cmux debug toast` | arbitrary | person | varies | n/a |
+| S/CmuxNextNotifications/ToastActions.swift:95-97 | Toast tuning debug action | samples | untagged | fake Undo/Details | n/a |
+| S/CmuxNextDesign/Toast/Playground/* | Toast Playground | samples | n/a | varies | n/a |
+
+### Toast-shaped, not through `CmuxToastCenter` (not counted)
+- Browser page notice: S/CmuxNextBrowser/UI/BrowserNoticeView.swift:44 draws a `CmuxToastView` in the page, fed by
+  ~20 `showNotice` sites (BrowserHandlers.swift:82/248/250, BrowserDesignModeController.swift:58/93/246,
+  TabContentCache+Deferred.swift:17/55, BrowserPageRequests.swift:217/231/239, BrowserWaitingNotice.swift:12).
+- Home transcript notice line: S/CmuxNextHome/NativeTranscript/HomeNativeTranscriptView.swift:573.
+- Palette row notice: S/CmuxNextPalette/PaletteShortcutRecorder.swift:25.
+- Tab icon undo: S/CmuxNextApp/Handlers/IconHistory.swift:55 only pushes an undo step.
+
+Native: 86 call sites, 37 actionable (35 yes, 2 sometimes).
+
+## Totals and what the other parts can take from this
+
+| Layer | Sites | Actionable |
+|---|---|---|
+| Agent pane (webview) | 45 | 25 (17 partly) |
+| Rust, CLI, app ops (overlaps the native rows it lands in) | 15 | 5 |
+| Native (Swift) | 86 | 37 |
+
+The undo, retry, restart and report toasts are the actionable ones. The rest fall into a few classes:
+- **Echoes of what the person just did:** density, zoom, revert, the `catalogRequest` echo, share link copied,
+  cookie import done.
+- **Progress lines:** cloud move and bring back, `cmux app try`, live web.
+- **Failures with no reason:** `auto.setFailed`, `retry.failed`, `chatMenu.moveToTerminalFailed`, RefusalHUD's
+  generic refusals, plus the `sayActionRefusal` fallback.
+- **FYI notes:** dictation recordings, Cloud workspace kept, history imported.
+
+Specific findings:
+- `cloud_move_landed_toast` (Rust FFI) has no Swift caller.
+- `cmux debug toast` is tagged `.person` and so always draws.
+- `pane.toast`, app `cmux.toast` and the catalog echo are untagged. They draw whenever a person's action is
+  running, not only for that action.
+- Several webview failures are drawn in the neutral tone: `chat.side`, move to terminal, and the refusal fallbacks.
+- The auto-archive timer's toast draws because it has Undo, though no person caused it.
