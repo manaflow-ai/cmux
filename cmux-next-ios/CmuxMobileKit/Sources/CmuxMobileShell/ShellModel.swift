@@ -1086,10 +1086,6 @@ extension ShellModel {
             buildSpace: hubSpace
         )
         let service = ScreenSharingService(configuration: configuration)
-        // The Share <Mac> tap's carrier (cmuxterm-hq#18912): the device hub's share-approval route.
-        service.shareCarrier = { approval, target, hub in
-            try await hub.sendShareApproval(target: target.id, approvalJSON: approval)
-        }
         // Mac Screen over Link: the Macs this phone holds a link to, by name, with what their hosts
         // list in `version` (a Mac listing `mac-display-v1` can show its screen on the link).
         service.linkedMacs = { [weak self] in
