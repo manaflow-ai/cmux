@@ -1285,8 +1285,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// field that already shows moves nothing (kept from the row below, the first row on screen went up a
     /// line with each line). The reveal at the update's end only finishes a move the list's old end cut short.
     private func growReply(_ id: String) {
-        revealReply(id, "new line")
         refreshRows([id], animated: false) { [weak self] in self?.revealReply(id, "update end") }
+        revealReply(id, "new line")
     }
 
     // MARK: Keyboard
