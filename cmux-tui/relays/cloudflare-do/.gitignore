@@ -1,0 +1,5 @@
+/build/
+/node_modules/
+/target/
+/.wrangler/
+/.dev.vars
