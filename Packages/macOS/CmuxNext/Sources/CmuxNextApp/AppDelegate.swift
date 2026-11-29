@@ -439,6 +439,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.startDeviceHub(settings)
         services.updater.follow(settings)
         services.startHibernation(settings: settings)
+        services.followChatStreaming()
         services.terminalTheme.follow(settings)
         services.themes.start()
         services.themes.followChromeTheme(settings)
