@@ -206,28 +206,23 @@ import Testing
     }
 }
 
-/// The dock: the key row only over the soft keyboard (Leo, 2026-11-23: "why
-/// are those things always showing?"), composer open by default, Hide Toolbar
-/// folds both.
+/// The dock: key row always (keyboard up or down), composer open by default, Hide
+/// Toolbar folds both.
 @Suite struct TerminalDockVisibilityTests {
-    @Test func theKeyRowShowsOnlyWithTheSoftKeyboardUp() {
+    @Test func theKeyRowShowsWithTheKeyboardUpOrDown() {
         var dock = TerminalDockVisibility()
-        // Keyboard down: the composer, no key row.
-        #expect(!dock.showsKeyRow && dock.showsComposer)
+        #expect(dock.showsKeyRow && dock.showsComposer)
         dock.keyboardWillShow(visibleHeight: 336)
         #expect(dock.softKeyboard == .shown)
         #expect(dock.showsKeyRow)
-        // It leaves with the keyboard, from the will-hide on.
         dock.keyboardWillHide()
-        #expect(!dock.showsKeyRow)
         dock.keyboardDidHide()
-        #expect(!dock.showsKeyRow)
-        // A hardware keyboard's bar is no soft keyboard: its keys are real.
+        #expect(dock.showsKeyRow)
+        // A hardware keyboard's bar is no soft keyboard.
         dock.keyboardWillShow(visibleHeight: 44)
         #expect(dock.softKeyboard == .none)
-        #expect(!dock.showsKeyRow)
-        // Hide Toolbar wins over the keyboard.
-        dock.keyboardWillShow(visibleHeight: 336)
+        #expect(dock.showsKeyRow)
+        // Hide Toolbar wins.
         dock.chromeHidden = true
         #expect(!dock.showsKeyRow)
     }
@@ -246,11 +241,10 @@ import Testing
         let line: CGFloat = 20.29
         // SF body: 20.29 + 2 x 2 = 24.3 -> the chat card's 48 pt (a 44 pt row) wins.
         #expect(metrics.restingComposerHeight(lineHeight: line) == 48)
-        // At rest the keyboard is down, so the key row is never counted: the
-        // PTY keeps its rows when the keyboard and the row come and go.
-        #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility()) == 48)
-        #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(softKeyboard: .shown)) == 48)
-        #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(composerPresented: false)) == 0)
+        // The key row shows keyboard up or down, so it is always counted: 28 + 8 + 48.
+        #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility()) == 84)
+        #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(softKeyboard: .shown)) == 84)
+        #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(composerPresented: false)) == 28)
         #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(chromeHidden: true)) == 0)
         // Larger text: taller, but still fixed for that size.
         #expect(metrics.restingComposerHeight(lineHeight: 50) == 54)

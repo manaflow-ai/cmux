@@ -23,7 +23,10 @@ final class TerminalComposerDockUITests: XCTestCase {
         let control = app.buttons["terminal.key.control"]
         XCTAssertTrue(field.waitForExistence(timeout: 20), "composer field\n\(app.debugDescription)")
 
-        XCTAssertFalse(keyboardKey.exists, "the key row is hidden at rest")
+        // At rest, keyboard down: the key row is already there (classic), above the composer.
+        XCTAssertTrue(composeKey.exists && control.exists && keyboardKey.exists, "key row at rest\n\(app.debugDescription)")
+        XCTAssertLessThan(control.frame.maxY, field.frame.minY, "the key row sits above the composer")
+        XCTAssertEqual(keyboardKey.label, "Show Keyboard")
         attach(app, "rest")
 
         // Return in the field starts a new line; it does not send.
