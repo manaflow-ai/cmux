@@ -444,6 +444,10 @@ path = "tests/test_ci_health_report.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_heavy_builds_own_vm.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_helper_prebuild_lifecycle.py"
 lane = "linux-guard"
 
@@ -473,6 +477,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_hot_verify_posts_proof_record.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_hot_verify_record_post_token.py"
 lane = "linux-guard"
 
 [[test]]
@@ -526,7 +534,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_verify_auto_request.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_ios_verify_auto_request.py"
 
 [[test]]
 path = "tests/test_ci_ios_verify_detach.py"
@@ -566,6 +575,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_label_events_skip_full_ci.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_staging_journey_builds_bounded.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_staging_journey_builds_bounded.py"
 
 [[test]]
 path = "tests/test_ci_label_has_provider.py"
@@ -854,6 +868,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_piece_swap.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pool_checkout_keyed_by_sparse.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1421,6 +1439,18 @@ reason = "Unit tests of scripts/ci/transcript_replay_report.py, the per-kind sum
 
 [[test]]
 path = "tests/test_ci_tree_result.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_clippy_pool_warm.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_clippy_red_skips_ratchet.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_darwin_on_linux_fat_runner.py"
 lane = "linux-guard"
 
 [[test]]
