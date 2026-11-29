@@ -229,8 +229,8 @@ import Testing
         }
     }
 
-    /// An archived link the sidebar does not draw (cmux#51635) is no stop: from the selected Done row, Previous and
-    /// Next are the rows drawn around it.
+    /// An archived link draws dimmed in its place (`sinksArchived` moves only workspaces): from the selected Done row,
+    /// Previous and Next are the workspace rows drawn around it (a link is no stop).
     @Test func anArchivedItemIsNoAnchorForADoneRowAboveIt() {
         Self.withFolds {
             var link = SidebarListItem(id: "old-link", ref: .url("https://example.com"), title: "Example")
