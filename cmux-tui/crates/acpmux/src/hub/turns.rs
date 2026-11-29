@@ -521,8 +521,8 @@ impl Hub {
                 }
             }
         };
-        // Another agent's message goes to the chat's inbox, never a turn or steer of its own
-        // (`inbox.rs`), accepted even while startup holds the child lock.
+        // Another agent's message goes to the inbox, not its own turn or steer
+        // (`inbox.rs`), even under startup's lock.
         let route = self.inbox_route(
             session,
             &prompt_id,
@@ -534,13 +534,13 @@ impl Hub {
             opts.agent.as_deref(),
             opts.inbox,
         );
-        // Held until this prompt ends: its turn or refusal (`inbox.rs`).
+        // Held until this prompt's turn or refusal ends (`inbox.rs`).
         let first_work = match route {
             Route::First(first) => Some(first),
             Route::Plain => None,
             Route::Inbox(agent, class, given) => {
                 admission.enter("inbox");
-                // The inbox's acceptance callback commits this delivery after its journal write.
+                // The inbox's callback commits this delivery after its journal write.
                 return Box::pin(self.inbox_accept(
                     session,
                     &blocks,
