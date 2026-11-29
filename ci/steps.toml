@@ -3658,6 +3658,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/server/account_sign_in/*",
   "cmux-tui/crates/acpmux/src/server/accounts/*",
   "cmux-tui/crates/acpmux/src/server/chats/*",
+  "cmux-tui/crates/acpmux/src/server/connections/*",
   "cmux-tui/crates/acpmux/src/server/mesh_relay/*",
   "cmux-tui/crates/acpmux/src/server/methods/*",
   "cmux-tui/crates/acpmux/src/server/outbound_queue_tests/*",
