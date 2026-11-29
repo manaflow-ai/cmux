@@ -647,7 +647,8 @@ fn leave(pool: &Arc<Pool>, sh: &Arc<Shared>, id: u64) {
     // clients attaches and leaves, and a waiter per leave was a sleeping task per call.
     pool.scope.spawn_until_cancelled("mcp pool idle stop", async move {
         loop {
-            let wait = {
+            // `Err(child)`: stop (the guard is gone before the reap awaits); `Ok(wait)`: sleep.
+            let next = {
                 let mut st = sh.lock();
                 let since = st.last_left.map_or(IDLE_STOP, |t| t.elapsed());
                 if !st.clients.is_empty() || st.to_server.is_none() {
@@ -659,14 +660,15 @@ fn leave(pool: &Arc<Pool>, sh: &Arc<Shared>, id: u64) {
                     st.idle_armed = false;
                     st.generation += 1;
                     st.to_server = None; // closes its stdin
-                    let child = st.child.take();
-                    drop(st);
-                    reap(child).await;
-                    return;
+                    Err(st.child.take())
+                } else {
+                    Ok(IDLE_STOP - since)
                 }
-                IDLE_STOP - since
             };
-            tokio::time::sleep(wait).await;
+            match next {
+                Ok(wait) => tokio::time::sleep(wait).await,
+                Err(child) => return reap(child).await,
+            }
         }
     });
 }
