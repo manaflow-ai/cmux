@@ -4454,7 +4454,7 @@ describe("first turn split", () => {
   const log = [
     { seq: 1, at: 900, dir: "out", kind: "claude.user", msg: {} },
     { seq: 2, at: 1000, dir: "out", kind: "turn_started", msg: {} },
-    { seq: 3, at: 1400, dir: "in", kind: "claude.system.init", msg: {} },
+    { seq: 3, at: 1400, dir: "in", kind: "claude.system.init", msg: { method: "claude.system.init", params: { type: "system", subtype: "init", mcp_servers: [{ name: "cmux", status: "connected" }, { name: "github", status: "pending" }] } } },
     { seq: 4, at: 2000, dir: "in", kind: "claude.system.api_retry", msg: { method: "claude.system.api_retry", params: { type: "system", subtype: "api_retry", attempt: 1, error_status: 429 } } },
     { seq: 5, at: 9000, dir: "in", kind: "agent_message_chunk", msg: { params: { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "I'm on Earth." } } } } },
     { seq: 6, at: 9100, dir: "in", kind: "usage_update", msg: { params: { update: { sessionUpdate: "usage_update", cachedWriteTokens: 15610, cachedReadTokens: 0, _meta: { acpmux: { call: true, timing: { requestAt: 3500, firstTokenAt: 8990, lastTokenAt: 9100 } } } } } } },
@@ -4469,9 +4469,9 @@ describe("first turn split", () => {
 
   test("splits the turn into agent init, request out, the API's wait and retries on the record clock", () => {
     const split = journey.parseFirstTurnSplit(run(log.map((l) => JSON.stringify(l)).join("\n") + "\nnot json\n"));
-    expect(split).toEqual({ retries: 1, retry_status: "429", agent_first: 400, agent_init: 400, first_text: 8000, first_token: 7990, request: 2500, ttft: 5490, cache_write: 15610, cache_read: 0 });
+    expect(split).toEqual({ retries: 1, retry_status: "429", agent_first: 400, agent_init: 400, first_text: 8000, first_token: 7990, request: 2500, ttft: 5490, cache_write: 15610, cache_read: 0, gap: { ms: 1500, after: "claude.system.api_retry", before: "request out", at: 1000 }, mcp: ["cmux:connected", "github:pending"] });
     expect(journey.describeFirstTurnSplit(split!)).toBe(
-      "from turn start: agent's first line +400 ms, Claude Code init +400 ms, model request out +2500 ms, first token +7990 ms, first text +8000 ms; API wait 5490 ms; 1 retried call(s) (last 429); prompt 15610 written + 0 read from cache",
+      "from turn start: agent's first line +400 ms, Claude Code init +400 ms, model request out +2500 ms, first token +7990 ms, first text +8000 ms; API wait 5490 ms; 1 retried call(s) (last 429); prompt 15610 written + 0 read from cache; longest quiet 1500 ms from +1000 ms, after claude.system.api_retry until request out; MCP at init cmux:connected, github:pending",
     );
   });
 
