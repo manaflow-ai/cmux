@@ -44,10 +44,14 @@ export function awaitsOwnWork(agent: Pick<Subagent, "state" | "reaction">): bool
 export type SubagentStops = { requested: Set<string>; reasons: Map<string, SubagentStopReason> };
 export const subagentStops = (): SubagentStops => ({ requested: new Set(), reasons: new Map() });
 
-export type Event = { seq: number; at: number; msg?: any };
+/// `kind`: the record's kind as acpmux logged it; a `.replay` suffix marks history a resumed
+/// harness replayed, whose time is the replay's, not the subagent's.
+export type Event = { seq: number; at: number; msg?: any; kind?: string };
 type Step = { event: Event; update: any };
 /// The most `acpmux run --parent` calls waiting for their sub-session's start at once.
 const PENDING_CHILDREN = 16;
+/// The newest calls that start no run a fold remembers as such (`noteNotRun`).
+const NOT_RUNS_KEPT = 4096;
 type Group = { id: string; at: number; version: number; ids: string[]; seq?: number };
 type ChildIdentity = { name?: string; prompt?: string };
 type PendingParent = {
@@ -117,6 +121,14 @@ export class SubagentFold {
   /// The agent each starting shell call is (``reduceRun``), by call id; the calls that start none.
   private readonly runs = new Map<string, string>();
   private readonly notRuns = new Set<string>();
+  /// Notes that call `call` starts no run. The set is a cache of that answer, kept for the newest NOT_RUNS_KEPT calls:
+  /// a chat that runs commands for days named every call it ever made in it (about 2 MB at 33k calls,
+  /// chat-100k-flat running_x1). A call older than that which says more is read again, as a call never seen is.
+  private noteNotRun(call: string): void {
+    this.notRuns.delete(call);
+    this.notRuns.add(call);
+    if (this.notRuns.size > NOT_RUNS_KEPT) this.notRuns.delete(this.notRuns.values().next().value!);
+  }
   /// A background run's output file (Claude Code's "Output is being written to"), and the calls
   /// that read one: what such a read shows is the run's reply.
   private readonly runOutputs = new Map<string, string>();
@@ -269,6 +281,8 @@ export class SubagentFold {
     const spawn = update?.sessionUpdate !== "subagent_progress";
     // Met first through its progress or its end: its start is older than what this fold read.
     const unseenStart = kind === "subagent_progress" || kind === "subagent_state_update";
+    // History a resumed harness replayed (a Codex thread's old agents): its spawn's time is the replay's.
+    const replayed = typeof event.kind === "string" && event.kind.endsWith(".replay");
     const recoveryMark = event.msg?._acpmuxRecovery === true;
     for (const change of events) {
       if (typeof change?.id !== "string" || this.rootThreads.has(change.id)) continue;
@@ -298,6 +312,7 @@ export class SubagentFold {
         spawn,
         authoritative,
         unseenStart,
+        replayed,
       );
     }
     // An update acpmux tagged with the chat's own session is the chat's (``isChat``).
@@ -420,7 +435,7 @@ export class SubagentFold {
       if (!agent && isTerminal(update.state)) {
         this.retire(this.parentCalls.get(call)?.identity);
         this.parentCalls.delete(call);
-        this.notRuns.add(call);
+        this.noteNotRun(call);
       }
       if (!agent) return false;
       const state = update.state;
@@ -451,7 +466,7 @@ export class SubagentFold {
       if (ended && !(update.status === "completed" && backgroundOutputPath(outputOf(update)))) {
         this.retire(pending.identity);
         this.parentCalls.delete(call);
-        this.notRuns.add(call);
+        this.noteNotRun(call);
       }
       return false;
     }
@@ -477,12 +492,12 @@ export class SubagentFold {
         if (this.parentCalls.size <= PENDING_CHILDREN) break;
         this.retire(this.parentCalls.get(old)?.identity);
         this.parentCalls.delete(old);
-        this.notRuns.add(old);
+        this.noteNotRun(old);
       }
       return false;
     }
     if (run?.parent !== undefined && !this.harness) this.deferredRun = true;
-    this.notRuns.add(call);
+    this.noteNotRun(call);
     return false;
   }
 
@@ -494,7 +509,10 @@ export class SubagentFold {
     const agent: Subagent = {
       id: `run:${call}`,
       parent: null,
-      name: promptTitle(run.prompt) ?? description ?? label ?? "acpmux",
+      // Never "acpmux": the tool that started it names nothing (Leo, 2026-11-27, on an "acpmux"
+      // chip in the composer hat). Its session's name, else empty, which every line reads as the
+      // localized "Subagent" (subsessions.ts `subagentDisplayName`).
+      name: promptTitle(run.prompt) ?? description ?? label ?? run.session ?? "",
       ...(description && { task: description }),
       ...((label || model) && { kind: [label, model].filter(Boolean).join(" · ") }),
       state: "running",
@@ -591,7 +609,7 @@ export class SubagentFold {
     this.parentCalls.delete(call);
     const harness = text(record.harness);
     if (!harness || !this.harness || harnessFamily(harness) === harnessFamily(this.harness)) {
-      this.notRuns.add(call);
+      this.noteNotRun(call);
       return undefined;
     }
     const model = text(record.model);
@@ -1045,7 +1063,14 @@ export class SubagentFold {
     return this.named.has(id);
   }
 
-  private apply(change: any, event: Event, spawn = true, authoritative = false, unseenStart = false): void {
+  private apply(
+    change: any,
+    event: Event,
+    spawn = true,
+    authoritative = false,
+    unseenStart = false,
+    replayed = false,
+  ): void {
     if (typeof change?.id !== "string") return;
     this.named.add(change.id);
     if (typeof change.parent === "string") this.named.add(change.parent);
@@ -1077,6 +1102,7 @@ export class SubagentFold {
       // Named by its name or task; a subagent met first through its progress (its spawn older than
       // the window read) by its prompt's first line, and by its id only when nothing names it.
       const name = text(change.name) ?? text(change.task) ?? promptTitle(text(change.prompt)) ?? change.id;
+      const start = startOf(change, event, unseenStart || replayed, replayed);
       agent = {
         id: change.id,
         parent,
@@ -1085,8 +1111,10 @@ export class SubagentFold {
         kind: text(change.kind),
         prompt: text(change.prompt),
         state: "running",
-        startedAt: startOf(change, event, unseenStart),
+        startedAt: start ?? event.at,
         ...(unseenStart && { startUnseen: true as const }),
+        // Only a live spawn's own record is its start; history and a later record without a time say none.
+        ...(start === undefined && (unseenStart || replayed) && { startUnknown: true as const }),
       };
       this.agents.set(agent.id, agent);
       this.noteActivity(agent, event.at);
@@ -1110,6 +1138,15 @@ export class SubagentFold {
       agent.task = text(change.task) ?? agent.task;
       agent.kind = text(change.kind) ?? agent.kind;
       agent.prompt = text(change.prompt) ?? agent.prompt;
+      // A start a later record says (acpmux stamps one on every record of a subagent whose start
+      // it knows, or estimates it from `elapsedMs`) replaces one this fold only guessed.
+      if (agent.startUnknown) {
+        const start = startOf(change, event, true, replayed);
+        if (start !== undefined) {
+          agent.startedAt = start;
+          delete agent.startUnknown;
+        }
+      }
     }
     // Claude's progress names its last tool when it has no summary: plumbing is never what it does.
     const action = text(change.action);
@@ -1459,15 +1496,28 @@ function isTerminal(status: unknown): boolean {
 }
 
 /// When a subagent started: acpmux's `startedAt` when it says (the spawn it saw), else, for one met
-/// first through its progress, that record's time less its `elapsedMs`, else the record's time.
-function startOf(change: any, event: Event, unseenStart: boolean): number {
+/// first through its progress, that record's time less its `elapsedMs`, else, for a live spawn, the
+/// record's time. Undefined when nothing says (`guess` false). A replayed record's `startedAt` within
+/// a second of it is the replay's own clock (acpmux stamps a spawn it reads with the record's time),
+/// not the subagent's start.
+function startOf(change: any, event: Event, unseenStart: boolean, replayed = false): number | undefined {
   const said = change?.startedAt;
-  if (typeof said === "number" && Number.isFinite(said) && said > 0 && said <= event.at) return said;
+  if (
+    typeof said === "number" &&
+    Number.isFinite(said) &&
+    said > 0 &&
+    said <= event.at &&
+    !(replayed && event.at - said < REPLAY_CLOCK_MS)
+  )
+    return said;
   const elapsed = change?.elapsedMs;
   if (unseenStart && typeof elapsed === "number" && Number.isFinite(elapsed) && elapsed > 0 && elapsed < event.at)
     return event.at - elapsed;
-  return event.at;
+  return unseenStart ? undefined : event.at;
 }
+
+/// How close to a replayed record its `startedAt` may be and still be the replay's clock, not a start.
+const REPLAY_CLOCK_MS = 1_000;
 
 /// Why acpmux ended a subagent after the fact (`subagents::expiry`): its harness exited, it was
 /// silent past the bound, or Claude Code's task list dropped it.

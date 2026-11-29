@@ -1,7 +1,7 @@
 import { type AcpmuxRow } from "./model";
 import { type ReferenceScope } from "./conversation/bareReferences";
 import { isEditRow } from "./turnChanges/sessionRows";
-import { ACTIVITY_LINE, LIVE_THINKING, THINKING, WORKING } from "./conversation/turns";
+import { LIVE_THINKING, THINKING, WORKING } from "./conversation/turns";
 import { PULSE_FIELDS } from "./conversation/liveLinePulse";
 import { workEnds } from "./conversation/waterfallSpans";
 
@@ -49,6 +49,10 @@ function sameFields(previous: AcpmuxRow, next: AcpmuxRow, heard?: ReadonlySet<st
   );
 }
 
+/// Whether `next` is a clone of `previous`: every field the same value (the copy snapshot rebuilding
+/// makes of an unchanged row when a prompt is sent). Content handed either draws the same.
+export const isRowClone = (previous: AcpmuxRow, next: AcpmuxRow): boolean => sameFields(previous, next);
+
 /// The live line's fields that move with every event: the transcript notes them in its pulse, which
 /// the line hears without its frame drawing (conversation/liveLinePulse.ts).
 const PULSE_HEARD: ReadonlySet<string> = new Set(PULSE_FIELDS);
@@ -64,7 +68,6 @@ function sameRowDraw(before: AcpmuxRow, after: AcpmuxRow): boolean {
   if (
     after.kind === THINKING ||
     after.kind === WORKING ||
-    after.kind === ACTIVITY_LINE ||
     after.turnPhase === "running" ||
     before.turnPhase !== after.turnPhase
   )

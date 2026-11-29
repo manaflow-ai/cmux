@@ -42,6 +42,9 @@ class FakeSmoke:
     def own_pids(self, *_):
         return []
 
+    def forget_apps(self, *_):
+        pass
+
 
 class UpdateArm(unittest.TestCase):
     def setUp(self):
@@ -111,6 +114,31 @@ class UpdateArm(unittest.TestCase):
             with self.assertRaises(SystemExit) as raised:
                 M.main(["--dmg", "x.dmg", "--out", str(self.tmp / "o"), "--arms", "update", "--rounds", "1"])
         self.assertEqual(raised.exception.code, 9)  # past argparse: an unknown choice exits 2 before load_smoke
+
+
+class Rusage(unittest.TestCase):
+    """The update arm's launch row carries the app's proc_pid_rusage counters at Home (the proxy NOW row reads
+    instructions and bytes read); off a Mac pid_rusage is None, never a made-up 0."""
+
+    def test_off_a_mac_it_is_none(self):
+        if hasattr(__import__("ctypes").CDLL(None), "proc_pid_rusage"):
+            self.skipTest("this host has proc_pid_rusage")
+        self.assertIsNone(M.pid_rusage(os.getpid()))
+
+    def test_on_a_mac_it_reads_this_process(self):
+        got = M.pid_rusage(os.getpid())
+        if got is None:
+            self.skipTest("no proc_pid_rusage here")
+        self.assertEqual(set(got), set(M.RUSAGE_FIELDS))
+        self.assertGreater(got["instructions"], 0)
+        self.assertGreater(got["user_time"], 0)
+
+    def test_struct_offsets_are_rusage_info_v4s(self):
+        # <sys/resource.h>: 10 v0 + 6 v1 + 2 v2 + 9 v3 uint64s, then v4's logical_writes, lifetime_max_phys_footprint,
+        # instructions, cycles.
+        self.assertEqual(M.RUSAGE_FIELDS["diskio_bytesread"], 16)
+        self.assertEqual(M.RUSAGE_FIELDS["instructions"], 29)
+        self.assertEqual(M.RUSAGE_FIELDS["cycles"], 30)
 
 
 class PageWait(unittest.TestCase):

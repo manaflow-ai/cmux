@@ -34,15 +34,14 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// (`CEFDownloads`): its address turned into a download in the run before, and every relaunch downloaded it
     /// again. A person's gesture, load, reload or history step, or a committed document, ends it.
     @ObservationIgnored public var refusesDownloadsUntilGesture = false
-    /// A tab's last frame over its new page until the page paints (`CEFTab+StandIn`).
-    @ObservationIgnored var standIn: NSView?
-    /// The stand-in's cap (`showStandIn`).
-    @ObservationIgnored var standInCap: DemandTimer?
 
     /// Chromium browser identifier once created.
     @ObservationIgnored public private(set) var browserID: Int32?
     /// Set once by `markAgentDriven`; saved passwords do not fill in this tab.
     @ObservationIgnored public internal(set) var isAgentDriven = false
+    /// The agent session that last drove this page (``BrowserTab/noteAgentSession(_:)``).
+    @ObservationIgnored public private(set) var agentSessionID: String?
+    public func noteAgentSession(_ session: String) { agentSessionID = session }
     /// The fork refuses this page's WebAuthn now (CMUX_WEBAUTHN_MODE_REFUSE, set by ``applyWebAuthnRefusal()`` or
     /// copied by the fork from an opener that had it), until the person takes the page (``allowWebAuthnForPerson()``).
     @ObservationIgnored var webAuthnRefused = false
@@ -300,6 +299,9 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// The read of a document's icon list when Chromium reported none for it (#42435).
     @ObservationIgnored var documentFaviconRead: Task<Void, Never>?
     @ObservationIgnored private(set) var isClosed = false
+    /// The flow this tab was opened for (a sign-in, GitHub's install) handed back to the app and asked for the tab's
+    /// close (``closeAfterHandoff()``): nobody's close for the page to decide (`CEFTab+UserClose`).
+    @ObservationIgnored var handedOff = false
     /// The browser went with the engine's stop for quit (``browserDidClose(closesTab:)`` false), not by
     /// itself: a cmux page on it is not reopened elsewhere and reports no crash (`PageChromiumEvent.engineStopped`).
     @ObservationIgnored public private(set) var browserEndedForQuit = false
@@ -368,6 +370,12 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// had not run, or a document the next navigation of the same load replaced. Once per browser, and again each time
     /// a focus ask that waited for the page to show is granted (``grantPendingFocusIfShown()``).
     @ObservationIgnored public var onReadyForKeys: (@MainActor () -> Void)?
+    /// A real page's document loaded and painted (not a blank target or an error page), each time one does: its own
+    /// timeline (navigation start, DOMContentLoaded, first contentful paint) is all in. ``onReadyForKeys`` is not that
+    /// moment for a page made with no URL: it fires on the empty document at attach, before the page loads its own.
+    @ObservationIgnored public var onRealDocumentLoaded: (@MainActor () -> Void)?
+    /// Takes this tab's launch marks (``CEFLaunchMarks``); the App points it at its launch-mark log.
+    @ObservationIgnored public var onLaunchMark: (@MainActor (String) -> Void)?
     /// ``onReadyForKeys`` was reported for this browser.
     @ObservationIgnored var hasDocument = false
     /// The current document is a real page that finished loading, or an error page (not an aborted load).
@@ -375,7 +383,10 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// The current document presented its first frame, with or without content (Chromium's `firstPaint` or
     /// `firstContentfulPaint`, `CEFFirstPaintBridge`, or the page's own answer). Chromium drops input to a new document
     /// before its first paint (lead on STATUS 8055: 11 keys sent 4 ms after loading stopped were lost).
-    @ObservationIgnored var documentPainted = false
+    /// The first such frame of a page a person sees is the launch mark `browser_pane.first_paint` (``CEFLaunchMarks``).
+    @ObservationIgnored var documentPainted = false {
+        didSet { if documentPainted, !oldValue { reportLaunchMark(CEFLaunchMarks.firstPaint) } }
+    }
     /// Chromium stopped loading (its last `.loadingState`).
     @ObservationIgnored var loadingStopped = false
     /// The current document is Chromium's error page for a failed load.
@@ -408,7 +419,6 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
             guard painted == true, !hasDocument else { return }
             host.lifecycleTrace.record(id, "paint-query painted")
             documentPainted = true
-            removeStandIn()
             documentMayTakeKeys()
         }
     }
@@ -425,7 +435,6 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         // Chromium's own load (its `.loadingState(true)`), not the app's: a load the app asked for before Chromium began
         // it is no load yet, and a paint then is the document before it.
         if !committedThisLoad { paintBeforeCommit = chromiumLoading } else { documentPainted = true }
-        if documentPainted, contentful { removeStandIn() } // the new page drew content over its last frame
         if !hasDocument { host.lifecycleTrace.record(id, "cef-first-paint\(contentful ? "" : " frame-only") committed=\(committedThisLoad) loading=\(chromiumLoading)") }
         documentMayTakeKeys()
     }
@@ -434,6 +443,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
 
     func attach(browser: Int32) {
         browserID = browser
+        runtime.ownChatRenderer.attached(ObjectIdentifier(self), browser: browser)
         // A page asked to show something (an address, a saved navigation, an agent's load) waits for that document; a
         // page with nothing to load takes keys now (lead on STATUS 7916: a reopen by address is no saved navigation).
         let navigates = pendingURL != nil || pendingRestore != nil || loadAfterAttach != nil || loadSinceCreation != nil
@@ -509,6 +519,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         // seconds after the page shows and takes clicks, review 6594624994). A blank target or an error page paints
         // nothing of its own.
         guard documentLoaded, documentPainted || blankIsDocument || committedIsErrorPage else { return }
+        if documentPainted, !committedIsErrorPage, PageBackground.isRealPage(committedURL) { onRealDocumentLoaded?() }
         documentArrived()
     }
 
@@ -518,6 +529,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         hasDocument = true
         runtime.arriving.ended(id)
         host.lifecycleTrace.record(id, "ready-for-keys")
+        reportLaunchMark(CEFLaunchMarks.inputReady)
         onReadyForKeys?()
     }
 
@@ -534,6 +546,12 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         let id = makeNavigationID()
         navigation = id
         machine.apply(.started(id, url: url))
+    }
+
+    /// The placeholder hands its browser to the page that takes it (`CEFPaneHost.adoptPlaceholder`): this tab
+    /// forgets it, so its close never closes that browser.
+    func handBrowserOver() {
+        browserID = nil
     }
 
     func creationFailed() {
@@ -758,6 +776,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     public func setFocused(_ focused: Bool) {
         let shown = isShown
         host.lifecycleTrace.record(id, "focus(\(focused)) created=\(browserID != nil) shown=\(shown)")
+        if focused { runtime.ownChatRenderer.focused(ObjectIdentifier(self), url: state.url ?? pendingURL, browser: browserID) }
         // Never activate a hidden page's window (see `attach`): a hidden page keeps the ask until it shows.
         let canTake = shown && pageWindowHostHasArea && !appearedThisTurn
         pendingFocus = focused && (!canTake || browserID == nil)
@@ -856,7 +875,6 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         faviconTask?.cancel()
         documentFaviconRead?.cancel()
         dismissPrompts()
-        removeStandIn()
         if let browserID {
             runtime.shim?.close(browserID)
         } else {
