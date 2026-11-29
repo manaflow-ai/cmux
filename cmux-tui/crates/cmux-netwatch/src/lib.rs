@@ -503,6 +503,12 @@ fn is_change_type(kind: u16) -> bool {
 #[path = "tests.rs"]
 mod tests;
 
+// The macOS watch: it wakes for network changes only.
+#[cfg(test)]
+#[cfg(target_os = "macos")]
+#[path = "macos_tests.rs"]
+mod macos_tests;
+
 /// Runs on every platform: what the watch decides of a settled burst.
 #[cfg(test)]
 #[path = "seen_tests.rs"]
