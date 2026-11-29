@@ -195,6 +195,12 @@ impl Driver {
     /// segments sent again, and when what Auto wants changed, send in it at
     /// once and tell the peer (the next `run_ultra_hello`).
     pub(super) fn run_ultra_auto(&mut self) {
+        // Under the class rule for media, the side media goes to reports its
+        // loss, since the sender's window sees only the other direction.
+        if crate::ultra::media_follows_class() {
+            let lossy = self.underlay.inbound_lossy();
+            self.negotiation.report_lossy(lossy);
+        }
         let Some(auto) = self.auto.as_mut() else { return };
         let sample = self.underlay.take_loss();
         let resent = self.pacer.take_resent();
@@ -218,6 +224,7 @@ impl Driver {
             self.stack.link_repairs_losses();
         }
         self.underlay.set_metered(self.negotiation.metered());
+        self.underlay.set_peer_lossy(self.negotiation.peer_lossy());
     }
 
     /// When the loop must wake for the next hello retry. Only while a

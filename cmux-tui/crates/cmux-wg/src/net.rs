@@ -888,6 +888,7 @@ impl Driver {
                             self.stack.link_repairs_losses();
                         }
                         self.underlay.set_metered(self.negotiation.metered());
+                        self.underlay.set_peer_lossy(self.negotiation.peer_lossy());
                     }
                     self.underlay.authenticated(origin);
                     note_inbound(

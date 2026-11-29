@@ -820,6 +820,40 @@ fn media_follows_its_class_only_when_asked() {
     }
 }
 
+/// Under the class rule, media is repaired when the peer reports loss on its
+/// way in (the media direction), though this side's own window is clean; the
+/// report changes no other class's rule.
+#[test]
+fn class_media_reads_the_peers_loss_report() {
+    let script = Script { inbox: VecDeque::new(), sent: Arc::default() };
+    let mut ultra = UltraUnderlay::new(Box::new(script), UltraMode::SETTING, Arc::default());
+    ultra.window.add(LossSample { lost: 0, received: 1000, ..LossSample::default() });
+    assert!(!ultra.class_loss(Priority::Media));
+    ultra.set_peer_lossy(true);
+    assert!(ultra.class_loss(Priority::Media));
+    assert!(!ultra.class_loss(Priority::Screen), "screen state still reads its own window");
+    ultra.set_peer_lossy(false);
+    assert!(!ultra.class_loss(Priority::Media));
+}
+
+/// The lossy report turns on above 1 % over enough datagrams and off at or
+/// below 0.5 %, not on every crossing of the line.
+#[test]
+fn the_lossy_report_has_hysteresis() {
+    let script = Script { inbox: VecDeque::new(), sent: Arc::default() };
+    let mut ultra = UltraUnderlay::new(Box::new(script), UltraMode::Off, Arc::default());
+    let mut add = |ultra: &mut UltraUnderlay, lost, received| {
+        ultra.window.add(LossSample { lost, received, ..LossSample::default() });
+        ultra.inbound_lossy()
+    };
+    assert!(!add(&mut ultra, 1, 9), "one of ten is too few to report");
+    assert!(add(&mut ultra, 2, 188), "3 of 200 is above 1 %");
+    assert!(add(&mut ultra, 0, 100), "1 % stays on");
+    assert!(add(&mut ultra, 0, 200), "0.6 % stays on");
+    assert!(!add(&mut ultra, 0, 200), "0.43 % turns it off");
+    assert!(!add(&mut ultra, 3, 197), "0.6 % does not turn it back on");
+}
+
 #[test]
 fn interactive_is_repaired_at_any_measured_loss() {
     for mode in REPAIR_MODES {
