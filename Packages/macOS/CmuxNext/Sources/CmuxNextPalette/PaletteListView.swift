@@ -4,14 +4,38 @@ import CmuxNextCompat
 import CmuxVisibleRows
 
 /// The result list: an `NSTableView` with reused row views. Only visible
-/// rows exist. Results apply in place by id without animation (no flicker),
-/// configuring only mounted rows whose content changed; selection and hover
-/// update just the affected row views.
+/// rows exist. Results apply in place by id without animation (no flicker,
+/// ``setSections(_:)``), configuring only mounted rows whose content changed;
+/// selection and hover update just the affected row views.
 final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableViewDelegate {
     enum DisplayRow {
         case header(String)
         case item(PaletteRow)
+
+        var isHeader: Bool {
+            if case .header = self { return true }
+            return false
+        }
+
+        /// What the row shows: its result's id, or its header's title.
+        var key: String {
+            switch self {
+            case .header(let title): "header:" + title
+            case .item(let row): row.id
+            }
+        }
     }
+
+    /// Cells the table asked the data source for (`tableView(_:viewFor:row:)`): a row it made or took again.
+    /// An update in place asks for none for the rows it keeps.
+    private(set) var cellsAsked = 0
+    /// Each row's stable id (an item's id, a header's section id), by row.
+    private var rowKeys: [String] = []
+    /// The toggle style rows were configured in (a change configures every mounted row again).
+    private var appliedToggleStyle = PaletteTunables.toggleStyle.value
+    /// Rows configured (`viewFor`), heights asked (`heightOfRow`) and results read (`setSections`): the
+    /// visible-rows contract (`PaletteListVisibleRowsTests`).
+    let listWork = ListWorkMeter()
 
     var onHover: ((String?) -> Void)?
     /// The pointer moved over the list (hover after a real mouse move, not a scroll).
@@ -25,16 +49,10 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
     /// The row a middle press went down on (`onMiddleClick`).
     private var middlePressID: String?
     private var rows: [DisplayRow] = []
-    /// Each row's stable id (an item's id, a header's section id), by row.
-    private var rowKeys: [String] = []
     private var rowIndexByID: [String: Int] = [:]
-    /// The toggle style rows were configured in (a change configures every mounted row again).
-    private var appliedToggleStyle = PaletteTunables.toggleStyle.value
-    /// The row heights the table holds (`relayoutRows`).
-    private var appliedRowHeights = PaletteListView.rowHeights
-    /// Rows configured (`viewFor`), heights asked (`heightOfRow`) and results read (`setSections`): the
-    /// visible-rows contract (`PaletteListVisibleRowsTests`).
-    let listWork = ListWorkMeter()
+    /// The header and result row heights the table holds (``rowHeights``): rows kept in place keep theirs, so
+    /// results set under other heights (a settings change no text size or window size follows) reload.
+    private var heldHeights: [CGFloat] = []
     private var selectedID: String?
     private var hoveredID: String?
     /// No rubber band while every result fits.
@@ -109,16 +127,15 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
         // The model hands every result each version: mapping them to rows and ids is the one pass over N
         // (an index update; no row is configured or measured for it). The diff adds the ids it hashed.
         listWork.walked(rows.count)
-        let oldRows = self.rows
-        let oldKeys = rowKeys
+        let oldRows = self.rows, oldKeys = rowKeys, heights = rowHeights
+        let toggleStyle = PaletteTunables.toggleStyle.value
         self.rows = rows
         rowKeys = keys
         rowIndexByID = index
-        let toggleStyle = PaletteTunables.toggleStyle.value
-        if toggleStyle != appliedToggleStyle || !apply(from: oldKeys, oldRows: oldRows) {
+        if heights != heldHeights || toggleStyle != appliedToggleStyle || !apply(from: oldKeys, oldRows: oldRows) {
             table.reloadData()
         }
-        appliedToggleStyle = toggleStyle
+        (heldHeights, appliedToggleStyle) = (heights, toggleStyle)
         syncTableSelection()
         // Size the table now, not at the next display, so the rubber band
         // matches the new results before the next scroll event.
@@ -146,40 +163,28 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
         return true
     }
 
-    private static func headerKey(_ sectionID: String) -> String { "\u{1}header:\(sectionID)" }
-
-    /// Whether two rows draw the same (what `PaletteRowCell.configure` reads).
-    private static func drawsSame(_ a: DisplayRow, _ b: DisplayRow) -> Bool {
-        switch (a, b) {
-        case (.header(let x), .header(let y)): x == y
-        case (.item(let x), .item(let y)): RowLook(x) == RowLook(y)
-        default: false
+    /// The row view's state for row `row` (selected, hovered), as the table's delegate gives a new one.
+    private func style(_ view: PaletteTableRowView, row: Int) {
+        if case .item(let item) = rows[row] {
+            view.isPaletteSelected = item.id == selectedID
+            view.isHovered = item.id == hoveredID
+        } else {
+            view.isPaletteSelected = false
+            view.isHovered = false
         }
     }
 
-    /// What a result row draws.
-    private struct RowLook: Equatable {
-        var title: String, subtitle: String?, accessory: String?, symbol: String?, brand: String?
-        var image: ObjectIdentifier?, keycaps: [String]?, swatches: [ThemeRGB], fontFamily: String?
-        var ball: PaletteBall?, highlights: [Int], subtitleHighlights: [Int], toggleState: Bool?, isEnabled: Bool
-
-        init(_ row: PaletteRow) {
-            let item = row.item
-            title = item.title
-            subtitle = item.subtitle
-            accessory = item.accessory
-            symbol = item.symbol
-            brand = item.brand
-            image = item.image.map { ObjectIdentifier($0) }
-            keycaps = item.keycaps
-            swatches = item.swatches
-            fontFamily = item.fontFamily
-            ball = item.ball
-            highlights = row.highlights
-            subtitleHighlights = item.subtitleHighlights
-            toggleState = item.toggleState
-            isEnabled = item.isEnabled
+    /// Configures `cell` for row `row`; false when it is not a cell of that row's kind.
+    private func fill(_ cell: NSView?, row: Int) -> Bool {
+        switch rows[row] {
+        case .header(let title):
+            guard let cell = cell as? PaletteSectionHeaderCell else { return false }
+            cell.title = title
+        case .item(let item):
+            guard let cell = cell as? PaletteRowCell else { return false }
+            cell.configure(item, isSelected: item.id == selectedID)
         }
+        return true
     }
 
     func setSelection(_ id: String?) {
@@ -217,21 +222,15 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
 
     /// Configures every row again, in the current text size (#26606).
     func reloadRows() {
-        appliedRowHeights = Self.rowHeights
         table.reloadData()
+        heldHeights = rowHeights
         syncTableSelection()
     }
 
-    /// Tells the table the row heights changed, only when they did (a density or text size
-    /// change); a window size change alone leaves every height as it was.
     func relayoutRows() {
-        let heights = Self.rowHeights
-        guard heights != appliedRowHeights else { return }
-        appliedRowHeights = heights
         table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<rows.count))
+        heldHeights = rowHeights
     }
-
-    private static var rowHeights: [CGFloat] { [PaletteLayout.rowHeight, PaletteLayout.headerRowHeight] }
 
     private func refresh(_ id: String?, hoverAnimated: Bool = true) {
         guard let id, let row = rowIndexByID[id] else { return }
@@ -272,6 +271,9 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
+    /// A header's height and a result row's (``tableView(_:heightOfRow:)``).
+    private var rowHeights: [CGFloat] { [PaletteLayout.headerRowHeight, PaletteLayout.rowHeight] }
+
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         listWork.laidOut()
         if case .header = rows[row] { return PaletteLayout.headerRowHeight }
@@ -287,130 +289,27 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
             view.identifier = identifier
             return view
         }()
-        if case .item(let item) = rows[row] {
-            view.isPaletteSelected = item.id == selectedID
-            view.isHovered = item.id == hoveredID
-        } else {
-            view.isPaletteSelected = false
-            view.isHovered = false
-        }
+        style(view, row: row)
         return view
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        cellsAsked += 1
         listWork.configured()
-        switch rows[row] {
-        case .header(let title):
-            let cell = tableView.makeView(withIdentifier: PaletteSectionHeaderCell.identifier, owner: nil) as? PaletteSectionHeaderCell
+        let cell: NSView = switch rows[row] {
+        case .header:
+            tableView.makeView(withIdentifier: PaletteSectionHeaderCell.identifier, owner: nil) as? PaletteSectionHeaderCell
                 ?? PaletteSectionHeaderCell()
-            cell.title = title
-            return cell
-        case .item(let item):
-            let cell = tableView.makeView(withIdentifier: PaletteRowCell.identifier, owner: nil) as? PaletteRowCell
+        case .item:
+            tableView.makeView(withIdentifier: PaletteRowCell.identifier, owner: nil) as? PaletteRowCell
                 ?? PaletteRowCell(frame: .zero)
-            cell.configure(item, isSelected: item.id == selectedID)
-            return cell
         }
+        _ = fill(cell, row: row)
+        return cell
     }
 }
 
 extension PaletteListView: VisibleRowsList {
     /// The table's row views, shown and parked for reuse.
     var rowViewsAlive: Int { table.subviews.count { $0 is NSTableRowView } }
-}
-
-/// Table that never takes keyboard focus (the search field keeps it) and
-/// reports pointer movement and clicks by row. A click runs its row on the press;
-/// a middle-click closes its row on the release over the row it went down on, as
-/// the tab strip's does.
-final class PaletteTableView: NSTableView {
-    var onMouseMoved: ((NSPoint) -> Void)?
-    var onMouseExited: (() -> Void)?
-    var onClick: ((Int) -> Void)?
-    var onMiddleDown: ((Int) -> Void)?
-    var onMiddleClick: ((Int) -> Void)?
-    /// The row a middle press went down on.
-    private var middlePressRow: Int?
-    private var trackingArea: NSTrackingArea?
-
-    override var acceptsFirstResponder: Bool { false }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        trackingArea = area
-    }
-
-    override func mouseMoved(with event: NSEvent) {
-        onMouseMoved?(convert(event.locationInWindow, from: nil))
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        onMouseExited?()
-    }
-
-    /// A press runs the row under the pointer at once (Lawrence 2026-10-19: "mouse down to
-    /// immediately open", Cmd+P rows included); the release runs nothing more. A press off every
-    /// visible row (a row scrolled under the search bar or footer) runs nothing.
-    override func mouseDown(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        guard visibleRect.contains(point) else { return }
-        let index = row(at: point)
-        guard index >= 0 else { return }
-        let rect = rect(ofRow: index)
-        onMouseMoved?(NSPoint(x: rect.midX, y: rect.midY))
-        onClick?(index)
-    }
-
-    override func otherMouseDown(with event: NSEvent) {
-        guard event.buttonNumber == 2 else { return super.otherMouseDown(with: event) }
-        middlePressRow = visibleRow(at: event)
-        if let middlePressRow { onMiddleDown?(middlePressRow) }
-    }
-
-    override func otherMouseUp(with event: NSEvent) {
-        guard event.buttonNumber == 2 else { return super.otherMouseUp(with: event) }
-        defer { middlePressRow = nil }
-        if let index = visibleRow(at: event), index == middlePressRow { onMiddleClick?(index) }
-    }
-
-    /// The visible row under `event`'s pointer, nil off every visible row.
-    private func visibleRow(at event: NSEvent) -> Int? {
-        let point = convert(event.locationInWindow, from: nil)
-        guard visibleRect.contains(point) else { return nil }
-        let index = row(at: point)
-        return index >= 0 ? index : nil
-    }
-}
-
-/// Section title row.
-final class PaletteSectionHeaderCell: NSTableCellView {
-    static let identifier = NSUserInterfaceItemIdentifier("palette.header")
-    private let label = PaletteText.label(Typography.header, tone: .secondary)
-
-    var title: String {
-        get { label.stringValue }
-        set {
-            label.refreshFont()
-            label.stringValue = newValue
-        }
-    }
-
-    init() {
-        super.init(frame: .zero)
-        identifier = Self.identifier
-        addSubview(label)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    override func layout() {
-        super.layout()
-        let height = PaletteText.height(label)
-        let x = PaletteLayout.listInset + Metrics.space4
-        label.frame = pixelAligned(NSRect(x: x, y: Metrics.space1, width: bounds.width - 2 * x, height: height))
-    }
 }

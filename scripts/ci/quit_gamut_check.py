@@ -73,6 +73,7 @@ import errno
 import json
 import os
 import plistlib
+import re
 import shutil
 import signal
 import subprocess
@@ -95,7 +96,7 @@ AFTER_RUN_S = 60.0
 KEEP_SESSIONS = ("update", "sparkle-update")
 # What a person who keeps automatic updates has in their own file (downloadAutomatically is user-only over the
 # socket): post-update-hitches.py's settings.
-SPARKLE_SETTINGS = {"app": {"quitBehavior": "keep"}, "updates": {"installOnQuit": True, "downloadAutomatically": True}}
+SPARKLE_SETTINGS = {"app": {"quitBehavior": "keep"}, "updates": {"installOnQuit": True, "automatic": "download"}}
 STAGE_S = 900.0
 PREWARM_S = 120.0
 INSTALL_S = 300.0
@@ -180,6 +181,14 @@ def quit_app(app: App, path: str) -> tuple[str | None, int | None]:
         why = press_cmd_q(app)
         if why:
             return why, None
+        app.quit_confirm = None
+        try:
+            process.wait(timeout=CONFIRM_LOOK_S)
+        except subprocess.TimeoutExpired:
+            # cmux asks before it quits (app.confirmQuit defaults to always), so a person's Cmd-Q is Cmd-Q then
+            # Quit in that sheet: every cmdq row of startup-matrix 2026-11-29 (step 45f7688f) sat 20 s on it.
+            if startup.cua_argv():
+                app.quit_confirm = answer_quit_confirm(process.pid, round((time.monotonic() - asked) * 1000))
     elif path == "scripted" or path in KEEP_SESSIONS:
         action = "quit" if path == "scripted" else "quitKeepSessions"
         reply = l5.call(app.sock, "action.run", {"action": action}, timeout=10)
@@ -199,11 +208,14 @@ def quit_app(app: App, path: str) -> tuple[str | None, int | None]:
     try:
         process.wait(timeout=20)
     except subprocess.TimeoutExpired:
-        # Asked and not ended is a failed quit, never a round that did not run.
+        # Asked and not ended is a failed quit, never a round that did not run. Name what was on screen first (a
+        # sheet or dialog that holds the quit): the cmdq idle round of startup-matrix 2026-11-28 pressed Cmd-Q,
+        # ran 20 s and was killed with no word of why.
+        held = what_holds(process.pid) if startup.cua_argv() else ""
         process.kill()
         process.wait(timeout=10)
         app.close_marks()
-        raise QuitFailed(f"the app did not end within 20 s of the {path} quit")
+        raise QuitFailed(f"the app did not end within 20 s of the {path} quit" + (f"; on screen: {held}" if held else ""))
     app.close_marks()
     return None, round((time.monotonic() - asked) * 1000)
 
@@ -229,7 +241,113 @@ def press_cmd_q(app: App) -> str | None:
     done = subprocess.run(["osascript", "-l", "JavaScript", "-e", script], capture_output=True, text=True, timeout=20)
     if "posted" in done.stdout:
         return None
+    if "untrusted" in done.stdout and startup.cua_argv():
+        # A fleet measure step lacks the Accessibility grant (every cmdq row not run, startup-matrix gamut
+        # 2026-11-28); the console's CuaDriver holds it, as for the first-launch prompt's Open.
+        return cua_cmd_q(pid)
     return f"Cmd-Q could not be pressed: {(done.stdout + done.stderr).strip()[:200]} (this process lacks Accessibility)"
+
+
+FOCUS_HELD = re.compile(r'window_id (\d+) ("[^"]*" )?of the same app holds focus')
+
+
+def quit_window(wins: list[dict]) -> dict:
+    """The window a person presses Cmd-Q in: the focused or main one, else the largest on screen. The largest of
+    every window was an off-screen one (startup-matrix 2026-11-28: CuaDriver refused it, "window_id 25333 of the
+    same app holds focus", so the stream and long rows never ran)."""
+    area = lambda w: (w.get("bounds") or {}).get("width", 0) * (w.get("bounds") or {}).get("height", 0)
+    shown = [w for w in wins if w.get("is_on_screen", True)] or wins
+    keyed = [w for w in shown if any(w.get(k) for k in ("is_focused", "is_key", "is_main", "focused", "main"))]
+    return max(keyed or shown, key=area)
+
+
+def cua_cmd_q(pid: int) -> str | None:
+    """Cmd-Q through CuaDriver to the app's focused window, delivered with the app frontmost (as a person presses
+    it). A refusal that names the window holding focus is pressed once more there. None when pressed."""
+    wins = startup.walk(startup.cua("list_windows", {"pid": pid}), lambda o: isinstance(o, dict) and "window_id" in o)
+    if not wins:
+        return "Cmd-Q could not be pressed: CuaDriver lists no window of the app (this process lacks Accessibility)"
+    target = quit_window(wins)["window_id"]
+    reply = {}
+    for _ in range(2):
+        reply = startup.cua("hotkey", {"pid": pid, "window_id": target, "keys": ["cmd", "q"],
+                                       "delivery_mode": "foreground"})
+        held = FOCUS_HELD.search(str(reply.get("error") or ""))
+        if not held or int(held.group(1)) == target:
+            break
+        target = int(held.group(1))
+    if reply.get("error"):
+        return f"Cmd-Q could not be pressed: CuaDriver hotkey: {str(reply['error'])[:200]}"
+    return None
+
+
+CONFIRM_LOOK_S = 1.5
+
+
+def answer_quit_confirm(pid: int, shown_ms: int) -> dict:
+    """Press Quit in the app's quit confirmation (a window with both Quit and Cancel). What was pressed, or why not."""
+    wins = startup.walk(startup.cua("list_windows", {"pid": pid}), lambda o: isinstance(o, dict) and "window_id" in o)
+    for win in [w for w in wins if w.get("is_on_screen", True)][:6]:
+        state = startup.cua("get_window_state", {"pid": pid, "window_id": win["window_id"], "include_screenshot": False,
+                                                 "include_accessibility_tree": True, "max_depth": 30,
+                                                 "max_elements": 400})
+        hit, labels = startup.open_button(state, "Quit")
+        if hit is None or not any(label.endswith(":Cancel") for label in labels):
+            continue
+        reply = startup.press_element(pid, win["window_id"], hit)
+        if reply.get("error"):
+            return {"looked_ms": shown_ms, "error": f"Quit in the confirmation not pressed: {reply['error'][-200:]}"}
+        return {"looked_ms": shown_ms, "pressed": "Quit", "window_id": win["window_id"]}
+    return {"looked_ms": shown_ms, "error": "no quit confirmation on screen"}
+
+
+def what_holds(pid: int) -> str:
+    """Each on-screen window of the app with its title and buttons, for a quit that did not end it."""
+    wins = startup.walk(startup.cua("list_windows", {"pid": pid}), lambda o: isinstance(o, dict) and "window_id" in o)
+    parts = []
+    for win in [w for w in wins if w.get("is_on_screen", True)][:4]:
+        state = startup.cua("get_window_state", {"pid": pid, "window_id": win["window_id"], "include_screenshot": False,
+                                                 "include_accessibility_tree": True, "max_depth": 30,
+                                                 "max_elements": 400})
+        _, labels = startup.open_button(state)
+        title = str(win.get("title") or win.get("name") or "")[:60]
+        parts.append(f'{win["window_id"]} "{title}" buttons={",".join(labels[:8]) or "none"}')
+    return "; ".join(parts)[:600]
+
+
+def self_test() -> int:
+    wins = [{"window_id": 1, "is_on_screen": False, "bounds": {"width": 4000, "height": 4000}},
+            {"window_id": 25333, "is_on_screen": True, "bounds": {"width": 1200, "height": 800}},
+            {"window_id": 7, "is_on_screen": True, "bounds": {"width": 300, "height": 200}, "is_main": False}]
+    assert quit_window(wins)["window_id"] == 25333
+    assert quit_window(wins + [{"window_id": 9, "is_on_screen": True, "is_focused": True}])["window_id"] == 9
+    assert quit_window([{"window_id": 3}])["window_id"] == 3
+    calls, real = [], startup.cua
+    refusal = ('hotkey failed: exact target window did not become focused for foreground HID delivery: window_id 25333 '
+               '"cmux - g2-stream" of the same app holds focus (an open dialog or panel)')
+    def fake(tool, args):
+        calls.append((tool, args.get("window_id")))
+        if tool == "list_windows":
+            return {"windows": [{"window_id": 1, "bounds": {"width": 9, "height": 9}}]}
+        if tool == "get_window_state":
+            return {"tree": '[2] AXButton "Quit"\n[3] AXButton "Cancel"'}
+        return {"error": refusal} if args.get("window_id") != 25333 else {"ok": True}
+    startup.cua = fake
+    try:
+        assert cua_cmd_q(42) is None and calls[-1] == ("hotkey", 25333), calls
+        assert what_holds(42) == '1 "" buttons=AXButton:Quit,AXButton:Cancel', what_holds(42)
+        calls.clear()
+        startup.cua = lambda tool, args: (calls.append((tool, args.get("window_id"))) or
+                                          {"list_windows": {"windows": [{"window_id": 1}]},
+                                           "get_window_state": {"tree": '[2] AXButton "Cancel"\n[3] AXButton "Quit"'}}
+                                          .get(tool, {"ok": True}))
+        pressed = answer_quit_confirm(42, 1500)
+        assert pressed == {"looked_ms": 1500, "pressed": "Quit", "window_id": 1}, pressed
+        assert calls[-1] == ("click", 1), calls
+    finally:
+        startup.cua = real
+    print("quit_gamut_check self-test: ok")
+    return 0
 
 
 # ---- chats -----------------------------------------------------------------------------------
@@ -244,7 +362,10 @@ def chat_items(app: App, chat: str) -> list[dict]:
             break
         items += page
         last = page[-1].get("id")
-        if len(page) < 200 or not isinstance(last, int) or last <= after:
+        # A short page is not the end: a page may stop at a byte budget before 200 items (the long chat's 4 KB
+        # turns read back as 19 of 40 answers in every pass, startup-matrix gamut 2026-11-28); only an empty
+        # page or no newer id ends it.
+        if not isinstance(last, int) or last <= after:
             break
         after = last
     return items
@@ -388,8 +509,13 @@ class Gamut:
                     raise RuntimeError(f"long chat turn {t}: {why}")
                 wait_for(quiet, 30, 0.05)
             if not wait_for(lambda: assistant_text(app, chat).count("long turn") >= self.args.long_turns, 60, 0.5):
+                items = chat_items(app, chat)
+                roles = {}
+                for item in items:
+                    roles[str(item.get("role"))] = roles.get(str(item.get("role")), 0) + 1
                 raise RuntimeError(f"the long chat has {assistant_text(app, chat).count('long turn')} of "
-                                   f"{self.args.long_turns} answers")
+                                   f"{self.args.long_turns} answers ({len(items)} items read, by role {roles}; "
+                                   f"state {json.dumps(chat_state(app, chat))[:200]})")
             case["long_messages"] = len(chat_items(app, chat))
         if state == "stream":
             why = send(app, chat, STREAM_PROMPT)
@@ -481,7 +607,7 @@ class Gamut:
         if state == "stream":
             # Still streaming: the reply grows over the next 2 s, then the turn is cancelled.
             before = assistant_text(app, chat).count("word")
-            time.sleep(2)
+            time.sleep(2)  # sleep-ok: the 2 s measurement window for stream_words_in_2s
             after = assistant_text(app, chat).count("word")
             row["stream_words_in_2s"] = after - before
             if after <= before:
@@ -549,16 +675,18 @@ class Gamut:
         if path == "after-run":
             # The condition is the app's age itself: it has run AFTER_RUN_S before it is quit.
             row["ran_s"] = round(max(AFTER_RUN_S, time.monotonic() - self.app.started_at), 1)
-            time.sleep(max(0.0, AFTER_RUN_S - (time.monotonic() - self.app.started_at)))
+            time.sleep(max(0.0, AFTER_RUN_S - (time.monotonic() - self.app.started_at)))  # sleep-ok: app age is the condition
         processes_before = set(smoke.own_pids(self.root))
         recorder = self.record_start(name)
-        time.sleep(0.5 if recorder else 0)
+        time.sleep(0.5 if recorder else 0)  # sleep-ok: the video's lead-in before the quit
         try:
             why, quit_ms = quit_app(self.app, path)
         except QuitFailed as error:
             why, quit_ms = None, None
             failures.append(str(error))
         row["quit_ms"] = quit_ms
+        if getattr(self.app, "quit_confirm", None):
+            row["quit_confirm"] = self.app.quit_confirm
         if why:
             row["not_run"] = why
             if self.app.process.poll() is None:
@@ -580,6 +708,8 @@ class Gamut:
         elif path == "loaded":
             load = startup.SyntheticLoad(self.root)
             row["load"] = load.start()
+        # The domain the reopen reads (this gamut's own, inside main's DefaultsAside): key names and snapshot paths.
+        row["defaults_before"] = smoke.defaults_before(smoke.bundle_info(self.app.bundle)[0])
         started = self.app.start()
         row["timeline"] = []
         settled_at = front_ms = None
@@ -616,7 +746,7 @@ class Gamut:
             if row["prior_chat_live_ms"] and row["warm_switch_ms"]:
                 row["live_over_warm_switch"] = round(row["prior_chat_live_ms"] / max(row["warm_switch_ms"], 1), 1)
         if recorder:
-            time.sleep(8)
+            time.sleep(8)  # sleep-ok: the video's recording tail after the quit
             recorder.terminate()
             try:
                 _, err = recorder.communicate(timeout=10)
@@ -625,9 +755,11 @@ class Gamut:
                 recorder.kill()
         row["first_window_ms"] = marks.get("first_window_frame_committed")
         row["settled_ms"] = settled_at
+        row["launch_snapshot_applied"] = "launch_snapshot_applied" in marks
         row["pop_in"] = sorted(k[:-len(".by_deadline")] for k in marks if k.endswith(".by_deadline"))
-        row["marks"] = {k: v for k, v in marks.items() if k.startswith(("first_", "reveal.", "agent_pane.", "daemon.",
-                                                                       "launch_", "main_start", "connecting_"))}
+        # Every launch mark: a gap between two kept marks (reveal.sidebar to reveal.tabs) names its step only with the
+        # window.*, dfl.*, frame.* and main.* marks between them (startup-matrix, 2026-11-28).
+        row["marks"] = dict(marks)
         if self.app.process.poll() is not None:
             failures.append(f"the reopened app exited (status {self.app.process.poll()})")
             return row
@@ -800,7 +932,7 @@ class SparkleUpdate:
             row["installed_build"] = bundle_build(self.bundle)
             row["install_s"] = round(time.monotonic() - started, 1)
             row["prewarm_log"] = self.prewarm_lines()
-            time.sleep(3)  # harness: a relaunch by Sparkle would show by now
+            time.sleep(3)  # sleep-ok: an absence window; no relaunch by Sparkle within it is the check
             executable = str(self.bundle / "Contents" / "MacOS") + "/"
             ps = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, timeout=20).stdout
             relaunched = [line.split()[0] for line in ps.splitlines() if line.strip().split(None, 1)[-1].startswith(executable)]
@@ -842,6 +974,10 @@ def table(rows: list[dict]) -> str:
             notes = (f"from open: spawn {r.get('open_to_spawn_ms')}, first window {r.get('open_to_first_window_ms')}, "
                      f"settled {r.get('open_to_settled_ms')}; prompt wait {r.get('prompt_wait_ms')}; syspolicyd "
                      f"{gate.get('syspolicyd_span_ms')}, XProtect {gate.get('xprotect_span_ms')} ms; {notes}")
+        elif r.get("quit_confirm"):
+            c = r["quit_confirm"]
+            notes = (f"quit confirmation: {c.get('pressed') and 'Quit pressed' or c.get('error')} "
+                     f"{c.get('looked_ms')} ms after Cmd-Q; {notes}")
         elif r.get("cold") or r.get("load"):
             notes = f"{json.dumps(r.get('cold') or r.get('load'))}; {notes}"
         if r.get("launch"):
@@ -850,10 +986,19 @@ def table(rows: list[dict]) -> str:
                      + (f", first/second {json.dumps(ratio)}" if ratio else "") + (f"; {notes}" if notes else ""))
         lines.append(f"| {r['path']} | {r['state']} | {ok} | {r.get('first_window_ms')} | {r.get('settled_ms')} | "
                      f"{r.get('prior_chat_live_ms')} | {r.get('warm_switch_ms')} | {r.get('quit_ms')} | {notes[:300]} |")
+    lines += ["", DEFAULTS_NOTE]
     return "\n".join(lines) + "\n"
 
 
+# A new HOME is not enough: cfprefsd keeps the bundle's defaults in the account's real preferences.
+DEFAULTS_NOTE = ("Defaults: each row's `defaults_before` is the bundle's domain just before its launch (key names, and "
+                 "each cmuxNext.launchSnapshotPath.* value) and `launch_snapshot_applied` says whether the launch marked "
+                 "it; a fresh-install row fails when its domain held any key or the mark is there.")
+
+
 def main(argv: list[str] | None = None) -> int:
+    if "--self-test" in (sys.argv[1:] if argv is None else argv):
+        return self_test()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dmg", required=True)
     parser.add_argument("--update-dmg", help="the older build the update rounds start on (the newer one is --dmg)")
@@ -906,14 +1051,21 @@ def main(argv: list[str] | None = None) -> int:
         if args.paths:
             bundle_id, _ = smoke.bundle_info(bundle)
             with smoke.DefaultsAside(bundle_id, root):
-                env = smoke.fresh_env(root, root / "s.sock", -1)
+                # Only the sparkle-update path keeps the app's own updater on (it stages a real update); every
+                # other path's copy must never download one (fresh_env's UPDATER_OFF_VARIABLE).
+                env = smoke.fresh_env(root, root / "s.sock", -1, updater="sparkle-update" in args.paths)
                 env.pop("CMUX_NEXT_LAUNCH_MARKS_FD", None)
                 ui.login_keychain(env)
-                folder = Path(env["HOME"]) / ".config" / "cmux" / "harnesses"
-                folder.mkdir(parents=True, exist_ok=True)
-                (folder / f"{HARNESS}.toml").write_text(
-                    f'schema = 1\nid = "{HARNESS}"\nname = "Gamut test agent"\nprotocol = "acp"\n'
-                    f'command = "/usr/bin/python3"\nargs = [{json.dumps(str(gamut.fake))}]\n')
+                # A DEV build's acpmux reads harnesses from its own build home, not ~/.config/cmux, unless the run
+                # names its config root (acpmux ProfileSources::current): without this a tagged build (quit-gamut.sh
+                # head=) answered "unknown harness" to every round.
+                env["XDG_CONFIG_HOME"] = str(Path(env["HOME"]) / ".config")
+                for name in l5.HARNESS_DIRS:  # NEXT's own `cmux-next`, and `cmux` for builds before #56195
+                    folder = Path(env["XDG_CONFIG_HOME"]) / name / "harnesses"
+                    folder.mkdir(parents=True, exist_ok=True)
+                    (folder / f"{HARNESS}.toml").write_text(
+                        f'schema = 1\nid = "{HARNESS}"\nname = "Gamut test agent"\nprotocol = "acp"\n'
+                        f'command = "/usr/bin/python3"\nargs = [{json.dumps(str(gamut.fake))}]\n')
                 gamut.boot(bundle, env)
                 gamut.app.cli("setup", "trust", str(gamut.work))
                 gamut.run(bundle, env, newer, previous)
