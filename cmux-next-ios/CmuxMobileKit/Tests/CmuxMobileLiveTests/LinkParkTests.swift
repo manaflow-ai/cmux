@@ -23,6 +23,12 @@ private final class ParkingLink: ParkableMacLink, @unchecked Sendable {
     private var released = false
     private var gate: CheckedContinuation<Void, Never>?
     private var closed = false
+    /// An older Mac refused the park: it closes the link on silence while
+    /// the app is away, so from then on nothing answers a probe on it (it
+    /// waits until the link is closed). Without this the fake answers the
+    /// kept-beside standby probe at once and it races the redial.
+    private var silent = false
+    private var silentProbes: [CheckedContinuation<Bool, Never>] = []
     var parkCount: Int { lock.withLock { parks } }
     var resumeCount: Int { lock.withLock { resumes } }
     var probeCount: Int { lock.withLock { probes } }
@@ -50,6 +56,17 @@ private final class ParkingLink: ParkableMacLink, @unchecked Sendable {
     }
     func ping() async throws -> UInt32 { 1 }
     func probe(timeout: Duration) async throws -> UInt32? {
+        let unanswered = await withCheckedContinuation { (waiting: CheckedContinuation<Bool, Never>) in
+            // nil: waits for the close; else at once, true if it was closed already.
+            let now = lock.withLock { () -> Bool? in
+                guard silent else { return false }
+                if closed { return true }
+                silentProbes.append(waiting)
+                return nil
+            }
+            if let now { waiting.resume(returning: now) }
+        }
+        if unanswered { throw LinkError(code: "closed", message: "the Mac closed the silent link") }
         let holds = lock.withLock { () -> Bool in
             probes += 1
             probing += 1
@@ -69,13 +86,19 @@ private final class ParkingLink: ParkableMacLink, @unchecked Sendable {
         return 1
     }
     func close() async {
-        lock.withLock { closed = true }
+        let unanswered = lock.withLock { () -> [CheckedContinuation<Bool, Never>] in
+            closed = true
+            defer { silentProbes = [] }
+            return silentProbes
+        }
+        for waiting in unanswered { waiting.resume(returning: true) }
         continuation.finish()
     }
     func park(hold: Duration, timeout: Duration) async -> Bool {
         lock.withLock {
             parks += 1
             if probing > 0 { parkedMidProbe = true }
+            if !accepts { silent = true }
         }
         return accepts
     }
