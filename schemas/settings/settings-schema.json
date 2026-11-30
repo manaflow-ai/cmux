@@ -374,6 +374,7 @@
             "rows" : [
               "appearance.statusIndicator.style",
               "appearance.statusIndicator.animation",
+              "appearance.statusIndicator.pulse",
               "appearance.statusIndicator.iconSet",
               "appearance.statusIndicator.size",
               "appearance.statusIndicator.thickness",
@@ -1365,12 +1366,6 @@
               "agentPane.display.statusVerbs.custom",
               "agentPane.display.liveLineTokens",
               "agentPane.display.streaming",
-              "agentPane.display.thinking.shimmer",
-              "agentPane.display.thinking.shimmerPeriod",
-              "agentPane.display.thinking.shimmerBand",
-              "agentPane.display.thinking.shimmerSteps",
-              "agentPane.display.thinking.jumpButton",
-              "agentPane.display.thinking.glyphSize",
               "agentPane.needsYou.enabled",
               "agentPane.display.finishSound",
               "agentPane.showMachineLoadWarnings",
@@ -1383,6 +1378,21 @@
           },
           {
             "key" : "chat.1",
+            "rows" : [
+              "agentPane.display.thinking.shimmer",
+              "agentPane.display.thinking.shimmerPeriod",
+              "agentPane.display.thinking.shimmerBand",
+              "agentPane.display.thinking.shimmerSteps",
+              "agentPane.display.thinking.jumpButton",
+              "agentPane.display.thinking.glyphSize"
+            ],
+            "title" : {
+              "key" : "settings.pageGroup.thinking",
+              "text" : "Thinking"
+            }
+          },
+          {
+            "key" : "chat.2",
             "rows" : [
               "agentPane.display.width",
               "agentPane.display.fullWidth",
@@ -1406,7 +1416,7 @@
             }
           },
           {
-            "key" : "chat.2",
+            "key" : "chat.3",
             "rows" : [
               "agentPane.display.senderIcon.lead",
               "agentPane.display.senderIcon.badge",
@@ -1421,7 +1431,7 @@
             }
           },
           {
-            "key" : "chat.3",
+            "key" : "chat.4",
             "rows" : [
               "agentPane.display.sessionInfo.placement",
               "agentPane.display.sessionInfo.sections.environment",
@@ -1442,7 +1452,7 @@
             }
           },
           {
-            "key" : "chat.4",
+            "key" : "chat.5",
             "rows" : [
               "agentPane.display.font.ui",
               "agentPane.display.font.uiFamily",
@@ -1460,7 +1470,7 @@
             }
           },
           {
-            "key" : "chat.5",
+            "key" : "chat.6",
             "rows" : [
               "agentPane.showContextUsage",
               "agentPane.composerRing",
@@ -1485,7 +1495,7 @@
             }
           },
           {
-            "key" : "chat.6",
+            "key" : "chat.7",
             "rows" : [
               "agentPane.display.harnessPlacement",
               "agentPane.display.modelChipIcon",
@@ -1499,7 +1509,7 @@
             }
           },
           {
-            "key" : "chat.7",
+            "key" : "chat.8",
             "rows" : [
               "agentPane.links.outsideRoots",
               "agentPane.links.openCitationsInEditor",
@@ -1648,6 +1658,9 @@
               "sessions.keepAwakeForCommands",
               "sessions.resumeAgents",
               "sessions.allowFullAccess",
+              "sessions.lockdown",
+              "sessions.lockdownHarnesses",
+              "sessions.lockdownModels",
               "sessions.promptSuggestions",
               "agents.promptSuggestions"
             ],
@@ -1887,6 +1900,48 @@
         "title" : {
           "key" : "settings.category.models",
           "text" : "Models"
+        },
+        "trail" : [
+
+        ]
+      },
+      {
+        "actions" : [
+
+        ],
+        "aliases" : [
+
+        ],
+        "groups" : [
+          {
+            "key" : "settings.group.cloudWorkspaces",
+            "rows" : [
+              "cloud.newWorkspacesInCloud",
+              "cloud.newWorkspaceFolder",
+              "cloud.useMyGitHubLogin",
+              "cloud.defaultImage",
+              "cloud.agentsStartWithoutAsking",
+              "cloud.turnCheckpoints",
+              "cloud.addFolderLive",
+              "cloud.autoCloud",
+              "cloud.agentMemory.follow"
+            ],
+            "title" : {
+              "key" : "settings.group.cloudWorkspaces",
+              "text" : "Cloud Workspaces"
+            }
+          }
+        ],
+        "id" : "cloud",
+        "lead" : [
+          "cloudModels",
+          "cloudEnvironments",
+          "cloudCompute"
+        ],
+        "symbol" : "cloud",
+        "title" : {
+          "key" : "settings.category.cloud",
+          "text" : "Cloud"
         },
         "trail" : [
 
@@ -2444,48 +2499,6 @@
 
         ],
         "groups" : [
-          {
-            "key" : "settings.group.cloudWorkspaces",
-            "rows" : [
-              "cloud.newWorkspacesInCloud",
-              "cloud.newWorkspaceFolder",
-              "cloud.useMyGitHubLogin",
-              "cloud.defaultImage",
-              "cloud.agentsStartWithoutAsking",
-              "cloud.turnCheckpoints",
-              "cloud.addFolderLive",
-              "cloud.autoCloud",
-              "cloud.agentMemory.follow"
-            ],
-            "title" : {
-              "key" : "settings.group.cloudWorkspaces",
-              "text" : "Cloud Workspaces"
-            }
-          }
-        ],
-        "id" : "cloud",
-        "lead" : [
-          "cloudModels",
-          "cloudEnvironments",
-          "cloudCompute"
-        ],
-        "symbol" : "cloud",
-        "title" : {
-          "key" : "settings.category.cloud",
-          "text" : "Cloud"
-        },
-        "trail" : [
-
-        ]
-      },
-      {
-        "actions" : [
-
-        ],
-        "aliases" : [
-
-        ],
-        "groups" : [
 
         ],
         "id" : "keys",
@@ -2738,6 +2751,7 @@
           {
             "key" : "settings.group.experiments",
             "rows" : [
+              "experiments.lookDescriptions",
               "experiments.forumCallCard",
               "experiments.terminalHistoryFind",
               "experiments.cloudToggle",
@@ -2772,7 +2786,9 @@
               "experiments.menuStyleV2",
               "experiments.menuRowStates",
               "experiments.toastsV2",
+              "experiments.quietToasts",
               "experiments.themedPrompts",
+              "experiments.findGlass",
               "experiments.toastGlass",
               "experiments.attachmentTypeIcons"
             ],
@@ -2924,6 +2940,7 @@
           "agents",
           "chief",
           "models",
+          "cloud",
           "automations"
         ],
         "id" : "ai",
@@ -2962,7 +2979,6 @@
           "computerUse",
           "mcpServers",
           "extensions",
-          "cloud",
           "keys",
           "integrations",
           "developer",
@@ -16891,6 +16907,411 @@
       "title" : {
         "key" : "settings.sessions.allowFullAccess",
         "text" : "Allow Full-Access Modes"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
+      "agent_refusal" : "destructive",
+      "agent_settable" : false,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : false,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.sessions",
+        "text" : "Agent Sessions"
+      },
+      "help" : {
+        "key" : "settings.sessions.lockdown.help",
+        "text" : "Turns off Cloud and computer use, and runs only the agents and models listed below."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "sessions.lockdown",
+      "keywords" : [
+        "lockdown",
+        "security",
+        "sandbox",
+        "enterprise",
+        "mdm",
+        "policy",
+        "cloud",
+        "computer use",
+        "safety"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "sessions",
+        "lockdown"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "general",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:sessions.lockdown"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.sessions.lockdown",
+        "text" : "Lockdown Mode"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+
+      ],
+      "agent_refusal" : "destructive",
+      "agent_settable" : false,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : "",
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.sessions",
+        "text" : "Agent Sessions"
+      },
+      "help" : {
+        "key" : "settings.sessions.lockdownHarnesses.help",
+        "text" : "Agent ids such as claude, codex, comma separated. Empty allows every agent."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "sessions.lockdownHarnesses",
+      "keywords" : [
+        "lockdown",
+        "allowlist",
+        "agents",
+        "harness",
+        "claude",
+        "codex"
+      ],
+      "kind" : "text",
+      "page_hidden" : false,
+      "path" : [
+        "sessions",
+        "lockdownHarnesses"
+      ],
+      "placeholder" : {
+        "key" : null,
+        "text" : "claude, codex"
+      },
+      "refuses" : [
+        1,
+        true,
+        null
+      ],
+      "section" : "general",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:sessions.lockdownHarnesses"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.sessions.lockdownHarnesses",
+        "text" : "Lockdown Agents"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+
+      ],
+      "agent_refusal" : "destructive",
+      "agent_settable" : false,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : "",
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.sessions",
+        "text" : "Agent Sessions"
+      },
+      "help" : {
+        "key" : "settings.sessions.lockdownModels.help",
+        "text" : "Model ids or prefixes such as claude-opus, comma separated. Empty allows every model."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "sessions.lockdownModels",
+      "keywords" : [
+        "lockdown",
+        "allowlist",
+        "models",
+        "claude",
+        "codex"
+      ],
+      "kind" : "text",
+      "page_hidden" : false,
+      "path" : [
+        "sessions",
+        "lockdownModels"
+      ],
+      "placeholder" : {
+        "key" : null,
+        "text" : "claude-opus, claude-sonnet"
+      },
+      "refuses" : [
+        1,
+        true,
+        null
+      ],
+      "section" : "general",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:sessions.lockdownModels"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.sessions.lockdownModels",
+        "text" : "Lockdown Models"
       },
       "validation" : "portable"
     },
@@ -63864,6 +64285,158 @@
       "title" : {
         "key" : "settings.statusIndicator.animation",
         "text" : "Status Indicators"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        "smooth",
+        "stepped"
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "choices" : [
+        {
+          "title" : {
+            "key" : "settings.choice.smooth",
+            "text" : "Smooth"
+          },
+          "value" : "smooth"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.stepped",
+            "text" : "Stepped"
+          },
+          "value" : "stepped"
+        }
+      ],
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : "smooth",
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.statusIndicator",
+        "text" : "Loading Indicator"
+      },
+      "help" : {
+        "key" : "settings.statusIndicator.pulse.help",
+        "text" : "How a pulsing status dot fades. Stepped holds, then dims in even steps."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "appearance.statusIndicator.pulse",
+      "keywords" : [
+        "pulse",
+        "dot",
+        "working",
+        "fade",
+        "steps",
+        "animation"
+      ],
+      "kind" : "choice",
+      "page_hidden" : false,
+      "path" : [
+        "appearance",
+        "statusIndicator",
+        "pulse"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "__not_a_choice__",
+        1,
+        true
+      ],
+      "section" : "appearance",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:appearance.statusIndicator.pulse"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.statusIndicator.pulse",
+        "text" : "Pulse"
       },
       "validation" : "portable"
     },
@@ -135879,6 +136452,328 @@
     },
     {
       "accepts" : [
+        "phrase",
+        "name",
+        "tagged"
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "choices" : [
+        {
+          "title" : {
+            "key" : "settings.choice.lookDescriptions.phrase",
+            "text" : "A: One Short Phrase"
+          },
+          "value" : "phrase"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.lookDescriptions.name",
+            "text" : "B: Name Only"
+          },
+          "value" : "name"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.lookDescriptions.tagged",
+            "text" : "C: Phrase and Tag Line"
+          },
+          "value" : "tagged"
+        }
+      ],
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : "phrase",
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.experiments",
+        "text" : "Experiments"
+      },
+      "help" : {
+        "key" : "settings.experiments.lookDescriptions.help",
+        "text" : "How each look in the Looks gallery is described."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "experiments.lookDescriptions",
+      "keywords" : [
+        "experiments",
+        "experimental",
+        "prototype",
+        "looks",
+        "gallery",
+        "descriptions",
+        "tagline",
+        "themes"
+      ],
+      "kind" : "choice",
+      "page_hidden" : false,
+      "path" : [
+        "experiments",
+        "lookDescriptions"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "__not_a_choice__",
+        1,
+        true
+      ],
+      "section" : "advanced",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:experiments.lookDescriptions"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.experiments.lookDescriptions",
+        "text" : "Look Descriptions"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        "phrase",
+        "name",
+        "tagged"
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "choices" : [
+        {
+          "title" : {
+            "key" : "settings.choice.lookDescriptions.phrase",
+            "text" : "A: One Short Phrase"
+          },
+          "value" : "phrase"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.lookDescriptions.name",
+            "text" : "B: Name Only"
+          },
+          "value" : "name"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.lookDescriptions.tagged",
+            "text" : "C: Phrase and Tag Line"
+          },
+          "value" : "tagged"
+        }
+      ],
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : "phrase",
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.experiments",
+        "text" : "Experiments"
+      },
+      "help" : {
+        "key" : "settings.experiments.lookDescriptions.help",
+        "text" : "How each look in the Looks gallery is described."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "experiments.lookDescriptions",
+      "keywords" : [
+        "experiments",
+        "experimental",
+        "prototype",
+        "looks",
+        "gallery",
+        "descriptions",
+        "tagline",
+        "themes"
+      ],
+      "kind" : "choice",
+      "page_hidden" : false,
+      "path" : [
+        "experiments",
+        "lookDescriptions"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "__not_a_choice__",
+        1,
+        true
+      ],
+      "section" : "advanced",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:experiments.lookDescriptions"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.experiments.lookDescriptions",
+        "text" : "Look Descriptions"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
         "off",
         "flat",
         "rail",
@@ -137996,6 +138891,142 @@
         "text" : "Experiments"
       },
       "help" : {
+        "key" : "settings.experiments.quietToasts.help",
+        "text" : "Show a toast only when there is something to do, such as Undo, or something went wrong. Confirmations go to the toast log instead."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "experiments.quietToasts",
+      "keywords" : [
+        "experiments",
+        "experimental",
+        "toasts",
+        "toast",
+        "quiet",
+        "notices",
+        "confirmations"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "experiments",
+        "quietToasts"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "advanced",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:experiments.quietToasts"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.experiments.quietToasts",
+        "text" : "Quiet Toasts"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : false,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.experiments",
+        "text" : "Experiments"
+      },
+      "help" : {
         "key" : "settings.experiments.themedPrompts.help",
         "text" : "Prompts over other apps, such as a teammate asking to control this Mac, use your theme's glass and colors."
       },
@@ -138114,6 +139145,139 @@
       "title" : {
         "key" : "settings.experiments.themedPrompts",
         "text" : "Themed Floating Prompts"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : false,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : false,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.experiments",
+        "text" : "Experiments"
+      },
+      "help" : {
+        "key" : "settings.experiments.findGlass.help",
+        "text" : "The find bar in chats sits on the same glass as the app's own find bar."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "experiments.findGlass",
+      "keywords" : [
+        "labs",
+        "experiments",
+        "experimental",
+        "find",
+        "search",
+        "glass"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "experiments",
+        "findGlass"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "advanced",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:experiments.findGlass"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.experiments.findGlass",
+        "text" : "Find Glass"
       },
       "validation" : "portable"
     },

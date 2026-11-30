@@ -101,7 +101,9 @@ public struct DaemonLanePolicy: Sendable {
 
     /// `cmux.protocol/2` operations a phone may send, each with the params it
     /// may carry (cmux-next-ios/SECURITY.md "Workspace pins, order and Clear All
-    /// Notifications" and "Workspace groups"). Every other resource operation
+    /// Notifications" and "Workspace groups"). `sidebar.pin`/`.unpin` name a sidebar
+    /// document item that cmux-mobile-host confirms against the Mac's tree, so this
+    /// lane refuses them too. Every other resource operation
     /// is refused. Group edits name a personal group (`workspace_group.update`,
     /// `.delete`) or place a workspace (`workspace.place`): cmux-mobile-host confirms
     /// those against the Mac's state, so this lane refuses them
@@ -341,7 +343,7 @@ public struct DaemonLanePolicy: Sendable {
     /// workspace tile). This lane has no such check, so it refuses them.
     static func needsOwnershipCheck(_ object: [String: Any]) -> Bool {
         if object["cmd"] as? String == "set-personal-workspace" { return true }
-        return ["sidebar_layout.update", "workspace_group.update", "workspace_group.delete", "workspace.place"]
+        return ["sidebar_layout.update", "sidebar.pin", "sidebar.unpin", "workspace_group.update", "workspace_group.delete", "workspace.place"]
             .contains(object["operation"] as? String ?? "")
     }
 
@@ -374,7 +376,7 @@ public struct DaemonLanePolicy: Sendable {
             guard let value = params.first(where: { $0.key == key })?.value, value as? String != "current" else { continue }
             return "\(key) must be current"
         }
-        if operation != "sidebar_layout.get" && operation != "sidebar.get" {
+        if operation != "sidebar_layout.get", operation != "sidebar.get" {
             let key = object["idempotency_key"] as? String ?? ""
             guard (1...128).contains(key.utf8.count), !key.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
                 return "\(operation) needs an idempotency_key"
@@ -382,11 +384,6 @@ public struct DaemonLanePolicy: Sendable {
         }
         if operation.hasPrefix("workspace_group.") || operation == "workspace.place", let why = groupRefusal(operation, params) {
             return why
-        }
-        if operation == "sidebar.pin" || operation == "sidebar.unpin" {
-            guard let items = params["items"] as? [Any], items.count == 1, let id = items.first as? String, documentWorkspaceItem(id) else {
-                return "\(operation) takes exactly one workspace item from a phone"
-            }
         }
         if operation == "sidebar_layout.update" {
             guard let op = params["op"] as? [String: Any], op.count == 2, op["kind"] as? String == "item.remove",
@@ -444,16 +441,6 @@ public struct DaemonLanePolicy: Sendable {
     }
 
     /// `itm_` and 16 characters of `a-z2-7` (`LayoutItemID.mint()`), never a built-in item.
-    /// `itm_w_<session uuid>_ws_<1-64 lower hex>`, as hostd's `document_workspace_item`.
-    static func documentWorkspaceItem(_ id: String) -> Bool {
-        guard id.hasPrefix("itm_w_") else { return false }
-        let parts = id.dropFirst(6).components(separatedBy: "_ws_")
-        guard parts.count == 2, let session = parts.first?.utf8, let workspace = parts.last?.utf8 else { return false }
-        let lowerHex: (UInt8) -> Bool = { ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x61 && $0 <= 0x66) }
-        return session.count == 36 && session.allSatisfy { $0 == 0x2D || lowerHex($0) }
-            && (1...64).contains(workspace.count) && workspace.allSatisfy(lowerHex)
-    }
-
     static func mintedItem(_ id: String) -> Bool {
         guard id.hasPrefix("itm_") else { return false }
         let rest = id.utf8.dropFirst(4)
