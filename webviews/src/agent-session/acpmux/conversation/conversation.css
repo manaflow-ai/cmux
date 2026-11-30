@@ -2559,9 +2559,10 @@ pre.cv-math-source {
   overflow-anchor: none;
   /* Its scrollbar stays shown (scrollers.ts SHOWN_SCROLLER_ATTRIBUTE); under the opt-in fade it
      paces with the pane's other fades, the host's durations after ui.animationSpeed and Reduce
-     Motion (0 with animations off). */
-  --cmux-scroller-fade-in: var(--agent-motion-in, 120ms);
-  --cmux-scroller-fade-out: var(--agent-motion-move, 180ms);
+     Motion (0 with animations off), as the root holds them: the chat's minimal motion under load
+     leaves the thumb's fade alone (composerStates.css --agent-motion-in-root). */
+  --cmux-scroller-fade-in: var(--agent-motion-in-root, 120ms);
+  --cmux-scroller-fade-out: var(--agent-motion-move-root, 180ms);
   /* Transcript arrivals follow Claude Code's softer standard step. Reuse the host-scaled move token
      so speed, minimal-motion and reduced-motion gates still apply to the shared arrival clock. A look
      may give arrivals their own step (--cmux-motion-arrive, 0 to 600 ms; 0 lands rows in place);
