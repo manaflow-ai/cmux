@@ -2,6 +2,7 @@ import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileTransport
 import Foundation
+import Observation
 import Testing
 @testable import CmuxMobileLive
 
@@ -220,6 +221,34 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
             }
         }
         return Link(mock, dialer: self)
+    }
+}
+
+/// Reads, in the first main-actor turn after the Mac's list goes live, whether it is held from that
+/// moment (`MacSession.workspacesRebindHeldSince` is now; the test clock does not move meanwhile). The
+/// turn that marks the list live queues this read, so it runs before the steps that turn starts (the
+/// rebind loop's own, a few hops later): a loss of the channel in this turn is judged by what it sees
+/// (`LiveCoordinator.workspacesChannelLost`).
+@MainActor final class HeldWhenLive {
+    /// Nil until the list went live; then whether it was held from then, and from when.
+    private(set) var read: (heldFromNow: Bool, since: String)?
+    private let rig: WorkspacesChannelLostTests.Rig
+
+    init(_ rig: WorkspacesChannelLostTests.Rig) {
+        self.rig = rig
+        watch()
+    }
+
+    private func watch() {
+        withObservationTracking { _ = rig.store.macData["m1"] } onChange: { [weak self] in
+            Task { @MainActor in self?.check() }
+        }
+    }
+
+    private func check() {
+        guard rig.store.macData["m1"]?.source == .live else { return watch() }
+        let since = rig.session.workspacesRebindHeldSince
+        read = (since == rig.live.instants.now(), since.map { "\($0)" } ?? "never")
     }
 }
 
@@ -590,27 +619,36 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
 
     /// The tries are the link's: a list lost again soon after a try brought it back keeps counting
     /// them (a Mac that drops each new channel soon after its list never has it loaded over and
-    /// over); one that held 30 s gets them over.
+    /// over); one that held 30 s gets them over. The 30 s run from the step that marks the list live:
+    /// since each try runs in its own task (review M1), the rebind's loop sees the return a few steps
+    /// later, and a stamp taken there left a loss in between judged by an older return or by none.
     @Test func aListLostAgainSoonKeepsCountingItsTries() async throws {
         let rig = try await rig()
         defer { rig.stop() }
         rig.dialer.closeDaemonChannels()
-        try await nextTry(rig, in: Self.tries[0], "its first try")
+        let firstTry = rig.clock.now.advanced(by: Self.tries[0])
+        try await eventually("the rebind to wait for its first try") { rig.clock.isSleeping(until: firstTry) }
+        let first = HeldWhenLive(rig)
+        rig.clock.advance(by: Self.tries[0])
         try await eventually("the list to bind again") { rig.phase == .live && rig.session.workspaces.daemon != nil }
-        try await eventually("the rebind to end on the list it brought back") { rig.session.workspacesRebind == nil }
+        try await eventually("the turn after the list went live") { first.read != nil }
+        #expect(first.read?.heldFromNow == true,
+                "the list came back, but is held since \(first.read?.since ?? "-"): a loss in the next step is judged by that")
 
         // Lost again at once: the next try is the second's delay away, not the first's.
         rig.dialer.closeDaemonChannels()
         let again = rig.clock.now.advanced(by: Self.tries[1])
         try await eventually("the rebind to wait for its second try") { rig.clock.isSleeping(until: again) }
         #expect(!rig.clock.isSleeping(until: rig.clock.now.advanced(by: Self.tries[0])), "the tries started over")
+        let second = HeldWhenLive(rig)
         rig.clock.advance(by: Self.tries[1])
         try await eventually("the list to bind again") { rig.phase == .live && rig.session.workspaces.daemon != nil }
-        // The list held from when the rebind saw it back: its loop notes that after the store went live
-        // (the try runs in its own task since review M1), so the 30 s start once it has, not before.
-        try await eventually("the rebind to end on the list it brought back") { rig.session.workspacesRebind == nil }
+        try await eventually("the turn after the list went live") { second.read != nil }
+        #expect(second.read?.heldFromNow == true,
+                "the list came back, but is held since \(second.read?.since ?? "-"): a loss in the next step is judged by that")
 
-        // Held 30 s: a loss now starts over.
+        // Held 30 s from the step it went live: a loss now starts over. The clock moves at once, with
+        // no wait for the rebind's own steps after its try.
         rig.clock.advance(by: .seconds(30))
         rig.dialer.closeDaemonChannels()
         try await nextTry(rig, in: Self.tries[0], "a first try again")

@@ -105,6 +105,13 @@ extension LiveCoordinator {
         session.workspaces.onTree = { [weak self, weak session] tree in
             guard let self, let session else { return }
             session.daemonError = nil
+            // A list a rebind brings back is held from this step, the one that marks it live, so a
+            // loss in any later step is judged by this return (`workspacesChannelLost`). The rebind's
+            // loop sees the return a few steps later (its try runs in its own task); a stamp taken
+            // there left a loss in between judged by an older return, or by none.
+            if session.workspacesRebind != nil, self.store.macData[session.macID]?.source != .live {
+                session.workspacesRebindHeldSince = self.instants.now()
+            }
             self.apply(tree, session: session)
             self.updateDiagnostics(session)
         }
@@ -645,8 +652,8 @@ extension LiveCoordinator {
                 guard !Task.isCancelled else { return finished() }
                 owner.workspacesTimeout?.cancel()
                 owner.workspacesTimeout = nil
+                // Back: it is held from the step that marked it live (`onTree`), not from here.
                 if coordinator.store.macData[macID]?.source == .live {
-                    owner.workspacesRebindHeldSince = coordinator.instants.now()
                     owner.workspacesLost = false
                     return finished()
                 }

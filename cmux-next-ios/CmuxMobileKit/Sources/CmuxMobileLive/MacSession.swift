@@ -91,7 +91,8 @@ final class MacSession {
     /// connected binds the list again (`workspacesLinkBack`).
     var workspacesLost = false
     /// The rebind tries this link used (`RetryBounds.workspacesRebindDelay`), and when the list last
-    /// came back from one: a loss within `RetryBounds.workspacesRebindHeld` of that keeps counting.
+    /// came back from one (stamped in the step that marks it live, `onTree`): a loss within
+    /// `RetryBounds.workspacesRebindHeld` of that keeps counting.
     /// A new link and a bind of the coordinator's own (a link served, Retry) start them over.
     var workspacesRebindTries = 0
     var workspacesRebindHeldSince: ContinuousClock.Instant?
