@@ -453,6 +453,10 @@ pub enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
     },
+    /// This person's AutoCloud usage against their plan's caps (RFD 0172 step 4,
+    /// `placement/tier_gate.rs`): active RAM, machines and disk, each against its cap, as JSON.
+    #[command(name = "vm-usage")]
+    VmUsage,
     /// The exec router (`placement/exec_router.rs`): where each heavy command an agent, a
     /// helper or their subprocesses ran went, and why. Not `exec`: that is `new`'s alias.
     #[command(name = "exec-router", subcommand)]
