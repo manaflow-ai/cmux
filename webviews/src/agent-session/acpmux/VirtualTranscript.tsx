@@ -2151,8 +2151,6 @@ function TranscriptView({
   const rowWidthRef = useRef(scaledRowWidth);
   rowWidthRef.current = scaledRowWidth;
   const rowsRef = useRef(rows);
-  // DBGDROP
-  if ((window as unknown as { __dbg?: string[] }).__dbg && rows.some((row) => row.kind === "user" && row.text?.includes("dropcase"))) (window as unknown as { __dbg: string[] }).__dbg.push(`${performance.now().toFixed(1)} TV render rows=${rows.length}`);
   /// The previous render's rows, for a turn's end (turnEndFold.ts).
   const rowsBefore = rowsRef.current;
   rowsRef.current = rows;

@@ -1714,23 +1714,6 @@ os.replace(path + ".part", path)
       await page.locator(PROMPT).click();
       await page.keyboard.type(`look at this ${token}`);
       const before = await sentPrompts(page);
-      const prof = process.env.PROFILE_DROP ? await context.newCDPSession(page) : undefined;
-      if (prof) await page.evaluate(() => {
-        const w = window as unknown as { __ins: string[] };
-        w.__ins = [];
-        (window as unknown as { __dbg: string[] }).__dbg = [];
-        Error.stackTraceLimit = 300;
-        for (const m of ["appendChild", "insertBefore"] as const) {
-          const orig = Node.prototype[m] as (...a: unknown[]) => Node;
-          (Node.prototype as unknown as Record<string, unknown>)[m] = function (this: Node, ...args: unknown[]) {
-            const node = args[0] as Node;
-            if (node instanceof Element && (node.matches(".acpmux-row.acpmux-user") || node.querySelector(".acpmux-row.acpmux-user")) && node.textContent?.includes("dropcase"))
-              w.__ins.push(performance.now().toFixed(1) + " " + (new Error().stack ?? "").split("\n").filter((l) => !l.includes("node_modules") || /flushSync|performSyncWork|performWorkOnRoot|processRootSchedule|dispatchDiscrete|flushPassive|commitRoot /.test(l)).map((l) => l.replace(/http:\/\/[^ ]*\/(src|node_modules)\//, "").replace(/\?[^:]*:/, ":")).join("\n"));
-            return orig.apply(this, args);
-          };
-        }
-      });
-      if (prof) { await prof.send("Profiler.enable"); await prof.send("Profiler.setSamplingInterval", { interval: 50 }); await prof.send("Profiler.start"); }
       const timed = await page.evaluate(
         ({ folder, type, editor, token }) =>
           new Promise<{
@@ -1787,7 +1770,6 @@ os.replace(path + ".part", path)
                 // The first task after the chip shows: as soon as a person could press Send.
                 setTimeout(() => {
                   press = performance.now();
-                  (window as unknown as { __dbg?: string[] }).__dbg?.push(`${press.toFixed(1)} PRESS`);
                   document
                     .querySelector<HTMLButtonElement>('.acpmux-composer button.acpmux-send[type="submit"]')
                     ?.click();
@@ -1809,14 +1791,11 @@ os.replace(path + ".part", path)
               clientY: box.top + box.height / 2,
             };
             at = performance.now();
-            (window as unknown as { __dbg?: string[] }).__dbg?.push(`${at.toFixed(1)} DROP`);
             for (const kind of ["dragenter", "dragover", "drop"]) target.dispatchEvent(new DragEvent(kind, init));
             check();
           }),
         { folder: c.folder, type: c.file?.type ?? "", editor: PROMPT, token },
       );
-      if (prof) console.log("INSERTS", JSON.stringify(timed), await page.evaluate(() => (window as unknown as { __ins: string[] }).__ins.map((l) => l.split("\n")[0]).join("\n") + "\n" + (window as unknown as { __dbg: string[] }).__dbg.join("\n")));
-      if (prof) { const { profile } = await prof.send("Profiler.stop"); writeFileSync(`/tmp/dropprof-${c.kind.replace(/\W+/g, "_")}-${c.mode}-${run}.cpuprofile`, JSON.stringify({ ...profile, marks: timed })); }
       if (timed.failed) row.problems.push(`run ${run}: ${timed.failed}`);
       if (timed.chip !== undefined) row.chip.push(timed.chip);
       if (timed.press !== undefined) row.press.push(timed.press);
