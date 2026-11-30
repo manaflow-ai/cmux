@@ -33,6 +33,11 @@ public struct DebugKeySequence: Sendable, Equatable {
     }
 
     /// How a sequence's events reach the window the call named (`key_window`); the reply's `delivery`.
+    ///
+    /// A never-activated app's window (`CMUX_NEXT_NO_ACTIVATE=1`) does not become key on macOS 27: the call is
+    /// refused, or with `"address_when_inactive": true` each event names that window and the app's dispatch
+    /// routes it there. Only the key router's shortcuts act on such an event: a key the router leaves needs a
+    /// real key window.
     public enum Delivery: String, Sendable, Equatable {
         /// The window is the app's key window: the events take a real key's whole path.
         case keyWindow = "key_window"
@@ -133,6 +138,19 @@ public struct DebugKeySequence: Sendable, Equatable {
 
     /// ``duration`` in seconds.
     public var durationSeconds: Double { seconds(duration) }
+
+    /// The reply of a `debug.key` sequence call that scheduled this plan.
+    ///
+    /// - Parameters:
+    ///   - stamp: The sequence's clock: `base_s` is its start in `NSEvent.timestamp`'s seconds since boot.
+    ///   - keyWindow: The call's `key_window`, nil without one.
+    ///   - delivery: How the events reach that window.
+    /// - Returns: `scheduled` (the number of steps), `base_s`, `duration_ms`, `key_window` and `delivery`.
+    public func scheduledReply(stamp: Stamp, keyWindow: String?, delivery: Delivery) -> JSONValue {
+        .object(["scheduled": .number(Double(steps.count)), "base_s": .number(Double(stamp.base) / stamp.ticksPerSecond),
+                 "duration_ms": .number(durationSeconds * 1000), "key_window": keyWindow.map(JSONValue.string) ?? .null,
+                 "delivery": .string(delivery.rawValue)])
+    }
 
     /// The plan of `json`'s steps.
     ///

@@ -36,7 +36,10 @@ override). The app runs with CMUX_NEXT_NO_ACTIVATE=1 (never activated), and each
 the window a person's key would go to the app's key window (`key_window`): the shell window for the
 terminal and chat rows, the Chromium page window of the pane's selected page for the Chromium rows,
 as when a person clicked into the page. So a Chromium row's keys take the page-first path a key in a
-focused page takes (the page window's sendEvent and the router's page-first offer).
+focused page takes (the page window's sendEvent and the router's page-first offer). A never-activated
+app's window does not become key on macOS 27 (cmux20, cmux26): the shell rows pass
+`address_when_inactive`, so the app addresses each event to the shell window instead of refusing the
+sequence, and the record's `delivery` says which path the keys took (`key_window` or `addressed`).
 
 Each press is matched to what it did by its key event's timestamp: the action signposts give each
 user run's event time (begin minus input_age_ms) and `debug.burst` marks each outcome with the event

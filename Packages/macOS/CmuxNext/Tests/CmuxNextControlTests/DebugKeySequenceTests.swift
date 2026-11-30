@@ -81,6 +81,14 @@ import Testing
         #expect(Delivery.keyWindow.rawValue == "key_window" && Delivery.addressed.rawValue == "addressed")
     }
 
+    @Test func theReplySaysHowTheKeysReachTheWindow() throws {
+        let sequence = try #require(DebugKeySequence([["key_code": 13, "down": true], ["key_code": 13, "down": false, "after_ms": 20]]))
+        let stamp = DebugKeySequence.Stamp(base: 4_000_000_000, ticksPerSecond: 1e9)
+        let reply = sequence.scheduledReply(stamp: stamp, keyWindow: "shell", delivery: .addressed).objectValue
+        #expect(reply == ["scheduled": 2, "base_s": 4, "duration_ms": 20, "key_window": "shell", "delivery": "addressed"])
+        #expect(sequence.scheduledReply(stamp: stamp, keyWindow: nil, delivery: .keyWindow).objectValue?["key_window"] == .null)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func playerPostsEveryStepInOrderAtItsOffset() async throws {
         let sequence = try #require(DebugKeySequence(steps))
