@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46328146404",
+  "recorded_at": "2026-11-30T00:43:31Z",
+  "reason": "cmux-tui 3c18d7a47862 changes the image's cmux-tui (pinned 5ef3865cf829)",
+  "dry_run": false,
+  "cmux_tui": "3c18d7a4786240144ed0c23068be832b40d68c73",
+  "fixes": [
+    {
+      "sha": "6f2e7120dd769e42e9d1298aa1d6c61a3bd75372",
+      "mergedAt": "2026-11-29T23:20:16Z",
+      "subject": "Wire lockstep: acpmux, cmux-remote and mobile-link checked old against new in CI (#54206)"
+    },
+    {
+      "sha": "4cf3f79e2de5d232fe917c64e215b466bb7c95fe",
+      "mergedAt": "2026-11-29T23:19:59Z",
+      "subject": "Triage keys, step A: agent.triage.next and agent.triage.answer in the Rust action catalog (#63099)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-11-30T00:43:31Z",
+    "snapshot_id": "sh-1467f1c2571141c28cea05e44405e4cb",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46328146404): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "84cc5d8e36af58c7cfd477b82c6e0ceffe929c53",
+    "image": "cloud-native-auto-3c18d7a4-46328146404-1",
+    "revision": "ci-46328146404-1",
+    "at": "2026-11-30T00:43:31Z"
+  },
+  "rolled_back": false
+}
