@@ -24,9 +24,8 @@
 //! Every number is measured now; nothing is cached or estimated. A probe the app does not have
 //! (an older build) is reported `unavailable` with its error; the rest still run.
 //!
-//! `--log` appends the report as one JSON line to the opt-in log (macOS
-//! `~/Library/Logs/cmux/perf-doctor.jsonl`, else `$XDG_STATE_HOME/cmux/perf-doctor.jsonl`);
-//! `--log-file <path>` to another file. Without either nothing is written.
+//! `--log` appends the report as one JSON line to the opt-in log, `perf-doctor.jsonl` in NEXT's state
+//! folder ([`default_log_path`]); `--log-file <path>` to another file. Without either nothing is written.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -93,17 +92,11 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
     Ok(AppCommand::PerfDoctor(Command { seconds, top, log }))
 }
 
-/// The opt-in log's default place.
+/// The opt-in log's default place: NEXT's own state folder (`~/.local/state/cmux-next`, the folder
+/// its control sockets live in; per-build isolation keeps it off classic cmux's paths).
 pub(super) fn default_log_path() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    if cfg!(target_os = "macos") {
-        return home.map(|home| home.join("Library/Logs/cmux/perf-doctor.jsonl"));
-    }
-    let state = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| home.map(|home| home.join(".local/state")))?;
-    Some(state.join("cmux/perf-doctor.jsonl"))
+    let home = std::env::var_os("HOME").filter(|home| !home.is_empty()).map(PathBuf::from)?;
+    Some(cmux_agent_pane_policy::build_identity::socket_state_dir(&home).join("perf-doctor.jsonl"))
 }
 
 /// One process read at one instant.
