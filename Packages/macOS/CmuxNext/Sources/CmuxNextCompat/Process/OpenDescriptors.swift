@@ -13,7 +13,7 @@ import os
 ///
 /// NIGHTLY held about 2,000 open pipes, 452 of them full at 64 KB, when its main thread waited
 /// 391 s in a pipe write (2026-11-09, cmuxterm-hq#8747): the kernel's pipe memory was used up and
-/// nothing had watched the count. Hang and stall reports carry it now, and ``noteBudget(_:)`` logs
+/// nothing had watched the count. Hang and stall reports carry it now, and ``noteBudget(_:gate:)`` logs
 /// a fault while the pipe count is over ``pipeBudget`` (never refusing anything), rate-limited so a
 /// steady count cannot flood the unified log (``FaultGate``).
 package struct OpenDescriptors: Sendable, Equatable {
@@ -54,10 +54,10 @@ package struct OpenDescriptors: Sendable, Equatable {
         return OpenDescriptors(total: total, pipes: pipes)
     }
 
-    /// The pipe count past which ``noteBudget(_:)`` logs a fault. A healthy app holds a few dozen
+    /// The pipe count past which ``noteBudget(_:gate:)`` logs a fault. A healthy app holds a few dozen
     /// (each live helper child two or three); 2,000 was the leak.
     package static let pipeBudget = 1_000
-    /// The descriptor count past which ``noteBudget(_:)`` logs a fault.
+    /// The descriptor count past which ``noteBudget(_:gate:)`` logs a fault.
     package static let totalBudget = 4_000
 
     #if canImport(os)
@@ -127,7 +127,7 @@ package struct OpenDescriptors: Sendable, Equatable {
         }
     }
 
-    /// ``noteBudget(_:)`` on the shared utility queue, never the caller's thread: each child launch
+    /// ``noteBudget(_:gate:)`` on the shared utility queue, never the caller's thread: each child launch
     /// calls this, so a leak shows up in the log the moment it passes the bound.
     package static func noteBudgetSoon() {
         DispatchQueue.global(qos: .utility).async { noteBudget() }
