@@ -4473,7 +4473,8 @@ export function layoutConversation(
   if (carried && start > 0) {
     // Kept rows keep their record only from the layout it was made for. The last kept row that draws
     // has its edge checked above; a kept row after it that draws nothing has not.
-    if (!(previous?.layout === carry.layout && previous.rows === carry.rows)) carried.fill(0, 0, start);
+    if (!(previous !== undefined && previous.layout === carry.layout && previous.rows === carry.rows))
+      carried.fill(0, 0, start);
     else if (carryLimit < start) carried.fill(0, drawsNothing(rows[carryLimit]!) ? carryLimit : carryLimit + 1, start);
   }
   // The latest message is known for the layout rows are carried from, by the same rows.
