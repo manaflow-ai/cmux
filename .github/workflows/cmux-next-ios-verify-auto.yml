@@ -303,6 +303,27 @@ jobs:
             done
             sleep $((try * 20))
           done
+          # Every token spent: wait for the soonest reset instead of failing. Run 46423364923 (11-30 13:01Z) went red
+          # here with all three hours spent, and the reruns that turned it green count as flakes. /rate_limit costs
+          # no quota. The wait is bounded at 15 min and by the job's deadline.
+          if [[ -z "$line" ]]; then
+            now=$(date +%s); soonest=""
+            for token in $TOKENS; do
+              reset="$(GH_TOKEN="$token" gh api rate_limit --jq '.resources.core | select(.remaining == 0) | .reset' 2>/dev/null)" || reset=""
+              [[ "$reset" =~ ^[0-9]+$ ]] && { [[ -z "$soonest" || "$reset" -lt "$soonest" ]] && soonest="$reset"; }
+            done
+            wait_s=$(( ${soonest:-$now} - now + 5 ))
+            if [[ -n "$soonest" && "$wait_s" -le 900 && $(( now + wait_s + 1800 )) -lt "${JOB_END_EPOCH:-0}" ]]; then
+              echo "::notice::every token's hour is spent; waiting ${wait_s}s for the soonest reset"
+              sleep "$wait_s"
+              for token in $TOKENS; do
+                line="$(GH_TOKEN="$token" gh api "repos/$REPO/pulls/$PR" --jq \
+                  '[.state, .head.sha, .base.ref, .head.repo.full_name] | @tsv' 2>/dev/null)" || line=""
+                [[ "$line" =~ ^(open|closed)$'\t'[0-9a-f]{40}$'\t'[^[:space:]]+$'\t'[^[:space:]]+$ ]] && break
+                line=""
+              done
+            fi
+          fi
           [[ -n "$line" ]] || { echo "::error title=cmux ios verify (auto)::pull request #$PR not read with any token; nothing verified, rerun this job"; exit 1; }
           IFS=$'\t' read -r state head base from <<< "$line"
           why=""
@@ -431,6 +452,9 @@ jobs:
           # the head; this bound is ios_verify.py's fallback when no flag is given.
           IOS_VERIFY_QUEUE_TIMEOUT_S: "3600"
           IOS_VERIFY_SIGNED_QUEUE_S: "3600"
+          # Park a fresh signed step unsent when the controller's simulator p90 queue wait is over 2x that bound:
+          # it would hold this runner ~62 min and be cancelled (ios_verify.py SIGNED_P90_FACTOR).
+          IOS_VERIFY_SIGNED_P90_PARK: "1"
           # A step without --sign-in goes `cmux-ci run --report-check NAME --detach` and this job ends (exit 76, no
           # record, the gate stays pending) instead of waiting on the simulator queue (p90 315 min, 11-29): 46 of 197
           # runs in 23:10-03:10Z held this runner to the 150 min timeout. The step's check run, when it ends,
