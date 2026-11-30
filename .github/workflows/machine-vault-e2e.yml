@@ -392,7 +392,7 @@ jobs:
           name: machine-vault-e2e-evidence
           path: ${{ runner.temp }}/machine-vault-e2e-evidence/evidence.json
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # The user's processes (its acpmux daemon, its agents), the user, its home (keychain, ssh key,
       # vault items) and the runner's private work directory (the ssh key's private half, the CLI).
@@ -954,7 +954,7 @@ jobs:
             ${{ runner.temp }}/machine-join-e2e/evidence.json
             ${{ runner.temp }}/machine-join-e2e/frame.png
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       # share: the viewer's processes, the viewer user and its home (inside the base, so before the base goes).
       - name: Remove the viewer user

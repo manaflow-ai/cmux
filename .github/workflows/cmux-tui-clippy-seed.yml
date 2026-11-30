@@ -100,7 +100,9 @@ jobs:
         run: |
           s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
           [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || exit 0
-          jobs="$(bash "$s" 2>/dev/null || true)"
+          # clippy-driver on acpmux --all-targets peaks at 9.2 GiB by itself (-j1, /usr/bin/time -v, 2026-11-29, head and
+          # base alike), so 6 GiB a job let -j4 in a 24 GiB slot SIGKILL it (cmux#68110, jobs 141468705714 and its rerun).
+          jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-10}" 2>/dev/null || true)"
           [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
 
       # Cargo fingerprints a registry crate by its absolute source path, so the seed is built under the CARGO_HOME the
