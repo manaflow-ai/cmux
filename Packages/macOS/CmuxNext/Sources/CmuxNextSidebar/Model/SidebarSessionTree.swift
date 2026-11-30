@@ -382,14 +382,7 @@ public final class SidebarSessionTree {
     /// Folds or opens the subtree under `id`. `folded`: whether its row draws it folded now (a
     /// parent below the top level starts folded); nil reads the user's own fold.
     public func toggle(_ id: WorkspaceID, folded: Bool? = nil) {
-        if folded ?? collapsed.contains(id) {
-            collapsed.remove(id)
-            opened.insert(id)
-        } else {
-            collapsed.insert(id)
-            opened.remove(id)
-        }
-        save()
+        fold(.init(op: "toggle", id: id.rawValue, folded: folded))
     }
 
     /// Opens every fold above `id` (a selected session, or one the needs-you tray goes to) in each of `lists`
@@ -415,11 +408,21 @@ public final class SidebarSessionTree {
     /// fold is kept, and `reveal` (which runs for the restored selection at launch, while the lanes
     /// may still be loading) never prunes.
     private func save(pruning: Bool = true) {
-        if pruning, let parents = state?.parents, !parents.isEmpty {
-            let live = Set(parents.values)
-            collapsed = collapsed.filter(live.contains)
-            opened = opened.filter(live.contains)
+        if pruning { fold(.init(op: "prune")) } else { persist() }
+    }
+
+    /// Asks Rust's `sidebar_session_tree` (`Folds::toggled`, `Folds::pruned`) for the folds after `request`, then saves.
+    private func fold(_ request: RustSessionTree.Folds) {
+        var request = request
+        (request.collapsed, request.opened, request.parents) = (collapsed.map(\.rawValue), opened.map(\.rawValue),
+                                                                state.map { Dictionary(uniqueKeysWithValues: $0.parents.map { ($0.key.rawValue, $0.value.rawValue) }) })
+        if let folds = RustSessionTree.folds(request) {
+            (collapsed, opened) = (Set(folds.collapsed.map(WorkspaceID.init)), Set(folds.opened.map(WorkspaceID.init)))
         }
+        persist()
+    }
+
+    private func persist() {
         defaults.set(collapsed.map(\.rawValue).sorted(), forKey: Self.collapsedKey)
         defaults.set(opened.map(\.rawValue).sorted(), forKey: Self.openedKey)
     }
