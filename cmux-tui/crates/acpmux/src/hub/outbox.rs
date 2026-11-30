@@ -157,6 +157,12 @@ pub struct Delivery {
     /// did not run it (no circuit, or the far daemon refused before it ran).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub direct_maybe: bool,
+    /// The hub answered `mesh.unknown_recipient` and the send relay, which lists its target, was
+    /// handed it (`server/outbox_broker.rs`): saved before the relay runs, cleared when the relay
+    /// provably sent nothing. Set, it may have been delivered, so it is never sent again. False
+    /// for a record saved before the field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub broker_maybe: bool,
     /// Delivered to a peer's session, and not yet seen in that peer's journal after a later
     /// link: the machine may have lost it with its disk (a session moved to a fresh machine,
     /// a VM back on an older snapshot). Every link of the peer that comes up gives back its
@@ -441,6 +447,9 @@ pub struct OutboxState {
     /// (`server/outbox.rs` `redeliver_open`): the next link goes on after it, so none waits
     /// behind the others for good.
     pub(crate) redelivered_to: StdMutex<HashMap<String, (u64, String)>>,
+    /// Until when a send's name check skips the team hub's address book, after a read of it did
+    /// not answer in time (`server/send_check.rs` `read_book`).
+    pub(crate) book_quiet_until: StdMutex<Option<tokio::time::Instant>>,
     /// [`Self::unsettled`]'s last count: what `status` shows while a writer holds the book.
     unsettled_seen: std::sync::atomic::AtomicUsize,
     /// [`Self::stats`]'s last answer, for while a writer holds the book.
@@ -826,6 +835,7 @@ impl OutboxState {
             relay_post: None,
             relay_unreached: false,
             direct_maybe: false,
+            broker_maybe: false,
             open_on_peer: false,
             pin: None,
             proof: None,

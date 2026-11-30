@@ -103,7 +103,7 @@ jobs:
         run: |
           # A new branch (all-zero BEFORE) lints against origin/feat-cmux-next; a base that cannot be resolved fails.
           if [ -z "$BASE" ] || [[ "$BASE" =~ ^0+$ ]]; then BASE=origin/feat-cmux-next; fi
-          git cat-file -e "${BASE}^{commit}" 2>/dev/null || git fetch --quiet --no-tags --depth=1 origin "$BASE" || { echo "::error title=Migration lint::cannot resolve the base $BASE; refusing to lint without it"; exit 1; }
+          git cat-file -e "${BASE}^{commit}" 2>/dev/null || git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin "$BASE" || { echo "::error title=Migration lint::cannot resolve the base $BASE; refusing to lint without it"; exit 1; }
           bun lint.ts --base "$BASE"
       - name: Rails tests (scratch Postgres, fake PlanetScale, fake wrangler, fake image provider)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -111,7 +111,7 @@ jobs:
           SCRATCH_URL: postgres://postgres:postgres@localhost:5432/postgres
         # test/cmux-old.test.ts regenerates the committed spec from the v0.65.1 tag; the depth-1 checkout has no tags.
         run: |
-          git cat-file -e "v0.65.1^{commit}" 2>/dev/null || git fetch --quiet --no-tags --depth=1 origin "refs/tags/v0.65.1:refs/tags/v0.65.1"
+          git cat-file -e "v0.65.1^{commit}" 2>/dev/null || git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin "refs/tags/v0.65.1:refs/tags/v0.65.1"
           bun test --timeout 60000 test
 
   # The Worker's schema gate now reads src/db/schema-requirements.ts (shared with the deploy gate).
@@ -137,7 +137,7 @@ jobs:
           no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24"
+          node-version-file: .node-version
       - id: install
         run: bun install --frozen-lockfile
       - name: Typecheck

@@ -280,6 +280,17 @@ class App:
         if problems:
             sys.exit("restore-journey refuses this app: " + "; ".join(problems))
 
+    def reaps_helpers(self):
+        """Whether this app ends its terminals when it exits: a tagged DEV build (`com.cmuxterm.app.debug.<tag>`, not
+        the `next` daily) starts `cmux-tui __dev-reaper` at launch unless CMUX_DEV_KEEP_HELPERS=1
+        (DevBuildReaper.swift). The reaper ends the terminal owner, its holders and every shell once the app's process
+        is gone, and the journey's relaunch comes after that: every terminal row then measures the reaper, not the
+        restore (ask-f9684bc5a1, relaunch-shift d9bc572f: counter.alive true -> false, every terminal tab missing)."""
+        prefix = "com.cmuxterm.app.debug."
+        bundle_id = self.bundle_id or ""
+        return (bundle_id.startswith(prefix) and bundle_id[len(prefix):] not in ("", "next")
+                and self.env.get("CMUX_DEV_KEEP_HELPERS") != "1")
+
     def refresh(self):
         info = rpc("system.identify")
         if not isinstance(info, dict) or "error" in info or not info.get("pid"):
@@ -2611,6 +2622,45 @@ def finish_turn_in_flight(variant, turn):
         pass
 
 
+def helper_pids():
+    """{"daemon": [...], "hosts": [...]}: this app's daemon and its terminal hosts (`--bootstrap-stdio`, owned by
+    its bundle id), as `ps` lists them now."""
+    out = subprocess.run(["ps", "axo", "pid=,args="], capture_output=True, text=True).stdout
+    owner = f"--owner {APP.bundle_id}:" if getattr(APP, "bundle_id", None) else None
+    hosts = [int(line.split(None, 1)[0]) for line in out.splitlines()
+             if owner and len(line.split(None, 1)) == 2 and "--bootstrap-stdio" in line and owner in line]
+    return {"daemon": APP.daemon_pids(), "hosts": hosts}
+
+
+def pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def survived_exit(variant, before):
+    """Rows: the counter, the daemon and the terminal hosts outlive the app's exit, measured after the app ended and
+    before the relaunch (a DEV reaper acts then; ask-f9684bc5a1). Tells a quit that ends them apart from a relaunch
+    that loses them, which the snapshot after the relaunch cannot. The caller leaves its wait out of the timings."""
+    time.sleep(3)  # a reaper starts once the app's process ends
+    counter = int(open(PIDFILE).read().strip() or 0) if os.path.exists(PIDFILE) else 0
+    alive = {"daemon": [p for p in before["daemon"] if pid_alive(p)], "hosts": [p for p in before["hosts"] if pid_alive(p)]}
+    say(f"  after the exit: counter {counter} alive {pid_alive(counter) if counter else None}; daemon {before['daemon']} -> "
+        f"{alive['daemon']}; hosts {len(before['hosts'])} -> {len(alive['hosts'])}")
+    if counter:
+        RESULTS.append((f"{variant}: the counter outlives the app's exit", pid_alive(counter),
+                        f"pid {counter} {'alive' if pid_alive(counter) else 'ended'} before the relaunch", "terminal"))
+    RESULTS.append((f"{variant}: the daemon outlives the app's exit", bool(before["daemon"]) and alive["daemon"] == before["daemon"],
+                    f"{before['daemon']} -> {alive['daemon']} before the relaunch", "terminal"))
+    RESULTS.append((f"{variant}: the terminal hosts outlive the app's exit", len(alive["hosts"]) == len(before["hosts"]),
+                    f"{len(before['hosts'])} -> {len(alive['hosts'])} before the relaunch", "terminal"))
+    return alive
+
+
 def journey(base):
     global SINCE
     seed(base)
@@ -2654,6 +2704,7 @@ def journey(base):
             CHAT_AT_QUIT[variant] = {"view": (watched.get("snapshot") or {}).get("view"),
                                      "writes": (watched.get("snapshot") or {}).get("writes")}
             say(f"  {variant}: chat at the quit {json.dumps(CHAT_AT_QUIT[variant])}")
+        helpers = helper_pids() if variant not in DAEMON_VARIANTS else None
         started = SINCE = time.time()
         if sampler:
             sampler.start(started)
@@ -2669,6 +2720,10 @@ def journey(base):
             return
         if sampler:
             sampler.killed = time.time() - started
+        if helpers is not None and variant != "reboot":
+            paused = time.time()
+            survived_exit(variant, helpers)
+            started += time.time() - paused  # "N s after the quit" leaves out this check's wait
         # Reports count from here: the old app's pages keep reporting until its process ends, and
         # one of those would pass for a reopened page that has not reported yet (cx-p1xs5).
         if variant == "update" and opts.update_to and not UPDATED and not update_build():
@@ -2905,6 +2960,12 @@ atexit.register(restore_engine_config)
 def main():
     global APP
     APP = App()
+    # A run whose app reaps its helpers at the quit loses every terminal at each relaunch: say so as a harness row.
+    reaps = APP.reaps_helpers()
+    if reaps:
+        say("  this tagged DEV build ends its terminals when it exits (DEV reaper); launch it with CMUX_DEV_KEEP_HELPERS=1")
+    RESULTS.append(("the app keeps its terminals across its own exit (no DEV reaper)", not reaps,
+                    "the DEV reaper ends them: launch with CMUX_DEV_KEEP_HELPERS=1" if reaps else "kept", "harness"))
     if opts.engine:
         use_engine(opts.engine)
     server, base = start_server()
