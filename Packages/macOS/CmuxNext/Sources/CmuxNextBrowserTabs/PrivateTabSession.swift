@@ -3,7 +3,8 @@ import CmuxNextCompat
 
 /// The incognito session while private tabs sit in normal windows (Leo, 2026-11-18: private tabs anywhere): it
 /// lasts while one is left, and ends once no incognito window and no private tab remain.
-public enum PrivateTabSession {
+public struct PrivateTabSession {
+    public init() {}
     /// Where New Private Tab opens.
     public enum Route: Equatable, Sendable {
         /// No pane to open it in, or a daemon without `private-tabs-v1`: a new incognito window.
