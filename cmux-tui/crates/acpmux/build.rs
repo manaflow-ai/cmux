@@ -54,8 +54,12 @@ fn browser_assets() -> Result<()> {
 /// instead of shipping unreachable.
 fn pane_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
     let mut files = Vec::new();
-    for subdir in ["", "chunks", "locales"] {
+    for subdir in ["", "chunks", "chunks/c", "locales"] {
         let folder = root.join(subdir);
+        // chunks/c holds the lazy chunks' classic copies (agent-pane/classicScript.mjs), when written.
+        if subdir == "chunks/c" && !folder.is_dir() {
+            continue;
+        }
         println!("cargo:rerun-if-changed={}", folder.display());
         for entry in std::fs::read_dir(&folder)? {
             let entry = entry?;
@@ -64,7 +68,10 @@ fn pane_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
                 .to_str()
                 .ok_or_else(|| Error::other(format!("non-UTF-8 name in {}", folder.display())))?;
             let kind = entry.file_type()?;
-            if subdir.is_empty() && kind.is_dir() && matches!(name, "chunks" | "locales") {
+            if kind.is_dir()
+                && ((subdir.is_empty() && matches!(name, "chunks" | "locales"))
+                    || (subdir == "chunks" && name == "c"))
+            {
                 continue;
             }
             let relative =
@@ -83,10 +90,63 @@ fn pane_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
     Ok(files)
 }
 
+/// Writes `$OUT_DIR/server_methods.rs` (`src/server/methods/mod.rs`): a module for each
+/// `src/server/methods/<name>.rs` but `mod.rs` and `*_tests.rs`, sorted by name, and `dispatch`,
+/// which runs the one whose `METHOD` is the request's method.
+fn methods_dispatch() -> Result<()> {
+    let folder = std::fs::canonicalize("src/server/methods")?;
+    println!("cargo:rerun-if-changed={}", folder.display());
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(&folder)? {
+        let path = entry?.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            return Err(Error::other(format!("non-UTF-8 name in {}", folder.display())));
+        };
+        // `mod.rs` holds `dispatch`; a `<name>_tests.rs` is its method file's test module.
+        if let Some(stem) = name.strip_suffix(".rs")
+            && stem != "mod"
+            && !stem.ends_with("_tests")
+        {
+            println!("cargo:rerun-if-changed={}", path.display());
+            names.push((stem.to_owned(), path));
+        }
+    }
+    names.sort();
+    let mut generated = String::new();
+    for (name, path) in &names {
+        let path = path
+            .to_str()
+            .ok_or_else(|| Error::other(format!("non-UTF-8 path {}", path.display())))?;
+        let _ = writeln!(generated, "#[path = {path:?}]\npub(crate) mod {name};");
+    }
+    generated.push_str(concat!(
+        "\n/// The reply of the method file whose `METHOD` is `m`; `None` when no file has it.\n",
+        "pub(super) async fn dispatch(\n",
+        "    hub: &Arc<Hub>,\n",
+        "    conn: &Conn,\n",
+        "    m: &str,\n",
+        "    params: &Value,\n",
+        ") -> Option<Result<Value, RpcError>> {\n",
+        "    match m {\n",
+    ));
+    for (name, _) in &names {
+        let _ = writeln!(
+            generated,
+            "        {name}::METHOD => Some(crate::heap_future::heap(|| {name}::handle(hub, conn, params)).await),"
+        );
+    }
+    generated.push_str("        _ => None,\n    }\n}\n");
+    let out = std::env::var_os("OUT_DIR").ok_or_else(|| Error::other("OUT_DIR is unset"))?;
+    std::fs::write(PathBuf::from(out).join("server_methods.rs"), generated)
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     if let Err(error) = browser_assets() {
         panic!("embedding the production browser pane: {error}");
+    }
+    if let Err(error) = methods_dispatch() {
+        panic!("registering the request methods in src/server/methods: {error}");
     }
     // clap builds the complete acpmux command tree before dispatch. On Windows,
     // that now exceeds the linker's 1 MiB default main-thread stack and the
@@ -98,5 +158,16 @@ fn main() {
             _ => "-Wl,--stack,8388608",
         };
         println!("cargo:rustc-link-arg-bin=acpmux={flag}");
+    }
+    // The shipped Linux build is a static PIE (musl), which relocates itself before main: every
+    // short-lived acpmux (each hook, each CLI call) walks one 24-byte RELA entry per pointer in
+    // its data, and a cold start first pages that table in. Packed relative relocations (DT_RELR)
+    // store the same pointers as a bitmap of about one bit each. musl reads them since 1.2.4 (Rust
+    // 1.95 ships 1.2.5); glibc only since 2.36, so the glibc builds keep RELA for older hosts.
+    // Both linkers the Linux legs use take the flag (GNU ld 2.38+, lld 15+ through zig).
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
+        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("musl")
+    {
+        println!("cargo:rustc-link-arg-bin=acpmux=-Wl,-z,pack-relative-relocs");
     }
 }

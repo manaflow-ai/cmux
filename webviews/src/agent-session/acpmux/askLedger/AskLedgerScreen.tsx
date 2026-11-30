@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { intl } from "../../../ui/intl";
 import { useT } from "../i18n";
+import { intl } from "../../../ui/intl";
 import "./askLedger.css";
 
 type AskLedgerEntry = {
@@ -21,7 +21,6 @@ export function AskLedgerScreen({ load }: { load(): Promise<unknown> }) {
   const t = useT();
   const [entries, setEntries] = useState<AskLedgerEntry[]>();
   const [failed, setFailed] = useState(false);
-  // The page loads once, on mount, with the loader it mounted with.
   const loadRef = useRef(load);
   useEffect(() => {
     let active = true;

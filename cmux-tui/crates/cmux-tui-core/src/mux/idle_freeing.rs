@@ -19,6 +19,14 @@
 //!
 //! `--freeing-idle-seconds N` (the bench) turns freeing on with an idle time of N seconds,
 //! whatever the settings file says.
+//!
+//! The measure clock (`--measure-freeing-clock-fifo`, the bench only, `scripts/measure/infinite-items.py`):
+//! the timer reads time as the wall clock plus an offset that a measurement advances
+//! (`advance_freeing_clock`), so a bench "day" that lasts seconds can let a day pass for this
+//! timer, at the product's idle time. An advance runs one pass on the clock as it was (what was
+//! attached until then counts as use), then moves the clock on and runs the pass again. Output a
+//! terminal printed is read on the clock in effect when it printed. Nothing in the product
+//! advances it: without the flag the offset stays 0.
 
 use super::park_eligibility::ParkRules;
 use super::*;
@@ -59,6 +67,44 @@ struct FreeingInner {
     /// `--freeing-idle-seconds`: on, with this idle time.
     override_idle: Option<Duration>,
     tracker: FreeingTracker,
+    clock: MeasureClock,
+}
+
+/// The measure clock (module docs): wall time plus the advances a measurement asked for.
+#[derive(Debug, Default)]
+pub(crate) struct MeasureClock {
+    /// Asked for and not yet applied by a pass (ms).
+    pending_ms: u64,
+    /// Each applied advance: the wall time it was applied at and the total offset from then on
+    /// (both ms, ascending).
+    applied: Vec<(u64, u64)>,
+}
+
+impl MeasureClock {
+    /// The offset in effect at wall time `wall_ms`.
+    fn offset_at(&self, wall_ms: u64) -> u64 {
+        self.applied.iter().rev().find(|(at, _)| *at <= wall_ms).map_or(0, |(_, offset)| *offset)
+    }
+
+    /// `wall_ms` on this clock.
+    pub(crate) fn at(&self, wall_ms: u64) -> u64 {
+        wall_ms.saturating_add(self.offset_at(wall_ms))
+    }
+
+    /// Applies the pending advance at wall time `wall_ms`; returns it (0: none).
+    pub(crate) fn apply_pending(&mut self, wall_ms: u64) -> u64 {
+        let advance = std::mem::take(&mut self.pending_ms);
+        if advance > 0 {
+            let offset = self.offset_at(u64::MAX).saturating_add(advance);
+            self.applied.push((wall_ms, offset));
+        }
+        advance
+    }
+
+    /// The total offset applied so far (ms).
+    pub(crate) fn offset_ms(&self) -> u64 {
+        self.offset_at(u64::MAX)
+    }
 }
 
 impl Default for FreeingInner {
@@ -69,6 +115,7 @@ impl Default for FreeingInner {
             settings: FreeingSettings { enabled: false, ..FreeingSettings::default() },
             override_idle: None,
             tracker: FreeingTracker::default(),
+            clock: MeasureClock::default(),
         }
     }
 }
@@ -194,6 +241,16 @@ impl Mux {
         self.wake_idle_close_reaper();
     }
 
+    /// The measure clock (module docs; `--measure-freeing-clock-fifo`, the bench only): lets
+    /// `by` pass for the freeing timer at its next pass, which this wakes.
+    pub fn advance_freeing_clock(&self, by: Duration) {
+        let by_ms = u64::try_from(by.as_millis()).unwrap_or(u64::MAX);
+        let mut inner = self.idle_freeing.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        inner.clock.pending_ms = inner.clock.pending_ms.saturating_add(by_ms);
+        drop(inner);
+        self.wake_idle_close_reaper();
+    }
+
     /// Whether `--freeing-idle-seconds` turned freeing on.
     pub(crate) fn freeing_overridden(&self) -> bool {
         self.idle_freeing
@@ -227,7 +284,33 @@ impl Mux {
     /// One freeing pass at `now` (module docs): parks what came due, and returns when the next
     /// terminal comes due (`None`: freeing is off or nothing will without a change).
     pub(crate) fn free_idle_terminals_until_next(&self, now: Instant) -> Option<Instant> {
-        let now_ms = crate::workspace_registry::unix_epoch_ms().unwrap_or(0);
+        let wall_ms = crate::workspace_registry::unix_epoch_ms().unwrap_or(0);
+        let (now_ms, advance) = {
+            let inner = self.idle_freeing.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            (inner.clock.at(wall_ms), inner.clock.pending_ms)
+        };
+        if advance == 0 {
+            return self.free_idle_pass(now, now_ms);
+        }
+        // The measure clock moves on: first a pass on the clock as it was, so what was attached
+        // until now counts as use, then the pass a day (or `advance`) later.
+        self.free_idle_pass(now, now_ms);
+        let (now_ms, offset_ms) = {
+            let mut inner = self.idle_freeing.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            inner.clock.apply_pending(wall_ms);
+            (inner.clock.at(wall_ms), inner.clock.offset_ms())
+        };
+        let next = self.free_idle_pass(now, now_ms);
+        eprintln!(
+            "cmux-tui: measure freeing clock advanced {} s (offset {} s), pass done",
+            advance / 1000,
+            offset_ms / 1000
+        );
+        next
+    }
+
+    /// One freeing pass at `now`, `now_ms` on the measure clock.
+    fn free_idle_pass(&self, now: Instant, now_ms: u64) -> Option<Instant> {
         let (idle, agents) = {
             let mut inner = self.idle_freeing.inner.lock().unwrap_or_else(PoisonError::into_inner);
             match inner.active() {
@@ -242,16 +325,18 @@ impl Mux {
         let idle_ms = u64::try_from(idle.as_millis()).unwrap_or(u64::MAX);
         let mut candidates = self.reclaim_candidates(None);
         let due: HashSet<String> = {
+            let mut inner = self.idle_freeing.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            let clock = &inner.clock;
             let views: Vec<FreeingCandidate<'_>> = candidates
                 .iter()
                 .map(|candidate| FreeingCandidate {
                     host: &candidate.host,
                     attached: candidate.facts.attached,
                     attach_epoch: candidate.attach_epoch,
-                    last_output_ms: candidate.last_output_ms,
+                    // Output is read on the clock in effect when it was printed.
+                    last_output_ms: candidate.last_output_ms.map(|wall| clock.at(wall)),
                 })
                 .collect();
-            let mut inner = self.idle_freeing.inner.lock().unwrap_or_else(PoisonError::into_inner);
             inner.tracker.due(now_ms, idle_ms, &views).into_iter().collect()
         };
         if !due.is_empty() {
@@ -271,7 +356,7 @@ impl Mux {
                         refused.len()
                     ),
                     Err(error) => {
-                        self.report_internal_diagnostic(format!("idle freeing failed: {error:#}"))
+                        self.report_internal_diagnostic(format!("idle freeing failed: {error:#}"));
                     }
                 }
             }
@@ -296,90 +381,5 @@ impl Mux {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const MIN_MS: u64 = 60 * 1000;
-    const IDLE_MS: u64 = 1440 * MIN_MS;
-
-    fn view(
-        host: &str,
-        attached: bool,
-        attach_epoch: u64,
-        last_output_ms: Option<u64>,
-    ) -> FreeingCandidate<'_> {
-        FreeingCandidate { host, attached, attach_epoch, last_output_ms }
-    }
-
-    #[test]
-    fn a_quiet_unattached_terminal_comes_due_after_the_idle_time() {
-        let start = 100 * IDLE_MS;
-        let mut tracker = FreeingTracker::default();
-        let quiet = [view("quiet", false, 0, Some(start - 10 * IDLE_MS))];
-        assert!(
-            tracker.due(start, IDLE_MS, &quiet).is_empty(),
-            "no idle time from before tracking"
-        );
-        assert_eq!(tracker.next_deadline_ms(IDLE_MS), Some(start + IDLE_MS));
-        assert!(tracker.due(start + IDLE_MS - 1, IDLE_MS, &quiet).is_empty());
-        assert_eq!(tracker.due(start + IDLE_MS, IDLE_MS, &quiet), ["quiet"]);
-    }
-
-    #[test]
-    fn output_moves_the_deadline_without_a_wakeup() {
-        let start = 100 * IDLE_MS;
-        let mut tracker = FreeingTracker::default();
-        assert!(tracker.due(start, IDLE_MS, &[view("t", false, 0, None)]).is_empty());
-        let printed = start + 10 * MIN_MS;
-        // The pass at the first deadline reads the newer output and sleeps until its deadline.
-        assert!(
-            tracker.due(start + IDLE_MS, IDLE_MS, &[view("t", false, 0, Some(printed))]).is_empty()
-        );
-        assert_eq!(tracker.next_deadline_ms(IDLE_MS), Some(printed + IDLE_MS));
-        assert_eq!(
-            tracker.due(printed + IDLE_MS, IDLE_MS, &[view("t", false, 0, Some(printed))]),
-            ["t"]
-        );
-    }
-
-    #[test]
-    fn an_attached_terminal_is_never_due_and_its_detach_restarts_the_clock() {
-        let start = 100 * IDLE_MS;
-        let mut tracker = FreeingTracker::default();
-        assert!(tracker.due(start, IDLE_MS, &[view("t", true, 1, None)]).is_empty());
-        assert_eq!(tracker.next_deadline_ms(IDLE_MS), None, "an attached terminal adds no wakeup");
-        assert!(tracker.due(start + 5 * IDLE_MS, IDLE_MS, &[view("t", true, 1, None)]).is_empty());
-        // The detach wakes the pass: the clock starts there.
-        let detached = start + 6 * IDLE_MS;
-        assert!(tracker.due(detached, IDLE_MS, &[view("t", false, 1, None)]).is_empty());
-        assert_eq!(tracker.next_deadline_ms(IDLE_MS), Some(detached + IDLE_MS));
-        assert_eq!(tracker.due(detached + IDLE_MS, IDLE_MS, &[view("t", false, 1, None)]), ["t"]);
-    }
-
-    #[test]
-    fn an_attach_between_two_passes_counts_as_use() {
-        let start = 100 * IDLE_MS;
-        let mut tracker = FreeingTracker::default();
-        assert!(tracker.due(start, IDLE_MS, &[view("t", false, 1, None)]).is_empty());
-        let later = start + IDLE_MS;
-        assert!(
-            tracker.due(later, IDLE_MS, &[view("t", false, 2, None)]).is_empty(),
-            "a newer attach epoch: someone looked at it since the last pass"
-        );
-        assert_eq!(tracker.due(later + IDLE_MS, IDLE_MS, &[view("t", false, 2, None)]), ["t"]);
-    }
-
-    #[test]
-    fn a_refused_terminal_waits_a_full_period_and_a_gone_one_is_forgotten() {
-        let start = 100 * IDLE_MS;
-        let mut tracker = FreeingTracker::default();
-        assert!(tracker.due(start, IDLE_MS, &[view("busy", false, 0, None)]).is_empty());
-        let due_at = start + IDLE_MS;
-        assert_eq!(tracker.due(due_at, IDLE_MS, &[view("busy", false, 0, None)]), ["busy"]);
-        tracker.restart("busy", due_at);
-        assert_eq!(tracker.next_deadline_ms(IDLE_MS), Some(due_at + IDLE_MS));
-        assert!(tracker.due(due_at + 1, IDLE_MS, &[]).is_empty());
-        assert!(tracker.is_empty());
-        assert_eq!(tracker.next_deadline_ms(IDLE_MS), None, "nothing tracked: no wakeup");
-    }
-}
+#[path = "idle_freeing_tests.rs"]
+mod tests;

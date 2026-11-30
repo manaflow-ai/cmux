@@ -8,13 +8,20 @@
 import { useSyncExternalStore } from "react";
 import { environmentReady, type Environment } from "./environments";
 import { postNative } from "./native";
-import { activeTeamFromReply, type ActiveTeamTag } from "./TeamTag";
+import { activeTeamFromReply, type ActiveTeamTag } from "./teamTagModel";
 import { cloudPlanFromReply, type CloudPlanView } from "./cloudPlans";
 
 /// One machine of the account: its id, name and `CloudMachineStage` name (`ready`, `paused`,
 /// `requesting`, `creating`, `booting`, `connecting`, `failed`). `evictAt` (epoch ms) is when a
 /// machine left paused for 30 days is deleted unless it resumes; absent when the server does not say.
-export type CloudMachine = { id: string; name: string; stage: string; evictAt?: number; size?: CloudMachineSize };
+export type CloudMachine = {
+  id: string;
+  name: string;
+  stage: string;
+  evictAt?: number;
+  size?: CloudMachineSize;
+  cloudRegistryId?: string;
+};
 /// A machine's size as its record says it (`cloudMachine.list` `size`): vCPUs, memory and disk, each
 /// absent when the record does not say. The composer's machine card names it (MachineCard.tsx).
 export type CloudMachineSize = { cpu?: number; memoryMb?: number; diskMb?: number };
@@ -87,7 +94,7 @@ export function cloudMachinesFromReply(reply: unknown): CloudMachine[] {
   if (value?.signedIn !== true || value.loaded !== true || !Array.isArray(value.machines)) return [];
   const machines: CloudMachine[] = [];
   for (const raw of value.machines.slice(0, MAX_ROWS)) {
-    const { id, name, stage, evictAt, size: rawSize } = (raw ?? {}) as Record<string, unknown>;
+    const { id, name, stage, evictAt, size: rawSize, cloudRegistryId } = (raw ?? {}) as Record<string, unknown>;
     if (typeof id !== "string" || !id || typeof name !== "string" || !name || typeof stage !== "string") continue;
     const size = cloudMachineSize(rawSize);
     machines.push({
@@ -96,6 +103,7 @@ export function cloudMachinesFromReply(reply: unknown): CloudMachine[] {
       stage,
       ...(typeof evictAt === "number" && Number.isFinite(evictAt) && evictAt > 0 ? { evictAt } : {}),
       ...(size ? { size } : {}),
+      ...(typeof cloudRegistryId === "string" && cloudRegistryId ? { cloudRegistryId } : {}),
     });
   }
   return machines;
@@ -314,12 +322,14 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
         publishPlan(plan);
         publishLastSeen(cloudLastSeenFromReply(reply));
         publish(list);
+        rereadUnknownPlan(call, signedIn === true && plan.state === "unknown");
       }
       return plan;
     },
     (error: unknown) => {
       if ((error as { code?: unknown } | null)?.code === "native.not_connected") return UNKNOWN_PLAN;
       if (current()) {
+        rereadUnknownPlan(call, false);
         keepSignedIn(undefined);
         publishAccount(undefined);
         publishTeam(undefined);
@@ -330,6 +340,43 @@ function readList(call: Call, fresh: boolean): Promise<CloudPlanView> {
       return UNKNOWN_PLAN;
     },
   );
+}
+
+/// Waits before each read again of a signed-in reply whose plan is `unknown`. The app answers `unknown` while it
+/// is still loading the account (a cold start's kept list, a list not loaded yet, a plan read that failed), and the
+/// New Tab page reads only once on mount: without these the AutoCloud gate (autoCloud.ts) stays shut all session.
+export const PLAN_REREAD_MS = [2_000, 4_000, 8_000, 16_000, 32_000];
+type PlanRereadSchedule = (run: () => void, ms: number) => () => void;
+const timerSchedule: PlanRereadSchedule = (run, ms) => {
+  const timer = setTimeout(run, ms);
+  return () => clearTimeout(timer);
+};
+let planRereadDelays: readonly number[] = PLAN_REREAD_MS;
+let planRereadSchedule: PlanRereadSchedule = timerSchedule;
+let planRereads = 0;
+let cancelPendingReread: (() => void) | undefined;
+
+function cancelPlanReread(): void {
+  cancelPendingReread?.();
+  cancelPendingReread = undefined;
+}
+
+/// After a current reply: `unknown` while signed in schedules the next read (at most PLAN_REREAD_MS.length in a
+/// row); any other answer stops and resets them. A team change or reset in between drops the pending read.
+function rereadUnknownPlan(call: Call, unknown: boolean): void {
+  cancelPlanReread();
+  if (!unknown) {
+    planRereads = 0;
+    return;
+  }
+  const wait = planRereadDelays[planRereads];
+  if (wait === undefined) return;
+  planRereads += 1;
+  const asked = generation;
+  cancelPendingReread = planRereadSchedule(() => {
+    cancelPendingReread = undefined;
+    if (asked === generation) void refreshCloudMachines(call);
+  }, wait);
 }
 
 /// The read the page's other reads wait on (`inFlight`), until it lands.
@@ -353,6 +400,8 @@ export function followCloudTeamChange(call: Call = postNative, target: EventTarg
   const changed = () => {
     generation += 1;
     inFlight = undefined;
+    cancelPlanReread();
+    planRereads = 0;
     publishLastSeen(undefined);
     void refreshCloudMachines(call);
   };
@@ -431,6 +480,12 @@ export async function readUntilMoved(
   }
 }
 
+export function cloudMachineForRegistry(registryId: string | undefined): CloudMachine | undefined {
+  if (!registryId) return undefined;
+  const matches = machines.filter((machine) => machine.cloudRegistryId === registryId);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 export function useCloudMachines(): readonly CloudMachine[] {
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
@@ -460,6 +515,7 @@ const snapshot = () => machines;
 export function setCloudMachinesForTest(next: readonly CloudMachine[]): void {
   generation += 1;
   inFlight = undefined;
+  resetPlanRereadForTest();
   keepSignedIn(undefined);
   publishAccount(undefined);
   publishLastSeen(undefined);
@@ -494,7 +550,18 @@ export function useCloudPlan(): CloudPlanView {
 
 /// Tests: the plan as if the app's reply named it.
 export function setCloudPlanForTest(next: CloudPlanView = UNKNOWN_PLAN): void {
+  cancelPlanReread();
+  planRereads = 0;
   publishPlan(next);
+}
+
+/// Tests: drops a pending plan read again and its count; `schedule` (default: timers) replaces how the next read
+/// waits until the next call, so a test fires it itself.
+export function resetPlanRereadForTest(schedule: PlanRereadSchedule = timerSchedule): void {
+  cancelPlanReread();
+  planRereads = 0;
+  planRereadDelays = PLAN_REREAD_MS;
+  planRereadSchedule = schedule;
 }
 
 /// Tests: the team as if the app's reply named it.
@@ -506,6 +573,7 @@ export function setCloudTeamForTest(next: ActiveTeamTag | undefined): void {
 export function reloadKeptCloudAccountForTest(): void {
   generation += 1;
   inFlight = undefined;
+  resetPlanRereadForTest();
   publishAccount(readKeptSignedIn());
   publishLastSeen(undefined);
   publish([]);

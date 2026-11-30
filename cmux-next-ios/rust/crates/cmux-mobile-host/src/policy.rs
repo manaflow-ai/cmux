@@ -189,7 +189,13 @@ const PERSONAL_WORKSPACE_FIELDS: &[&str] = &["session_id", "workspace_key", "ind
 /// daemon's whole resource API) is refused before it reaches the socket.
 /// - `notification.clear`: Clear All Notifications, the Mac's own action, on
 ///   this session's ledger only (no `terminal_id`, no revision guard).
-/// - `sidebar_layout.get`: the person's sidebar layout, to show their pins.
+/// - `sidebar_layout.get`: the person's sidebar layout, to show their pins (a Mac
+///   before the sidebar document).
+/// - `sidebar.get`: the sidebar document (`sidebar-doc-v1`), whose Pinned section
+///   the Mac draws; its old `sidebar_layout` store is frozen once it has one.
+/// - `sidebar.pin` / `sidebar.unpin`: Pin / Unpin Workspace on a Mac with the
+///   document, exactly one workspace item (`itm_w_<session>_ws_…`); they only move
+///   it between Pinned and its own machine section, never a section or another kind.
 /// - `sidebar_layout.update`: Unpin Workspace only, an `item.remove` of a
 ///   pinned item the Mac minted (`itm_` + 16 base32 characters); never a
 ///   built-in item, a section, a reset or an added item.
@@ -208,6 +214,9 @@ const PERSONAL_WORKSPACE_FIELDS: &[&str] = &["session_id", "workspace_key", "ind
 const ALLOWED_RESOURCE_OPERATIONS: &[(&str, &[&str])] = &[
     ("notification.clear", &["machine", "session"]),
     ("sidebar_layout.get", &["machine", "session"]),
+    ("sidebar.get", &["machine", "session"]),
+    ("sidebar.pin", &["machine", "session", "items"]),
+    ("sidebar.unpin", &["machine", "session", "items"]),
     ("sidebar_layout.update", &["machine", "session", "op"]),
     ("workspace_group.create", &["machine", "session", "name", "color", "room"]),
     ("workspace_group.update", &["machine", "session", "workspace_group", "name", "color", "collapsed"]),
@@ -318,6 +327,9 @@ pub struct DaemonPolicy {
     /// The `agent_session.host` this Mac's app records on its own agent tabs
     /// (`CMUX_MOBILE_AGENT_TAB_HOST`). Unset: a phone cannot create agent tabs.
     agent_tab_host: Option<String>,
+    /// The phone opened `daemon` with `"strict": true`: a field its command's schema
+    /// (cmux-mobile-api) does not name is refused (`unknown_field`) instead of logged.
+    strict: bool,
 }
 
 impl DaemonPolicy {
@@ -326,7 +338,14 @@ impl DaemonPolicy {
             projection_subject: format!("ios-device:{device_id}"),
             device_id: device_id.to_string(),
             agent_tab_host: None,
+            strict: false,
         }
+    }
+
+    /// Refuses fields a command's schema does not name (the phone asked for it).
+    pub fn with_strict(mut self, strict: bool) -> Self {
+        self.strict = strict;
+        self
     }
 
     /// The phone's device id this policy was made for.
@@ -364,6 +383,20 @@ impl DaemonPolicy {
         }
         if let Some(why) = trace_meta_refusal(&object) {
             return Verdict::Refuse(error_line(id, "forbidden", &why));
+        }
+        // Requests are strict (cmux-next-ios/contract/README.md): a field this Mac's
+        // schema for the command does not name means the phone and Mac disagree.
+        let problems =
+            cmux_mobile_api::contract().check_request_fields(&format!("daemon/{command}"), &object);
+        if !problems.is_empty() {
+            if self.strict {
+                return Verdict::Refuse(error_line(
+                    id,
+                    "unknown_field",
+                    &format!("{command}: {}", problems.join("; ")),
+                ));
+            }
+            tracing::info!(command, problems = problems.join("; "), "phone request off its schema");
         }
         if let Some(allowed) = creation_fields(command) {
             let extra: BTreeSet<&str> = object
@@ -652,7 +685,7 @@ fn check_resource(object: &Map<String, Value>) -> Result<(), String> {
             return Err(format!("{key} must be current"));
         }
     }
-    if operation != "sidebar_layout.get" {
+    if operation != "sidebar_layout.get" && operation != "sidebar.get" {
         let key = object.get("idempotency_key").and_then(Value::as_str).unwrap_or_default();
         if !(1..=128).contains(&key.len()) || key.chars().any(char::is_control) {
             return Err(format!("{operation} needs an idempotency_key"));
@@ -660,6 +693,15 @@ fn check_resource(object: &Map<String, Value>) -> Result<(), String> {
     }
     if operation.starts_with("workspace_group.") || operation == "workspace.place" {
         group_params(operation, params)?;
+    }
+    if operation == "sidebar.pin" || operation == "sidebar.unpin" {
+        let one = params
+            .get("items")
+            .and_then(Value::as_array)
+            .is_some_and(|items| items.len() == 1 && items[0].as_str().is_some_and(document_workspace_item));
+        if !one {
+            return Err(format!("{operation} takes exactly one workspace item from a phone"));
+        }
     }
     if operation == "sidebar_layout.update" {
         let unpin = params.get("op").and_then(Value::as_object).is_some_and(|op| {
@@ -739,6 +781,24 @@ fn group_params(operation: &str, params: &Map<String, Value>) -> Result<(), Stri
 
 /// An item id the Mac app minted (`LayoutItemID.mint()`: `itm_` and 16
 /// characters of `a-z2-7`), not a built-in item (`itm_home`, `itm_account`).
+/// A sidebar document workspace item id: `itm_w_<session uuid>_ws_<hex>` (the Mac's
+/// `SidebarDocument` mints them from the workspace ref).
+fn document_workspace_item(id: &str) -> bool {
+    document_item_parts(id).is_some()
+}
+
+/// The session uuid and the workspace hex (after `ws_`) of a document workspace item id.
+fn document_item_parts(id: &str) -> Option<(&str, &str)> {
+    let (session, workspace) = id.strip_prefix("itm_w_")?.split_once("_ws_")?;
+    let lower_hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    let ok = session.len() == 36
+        && session.bytes().all(|b| b == b'-' || lower_hex(b))
+        && !workspace.is_empty()
+        && workspace.len() <= 64
+        && workspace.bytes().all(lower_hex);
+    ok.then_some((session, workspace))
+}
+
 fn minted_item(id: &str) -> bool {
     id.strip_prefix("itm_").is_some_and(|rest| {
         rest.len() == 16 && rest.bytes().all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))
@@ -761,6 +821,9 @@ pub enum Ownership {
     /// `workspace.place`: a live workspace of this session (its `resource_id`), and
     /// the group it joins, when it joins one, as for [`Ownership::OwnGroup`].
     PlaceWorkspace { workspace: String, group: Option<String> },
+    /// `sidebar.pin` / `sidebar.unpin`: the document item of a live workspace of
+    /// this session (`list-workspaces` `registry_id` and a `resource_id`).
+    DocumentWorkspaceItem { session: String, workspace: String },
 }
 
 /// The check a forwarded line needs, or None (any other line).
@@ -785,6 +848,14 @@ pub fn ownership(line: &[u8]) -> Option<Ownership> {
         }
         "workspace.place" => {
             Some(Ownership::PlaceWorkspace { workspace: text("workspace")?, group: text("group") })
+        }
+        "sidebar.pin" | "sidebar.unpin" => {
+            let item = params?.get("items")?.as_array()?.first()?.as_str()?;
+            let (session, workspace) = document_item_parts(item)?;
+            Some(Ownership::DocumentWorkspaceItem {
+                session: session.into(),
+                workspace: format!("ws_{workspace}"),
+            })
         }
         _ => None,
     }
@@ -861,6 +932,9 @@ pub fn not_owned(line: &[u8], what: &Ownership) -> String {
         }
         Ownership::OwnGroup { .. } => {
             resource_refusal(id.as_ref(), "a phone may only change a group of this Mac's workspaces")
+        }
+        Ownership::DocumentWorkspaceItem { .. } => {
+            resource_refusal(id.as_ref(), "a phone may only pin or unpin a workspace of this Mac")
         }
         Ownership::PlaceWorkspace { .. } => resource_refusal(
             id.as_ref(),
@@ -1361,7 +1435,20 @@ mod tests {
         let current = json!({"machine": "current", "session": "current"});
         for line in [
             resource("notification.clear", current.clone(), Some("cmux-next-ios-notification-clear-1")),
-            resource("sidebar_layout.get", current, None),
+            resource("sidebar_layout.get", current.clone(), None),
+            resource("sidebar.get", current, None),
+            resource(
+                "sidebar.pin",
+                json!({"machine": "current", "session": "current",
+                       "items": ["itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_b2c3483ae996a3f7f8f21c42d17f407e"]}),
+                Some("cmux-next-ios-pin-1"),
+            ),
+            resource(
+                "sidebar.unpin",
+                json!({"machine": "current", "session": "current",
+                       "items": ["itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_b2c3483ae996a3f7f8f21c42d17f407e"]}),
+                Some("cmux-next-ios-unpin-1"),
+            ),
             resource(
                 "sidebar_layout.update",
                 json!({"machine": "current", "session": "current", "op": {"kind": "item.remove", "id": "itm_abcdefgh234567ab"}}),
@@ -1397,6 +1484,28 @@ mod tests {
             ),
             // A mutation without its idempotency key.
             resource("notification.clear", current.clone(), None),
+            // Document moves: only one workspace item, with its key; never another op.
+            resource(
+                "sidebar.pin",
+                json!({"items": ["itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_b2c3483ae996a3f7f8f21c42d17f407e"]}),
+                None,
+            ),
+            resource("sidebar.pin", json!({"items": ["sec_pinned"]}), Some("k")),
+            resource("sidebar.unpin", json!({"items": ["itm_home"]}), Some("k")),
+            resource("sidebar.unpin", json!({"items": []}), Some("k")),
+            resource(
+                "sidebar.unpin",
+                json!({"items": ["itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_b2c3483ae996a3f7f8f21c42d17f407e",
+                                 "itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_0f8576ed65ae551cbf3e28d87418b20b"]}),
+                Some("k"),
+            ),
+            resource(
+                "sidebar.pin",
+                json!({"items": ["itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_b2c3483ae996a3f7f8f21c42d17f407e"],
+                       "to": {"section": "sec_pinned"}}),
+                Some("k"),
+            ),
+            resource("sidebar.move", json!({"items": ["itm_home"]}), Some("k")),
             // Layout edits other than unpinning a minted item.
             resource("sidebar_layout.update", json!({"op": {"kind": "layout.reset"}}), Some("k")),
             resource(
@@ -1454,6 +1563,27 @@ mod tests {
         assert!(!owns_personal_workspace(&tree, "reg", "k9"), "a key the Mac does not list");
         assert!(!owns_personal_workspace(&tree, "other", "k1"), "another session's row");
         assert!(not_owned(personal, &what).contains("forbidden"));
+
+        // A document pin names its workspace: the Mac must list it in this session.
+        let item = "itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_b2c3483ae996a3f7f8f21c42d17f407e";
+        let pin = resource("sidebar.pin", json!({"items": [item]}), Some("k"));
+        assert_eq!(
+            ownership(&pin),
+            Some(Ownership::DocumentWorkspaceItem {
+                session: "5a73805b-4338-4e9d-a123-15c110317cfc".into(),
+                workspace: "ws_b2c3483ae996a3f7f8f21c42d17f407e".into(),
+            })
+        );
+        assert!(document_workspace_item(item));
+        for bad in [
+            "itm_w_5A73805B-4338-4e9d-a123-15c110317cfc_ws_b2c3",
+            "itm_w_short_ws_b2c3",
+            "itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_",
+            "itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_zz",
+            "itm_abcdefgh234567ab",
+        ] {
+            assert!(!document_workspace_item(bad), "{bad}");
+        }
 
         let unpin = resource(
             "sidebar_layout.update",

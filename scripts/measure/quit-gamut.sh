@@ -6,7 +6,7 @@
 # the reopened process's start to its first window and to a settled UI.
 #   cmux-ci run --class exclusive --measurement --label measure --display \
 #     --script scripts/measure/quit-gamut.sh --ref <sha> [--arg=paths=dock,kill] [--arg=states=midturn,tool] \
-#     [--arg=build=N] [--arg=video=midturn,tool] --artifact .build/quit-gamut/report.tgz --timeout 3600
+#     [--arg=build=N] [--arg=video=midturn,tool] [--arg=sample=idle] --artifact .build/quit-gamut/report.tgz --timeout 3600
 #   build=N      the nightly build to measure (default: the newest the NIGHTLY feed offers); the update rounds
 #                start on the feed's build before it
 #   head=SHA     instead of a nightly, an A/B of two commits built as launch-ready.sh's dmg=build builds them (a
@@ -37,6 +37,7 @@ for arg in "$@"; do
     many=*) extra+=(--many "${arg#many=}") ;;
     long_turns=*) extra+=(--long-turns "${arg#long_turns=}") ;;
     video=*) extra+=(--video "${arg#video=}") ;;
+    sample=*) extra+=(--sample "${arg#sample=}") ;;
     fresh_rounds=*) extra+=(--fresh-rounds "${arg#fresh_rounds=}") ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
@@ -64,6 +65,9 @@ ab() {
   echo "GAMUT setup build helpers"
   # Keep the carrier's timeout available while the builds check out historical commits.
   cp scripts/ci/timeout.sh "$out/timeout.sh" || exit 3
+  # The bounded build starts a new shell after checkout: preserve the carrier's progress helper too.
+  cp scripts/measure/build-progress.sh "$out/build-progress.sh" || exit 3
+  export NFL_BUILD_PROGRESS="$out/build-progress.sh"
   # nightly-fresh-launch.sh's build_dmg, without running its main (as launch-ready.sh sources it).
   sed '/^main "\$@"; exit \$?$/d' scripts/measure/nightly-fresh-launch.sh >"$out/nightly-fresh-launch-lib.sh"
   source "$out/nightly-fresh-launch-lib.sh"
