@@ -12,6 +12,7 @@ import json
 import re
 import sys
 import tempfile
+import threading
 import types
 import unittest
 import unittest.mock
@@ -2197,8 +2198,9 @@ class BlacksmithStall(unittest.TestCase):
         self.assertIn("blacksmith-6vcpu-macos-15", rescue.retry_labels(
             "jobs:\n  a:\n    strategy:\n      matrix:\n        pool: [blacksmith-6vcpu-macos-15]\n"
             "    runs-on: ${{ matrix.pool }}\n"))
+        # Its retry runner reads the macos_15 pool, which fails over to macOS 26 (.github/runners.json).
         self.assertEqual(rescue.retry_labels((ROOT / ".github/workflows/cmux-tui.yml").read_text()),
-                         {"blacksmith-6vcpu-macos-15"})
+                         {"blacksmith-6vcpu-macos-15", "blacksmith-6vcpu-macos-26"})
         # A retry route a picker job computes may be any picker label, whatever else the file names.
         for name in ("ci.yml", "test-e2e.yml", "test-ios.yml", "ios-screenshots.yml"):
             self.assertEqual(rescue.retry_labels((ROOT / ".github/workflows" / name).read_text()), every, name)
@@ -7374,7 +7376,8 @@ class Workflow(unittest.TestCase):
         self.assertEqual(job["permissions"], {"actions": "write", "contents": "read", "id-token": "write",
                                               "pull-requests": "read"})
         checkout = job["steps"][0]
-        self.assertEqual(checkout["with"], {"ref": "main", "persist-credentials": False})
+        # A full ref (#56905): a bare "main" made checkout fetch every feat-cmux-next-* branch.
+        self.assertEqual(checkout["with"], {"ref": "refs/heads/main", "persist-credentials": False})
 
     def test_runs_when_dispatched_or_for_a_screenshots_or_dev_daily_run(self):
         triggers = self.doc[True]
@@ -7482,11 +7485,11 @@ class Workflow(unittest.TestCase):
     def test_polls_from_an_ephemeral_runner(self):
         # Never from an owned pool it may rescue, and never only from
         # GitHub-hosted: a GitHub billing block must not stop the rescue. Every
-        # event leads with the repair one-job JIT label, off the pools it
-        # rescues from, and the ephemeral selector follows it.
+        # event takes the reserved queue one-job JIT label (what its switches
+        # resolved to, written out), off the pools it rescues from.
         self.assertEqual(
             self.doc["jobs"]["rescue"]["runs-on"],
-            '${{ github.repository_owner != \'manaflow-ai\' && \'ubuntu-24.04\' || vars.CI_QUEUE_RESERVED == \'1\' && \'cmux-gcp-queue-jit-x64\' || vars.CI_REPAIR_SKIP_FLEET != \'1\' && \'cmux-gcp-repair-jit-x64\' || contains(fromJSON(\'["blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404","blacksmith-8vcpu-ubuntu-2404","cmux-gcp-secret-jit-x64"]\'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || \'blacksmith-4vcpu-ubuntu-2404\' }}',
+            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-queue-jit-x64' }}",
         )
 
     def test_marker_steps_never_fail_the_changes_job(self):
@@ -8750,6 +8753,25 @@ class OpenHeadPlacementRerun(unittest.TestCase):
                                            snap, START), "")
         young = job("cmux-next generated files", labels=[SIDE_STD], created=-(rescue.LIGHT_MOVE_SECONDS - 1))
         self.assertEqual(rescue.light_wait(target, young, SIDE_STD, snap, START), "")
+
+    def test_a_leo_ask_pull_request_is_placed_again_after_the_priority_wait_not_the_owned_one(self):
+        _, _, target = self.world(self.shape())
+        job_at = lambda seconds: job("cmux-next fast tier", labels=[SIDE_STD], created=-seconds)
+        ten = job_at(rescue.PRIORITY_REPLACE_SECONDS)
+        self.assertFalse(rescue.long_owned_wait(target, ten, SIDE_STD, START), "an ordinary pull request waits 20 min")
+        asked = dataclasses.replace(target, priority=True)
+        self.assertTrue(rescue.long_owned_wait(asked, ten, SIDE_STD, START))
+        self.assertFalse(rescue.long_owned_wait(asked, job_at(rescue.PRIORITY_REPLACE_SECONDS - 1), SIDE_STD, START))
+        self.assertFalse(rescue.long_owned_wait(asked, ten, BLACKSMITH, START), "only an owned label is replaced")
+        self.assertLess(rescue.PRIORITY_REPLACE_SECONDS, rescue.OWNED_REPLACE_SECONDS)
+
+    def test_priority_pull_reads_the_leo_ask_label_only(self):
+        self.assertTrue(rescue.priority_pull({"labels": [{"name": "x"}, {"name": rescue.PRIORITY_LABEL}]}))
+        self.assertFalse(rescue.priority_pull({"labels": [{"name": "x"}]}))
+        self.assertTrue(rescue.priority_pull({"body": "x\nLeo-ask: ask-0123456789\n"}))
+        self.assertFalse(rescue.priority_pull({"body": "Leo-Ask-Trace: ask-0123456789"}))
+        self.assertFalse(rescue.priority_pull({}))
+        self.assertFalse(rescue.priority_pull(None))
 
     def test_long_owned_wait_is_only_for_owned_labels_on_placed_attempts(self):
         _, _, target = self.world(self.shape())
@@ -10253,6 +10275,18 @@ class StallMove(unittest.TestCase):
         self.assertEqual(count, 1, logs)
         self.assertIn(f"workflow:{rescue.CMUX_NEXT_WORKFLOW_PATH}@{HEAD}", api.calls)
         self.assertEqual(starts[0][0].event, "workflow_dispatch")
+        # A head after cmux#45176 cut the clause: its placement reads the dispatch as its pull request's run.
+        placement = ("    env:\n      CMUX_NEXT_PULL_DISPATCH: ${{ github.event_name == 'workflow_dispatch' && 'true' || '' }}\n"
+                     "      CI_BLACKSMITH_MACOS: ${{ vars.CI_BLACKSMITH_MACOS }}\n")
+        logs = []
+        count, starts = scan(dispatch_api(placement), logs)
+        self.assertEqual(count, 1, logs)
+        # A head after cmux#45176 without the placement flag: its bot re-run keeps the side lane, so it is left.
+        cut = ("(vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || "
+               "fromJSON(vars.RUNNER_POOLS).macos_26)")
+        logs = []
+        self.assertEqual(scan(dispatch_api(cut), logs), (0, []))
+        self.assertTrue(any("leaves it" in line for line in logs), logs)
         # The head before the clause: its bot re-run still takes CI_SIDE_LANE_RUNNER.
         old = ("(vars.CI_BLACKSMITH_MACOS != 'pr-rescue' || github.event_name != 'pull_request' || "
                "github.run_attempt < 2) && vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER")
@@ -10359,6 +10393,113 @@ class StallMove(unittest.TestCase):
                                     log=lambda text: None, sweep_seconds=12 * 60, tick_seconds=60, wait=clock.sleep)
         self.assertEqual(moved, [(9, 3, ["cmux-next generated files"])])
         self.assertEqual(outcomes.get(f"{rescue.STALL_MOVE}: re-ran the failed jobs of run 9"), 1)
+
+
+DISK_FULL_LOG = (ROOT / "tests/fixtures/rescue-disk-full-fast-tier.log").read_text(encoding="utf-8")
+
+
+def disk_full_fast_tier(job_id=777, labels=(SIDE,)):
+    """cmux run 43119216549's fast tier (2026-11-11): taken by an owned mini, built for 13 minutes, and its link
+    of CmuxNextPackageTests stopped at `ld: write() failed, errno=28 (No space left on device)`."""
+    found = job("cmux-next fast tier", status="completed", labels=labels, created=0, runner="mini-1-glaeda-3")
+    found.update(id=job_id, conclusion="failure", started_at=stamp(0), completed_at=stamp(13 * 60 + 3),
+                 steps=[{"name": "Set up job", "conclusion": "success"},
+                        {"name": "Set up runner", "conclusion": "success"},
+                        {"name": "Run the fast tier", "conclusion": "failure"},
+                        {"name": "Complete job", "conclusion": "success"}])
+    return found
+
+
+class LogReadingAPI(FakeAPI):
+    """A FakeAPI whose jobs() goes through the real client's disk-full marking, with job logs from `logs`."""
+
+    def __init__(self, *args, logs, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.logs, self.log_reads = logs, []
+        self._lock, self._disk_full = threading.Lock(), {}
+
+    def _read_log_lines(self, job_id):
+        self.log_reads.append(job_id)
+        text = self.logs.get(job_id)
+        return None if text is None else text.splitlines(keepends=True)
+
+    mark_disk_full = rescue.GitHub.mark_disk_full
+    disk_full_evidence = rescue.GitHub.disk_full_evidence
+
+    def jobs(self, run_id, attempt):
+        return [self.mark_disk_full(found) for found in super().jobs(run_id, attempt)]
+
+
+class DiskFull(unittest.TestCase):
+    """A job a mini's full disk failed is the runner's: re-run on another runner, never left red as the code's."""
+
+    def test_the_link_that_ran_out_of_disk_is_found_in_its_failed_step(self):
+        self.assertIn("errno=28 (No space left on device)",
+                      rescue.disk_full(DISK_FULL_LOG.splitlines(keepends=True)))
+
+    def test_a_full_disk_outside_the_failed_step_is_not_the_cause(self):
+        # A cache save that warns about the disk in a step that passed proves nothing (classify_failures.py).
+        text = DISK_FULL_LOG.replace("##[error]Process completed with exit code 1.", "done")
+        self.assertEqual(rescue.disk_full(text.splitlines(keepends=True)), "")
+        # Nor a script that only spells the message.
+        echoed = ("##[group]Run echo 'No space left on device'\n"
+                  "\x1b[36;1mecho 'No space left on device'\x1b[0m\n##[endgroup]\nok\n"
+                  "##[error]Process completed with exit code 1.\n")
+        self.assertEqual(rescue.disk_full([echoed]), "")
+
+    def test_a_job_that_ran_out_of_disk_counts_as_refused(self):
+        found = disk_full_fast_tier()
+        self.assertFalse(rescue.refused(found))  # 13 minutes in, past its setup: the code's, by metadata alone
+        clock = Clock()
+        api = LogReadingAPI(clock, lambda seconds: [found], logs={777: DISK_FULL_LOG})
+        marked = api.jobs(RUN_ID, 1)[0]
+        self.assertTrue(rescue.refused(marked))
+        self.assertIn("No space left on device", marked[rescue.DISK_FULL])
+        self.assertEqual(rescue.decided_failures([marked]), [])
+        look = rescue.assess([marked], now=clock.now(), budget_seconds=600)
+        self.assertEqual(look.action, "refused")
+        self.assertIn("ran out of disk on " + SIDE, look.reason)
+        # A finished job's log is read once, whatever the number of looks.
+        api.jobs(RUN_ID, 1)
+        self.assertEqual(api.log_reads, [777])
+
+    def test_only_a_failed_owned_job_past_its_setup_has_its_log_read(self):
+        passed = dict(disk_full_fast_tier(job_id=1), conclusion="success")
+        hosted = disk_full_fast_tier(job_id=2, labels=(BLACKSMITH,))
+        hook = refused_job("cmux-next fast tier", labels=(SIDE,))
+        hook["id"] = 3
+        clock = Clock()
+        api = LogReadingAPI(clock, lambda seconds: [passed, hosted, hook],
+                            logs={1: DISK_FULL_LOG, 2: DISK_FULL_LOG, 3: DISK_FULL_LOG})
+        jobs = api.jobs(RUN_ID, 1)
+        self.assertEqual(api.log_reads, [])
+        self.assertFalse(any(found.get(rescue.DISK_FULL) for found in jobs))
+
+    def test_a_code_failure_stays_the_codes(self):
+        code = DISK_FULL_LOG.replace("ld: write() failed, errno=28 (No space left on device)",
+                                     "Sources/App.swift:3:1: error: cannot find 'x' in scope")
+        clock = Clock()
+        api = LogReadingAPI(clock, lambda seconds: [disk_full_fast_tier()], logs={777: code})
+        found = api.jobs(RUN_ID, 1)[0]
+        self.assertFalse(rescue.refused(found))
+        self.assertEqual(rescue.decided_failures([found]), ["cmux-next fast tier"])
+
+    def test_the_sweeper_reruns_a_side_run_whose_fast_tier_ran_out_of_disk(self):
+        # The incident: the failed cmux-next run the sweeper lists once it ends. Before, it stopped at
+        # "the run finished" and the pull request stayed red until a person re-ran it.
+        run = dict(side_event(path=rescue.CMUX_NEXT_WORKFLOW_PATH, status="completed",
+                              conclusion="failure")["workflow_run"])
+        target = rescue.sweep_target(run, "manaflow-ai/cmux", late=False)
+        clock = Clock()
+        api = LogReadingAPI(clock, lambda seconds: [disk_full_fast_tier()], logs={777: DISK_FULL_LOG},
+                            finished=lambda seconds: True, conclusion="failure", rerun_jobs=lambda seconds: [])
+        lines: list[str] = []
+        outcome = rescue.follow(api, target, seconds=90, queue_rounds="0", now=clock.now, sleep=clock.sleep,
+                                log=lines.append)
+        log = "\n".join(lines)
+        self.assertEqual(api.calls.count("rerun-failed"), 1, outcome + "\n" + log)
+        self.assertNotIn("cancel", api.calls)
+        self.assertIn("ran out of disk", log)
 
 
 def gates_snapshot(seconds, labels, *, gates_age=0):
