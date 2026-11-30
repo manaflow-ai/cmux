@@ -12,7 +12,14 @@ impl Drop for Root {
 }
 
 fn record(seq: u64, dir: &str, kind: &str, msg: Value) -> EventRecord {
-    EventRecord { seq, at: 1_000 + seq, dir: dir.into(), kind: kind.into(), msg, host_seq: None }
+    EventRecord {
+        seq,
+        at: 1_000 + seq,
+        dir: dir.into(),
+        kind: kind.into(),
+        msg,
+        ..Default::default()
+    }
 }
 
 /// Turn `turn`'s records from seq `first`: a prompt, a tool call, a padded update, its result.
