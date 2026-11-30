@@ -163,6 +163,7 @@ await requireBrowserLane("agent-pane-return-after-send-no-jolt-browser.test.ts",
           const before = pane.prompts.length;
           await page.locator(COMPOSER_EDITOR).first().focus();
           await page.keyboard.press("Enter");
+          // fixed-wait: polls the node-side mock pane for the sent prompt (a condition wait, bounded at 10 s); the page has no event for it.
           for (let wait = 0; wait < 200 && pane.prompts.length === before; wait++) await page.waitForTimeout(50);
           const promptId = pane.prompts[before]?._meta?.acpmux?.promptId as string;
           pane.record("user_message", { text: "A long prompt", promptId, turnId: `turn-${promptId}` });

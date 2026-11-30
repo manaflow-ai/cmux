@@ -212,6 +212,7 @@ class Host {
       dom.window as unknown as { cmuxAcpmuxActions: Record<string, (params: any) => Promise<unknown>> }
     ).cmuxAcpmuxActions = {
       "chat.tail.get": async (params: any) => {
+        // fixed-wait: the mock host answers late on purpose; the delay is the slow host under test.
         if (this.answerAfter > 0) await new Promise((resolve) => setTimeout(resolve, this.answerAfter));
         return this.answers ? this.answers() : (this.tails.get(String(params.sessionId)) ?? null);
       },
@@ -388,9 +389,11 @@ test("a host copy that answers late still draws the chat while its socket connec
   chat.host.answerAfter = 400;
 
   const tab = chat.tab(chat.a, { holdConnect: true });
+  // fixed-wait: asserts nothing shows inside the host's 400 ms answer window; there is no event for "not yet".
   await new Promise((resolve) => setTimeout(resolve, 300));
   await flush();
   expect(text(tab.last())).not.toContain("Retry added.");
+  // fixed-wait: past the 400 ms answer, asserts no extra ask was sent; an absence has no event to wait on.
   await new Promise((resolve) => setTimeout(resolve, 200));
   await flush();
   expect(tab.daemon.asked_).toEqual([]);

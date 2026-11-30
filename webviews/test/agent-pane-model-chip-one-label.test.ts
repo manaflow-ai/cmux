@@ -49,6 +49,7 @@ await requireBrowserLane("agent-pane-model-chip-one-label.test.ts", async () => 
       const lagging = await page.evaluate(async () => {
         const out: string[] = [];
         const labels = [...document.querySelectorAll<HTMLElement>('button[data-menu="Model"] .acpmux-fit-label')];
+        // raf-read: the visibility read is synchronous on purpose (::before must follow its span in the same frame); the frame only paces the toggles.
         const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
         for (const label of labels) {
           for (const visibility of ["hidden", "visible", "hidden"]) {
