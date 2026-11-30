@@ -91,6 +91,7 @@ final class QuitCoordinator {
         // A dialog the window already shows would queue the question out of sight: it opens in the app's own panel then.
         let busy = CmuxDialogCenter.shared.dialogBlockingKeys(in: window) != nil
         shortcutQuestion = DestructiveConfirmation.present(prompt, in: window, settings: services.settings, scope: busy ? .app : nil) { [weak self] quit in
+            Self.note("closed \(quit ? "quit" : "cancel") current=\(self?.shortcutAsk == asked)")
             // A question ended by a second press or a held shortcut (`endShortcutQuestion`) has nothing left to do.
             guard let self, shortcutAsk == asked else { return }
             shortcutAsk = nil
@@ -98,8 +99,12 @@ final class QuitCoordinator {
             shortcutGuard.disarm()
             if quit { requestQuit(.interactive) }
         }
+        Self.note("open id=\(shortcutQuestion.map(String.init) ?? "nil") scope=\(busy ? "app" : "window") window=\(window.windowNumber) frame=\(window.frame)")
         return true
     }
+
+    /// One app.log line per quit-question open and close (the quit gamut's cmdq rows read them: shown, then how it ended).
+    private static func note(_ line: String) { FileHandle.standardError.write(Data("quit question: \(line)\n".utf8)) }
 
     /// "Quit cmux?": Cancel, Quit (Return), and "Don't ask again" for `app.warnBeforeQuitShortcut`.
     static func shortcutPrompt(_ shortcut: String) -> DestructiveConfirmation.Prompt {
