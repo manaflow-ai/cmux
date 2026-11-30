@@ -27,7 +27,7 @@ use objc2::runtime::{AnyClass, AnyObject, Bool};
 
 use super::sys::{CFRelease, CFTypeRef, CGDisplayBounds, CGMainDisplayID};
 use crate::cursor::{CursorEvent, CursorSink, NoCursor};
-use crate::cursor_draw::{Draw, LINGER, Track, codex_glide};
+use crate::cursor_draw::{Draw, LINGER, Track, glide};
 use crate::desktop::Point;
 
 /// The panel's side, in points.
@@ -35,8 +35,8 @@ pub const SIZE: f64 = 24.0;
 /// The kite's tip inside the panel (points from its top-left): the event's
 /// point is where it lands.
 const TIP: Point = Point { x: 2.5, y: 2.5 };
-/// 120 Hz frame step matching `CmuxAgentCursor` `GlideMotion.dt`.
-const FRAME: Duration = Duration::from_millis(8);
+const GLIDE: Duration = Duration::from_millis(180);
+const FRAME: Duration = Duration::from_millis(16);
 /// Pixels per point the kite is drawn at (sharp on Retina, scaled on 1x).
 const SCALE: f64 = 2.0;
 
@@ -332,10 +332,11 @@ fn glide_loop(rx: Receiver<CursorEvent>) {
             }
         }
         if let Some((to, start)) = glide_to {
-            let (at, settled) = codex_glide(glide_from, to, start.elapsed());
+            let t = start.elapsed().as_secs_f64() / GLIDE.as_secs_f64();
+            let at = glide(glide_from, to, t);
             tip = Some(at);
             on_main(Op::Show(at));
-            if settled {
+            if t >= 1.0 {
                 glide_to = None;
             }
         }
