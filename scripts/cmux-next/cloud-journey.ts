@@ -146,7 +146,7 @@ import { parseRepoSeed, REPO_SEED_STEP, repoSeedDetail, repoSeedRuns, repoSeedSc
 import { EXEC_CONFORMANCE_CARGO_CASE, EXEC_CONFORMANCE_STEP, execConformanceCargoStart, execConformanceCargoWait, execConformanceCase, execConformanceOn, execConformanceProbe, JOURNEY_ACPMUX_DIR, JOURNEY_ACPMUX_MAX_BYTES, journeyAcpmuxAssemble, journeyAcpmuxPieces, journeyAcpmuxWrite, parseCaseNames, parseRows, rowText, verdict } from "./cloud-journey-exec-conformance.ts";
 import { ChatClient, chaosProbeRow, countingTurnScript, feltTurnScript, macComesBack, runChaos, signInToFirstToolCall } from "./cloud-chaos.ts";
 import { pauseWithReconciliation, runnerNow, runWakeEcho, setupProbe, startWithRetry, wakeEchoMarkdown, summarize as wakeEchoSummary, type WakeCycle } from "./cloud-wake-echo.ts";
-import { FAIL_STREAK, parseServerTiming, RESUME_ARMS, type ResumeArm, resumeMarkdown, resumeRouteCall, type ResumeSample, type ResumeStop, runProviderArm, runResumeMatrix, syncRunning } from "./cloud-resume-matrix.ts";
+import { CreateLost, type CreateRetry, createWithProviderRetry, FAIL_STREAK, PROVIDER_LOST, parseServerTiming, RESUME_ARMS, type ResumeArm, resumeMarkdown, resumeRouteCall, type ResumeSample, type ResumeStop, runProviderArm, runResumeMatrix, syncRunning } from "./cloud-resume-matrix.ts";
 import { clientSpans, hopDurations, mintSendTrace, modelFloor, readSendTrace, readStartTrace, sendTraceRows, sendTraceTable, slowestHop, snappyReport, snappyRun, traceMarkdown } from "./cloud-start-trace.ts";
 import { allSpentDetail, claudeLoginCandidates, type LoginPick, ownLoginRefusal, pickClaudeLogin, probeClaudeLogin, rotationLine, teamFallback, teamRouteInfra } from "./claude-login-pool.ts";
 import { answeredPath, answerTimings, DAEMON_CHECK, MachineFailed, pickVmApiTenant, type StartPath, type StartSample, type StartTarget, startBenchMarkdown, summarize, timeStart, traceFacts } from "./cloud-start-bench.ts";
@@ -6763,6 +6763,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   }
   const api = new Api(backend.api, team);
   let machine: string | null = null;
+  /** --resume-matrix: the creates the provider lost before this machine ran (createWithProviderRetry). */
+  let createRetries: CreateRetry[] = [];
   let gatewayMachine: string | null = null;
   // The team's gateway mode before this run changed it, the API that set it, and the local gateway this run started.
   let gatewayModeBefore: string | null = null;
@@ -7396,12 +7398,46 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       : await J.step("create machine", async () => {
           // The test team's active-machine cap is shared with every other journey (createWithRoom): a refused create made
           // no machine and is asked again under a new key, and the first-text clock starts at the ask that got room.
-          const room = await createWithRoom((n) => {
+          const ask = (k: number) => createWithRoom((n) => {
             if (n) J.firstText.reset();
             J.firstText.mark("create");
             createSentAt = Date.now();
-            return api.op("cloud.machine.create", { name: machineName, size: CHAT_START_SIZE, ...(keep ? {} : machineTtl), ...(seed === "none" ? { seed: "none" } : {}), ...(machineProvider ? { provider: machineProvider } : {}) }, n ? `${tag}-create-${n}` : `${tag}-create`, sendTrace.headers);
+            const key = `${tag}${k ? `-retry${k}` : ""}-create`;
+            return api.op("cloud.machine.create", { name: machineName, size: CHAT_START_SIZE, ...(keep ? {} : machineTtl), ...(seed === "none" ? { seed: "none" } : {}), ...(machineProvider ? { provider: machineProvider } : {}) }, n ? `${key}-${n}` : key, sendTrace.headers);
           }, undefined, undefined, undefined, totalCapStop(() => listAllMachines((params) => api.read("cloud.machine.list", params))));
+          // --resume-matrix: a machine the provider never gave (a 503 or create_overdue) is deleted and asked for again,
+          // so one bad stretch at the provider does not empty a whole row (createWithProviderRetry). The journey's own
+          // walks keep one ask: their red is the deploy gate's capacity verdict (CAPACITY_RED).
+          let room: Awaited<ReturnType<typeof ask>>;
+          if (resumePauses.length) {
+            const lost = new Map<number, string>();
+            try {
+              const got = await createWithProviderRetry(async (k) => {
+                const r = await ask(k);
+                const id = r.value.machine.id as string;
+                try { await waitRunning(api, id, 300_000); } catch (e) {
+                  lost.set(k, id);
+                  if (PROVIDER_LOST.test(String((e as Error).message))) await api.deleteMachine(id, `${tag}-retry${k}-lost-delete`).catch(() => undefined);
+                  else machine = id;
+                  throw e;
+                }
+                return r;
+              }, {
+                // Leave room for one sample of the longest pause (plus 10 min for the chat's start and the warm-up).
+                latestStartAt: resumeDeadlineAt === undefined ? undefined : resumeDeadlineAt - (Math.max(...resumePauses) * 1000 + 600_000),
+                log: (l) => console.log(l),
+                machineOf: () => null,
+              });
+              createRetries = got.retries.map((x) => ({ ...x, machine: lost.get(x.attempt - 1) ?? null }));
+              room = got.value;
+            } catch (e) {
+              if (e instanceof CreateLost) {
+                const retries = e.retries.map((x) => ({ ...x, machine: lost.get(x.attempt - 1) ?? null }));
+                if (outDir) writeFileSync(path.join(outDir, "resume-matrix.json"), `${scrub(JSON.stringify({ backend: backend.name, machine: null, provider: null, samples: [], stops: resumePauses.map((pause_s) => ({ pause_s, arm: "platform", after: 0, reason: `${process.env.CMUX_RESUME_MATRIX_PARK === "0" ? (process.env.CMUX_CARRIER_PAUSING_GATE === "1" ? "held+gate: " : "held: ") : ""}${e.message}` })), create_retries: retries, create_lost: true }, null, 2), J.secrets)}\n`);
+              }
+              throw e;
+            }
+          } else room = await ask(0);
           const v = room.value;
           if (room.refusals) console.log(`create machine: waited ${Math.round(room.waitedMs / 1000)} s for room (${room.refusals} cloud.quota refusals)`);
           machine = v.machine.id as string;
@@ -9037,7 +9073,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const writeMatrix = () => {
           if (!outDir) return;
           const scrubbed = (x: unknown) => scrub(JSON.stringify(x, null, 2), J.secrets);
-          writeFileSync(path.join(outDir, "resume-matrix.json"), `${scrubbed({ backend: backend.name, machine: created.id, provider, samples: sofar, stops })}\n`);
+          writeFileSync(path.join(outDir, "resume-matrix.json"), `${scrubbed({ backend: backend.name, machine: created.id, provider, samples: sofar, stops, create_retries: createRetries })}\n`);
           writeFileSync(path.join(outDir, "resume-matrix.md"), resumeMarkdown(sofar, stops, [provider]));
         };
         const samples = await runResumeMatrix({
