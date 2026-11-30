@@ -82,7 +82,7 @@ jobs:
     # sidecar without secrets; publish uploads only the archive it tested.
     environment: release
     # Blacksmith only (ephemeral), never an owned Mac or the side lane's label.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || 'blacksmith-6vcpu-macos-26' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || 'cmux-mac' }}
     timeout-minutes: 30
     permissions: &sign-permissions
       actions: read
@@ -298,7 +298,7 @@ jobs:
     name: Sign cmux NEXT DEV on Blacksmith
     environment: release
     # Blacksmith only: this run's sign when the owned Mac refused the job (its claim gate).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || 'blacksmith-6vcpu-macos-26' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || 'cmux-mac' }}
     timeout-minutes: 30
     permissions: *sign-permissions
     outputs: *sign-outputs
@@ -498,7 +498,7 @@ jobs:
     concurrency:
       group: cmux-next-dev-daily
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }} # frozen-label: holds signing material
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: holds signing material
     timeout-minutes: 15
     permissions:
       contents: write
