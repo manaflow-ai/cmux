@@ -16,6 +16,7 @@ workspace = true
 [workspace]
 resolver = "2"
 members = [
+    "crates/cmux-workspace-hack",
     "crates/acpmux",
     "crates/cmux-bytes",
     "crates/cmux-pool-pod",
