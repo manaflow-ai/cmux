@@ -1626,6 +1626,12 @@ fi
 # plistbuddy, etc.) to a single log file. On success we print only a one-line
 # summary plus the App/CLI paths. On failure we dump the log.
 RELOAD_LOG="/tmp/cmux-reload-${TAG_SLUG}.log"
+# Shared hosts (fleet GUI CI runs steps as several users) can leave this path
+# owned by another user; writing it then fails the whole reload. Fall back to
+# a per-user file so one user's leftover log never breaks another's build.
+if [[ -e "$RELOAD_LOG" && ! -w "$RELOAD_LOG" ]]; then
+  RELOAD_LOG="/tmp/cmux-reload-${TAG_SLUG}.$(id -u).log"
+fi
 RELOAD_START_TIME="$(date +%s)"
 : > "$RELOAD_LOG"
 
