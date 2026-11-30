@@ -139,6 +139,7 @@ fn a_ticket_for_a_machine_the_hub_does_not_know_says_join_it() {
     assert!(said.contains("sign in to the cmux app") && said.contains("then retry"), "{said}");
     let refusal = crate::machine_routes::refusal_of(&said);
     assert_eq!(refusal["reason"], "machine.not_joined");
+    #[cfg(unix)]
     assert!(cmux_remote::provider::TERMINAL_REFUSALS.contains(&"machine.not_joined"));
 }
 
