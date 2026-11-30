@@ -271,14 +271,25 @@ final class FeedShiftProbe {
         }
         if scrollView.isTracking {
             let translation = scrollView.panGestureRecognizer.translation(in: scrollView).y
+            let part: CGFloat
             if let previous = lastTranslation {
                 // The finger moved the content down by its travel: the offset goes the other way.
-                explained += -(translation - previous)
+                part = -(translation - previous)
             } else {
                 // The drag's first move (past the pan's slop): the offset follows the finger, by at most
                 // its travel so far. The rest is not the scroll's.
                 let travel = -translation
-                explained += min(max(move, min(0, travel)), max(0, travel))
+                part = min(max(move, min(0, travel)), max(0, travel))
+            }
+            explained += part
+            // A move under the finger that its travel does not explain: who set the offset, and the pan's
+            // state then (offsetSet skips the drag, so a shifted drag frame had no stack: 6647838b).
+            if abs(move - part) > 0.5 {
+                let pan = scrollView.panGestureRecognizer
+                capture("drag", String(format: "drag offset %+.1f (finger %+.1f) to %.1f pan %ld translation %.1f was %@ touches %ld decel %@ dragging %@",
+                                       move, part, offset, pan.state.rawValue, translation,
+                                       lastTranslation.map { String(format: "%.1f", $0) } ?? "none", pan.numberOfTouches,
+                                       scrollView.isDecelerating ? "yes" : "no", scrollView.isDragging ? "yes" : "no"))
             }
             lastTranslation = translation
             if abs(move) > 0.5 { dragDirection = move > 0 ? 1 : -1 }
