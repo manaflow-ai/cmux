@@ -77,7 +77,8 @@ pub fn bypass(
     let offered = meta(params)
         .and_then(|m| m.get(super::admission_redirect::FIELD))
         .is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
-    let aside = meta(params).and_then(|m| m.get("ephemeral")).and_then(Value::as_bool) == Some(true);
+    let aside =
+        meta(params).and_then(|m| m.get("ephemeral")).and_then(Value::as_bool) == Some(true);
     if local && by.kind != CreatorKind::Person && !aside && (ssh || !offered) {
         return Some(Reason::Unrouted);
     }
