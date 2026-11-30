@@ -302,6 +302,7 @@
     "labeled"
    ],
    "affects": [
+    ".node-version",
     "webviews/**",
     "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
     "schemas/**",
@@ -661,6 +662,33 @@
     ".github/workflows/first-run-setup-check.yml"
    ],
    "affects_why": "The walk launches the head's built app and reads the first-run setup card (CmuxNextOnboarding, the app's Onboarding service, the Home setup card and the Classic import prompt it hosts); the harness is the measure script, its Accessibility reader and side-instance.sh. A change elsewhere that breaks first run is still the nightly onboarding walk's to catch."
+  },
+  "cmux-next-cef-shim-compile.yml": {
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review"
+   ],
+   "paths": [
+    "Packages/macOS/CmuxNext/CEFShim/**",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h",
+    "scripts/cmux-next/build-cef-shim.sh",
+    "scripts/cmux-next/ensure-cef.sh",
+    "scripts/cmux-next/cef-manifest.json",
+    "scripts/cmux-next/cef-shim-compile-step.sh",
+    ".github/workflows/cmux-next-cef-shim-compile.yml"
+   ],
+   "affects": [
+    "Packages/macOS/CmuxNext/CEFShim/**",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h",
+    "scripts/cmux-next/build-cef-shim.sh",
+    "scripts/cmux-next/ensure-cef.sh",
+    "scripts/cmux-next/cef-manifest.json",
+    "scripts/cmux-next/cef-shim-compile-step.sh",
+    ".github/workflows/cmux-next-cef-shim-compile.yml"
+   ],
+   "affects_why": "The step compiles the shim sources and its C ABI header with build-cef-shim.sh against the engine ensure-cef.sh fetches for the pinned manifest; a change to any of those can break the Embed CEF phase that the Linux PR compile never runs. Swift callers of the shim are cmux-next/compile's to check."
   }
  }
 }

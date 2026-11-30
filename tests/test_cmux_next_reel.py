@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import html
+import io
 import json
 import os
 import shutil
@@ -118,6 +119,52 @@ class FfmpegEnvTests(unittest.TestCase):
             module.ffmpeg(["-version"], Path("."))
         self.assertEqual(seen.get("PATH"), "/usr/bin")
         self.assertFalse({"PR_MEDIA_PRIVATE_TERMS", "GH_TOKEN"} & set(seen))
+
+
+class PrivateTitleTests(unittest.TestCase):
+    """A title naming a fleet host or a listed private term is withheld before it reaches the
+    log, reel.json or the page, so it cannot refuse the whole reel (nightly run 46309573249)."""
+
+    def test_a_private_name_in_a_title_or_author_is_withheld_from_the_report(self):
+        notes = {"build": "100", "items": [
+            {"title": "Tabs keep their order", "author": "Ada", "pr": 11},
+            {"title": "fix the cmux12 runner's cache", "author": "Bob", "pr": 22},
+            {"title": "Sidebar: quieter", "author": "glow-box", "pr": 33},
+        ]}
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            env = dict(os.environ, GITHUB_ACTIONS="true", PR_MEDIA_PRIVATE_TERMS='["glow-box"]')
+            done = subprocess.run([sys.executable, str(SCRIPT), "--build", "100",
+                                   "--notes", str(write(tmp / "notes.json", notes)), "--allow-unsigned",
+                                   "--tree", str(write(tmp / "tree.json", {"tree": []})),
+                                   "--out", str(tmp / "out"), "--dry-run"],
+                                  capture_output=True, text=True, timeout=240, env=env)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            text = (tmp / "out/reel.json").read_text(encoding="utf-8")
+        for private in ("cmux12", "glow-box"):
+            self.assertNotIn(private, text)
+            self.assertNotIn(private, done.stdout + done.stderr)
+        prs = {p["pr"]: p for p in json.loads(text)["prs"]}
+        self.assertEqual(prs[11]["title"], "Tabs keep their order")
+        self.assertEqual(prs[22]["title"], "(withheld: shows a fleet host name)")
+        self.assertEqual(prs[22]["author"], "Bob")
+        self.assertEqual(prs[33]["author"], "(withheld: shows a personal machine or account name)")
+        self.assertIn("#22, #33", done.stderr)
+
+    def test_screened_entries_pass_the_gate(self):
+        spec = importlib.util.spec_from_file_location("media_reel_screen", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        env = {"GITHUB_ACTIONS": "true", "PR_MEDIA_PRIVATE_TERMS": '["glow-box"]'}
+        entries = [{"pr": 5, "title": "ssh cmux@build-host for logs", "author": "A", "clip": "no clip"},
+                   {"pr": 6, "title": "ok", "author": "B", "clip": "x", "error": "open /Users/cmux/x.mp4 failed"}]
+        self.assertEqual(module.screen_entries(entries, env), [5, 6])
+        with tempfile.TemporaryDirectory() as tmp:
+            page = Path(tmp) / "index.html"
+            page.write_text(module.render_html("100", "manaflow-ai/cmux", entries, False), encoding="utf-8")
+            report = module.pr_media.privacy_module().check_upload(
+                [("nightly-next/100/index.html", page)], env=env, ocr=None, out=io.StringIO())
+        self.assertFalse(report["refused"])
 
 
 @unittest.skipUnless(HAS_FFMPEG, "needs ffmpeg")
