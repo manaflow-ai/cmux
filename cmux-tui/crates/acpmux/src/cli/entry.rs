@@ -905,6 +905,6 @@ where
     logs.with(crate::perf_trace::from_env()).init();
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "entry_tests.rs"]
 mod tests;

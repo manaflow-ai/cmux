@@ -582,6 +582,8 @@ jobs:
     if: ${{ (!cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.fast_gates != 'false' && (needs.resolve.outputs.receipt_valid != 'true' || needs.resolve.outputs.receipt_audit == 'true')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     outputs:
       ratchet: ${{ steps.prepare.outputs.ratchet }}
+      # A pull request that does not merge cleanly into the base: post reports no verdict, not failure.
+      unmergeable: ${{ steps.prepare.outputs.unmergeable }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # Dispatches took 2.5 to 7.1 min on 11-08 and 11-09; cmux#38640's web lint alone took 302 s and its webviews
     # checks ran past 10 min twice, each a stopped run with no verdict. The gates get --budget-seconds 1260 (21 min)
@@ -1152,10 +1154,15 @@ jobs:
               echo "::warning title=Swift test compile::no fleet verdict ($word${why:+: $why}) at $HEAD_SHA; the landing dispatch reads it again and fails without one" ;;
           esac
 
-  # `cargo clippy --keep-going` on the cmux-tui members the change touches and their dependents, failing only on a
-  # compile error (cmux-tui-clippy-changed.py, the required clippy check's own script and rules, with its base-red
-  # skips), on the warm target the clippy job reads: the pool's warm clippy target, else the shared rust-cache, never
-  # saved here. The lints, the panic ratchet and the frame work contracts stay in that job.
+  # `cargo clippy --keep-going` on the cmux-tui members the change touches and their dependents, failing on a
+  # compile error or on a lint on a line the change adds or edits (cmux-tui-clippy-changed.py --lints-on-changed-lines,
+  # the required clippy check's own script and rules, with its base-red skips), on the warm target the clippy job
+  # reads: the pool's warm clippy target, else the shared rust-cache, never saved here. Lints on lines the change does
+  # not touch are the base's and stay warnings. Leo, 2026-11-29: "a lot of these should be deterministic/should
+  # honestly block changes from going in, like this is lint level shit you would've seen block scompiles and
+  # thereforeshouldnt merge": with the clippy job skipped on feat-cmux-next pull requests, eight (#65983, #66818,
+  # #68807, #68452, #68993, #68105, #68642, #68475) merged lints in their own new lines and `lint (linux)` went red.
+  # The panic ratchet and the frame work contracts stay in that job.
   #
   # On a dispatch it compiles the pull request merged with the current tip (resolve's base, the same merge the gates
   # judge), and post folds its result into cmux-next/fast-gates: the status a merge lands on says the merged tree builds.
@@ -1364,8 +1371,11 @@ jobs:
 
       # Only on a seed miss: on a hit the compile runs in the seed's target dir and never reads cmux-tui/target, yet
       # this restore still ran first, 114 s on job 141513312964 (2026-11-29, seed hit, then the 180 s seed restore).
+      # Nor after the seed step hit its own bound (outcome failure; the seed script itself always exits 0): it reads the
+      # same R2 bucket, and a host too slow for it spent this step's 4 min too before compiling cold anyway (job
+      # 141812822503, 2026-11-30: seed 6 min, this restore 4 min, then the cold compile; 38 min red).
       - name: Restore the cargo build from R2
-        if: ${{ steps.tree.outputs.hit != 'true' && (steps.r2-cargo-key.outputs.target-prefix != '' && steps.clippy-seed.outputs.dir == '') }}
+        if: ${{ steps.tree.outputs.hit != 'true' && (steps.r2-cargo-key.outputs.target-prefix != '' && steps.clippy-seed.outputs.dir == '' && steps.clippy-seed.outcome != 'failure') }}
         timeout-minutes: 4
         continue-on-error: true
         uses: ./.github/actions/cache-restore
@@ -1470,7 +1480,7 @@ jobs:
           # Both passes read the seed marker (the -j1 pass must lint `--workspace` too, or its `-p` resolve rebuilds
           # the seed's dependencies: 135 units at -j1 to the cap, job 141608623019); the step drops it after them.
           export CMUX_CLIPPY_SEED_MARKER_KEEP=1
-          python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base" 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
+          python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base" --lints-on-changed-lines 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
           if [[ $rc -ne 0 && "$CARGO_BUILD_JOBS" -gt 1 ]] && grep -q "the compiler was killed" "$log"; then
             echo "- cmux-tui compile: a rustc was killed at -j$CARGO_BUILD_JOBS after $((SECONDS - start)) s; the rest runs at -j1 in the next step" >> "$GITHUB_STEP_SUMMARY"
             echo "::notice title=cmux-tui compile::a rustc was killed at -j$CARGO_BUILD_JOBS (memory); running the rest at -j1"
@@ -1478,7 +1488,7 @@ jobs:
             exit 0
           fi
           if [[ -n "$CLIPPY_SEED_DIR" ]]; then rm -f -- "$CLIPPY_SEED_DIR/.cmux-clippy-workspace-seed"; fi
-          echo "- cmux-tui compile (clippy, compile errors only): $((SECONDS - start)) s, exit $rc" >> "$GITHUB_STEP_SUMMARY"
+          echo "- cmux-tui compile (clippy, compile errors and lints on changed lines): $((SECONDS - start)) s, exit $rc" >> "$GITHUB_STEP_SUMMARY"
           exit $rc
 
       # The rest of a first pass a memory kill ended, at -j1, where cargo finds every unit that pass finished fresh:
@@ -1496,9 +1506,9 @@ jobs:
           start=$SECONDS
           set +e
           export CMUX_CLIPPY_SEED_MARKER_KEEP=1
-          CARGO_BUILD_JOBS=1 python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$(git rev-parse HEAD^1)"; rc=$?
+          CARGO_BUILD_JOBS=1 python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$(git rev-parse HEAD^1)" --lints-on-changed-lines; rc=$?
           if [[ -n "$CLIPPY_SEED_DIR" ]]; then rm -f -- "$CLIPPY_SEED_DIR/.cmux-clippy-workspace-seed"; fi
-          echo "- cmux-tui compile at -j1 (clippy, compile errors only): $((SECONDS - start)) s, exit $rc" >> "$GITHUB_STEP_SUMMARY"
+          echo "- cmux-tui compile at -j1 (clippy, compile errors and lints on changed lines): $((SECONDS - start)) s, exit $rc" >> "$GITHUB_STEP_SUMMARY"
           exit $rc
 
       - name: Record this merged tree's green compile
@@ -1836,6 +1846,8 @@ jobs:
           # The build fleet's Debug compile of the app at the head (compile-swift): skipped when the change touches no
           # macOS package Swift; on a dispatch, a red compile and no verdict both fail it (cmux#69330).
           SWIFT_APP: ${{ needs.compile-swift.result }}
+          UNMERGEABLE: ${{ needs.fast-gates.outputs.unmergeable }}
+          PR: ${{ inputs.pr || github.event.pull_request.number }}
           # The route (resolve) skipped the gates: the pull request touches none of their inputs.
           ROUTED_OUT: ${{ needs.resolve.outputs.fast_gates == 'false' }}
           RECEIPT_AUDIT: ${{ needs.resolve.outputs.receipt_audit }}
@@ -1855,7 +1867,7 @@ jobs:
           fi
           state=failure
           if [[ "${COMPILE:-}" == failure ]]; then
-            echo "::error title=Rust compile::the pull request merged with $BASE does not compile (compile-rust's log names the first error)"
+            echo "::error title=Rust compile::the pull request merged with $BASE does not compile, or has a clippy lint on a line it adds (compile-rust's log names the first error or each lint)"
           fi
           if [[ "${LOCKS:-}" == failure ]]; then
             echo "::error title=Cargo locks::a Cargo.lock no longer matches its manifests once the pull request merges with $BASE (cargo-locks's log names it; scripts/cmux-next/cargo-locks.py fix)"
@@ -1911,6 +1923,27 @@ jobs:
             echo "::error title=CI receipt audit::the gates failed on a head whose local test receipt $RECEIPT_RUN (by $RECEIPT_PRODUCER) passed them"
             description="base $BASE; receipt audit: gates red, receipt run ${RECEIPT_RUN##*/} by $RECEIPT_PRODUCER"
             description=${description:0:140}
+          fi
+          # A pull request already merged or closed, or one that conflicts with the base, gave the gates no merge to
+          # judge: never failure (2026-11-30: #39606, #40725/26/30/38, #69451 posted false reds that opened base-red
+          # rows). Commit statuses have no neutral, so merged or closed posts nothing and a conflict posts pending
+          # naming it (scripts/ci/cmux_next_fast_gates.py no_verdict). Read at post time: a PR can merge mid-run.
+          if [[ "$state" != success ]]; then
+            pr_state=""
+            if [[ "${PR:-}" =~ ^[0-9]+$ ]]; then
+              pr_state="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq 'if .merged then "merged" else .state end' 2>/dev/null || true)"
+            fi
+            if [[ "$pr_state" == merged || "$pr_state" == closed ]]; then
+              echo "::notice title=No verdict::#$PR is already $pr_state; no status posted (was $state)"
+              echo "- no verdict: #$PR is already $pr_state, no status posted" >> "$GITHUB_STEP_SUMMARY"
+              echo "state=none" >> "${GITHUB_OUTPUT:-/dev/null}"
+              exit 0
+            fi
+            if [[ "${UNMERGEABLE:-}" == true ]]; then
+              state=pending
+              description="base $BASE; not mergeable (conflicts with the base), no verdict"
+              echo "::notice title=No verdict::#${PR:-?} does not merge cleanly into $BASE; the gates ran on no merge"
+            fi
           fi
           # A rate-limit refusal is status-posting infrastructure, not a gate verdict, but a missing status is no
           # verdict either: nothing dispatched a fresh gate for it (cmux#46179 waited 5.3 h on one). So the post
@@ -2024,6 +2057,58 @@ jobs:
     permissions:
       actions: write
       contents: read
+
+  # A pull request merged while its own gates still ran, then went red: the base is red from that merge on. On
+  # 2026-11-30 a person merged #69330 at 05:50:14Z, 86 s after it opened, while `compile (changed cmux-tui crates)` ran
+  # on its merge with the base; that job failed at 06:10:01Z (acpmux E0599: harness()/token(), dropped by #69224), and
+  # feat-cmux-next has no required checks, so nothing stopped the merge and nothing read the red: the post-merge batch
+  # waited for its window and the fix (#69482) landed about 3.5 h later. This job reads whether the pull request has
+  # merged; if it has, it starts the post-merge batch on the tip now (its bisect names the culprit and opens the revert,
+  # held for a teammate's merge), so a red that ran past the merge is chased at once, not at the next tick. No checkout:
+  # one read and one dispatch with the run's token. vars.CI_MERGED_PAST_RED=0 turns it off.
+  merged-past-red:
+    name: merged before its gates went red
+    needs: [fast-gates, compile-swift, compile-swift-tests, compile-rust, compile-ios-rust, cargo-locks]
+    if: ${{ (failure() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_MERGED_PAST_RED) != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
+      - name: Start the post-merge batch when the pull request already merged
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          RED_FAST_GATES: ${{ needs.fast-gates.result == 'failure' && 'fast gates;' || '' }}
+          RED_SWIFT: ${{ needs.compile-swift.result == 'failure' && 'compile (Swift app);' || '' }}
+          RED_SWIFT_TESTS: ${{ needs.compile-swift-tests.result == 'failure' && 'compile (Swift test targets);' || '' }}
+          RED_RUST: ${{ needs.compile-rust.result == 'failure' && 'compile (changed cmux-tui crates);' || '' }}
+          RED_IOS_RUST: ${{ needs.compile-ios-rust.result == 'failure' && 'compile (iPhone Rust);' || '' }}
+          RED_LOCKS: ${{ needs.cargo-locks.result == 'failure' && 'cargo locks;' || '' }}
+        run: |
+          set -euo pipefail
+          red="${RED_FAST_GATES}${RED_SWIFT}${RED_SWIFT_TESTS}${RED_RUST}${RED_IOS_RUST}${RED_LOCKS}"
+          red="${red%;}"
+          [[ -n "$red" ]] || { echo "no gate of this run failed (a skipped or cancelled need): nothing to chase"; exit 0; }
+          if ! merged="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.merged, (.merge_commit_sha // ""), (.merged_by.login // "")] | @tsv')"; then
+            echo "::warning title=merged past red::could not read #$PR; the post-merge batch catches it at its next tick"
+            exit 0
+          fi
+          IFS=$'\t' read -r is_merged sha by <<<"$merged"
+          if [[ "$is_merged" != true ]]; then
+            echo "#$PR is not merged: its red gates hold it (nothing to chase)"
+            exit 0
+          fi
+          echo "::error title=merged past red::#$PR merged ($sha, by $by) before its gates finished, and they went red: $red. feat-cmux-next is red from $sha; starting the post-merge batch now."
+          gh workflow run cmux-next-post-merge.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next \
+            -f mode=batch -f reason="merged past red: #$PR ($red)"
+          {
+            echo "### #$PR merged past its red gates"
+            echo
+            echo "Merge commit \`$sha\` (by $by); red: $red."
+            echo "Started cmux-next-post-merge.yml (mode=batch) on feat-cmux-next to bisect and open the revert."
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # A lane receipt that was re-run in full (an audit, or a producer in shadow): tell the controller whether the gates
   # agreed, so a lane whose green re-ran red stops counting until it agrees again (cmuxterm-hq
