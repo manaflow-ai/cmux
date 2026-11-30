@@ -1290,6 +1290,8 @@ inputs = [
   "cmux-tui/rust-toolchain.toml",
   ".github/actions/setup-cmux-tui-rust/**",
   ".github/actions/runner-cargo-home/**",
+  "scripts/ci/toolchain-r2.sh",
+  "scripts/ci/warnings_policy.py",
   ".github/workflows/cmux-vm-clients.yml",
 ]
 run = '''
@@ -4469,6 +4471,8 @@ inputs = [
   "backend/catalog/cloud-operations.json",
   "backend/catalog/cloud-vectors.json",
   "cmux-tui/Cargo.*",
+  ".github/actions/setup-cmux-tui-rust/action.yml",
+  "scripts/ci/warnings_policy.py",
   ".github/workflows/cmux-cloud-cli.yml",
 ]
 run = '''
@@ -4578,6 +4582,8 @@ inputs = [
   "cmux-tui/rust-toolchain.toml",
   ".github/actions/setup-cmux-tui-rust/**",
   ".github/actions/runner-cargo-home/**",
+  "scripts/ci/toolchain-r2.sh",
+  "scripts/ci/warnings_policy.py",
   ".github/workflows/cmux-vm-clients.yml",
 ]
 run = '''
