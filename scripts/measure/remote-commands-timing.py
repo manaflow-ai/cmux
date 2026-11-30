@@ -366,6 +366,11 @@ if not online:
 t_view = time.monotonic()
 # Run 46332943024 opened 2 s before the target's share host was set up ("offers no screen: Screen Sharing
 # does not list it yet"): listed connected is not yet shared, so the open is retried until it is (5 min).
+# The app came up with `open -g` (behind). Since #67587 a covered or minimized window hides its Mac Screen tab and
+# the hidden grace ends the stream, so bring this instance to the front first (`open` on the running bundle
+# activates it, no new instance).
+run(["/usr/bin/open", APP], timeout=30)
+time.sleep(2)
 open_deadline = time.monotonic() + 300
 while True:
     code, said, err = cmux("tab", "new-mac-screen", "--device", RESULTS.get("hub_device") or ARGS.target, "--scope", "full", "--autoconnect", timeout=60)
@@ -375,7 +380,17 @@ while True:
 t_view = time.monotonic()
 code2, waited = wait_for_more(120)
 RESULTS["viewing_s"] = round(time.monotonic() - t_view, 3) if code2 == 0 else None
-step("viewing", code == 0 and code2 == 0, open_exit=code, toolbar=as_json(waited))
+viewing_extra = {"open_exit": code, "toolbar": as_json(waited)}
+if code2 != 0:
+    # Run 46408066004: the open answered success, then no More button in 120 s, with nothing saying why. The tab's
+    # own state (gate, card, phase, path, stats) and what the window held say whether it waited at a card, never
+    # streamed, or streamed with its toolbar out of the tree.
+    _, mac_state, _ = cmux("app", "call", "debug.mac_screen", json.dumps({"action": "state"}), timeout=30)
+    viewing_extra["mac_screen"] = as_json(mac_state) or mac_state[-1500:]
+    _, card, _ = ssax("wait", "macScreen.card", "1", timeout=20)
+    viewing_extra["card"] = as_json(card)
+    run(["/usr/sbin/screencapture", "-x", str(OUT / "viewing-failed.png")], timeout=30)
+step("viewing", code == 0 and code2 == 0, **viewing_extra)
 if code2 != 0:
     finish(3)
 
