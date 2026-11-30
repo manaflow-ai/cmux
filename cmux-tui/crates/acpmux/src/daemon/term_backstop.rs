@@ -130,7 +130,7 @@ pub(super) fn attach(hub: &Arc<crate::hub::Hub>) {
 }
 
 /// The hub the hard exit ends the children of, for the stall exit (`runtime_stall.rs`).
-pub(super) fn attached_hub() -> Weak<crate::hub::Hub> {
+pub(crate) fn attached_hub() -> Weak<crate::hub::Hub> {
     HUB.lock().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_default()
 }
 
