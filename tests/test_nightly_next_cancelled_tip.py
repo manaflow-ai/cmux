@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import stat
+import re
 import subprocess
 import sys
 import tempfile
@@ -226,25 +227,52 @@ class CancelledTip(unittest.TestCase):
         result, calls = self.run_script("")
         self.assertEqual((result.returncode, len(calls)), (0, 1))
 
-    def test_the_tick_runs_it_from_its_own_tooling_before_the_promotion(self):
-        steps = yaml.safe_load(TICK.read_text())["jobs"]["request"]["steps"]
+    def test_the_tick_runs_it_from_its_own_tooling_in_the_unstick_job(self):
+        # Its own job (cmuxterm-hq#6671): in the request job it waited behind that job's runner,
+        # a 150-commit checkout and the serialized tick group.
+        job = yaml.safe_load(TICK.read_text())["jobs"]["unstick"]
+        steps = job["steps"]
         tooling = next(step for step in steps if step.get("with", {}).get("path") == ".tick-tooling")
-        sparse = tooling["with"]["sparse-checkout"].split()
-        self.assertIn("scripts/ci/nightly_next_cancelled_tip.sh", sparse)
-        # nightly_repick.py and every scripts/ci module it imports.
-        for name in ("nightly_repick.py", "nightly_compile_red.py", "owned_pool_rescue.py", "owned_pool_sources.py", "pr_runner_pool.py",
-                     "simple_pool_picker.py", "ui_tests_dispatch.py"):
-            self.assertIn(f"scripts/ci/{name}", sparse)
+        self.assertEqual(tooling["with"]["ref"], "${{ github.sha }}")
+        # The whole tree at depth 1: a sparse checkout is a blob:none promisor clone whose lazy
+        # blob fetch stalled a tick's checkout on 2026-11-26 ("could not fetch ... from promisor remote").
+        self.assertNotIn("sparse-checkout", tooling["with"])
+        self.assertNotIn("filter", tooling["with"])
+        self.assertEqual(tooling["with"]["fetch-depth"], 1)
         names = [step.get("name") for step in steps]
         check = steps[names.index("Re-run a cancelled nightly-next tip")]
         self.assertTrue(check["continue-on-error"])
         # Automatic/empty-SHA ticks recover the current nightly tip in every train mode.
-        # Explicit-SHA ticks must reach promotion without waiting for an older tip's API reads.
-        self.assertEqual(check["if"], "inputs.sha == ''")
-        self.assertEqual(check["run"], 'bash .tick-tooling/scripts/ci/nightly_next_cancelled_tip.sh "$GITHUB_REPOSITORY"')
+        # Explicit-SHA ticks skip the job and reach promotion without waiting for an older tip's API reads.
+        self.assertIn("inputs.sha == ''", job["if"])
+        # The script reads nightly-next through the checkout's `origin`.
+        self.assertEqual(check["working-directory"], ".tick-tooling")
+        self.assertEqual(check["run"], 'bash scripts/ci/nightly_next_cancelled_tip.sh "$GITHUB_REPOSITORY"')
         self.assertLess(names.index("Wait through GitHub API rate limits in this job's gh calls"),
                         names.index("Re-run a cancelled nightly-next tip"))
+        request = [step.get("name") for step in yaml.safe_load(TICK.read_text())["jobs"]["request"]["steps"]]
+        self.assertNotIn("Re-run a cancelled nightly-next tip", request)
 
+    def test_every_tick_tooling_script_imports_from_the_whole_tooling_tree(self):
+        # cmux#34233: delivery_workflows.py was missing from a sparse list, so nightly_compile_red.py
+        # and nightly_repick.py failed at import in CI, and the script's `|| red=""` / `|| picker=""`
+        # hid it. The tooling checkouts carry the whole tree now (a sparse one is a promisor clone
+        # whose lazy fetch stalled a tick on 2026-11-26), so no list can miss a module; every script
+        # a tick step runs from .tick-tooling still has to import with only scripts/ci on its path.
+        text = TICK.read_text()
+        jobs = yaml.safe_load(text)["jobs"]
+        sparse = [name for name, job in jobs.items()
+                  for step in job.get("steps", []) if "sparse-checkout" in step.get("with", {})]
+        self.assertEqual(sparse, [])
+        modules = sorted(set(re.findall(r"\.tick-tooling/scripts/ci/(\w+)\.py", text)))
+        self.assertIn("nightly_next_stuck_run", modules)
+        for module in modules:
+            with self.subTest(module=module):
+                result = subprocess.run(
+                    [sys.executable, "-I", "-c",
+                     f"import sys; sys.path.insert(0, {str(ROOT / 'scripts' / 'ci')!r}); import {module}"],
+                    capture_output=True, text=True, timeout=60, cwd=ROOT)
+                self.assertEqual(result.returncode, 0, f"{module}: {result.stderr[-400:]}")
 
 if __name__ == "__main__":
     unittest.main()
