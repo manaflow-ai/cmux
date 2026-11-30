@@ -31,12 +31,7 @@ enum RoomMenuHandlers {
             guard let services else { return nil }
             if action == "moveWorkspaceToGroup", let ws = try? context.workspace(ActionInvocation(target: target)).model, let sections = try? WorkspaceVerbHandlers.sidebar(showing: ws, context).model.sections {
                 return ActionTargetChoices(cases: SidebarEdits.joinableGroups(for: CmuxNextSidebar.WorkspaceID(ws.id), in: sections).map { ActionEnumCase(value: $0.id.rawValue, title: SidebarGroup.named($0.name)) }) }
-            // Add Tab to Group lists only the groups the right-clicked tab can join (its machine's, not its own);
-            // its submenu then ends with Add Tab to New Group (ContextMenuEssentials.choiceTrailers).
-            if action == "tabGroup.addTab", let target, target.kind == .tab, let (tab, pane) = context.targetTab(target.id, ActionInvocation(target: target)) {
-                return ActionTargetChoices(cases: TabGroupWrites.joinable(by: tab, in: services.daemon(for: pane).store).map {
-                    ActionEnumCase(value: $0.id.rawValue, title: $0.name.isEmpty ? ScreenStrings.untitledGroup : $0.name) })
-            }
+            if action == "tabGroup.addTab", let target, target.kind == .tab, let (tab, pane) = context.targetTab(target.id, ActionInvocation(target: target)) { return TabGroupWrites.joinChoices(for: tab, in: services.daemon(for: pane).store) }
             let cases = targets.targets(of: kind, for: action).map { ActionEnumCase(value: $0.id, title: $0.title) }
             return ActionTargetChoices(cases: cases, current: current(action, target: target, services))
         }
