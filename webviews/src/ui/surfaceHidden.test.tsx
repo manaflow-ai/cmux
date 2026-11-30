@@ -76,7 +76,7 @@ afterEach(async () => {
   dom = undefined;
 });
 
-const flush = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 20)));
+const flush = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
 
 /// The pane's shape: New Tab in an Activity the Harnesses page hides, with `SurfaceHidden` beside it.
 function Page({ covered, children }: { covered: boolean; children: React.ReactNode }) {
