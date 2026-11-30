@@ -4,7 +4,7 @@ import { afterEach, expect, test } from "bun:test";
 import React, { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { ChatAccountList, ChatAccounts, NewChatAccount } from "./chatAccounts";
+import type { ChatAccounts, NewChatAccount, ChatAccountList } from "./chatAccounts";
 import { menuSizeNames, type QuickFamily, type QuickModel } from "./quickModelMenuModel";
 import { authText, type SessionAuth } from "./sessionAuth";
 import { translate } from "./i18n";
@@ -436,7 +436,7 @@ for (const [fontSize, room] of [
       menu.getBoundingClientRect = () => ({ left: room + 5 - open, right: room + 5, width: open }) as DOMRect;
     await act(async () => {
       grip.dispatchEvent(new dom!.window.MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 500 }));
-      grip.dispatchEvent(new dom!.window.MouseEvent("pointermove", { clientX: 500 - direction * 1000 }));
+      grip.dispatchEvent(new dom!.window.MouseEvent("pointermove", { buttons: 1, clientX: 500 - direction * 1000 }));
       grip.dispatchEvent(new dom!.window.MouseEvent("pointerup", { clientX: 500 - direction * 1000 }));
     });
     // A pane narrower than the floor has no narrower width to keep: the menu stays as it opened,
@@ -525,6 +525,7 @@ for (const fromEnd of [false, true]) {
           );
           grip.dispatchEvent(
             new dom!.window.MouseEvent("pointermove", {
+              buttons: 1,
               clientX: 500 + delta * (fromEnd ? -1 : 1),
               clientY: 500 + delta * (fromTop ? -1 : 1),
             }),
@@ -562,12 +563,48 @@ test("the height edge changes only height", async () => {
   const direction = grip.dataset.edge === "top" ? -1 : 1;
   await act(async () => {
     grip.dispatchEvent(new dom!.window.MouseEvent("pointerdown", { bubbles: true, button: 0, clientY: 500 }));
-    grip.dispatchEvent(new dom!.window.MouseEvent("pointermove", { clientY: 500 + direction * 60 }));
+    grip.dispatchEvent(new dom!.window.MouseEvent("pointermove", { buttons: 1, clientY: 500 + direction * 60 }));
     grip.dispatchEvent(new dom!.window.MouseEvent("pointerup"));
   });
   expect(modelMenuHeight()).toBe(360);
   expect(modelMenuWidth()).toBeUndefined();
 });
+
+// A mouse press has no implicit pointer capture: let go over another window, or after the window
+// lost focus mid-drag, the page hears no pointerup. The window's blur, or the first move with no
+// button down, ends the drag where it is; later moves resize nothing.
+for (const ending of ["the window's blur", "a move with no button down"] as const) {
+  test(`a height drag ends on ${ending}`, async () => {
+    await openMenu();
+    const menu = popup();
+    const frame = menu.querySelector<HTMLElement>(".acpmux-cols-frame")!;
+    menu.getBoundingClientRect = () =>
+      ({ left: 5, right: 405, top: 5, bottom: 305, width: 400, height: 300 }) as DOMRect;
+    frame.getBoundingClientRect = () => ({ height: 300 }) as DOMRect;
+    menu.parentElement!.getBoundingClientRect = () => ({ left: 5, top: 5 }) as DOMRect;
+    const grip = menu.querySelector<HTMLElement>(".acpmux-cols-resize-y")!;
+    const direction = grip.dataset.edge === "top" ? -1 : 1;
+    const move = (y: number, buttons: number) =>
+      grip.dispatchEvent(new dom!.window.MouseEvent("pointermove", { buttons, clientY: 500 + direction * y }));
+    await act(async () => {
+      grip.dispatchEvent(new dom!.window.MouseEvent("pointerdown", { bubbles: true, button: 0, clientY: 500 }));
+      move(60, 1);
+    });
+    expect(grip.hasAttribute("data-dragging")).toBe(true);
+    await act(async () => {
+      if (ending === "the window's blur") {
+        // An element's blur is no end: only the window's own.
+        grip.dispatchEvent(new dom!.window.FocusEvent("blur"));
+        expect(grip.hasAttribute("data-dragging")).toBe(true);
+        dom!.window.dispatchEvent(new dom!.window.FocusEvent("blur"));
+      } else move(60, 0);
+    });
+    expect(grip.hasAttribute("data-dragging")).toBe(false);
+    expect(modelMenuHeight()).toBe(360);
+    await act(async () => move(120, 1));
+    expect(modelMenuHeight()).toBe(360);
+  });
+}
 
 test("a kept height sizes the menu, and a double-click on the edge away from the chip goes back", async () => {
   setModelMenuHeight(300);
@@ -1246,7 +1283,7 @@ test("the card never names the account twice: Claude Code over Claude Code (#660
 
 test("a harness this Mac does not have draws no avatar in the corner", async () => {
   await openMenu();
-  await click(tab("Gemini"));
+  await click(tab("Antigravity"));
   const corner = popup().querySelector(".acpmux-cols-corner")!;
   expect(corner.querySelector(".acpmux-cols-profile")).toBeNull();
   expect(corner.querySelector(".acpmux-cols-avatar")).toBeNull();
@@ -1414,7 +1451,7 @@ test("an unknown verdict draws no readiness row, before or during a search", asy
 
 test("a harness this Mac does not have keeps its Install row beside the chat's readiness", async () => {
   await openMenu(undefined, undefined, cases[0]!.auth);
-  await click(tab("Gemini"));
+  await click(tab("Antigravity"));
   expect(authRow()?.textContent).toContain(translate("auth.login.expired", { agent: "Claude Code" }));
   expect(
     [...popup().querySelectorAll("[role=listbox] [role=button]")].some(
@@ -1425,9 +1462,9 @@ test("a harness this Mac does not have keeps its Install row beside the chat's r
 
 test("a harness this Mac does not have leads its list with its note and Install row, above its models", async () => {
   await openMenu();
-  await click(tab("Gemini"));
+  await click(tab("Antigravity"));
   const rows = [...popup().querySelectorAll("[role=listbox][aria-label] > .acpmux-cols-row")]
     .filter((row) => row.closest("[role=listbox]")?.getAttribute("aria-label") === translate("picker.model"))
     .map((row) => row.textContent?.trim());
-  expect(rows.slice(0, 3)).toEqual(["Gemini not installed", translate("harnesses.install"), "Pro"]);
+  expect(rows.slice(0, 3)).toEqual(["Antigravity not installed", translate("harnesses.install"), "Pro"]);
 });
