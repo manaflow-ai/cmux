@@ -618,6 +618,7 @@ impl Hub {
         for _ in 0..3 {
             match self.store.truncate_after(&session.id, from) {
                 Ok(true) => {
+                    self.forget_history_fold(session);
                     done = true;
                     break;
                 }

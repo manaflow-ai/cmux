@@ -48,6 +48,17 @@ def expand_step_aliases(source: str) -> str:
 
 
 text = expand_step_aliases(text)
+
+
+def expand_uses_aliases(source: str) -> str:
+    """Inline `uses: *name` with its `uses: &name action@sha` anchor, so a step that reuses the anchored
+    checkout action (nightly.yml's `*a-checkout`) is read as an actions/checkout step."""
+    anchors = dict(re.findall(r"^\s+(?:- )?uses: &([A-Za-z0-9_-]+) (\S+)", source, re.MULTILINE))
+    return re.sub(r"^(\s+(?:- )?uses: )\*([A-Za-z0-9_-]+)\s*$",
+                  lambda m: m.group(1) + anchors.get(m.group(2), "*" + m.group(2)), source, flags=re.MULTILINE)
+
+
+text = expand_uses_aliases(text)
 # The job block: from its key to the next job key (two-space indent), no YAML module needed.
 match = re.search(r"^  resolve-nightly-cmux-tui-client:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n)", text, re.MULTILINE | re.DOTALL)
 job = match.group(1) if match else ""
@@ -278,9 +289,10 @@ for name in shipping:
 published_build_needs = re.search(r"^    needs: (.*)$", blocks.get(PUBLISHED_BUILD, ""), re.MULTILINE)
 check(bool(published_build_needs) and RESOLVE in published_build_needs.group(1),
       f"{PUBLISHED_BUILD} must need {RESOLVE}: it carries the resolved build commit to the jobs after the feed")
-# published-in exists, checks out source, and pins exactly one ref: the checked record's build commit.
+# published-in exists, checks out source, and pins one ref: the checked record's build commit. The host's
+# git mirror tries it first and actions/checkout is the fallback, so both name that same commit.
 published_refs = re.findall(r"^\s+ref: (.*)$", blocks.get("published-in", ""), re.MULTILINE)
-check([ref.strip() for ref in published_refs] == [TAIL_BUILD_SHA],
+check(bool(published_refs) and {ref.strip() for ref in published_refs} == {TAIL_BUILD_SHA},
       f"published-in must check out exactly the published build commit, not {published_refs}")
 check("published-in" in shipping, "published-in must check out the source (guard setup)")
 check(not re.search(r"^    if: .*build_only", blocks.get(RESOLVE, ""), re.MULTILINE),
