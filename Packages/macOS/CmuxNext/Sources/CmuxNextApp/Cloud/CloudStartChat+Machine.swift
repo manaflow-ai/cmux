@@ -60,7 +60,9 @@ extension CloudStartChat {
         await CloudWait.firstList(loaded: { cloud.hasLoadedCurrentMachines }, signedIn: { cloud.isSignedIn }) { _ = await cloud.refresh() } // Rust's `list_wait`; the card shows the machine step meanwhile
         try await importKeptSends(cli)
         try Self.checkAccount(account, now: cloud.account, listCurrent: cloud.hasLoadedCurrentMachines)
-        let listed = cloud.listedMachineIDs
+        var listed = cloud.listedMachineIDs
+        // A pinned machine this list lacks is read by its own record before the send refuses it (``CloudMachineConfirm/session(_:listed:unread:)``; an unread one says why).
+        if let id = start.machine, !listed.contains(id), try await cloud.confirm.session(id, listed: true, unread: { CloudMove.Failure(message: $0, sendAgain: true) }) != nil { listed = cloud.listedMachineIDs }
         let ensureProject = CloudStartCore().ensuresProject(account: account, platform: cloud.configuration.artifactsAPIBaseURL(), production: cloud.auth.configuration.isProductionAuth)
         let reserved = start.machine == nil && start.environment == nil && start.reservationKey != nil
         async let installRead = { @MainActor in ensureProject || reserved ? try await cloud.installIdentity.installToken() : nil }()
@@ -140,7 +142,7 @@ extension CloudStartChat {
             let (choice, refusal): (CloudSetup.Choice, CloudSetup.Refusal?) = origin.readiness.choice.claudeAuth == .team
                 ? (origin.readiness.choice, nil)
                 : await cloud.setup.launchReadiness(for: start.onMachine(machineID), checkMachineLogin: connection == nil)
-            let machineLogin = connection == nil && choice == .claudeMachineLogin
+            let machineLogin = connection == nil && choice == .claudeMachineLogin, teamRoute = connection == nil && choice.claudeAuth == .team // a team route (gateway or shared key) carries its pair with the launch (acpmux `claude_team_route`), so an unrouted machine still starts: no Set up Cloud for a gateway team (probe gui.auto_reply.signed_out)
             if connection == nil, refusal?.family == "claude" || (start.usesMachineLogin && !machineLogin) { throw CloudMachineRoute.NeedsClaudeLogin(machine: machineID) }
             if start.machine != nil || machineLogin {
                 let owned = await CloudMachineLinks(appLink: session.appLink).ownerLink() != nil
@@ -148,13 +150,13 @@ extension CloudStartChat {
                 if !owned, start.machine != nil { throw CloudMove.Failure(message: CloudMoveStrings.noSuchMachine(machineID)) }
             }
             try await CloudMachineRoute(api: cloud.machineAPI, machineID: machineID, start: { @MainActor [invocation] in try await CloudWait.startStopped(status: { session.machine.shownStatus }, within: CloudStartSession.connectWait, read: { await session.refresher?($0) }) { do { try await session.resumer?(machineID, CloudHandlers.connectOrigin(for: invocation)) } catch where !CloudMachineRoute.keepsItsError(error) && CloudMachineCreation.proRefusal(error) == nil { throw CloudMove.Failure(message: CloudMoveStrings.moveFailed(CloudStrings.errorText(error)), retry: .move(machineID: machineID)) } }; _ = try await CloudMove.connected(session, invocation) }).prepare(serves: {
-                services.agentTabs.holdsTabs(session.daemon) && (connection == nil || session.daemon.supports(capability))
-            }, carriesConnection: CloudMachineRoute.carriesRoute(connection: connection != nil, teamRoute: choice.claudeAuth == .team),
+                services.agentTabs.holdsTabs(session.daemon) && (connection == nil || session.daemon.supports(capability)) && (!teamRoute || session.daemon.supports(AgentSessionAttachClient.ClaudeAuth.team.capability))
+            }, carriesConnection: CloudMachineRoute.carriesRoute(connection: connection != nil, teamRoute: teamRoute),
                 family: endpoint ? (start.harness ?? "claude") : CloudSetup.family(of: start.harness),
                 ahead: (cloud.spareReadiness.takeRouteReport(machineID, scope: cloud.account, instance: AcpmuxRemotePersonKeys.shared.instance(machine: machineID)) ?? readAhead).flatMap { session.machine.status == .running && session.machine.pendingChange == nil ? $0 : nil },
                 requiresCredentialCapability: endpoint) { @MainActor [services] in _ = await CloudMachineUpdates.updateNow(machineID, services: services) } // checked first: updated only when it lacks what a start uses
             timeline?.mark("machine.route")
-            return (session, plan, choice.claudeAuth == .team && connection == nil ? .team : nil)
+            return (session, plan, teamRoute ? .team : nil)
         } } } catch let failure as CloudMove.Failure where plan.fallsBack && start.machine == nil && failure.retry?.machineID != nil && failure.retry?.machineID == id && !Task.isCancelled { // Rust's `falls_back`: the automatic pick's reused machine (paused, stuck starting) never connected or resumed, so it plans again without it (a new one, or another of the person's)
             cloud.logger.info("cloud start chat: reused machine \(id ?? "", privacy: .public) did not connect; planning without it"); return try await machine(for: start, from: origin, cli: cli, invocation: invocation, direct: direct, unreachable: unreachable + [id ?? ""], pick: pick) }
     }
