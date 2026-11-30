@@ -74,6 +74,7 @@ pub(crate) mod ls_far;
 pub(crate) mod ls_ssh;
 pub mod ls_table;
 pub mod machine_auth;
+pub mod machine_logout;
 pub mod memory;
 pub(crate) mod one_shot;
 pub(crate) mod owned_child;

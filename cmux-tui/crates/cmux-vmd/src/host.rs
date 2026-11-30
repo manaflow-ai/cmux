@@ -32,6 +32,8 @@ use crate::proto::{GuestRequest, GuestResponse};
 use crate::{cmd, console, diskstate, fc, jail, vsock};
 use capacity::contract_capacity;
 
+pub mod lease;
+
 #[derive(Debug)]
 pub enum VmdError {
     MachineNotFound,
@@ -130,6 +132,11 @@ pub struct Config {
     /// answers: it ignores the ask and replies in base64, and a raw write it refuses is resent
     /// as base64. Off by default (`--raw-guest-io` turns it on).
     pub raw_guest_io: bool,
+    /// MiB the root filesystem keeps free once every sparse disk is full; 0 is off (S6).
+    pub disk_reserve_mib: u64,
+    /// Leases (RFD 0100 §6, [`lease`]): a running machine the hub has not renewed for this long
+    /// is paused to disk and kept. None (the default) is off.
+    pub lease_grace: Option<Duration>,
 }
 
 impl Default for Config {
@@ -156,6 +163,8 @@ impl Default for Config {
             quarantine_smtp: 0,
             quarantine_rate: 0,
             raw_guest_io: false,
+            disk_reserve_mib: 0,
+            lease_grace: None,
         }
     }
 }
@@ -223,6 +232,7 @@ const PAUSE_NEXT_DIR: &str = "pause.next";
 
 mod paths;
 
+mod disk_reserve;
 mod drain;
 
 /// How long a machine restored from disk has for its guest agent to answer.
@@ -322,6 +332,10 @@ struct State {
     gc_last: serde_json::Value,
     /// Killed Firecrackers still tearing down, by slot: each holds its slot's tap until it exits.
     exiting: HashMap<u16, cmd::Exiting>,
+    /// When the hub last renewed each machine's lease, ms since the epoch ([`lease`]).
+    lease_renewed: HashMap<String, u64>,
+    /// What the last lease sweep did, for `GET /v1/leases`.
+    lease_last: serde_json::Value,
 }
 
 /// How long a start waits for the slot's previous Firecracker to exit.
@@ -606,6 +620,16 @@ impl Host {
                     }
                 })
                 .await;
+            }
+        });
+        let weak = Arc::downgrade(&host);
+        host.scope.spawn_until_cancelled("leases", async move {
+            loop {
+                tokio::time::sleep(lease::LEASE_SWEEP).await;
+                let Some(host) = weak.upgrade() else { return };
+                if host.leases_wanted() {
+                    host.sweep_leases(now_ms()).await;
+                }
             }
         });
         Ok(host)
@@ -928,6 +952,7 @@ impl Host {
             },
             "slots": {"total": slots_total, "used": st.slots.len(), "warm": st.warm.len()},
             "disk_free_bytes": disk_free_bytes(&self.cfg.root),
+            "disk_reserve_mib": self.cfg.disk_reserve_mib,
             "pause_to_disk": self.cfg.pause_to_disk,
             "evict_paused": self.cfg.evict_paused,
             "diff_pause": self.cfg.diff_pause,
@@ -1203,7 +1228,7 @@ impl Host {
         let (dir, slot) = self.prepare(&id, &egress).await?;
         let net_ms = ms(t_all);
         let t = Instant::now();
-        if let Err(e) = copy_disk(&image_dir.join("rootfs.ext4"), &dir.join("rootfs.ext4")).await {
+        if let Err(e) = self.copy_checked(&image_dir.join("rootfs.ext4"), &dir).await {
             self.abandon(&dir, &slot, None).await;
             return Err(e);
         }
@@ -1688,7 +1713,7 @@ impl Host {
         let (dir, slot) = self.prepare(&id, &egress).await?;
         let net_ms = ms(t_all);
         let t = Instant::now();
-        if let Err(e) = copy_disk(&sdir.join("rootfs.ext4"), &dir.join("rootfs.ext4")).await {
+        if let Err(e) = self.copy_checked(&sdir.join("rootfs.ext4"), &dir).await {
             self.abandon(&dir, &slot, None).await;
             return Err(e);
         }
