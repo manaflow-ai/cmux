@@ -246,8 +246,18 @@ jobs:
         continue-on-error: true
         run: python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "" --panic-ratchet "$RUNNER_TEMP/panic-clippy.jsonl"
 
+      # Only a cmux-runner-pool host packs and saves the seed. Pool compile jobs are its readers, and a seed a
+      # Freestyle guest (fsr-*) built does not stay Fresh on a pool host: on 2026-11-30 the fsr-built 012c16906be2
+      # seed (job 141703044982) was served 07:41-09:56Z, and every pool reader of it (jobs 141764207999,
+      # 141819631611) recompiled 13 build scripts and proc-macros and rechecked 218 crates, 11-16 min, while an
+      # fsr reader of it (141746468213) and pool readers of pool-built seeds recompiled only the 2 build-id stamps.
+      # Same rustc, CARGO_HOME, target path and zig env on both; the likeliest difference is host-artifact config:
+      # pool hosts write /home/runner/.cargo/config.toml (cmux-cargo-jobs), which Cargo reads as a cwd ancestor,
+      # and the guests have none. Whatever the cause, a seed is only good on the class that built it. A guest run still
+      # writes the clippy verdict above; it just leaves the newest pool-built seed in place.
       - name: Pack the workspace delta
         id: pack
+        if: ${{ !startsWith(runner.name, 'fsr-') }}
         run: |
           set -euo pipefail
           bash scripts/ci/cargo-target-delta.sh pack "$CARGO_TARGET_DIR" "$RUNNER_TEMP/clippy-seed.stamp" \
