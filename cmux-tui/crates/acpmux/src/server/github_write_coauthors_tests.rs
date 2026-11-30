@@ -6,6 +6,8 @@ const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const LEO_TRAILER: &str =
     "Co-authored-by: Leo Li <13091533+teamleaderleo@users.noreply.github.com>";
 
+// The struct-literal gate keeps `..Default::default()` so a new field does not break these.
+#[allow(clippy::needless_update)]
 fn leo() -> Person {
     Person {
         name: "Leo Li".into(),
@@ -25,6 +27,8 @@ fn ana() -> Person {
     }
 }
 
+// The struct-literal gate keeps `..Default::default()` so a new field does not break these.
+#[allow(clippy::needless_update)]
 fn commit_by(headline: &str, body: &str, name: &str, email: &str, login: Option<&str>) -> Commit {
     Commit {
         headline: headline.into(),

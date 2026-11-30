@@ -410,7 +410,7 @@ pub(super) fn parse_pr(doc: &Value) -> Option<Pr> {
     })
 }
 
-fn caller_env<'a>(call: &'a Call, name: &str) -> Option<String> {
+fn caller_env(call: &Call, name: &str) -> Option<String> {
     call.env
         .iter()
         .find(|(k, _)| k == name)
