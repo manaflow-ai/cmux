@@ -858,30 +858,21 @@ async fn an_old_grok_caller_cannot_read_the_new_binding() {
     hub.shutdown_all().await;
 }
 
-#[tokio::test]
-async fn delivered_endpoints_do_not_launch_without_a_destination_guard() {
-    let root = tempfile::tempdir().unwrap();
-    let (hub, profile) = fixture_for(root.path(), "opencode", "direct-subscription", "ordinary");
-    let session = hub
-        .new_session(NewRequest { cwd: Some(root.path().to_owned()), ..NewRequest::default() })
-        .await
-        .unwrap();
-    // A public IP passes the previous preflight without requiring DNS or network access.
-    let payload = json!({
-        "env": {crate::byo_endpoint::OPENAI_KEY_ENV: "fixture-endpoint-key"},
-        "endpoint": {"kind": "openai", "baseUrl": "https://8.8.8.8/v1", "models": ["model"]},
-    });
-    let error =
-        crate::agent_credentials::requested(Some(&json!({"credentials": payload}))).err().unwrap();
-    assert_eq!(error.data.unwrap()["reason"], "credentials.endpoint_unavailable");
-
-    // A recovered grant can bypass wire parsing. It must also be refused at spawn.
-    let credential = AgentCredential::parse(&payload).unwrap();
-    let result = hub
-        .spawn_profile_with(&session.meta(), &profile, &Default::default(), Some(&credential))
-        .await;
-    assert_eq!(result.err().unwrap().data.unwrap()["reason"], "credentials.endpoint_unavailable");
-    hub.shutdown_all().await;
+#[test]
+fn delivered_endpoints_must_name_a_public_https_host() {
+    // #69330 moved the destination guard into `LaunchEndpoint::checked`: a public HTTPS host
+    // is delivered; a loopback, private or plain-HTTP one is refused before any spawn.
+    let request = |base: &str| {
+        let payload = json!({
+            "env": {crate::byo_endpoint::OPENAI_KEY_ENV: "fixture-endpoint-key"},
+            "endpoint": {"kind": "openai", "baseUrl": base, "models": ["model"]},
+        });
+        crate::agent_credentials::requested(Some(&json!({"credentials": payload})))
+    };
+    assert!(request("https://8.8.8.8/v1").is_ok());
+    for refused in ["https://127.0.0.1/v1", "https://10.0.0.1/v1", "http://8.8.8.8/v1"] {
+        assert!(request(refused).is_err(), "{refused} was delivered");
+    }
 }
 
 #[cfg(unix)]
