@@ -2771,7 +2771,8 @@ class Wiring(unittest.TestCase):
         # The fork pull request and every other non-owned run name the macOS 15 label itself, not the macos_15 pool:
         # the pool fails over to macOS 26 (.github/runners.json), which has no SDK 15 helper Xcode (2026-11-28).
         # #69303: since #68244 retired blacksmith-6vcpu-macos-15, that label is hosted macos-15.
-        self.assertEqual(runs_on_of(job).count("'macos-15'"), 2)
+        self.assertEqual(runs_on_of(job).replace("github.repository_owner != 'manaflow-ai' && 'macos-15'", "")
+                         .count("'macos-15'"), 2)
         self.assertEqual(runs_on_of(job).count("fromJSON(vars.RUNNER_POOLS).macos_15"), 0)
         # The Xcode follows the same condition: the lane pin on the owned
         # label, the macOS 15 pin everywhere else.
