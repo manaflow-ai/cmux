@@ -110,10 +110,9 @@ public final class TabStripView: NSView {
     var runsIntoCard = true
     /// Inside the card while the top row's tabs are folders (``setTonedInCard(_:)``): tones its row, its selected tab a folder.
     var tonedInCard = false
-    /// The toned strip's shade and tab-row divider, made on first use (`TabStripView+CornerFlush`).
-    var inCardTone: (shade: CAShapeLayer, divider: CAShapeLayer)?
-    /// What ``inCardTone`` was last drawn from: a chrome redraw that changes none of it redraws nothing.
-    var inCardToneDrawn: InCardToneKey?
+    /// The toned strip's shade and tab-row divider, made on first use (`TabStripView+CornerFlush`), and what they were
+    /// last drawn from (a chrome redraw that changes none of it redraws nothing); the row's see-through backing.
+    var inCardTone: (shade: CAShapeLayer, divider: CAShapeLayer)?, inCardToneDrawn: InCardToneKey?, rowBacking = RowBackingState()
     /// The gooey tabs' selection blob (`appearance.gooeyTabs`), made when on; nil under off.
     var goo: TabStripGoo?
     /// The pane's content starts with a toolbar row right under this strip (a browser's omnibar; the pane sets it):
