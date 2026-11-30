@@ -76,6 +76,7 @@ afterEach(async () => {
   dom = undefined;
 });
 
+// fixed-wait: gives the effects a render queued a tick to run before each read; no event marks them done.
 const flush = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 20)));
 
 /// The pane's shape: New Tab in an Activity the Harnesses page hides, with `SurfaceHidden` beside it.
