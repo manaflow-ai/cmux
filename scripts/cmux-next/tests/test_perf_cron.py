@@ -5966,6 +5966,40 @@ class UnreadPartFirstTests(unittest.TestCase):
         self.assertFalse([n for n in cur["parts_todo"] if not cron.is_linux_part(n)], "its Mac parts gave way")
         self.assertEqual({cur["parts"][n]["state"] for n in ("wake", "power")}, {"superseded"})
 
+    def test_a_goal_part_harness_lists_every_local_module_it_imports(self):
+        # 2026-11-30: hot-swap at tip 1b98b229 failed in bench_memory.py (fixed by cmux#69079), which graceful-swap-fleet.py
+        # imports but the harness list left out, so goal_harness_fixed never gave the Mac to a tip with the fix.
+        import ast
+        root = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
+        lookin = [os.path.join(root, "scripts", "cmux-next"), os.path.join(root, "scripts", "measure")]
+
+        def local(path):
+            with open(path) as f:
+                text = f.read()
+            names = set(re.findall(r'NEXT\s*/\s*"([A-Za-z0-9_.-]+\.py)"', text))
+            for n in ast.walk(ast.parse(text)):
+                if isinstance(n, ast.Import):
+                    names |= {a.name.split(".")[0] + ".py" for a in n.names}
+                elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+                    names.add(n.module.split(".")[0] + ".py")
+            found = set()
+            for name in names:
+                for d in [os.path.dirname(path), *lookin]:
+                    if os.path.exists(os.path.join(d, name)):
+                        found.add(os.path.relpath(os.path.join(d, name), root))
+                        break
+            return found
+
+        for part in cron.PARTS:
+            listed = set(part.get("harness") or [])
+            todo, seen = [p for p in listed if p.endswith(".py")], set()
+            while todo:
+                p = todo.pop()
+                if p not in seen:
+                    seen.add(p)
+                    todo += local(os.path.join(root, p))
+            self.assertEqual(sorted(seen - listed), [], f"{part['name']}: harness misses modules its scripts import")
+
     def test_a_goal_part_keeps_the_rotation_without_a_harness_fix_or_with_its_row(self):
         state = self.goal_tip()
         with mock.patch.object(cron, "harness_changed", lambda a, b, paths: False):
