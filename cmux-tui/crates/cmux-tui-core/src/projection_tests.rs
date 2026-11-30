@@ -409,6 +409,65 @@ fn a_mount_makes_git_check_only_size_and_mtime_there_and_keeps_it_once() {
 }
 
 #[test]
+fn a_mounts_file_torn_by_a_power_cut_heals_and_git_reads_the_config_again() {
+    // Kill-mid-move drill (#51760, off-dst rows 8-23): a power-off mid-append left
+    // git-mounts.config torn, and every git command on the machine failed "bad config line".
+    let dir = cmux_unix_socket::short_test_dir("pgtorn");
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let (state, home, at) = (base.join("p"), base.join("h"), base.join("m"));
+    for folder in [&state, &home, &at.join("repo")] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    git_stat::keep(&state, &home, &base.join("w")).unwrap();
+    let mounts = state.join(git_stat::MOUNTS);
+    let whole = std::fs::read_to_string(&mounts).unwrap();
+    let torn = format!("{whole}[includeIf \"gitdir:{}/\0\0\0", at.display());
+    std::fs::write(&mounts, &torn).unwrap();
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .env("HOME", &home)
+            .env_remove("GIT_CONFIG_GLOBAL")
+            .env_remove("XDG_CONFIG_HOME")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .arg("-C")
+            .arg(at.join("repo"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let has_git = std::process::Command::new("git").arg("--version").output().is_ok();
+    if has_git {
+        let broken = git(&["init", "-q"]);
+        assert!(
+            !broken.status.success(),
+            "the torn file must break git, else this test proves nothing"
+        );
+    }
+    // A daemon start heals it before any mount.
+    assert!(git_stat::heal(&state).unwrap());
+    assert_eq!(std::fs::read_to_string(&mounts).unwrap(), whole);
+    assert!(!git_stat::heal(&state).unwrap(), "a whole file is left alone");
+    // A mount over a torn file keeps the good sections and adds its own.
+    std::fs::write(&mounts, &torn).unwrap();
+    git_stat::keep(&state, &home, &at).unwrap();
+    let text = std::fs::read_to_string(&mounts).unwrap();
+    assert!(!text.contains('\0'), "{text:?}");
+    assert_eq!(text.matches("[includeIf").count(), 2, "{text}");
+    assert_eq!(text.matches(&format!("gitdir:{}/\"]", at.display())).count(), 1, "{text}");
+    let leftovers: Vec<_> = std::fs::read_dir(&state)
+        .unwrap()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.ends_with(".new"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+    if has_git {
+        assert!(git(&["init", "-q"]).status.success());
+        let stat = git(&["config", "core.checkStat"]);
+        assert_eq!(String::from_utf8_lossy(&stat.stdout).trim(), "minimal");
+    }
+}
+
+#[test]
 fn git_takes_the_settings_in_a_mount_and_below_it_only() {
     if std::process::Command::new("git").arg("--version").output().is_err() {
         return;
@@ -574,6 +633,7 @@ fn detach_draining_a_write_does_not_seal_a_replacement() {
         Arc::new(Projected {
             link: Arc::new(cmux_projection::link::Link::default()),
             digest: AtomicU64::new(0),
+            read_only: false,
             at: at.clone(),
             mounted: Mutex::new(None),
             overlay: Arc::new(
@@ -671,6 +731,7 @@ fn detach_times_out_without_unmounting_or_losing_an_admitted_copy_up() {
     let projected = Arc::new(Projected {
         link: Arc::new(cmux_projection::link::Link::default()),
         digest: AtomicU64::new(0),
+        read_only: false,
         at: at.clone(),
         mounted: Mutex::new(None),
         overlay: Arc::new(
@@ -769,6 +830,7 @@ fn an_extend_finishing_after_detach_does_not_refresh_the_removed_or_replacement_
             Arc::new(Projected {
                 link: Arc::new(cmux_projection::link::Link::default()),
                 digest: AtomicU64::new(0),
+                read_only: false,
                 at: at.clone(),
                 mounted: Mutex::new(None),
                 overlay: Arc::new(
@@ -1044,6 +1106,7 @@ fn pin_unpin_and_pins_answer_the_mounted_overlay_and_its_status() {
     let projected = Arc::new(Projected {
         link,
         digest: AtomicU64::new(0),
+        read_only: false,
         at: home.path().join("at"),
         mounted: Mutex::new(None),
         overlay: Arc::new(overlay),
@@ -1116,6 +1179,7 @@ fn sync_status_answers_the_contract_for_the_mounted_overlay() {
     let projected = Arc::new(Projected {
         link,
         digest: AtomicU64::new(0),
+        read_only: false,
         at: home.path().join("at"),
         mounted: Mutex::new(None),
         overlay: Arc::new(overlay),
@@ -1282,4 +1346,18 @@ fn the_bulk_copy_runs_unless_turned_off_and_its_log_line_says_why_it_ended() {
     report.full = false;
     report.away = true;
     assert!(super::bulk_copy_line(&report, took).starts_with("stopped: the Mac went away"));
+}
+
+/// RFD 0211: a Mac asks for a read-only projection with `"read_only": true`; a Mac that says
+/// nothing mounts with an upper layer, as before.
+#[test]
+fn a_serve_line_asks_for_read_only_and_defaults_to_writable() {
+    let asked: ServeLine = serde_json::from_value(json!({
+        "cmd": SERVE, "name": "n", "at": "/w", "read_only": true,
+    }))
+    .unwrap();
+    assert!(asked.read_only);
+    let plain: ServeLine =
+        serde_json::from_value(json!({"cmd": SERVE, "name": "n", "at": "/w"})).unwrap();
+    assert!(!plain.read_only);
 }
