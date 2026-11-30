@@ -1310,6 +1310,19 @@ fn sources_name_folders_repositories_and_folders_inside_them() {
             None
         )
     );
+    // The community registry's ref form (its `ref` and `install_app`): a URL with no scheme.
+    assert_eq!(
+        git("github.com/acme/widgets@045033d72611844e7d5fc421140cea4be4cf7a50"),
+        (
+            "https://github.com/acme/widgets.git".into(),
+            vec!["045033d72611844e7d5fc421140cea4be4cf7a50".into()],
+            None
+        )
+    );
+    assert_eq!(
+        git("github.com/acme/widgets"),
+        ("https://github.com/acme/widgets.git".into(), vec![], None)
+    );
     assert_eq!(
         git("https://gitlab.example.com/g/sub/widgets#clock"),
         ("https://gitlab.example.com/g/sub/widgets.git".into(), vec![], Some("clock".into()))
@@ -1322,6 +1335,8 @@ fn sources_name_folders_repositories_and_folders_inside_them() {
         "https://github.com/acme/widgets/tree/main/../x",
         "https://github.com/acme/widgets/tree/--upload-pack=x/y",
         "not a source",
+        "user:token@github.com/acme/widgets",
+        "file.example/../etc/x",
     ] {
         assert!(source::parse(bad, cwd).is_err(), "{bad}");
     }
@@ -1522,6 +1537,7 @@ fn share_prints_a_pinned_link_only_for_a_pushed_commit_with_its_script() {
     git_in(&work, &["commit", "--quiet", "-m", "drop the build"]);
     let check = share::check_share(&dir).unwrap();
     assert!(check.blocking.iter().any(|b| b.contains("not pushed")), "{check:?}");
+    assert_eq!(check.link, None, "a refused share prints no link: {check:?}");
     assert!(
         check.blocking.iter().any(|b| b.contains("dist/main.js is not committed")),
         "{check:?}"

@@ -15,7 +15,7 @@ pub(super) const NAME: &str = "look";
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "See the page you are building, now: a picture (at most 512 px) of this chat's agent-driven browser page, else the booted iOS Simulator, else the front window of a Mac app you ran this turn (through Computer Use, when its mode looks without asking), else the cmux window, plus how far it moved since the turn's first frame. The person already sees its frames live; call this only to check the result yourself. To click or type, use the browser or computer-use tools.",
+        "description": "See the page you are building, now: a picture (at most 512 px) of this chat's agent-driven browser page, else the booted iOS Simulator, else the front window of a Mac app you ran this turn (via Computer Use, when its mode looks without asking), else the cmux window, and how far it moved since the turn's first frame. The person sees it live; call this only to check the result yourself. To click or type, use the browser or computer-use tools.",
         "inputSchema": {"type": "object", "properties": {}}
     })
 }

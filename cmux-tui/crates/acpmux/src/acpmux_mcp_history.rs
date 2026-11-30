@@ -12,22 +12,22 @@ use std::sync::Arc;
 pub(super) const NAME: &str = "chat_history";
 /// What every chat with the tool is told.
 pub(super) const STEER: &str = "After a compaction, call chat_history with a range from your summary \
-(<session>@<first>-<last>) to read that turn, or a seq for one result.";
+(<session>@<first>-<last>) to read what was asked and run there; with seq for one result whole.";
 
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "Read this chat's earlier history from its pack: after a compaction, or for anything said or run before. (1) No range or seq: the OUTLINE, one line a turn (range id, start ms, record count, the first 160 bytes asked), newest first, at most 200 turns. (2) range: its DIGEST: what was asked and replied, each tool call's input (400 bytes) and the first 600 bytes of its result, a cut one naming its seq; at most 32 KiB. (3) seq: ONE RECORD as JSON, at most 64 KiB a call. Read-only; packedThroughSeq says how far the pack goes.",
+        "description": "This chat's earlier history, as after a compaction. No range or seq: the OUTLINE, a line a turn (range id <session>@<first>-<last>, start ms, the first 160 bytes asked), newest first, at most 200 turns. range: that turn's DIGEST, at most 32 KiB (asks, replies, tool inputs, results' first 600 bytes; a cut one names its seq). seq: ONE RECORD as JSON, 64 KiB a call. Read-only; the newest records may be unpacked (packedThroughSeq; fresh packs them).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "range": {"type": "string", "description": "<session>@<first>-<last>, from the outline or your compaction summary."},
+                "range": {"type": "string", "description": "An outline or summary range id: <session>@<first>-<last>."},
                 "seq": {"type": "integer", "minimum": 1, "description": "A record's seq, as a digest names it."},
-                "offset": {"type": "integer", "minimum": 0, "description": "With seq: a previous answer's nextOffset."},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Outline: turns to list (default 50)."},
-                "before": {"type": "integer", "minimum": 0, "description": "Outline: turns before this line (pages to older ones)."},
-                "compacted": {"type": "boolean", "description": "Outline: only the turns the newest compaction summarized."},
-                "fresh": {"type": "boolean", "description": "Pack the newest records first (slow on a large chat). Default false."}
+                "offset": {"type": "integer", "minimum": 0, "description": "With seq: a prior nextOffset."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Outline: how many turns (default 50)."},
+                "before": {"type": "integer", "minimum": 0, "description": "Outline: turns before this line."},
+                "compacted": {"type": "boolean", "description": "Outline: only the newest compaction's turns."},
+                "fresh": {"type": "boolean", "description": "Pack the newest records first."}
             }
         }
     })

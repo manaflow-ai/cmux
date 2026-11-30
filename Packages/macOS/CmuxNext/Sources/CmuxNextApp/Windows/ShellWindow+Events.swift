@@ -56,7 +56,7 @@ extension ShellWindow {
     override func becomeKey() {
         BenchSpans.mark("key.become") // debug.new_tab bench_create's key_changes
         cursorRectHold?.windowKeyStateWillChange(self)
-        super.becomeKey()
+        DebugTimings.markLaunch("window.present.become_key_start"); super.becomeKey(); DebugTimings.markLaunch("window.present.become_key_done") // startup-tti: show_start -> ordered_front split (marks the first only)
         focusLog?.keyChanged(self, becameKey: true, route: routeInFlight)
     }
 

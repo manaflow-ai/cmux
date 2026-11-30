@@ -773,6 +773,46 @@ async fn a_refused_retry_ends_the_agent_before_resending_and_logs_it() {
     hub.shutdown_all().await;
 }
 
+/// A chat this machine started (no `remote_origin`) on Claude, as a lane VM's chat is.
+fn local_claude_chat() -> (Arc<Hub>, Arc<Session>) {
+    let mut config = crate::config::Config::default();
+    config.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
+    let meta = serde_json::from_value(json!({"schema":crate::store::META_SCHEMA,"id":"lane-claude",
+            "name":"Lane claude","harness":"claude","cwd":"/tmp","status":"closed","createdAt":1,"updatedAt":1})).unwrap();
+    store.save(&meta).unwrap();
+    let hub = Hub::new(config, store);
+    let session = hub.resolve("lane-claude").unwrap();
+    (hub, session)
+}
+
+async fn dispatch_as(
+    hub: &Arc<Hub>,
+    session: &Arc<Session>,
+    provenance: Option<&Value>,
+) -> Result<(), RpcError> {
+    hub.check_dispatch(session, Control::Web, false, true, None, "p", "t", "acpmux", provenance)
+        .await
+}
+
+/// A Web turn the daemon resumes itself (a paired phone's steer raised it, or its record is gone
+/// and reads as Web) is not a device prompting a Claude chat of this machine: D13 does not refuse
+/// the continuation (one lane VM: 429 `auto resume refused: Only the cmux app on this Mac`,
+/// the chats left `stranded: agent exited`). A person's retry and a plain Web prompt still are.
+#[tokio::test]
+async fn the_daemons_own_resume_of_a_web_turn_is_not_refused_by_d13() {
+    let (hub, session) = local_claude_chat();
+    let resume = json!({"kind": "auto_resume", "promptId": "p", "attempt": 1, "turnId": "t0"});
+    let manual = json!({"kind": "auto_resume", "promptId": "p", "attempt": 1, "turnId": "t0", "manual": true});
+    let refused = |e: Result<(), RpcError>| {
+        e.err().and_then(|e| e.data).is_some_and(|d| d["reason"] == "remote.local_claude_session")
+    };
+    assert!(refused(dispatch_as(&hub, &session, None).await), "a Web prompt is still D13's");
+    assert!(refused(dispatch_as(&hub, &session, Some(&manual)).await), "a retry is a person's");
+    let own = dispatch_as(&hub, &session, Some(&resume)).await;
+    assert!(own.is_ok(), "the daemon's own resume is not held to D13: {own:?}");
+}
+
 #[tokio::test]
 async fn the_persons_retry_of_a_refused_turn_ends_the_agent_every_time() {
     let (hub, session) = live_retry_chat().await;
