@@ -808,12 +808,15 @@ class WorkflowShape(unittest.TestCase):
         self.assertEqual(post["env"]["RATCHET"].replace(" ", ""), "${{needs.panic-ratchet.result}}")
         # The gates job hands post nothing but its result; its one output only says whether the ratchet runs,
         # and comes from prepare, before any pull request code ran.
-        self.assertEqual(job(doc)["outputs"], {"ratchet": "${{ steps.prepare.outputs.ratchet }}"})
+        # unmergeable (true or empty) says the head did not merge cleanly into the base.
+        self.assertEqual(job(doc)["outputs"], {"ratchet": "${{ steps.prepare.outputs.ratchet }}",
+                                               "unmergeable": "${{ steps.prepare.outputs.unmergeable }}"})
         # The receipt steps' outputs come from the base commit's verifier, never from pull request code. The route's
         # one output (fast_check_route.py from the merge) only counts when the gates were skipped, and post runs only
         # for a same-repository pull request (resolve's post), whose author can already push to the base.
         self.assertNotIn("outputs.", json.dumps(post["env"]).replace("needs.resolve.outputs.", "")
                          .replace("needs.resolve.outputs.fast_gates", "")
+                         .replace("needs.fast-gates.outputs.unmergeable", "")
                          .replace("steps.status-token.outputs.token", ""))
         self.assertIn("github.run_id", post["env"]["TARGET_URL"])
         self.assertIn("github.token", post["env"]["GH_TOKEN"])
@@ -858,6 +861,75 @@ class WorkflowShape(unittest.TestCase):
             args = (root / "args").read_text().splitlines()
             self.posted_description = next(arg.split("=", 1)[1] for arg in args if arg.startswith("description="))
             return next(arg.split("=", 1)[1] for arg in args if arg.startswith("state="))
+
+    def test_a_merged_closed_or_conflicting_pull_request_posts_no_failure(self):
+        """2026-11-30: fast gates dispatched for #39606, #40725, #40730, #40738 (conflicting with feat-cmux-next) and
+        #69451 (merged mid-run) posted failure, read as base reds. Run 46411223696 (#40725): prepare logged "does not
+        merge cleanly ... merge conflict in scripts/cmux-next/ensure-cef.sh" and exit 1, so GATES=failure. Commit
+        statuses have no neutral: a merged or closed one posts nothing, a conflicting one posts pending, no verdict.
+        A mergeable open pull request whose gates failed still posts failure."""
+        body = step_named(job(workflow(), "post")["steps"], "Post the cmux-next/fast-gates status")["run"]
+
+        def post(gates: str, pr_json_state: str, unmergeable: str, ios: str = "skipped") -> tuple[str | None, str]:
+            with tempfile.TemporaryDirectory(prefix="fast-gates-noverdict-") as tmp:
+                root = Path(tmp)
+                fake = root / "gh"
+                fake.write_text("#!/bin/bash\n"
+                                f'if [[ "$*" == *statuses/* ]]; then printf "%s\\n" "$@" > {root}/args; exit 0; fi\n'
+                                f'[[ "$*" == *pulls/40725* ]] && echo {pr_json_state}\nexit 0\n')
+                fake.chmod(0o755)
+                env = {**os.environ, "PATH": f"{root}:{os.environ['PATH']}", "HEAD_SHA": "a" * 40, "BASE": "b" * 40,
+                       "GATES": gates, "RATCHET": "skipped", "IOS_RUST": ios, "ROUTED_OUT": "false",
+                       "CONTEXT": "cmux-next/fast-gates", "TARGET_URL": "https://example.invalid/run",
+                       "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_STEP_SUMMARY": str(root / "summary"),
+                       "GITHUB_OUTPUT": str(root / "out"), "GH_TOKEN": "job", "PR": "40725", "UNMERGEABLE": unmergeable}
+                done = subprocess.run(["bash", "-c", body], env=env, capture_output=True, text=True, timeout=20)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                if not (root / "args").exists():
+                    return None, (root / "out").read_text()
+                args = (root / "args").read_text().splitlines()
+                state = next(a.split("=", 1)[1] for a in args if a.startswith("state="))
+                return state, next(a.split("=", 1)[1] for a in args if a.startswith("description="))
+
+        # #40725's run: prepare's conflict, the gates job and the iPhone Rust compile both red.
+        state, described = post("failure", "open", "true", ios="failure")
+        self.assertEqual(state, "pending")
+        self.assertIn("not mergeable", described)
+        # #69451: merged while the run ran, its gates red: nothing posted, the run says why.
+        state, out = post("failure", "merged", "")
+        self.assertIsNone(state)
+        self.assertIn("state=none", out)
+        state, _ = post("failure", "closed", "true")
+        self.assertIsNone(state)
+        # A mergeable open pull request whose gates failed: still failure.
+        self.assertEqual(post("failure", "open", "")[0], "failure")
+        # A green one stays green, merged or not.
+        self.assertEqual(post("success", "merged", "")[0], "success")
+
+    def test_prepare_records_a_conflict_for_the_post_job(self):
+        with tempfile.TemporaryDirectory(prefix="fast-gates-conflict-") as tmp:
+            root = Path(tmp)
+            remote, repo = root / "remote", root / "repo"
+            def g(cwd, *args):
+                return subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                                      check=True, capture_output=True, text=True).stdout.strip()
+            subprocess.run(["git", "init", "-q", "-b", "feat-cmux-next", str(remote)], check=True)
+            (remote / "f").write_text("one\n")
+            g(remote, "add", "f"); g(remote, "commit", "-qm", "init")
+            g(remote, "checkout", "-qb", "pr")
+            (remote / "f").write_text("pr\n"); g(remote, "commit", "-qam", "pr")
+            head = g(remote, "rev-parse", "HEAD")
+            g(remote, "update-ref", "refs/pull/40725/head", head)
+            g(remote, "checkout", "-q", "feat-cmux-next")
+            (remote / "f").write_text("base\n"); g(remote, "commit", "-qam", "base")
+            base = g(remote, "rev-parse", "HEAD")
+            subprocess.run(["git", "clone", "-q", str(remote), str(repo)], check=True)
+            out = root / "out"
+            with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                code = load(SCRIPT).main(["prepare", "--event", "workflow_dispatch", "--pr", "40725", "--head", head,
+                                        "--base", base, "--repo", str(repo), "--output", str(out)])
+            self.assertEqual(code, 1)
+            self.assertIn("unmergeable=true", out.read_text())
 
     def test_the_panic_ratchet_job_reruns_the_ratchet_on_the_merge_against_the_tip(self):
         doc = workflow()
