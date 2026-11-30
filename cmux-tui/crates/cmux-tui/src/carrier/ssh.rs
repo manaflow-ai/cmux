@@ -73,11 +73,13 @@ const MESH_PENDING_MAX_WAIT: Duration = Duration::from_secs(2);
 /// grant yet ([`SshRoute::prewarm`]): past a fresh VM's mesh admission.
 pub(super) const PREWARM_FOR: Duration = Duration::from_secs(180);
 /// The first pause between two of a pre-warm's authorizations; each later
-/// one doubles up to [`PREWARM_MAX_PAUSE`], so a rate-limited platform is
-/// not asked harder.
-const PREWARM_PAUSE: Duration = Duration::from_millis(500);
+/// one doubles up to [`PREWARM_MAX_PAUSE`]. Each authorization already asks
+/// a pending mesh again inside its own bound, so this pause paces the asks
+/// after the other retryable answers, a 429 above all: about 9 in
+/// [`PREWARM_FOR`], so a rate-limited platform is not asked harder.
+const PREWARM_PAUSE: Duration = Duration::from_secs(2);
 /// The longest pause between two of a pre-warm's authorizations.
-const PREWARM_MAX_PAUSE: Duration = Duration::from_secs(8);
+const PREWARM_MAX_PAUSE: Duration = Duration::from_secs(30);
 /// The remote command the provider names. sshd runs the key's forced
 /// command instead (cmux-platform `SSH_CARRIER_COMMAND`, the same words), so
 /// these only say what runs there.
