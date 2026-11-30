@@ -1152,10 +1152,15 @@ jobs:
               echo "::warning title=Swift test compile::no fleet verdict ($word${why:+: $why}) at $HEAD_SHA; the landing dispatch reads it again and fails without one" ;;
           esac
 
-  # `cargo clippy --keep-going` on the cmux-tui members the change touches and their dependents, failing only on a
-  # compile error (cmux-tui-clippy-changed.py, the required clippy check's own script and rules, with its base-red
-  # skips), on the warm target the clippy job reads: the pool's warm clippy target, else the shared rust-cache, never
-  # saved here. The lints, the panic ratchet and the frame work contracts stay in that job.
+  # `cargo clippy --keep-going` on the cmux-tui members the change touches and their dependents, failing on a
+  # compile error or on a lint on a line the change adds or edits (cmux-tui-clippy-changed.py --lints-on-changed-lines,
+  # the required clippy check's own script and rules, with its base-red skips), on the warm target the clippy job
+  # reads: the pool's warm clippy target, else the shared rust-cache, never saved here. Lints on lines the change does
+  # not touch are the base's and stay warnings. Leo, 2026-11-29: "a lot of these should be deterministic/should
+  # honestly block changes from going in, like this is lint level shit you would've seen block scompiles and
+  # thereforeshouldnt merge": with the clippy job skipped on feat-cmux-next pull requests, eight (#65983, #66818,
+  # #68807, #68452, #68993, #68105, #68642, #68475) merged lints in their own new lines and `lint (linux)` went red.
+  # The panic ratchet and the frame work contracts stay in that job.
   #
   # On a dispatch it compiles the pull request merged with the current tip (resolve's base, the same merge the gates
   # judge), and post folds its result into cmux-next/fast-gates: the status a merge lands on says the merged tree builds.
@@ -1470,14 +1475,14 @@ jobs:
           # Both passes read the seed marker (the -j1 pass must lint `--workspace` too, or its `-p` resolve rebuilds
           # the seed's dependencies: 135 units at -j1 to the cap, job 141608623019); the step drops it after them.
           export CMUX_CLIPPY_SEED_MARKER_KEEP=1
-          python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base" 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
+          python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base" --lints-on-changed-lines 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
           if [[ $rc -ne 0 && "$CARGO_BUILD_JOBS" -gt 1 ]] && grep -q "the compiler was killed" "$log"; then
             echo "- cmux-tui compile: a rustc was killed at -j$CARGO_BUILD_JOBS after $((SECONDS - start)) s; the rest runs at -j1" >> "$GITHUB_STEP_SUMMARY"
             echo "::notice title=cmux-tui compile::a rustc was killed at -j$CARGO_BUILD_JOBS (memory); running the rest at -j1"
-            CARGO_BUILD_JOBS=1 python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base"; rc=$?
+            CARGO_BUILD_JOBS=1 python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$base" --lints-on-changed-lines; rc=$?
           fi
           if [[ -n "$CLIPPY_SEED_DIR" ]]; then rm -f -- "$CLIPPY_SEED_DIR/.cmux-clippy-workspace-seed"; fi
-          echo "- cmux-tui compile (clippy, compile errors only): $((SECONDS - start)) s, exit $rc" >> "$GITHUB_STEP_SUMMARY"
+          echo "- cmux-tui compile (clippy, compile errors and lints on changed lines): $((SECONDS - start)) s, exit $rc" >> "$GITHUB_STEP_SUMMARY"
           exit $rc
 
       - name: Record this merged tree's green compile
@@ -1834,7 +1839,7 @@ jobs:
           fi
           state=failure
           if [[ "${COMPILE:-}" == failure ]]; then
-            echo "::error title=Rust compile::the pull request merged with $BASE does not compile (compile-rust's log names the first error)"
+            echo "::error title=Rust compile::the pull request merged with $BASE does not compile, or has a clippy lint on a line it adds (compile-rust's log names the first error or each lint)"
           fi
           if [[ "${LOCKS:-}" == failure ]]; then
             echo "::error title=Cargo locks::a Cargo.lock no longer matches its manifests once the pull request merges with $BASE (cargo-locks's log names it; scripts/cmux-next/cargo-locks.py fix)"
