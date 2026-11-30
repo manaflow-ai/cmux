@@ -1,5 +1,6 @@
 public import AppKit
 import CmuxNextWakeups
+import ObjectiveC
 
 /// `perf.drive.scroll`: a MEASUREMENT DRIVER, not a feature. It scrolls whatever is under a point of the key window
 /// at a steady speed for a few seconds, so a probe on a Release NIGHTLY can make a scroll run for `perf.frames` to
@@ -94,10 +95,23 @@ public final class PerfScrollDriver {
         event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.windowNumber))
         event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window.windowNumber))
         guard let scroll = NSEvent(cgEvent: event) else { error = "NSEvent(cgEvent:) returned nil"; return }
-        if scroll.window === window { resolved += 1 }
+        // `NSEvent(cgEvent:)` leaves `window` nil for an event that never went through the window server, whatever
+        // the window fields say, so `locationInWindow` stays in screen coordinates and `sendEvent`'s hit test misses
+        // the chat (fleet run 8b32ae9ce908: ~900 events per leg, 0 in the window). Attach the window the way
+        // Chromium's test event utils do (AttachWindowToCGEvent), only if AppKit still has the ivar.
+        if scroll.window == nil, Self.canAttachWindow { scroll.setValue(window, forKey: "_window") }
+        guard scroll.window === window else {
+            error = "the scroll event did not resolve to the target window"
+            sent += 1
+            return
+        }
+        resolved += 1
         window.sendEvent(scroll)
         sent += 1
     }
+
+    /// Whether NSEvent still has the `_window` ivar that key-value coding sets (else setting it would throw).
+    private static let canAttachWindow = class_getInstanceVariable(NSEvent.self, "_window") != nil
 
     private var report: [String: Any] {
         var report: [String: Any] = [
