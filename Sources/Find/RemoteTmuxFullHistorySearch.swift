@@ -58,9 +58,11 @@ final class RemoteTmuxFullHistorySearch {
         loadRowsReplaced = false
         let outcome = await reseed()
         // The surface now holds a newer seed's rows, so this load's counts describe
-        // history that is gone.
+        // history that is gone. The open search may have run over the load's rows, so
+        // run it again over the ones there now.
         if loadRowsReplaced {
             state = .notLoaded
+            rerunSearch()
             return false
         }
         switch outcome {
