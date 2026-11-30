@@ -46,6 +46,10 @@ pub(super) struct Asker {
     /// The browser profile whose sign-in would be lent.
     #[serde(default = "default_profile")]
     profile: String,
+    /// The agent's browser host session (its `browser.repl.open` name), if
+    /// it has one: an answer hands that session its leases.
+    #[serde(default)]
+    browser_session: Option<String>,
 }
 
 fn default_profile() -> String {
@@ -219,7 +223,55 @@ pub(super) fn answer_as_person(
             json!({"site": lease.site, "tier": lease.tier.as_str(), "expiresAt": lease.expires_at_ms})
         })
         .collect();
-    Ok(json!({"browser_grant": grant, "changed": changed, "leases": leases}))
+    let handed = asker
+        .browser_session
+        .as_deref()
+        .filter(|name| !name.trim().is_empty())
+        .map(|name| hand_leases(mux, name, &leases));
+    Ok(json!({"browser_grant": grant, "changed": changed, "leases": leases, "handed": handed}))
+}
+
+/// Hands the browser host session `name` its live leases, as the person's
+/// side: the daemon proves it with the launch's provider secret
+/// (`browser.repl.leases`, cmux-browser-host host/leases.rs). `{ok: true}`
+/// or why not; no host running is `{ok: false, reason: "no browser host"}`.
+fn hand_leases(mux: &Mux, name: &str, leases: &[Value]) -> Value {
+    let Some(credentials) = mux.browser_host.running_credentials() else {
+        return json!({"ok": false, "reason": "no browser host"});
+    };
+    let socket = crate::browser_host::agent_socket_beside(&credentials.socket);
+    let request = json!({
+        "id": 1,
+        "method": "browser.repl.leases",
+        "params": {"session": name, "leases": leases},
+        "proof": credentials.secret,
+    });
+    match host_call(&socket, &request) {
+        Ok(reply) if reply.get("error").is_none() => json!({"ok": true}),
+        Ok(reply) => json!({"ok": false, "reason": reply["error"]["message"]}),
+        Err(error) => json!({"ok": false, "reason": error.to_string()}),
+    }
+}
+
+/// One line to the host's agent socket and its one-line reply, bounded.
+#[cfg(unix)]
+fn host_call(socket: &std::path::Path, request: &Value) -> std::io::Result<Value> {
+    use std::io::{BufRead, Read, Write};
+    let stream = std::os::unix::net::UnixStream::connect(socket)?;
+    let bound = Some(std::time::Duration::from_secs(5));
+    stream.set_read_timeout(bound)?;
+    stream.set_write_timeout(bound)?;
+    let mut writer = stream.try_clone()?;
+    writeln!(writer, "{request}")?;
+    writer.flush()?;
+    let mut line = String::new();
+    std::io::BufReader::new(stream.take(1 << 20)).read_line(&mut line)?;
+    serde_json::from_str(&line).map_err(std::io::Error::other)
+}
+
+#[cfg(not(unix))]
+fn host_call(_: &std::path::Path, _: &Value) -> std::io::Result<Value> {
+    Err(std::io::Error::other("no browser host on this platform"))
 }
 
 pub(super) fn end_session(params: EndParams) -> anyhow::Result<Value> {
