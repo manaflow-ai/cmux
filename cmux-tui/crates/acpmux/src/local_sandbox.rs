@@ -91,6 +91,10 @@ pub(crate) struct Bound {
     pub(crate) xdg_gh_config_dir: PathBuf,
     /// The chat's other folders (`--add-dir`) and the git folders its folders commit into.
     pub(crate) folders: Vec<PathBuf>,
+    /// The repositories those folders commit into (RFD 0211, Mac item 5): each `.git` entry (a
+    /// folder, or a worktree's `gitdir:` file) and each git folder. Their hooks, config and the
+    /// files that point git at another git folder stay read-only although the folder is writable.
+    pub(crate) git_paths: Vec<PathBuf>,
     /// Settings files and drop-in directories that decide confinement on a later launch.
     pub(crate) policy_files: Vec<PathBuf>,
     /// Claude Code's own API port when it is not one the profile already opens.
@@ -150,6 +154,21 @@ impl Bound {
         for i in 0..policy_parents.len() {
             profile.push_str(&format!("(deny file-write-unlink file-write-create (literal (param \"POLICY_PARENT{i}\")))\n"));
         }
+        // Git's code-running files (RFD 0211, Mac item 5). A planted hook, `core.hooksPath`,
+        // `core.fsmonitor` or alias runs later in the person's own terminal, outside this box.
+        // Anchored to the repositories found at launch, not every `.git` (as `remote-chain.sb`
+        // is), so a local chat can still `git clone` and `git init`. Objects, refs, the index and
+        // logs stay writable: commit and push work. Last, so no write grant above reopens them.
+        for i in 0..self.git_paths.len() {
+            profile.push_str(&format!(
+                "(deny file-write*\n  (literal (param \"GIT{i}\"))\n  (literal (string-append (param \"GIT{i}\") \"/modules\"))\n  (literal (string-append (param \"GIT{i}\") \"/worktrees\"))\n  (regex (string-append \"^\" (param \"GIT_RE{i}\") \"{GIT_CODE_RE}\")))\n"
+            ));
+            // A submodule's or worktree's git folder renamed away and another renamed in would
+            // bring its own hooks and config.
+            profile.push_str(&format!(
+                "(deny file-write-unlink (require-all (vnode-type DIRECTORY) (regex (string-append \"^\" (param \"GIT_RE{i}\") \"/(modules|worktrees)/.+$\"))))\n"
+            ));
+        }
         if let Some(port) = self.api_port {
             profile.push_str(&format!("(allow network-outbound (remote ip \"*:{port}\"))\n"));
         }
@@ -182,8 +201,24 @@ impl Bound {
         for (i, dir) in self.folders.iter().enumerate() {
             param(format!("DIR{i}"), show(dir));
         }
+        for (i, path) in self.git_paths.iter().enumerate() {
+            param(format!("GIT{i}"), show(path));
+            param(format!("GIT_RE{i}"), regex_escape(path));
+        }
         out
     }
+}
+
+/// The files under a git folder that run code or point git at another git folder: its config
+/// (and a worktree's `config.worktree`), its hooks, and a worktree's `commondir` and `gitdir`, at
+/// the top and in each submodule's (`modules/`) and worktree's (`worktrees/`) git folder.
+/// In Seatbelt profile text, after the folder's regex-escaped path: so `\\` is one backslash.
+pub(crate) const GIT_CODE_RE: &str =
+    "(/(modules|worktrees)/.+)?/(config(\\\\.worktree)?|hooks(/.*)?|commondir|gitdir)$";
+
+/// The `.git` a commit in `folder` uses (a folder, or a worktree's `gitdir:` file), as found.
+pub(crate) fn git_entry(folder: &Path) -> Option<PathBuf> {
+    folder.ancestors().map(|d| d.join(".git")).find(|p| p.exists())
 }
 
 /// The `--add-dir` folders of a Claude Code command line.
@@ -208,7 +243,7 @@ pub(crate) fn added_dirs(args: &[String]) -> Vec<PathBuf> {
 /// The git folders a commit in `folder` writes: the repository's `.git` above it, and for a
 /// worktree (a `.git` file) its own git folder and the common one.
 pub(crate) fn git_dirs(folder: &Path) -> Vec<PathBuf> {
-    let Some(dot_git) = folder.ancestors().map(|d| d.join(".git")).find(|p| p.exists()) else {
+    let Some(dot_git) = git_entry(folder) else {
         return Vec::new();
     };
     if dot_git.is_dir() {
@@ -660,9 +695,18 @@ pub(crate) fn bound(args: &[String], cwd: &Path, env: &BTreeMap<String, String>)
         return None;
     }
     let mut folders: Vec<PathBuf> = Vec::new();
+    let mut git_paths: Vec<PathBuf> = Vec::new();
     let added: Vec<PathBuf> = added_dirs(args).iter().map(|d| canonical(&cwd.join(d))).collect();
     for dir in std::iter::once(cwd.clone()).chain(added.iter().cloned()) {
-        for d in std::iter::once(dir.clone()).chain(git_dirs(&dir)) {
+        let gits = git_dirs(&dir);
+        // The `.git` entry itself: canonical parent, never its target (a worktree's file).
+        let entry = git_entry(&dir).map(|e| canonical(e.parent().unwrap_or(Path::new("/"))).join(".git"));
+        for g in entry.into_iter().chain(gits.iter().map(|g| canonical(g))) {
+            if !git_paths.contains(&g) {
+                git_paths.push(g);
+            }
+        }
+        for d in std::iter::once(dir.clone()).chain(gits) {
             let d = canonical(&d);
             // An added folder that is the home or above it is left out, not the whole home.
             if d != cwd
@@ -730,6 +774,7 @@ pub(crate) fn bound(args: &[String], cwd: &Path, env: &BTreeMap<String, String>)
         gh_config_dir,
         xdg_gh_config_dir,
         folders,
+        git_paths,
         policy_files,
         api_port: url.as_deref().and_then(extra_api_port),
     })

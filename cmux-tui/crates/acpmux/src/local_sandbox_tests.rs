@@ -35,6 +35,7 @@ fn sample() -> Bound {
         gh_config_dir: "/Users/a/.config/gh".into(),
         xdg_gh_config_dir: "/Users/a/.config/gh".into(),
         folders: vec!["/Users/a/code/lib".into(), "/Users/a/code/app.git".into()],
+        git_paths: Vec::new(),
         policy_files: Vec::new(),
         api_port: None,
     }
