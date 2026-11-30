@@ -15,6 +15,7 @@ pub mod fc;
 pub mod fleet;
 pub mod forward;
 pub mod host;
+pub mod ingress;
 pub mod jail;
 pub mod ledger;
 pub mod net;
@@ -22,6 +23,7 @@ pub mod ownhost;
 pub mod place;
 pub mod proto;
 pub mod provider;
+pub mod scale;
 pub mod server;
 pub mod vsock;
 

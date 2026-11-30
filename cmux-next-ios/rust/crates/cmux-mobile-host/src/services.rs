@@ -67,6 +67,21 @@ impl Peer {
     }
 }
 
+/// Parse the phone API contract (`phone-api.json`, ~580 KB) on its own thread.
+/// The daemon policy checks every request's fields against it, so the first
+/// request after a start would otherwise parse it inline: a phone's first
+/// keystroke waited 69 ms (debug, idle) to 169 ms (a loaded CI runner) on it.
+/// hostd calls this at start; a request that arrives first waits only for the
+/// parse already under way.
+pub fn warm_contract() -> Option<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("contract-warm".into())
+        .spawn(|| {
+            cmux_mobile_api::contract();
+        })
+        .ok()
+}
+
 /// Serve one incoming channel to completion. With pairing on, only `auth`
 /// is served until the link's phone proved keys the Mac approved; a channel
 /// opened after `auth` waits for it.
@@ -288,6 +303,14 @@ impl Refusal {
 /// hostd refuses this service with `unknown_service`) and say so.
 pub const LINK_PROTOCOL: u32 = 2;
 
+/// The oldest phone link protocol this Mac still serves, sent as `link_min` in `version` once
+/// it is above 1. A reply without the field means "serves every older phone", so at 1 it stays
+/// off the wire and phones that predate it see nothing new. A phone that knows the field reads a
+/// value above its own protocol as "update this iPhone" (cmux-mobile-link-ffi `peer_window`).
+/// Raise it only when a Mac stops serving older phones: that puts `field:version#link_min` on
+/// the wire, and the mobile-link lockstep check then asks for it to be gated.
+pub const LINK_MIN: u32 = 1;
+
 /// The largest message the daemon's acpmux WebSocket sends or takes (acpmux `server/mod.rs`
 /// `WS_MAX_MESSAGE_BYTES`).
 const ACPMUX_MAX_MESSAGE_BYTES: usize = 64 << 20;
@@ -388,7 +411,12 @@ async fn api(config: &ServiceConfig, args: &Value, sender: &ChannelSender) -> Re
 
 /// Response on a version channel, including features enabled on this host.
 pub fn version_reply(config: &ServiceConfig) -> Value {
-    serde_json::json!({
+    version_reply_for(&capabilities(config), LINK_MIN)
+}
+
+/// The `version` reply for a host with `capabilities` that serves phones from `link_min` up.
+fn version_reply_for(capabilities: &[&str], link_min: u32) -> Value {
+    let mut reply = serde_json::json!({
         "hostd": env!("CARGO_PKG_VERSION"),
         // 2: control frames ahead of data, any frame counts as life, the
         // reader never stalls on one full channel, the `version` service.
@@ -396,8 +424,12 @@ pub fn version_reply(config: &ServiceConfig) -> Value {
         // What this host does that a phone may rely on. `removal-v1`: once its owner
         // removes this Mac (4002 `removed`) it stays off until allowed again on the Mac.
         // `browser-stream-v1`: it streams browser tabs (`browser`).
-        "capabilities": capabilities(config),
-    })
+        "capabilities": capabilities,
+    });
+    if link_min > 1 {
+        reply["link_min"] = link_min.into();
+    }
+    reply
 }
 
 async fn version(config: &ServiceConfig, sender: &ChannelSender) -> Result<(), Refusal> {
@@ -1444,7 +1476,8 @@ impl<'a> AcpmuxRelay<'a> {
         text: &str,
     ) -> Upstream {
         let Some((text, dependencies)) = canonicalize_requests(self.target, text, known).await else {
-            return Upstream::Unresolved(serde_json::json!({"jsonrpc":"2.0","id":null,"error":{"code":-32602,"message":"Session exposure could not be resolved"}}).to_string());
+            tracing::warn!("acpmux request refused: its session could not be resolved");
+            return Upstream::Unresolved(unresolved_reply(text));
         };
         let state = self.state();
         if !state.available || dependencies.iter().any(|session| state.blocked.contains(session)) {
@@ -1764,6 +1797,26 @@ async fn current_mode(
         *side = None;
     }
     mode
+}
+
+/// The error a phone gets for a message whose session could not be resolved (a slow or
+/// failed `_acpmux/info`, a mismatched name): one error per request in it, each carrying that
+/// request's own id, so the phone's waiter for it ends at once. An `id: null` error matched no
+/// waiter: a photo's `_acpmux/file_put_begin` sat at "Uploading 0%" and a chat's history load
+/// spun until the phone's own 30 s timeout, then again on every retry.
+fn unresolved_reply(text: &str) -> String {
+    fn error(id: Value) -> Value {
+        serde_json::json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"Session exposure could not be resolved"}})
+    }
+    let ids = |value: &Value| value.get("method").is_some().then(|| value.get("id").cloned()).flatten();
+    match serde_json::from_str::<Value>(text) {
+        Ok(Value::Array(items)) => {
+            let errors = items.iter().filter_map(ids).map(error).collect::<Vec<_>>();
+            if errors.is_empty() { error(Value::Null).to_string() } else { Value::Array(errors).to_string() }
+        }
+        Ok(request) => error(ids(&request).unwrap_or(Value::Null)).to_string(),
+        Err(_) => error(Value::Null).to_string(),
+    }
 }
 
 /// Resolve aliases over a fresh trusted side socket. A fresh request id and
@@ -3677,6 +3730,29 @@ mod tests {
         assert_eq!(listed, host);
     }
 
+    /// `link_min` is additive: at 1 (every phone served) it stays off the wire, so today's reply
+    /// is byte-for-byte what shipped phones read; once raised, a reader that knows only today's
+    /// fields still decodes the reply and a newer one sees the floor.
+    #[test]
+    fn an_old_reader_decodes_version_with_link_min() {
+        #[derive(serde::Deserialize)]
+        struct OldReply {
+            hostd: String,
+            link: u32,
+            capabilities: Vec<String>,
+        }
+        const { assert!(LINK_MIN <= LINK_PROTOCOL) };
+        let today: Value = version_reply_for(&[names::REMOVAL], LINK_MIN);
+        assert_eq!(today.get("link_min").is_some(), LINK_MIN > 1);
+        let raised = version_reply_for(&[names::REMOVAL], 2).to_string();
+        let old: OldReply = serde_json::from_str(&raised).expect("an old reader decodes it");
+        assert_eq!(old.link, LINK_PROTOCOL);
+        assert!(!old.hostd.is_empty());
+        assert_eq!(old.capabilities, vec![names::REMOVAL.to_owned()]);
+        let reply: Value = serde_json::from_str(&raised).unwrap();
+        assert_eq!(reply["link_min"], 2);
+    }
+
     #[test]
     fn upload_names_are_safe() {
         assert_eq!(safe_file_name("photo.jpg"), "photo.jpg");
@@ -3854,6 +3930,35 @@ mod tests {
 #[cfg(test)]
 mod session_exposure_queue_tests {
     use super::*;
+
+    #[test]
+    fn an_unresolved_request_gets_its_own_id_back() {
+        let reply: Value = serde_json::from_str(&unresolved_reply(
+            r#"{"jsonrpc":"2.0","id":"put-1","method":"_acpmux/file_put_begin","params":{"sessionId":"s"}}"#,
+        ))
+        .unwrap();
+        assert_eq!(reply["id"], "put-1");
+        assert_eq!(reply["error"]["code"], -32602);
+    }
+
+    #[test]
+    fn an_unresolved_batch_gets_one_error_per_request() {
+        let reply: Value = serde_json::from_str(&unresolved_reply(
+            r#"[{"jsonrpc":"2.0","id":7,"method":"session/load","params":{"sessionId":"s"}},
+               {"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s"}},
+               {"jsonrpc":"2.0","id":"r","result":{}}]"#,
+        ))
+        .unwrap();
+        let ids: Vec<Value> = reply.as_array().unwrap().iter().map(|e| e["id"].clone()).collect();
+        assert_eq!(ids, vec![serde_json::json!(7)]);
+    }
+
+    #[test]
+    fn an_unreadable_message_still_gets_an_error() {
+        let reply: Value = serde_json::from_str(&unresolved_reply("not json")).unwrap();
+        assert!(reply["id"].is_null());
+        assert_eq!(reply["error"]["code"], -32602);
+    }
 
     const CHAT: &str = "00000000-0000-7000-8000-000000000001";
 
