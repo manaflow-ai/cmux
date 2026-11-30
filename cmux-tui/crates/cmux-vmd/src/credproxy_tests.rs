@@ -32,35 +32,16 @@ fn slot_of_inverts_the_slot_addresses() {
         assert_eq!(slot_of(s.ns_ip().parse().unwrap()), Some(n), "v4 slot {n}");
         assert_eq!(slot_of(s.ns_ip6().parse().unwrap()), Some(n), "v6 slot {n}");
         assert_eq!(slot_of(s.host_ip().parse().unwrap()), None, "host side {n}");
-        assert_eq!(
-            slot_of(s.host_ip6().parse().unwrap()),
-            None,
-            "host side v6 {n}"
-        );
+        assert_eq!(slot_of(s.host_ip6().parse().unwrap()), None, "host side v6 {n}");
     }
     for n in [0u16, 1, 255, crate::net::MAX_SLOT] {
         let s = Slot { n };
         let v4: std::net::Ipv4Addr = s.ns_ip().parse().unwrap();
-        assert_eq!(
-            slot_of(IpAddr::V6(v4.to_ipv6_mapped())),
-            Some(n),
-            "v4-mapped slot {n}"
-        );
+        assert_eq!(slot_of(IpAddr::V6(v4.to_ipv6_mapped())), Some(n), "v4-mapped slot {n}");
         let h: std::net::Ipv4Addr = s.host_ip().parse().unwrap();
-        assert_eq!(
-            slot_of(IpAddr::V6(h.to_ipv6_mapped())),
-            None,
-            "v4-mapped host side {n}"
-        );
+        assert_eq!(slot_of(IpAddr::V6(h.to_ipv6_mapped())), None, "v4-mapped host side {n}");
     }
-    for ip in [
-        "127.0.0.1",
-        "172.16.0.2",
-        "10.200.0.2",
-        "fd00:cafe::2",
-        "::1",
-        "::ffff:127.0.0.1",
-    ] {
+    for ip in ["127.0.0.1", "172.16.0.2", "10.200.0.2", "fd00:cafe::2", "::1", "::ffff:127.0.0.1"] {
         assert_eq!(slot_of(ip.parse().unwrap()), None, "{ip}");
     }
 }
@@ -103,9 +84,7 @@ fn rules_validate() {
 fn plan_adds_the_credential_and_drops_the_guests() {
     let dir = tmpdir("plan");
     let p = Proxy::with_peer_slot(
-        Rules {
-            rules: vec![rule("git", secret(&dir, "s3cret\n"), Some(vec![7]))],
-        },
+        Rules { rules: vec![rule("git", secret(&dir, "s3cret\n"), Some(vec![7]))] },
         |_| Some(7),
     )
     .unwrap();
@@ -115,17 +94,8 @@ fn plan_adds_the_credential_and_drops_the_guests() {
     guest.insert("cookie", "c=1".parse().unwrap());
     guest.insert("host", "evil.example".parse().unwrap());
     guest.insert("accept", "application/json".parse().unwrap());
-    let f = p
-        .plan(
-            "10.201.0.30".parse().unwrap(),
-            "/git/repos/a/b?page=2",
-            &guest,
-        )
-        .unwrap();
-    assert_eq!(
-        f.url.as_str(),
-        "https://api.example.com/v1/repos/a/b?page=2"
-    );
+    let f = p.plan("10.201.0.30".parse().unwrap(), "/git/repos/a/b?page=2", &guest).unwrap();
+    assert_eq!(f.url.as_str(), "https://api.example.com/v1/repos/a/b?page=2");
     assert_eq!(f.headers.get_all("authorization").iter().count(), 1);
     assert_eq!(f.headers["authorization"], "Bearer s3cret");
     assert!(f.headers["authorization"].is_sensitive());
@@ -141,10 +111,7 @@ fn plan_refuses() {
     let s = secret(&dir, "s3cret");
     let p = Proxy::with_peer_slot(
         Rules {
-            rules: vec![
-                rule("git", s, Some(vec![7])),
-                rule("gone", dir.join("missing"), None),
-            ],
+            rules: vec![rule("git", s, Some(vec![7])), rule("gone", dir.join("missing"), None)],
         },
         |ip| slot_of(ip).or(if ip.is_loopback() { Some(9) } else { None }),
     )
@@ -152,16 +119,8 @@ fn plan_refuses() {
     let h = HeaderMap::new();
     let guest7: IpAddr = Slot { n: 7 }.ns_ip().parse().unwrap();
     let cases: &[(IpAddr, &str, StatusCode)] = &[
-        (
-            "192.0.2.1".parse().unwrap(),
-            "/git/x",
-            StatusCode::FORBIDDEN,
-        ),
-        (
-            "127.0.0.1".parse().unwrap(),
-            "/git/x",
-            StatusCode::FORBIDDEN,
-        ),
+        ("192.0.2.1".parse().unwrap(), "/git/x", StatusCode::FORBIDDEN),
+        ("127.0.0.1".parse().unwrap(), "/git/x", StatusCode::FORBIDDEN),
         (guest7, "/nope/x", StatusCode::NOT_FOUND),
         (guest7, "/git/../../etc", StatusCode::BAD_REQUEST),
         (guest7, "/git/a/%2e%2e/b", StatusCode::BAD_REQUEST),
@@ -183,22 +142,14 @@ async fn forwards_end_to_end_without_following_redirects() {
         .route(
             "/api/echo",
             get(|h: HeaderMap| async move {
-                let auth = h
-                    .get("authorization")
-                    .map(|v| v.to_str().unwrap().to_owned());
+                let auth = h.get("authorization").map(|v| v.to_str().unwrap().to_owned());
                 let cookie = h.get("cookie").is_some();
                 axum::Json(serde_json::json!({"auth": auth, "cookie": cookie}))
             }),
         )
         .route(
             "/api/away",
-            get(|| async {
-                (
-                    StatusCode::FOUND,
-                    [("location", "https://elsewhere.example/")],
-                    "",
-                )
-            }),
+            get(|| async { (StatusCode::FOUND, [("location", "https://elsewhere.example/")], "") }),
         );
     let ul = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let uaddr = ul.local_addr().unwrap();
@@ -226,36 +177,19 @@ async fn forwards_end_to_end_without_following_redirects() {
         .json()
         .await
         .unwrap();
-    assert_eq!(
-        got,
-        serde_json::json!({"auth": "Bearer tok-1", "cookie": false})
-    );
+    assert_eq!(got, serde_json::json!({"auth": "Bearer tok-1", "cookie": false}));
 
     // A rotation takes effect on the next request.
     std::fs::write(dir.join("secret"), "tok-2").unwrap();
-    let got: serde_json::Value = c
-        .get(format!("http://{paddr}/svc/echo"))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let got: serde_json::Value =
+        c.get(format!("http://{paddr}/svc/echo")).send().await.unwrap().json().await.unwrap();
     assert_eq!(got["auth"], "Bearer tok-2");
 
-    let away = c
-        .get(format!("http://{paddr}/svc/away"))
-        .send()
-        .await
-        .unwrap();
+    let away = c.get(format!("http://{paddr}/svc/away")).send().await.unwrap();
     assert_eq!(away.status(), StatusCode::FOUND);
     assert_eq!(away.headers()["location"], "https://elsewhere.example/");
 
-    let missing = c
-        .get(format!("http://{paddr}/other/x"))
-        .send()
-        .await
-        .unwrap();
+    let missing = c.get(format!("http://{paddr}/other/x")).send().await.unwrap();
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 }
 
@@ -279,9 +213,7 @@ impl WaitHook for Recorder {
 #[tokio::test]
 async fn a_model_call_is_bracketed_by_the_wait_hook() {
     use axum::routing::post;
-    let rec = Arc::new(Recorder {
-        log: std::sync::Mutex::new(Vec::new()),
-    });
+    let rec = Arc::new(Recorder { log: std::sync::Mutex::new(Vec::new()) });
     let seen = Arc::clone(&rec);
     let upstream = Router::new().route(
         "/api/turn",
@@ -303,45 +235,24 @@ async fn a_model_call_is_bracketed_by_the_wait_hook() {
     let mut git = rule("git", secret(&dir, "k"), None);
     git.upstream = format!("http://{uaddr}/api");
     git.model_wait = false;
-    let proxy = Proxy::with_peer_slot(
-        Rules {
-            rules: vec![model, git],
-        },
-        |_| Some(5),
-    )
-    .unwrap()
-    .with_hook(Arc::clone(&rec) as Arc<dyn WaitHook>);
+    let proxy = Proxy::with_peer_slot(Rules { rules: vec![model, git] }, |_| Some(5))
+        .unwrap()
+        .with_hook(Arc::clone(&rec) as Arc<dyn WaitHook>);
     let pl = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let paddr = pl.local_addr().unwrap();
     tokio::spawn(serve(pl, proxy));
-    let c = cmux_egress::client_builder("cmux_vmd::credproxy::test")
-        .build()
-        .unwrap();
+    let c = cmux_egress::client_builder("cmux_vmd::credproxy::test").build().unwrap();
 
-    let body = c
-        .post(format!("http://{paddr}/model/turn"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(
-        rec.log.lock().unwrap().clone(),
-        ["begin 5", "upstream", "end 5"]
-    );
+    let body = c.post(format!("http://{paddr}/model/turn")).send().await.unwrap();
+    assert_eq!(rec.log.lock().unwrap().clone(), ["begin 5", "upstream", "end 5"]);
     assert_eq!(body.text().await.unwrap(), "reply");
 
     rec.log.lock().unwrap().clear();
-    c.post(format!("http://{paddr}/git/turn"))
-        .send()
-        .await
-        .unwrap();
+    c.post(format!("http://{paddr}/git/turn")).send().await.unwrap();
     assert_eq!(rec.log.lock().unwrap().clone(), ["upstream"]);
 
     rec.log.lock().unwrap().clear();
-    let missing = c
-        .post(format!("http://{paddr}/nope/turn"))
-        .send()
-        .await
-        .unwrap();
+    let missing = c.post(format!("http://{paddr}/nope/turn")).send().await.unwrap();
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
     assert!(rec.log.lock().unwrap().is_empty());
 }

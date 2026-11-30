@@ -57,10 +57,7 @@ fn the_warm_writes_the_persons_setup_before_its_agents_start() {
     assert_eq!(none, warm_home_command(&[]));
     let cmd = warm_home_command_with(
         &[],
-        &[SetupFile {
-            path: ".claude/CLAUDE.md".into(),
-            text: "Use tabs.\n".into(),
-        }],
+        &[SetupFile { path: ".claude/CLAUDE.md".into(), text: "Use tabs.\n".into() }],
     );
     let write = cmd.find(" sh -c ").expect("writes");
     assert!(write < cmd.find("warm-home").unwrap(), "{cmd}");
@@ -70,16 +67,9 @@ fn the_warm_writes_the_persons_setup_before_its_agents_start() {
     // Runs the whole command with the machine home pointed at a temp folder; no cmux-tui
     // there, so the warm itself prints nothing and the command still ends 0.
     let run = cmd.replace("/home/cmux/.claude", &format!("{}/.claude", dir.display()));
-    let ok = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(&run)
-        .status()
-        .unwrap();
+    let ok = std::process::Command::new("sh").arg("-c").arg(&run).status().unwrap();
     assert!(ok.success());
-    assert_eq!(
-        std::fs::read_to_string(dir.join(".claude/CLAUDE.md")).unwrap(),
-        "Use tabs.\n"
-    );
+    assert_eq!(std::fs::read_to_string(dir.join(".claude/CLAUDE.md")).unwrap(), "Use tabs.\n");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -90,15 +80,9 @@ fn a_shape_warm_home_would_refuse_is_left_out_and_quoting_holds() {
         preset: None,
         model: m.map(Into::into),
     };
-    let cmd = warm_home_command(&[
-        s("bad id;rm", None),
-        s("codex", Some("it's")),
-        s("x", Some("a\nb")),
-    ]);
-    assert!(
-        cmd.contains("--shape 'codex:it'\\''s' 2>/dev/null"),
-        "{cmd}"
-    );
+    let cmd =
+        warm_home_command(&[s("bad id;rm", None), s("codex", Some("it's")), s("x", Some("a\nb"))]);
+    assert!(cmd.contains("--shape 'codex:it'\\''s' 2>/dev/null"), "{cmd}");
     assert!(!cmd.contains("bad id") && !cmd.contains("'x"), "{cmd}");
     assert!(enabled(None) && enabled(Some("1")) && !enabled(Some(" Off ")));
 }

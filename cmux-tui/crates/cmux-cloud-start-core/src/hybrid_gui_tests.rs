@@ -2,11 +2,7 @@ use super::*;
 use serde_json::json;
 
 fn pro() -> Account {
-    Account {
-        plan: Some("next_pro".into()),
-        signed_in: true,
-        ..Account::default()
-    }
+    Account { plan: Some("next_pro".into()), signed_in: true, ..Account::default() }
 }
 
 fn catalog() -> Value {
@@ -14,12 +10,7 @@ fn catalog() -> Value {
 }
 
 fn plain() -> Send {
-    Send {
-        account: pro(),
-        folder: true,
-        catalog: Some(catalog()),
-        ..Send::default()
-    }
+    Send { account: pro(), folder: true, catalog: Some(catalog()), ..Send::default() }
 }
 
 #[test]
@@ -40,10 +31,7 @@ fn every_shape_the_move_cannot_carry_skips() {
         (|send| send.environment = true, Skip::Environment),
         (|send| send.folder = false, Skip::NoFolder),
         (|send| send.catalog = None, Skip::NoLocalHarness),
-        (
-            |send| send.account.plan = Some("next_intro".into()),
-            Skip::Plan,
-        ),
+        (|send| send.account.plan = Some("next_intro".into()), Skip::Plan),
     ];
     for (change, skip) in cases {
         let mut send = plain();
@@ -54,19 +42,13 @@ fn every_shape_the_move_cannot_carry_skips() {
     }
     let mut send = plain();
     send.killed = true;
-    assert_eq!(
-        decide(&send).probe,
-        "cloud hybrid gui start: off kill-switch"
-    );
+    assert_eq!(decide(&send).probe, "cloud hybrid gui start: off kill-switch");
 }
 
 #[test]
 fn an_attached_send_runs_its_first_turn_here_whole_only_with_the_attach_flag() {
     let mut send = plain();
-    assert!(
-        !decide(&send).turn_end,
-        "no files: the chat moves between tool calls"
-    );
+    assert!(!decide(&send).turn_end, "no files: the chat moves between tool calls");
     send.attachments = true;
     assert!(!decide(&send).turn_end, "flag off: as before");
     send.attach_on = true;
