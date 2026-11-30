@@ -112,7 +112,7 @@ impl Incoming {
     /// A circuit from the relay or a direct connection (`peer`): the Noise handshake against
     /// the admitted keys, then the service its first record names.
     pub(super) async fn accept(self: Arc<Self>, link: Box<dyn FrameLink>, peer: NetworkPeer) {
-        let keys = PeerKeys(self.allowed.read().unwrap_or_else(|e| e.into_inner()).clone());
+        let keys = PeerKeys { carrier: self.carrier.clone(), proved: Mutex::new(None) };
         let identity = self.carrier.identity();
         let accepted = tokio::time::timeout(
             self.carrier.timings.handshake,
@@ -128,10 +128,9 @@ impl Incoming {
             Err(_) => return,
         };
         // The dialer's key as the handshake proved it (its grant names the key's fingerprint).
-        let from = keys
-            .0
-            .iter()
-            .find(|key| public_key_fingerprint(key) == accepted.grant.device_id)
+        let proved = *keys.proved.lock().unwrap_or_else(|e| e.into_inner());
+        let from = proved
+            .filter(|key| public_key_fingerprint(key) == accepted.grant.device_id)
             .map(|key| base64::engine::general_purpose::STANDARD.encode(key));
         let link = accepted.link;
         // The acpmux listener is reached at once, as before services were named: a circuit with
