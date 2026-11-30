@@ -59,6 +59,8 @@ mod beside;
 #[cfg(unix)]
 mod billing;
 #[cfg(unix)]
+mod breakglass;
+#[cfg(unix)]
 mod caller_browser;
 mod caller_scope;
 mod capability_cache;
@@ -82,7 +84,7 @@ mod chat_pause;
 #[cfg(unix)]
 mod chat_send;
 #[cfg(unix)]
-mod chat_start;
+pub(crate) mod chat_start;
 #[cfg(unix)]
 mod chief;
 mod chief_target;
@@ -241,6 +243,8 @@ mod vm_cleanup;
 mod vm_exec_input;
 #[cfg(unix)]
 mod vm_gcp;
+#[cfg(unix)]
+mod vm_logout;
 #[cfg(unix)]
 mod vm_ready;
 #[cfg(unix)]
@@ -1015,6 +1019,11 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         }
         None => args,
     };
+    // `vm pin`, `vm keep-warm`, `vm stop --all`: a person's break-glass verbs (breakglass.rs).
+    #[cfg(unix)]
+    if let Some(code) = breakglass::run_if_requested(args) {
+        return code;
+    }
     // `vm rm NAME --confirm --wait --with-snapshots`, `vm snapshots [--orphaned]` and
     // `vm snapshot rm ID --confirm`: cleanup in one command (vm_cleanup.rs).
     #[cfg(unix)]
@@ -1203,6 +1212,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| repro::run_if_requested(args))
         .or_else(|| search::run_if_requested(args))
         .or_else(|| migrate::run_if_requested(args))
+        .or_else(|| vm_logout::run_if_requested(args))
         .or_else(|| vm::run_if_requested(args))
         .or_else(|| vnc::run_if_requested(args))
         .or_else(|| cloud_environment::run_if_requested(args))
