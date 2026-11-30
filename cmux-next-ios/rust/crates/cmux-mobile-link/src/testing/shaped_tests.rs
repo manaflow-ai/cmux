@@ -80,6 +80,7 @@ async fn an_idle_radio_holds_the_next_datagram_for_its_wake() {
 async fn a_connected_radio_past_its_inactivity_timer_waits_for_its_slot() {
     let _serial = SERIAL.lock().await;
     let profile = LinkProfile {
+        // struct-literal-ok: the test pins every shaping field; moved out of shaped.rs unchanged
         name: "flat".into(),
         up_kbit: 0,
         down_kbit: 0,
