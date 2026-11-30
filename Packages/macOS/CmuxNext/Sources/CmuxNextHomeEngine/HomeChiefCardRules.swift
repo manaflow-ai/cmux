@@ -230,7 +230,7 @@ nonisolated enum HomeChiefCardRules {
     }
 }
 
-extension HomeChiefModelMenu.WireEntry {
+nonisolated extension HomeChiefModelMenu.WireEntry {
     init(_ entry: HomeChiefModelMenu.Entry) {
         switch entry {
         case .header(let title): self.init(kind: "header", title: title, value: nil, detail: nil)
