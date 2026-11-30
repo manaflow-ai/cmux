@@ -832,6 +832,7 @@ fn saved_endpoint_profiles_serve_cloud_when_https_and_stay_local_on_loopback() {
             base_url,
             models: &["some-model".into()],
             keychain_item: Some(&account),
+            cmux_helper: None,
         });
         std::fs::write(folder.join(format!("{id}.toml")), profile).unwrap();
         let row = list(Some(&d.routes), &d.home, &Bindings::default(), &sources)
@@ -881,6 +882,7 @@ fn a_saved_endpoint_stays_editable_when_a_route_has_the_same_id() {
             base_url: "https://models.example/v1",
             models: &["some-model".into()],
             keychain_item: Some(&account),
+            cmux_helper: None,
         }),
     )
     .unwrap();
