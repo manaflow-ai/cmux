@@ -1718,6 +1718,7 @@ os.replace(path + ".part", path)
       if (prof) await page.evaluate(() => {
         const w = window as unknown as { __ins: string[] };
         w.__ins = [];
+        (window as unknown as { __dbg: string[] }).__dbg = [];
         Error.stackTraceLimit = 300;
         for (const m of ["appendChild", "insertBefore"] as const) {
           const orig = Node.prototype[m] as (...a: unknown[]) => Node;
@@ -1786,6 +1787,7 @@ os.replace(path + ".part", path)
                 // The first task after the chip shows: as soon as a person could press Send.
                 setTimeout(() => {
                   press = performance.now();
+                  (window as unknown as { __dbg?: string[] }).__dbg?.push(`${press.toFixed(1)} PRESS`);
                   document
                     .querySelector<HTMLButtonElement>('.acpmux-composer button.acpmux-send[type="submit"]')
                     ?.click();
@@ -1807,12 +1809,13 @@ os.replace(path + ".part", path)
               clientY: box.top + box.height / 2,
             };
             at = performance.now();
+            (window as unknown as { __dbg?: string[] }).__dbg?.push(`${at.toFixed(1)} DROP`);
             for (const kind of ["dragenter", "dragover", "drop"]) target.dispatchEvent(new DragEvent(kind, init));
             check();
           }),
         { folder: c.folder, type: c.file?.type ?? "", editor: PROMPT, token },
       );
-      if (prof) console.log("INSERTS", JSON.stringify(timed), await page.evaluate(() => (window as unknown as { __ins: string[] }).__ins.join("\n----\n")));
+      if (prof) console.log("INSERTS", JSON.stringify(timed), await page.evaluate(() => (window as unknown as { __ins: string[] }).__ins.map((l) => l.split("\n")[0]).join("\n") + "\n" + (window as unknown as { __dbg: string[] }).__dbg.join("\n")));
       if (prof) { const { profile } = await prof.send("Profiler.stop"); writeFileSync(`/tmp/dropprof-${c.kind.replace(/\W+/g, "_")}-${c.mode}-${run}.cpuprofile`, JSON.stringify({ ...profile, marks: timed })); }
       if (timed.failed) row.problems.push(`run ${run}: ${timed.failed}`);
       if (timed.chip !== undefined) row.chip.push(timed.chip);

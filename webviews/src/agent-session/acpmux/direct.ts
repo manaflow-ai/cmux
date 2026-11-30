@@ -11472,6 +11472,7 @@ export class AcpmuxDirectClient {
   }
 
   private emitNow(connection: string): void {
+    (window as unknown as { __dbg?: string[] }).__dbg?.push(`${performance.now().toFixed(1)} emitNow hold=${Boolean(this.snapshotHold)}`); // DBGDROP
     if (this.closed && !this.replayMode && !(this.fedMode && !this.disposed)) return;
     if (this.snapshotHold) {
       this.snapshotHold.connection = connection;
@@ -12046,6 +12047,7 @@ export class AcpmuxDirectClient {
       delivery: { state: "sending", promptId, sessionId, sentAt: at, ...(steer ? { queued: true } : {}) },
     };
     this.rows.set(rowId, drawn);
+    (window as unknown as { __dbg?: string[] }).__dbg?.push(`${performance.now().toFixed(1)} drawSentAhead emit=${emit} ${new Error().stack?.split("\n").slice(1, 40).filter((l) => !l.includes("node_modules")).map((l) => l.trim().split(" (")[0] + " " + (l.match(/\/([A-Za-z]+\.tsx?):(\d+)/)?.slice(1).join(":") ?? "")).join(" < ")}`); // DBGDROP
     this.aheadDrawn.set(promptId, drawn);
     this.promptRowKeys.set(promptId, rowId);
     this.optimisticPromptRows.set(promptId, rowId);
