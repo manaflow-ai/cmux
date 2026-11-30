@@ -305,6 +305,8 @@ pub async fn connect_ms(url: &str, egress: &crate::egress::Egress, cap: std::tim
     let secure = matches!(parsed.scheme(), "https" | "wss");
     let host = parsed.host_str()?.trim_start_matches('[').trim_end_matches(']').to_owned();
     let port = parsed.port_or_known_default().or(Some(if secure { 443 } else { 80 }))?;
+    // The egress gate (docs/privacy.md) before the connect: this probe is one of its sites.
+    cmux_egress::check(&host, "cmux_mobile_link::peer_relay::connect_ms").ok()?;
     let started = std::time::Instant::now();
     let connect = async {
         let connected = crate::egress::connect_tcp(&host, port, secure, egress).await;
@@ -391,6 +393,7 @@ where
     };
     let candidates: Vec<PeerCandidate<'_>> = offers
         .iter()
+        .copied()
         .zip(peers)
         .filter_map(|(offer, ms)| ms.map(|a_ms| PeerCandidate { offer, a_ms, b_ms: 0 }))
         .collect();
