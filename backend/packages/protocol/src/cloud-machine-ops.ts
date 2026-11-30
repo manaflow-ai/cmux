@@ -103,6 +103,12 @@ export const CloudMachine = Schema.Struct({
   /** When the machine last started running (a start or a bind); null unless it is running. Clients show rate x time running as "about $X so far". */
   running_since: Schema.optionalKey(Schema.NullOr(Millis)),
   /**
+   * Which compute backend serves the machine: a short opaque label cmux sets (for example "own-host"), fixed for
+   * the machine's life. For display and diagnostics only (the journey, support); clients never branch on it. Absent
+   * or null when the server does not say.
+   */
+  provider: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /**
    * Seconds this machine has run in the current usage period (the UTC month that `cloud.plan.get` usage.period_end
    * closes), as the platform's VM-hours meter counts it (cmux-platform domain/Meter.ts: a bound machine's `running`
    * stretches, by the millisecond, the open stretch counted up to the read). Its sum over a team's machines is
