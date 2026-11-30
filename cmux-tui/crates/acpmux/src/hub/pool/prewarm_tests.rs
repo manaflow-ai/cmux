@@ -61,6 +61,34 @@ async fn a_bound_claude_token_is_accepted_and_its_withdrawal_supersedes_the_hint
     }
 }
 
+/// An immediate prewarm (`immediate: true`, sent by `agent-session-prewarm` for a committed Cloud
+/// start) skips `pool.debounce_ms` so the following `agent-session-start` sees the warming entry
+/// instead of missing the pool.
+#[tokio::test]
+async fn immediate_prewarm_skips_pool_debounce() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::store::LocalStore::new(root.path().join("sessions"), 64 * 1024).unwrap();
+    let mut cfg = crate::config::Config::default();
+    cfg.pool.debounce_ms = 5_000;
+    let hub = Hub::new(cfg, Box::new(store));
+    hub.enable_agent_hosts();
+    let started = std::time::Instant::now();
+    let request = PrewarmRequest {
+        harness: Some("nonexistent-harness-for-debounce-test".to_owned()),
+        cwd: Some(root.path().to_path_buf()),
+        wait: true,
+        immediate: true,
+        ..Default::default()
+    };
+    let result = hub.prewarm(request).await;
+    assert!(result.is_err(), "unknown harness should fail immediately without waiting for debounce");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "immediate prewarm waited for debounce_ms: {:?}",
+        started.elapsed()
+    );
+}
+
 /// A `session/new` claim waiting on a warming entry is counted for its key while it waits, and
 /// its arrival wakes a pooled Claude Code's warm call (`start.rs` `warm_claude`), so the claim
 /// never waits on that call's API round trip (run 46309451110: warm `session_new` 7532 ms).

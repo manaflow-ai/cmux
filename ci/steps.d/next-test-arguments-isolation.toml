@@ -10,7 +10,6 @@ title = "Test arguments read no main-actor value"
 about = "check-test-arguments-isolation.py: no @Test(arguments:) that reads a main-actor static or a default-main-actor file-scope value, the Swift 6 'expression is async' compile error of cmux#67167 (the cmux-next.yml checks step of the same name)"
 land_gate = true
 inputs = [
-  "ci/steps.d/next-test-arguments-isolation.toml",
   "Packages/**/Tests/**/*.swift",
   "Packages/**/Package.swift",
   "scripts/cmux-next/check-test-arguments-isolation.py",
