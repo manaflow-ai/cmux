@@ -33,11 +33,14 @@ enum LinkHandlers {
             }
             // A guest's fork of a shared chat: acpmux lands it as a new chat in the person's Cloud, then it opens.
             if let url = URL(string: trimmed), DeepLink.isShareFork(url, linkScheme: services.linkScheme) {
-                let (hud, window) = (services.refusalHUD, services.windows.active?.window)
-                Task { @MainActor in
-                    do { try DeepLinkNavigator(services: services).openLanded(try await ShareForkLanding.land(trimmed, services: services)) } catch { hud.show((error as? ActionFailure)?.message ?? RefusalStrings.linkNotRecognized(text), in: window) }
+                guard let environment = QuitAgents.environment(services) else { throw ActionFailure(message: RefusalStrings.shareForkNotLanded("acpmux")) }
+                let work: ActionWork = Task {
+                    switch await AcpmuxShareForkLanding.land(trimmed, environment: environment) {
+                    case .success(let id): do { try DeepLinkNavigator(services: services).openLanded(id); return nil } catch { return ActionWorkFailure(refusal: .unavailable, reason: (error as? ActionFailure)?.message ?? "\(error)") }
+                    case .failure(let why): return ActionWorkFailure(refusal: .unavailable, reason: RefusalStrings.shareForkNotLanded(why.reason))
+                    }
                 }
-                return
+                return registry.track(work)
             }
             guard let url = URL(string: trimmed), let parsed = DeepLink.read(url, scheme: services.linkScheme) else {
                 throw ActionFailure(message: RefusalStrings.linkNotRecognized(text))
