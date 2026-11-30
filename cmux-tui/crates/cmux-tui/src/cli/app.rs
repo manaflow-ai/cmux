@@ -36,6 +36,7 @@ mod agent_open;
 mod batch;
 mod call;
 mod chat_memory;
+mod chat_page;
 mod chat_perf;
 mod classic;
 mod events;
@@ -224,6 +225,8 @@ pub(super) enum AppCommand {
         params: Value,
         seconds: u64,
     },
+    /// `app chat page`: `agent.chat.page.*`, a chat page's elements, styles or masked picture (app/chat_page.rs).
+    ChatPage(chat_page::Request),
     /// `app mac-screen-replay`: `mac_screen.replay`, then `mac_screen.state` until the replay's
     /// pane has presented its frames (app/mac_screen_replay.rs).
     MacScreenReplay(mac_screen_replay::Replay),
@@ -397,6 +400,9 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
         ("app", Some("web-cas")) => web_cas::parse(rest)?,
         ("app", Some("chat")) if rest.get(1).is_some_and(|verb| verb == "perf") => {
             chat_perf::parse(rest)?
+        }
+        ("app", Some("chat")) if rest.get(1).is_some_and(|verb| verb == "page") => {
+            chat_page::parse(rest)?
         }
         // A recorded screen share played through a Screen Sharing tab with no host peer
         // (`mac_screen.replay`, every build), then its Decode and Present once presented.
@@ -1192,6 +1198,7 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         AppCommand::ChatPerf { params, seconds } => {
             return Ran::Done(chat_perf::run(global, stream, params, seconds));
         }
+        AppCommand::ChatPage(request) => return Ran::Done(chat_page::run(global, stream, request)),
         AppCommand::MacScreenReplay(replay) => {
             return Ran::Done(mac_screen_replay::run(global, stream, replay));
         }
@@ -1356,6 +1363,7 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
                 skew::annotate(stream, method, &mut error);
             }
             settings::explain_refusal(method, &params, &mut error);
+            chat_page::explain_chat_tab(method, &mut error);
             if refused_before_running(&error) {
                 report.succeeded();
             } else {
