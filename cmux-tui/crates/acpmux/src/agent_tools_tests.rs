@@ -294,7 +294,7 @@ fn the_agent_server_takes_a_leftover_entrys_name() {
         name: name.to_owned(),
         command: "acpmux".into(),
         args: vec!["acpmux-mcp".into()],
-        env: vec![],
+        ..Default::default()
     };
     let tools = super::AgentTools {
         servers: vec![server(ours), server("cmux-forum")],
@@ -1557,8 +1557,7 @@ fn an_unrelated_legacy_named_server_has_an_independent_off_switch() {
     let server = |name: &str, command: &str| super::McpServer {
         name: name.into(),
         command: command.into(),
-        args: vec![],
-        env: vec![],
+        ..Default::default()
     };
     let tools = super::AgentTools {
         servers: vec![server("cmux-agent", "cmux"), server("acpmux", "node")],
