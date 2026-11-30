@@ -20,7 +20,7 @@ pub(super) fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": "watch_add",
-            "description": "Wake a chat once, with one message, when one of these sessions ends a turn, asks permission or closes, so you need not poll. Or, with at or every and a prompt (no sessions), at a time. Watches and owed wakes survive restarts. Returns the watch id.",
+            "description": "Wake a chat once, with one message, when one of these sessions ends a turn, asks permission or closes, so you need not poll; or, with at or every and a prompt (no sessions), at a time. Survives restarts. Returns the watch id.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -28,7 +28,7 @@ pub(super) fn tools() -> Vec<Value> {
                     "to": {"type": "string", "description": "The session to wake (default: this chat)."},
                     "until": {"type": "array", "items": {"type": "string", "enum": ["ready", "permission", "done", "closed"]}, "description": "States that wake it (default ready and permission)."},
                     "match": {"type": "string", "description": "Only a turn whose transcript has this text (e.g. BLOCKER) wakes it; never one that ended before the watch."},
-                    "matchIn": {"type": "string", "enum": ["turn", "reply", "replyStart"], "description": "turn (default): any reply text; reply: only the final reply, after its last tool call; replyStart: the final reply begins with it."},
+                    "matchIn": {"type": "string", "enum": ["turn", "reply", "replyStart"], "description": "turn (default): any reply text; reply: the final reply only; replyStart: the final reply begins with it."},
                     "at": {"type": "string", "description": "Wake at this time: RFC 3339 or +30m. With every, the first fire."},
                     "every": {"type": "string", "description": "Wake every period, such as 30m or 1d."},
                     "end": {"type": "string", "description": "With every: stop after this time."},
