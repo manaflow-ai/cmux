@@ -131,7 +131,8 @@ function serveCached(env: Env, scope: IceScope, ctx: ExecutionContext): IceAnswe
  * request, so an isolate miss reads it there instead of a round trip to the one shared Durable Object. */
 const coloCacheOn = (env: Env) => env.ICE_COLO_CACHE === "on"
 
-/** The colo cache's key: a synthetic URL never served, named by a hash of the scope key (no key id in it). */
+/** The colo cache's key: a synthetic URL never served or routed, named by a hash of the scope key (no key id in it). The
+ * Cache API refuses `private`, so the entry is plain `max-age`; only this Worker can read its own colo cache. */
 const coloUrl = async (key: string) => {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key))
   return `https://ice-colo-cache.invalid/${base64url(digest)}`
@@ -159,7 +160,7 @@ async function writeColo(scope: IceScope, entry: CachedIce): Promise<void> {
   if (!cache || seconds <= 0) return
   try {
     await cache.put(await coloUrl(scope.key), new Response(JSON.stringify(entry), {
-      headers: { "content-type": "application/json", "cache-control": `private, max-age=${seconds}` }
+      headers: { "content-type": "application/json", "cache-control": `max-age=${seconds}` }
     }))
   } catch {
     console.log(JSON.stringify({ msg: "TURN colo cache write failed" }))
