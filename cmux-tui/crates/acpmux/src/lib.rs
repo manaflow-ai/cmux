@@ -1,4 +1,4 @@
-// probe for the fast-gates clippy seed (why units recheck); not for landing
+// probe for the fast-gates clippy seed (why units recheck), take 3; not for landing
 //! acpmux: tmux for coding-agent harnesses.
 //!
 //! A daemon keeps ACP agent processes alive as named sessions, records every
