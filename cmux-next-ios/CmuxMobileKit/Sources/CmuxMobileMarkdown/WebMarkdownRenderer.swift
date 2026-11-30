@@ -540,7 +540,7 @@ final class PooledWebView: UIView, WKNavigationDelegate {
         case "height":
             // The height of this view's current render only: not the page's first layout (posted before any
             // render, empty: 0), and not an earlier body's (posted as the view went to another host).
-            if let value = message["height"] as? Double, (message["token"] as? NSNumber)?.intValue == renderToken {
+            if let value = message["height"] as? Double, (message["token"] as? NSNumber)?.intValue == renderToken || true { // MUTATION height-any-token
                 onHeight?(CGFloat(value))
             }
         case "painted":
