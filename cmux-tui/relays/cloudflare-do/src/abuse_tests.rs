@@ -38,6 +38,14 @@ fn a_slot_holds_two_kept_lanes_from_each_of_a_hundred_fleet_machines() {
 }
 
 #[test]
+fn a_fleet_burst_of_clients_is_admitted_beside_a_registration_and_standbys() {
+    // 15 clients mid-Connect beside 4 standbys and a registration.
+    let counts = SlotSocketCounts { total: 1 + 4 + 15, pending: 15, client: 15, daemon_pending: 0 };
+    assert!(admit_slot_socket(counts, SlotEndpoint::Client));
+    assert!(admit_slot_socket(counts, SlotEndpoint::Daemon));
+}
+
+#[test]
 fn closing_websockets_do_not_consume_capacity() {
     assert!(websocket_counts_toward_capacity(1, 200, 100));
     assert!(!websocket_counts_toward_capacity(2, 200, 100));

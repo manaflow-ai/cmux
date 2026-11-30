@@ -819,6 +819,7 @@ async fn an_unknown_recipient_refusal_names_the_fields_the_hub_was_asked_by() {
 
 /// A send relay in `dir` (`sendRelay`): its listing names `listed` on `far-host`, and its send
 /// keeps each message in `sent-N.txt` (its target first) and exits `exit`.
+#[cfg(unix)]
 fn broker(dir: &std::path::Path, listed: &[&str], exit: i32) -> crate::config::SendRelay {
     use std::os::unix::fs::PermissionsExt as _;
     let rows: Vec<Value> = listed
@@ -844,6 +845,7 @@ fn broker(dir: &std::path::Path, listed: &[&str], exit: i32) -> crate::config::S
 }
 
 /// The messages the broker in `dir` was handed, in order.
+#[cfg(unix)]
 fn broker_sent(dir: &std::path::Path) -> Vec<String> {
     let mut sent: Vec<_> = std::fs::read_dir(dir)
         .unwrap()
@@ -856,6 +858,7 @@ fn broker_sent(dir: &std::path::Path) -> Vec<String> {
 
 /// Three kept sends whose target the hub answers 404 for on every attempt: the hub is
 /// reachable but has forgotten the target. How many fail, with `relay` as the send relay.
+#[cfg(unix)]
 async fn three_sends_the_hub_forgot(
     relay: Option<crate::config::SendRelay>,
     home: &std::path::Path,
@@ -889,6 +892,7 @@ async fn three_sends_the_hub_forgot(
 /// on every attempt and bounced, while `lane-gh send` through the broker delivered. The outbox
 /// now hands such a delivery to the relay: 3 of 3 bounced before, 0 of 3 after, each delivered
 /// once with its whole text.
+#[cfg(unix)]
 #[tokio::test(start_paused = true)]
 async fn a_name_only_the_relay_lists_is_handed_to_it_not_bounced() {
     let before = tempfile::tempdir().unwrap();
@@ -904,6 +908,7 @@ async fn a_name_only_the_relay_lists_is_handed_to_it_not_bounced() {
 
 /// A name the relay does not list either (a typo) waits out its attempts and fails as before:
 /// the relay is never handed a message for a session nobody lists.
+#[cfg(unix)]
 #[tokio::test(start_paused = true)]
 async fn a_name_nobody_lists_still_fails_and_the_relay_is_not_asked() {
     let home = tempfile::tempdir().unwrap();
@@ -914,6 +919,7 @@ async fn a_name_nobody_lists_still_fails_and_the_relay_is_not_asked() {
 
 /// A relay that refuses it sent nothing: the hub's path goes on (and here fails), the mark is
 /// cleared, and the reason says the relay refused it too.
+#[cfg(unix)]
 #[tokio::test(start_paused = true)]
 async fn a_relay_that_refuses_leaves_the_hubs_path() {
     let home = tempfile::tempdir().unwrap();
