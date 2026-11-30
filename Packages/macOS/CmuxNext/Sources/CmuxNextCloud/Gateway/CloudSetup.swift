@@ -314,10 +314,14 @@ public final class CloudSetup {
 
     /// Live owner-only status for `agent` (`claude`, `gemini`, `antigravity`) on candidate Cloud machines.
     public func readyMachineLogins(agent: String, machine: String? = nil, environment: String? = nil, name: String? = nil) async -> [String] {
-        let reader: (@MainActor (String) async -> Bool)? = agent == "claude"
-            ? (readClaudeMachineLogin ?? readMachineLogin.map { r in { @MainActor id in await r(id, "claude") } })
-            : readMachineLogin.map { r in { @MainActor id in await r(id, agent) } }
-        guard let reader else { return [] }
+        let reader: @MainActor (String) async -> Bool
+        if agent == "claude", let readClaude = readClaudeMachineLogin {
+            reader = readClaude
+        } else if let readAny = readMachineLogin {
+            reader = { @MainActor id in await readAny(id, agent) }
+        } else {
+            return []
+        }
         let scope = accountScope?()
         await loadCloudMachines?()
         guard !Task.isCancelled, scope == accountScope?() else { return [] }
