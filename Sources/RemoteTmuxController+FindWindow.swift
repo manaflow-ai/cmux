@@ -65,8 +65,10 @@ extension RemoteTmuxController {
         return await reader.read(paneId: candidate.paneId, budget: budget)
     }
 
-    /// Identifies a tmux server: pane ids are unique only within one.
+    /// Identifies a tmux server: pane ids are unique only within one. This is the endpoint
+    /// key the controller files mirrors and transports under, so two servers on one host
+    /// (`tmux -L alpha`, `tmux -L beta`) stay apart.
     static func findWindowHostKey(_ host: RemoteTmuxHost) -> String {
-        "\(host.destination):\(host.port.map(String.init) ?? "")"
+        host.connectionHash
     }
 }
