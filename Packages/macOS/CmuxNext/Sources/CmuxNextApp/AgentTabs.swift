@@ -156,7 +156,7 @@ final class AgentTabStore {
     var daemonListing: @MainActor (TabModel) -> DaemonService? = { _ in nil }
     /// This Mac's name for other Macs that show its tabs ("This chat runs on <name>"): ≤255 bytes, no control characters.
     var localHostName: String? {
-        didSet { localHostName = localHostName.flatMap(Self.displayName) }
+        didSet { localHostName = localHostName.flatMap(AgentMachineDisplayName.clean) }
     }
     /// Reads this Mac's `install:<id>` (AppServices: the Cloud device id), on need.
     var resolveLocalHost: @MainActor () -> String? = { nil }
