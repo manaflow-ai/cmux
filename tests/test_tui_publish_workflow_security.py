@@ -1354,7 +1354,9 @@ def test_package_jobs_use_one_optional_checkout_ref_input() -> None:
         assert len(checkouts) in (1, 2), job_name
         primary = checkouts[0]
         assert primary["name"] == "Checkout caller or requested ref"
-        assert "if" not in primary, job_name
+        # On an owned label the checkout follows a mirror-checkout step and runs only when the
+        # mirror did not serve the tree (test_owned_label_checkouts_use_mirror); nothing else gates it.
+        assert primary.get("if") in (None, "steps.mirror-1.outputs.served != 'true'"), job_name
         if len(checkouts) == 2:
             # A failed fetch may retry once, at the same ref, and a failed retry
             # must fail the job rather than allowing a partial checkout to build.
@@ -1584,8 +1586,8 @@ def test_branch_push_build_cancels_only_its_own_branch_older_build() -> None:
     assert render(concurrency["group"], "push", "refs/heads/fix/a") != render(concurrency["group"], "push", "refs/heads/fix/b")
     kept = ["refs/heads/main", "refs/heads/feat-cmux-next", "refs/heads/nightly-next", "refs/heads/release-next",
             "refs/heads/feat-cmux-next-ios", "refs/heads/next-batch/1", "refs/heads/rc/1.2", "refs/heads/cmux-tui-pin-aa"]
-    # A first-attempt trunk push shares the feat-push group, unless it changes the daemon
-    # capabilities file: that push builds its own tree in its own per-run group.
+    # A first-attempt trunk push shares the feat-push group, a daemon-capabilities change too:
+    # #67968 reverted #66889's own-tree group for that file.
     def render_push(commits: list[dict[str, list[str]]], attempt: int = 1) -> str:
         return _evaluate_branch_expression(concurrency["group"], {"github": {
             "event_name": "push", "ref": "refs/heads/feat-cmux-next", "run_id": "7", "run_attempt": attempt,
@@ -1594,8 +1596,8 @@ def test_branch_push_build_cancels_only_its_own_branch_older_build() -> None:
     capabilities = "plans/cmux-next/daemon-capabilities.json"
     assert render_push(plain) == "cmux-tui-build-feat-push"
     assert render_push(plain, 2) == "cmux-tui-build-" + "k" * 12 + "-7"
-    assert render_push([{"modified": [capabilities], "added": []}]) == "cmux-tui-build-" + "k" * 12 + "-7"
-    assert render_push(plain + [{"modified": [], "added": [capabilities]}]) == "cmux-tui-build-" + "k" * 12 + "-7"
+    assert render_push([{"modified": [capabilities], "added": []}]) == "cmux-tui-build-feat-push"
+    assert render_push(plain + [{"modified": [], "added": [capabilities]}]) == "cmux-tui-build-feat-push"
     for event_name, ref in [(event, ref) for ref in kept for event in ("push", "workflow_dispatch")]:
         assert render(concurrency["group"], event_name, ref) == "cmux-tui-build-" + "k" * 12 + "-7", (event_name, ref)
         assert render(concurrency["cancel-in-progress"], event_name, ref) == "False", (event_name, ref)
@@ -1680,7 +1682,8 @@ def test_daemon_gate_tests_only_the_newest_published_feat_tree() -> None:
     # output, so publish-tree-tested acts on no key.
     daemon = workflow_job(workflow("cmux-tui-artifacts.yml"), "cmux-next-daemon-tests")
     assert 'if [[ "$REF" == refs/heads/feat-cmux-next && "$RUN_ATTEMPT" == 1 ]]' in daemon
-    assert "git fetch --quiet --no-tags --depth=1 origin refs/heads/feat-cmux-next" in daemon
+    # #62625: every workflow git fetch skips submodule pins.
+    assert "git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin refs/heads/feat-cmux-next" in daemon
     assert 'scripts/cmux-next/pin-cmux-tui.sh key --rev FETCH_HEAD' in daemon
     assert '"$head_sha" != "$SHA"' in daemon and '"$head_key" != "$KEY"' in daemon
     assert "https://files.cmux.com/cmux-tui/tree/$head_key/completion.json" in daemon
@@ -1747,14 +1750,15 @@ def test_cmux_next_daemon_tests_take_linux_and_the_mac_shadow_never_the_promote_
     jobs = document["jobs"]
     daemon_cells = workflow_jobs.runs_on_cells(jobs["cmux-next-daemon-tests"])
     # #65532: the nightly refs run on a whole one-job GCP VM (cmux-gcp-nightly-jit-x64), not a 14 GiB pool
-    # slot; the rest follow the Linux overflow switch (tests/test_cmux_tui_daemon_tests_gate.py routes every
-    # context); still never the promote pool.
+    # slot; the rest take cmux-linux (#64476 removed the Linux overflow switch, #66718 dropped its last
+    # reads here); still never the promote pool.
     assert daemon_cells == [
         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
         "(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || "
         "github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || "
-        "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
+        "'cmux-linux' }}"
     ], daemon_cells
+    assert "CI_OVERFLOW_LINUX" not in daemon_cells[0], daemon_cells
     assert "PROMOTE" not in daemon_cells[0], daemon_cells
     assert "cmux-next-daemon-macos-shadow" not in jobs
     shadow_doc = yaml.load(workflow("cmux-next-daemon-macos-shadow.yml"), Loader=yaml.BaseLoader)
