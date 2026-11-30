@@ -91,6 +91,31 @@ seconds_to_reset() {
   echo "$left"
 }
 
+# A failure that names no limit while the call's own budget reads 0 is the limit: gh hides some
+# refusals behind its own words (run 46240257631, 2026-11-29 08:14Z: `gh release view nightly-next`
+# said "release not found" for a release that exists, with core at 0, and failed the day's only
+# prune). Reads only (a graphql query is POSTed, so it is left out); the core budget. Reading /rate_limit is free.
+budget_reads_exhausted() {
+  local bucket=core
+  # An error that names its HTTP status already says what GitHub answered.
+  ! grep -qE 'HTTP [0-9]{3}' "$work/err" "$work/out" || return 1
+  # Reads only: a write whose error names no status may have landed, and is never asked again here.
+  case "${2:-}" in
+    view | list | status | checks | diff) ;;
+    *)
+      [ "${1:-}" = api ] || return 1
+      local arg
+      for arg in "$@"; do
+        case "$arg" in
+          -X | --method | --method=* | -X?* | -f | -F | --field | --field=* | --raw-field | --raw-field=* | --input | --input=*) return 1 ;;
+        esac
+      done
+      [ "${2:-}" != graphql ] || return 1 ;;
+  esac
+  [ "${1:-}" = api ] && [ "${2:-}" = graphql ] && bucket=graphql
+  [ "$("$REAL_GH" api rate_limit --jq ".resources.$bucket.remaining" 2>/dev/null)" = 0 ]
+}
+
 # Seconds until the core budget resets, for --reserve.
 seconds_to_reset_core() {
   local now reset
@@ -325,12 +350,15 @@ while [ "$try" -le "$attempts" ]; do
       try=$((try + 1))
       continue
     fi
-    grep -qE "$unsent" "$work/err" || break
-    want=$((15 << (try - 1)))
-    [ "$want" -le 120 ] || want=120
-    wait_for_budget "$want" "gh ${1:-} ${2:-} did not reach GitHub ($(grep -oE "$unsent" "$work/err" | head -n 1), try $try of $attempts)" "before trying again" || break
-    try=$((try + 1))
-    continue
+    if grep -qE "$unsent" "$work/err"; then
+      want=$((15 << (try - 1)))
+      [ "$want" -le 120 ] || want=120
+      wait_for_budget "$want" "gh ${1:-} ${2:-} did not reach GitHub ($(grep -oE "$unsent" "$work/err" | head -n 1), try $try of $attempts)" "before trying again" || break
+      try=$((try + 1))
+      continue
+    fi
+    budget_reads_exhausted "$@" || break
+    log_wait "gh ${1:-} ${2:-} failed naming no HTTP status while its budget reads 0 (try $try of $attempts): taken as the rate limit"
   fi
   # A spare token with its own limit (GH_TOKEN_SPARE, the cmux-bot App's, then each of
   # GH_TOKEN_SPARES) takes the next try at once, before any wait: every workflow's github.token

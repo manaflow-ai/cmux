@@ -127,6 +127,11 @@ jobs:
             !/cmux-next-ios/verify/
           persist-credentials: false
 
+      # Run 46240257631 (2026-11-29 08:14Z) went red on `release not found` from `gh release view nightly-next`
+      # while the installation's core budget read 0: one refused read failed the day's only prune.
+      - name: Make gh wait out a rate limit
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/gh_budget_wait.sh" --install --job-minutes 60
+
       - name: Trunk commits, pins and windows
         env:
           GH_TOKEN: ${{ github.token }}

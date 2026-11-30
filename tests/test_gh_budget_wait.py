@@ -409,6 +409,34 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(h.gh("workflow", "run", "x.yml").returncode, 1)
         self.assertEqual(h.calls(), ["call workflow run x.yml"])
 
+    def test_a_failure_naming_no_status_while_core_reads_zero_waits_as_a_rate_limit(self) -> None:
+        # Run 46240257631 (2026-11-29 08:14Z): `gh release view nightly-next` said "release not found"
+        # for a release that exists, with the core budget at 0, and failed the day's only prune.
+        h = self.harness(refusals=1, FAKE_ERROR="release not found", CORE_LEFT="0", GH_BUDGET_WAIT_MAX_SECONDS="1")
+        result = h.gh("release", "view", "nightly-next")
+        self.assertEqual(result.returncode, 0, result)
+        self.assertEqual(result.stdout, "ok release view nightly-next\n")
+        self.assertIn("taken as the rate limit", result.stderr)
+        self.assertEqual(h.calls(), ["call release view nightly-next", "rate_limit", "rate_limit",
+                                     "call release view nightly-next"])
+        self.assertEqual(h.waited(), 1)
+
+    def test_a_failure_naming_no_status_with_budget_left_fails_at_once(self) -> None:
+        h = self.harness(refusals=1, FAKE_ERROR="release not found", CORE_LEFT="4000")
+        self.assertNotEqual(h.gh("release", "view", "nope").returncode, 0)
+        self.assertEqual(h.calls(), ["call release view nope", "rate_limit"])
+
+    def test_a_write_naming_no_status_is_never_asked_again(self) -> None:
+        h = self.harness(refusals=2, FAKE_ERROR="something went wrong", CORE_LEFT="0")
+        self.assertNotEqual(h.gh("release", "upload", "v1", "a.dmg").returncode, 0)
+        self.assertNotEqual(h.gh("api", "-X", "PATCH", "repos/o/r").returncode, 0)
+        self.assertEqual(h.calls(), ["call release upload v1 a.dmg", "call api -X PATCH repos/o/r"])
+
+    def test_a_failure_naming_its_status_reads_no_budget(self) -> None:
+        h = self.harness(refusals=1, FAKE_ERROR="gh: Not Found (HTTP 404)", CORE_LEFT="0")
+        self.assertNotEqual(h.gh("api", "repos/o/r/x").returncode, 0)
+        self.assertEqual(h.calls(), ["call api repos/o/r/x"])
+
     def test_another_failure_is_not_retried(self) -> None:
         h = self.harness(FAKE_FAIL="HTTP 404: Not Found")
         result = h.gh("api", "repos/o/r/releases/tags/v9")
