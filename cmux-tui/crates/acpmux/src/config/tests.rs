@@ -599,3 +599,20 @@ fn config_set_refuses_what_any_start_check_refuses() {
     cfg.peers.insert("workstation".into(), peer);
     cfg.set("session.memory_mb", "8192").unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn a_state_ancestor_owned_by_an_unmapped_user_namespace_owner_is_trusted_only_when_not_shared_writable()
+ {
+    use super::ancestor_owner_trusted;
+    let me = 1001;
+    // `/home` as an agent sandbox's user namespace shows it: host root reads as the overflow uid.
+    assert!(ancestor_owner_trusted(me, 65534, 0o040755));
+    assert!(ancestor_owner_trusted(me, 0, 0o040755));
+    assert!(ancestor_owner_trusted(me, me, 0o040700));
+    // An overflow owner whose entry others may write could swap a child: refused, sticky or not.
+    assert!(!ancestor_owner_trusted(me, 65534, 0o040775));
+    assert!(!ancestor_owner_trusted(me, 65534, 0o041777));
+    // Any other account stays refused.
+    assert!(!ancestor_owner_trusted(me, 1002, 0o040755));
+}
