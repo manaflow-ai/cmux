@@ -44,15 +44,36 @@ extension CloudDaemon {
     /// Carries this Mac's own gh login to machine `id` (Leo, 2026-11-25: "Convienient beats all. Just make good
     /// ui for it so people flow."). Bounded by `deadline`: a start never waits on it longer.
     /// nil, with nothing sent, when `on` is false (`cloud.useMyGitHubLogin` off).
+    ///
+    /// With `CMUX_GITHUB_LOGIN_SYNC=1` (RFD 0241, flagged off) the bundled cmux decides instead
+    /// (`sync-github-login`): carry, replace, forget or leave it, by what this Mac's gh says and what it
+    /// last carried there; with `on` false it removes a login it carried. Its `state` goes to the log.
     public func carryGitHubLogin(_ id: String, if on: Bool, deadline: Duration = .seconds(25)) async -> GitHubLoginCarry? {
-        on ? await carryGitHubLogin(id, deadline: deadline) : nil
+        if ProcessInfo.processInfo.environment["CMUX_GITHUB_LOGIN_SYNC"] == "1" {
+            return await carryGitHubLogin(id, fields: ["op": "sync-github-login", "setting": on ? "on" : "off"], deadline: deadline)
+        }
+        return on ? await carryGitHubLogin(id, fields: ["op": "use-github-login"], deadline: deadline) : nil
     }
 
-    private func carryGitHubLogin(_ id: String, deadline: Duration) async -> GitHubLoginCarry {
+    private func carryGitHubLogin(_ id: String, fields: [String: any Sendable], deadline: Duration) async -> GitHubLoginCarry? {
         let answer: [String: Any]
-        do { answer = try await sealedLine(id, ["op": "use-github-login"], deadline: deadline) } catch {
+        do { answer = try await sealedLine(id, fields, deadline: deadline) } catch {
             gitHubCarryLogger.warning("carryGitHubLogin(\(id, privacy: .public)): failed (transport: \(String(describing: error), privacy: .public))")
             return .failed(code: "transport")
+        }
+        if let state = answer["state"] as? String {
+            gitHubCarryLogger.info("carryGitHubLogin(\(id, privacy: .public)): state \(state, privacy: .public)")
+        }
+        if answer["ok"] as? Bool == true, let action = answer["action"] as? String {
+            switch (action, answer["state"] as? String) {
+            case ("forget", _): return .forgotten
+            // `unverified`: this Mac could not check now, and what was carried stays there.
+            case ("none", "synced"), ("carry", _): return .carried(login: answer["login"] as? String)
+            case ("none", "unverified") where answer["login"] is String: return .carried(login: answer["login"] as? String)
+            case ("none", "no_gh_login"): return .noLogin
+            case ("none", "off"), ("none", "policy_off"): return nil
+            case let (_, state): return .failed(code: state ?? "transport")
+            }
         }
         if answer["ok"] as? Bool == true {
             let login = answer["login"] as? String
