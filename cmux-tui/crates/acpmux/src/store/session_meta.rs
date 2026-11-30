@@ -184,7 +184,10 @@ pub struct SessionMeta {
     /// (never pooled). Sent as `startPool` for goal `cloud-instant-start`. Never stored.
     #[serde(skip)]
     pub start_pool: Option<&'static str>,
-    /// Why an `unshaped` start missed the pool (`lifecycle.rs` `failed`), unstored `startPoolWhy`.
+    /// For an `unshaped` start, the pool rules it failed, comma-joined (`lifecycle.rs` `failed`):
+    /// `not_person`, `session_env`, `route`, ...; for a `cold` one, which way its claim missed
+    /// (`pool_claim` `missed`: `no_entry`, `key_changed,machine`, `secrets_changed`, ...).
+    /// The answer carries it (`startPoolWhy`). Never stored.
     #[serde(skip)]
     pub start_pool_why: Option<String>,
     #[serde(default)]
