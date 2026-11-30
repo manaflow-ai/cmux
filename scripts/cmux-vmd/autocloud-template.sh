@@ -4,7 +4,8 @@
 # Run it on a cmux-vmd host (root via sudo, curl, jq), with the daemon listening:
 #   bash scripts/cmux-vmd/autocloud-template.sh            # or: ssh HOST 'bash -s' < scripts/cmux-vmd/autocloud-template.sh
 # Env: VMD (http://127.0.0.1:7070), TOKEN_FILE (/etc/cmux-vmd/token), IMAGE (autocloud), VCPUS (2), MEM_MIB (4096),
-#      TEMPLATES (the names the snapshot is set as; default "autocloud autocloud@2x4096").
+#      TEMPLATES (the names the snapshot is set as; default "autocloud autocloud@2x4096"),
+#      LOCK (images/cmux-vm/inputs.lock.json beside this script; set it when the script comes on stdin).
 #
 # It boots one machine from the image, makes it hold what cmux-host's first bind needs (`bind_now` in
 # cmux-tui/crates/cmux-host/src/cloud/role.rs), checks each of those steps in the guest, snapshots it and points
@@ -18,6 +19,8 @@
 #   Noise key    the session host runs with no identity on disk and no /etc/cmux/daemon-layout: each clone's
 #                session host mints its own at bind (bake.ts parkCommand and snapshotReadyCommand)
 #   updater      /opt/cmux/current/bin/cmux resolves (before_first_bind adopts from it)
+# First, the guest's cmux-tui is moved to the lock's pin (a new store profile generation): the image keeps whatever
+# cmux-tui it was built with, and a template baked from it keeps that one too.
 # Any failed check stops the bake before the snapshot, and the machine is deleted. Then one clone is forked from
 # the snapshot and checked (cmux-host up, wg, daemon info, its clock set on restore) before the templates point
 # at it; a clone that fails deletes the snapshot.
@@ -34,6 +37,7 @@ MEM_MIB="${MEM_MIB:-4096}"
 DISK_GIB="${DISK_GIB:-20}"
 IMAGE_DIR="${IMAGE_DIR:-/var/lib/cmux-vmd/images/$IMAGE}"
 TEMPLATES="${TEMPLATES:-autocloud autocloud@2x4096}"
+LOCK="${LOCK:-$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)/../../images/cmux-vm/inputs.lock.json}"
 # images/cmux-vm/inputs.lock.json basePackages."wireguard-tools" (tests/test_cmux_vmd_autocloud_template.py keeps them equal).
 WG_TOOLS_VERSION="1.0.20210914-1ubuntu4"
 # bake.ts PER_MACHINE_FILES: a snapshot holding one gives it to every clone (same test keeps the lists equal).
@@ -41,6 +45,13 @@ PER_MACHINE_FILES="/var/lib/cmux/bind.json /var/lib/cmux/bound.json /var/lib/cmu
 HOST_CLI="/opt/cmux/current/bin/cmux host"
 # bake.ts parkCommand's rm list (same test keeps them equal); $CMUX_TUI_HOME is the daemon's home.
 PARK_PATHS='"$CMUX_TUI_HOME/.local/state/cmux-tui" "$CMUX_TUI_HOME/.local/state/cmux" /etc/cmux/daemon-instance-id /etc/cmux/first-terminal.json /etc/cmux/daemon-layout /tmp/cmux-tui-websocket-smoke'
+
+test -r "$LOCK" || { echo "no image lock at $LOCK: set LOCK=path/to/images/cmux-vm/inputs.lock.json" >&2; exit 1; }
+# One "url sha256 size fileName" line per program, from the lock (bake.ts cmuxTuiSourceFromLock reads the same two).
+pins="$(jq -er '.programs[] | select(.name == "cmux-tui" or .name == "cmux-tui-hook") | "\(.name) \(.url) \(.sha256) \(.size) \(.fileName) \(.version)"' "$LOCK")"
+[ "$(printf '%s\n' "$pins" | wc -l)" = 2 ] || { echo "the lock has no cmux-tui and cmux-tui-hook pins" >&2; exit 1; }
+TUI_COMMIT="$(printf '%s\n' "$pins" | awk '$1 == "cmux-tui" {print $6}')"
+TUI_SHA="$(printf '%s\n' "$pins" | awk '$1 == "cmux-tui" {print $3}')"
 
 TOKEN="$(sudo cat "$TOKEN_FILE")"
 api() { curl -sS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' "$@"; }
@@ -83,6 +94,43 @@ for _ in $(seq 90); do
 done
 case "$state" in running*|degraded*) ;; *) echo "guest never came up (systemd: ${state:-no answer})" >&2; exit 1 ;; esac
 boot_ms=$(( $(now_ms) - t0 - create_ms ))
+
+# cmux-tui at the lock's pin: each program into /opt/cmux/store/<sha256>/ (sha256 and size checked, a capped run's
+# partial download resumed), then a new profile generation that keeps every other link and swaps `current` with
+# one rename, as lock.ts programInstallCommand and profileCommand do. The restart below picks it up.
+for attempt in 1 2 3 4; do
+  refresh="$(guest "$id" "$(cat <<EOF
+set -e
+mkdir -p /tmp/cmux-dl /opt/cmux/store /opt/cmux/profiles
+printf '%s\n' '$pins' | while read -r name url sha size file version; do
+  entry=/opt/cmux/store/\$sha
+  test -x "\$entry/\$file" && continue
+  dl=/tmp/cmux-dl/\$sha
+  test "\$(stat -c %s \$dl 2>/dev/null)" = "\$size" || curl -fsSL --retry 3 -C - -o \$dl "\$url"
+  printf '%s  %s\n' \$sha \$dl | sha256sum -c --quiet - || { rm -f \$dl; exit 1; }
+  rm -rf \$entry.partial && mkdir -p \$entry.partial && install -m 0755 \$dl \$entry.partial/\$file
+  chmod -R a-w \$entry.partial && rm -rf \$entry && mv \$entry.partial \$entry && rm -f \$dl
+done
+tui=/opt/cmux/store/$TUI_SHA/cmux-tui
+hook=/opt/cmux/store/\$(printf '%s\n' '$pins' | awk '\$1 == "cmux-tui-hook" {print \$3}')/cmux-tui-hook
+gen=\$(( \$(ls /opt/cmux/profiles | grep -E '^[0-9]+\$' | sort -n | tail -n 1) + 1 ))
+mkdir -p /opt/cmux/profiles/\$gen/bin
+for f in /opt/cmux/current/bin/*; do
+  n=\$(basename "\$f")
+  case "\$n" in cmux-tui|cmux|acpmux) ln -s \$tui /opt/cmux/profiles/\$gen/bin/\$n ;; cmux-tui-hook) ln -s \$hook /opt/cmux/profiles/\$gen/bin/\$n ;; *) cp -P "\$f" /opt/cmux/profiles/\$gen/bin/ ;; esac
+done
+for n in cmux-tui cmux acpmux; do test -e /opt/cmux/profiles/\$gen/bin/\$n || ln -s \$tui /opt/cmux/profiles/\$gen/bin/\$n; done
+test -e /opt/cmux/profiles/\$gen/bin/cmux-tui-hook || ln -s \$hook /opt/cmux/profiles/\$gen/bin/cmux-tui-hook
+ln -sfn profiles/\$gen /opt/cmux/.current-new && mv -T /opt/cmux/.current-new /opt/cmux/current
+chown -R root:root /opt/cmux
+mkdir -p /etc/cmux && printf '%s %s\n' $TUI_SHA $TUI_COMMIT > /etc/cmux/cmux-tui-pin
+test "\$(readlink -f /opt/cmux/current/bin/cmux-tui)" = "\$tui" && /opt/cmux/current/bin/cmux-tui --version
+EOF
+)" 300000)" && break
+  echo "cmux-tui refresh run $attempt: ${refresh: -300}" >&2
+  [ "$attempt" = 4 ] && { echo "could not move the guest's cmux-tui to $TUI_COMMIT" >&2; exit 1; }
+done
+echo "cmux-tui $TUI_COMMIT: $refresh" >&2
 
 # /etc/cmux as the regular image has it: root's, not group or world writable (cmux-host refuses to trust it otherwise).
 guest "$id" 'chmod 755 /etc/cmux && chmod go-w /etc/cmux/* && systemctl restart cmux-host' >/dev/null
@@ -137,7 +185,12 @@ step json-poster 'test -s /etc/ssl/certs/ca-certificates.crt && curl -sS -m 10 -
 ids="\$(find /root/.local/state/cmux /home/cmux/.local/state/cmux -name identity.json 2>/dev/null)"
 step noise-key '! test -e /etc/cmux/daemon-layout && test -z "\$ids" && test -S "\$(head -n 1 /etc/cmux/daemon-socket)"' "a session identity or layout marker is baked in (\$ids), or the session host is down"
 step disk 'test \$(( \$(df -B1 --output=size / | tail -n 1) / 1073741824 )) -ge $(( DISK_GIB - 1 ))' "the root disk is under ${DISK_GIB} GiB"
+step cmux-tui-pin 'test "\$(readlink -f /opt/cmux/current/bin/cmux-tui)" = /opt/cmux/store/$TUI_SHA/cmux-tui' "/opt/cmux/current/bin/cmux-tui is not the lock's $TUI_COMMIT"
 step updater '$HOST_CLI --help' "/opt/cmux/current/bin/cmux does not run"
+# The chat harnesses: acpmux lists claude only when \`which\` finds it on the PATH of the cmux-host service that runs
+# it (acpmux config/discover.rs). Run 46373502116: a clone's acpmux knew only unii.
+step harness-store 'test -x /opt/cmux/current/bin/claude && test -x /opt/cmux/current/bin/codex' "claude or codex is not in /opt/cmux/current/bin"
+step harness-path 'systemctl show cmux-host -p Environment | grep -q "/opt/cmux/current/bin"' "cmux-host.service has no /opt/cmux/current/bin on its PATH"
 step clock 'test \$(( \$(date +%s) - $(date +%s) )) -le 30 && test \$(( $(date +%s) - \$(date +%s) )) -le 30' "guest clock is more than 30 s off the host's"
 exit \$fail
 EOF
@@ -170,8 +223,11 @@ step() { if eval "\$2" >/dev/null 2>&1; then echo "ok \$1"; else echo "FAIL \$1:
 step fork-clock 'test \$(( \$(date +%s) - $(date +%s) )) -le 30 && test \$(( $(date +%s) - \$(date +%s) )) -le 30' "clone clock is more than 30 s off the host's (cmux-vmd set_clock on restore)"
 step fork-cmux-host 'systemctl is-active cmux-host' "cmux-host is not running in the clone"
 step fork-wg-key 'test -n "\$(wg genkey | wg pubkey)"' "no wg in the clone"
+# What the chat does first: a Claude session in the clone's own acpmux. "unknown harness" means it lists no claude.
+step fork-claude-harness 'out="\$(timeout 60 /opt/cmux/current/bin/cmux-tui acp new -d -m claude -n template-probe --cwd /tmp 2>&1)"; timeout 30 /opt/cmux/current/bin/cmux-tui acp kill template-probe >/dev/null 2>&1; ! printf "%s" "\$out" | grep -q "unknown harness"' "the clone's acpmux has no claude harness (unknown harness)"
 step fork-disk 'test \$(( \$(df -B1 --output=size / | tail -n 1) / 1073741824 )) -ge $(( DISK_GIB - 1 ))' "the clone's root disk is under ${DISK_GIB} GiB"
-step fork-daemon-info 'test -S "\$(head -n 1 /etc/cmux/daemon-socket)" && test -s /etc/cmux/daemon.json' "the clone's daemon socket or daemon.json is missing"
+# A restored clone's cmux-host reseeds and restarts its session host, so the socket is briefly gone: wait for it.
+step fork-daemon-info 'for i in \$(seq 1 30); do test -S "\$(head -n 1 /etc/cmux/daemon-socket)" && break; sleep 1; done; test -S "\$(head -n 1 /etc/cmux/daemon-socket)" && test -s /etc/cmux/daemon.json' "the clone's daemon socket or daemon.json is missing"
 exit \$fail
 EOF
 )" 60000)" || { printf '%s\n' "$fork_checks" >&2; echo "a clone of the snapshot would fail its bind; templates left as they were" >&2; exit 1; }
