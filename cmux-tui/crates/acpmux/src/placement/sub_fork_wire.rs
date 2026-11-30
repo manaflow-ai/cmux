@@ -86,6 +86,9 @@ pub enum Frame {
     },
     /// The job could not run (a sync patch that did not apply, no git, no harness).
     Error(String),
+    /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
+    #[serde(other)]
+    A newer fork's frame this build does not know: skipped by the reader, never an error (compat rules: readers ignore what they do not know).,
 }
 
 impl Frame {

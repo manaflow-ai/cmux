@@ -65,6 +65,7 @@ pub enum StatusKind {
     SendsHeld,
     /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
     #[serde(other)]
+    #[schemars(skip)]
     Unknown,
 }
 
@@ -92,6 +93,7 @@ impl StatusKind {
             Self::AgentService => "agentService",
             Self::RestoringSessions => "restoringSessions",
             Self::SendsHeld => "sendsHeld",
+            Self::Unknown => "unknown",
         }
     }
 
@@ -107,6 +109,7 @@ impl StatusKind {
             Self::AgentService => "status.agentService",
             Self::RestoringSessions => "status.restoringSessions",
             Self::SendsHeld => "status.sendsHeld",
+            Self::Unknown => "status.unknown",
         }
     }
 
@@ -204,6 +207,7 @@ pub enum FactKind {
     Turn,
     /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
     #[serde(other)]
+    #[schemars(skip)]
     Unknown,
 }
 

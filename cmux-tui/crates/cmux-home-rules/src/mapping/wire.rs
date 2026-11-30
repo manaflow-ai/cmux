@@ -218,12 +218,45 @@ impl Serialize for Part {
     }
 }
 
-/// `ConversationReactionKind`: `{"tapback": ...}` or `{"emoji": ...}`.
+/// `ConversationReactionKind`: `{"tapback": ...}` or `{"emoji": ...}`. A newer peer's kind
+/// (`{"sticker": ...}`) reads as [`ReactionKind::Unknown`], never failing its message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", remote = "Self")]
 pub enum ReactionKind {
     Tapback(String),
     Emoji(String),
+    /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
+    #[serde(other)]
+    Unknown,
+}
+
+impl Serialize for ReactionKind {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        ReactionKind::serialize(self, s)
+    }
+}
+
+impl<'de> Deserialize<'de> for ReactionKind {
+    /// The derived reader, except that a one-key object whose key is no kind this build knows
+    /// is [`ReactionKind::Unknown`]: `#[serde(other)]` alone takes only a unit (`"sticker"`).
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(d)?;
+        let tag = match &value {
+            Value::Object(map) if map.len() == 1 => map.keys().next().cloned(),
+            _ => None,
+        };
+        match ReactionKind::deserialize(value) {
+            Ok(kind) => Ok(kind),
+            Err(_)
+                if tag.is_some_and(|tag| {
+                    matches!(ReactionKind::deserialize(Value::String(tag)), Ok(ReactionKind::Unknown))
+                }) =>
+            {
+                Ok(ReactionKind::Unknown)
+            }
+            Err(e) => Err(serde::de::Error::custom(e)),
+        }
+    }
 }
 
 /// `ConversationReaction`.

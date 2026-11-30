@@ -125,5 +125,6 @@ pub enum SessionAuthLoginKind {
     Route,
     /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
     #[serde(other)]
+    #[schemars(skip)]
     Unknown,
 }
