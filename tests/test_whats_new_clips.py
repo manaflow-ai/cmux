@@ -237,6 +237,16 @@ class TimelineTests(unittest.TestCase):
             plan = clips.timeline(SPEC, frames, "crop", still=True)
         self.assertEqual(plan, [(Path("f0.png"), clips.MIN_SECONDS)])
 
+    def test_clip_steps_that_wait_past_the_cap_are_refused_before_any_tour_runs(self):
+        long = {**SPEC, "steps": [{"title": "Scene", "wait": 2}, {"title": "Install", "wait": 5, "clip": True},
+                                  {"title": "Set", "wait": 3, "clip": True}]}
+        self.assertTrue(any("clip steps wait 8 s" in p for p in clips.spec_problems(long)))
+        fits = {**long, "steps": [{**s, "wait": min(s["wait"], 3)} for s in long["steps"]]}
+        self.assertFalse(any("clip steps wait" in p for p in clips.spec_problems(fits)))
+        # Every shipped spec fits: theme-flourishes (8 s), living-wallpapers (10 s), share-menu-to-chat (8 s)
+        # and ios-feed-hides-closed-tabs (14 s) never could.
+        self.assertEqual([p for p in clips.check() if "clip steps wait" in p], [])
+
     def test_a_clip_past_eight_seconds_is_refused(self):
         frames = [bytes([i * 7 % 256] * 64) for i in range(40)]
         with self.assertRaisesRegex(clips.ClipError, "at most 8"):
@@ -716,6 +726,42 @@ class NightlyTourTests(unittest.TestCase):
                 rows = clips.plan(previous, tip, Path(tmp, "t3"), exists=lambda url: url in done, root=repo,
                                   tips=lambda until: [])
             self.assertEqual({r["before"] for r in rows}, {broken})
+
+    def test_a_before_older_than_the_build_floor_is_dropped_and_the_rest_share_a_tip_past_it(self):
+        # 2026-11-29: Xcode 27.2 could not build the shared before c6ff12463fb (older than #61522's
+        # curatedThemes fix), and the six Improved highlights sharing it lost their befores on every tour.
+        day = 86400
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.history(tmp)
+            t0 = 1_800_000_000
+            self.commit(repo, "root", t0, {"README": "r\n"})
+            old_tip = self.commit(repo, "a tip the old Xcode built", t0 + day, {"README": "s\n"})
+            self.commit(repo, "w0", t0 + day + 60, self.highlight("w0", "improved"))
+            floor = self.commit(repo, "builds with the new Xcode", t0 + day + 120, {"README": "f\n"})
+            self.commit(repo, "w1", t0 + day + 180, self.highlight("w1", "improved"))
+            self.commit(repo, "w2", t0 + day + 240, self.highlight("w2", "improved"))
+            previous = self.commit(repo, "previous tip", t0 + 2 * day, {"README": "p\n"})
+            tip = self.commit(repo, "tip", t0 + 2 * day + 60, {"README": "t\n"})
+            done = {clips.auto_url(name, "after") for name in ("w0", "w1", "w2")}
+            with mock.patch.object(clips, "BEFORE_BUILD_FLOOR", floor), mock.patch("sys.stdout", io.StringIO()) as out:
+                rows = clips.plan(previous, tip, Path(tmp, "t"), exists=lambda url: url in done, root=repo,
+                                  tips=lambda until: [old_tip])
+            # w0's tree predates the floor: no before; w1 and w2 skip the older tip for their own parent.
+            self.assertEqual([(r["id"], r["roles"], r["before"]) for r in rows],
+                             [("w1", ["before"], floor), ("w2", ["before"], floor)])
+            self.assertIn("w0: no before", out.getvalue())
+            # A floor this checkout lacks changes nothing.
+            with mock.patch.object(clips, "BEFORE_BUILD_FLOOR", "e" * 40), mock.patch("sys.stdout"):
+                rows = clips.plan(previous, tip, Path(tmp, "t2"), exists=lambda url: url in done, root=repo,
+                                  tips=lambda until: [old_tip])
+            self.assertEqual({(r["id"], r["before"]) for r in rows}, {(n, old_tip) for n in ("w0", "w1", "w2")})
+
+    def test_the_before_build_floor_moves_with_the_pool_xcode_pin(self):
+        pins = (Path(__file__).resolve().parents[1] / "scripts/ci/xcode-pins.txt").read_text()
+        pool = dict(line.split() for line in pins.splitlines() if line and not line.startswith("#"))
+        self.assertEqual(pool["26"], clips.BEFORE_BUILD_FLOOR_XCODE,
+                         "the macOS 26 pool's Xcode moved: set BEFORE_BUILD_FLOOR to the oldest commit "
+                         "that builds with it, then BEFORE_BUILD_FLOOR_XCODE")
 
     def test_nightly_tips_are_the_successful_nightly_next_push_runs_newest_first(self):
         paths = []

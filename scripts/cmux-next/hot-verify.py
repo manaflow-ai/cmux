@@ -4,7 +4,7 @@
     hot-verify.py plan --source dir:PATH|pr:N|sha:SHA [--repo CMUX_CLONE] [--app APP | --base COMMIT] [--json]
     hot-verify.py look --source dir:PATH|pr:N|sha:SHA --app APP --out DIR [--repo CMUX_CLONE] [--side NAME]
                        [--kit DIR] [--state STEPS.json] [--no-video] [--watch] [--pr N --record [--no-post]]
-                       [--head-app APP]
+                       [--head-app APP] [--readback]
     hot-verify.py run --source dir:PATH|pr:N|sha:SHA --app APP --side NAME [--repo CMUX_CLONE] [--label TEXT]
     hot-verify.py extract --side NAME [--out FILE.patch]
     hot-verify.py stop --side NAME [--remove]
@@ -2311,9 +2311,11 @@ def command_look(args) -> int:
         if planned["needs_build"] and not built:
             receipt["errors"].append("the change needs a build: " + "; ".join(planned["build"]))
             return finish(out, receipt, phases, began, EXIT_NEEDS_BUILD)
-        if not planned["layers"] and not built:
+        if not planned["layers"] and not built and not getattr(args, "readback", False):
             receipt["plan"]["notes"].append("nothing in the app changes: nothing to look at")
             return finish(out, receipt, phases, began, EXIT_LOOKED)
+        if getattr(args, "readback", False) and (planned["layers"] or built):
+            raise Usage("--readback looks at --app as it ships: give the app's own commit as the source")
         unsupported = [layer for layer in planned["layers"] if layer not in ("web", "rust")]
         if unsupported:
             raise LookError(f"this engine applies no {', '.join(unsupported)} layer yet")
@@ -2374,6 +2376,10 @@ def command_look_recorded(args) -> int:
 def finish(out: Path, receipt: dict, phases, began: float, code: int) -> int:
     receipt["phases"] = {**phases.rounded(), "total": round(time.monotonic() - began, 3)}
     write_receipt(out, receipt)
+    # Why it failed, in the log too: a fleet step keeps no receipt.json when it fails (no artifact), so a look that
+    # printed only its phases said nothing of the error it held (cmux#64610's look, 2026-11-29: "0 screens").
+    for error in receipt.get("errors") or []:
+        log(f"look error: {str(error)[:600]}")
     log("look " + ", ".join(f"{k} {v:.1f}" for k, v in receipt["phases"].items()) + f" (exit {code})")
     return code
 
@@ -3261,6 +3267,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--repo-slug", default="manaflow-ai/cmux", help="the GitHub repository --record posts on")
     p.add_argument("--no-post", action="store_true",
                    help="with --record: write proof-record.md and post nothing (a fleet step: its caller posts it)")
+    p.add_argument("--readback", action="store_true",
+                   help="no change goes in: shoot --app as it ships and run --state's steps on it (scripts/measure/"
+                   "nightly-look.sh: a merged change read back in the NIGHTLY that carries it)")
     p.add_argument("--head-app", help="the head's Swift swapped into a copy of --app (scripts/measure/"
                    "ui-proof-look.sh): the look's after copy for a plan whose build only a swap needs, instead of "
                    "a fleet app build")

@@ -80,6 +80,7 @@ x25519-dalek.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+cmux-wire-lockstep.workspace = true
 # The tests bootstrap with this build's real identity, as the binary does.
 cmux-build-identity.workspace = true
 cmux-relay = { path = "../cmux-relay" }
@@ -87,6 +88,9 @@ cmux-relay = { path = "../cmux-relay" }
 cmux-fault.workspace = true
 cmux-unix-socket = { workspace = true, features = ["test-support"] }
 cmux-wg.workspace = true
+# The QUIC stack iroh runs on, with its default (CUBIC) controller: tests/quic_loss_burst_recovery.rs.
+# Already in the graph through iroh, so no new crate.
+noq = { version = "1.1.1", default-features = false, features = ["runtime-tokio", "rustls", "ring"] }
 rcgen = "0.14"
 ring.workspace = true
 tempfile = "3"
