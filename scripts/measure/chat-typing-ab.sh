@@ -175,9 +175,13 @@ for i in $(seq 1 "$rounds"); do
   for arm in base head; do
     mkdir -p "$out/$arm-$i"
     # The arm's own split-spring.sh, as the perf cron's chat-anim part runs it (its lines stream to the step's log), on
-    # this step's display (or, after a fallback, the arm's own --vdisplay).
-    (cd "$scratch/$arm" && bash scripts/measure/split-spring.sh --app-cache ${arm_display[@]+"${arm_display[@]}"} --suite=budgets --only=acp) 2>&1 |
-      tee "$out/$arm-$i/log" | grep -E "^split-spring:|PERF-BUDGETS|typing|first chat|error" | head -n 80
+    # this step's display (or, after a fallback, the arm's own --vdisplay). Each arm builds into its own DerivedData:
+    # both arms' split-spring.sh use reload.sh --tag split-spring, whose shared ~/Library DerivedData made every round
+    # of both arms fail rc 65 ("cmux_layout_reducer_ffi.h has been modified", "Multiple commands produce"). The filter
+    # keeps reading past its 80 lines: `head` closing the pipe killed the arm with SIGPIPE (rc 141).
+    (cd "$scratch/$arm" && CMUX_DERIVED_DATA="$scratch/$arm/.build/DerivedData/chat-typing-ab-$arm" \
+      bash scripts/measure/split-spring.sh --app-cache ${arm_display[@]+"${arm_display[@]}"} --suite=budgets --only=acp) 2>&1 |
+      tee "$out/$arm-$i/log" | grep -E "^split-spring:|PERF-BUDGETS|typing|first chat|error" | awk 'NR <= 80'
     echo "${PIPESTATUS[0]}" > "$out/$arm-$i/rc"
     for f in report.json acp.json display.txt; do
       [ -f "$scratch/$arm/artifacts/split-spring/$f" ] && cp "$scratch/$arm/artifacts/split-spring/$f" "$out/$arm-$i/$f"
