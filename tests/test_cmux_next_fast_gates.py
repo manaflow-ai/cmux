@@ -871,7 +871,8 @@ class WorkflowShape(unittest.TestCase):
         A mergeable open pull request whose gates failed still posts failure."""
         body = step_named(job(workflow(), "post")["steps"], "Post the cmux-next/fast-gates status")["run"]
 
-        def post(gates: str, pr_json_state: str, unmergeable: str, ios: str = "skipped") -> tuple[str | None, str]:
+        def post(gates: str, pr_json_state: str, unmergeable: str, ios: str = "skipped",
+                 app: str = "skipped") -> tuple[str | None, str]:
             with tempfile.TemporaryDirectory(prefix="fast-gates-noverdict-") as tmp:
                 root = Path(tmp)
                 fake = root / "gh"
@@ -880,7 +881,7 @@ class WorkflowShape(unittest.TestCase):
                                 f'[[ "$*" == *pulls/40725* ]] && echo {pr_json_state}\nexit 0\n')
                 fake.chmod(0o755)
                 env = {**os.environ, "PATH": f"{root}:{os.environ['PATH']}", "HEAD_SHA": "a" * 40, "BASE": "b" * 40,
-                       "GATES": gates, "RATCHET": "skipped", "IOS_RUST": ios, "ROUTED_OUT": "false",
+                       "GATES": gates, "RATCHET": "skipped", "IOS_RUST": ios, "SWIFT_APP": app, "ROUTED_OUT": "false",
                        "CONTEXT": "cmux-next/fast-gates", "TARGET_URL": "https://example.invalid/run",
                        "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_STEP_SUMMARY": str(root / "summary"),
                        "GITHUB_OUTPUT": str(root / "out"), "GH_TOKEN": "job", "PR": "40725", "UNMERGEABLE": unmergeable}
@@ -904,6 +905,8 @@ class WorkflowShape(unittest.TestCase):
         self.assertIsNone(state)
         # A mergeable open pull request whose gates failed: still failure.
         self.assertEqual(post("failure", "open", "")[0], "failure")
+        # #69988's app compile: a mergeable open pull request whose Swift app compile failed is still failure.
+        self.assertEqual(post("success", "open", "", app="failure")[0], "failure")
         # A green one stays green, merged or not.
         self.assertEqual(post("success", "merged", "")[0], "success")
 
