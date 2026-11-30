@@ -1,0 +1,16 @@
+glaeda-gh: manaflow-ai/cmux#69797 is an active row in this host's land queue (waiting): waiting on that row until it merges or stops (a local read; no GitHub watcher)
+glaeda-gh: manaflow-ai/cmux#69797's land row is forwarded to another host: waiting on the PR instead
+glaeda-gh: waiting on pr:manaflow-ai/cmux#69797 until merged, giving up after 10800s with no change (at 02:15:48Z unless it changes; ceiling 11:14:33Z)
+glaeda-gh: WARNING: the daemon has not refreshed manaflow-ai/cmux#69797 for 178s (its heartbeat is fresh, its data is not); reading GitHub directly once.
+glaeda-gh: direct read answered.
+glaeda-gh: still waiting on pr:manaflow-ai/cmux#69797: 361s, no change for 117s of 10800s, deadline 02:19:52Z (moves while it progresses; ceiling 11:14:33Z); manaflow-ai/cmux#69797 OPEN  mergeable=UNKNOWN (UNKNOWN)  review=None  head 2e68fd609d; checks PENDING: 79 passed, 0 failed, 0 pending, 1 more unfinished past the first 100 (of 79+, 0 required); GitHub's rollup says FAILURE
+glaeda-gh: WARNING: the daemon has not refreshed manaflow-ai/cmux#69797 for 122s (its heartbeat is fresh, its data is not); reading GitHub directly once.
+glaeda-gh: direct read answered.
+glaeda-gh: still waiting on pr:manaflow-ai/cmux#69797: 603s, no change for 359s of 10800s, deadline 02:19:52Z (moves while it progresses; ceiling 11:14:33Z); manaflow-ai/cmux#69797 OPEN  mergeable=UNKNOWN (UNKNOWN)  review=None  head 2e68fd609d; checks PENDING: 79 passed, 0 failed, 0 pending, 1 more unfinished past the first 100 (of 79+, 0 required); GitHub's rollup says FAILURE
+glaeda-gh: WARNING: manaflow-ai/cmux#69797 has not changed for 4m: every one of the 79 checks it can read has finished, and its 79 sibling(s) have finished (79 passed, 0 failed). GitHub's rollup already says FAILURE; this wait ends on the checks it counts, not on the rollup, so a red there does not end it.
+  cannot see: 1 unfinished context(s) past the first 79 this rollup returned; pagination, not this PR, decided that this wait cannot name them
+next: gh api "repos/manaflow-ai/cmux/commits/2e68fd609da8dbecc9878c31405d9ffbdeac4690/check-runs?per_page=100&page=2" --jq '.check_runs[]|select(.status!="completed")|.name'
+glaeda-gh: WARNING: the daemon has not refreshed manaflow-ai/cmux#69797 for 242s (its heartbeat is fresh, its data is not); reading GitHub directly once.
+glaeda-gh: direct read answered.
+glaeda-gh: WARNING: the daemon has not refreshed manaflow-ai/cmux#69797 for 140s (its heartbeat is fresh, its data is not); reading GitHub directly once.
+glaeda-gh: direct read answered.

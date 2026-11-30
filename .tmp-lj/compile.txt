@@ -1,0 +1,1 @@
+{"configuration":"release-onone","job_id":"18ea53830a647e0cb434c791","log_url":"","log_url_kind":"none","recipe_version":2,"repo":"manaflow-ai/cmux","sha":"50b2320fe409c47d82349840850325409066747f","source_run_url":"","state":"fail","status_poster":"controller","updated_at":"2026-11-30T22:27:56.568223Z","version":1}

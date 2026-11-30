@@ -1,0 +1,16 @@
+land-judge (note): no fresh answer for manaflow-ai/cmux 69797; judged it from this host's hold read of 2384 s ago at the pinned head
+gh-mirror-reads (note): manaflow-ai/cmux feat-cmux-next at 76c727eb9eb7 from the mirror's cached refs/remotes/origin/feat-cmux-next, last known current 23 s ago
+gh-mirror-reads (note): manaflow-ai/cmux feat-cmux-next at 76c727eb9eb7 from the mirror's cached refs/remotes/origin/feat-cmux-next, last known current 23 s ago
+gh-mirror-reads (note): manaflow-ai/cmux feat-cmux-next at 76c727eb9eb7 from the mirror's cached refs/remotes/origin/feat-cmux-next, last known current 23 s ago
+gh-mirror-reads (note): manaflow-ai/cmux feat-cmux-next at 76c727eb9eb7 from the mirror's cached refs/remotes/origin/feat-cmux-next, last known current 23 s ago
+gh-mirror-reads (note): manaflow-ai/cmux feat-cmux-next at 76c727eb9eb7 from the mirror's cached refs/remotes/origin/feat-cmux-next, last known current 24 s ago
+land-judge (note): manaflow-ai/cmux#69797: RC polish verdict land: app code with no UI change, no flipped default and no removal
+gh-mirror-reads (note): manaflow-ai/cmux feat-cmux-next at 76c727eb9eb7 from the mirror's cached refs/remotes/origin/feat-cmux-next, last known current 24 s ago
+gh-mirror-reads (note): manaflow-ai/cmux feat-cmux-next at 76c727eb9eb7 from the mirror's cached refs/remotes/origin/feat-cmux-next, last known current 24 s ago
+gh-mirror-reads (note): manaflow-ai/cmux feat-cmux-next at 76c727eb9eb7 from the mirror's cached refs/remotes/origin/feat-cmux-next, last known current 24 s ago
+gh-mirror-reads (note): manaflow-ai/cmux feat-cmux-next at 76c727eb9eb7 from the mirror's cached refs/remotes/origin/feat-cmux-next, last known current 24 s ago
+gh-mirror-reads (note): manaflow-ai/cmux feat-cmux-next at 76c727eb9eb7 from the mirror's cached refs/remotes/origin/feat-cmux-next, last known current 26 s ago
+land-judge (pass): cmux's webview router does not route the webview suite on for 2 changed files (web/services/vms/images/manifest.json, web/services/vms/images/rebake-state.json) at 50b2320fe409: no webview verdict to wait for
+gh-mirror-reads (note): manaflow-ai/cmux feat-cmux-next at 76c727eb9eb7 from the mirror's cached refs/remotes/origin/feat-cmux-next, last known current 26 s ago
+land-judge: refused: cmux-next/compile is red at 50b2320fe409, a deterministic check (compile, type check, lint, format, lockfile): required or not, a base that fails it too or not, it never merges red. next: fix it in this PR (or merge the base once its own fix landed) and let it run green
+next: /home/cmux/Projects/leo-workspace/tools/land-judge explain manaflow-ai/cmux 69797 --sha 50b2320fe409c47d82349840850325409066747f
