@@ -1,0 +1,188 @@
+{
+  "version": 1,
+  "build": "4644253272201",
+  "notes": "notes/4644253272201.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 69771,
+      "title": "screen-stream-eval: err line names osascript's error, not the tail of its source",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68910,
+      "title": "ci: FFI seed keeps every key: one concurrency group per FFI key, not per ref",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69543,
+      "title": "WIP: CEF init gate opens when the lane finds a saved page after the engine asked",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69415,
+      "title": "present-time-probe: commit to presented latency, fixed-rate vs random-phase feed, drawable count",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68906,
+      "title": "test(chat): back at the end after a send made scrolled up, nothing jolts up (headless guard + real-WKWebView driver)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69533,
+      "title": "cmux-vmd: autocloud template checks the chat harnesses before the snapshot",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69779,
+      "title": "webviews typecheck: bench stop handlers mark Bun's stop promise ignored; minimap test awaits instead of void",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68108,
+      "title": "Scrolling up a chat no longer restyles every prompt and icon when an older page lands (carries #45751, #45702)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/68108/hv-dceb784d2406-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 69787,
+      "title": "base red: re-bless acpmux ABI surface for _acpmux/rewound (#39518)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69747,
+      "title": "cloud-vm-image-bake: delete image VMs killed runs left before a bake",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69612,
+      "title": "next web: tighten comments in 10 files (part 12)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69514,
+      "title": "privacy: rows for the model-provider, STUN and docs hosts the base names",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69391,
+      "title": "fix(chat): a streamed token no longer draws the pane chrome again",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69575,
+      "title": "measure: chief-computer-frame-parse removes its mktemp dir on exit (tooling-tests-5 base red)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69661,
+      "title": "cmux-mobile-link: drop needless ..Default::default() in peer_relay tests",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69639,
+      "title": "ci: run the ARM Linux jobs on regular Linux",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69582,
+      "title": "measure: mac-screen-replay-nightly focuses the store tab and replays into a tab with a window",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69710,
+      "title": "cmux-vm: name a create's queue slot wait on its answer (server-timing admit)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68490,
+      "title": "rowFlip: no list FLIP under Reduce Motion",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/68490/hv-33fb1b18f93a-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 67630,
+      "title": "cmux NEXT: a workspace shown again at another size shows its terminals at the new size from the first frame",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69719,
+      "title": "fix(api): client census counts NIGHTLY channel-build versions",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69683,
+      "title": "Degenerate lab: the cpu load runs at nice 19, so the daemon is measured, not its CPU share",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69741,
+      "title": "next web: tighten comments in 10 files (part 14)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69549,
+      "title": "nightly published-in: PR comments on the cmux-bot token, bounded, never sleeping to an hourly reset",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69788,
+      "title": "chats-felt-nightly: opt-in --fleet mode reads 1k/100k/1M-row chats on a fleet Mac",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69678,
+      "title": "perf(webviews): browser sidebar search filters in a transition",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69736,
+      "title": "cloud-journey: take the launcher check and pool read out of agent_auth",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69578,
+      "title": "measure: chat --on cloud --name --repo NIGHTLY readback on a fleet Mac",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69794,
+      "title": "studio-app README: model picker row matched (lane-21 capture 35ddfa53)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
