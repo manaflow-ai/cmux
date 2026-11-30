@@ -24,10 +24,12 @@ fn hub() -> Arc<Hub> {
                         "listing": {"argv": ["python3", fake], "family": "listing",
                                     "env": {"FAKE_MODEL_ARG": "${model}", "FAKE_NEW_MODE": "strict"},
                                     "models": ["haiku", "opus"]},
-                        // Cloud credential families (cmux#57418), asking as the others do, so a
-                        // fork across them holds the chat's level.
-                        "claude-like": {"argv": ["python3", fake], "family": "claude",
-                                        "env": {"FAKE_NEW_MODE": "strict"}},
+                        // Cloud credential families (cmux#57418). The parent runs in full access
+                        // (#57479): a fork onto a harness that asks less than its parent is
+                        // refused, and these tests check the credential a fork carries, not its
+                        // permission level.
+                        "claude-like": {"argv": ["python3", fake, "--dangerously-skip-permissions"],
+                                        "family": "claude", "env": {"FAKE_NEW_MODE": "strict"}},
                         "claude-other": {"argv": ["python3", fake], "family": "claude",
                                          "env": {"FAKE_NEW_MODE": "strict"}},
                         // A Codex-family fake (`Family::of_harness` reads the prefix) that has a mode
