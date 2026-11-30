@@ -1015,6 +1015,11 @@ jobs:
         timeout-minutes: 5
         run: python3 tests/test_cmux_next_static_capability_runtime_only.py
 
+      - name: The stand-in daemon capability check refuses the stand-in #69977 fixed
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: python3 tests/test_cmux_next_fixture_daemon_capabilities.py
+
       # Two pull requests that each import one name into a webviews file merge into
       # "Identifier has already been declared" and a red web bundle (layoutGeometry, 2026-11-23..27).
       - name: No webviews file imports one name twice
