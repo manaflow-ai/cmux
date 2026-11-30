@@ -116,7 +116,7 @@ mod socket_rebind;
 mod stop_causes;
 mod stop_watchdog;
 #[cfg(unix)]
-mod term_backstop;
+pub(crate) mod term_backstop;
 pub(crate) use stop_watchdog::shutdown_time_left;
 pub(crate) mod supervision;
 #[cfg(unix)]

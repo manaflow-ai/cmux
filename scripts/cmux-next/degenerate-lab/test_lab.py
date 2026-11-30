@@ -111,6 +111,11 @@ class GodSmall(unittest.TestCase):
 
 
 class Jobs(unittest.TestCase):
+    def test_the_daemon_benches_run_one_at_a_time(self):
+        """Run 46312553805: the god restart gate, timed beside chat_size_sweep and two churn benches, read 4290 ms."""
+        cmd = lab.daemon_command(type("Args", (), {"heap": False})())
+        self.assertEqual(cmd[cmd.index("--"):], ["--", "--ignored", "--nocapture", "--test-threads=1"])
+
     def test_a_panic_reaches_the_job_log(self):
         log = "\n".join(["compiling"] * 50 + ["thread 'god_and_small' panicked at tests/god_daemon.rs:1418:9:",
                                                  "god attach p95 over budget", "test result: FAILED. 0 passed; 1 failed"])
