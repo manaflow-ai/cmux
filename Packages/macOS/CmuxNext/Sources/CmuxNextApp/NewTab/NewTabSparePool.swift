@@ -263,6 +263,7 @@ final class NewTabSparePool {
         }
         covers.forget(view)
         view.isHidden = false
+        if refill != .idle { view.handOutOpenTiming() } // the tab's open starts here, not at the spare's load; a reservation opens nothing
         // The launch's page took the prewarmed spare: the next one starts once that page painted,
         // not after quiet input, so a Cmd-N right after launch finds a page loading (cx-ec99).
         if !warmedOnce {
@@ -290,6 +291,7 @@ final class NewTabSparePool {
         BenchSpans.measure("pool.recycle") {
             view.adoptNewTab(NewTabPage.sparePage(services))
             slot.parked(view)
+            view.parkOpenTiming()
         }
         schedulePrepare()
         if !refills.isOpening { snapshotParked(view) } // never a capture while an open settles (as `fitParked`)
@@ -405,6 +407,7 @@ final class NewTabSparePool {
         view.autoresizingMask = [.width, .height]
         parking.addSubview(view)
         slot.parked(view)
+        view.parkOpenTiming() // a spare is no chat's open until a tab takes it
         snapshotParked(view)
         schedulePrepare()
         if wantsPage { scheduleWarm() }
