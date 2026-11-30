@@ -14,6 +14,11 @@ public enum CmuxMobilePreferences {
         /// into Claude Code, Codex or vim's insert mode is predicted too, each key confirmed
         /// in its cell. Read by the terminal (`TerminalSurfacePrediction`).
         public static let predictiveEchoFullScreen = "cmuxMobile.settings.predictiveEchoFullScreen"
+        /// Predictive echo through a reconnect (off by default until a real-phone run; Leo,
+        /// 2026-11-30: "it doesn't hide hitches well enough"): on, keys typed while the link
+        /// redials show at once, held by the session for the new connection, instead of the
+        /// drawn glyphs going and new keys showing nothing until the reattach.
+        public static let predictiveEchoThroughReconnect = "cmuxMobile.settings.predictiveEchoThroughReconnect"
         /// Settings → Terminal → Fit to Phone: on resizes the Mac's terminal to
         /// the phone (as before); off, the phone re-wraps it at its own width.
         public static let terminalFitToPhone = TerminalFitDefault.globalKey
@@ -168,6 +173,11 @@ public enum CmuxMobilePreferences {
     /// remote echoes them (the terminal's `TerminalSurfacePrediction`).
     public static func predictiveEcho(_ defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: Key.predictiveEcho) as? Bool ?? defaultPredictiveEcho
+    }
+
+    /// Predictive echo keeps drawing through a reconnect (`Key.predictiveEchoThroughReconnect`).
+    public static func predictiveEchoThroughReconnect(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: Key.predictiveEchoThroughReconnect)
     }
 
     /// Predictive echo inside full-screen apps (an agent's TUI), off by default.

@@ -936,7 +936,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // the echo may never come, so nothing is predicted for it.
         surface.inputGoesOut = { [weak self] in
             guard let self else { return false }
-            return model.connectionState.isAttached && !inputRefused
+            if inputRefused { return false }
+            if model.connectionState.isAttached { return true }
+            // Flagged: a redial's keys are held for the new connection.
+            if echoThroughReconnect, case .reattaching = model.connectionState { return true }
+            return false
         }
         // Every input path (keyboard, key bar, composer, paste) goes through
         // the surface's `perform`: typing brings the prompt into view, like Terminal.
@@ -2018,12 +2022,25 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         case .connection(let state):
             // The link went down with keys on it: the ones in flight may be
             // held, resent or dropped, and their echoes may never come.
-            if !state.isAttached { surface.prediction?.inputDropped() }
+            if echoThroughReconnect, case .reattaching = state, !inputRefused {
+                // Flagged: the session holds keys through a redial, so what
+                // is drawn stays and new keys draw at once (Leo, 2026-11-30:
+                // "it doesn't hide hitches well enough").
+                surface.prediction?.linkHeld(true)
+            } else if state.isAttached {
+                surface.prediction?.linkHeld(false)
+            } else {
+                surface.prediction?.linkHeld(false)
+                surface.prediction?.inputDropped()
+            }
             model.ingest(event)
         default:
             model.ingest(event)
         }
     }
+
+    /// Settings: predictive echo keeps drawing through a reconnect (off by default).
+    private var echoThroughReconnect: Bool { CmuxMobilePreferences.predictiveEchoThroughReconnect() }
 
     /// Stamped redraws (`.paintMark`) waiting for the present that shows them.
     private var paintTally = TerminalPaintTally()
