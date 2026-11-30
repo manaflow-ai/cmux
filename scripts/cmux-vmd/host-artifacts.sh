@@ -9,6 +9,7 @@
 # bundle lays out, with a manifest.json of every file's sha256 and bytes:
 #   bin/cmux-vmd                     from --bins (cargo build --release -p cmux-vmd)
 #   bin/firecracker                  the pinned Firecracker release below, its tarball's sha256 checked
+#   bin/jailer                       the same release's jailer (cmux-vmd --jailer bin/jailer runs each VM under it)
 #   images/autocloud/vmlinux         the pinned Firecracker CI guest kernel (virtio-vsock built in), sha256 checked
 #   images/autocloud/rootfs.ext4.zst the rolled cmux VM image's root filesystem (cloud-vm-image-roll.yml's qcow2
 #                                    job writes cmux-vm-image/<tag>/rootfs.tar.zst), as ext4 with cmux-vmd-guest
@@ -114,8 +115,10 @@ bundle() {
   local tmp; tmp="$(mktemp -d "${TMPDIR:-/tmp}/host-artifacts-fc.XXXXXX")"
   fetch "https://github.com/firecracker-microvm/firecracker/releases/download/$FIRECRACKER_VERSION/firecracker-$FIRECRACKER_VERSION-x86_64.tgz" \
     "$tmp/fc.tgz" "$FIRECRACKER_TGZ_SHA256"
-  tar -xzf "$tmp/fc.tgz" -C "$tmp" "release-$FIRECRACKER_VERSION-x86_64/firecracker-$FIRECRACKER_VERSION-x86_64"
-  install -m 0755 "$tmp/release-$FIRECRACKER_VERSION-x86_64/firecracker-$FIRECRACKER_VERSION-x86_64" "$out/bin/firecracker"
+  local rel="release-$FIRECRACKER_VERSION-x86_64"
+  tar -xzf "$tmp/fc.tgz" -C "$tmp" "$rel/firecracker-$FIRECRACKER_VERSION-x86_64" "$rel/jailer-$FIRECRACKER_VERSION-x86_64"
+  install -m 0755 "$tmp/$rel/firecracker-$FIRECRACKER_VERSION-x86_64" "$out/bin/firecracker"
+  install -m 0755 "$tmp/$rel/jailer-$FIRECRACKER_VERSION-x86_64" "$out/bin/jailer"
   rm -rf "$tmp"
   fetch "$VMLINUX_URL" "$out/images/autocloud/vmlinux" "$VMLINUX_SHA256"
   install -m 0755 "$root/scripts/cmux-vmd/autocloud-template.sh" "$out/autocloud-template.sh"
