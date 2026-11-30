@@ -815,7 +815,7 @@ impl Engine {
                 self.cursor.show(CursorEvent::Typing {
                     session: ctx.session.clone(),
                     label: ctx.label.clone(),
-                    at: None,
+                    at: Some(center(&window.frame)),
                     text: caption(text),
                 });
                 let element = guarded.element.as_deref();
@@ -837,7 +837,7 @@ impl Engine {
                 self.cursor.show(CursorEvent::Keys {
                     session: ctx.session.clone(),
                     label: ctx.label.clone(),
-                    at: None,
+                    at: Some(center(&window.frame)),
                     keys: need(args, "keys")?.to_string(),
                 });
                 let out = self
