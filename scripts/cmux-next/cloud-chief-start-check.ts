@@ -28,7 +28,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Api, directExec, Journey, listAllMachines, passwordSignIn, resolveBackend, scrub, STACK, type Exec } from "./cloud-journey";
+import { Api, directExec, Journey, listAllMachines, passwordSignIn, resolveBackend, scrub, STACK, waitOwnerKind, type Exec } from "./cloud-journey";
 
 const NAME_PREFIX = "cmux-test-";
 const CHECK_MARK = "-chief-start";
@@ -333,6 +333,16 @@ async function main(): Promise<number> {
     });
     const conversation = String(done.conversation ?? "");
     const seen = new Set<string>();
+    // A cloned machine boots with /etc/cmux/vm-kind at team, and the image's claude launcher runs team mode (the team's
+    // gateway, the owner credential emptied) until the sync says owner: the first turn answered "No cmux inference
+    // gateway is online for this team" (run 46396954189) with the owner credential sent. As the journey does before its
+    // start, wait for owner before the first message in owner mode.
+    if (auth.mode === "owner") {
+      await J.step("the machine's vm-kind reads owner before the first turn", async () => {
+        const w = await waitOwnerKind(exec);
+        return { value: null, detail: `first read ${w.first}, owner after ${w.tries} tries, ${Math.round(w.waitedMs / 1000)} s` };
+      });
+    }
     await J.step("a message from the app gets the Chief's reply (message.send, as the Mac and iPhone send)", async () => {
       if (!conversation) throw new Error(`chief_start answered no conversation: ${JSON.stringify(done)}`);
       const word = `pong-${run}`;
