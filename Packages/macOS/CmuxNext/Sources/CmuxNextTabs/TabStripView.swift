@@ -114,6 +114,15 @@ public final class TabStripView: NSView {
     var inCardTone: (shade: CAShapeLayer, divider: CAShapeLayer)?
     /// What ``inCardTone`` was last drawn from: a chrome redraw that changes none of it redraws nothing.
     var inCardToneDrawn: InCardToneKey?
+    /// The tab row's surface backing in a see-through window under two-tone or gooey (``TabRowBacking``), made on
+    /// first use (`TabStripView+RowBacking`); its alpha 0 when off.
+    var rowBackingLayer: CAGradientLayer?
+    /// What ``rowBackingLayer`` was last drawn from.
+    var rowBackingDrawn: RowBackingKey?
+    /// The row is backed: the strip shades its own row and draws its divider over the backing, the window's shade leaves it.
+    var rowBacked = false
+    /// The tabs' pills' bottom in the strip (flipped), from the last layout: the backing fades out below it.
+    var rowPillBottom: CGFloat?
     /// The gooey tabs' selection blob (`appearance.gooeyTabs`), made when on; nil under off.
     var goo: TabStripGoo?
     /// The pane's content starts with a toolbar row right under this strip (a browser's omnibar; the pane sets it):
