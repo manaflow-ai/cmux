@@ -15,7 +15,7 @@ extension PaneContentView {
     /// shows empty at launch.
     func showLaunchImage(_ image: NSImage, limit: Duration = paneLaunchImageLimit) {
         clearLaunchImage()
-        let view = LaunchImageView(frame: contentHost.bounds)
+        let view = PassThroughView(frame: contentHost.bounds) // a picture: clicks reach the pane, over it too
         view.wantsLayer = true
         view.autoresizingMask = [.width, .height]
         view.layer?.contentsGravity = .topLeft
@@ -42,12 +42,9 @@ extension PaneContentView {
         }
     }
 
-    /// Puts `image` over the content, where it stays until it goes: the page under it shows before the window drew it
-    /// there (`AgentPaneView.whenPageShowsOverPicture`), and the picture below it showed the page's empty document,
-    /// white, meanwhile. It takes no clicks. Only the frame still showing.
+    /// Puts `image` (still showing) over the page, which shows before the window drew it and drew its empty document (`AgentPaneView.whenPageShowsOverPicture`).
     func raiseLaunchImage(ifShowing image: NSView) {
-        guard launchImageView === image, image.superview === contentHost, contentHost.subviews.last !== image else { return }
-        contentHost.addSubview(image, positioned: .above, relativeTo: nil)
+        if launchImageView === image, image.superview === contentHost { contentHost.addSubview(image, positioned: .above, relativeTo: nil) }
     }
 
     /// A page's delayed reveal removes only the frame it stood behind. Another tab may have
@@ -79,10 +76,4 @@ extension PaneContentView {
         onLaunchImageCleared = nil
         cleared?()
     }
-}
-
-/// A launch image (``PaneContentView/showLaunchImage(_:limit:)``): a picture, so clicks reach the pane under it, as they
-/// do when it lies below.
-private final class LaunchImageView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

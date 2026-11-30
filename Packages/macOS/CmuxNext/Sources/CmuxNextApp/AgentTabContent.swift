@@ -93,11 +93,7 @@ struct AgentTabContent {
         paneView.onLaunchImageCleared = { [weak view] in
             view?.pictureBelowWent()
         }
-        // The picture comes up over the page as it shows: until the window drew it there, it showed its empty document.
-        view.whenPageShowsOverPicture { [weak paneView, weak imageView] in
-            guard let imageView else { return }
-            paneView?.raiseLaunchImage(ifShowing: imageView)
-        }
+        view.whenPageShowsOverPicture { [weak paneView, weak imageView] in if let imageView { paneView?.raiseLaunchImage(ifShowing: imageView) } } // over the page as it shows, until the window drew it
         // The image's limit takes it only once the page has drawn. A chat read at launch can take
         // longer than that limit (acpmux's attach, and the page holds its first frame until the
         // chat is read), and the frame it would hand the pane to is empty.
