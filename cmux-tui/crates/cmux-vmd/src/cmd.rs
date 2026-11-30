@@ -6,6 +6,7 @@
 //! and nothing reads `/proc`.
 
 use std::io::Write as _;
+use std::os::fd::{FromRawFd as _, OwnedFd};
 use std::path::Path;
 use std::process::Output;
 use std::time::{Duration, Instant};
@@ -78,22 +79,87 @@ fn gone(pid: libc::pid_t) -> bool {
     rc != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
-/// SIGKILL the Firecracker behind API socket `api` when it is still `pid`, then wait (3 s at most) for it to
-/// go.
-pub async fn kill_firecracker(api: &Path, pid: u32) {
-    if firecracker_pid(api).await != Some(pid) {
-        return;
+/// A Firecracker that was sent SIGKILL and has not exited yet. It still holds its tap device
+/// and memory, so nothing may start in its slot until [`Exiting::wait`] says it is gone. The
+/// pidfd pins the process: a recycled pid is never mistaken for it.
+pub struct Exiting {
+    pid: u32,
+    fd: tokio::io::unix::AsyncFd<OwnedFd>,
+}
+
+impl Exiting {
+    /// Wait (`bound` at most) for the process to exit; true when it did.
+    pub async fn wait(&self, bound: Duration) -> bool {
+        let done = tokio::time::timeout(bound, self.fd.readable()).await.is_ok();
+        if done {
+            reap(self.pid);
+        }
+        done
     }
-    let Ok(p) = libc::pid_t::try_from(pid) else { return };
+
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+}
+
+fn pidfd_open(pid: libc::pid_t) -> Option<OwnedFd> {
+    // SAFETY: pidfd_open(2) with no flags; a non-negative return is a new fd we now own.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    let fd = i32::try_from(fd).ok().filter(|f| *f >= 0)?;
+    // SAFETY: `fd` was just returned by the kernel and nothing else holds it.
+    Some(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// How long the kill waits before handing the exit to whoever next needs the slot.
+const KILL_WAIT: Duration = Duration::from_secs(3);
+
+/// SIGKILL the Firecracker behind API socket `api` when it is still `pid`, then wait (3 s at most) for it to
+/// go. A large guest can take longer than that to tear down, and until it has, its tap device is
+/// busy (a new Firecracker in the slot fails with EBUSY): that case returns the [`Exiting`]
+/// process for the next start in the slot to wait on.
+pub async fn kill_firecracker(api: &Path, pid: u32) -> Option<Exiting> {
+    if firecracker_pid(api).await != Some(pid) {
+        return None;
+    }
+    let p = libc::pid_t::try_from(pid).ok()?;
+    let pidfd = pidfd_open(p);
     // SAFETY: kill(2) on the pid that serves this machine's API socket right now.
     unsafe {
         libc::kill(p, libc::SIGKILL);
     }
+    if let Some(fd) = pidfd.and_then(|fd| tokio::io::unix::AsyncFd::new(fd).ok()) {
+        let exiting = Exiting { pid, fd };
+        return if exiting.wait(KILL_WAIT).await { None } else { Some(exiting) };
+    }
+    // No pidfd (a kernel before 5.3): poll the pid.
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(3) {
+    while start.elapsed() < KILL_WAIT {
         if reap(pid) || gone(p) {
-            return;
+            return None;
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn exiting_waits_for_the_process_not_the_pid_check() {
+        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = child.id();
+        let p = libc::pid_t::try_from(pid).unwrap();
+        let fd = tokio::io::unix::AsyncFd::new(pidfd_open(p).expect("pidfd_open")).unwrap();
+        let exiting = Exiting { pid, fd };
+        assert!(!exiting.wait(Duration::from_millis(100)).await, "a live process is not gone");
+        // SAFETY: kill(2) on the child this test just started.
+        unsafe {
+            libc::kill(p, libc::SIGKILL);
+        }
+        assert!(exiting.wait(Duration::from_secs(5)).await, "a killed process is gone");
+        // wait() reaped it, so the handle's own wait finds nothing left (ECHILD) or its status.
+        let _ = child.try_wait();
     }
 }
