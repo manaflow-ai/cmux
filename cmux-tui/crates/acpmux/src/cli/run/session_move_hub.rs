@@ -79,6 +79,10 @@ pub(super) struct Row {
     /// (`hub/transfer_env_ask.rs`, RFD 0181 B7); none from a target older than the question.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     env_lacking: Vec<String>,
+    /// This daemon went away under the move (its connection closed, or it answered that it
+    /// is restarting): `one_across_restart` sends it again on the next daemon.
+    #[serde(skip)]
+    daemon_gone: bool,
 }
 
 impl Row {
@@ -96,6 +100,7 @@ impl Row {
             error: None,
             timings: None,
             env_lacking: Vec::new(),
+            daemon_gone: false,
         }
     }
 
@@ -134,9 +139,45 @@ pub(super) async fn one(
     }
     .await;
     if let Err(e) = result {
+        row.daemon_gone = crate::cli::output::daemon_closed_error(&e);
         row.error = Some(format!("{e:#}"));
     }
     row
+}
+
+/// `one`, sent once more on the next daemon when this one went away under it: a bulk move
+/// (a drain) outlives a daemon restart, and every chat after it moves on the new one. A drain,
+/// 2026-11-30 10:52Z: an update restarted the daemon mid-drain and the 90 chats after it all
+/// failed on the dead connection ("acpmux is restarting", "daemon connection closed"). The
+/// second try starts over from `resolve_id`: a chat the restart gave back moves, one still
+/// frozen is refused (`transfer.moving`), one already gone is not found; none moves twice.
+pub(super) async fn one_across_restart<F, Fut>(
+    src: &mut std::sync::Arc<Client>,
+    key: &str,
+    args: &MoveArgs,
+    home: &Path,
+    machine: &Value,
+    redial: F,
+) -> Row
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<std::sync::Arc<Client>>>,
+{
+    let row = one(src, key, args, home, machine).await;
+    if !row.daemon_gone {
+        return row;
+    }
+    match redial().await {
+        Ok(next) => {
+            *src = next;
+            one(src, key, args, home, machine).await
+        }
+        Err(e) => {
+            let mut row = row;
+            row.error = Some(format!("{}; {e:#}", row.error.unwrap_or_default()));
+            row
+        }
+    }
 }
 
 pub(crate) async fn move_out(
