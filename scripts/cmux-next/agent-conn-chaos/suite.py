@@ -126,6 +126,34 @@ class Run:
         except OSError:
             return []
 
+    def daemon_log_size(self) -> dict[str, int]:
+        sizes = {}
+        for folder, _dirs, files in os.walk(self.acpmux_home):
+            for name in files:
+                if name.endswith(".log"):
+                    path = os.path.join(folder, name)
+                    try:
+                        sizes[path] = os.path.getsize(path)
+                    except OSError:
+                        pass
+        return sizes
+
+    def daemon_log_since(self, before: dict[str, int], lines: int = 60) -> list[str]:
+        """What this run's daemon logged since `before` (daemon_log_size): the evidence of a failed case."""
+        out: list[str] = []
+        for path, size in sorted(self.daemon_log_size().items()):
+            start = before.get(path, 0)
+            if size <= start:
+                continue
+            try:
+                with open(path, "rb") as handle:
+                    handle.seek(start)
+                    text = handle.read(400_000).decode("utf-8", "replace")
+            except OSError:
+                continue
+            out += [f"{os.path.basename(path)}: {line[:300]}" for line in text.splitlines() if line.strip()]
+        return out[-lines:]
+
     def close(self):
         bm.end_bundle(self.bundle)
         if self.scratch:
@@ -165,7 +193,8 @@ class Watch(threading.Thread):
         for text in texts:
             hit = next((p.pattern for p in FORBIDDEN if p.search(text)), None) or ("Retry" if RETRY.search(text) else None)
             if hit:
-                self.seen.append({"at": at, "pattern": hit, "text": text[:160]})
+                self.seen.append({"at": at, "pattern": hit, "text": text[:160], "connection": state.get("connection"),
+                                  "working": state.get("isWorking")})
 
     def connected_since(self, start: float) -> float | None:
         """The first moment at or after `start` the shown chat was this session's and its link was up (link_up)."""
@@ -252,10 +281,20 @@ def inject(run: Run, case: str, watch: Watch, ping: str) -> dict:
     info: dict = {}
 
     def ping_on_page():
-        sent = run.pane("send_prompt", timeout=40, text=ping)
-        info["ping_sent_via"] = "page composer, link down"
-        if sent.get("error"):
-            info["ping_error"] = str(sent["error"])[:300]
+        # compose_send is the composer's own send (typing and Return): it holds a prompt for a link that is
+        # down and queues one behind a running turn. send_prompt is the bare chat.send and does neither.
+        # A page that was just relaunched may not show its composer yet: ask again for up to 40 s.
+        info["ping_sent_via"] = "page composer (compose_send), link down"
+        until = time.monotonic() + 40
+        while True:
+            sent = run.pane("compose_send", timeout=40, text=ping)
+            if sent.get("sent") is True:
+                info.pop("ping_error", None)
+                return
+            info["ping_error"] = str(sent.get("error") or f"composer kept the prompt: {sent.get('blocked')}")[:300]
+            if time.monotonic() >= until:
+                return
+            time.sleep(1)  # test script: the relaunched page's composer is not up yet
 
     if case in ("update-midturn", "app-sigkill"):
         watch.paused.set()
@@ -332,6 +371,7 @@ def run_case(run: Run, case: str) -> dict:
     nonce = uuid.uuid4().hex[:10]
     ping = f"chaos-ping: {nonce}"
     result: dict = {"case": case, "bound_s": BOUND[case], "failures": []}
+    logged = run.daemon_log_size()
     session = load.new_session(run.app.cli_path, run.cli_env, f"chaos {case}")
     if not session or not load.open_workspace(run.app, session):
         result["failures"].append("could not open a chat on the test agent")
@@ -414,6 +454,9 @@ def run_case(run: Run, case: str) -> dict:
     if state.get("missingSession") or state.get("unavailable"):
         result["failures"].append(f"chat unavailable: {state.get('missingSession') or state.get('unavailable')}")
     result["samples"] = len(watch.samples)
+    if result["failures"]:
+        result["daemon_log"] = run.daemon_log_since(logged)
+        result["agent_log"] = [e for e in entries if e.get("tag") == tag or tag in str(e.get("text", "")) or e.get("text") == ping]
     return result
 
 
