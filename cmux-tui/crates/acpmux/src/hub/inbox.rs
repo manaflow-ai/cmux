@@ -1594,8 +1594,11 @@ impl Hub {
             if went_in {
                 inbox.refused_at = 0;
                 inbox.refusals = 0;
-                let answer =
-                    Arc::new(if closed { Err(super::queue::closing_error()) } else { result });
+                let answer = Arc::new(if closed {
+                    Err(super::queue::closed_error(session))
+                } else {
+                    result
+                });
                 for item in inbox.items.iter_mut().filter(|i| ids.contains(&i.prompt_id)) {
                     item.answered = Some(answer.clone());
                 }
@@ -1615,7 +1618,7 @@ impl Hub {
                     match inbox.items.iter_mut().find(|i| i.prompt_id == id) {
                         Some(item) if !closed => item.answer = Some(waiter),
                         _ => {
-                            waiter.send_replace(Some(Err(super::queue::closing_error())));
+                            waiter.send_replace(Some(Err(super::queue::closed_error(session))));
                         }
                     }
                 }
@@ -1633,7 +1636,7 @@ impl Hub {
                     match inbox.items.iter_mut().find(|i| i.prompt_id == id) {
                         Some(item) if !closed => item.answer = Some(waiter),
                         _ => {
-                            waiter.send_replace(Some(Err(super::queue::closing_error())));
+                            waiter.send_replace(Some(Err(super::queue::closed_error(session))));
                         }
                     }
                 }
@@ -1707,7 +1710,7 @@ impl Hub {
             return;
         };
         let answer = Arc::new(if super::queue::closing(session) {
-            Err(super::queue::closing_error())
+            Err(super::queue::closed_error(session))
         } else {
             result.clone()
         });
@@ -1822,7 +1825,7 @@ impl Hub {
         let waiting: Vec<Waiter> = carried.collect();
         let held = inbox.items.iter_mut().filter_map(|i| i.answer.take());
         for answer in waiting.into_iter().chain(held.collect::<Vec<_>>()) {
-            answer.send_replace(Some(Err(super::queue::closing_error())));
+            answer.send_replace(Some(Err(super::queue::closed_error(session))));
         }
         inbox.settled.notify_waiters();
     }
@@ -1982,6 +1985,10 @@ mod team_page;
 #[cfg(test)]
 #[path = "inbox_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "inbox_moved_prev_tests.rs"]
+mod moved_prev_tests;
 
 /// The kinds a resent inbox message's answer is read from (`Hub::logged_inbox_answer`): each is in
 /// `store` `KEYED_KINDS`, so the read takes the chat's held heads (a test keeps them there).
