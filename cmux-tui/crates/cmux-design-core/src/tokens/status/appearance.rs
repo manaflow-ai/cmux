@@ -119,7 +119,7 @@ pub fn parse_settings(root: &Value) -> (Settings, Vec<Diagnostic>) {
     let mut settings = Settings::default();
     let mut diagnostics = Vec::new();
     let Some(members) =
-        root.get(SETTINGS_PATH[0]).and_then(|v| v.get(SETTINGS_PATH[1])).and_then(Value::as_object)
+        SETTINGS_PATH.iter().try_fold(root, |v, key| v.get(key)).and_then(Value::as_object)
     else {
         return (settings, diagnostics);
     };

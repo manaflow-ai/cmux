@@ -249,9 +249,9 @@ pub fn figure_draws(figure: Figure, b: Rect, large: bool, blend: Blend) -> Vec<D
         }
         Figure::Sparkle => {
             let (cx, cy) = point(b, 0.5, 0.5);
-            let tips =
-                [point(b, 0.5, 1.0), point(b, 1.0, 0.5), point(b, 0.5, 0.0), point(b, 0.0, 0.5)];
-            let mut path = vec![mv(tips[0])];
+            let first = point(b, 0.5, 1.0);
+            let tips = [first, point(b, 1.0, 0.5), point(b, 0.5, 0.0), point(b, 0.0, 0.5)];
+            let mut path = vec![mv(first)];
             for (previous, tip) in tips.iter().zip(tips.iter().cycle().skip(1)) {
                 path.push(PathOp::Quad {
                     cx: cx + (previous.0 + tip.0 - 2.0 * cx) * 0.12,

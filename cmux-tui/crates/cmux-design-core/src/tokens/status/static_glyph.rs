@@ -276,7 +276,7 @@ pub(super) fn op(request: &Value) -> OpResult {
     let Some(glyph) = glyph else {
         return reply(&json!({ "glyph": null }));
     };
-    let mut out = json!({
+    let mut out = match json!({
         "glyph": glyph,
         "tint": glyph.tint(),
         "set": glyph.set(),
@@ -284,13 +284,17 @@ pub(super) fn op(request: &Value) -> OpResult {
         "dots": glyph.dots(),
         "pictograms": glyph.pictograms(),
         "opCounts": op_counts(glyph),
-    });
+    }) {
+        Value::Object(map) => map,
+        _ => serde_json::Map::new(),
+    };
     if let Some(rect) = r.rect {
         if !(rect.width.is_finite() && rect.height.is_finite()) {
             return Err(OpError::Invalid("rect must be finite".into()));
         }
-        out["usesHinting"] = json!(StaticStatusGlyph::uses_hinting(rect.width));
-        out["path"] = json!(glyph.path(rect));
+        let hinting = StaticStatusGlyph::uses_hinting(rect.width);
+        out.insert("usesHinting".into(), json!(hinting));
+        out.insert("path".into(), json!(glyph.path(rect)));
     }
     reply(&out)
 }
