@@ -7,7 +7,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { install, classify } = require('../scripts/ci/gh_budget_wait.cjs');
+const { install, classify, logOn, callLine, expandRoute } = require('../scripts/ci/gh_budget_wait.cjs');
 
 function httpError(status, message, headers = {}) {
   const error = new Error(message);
@@ -61,6 +61,7 @@ function harness(failures, env = {}, spare = undefined, random = () => 0) {
     now: () => 1_000_000,
     spare,
     random,
+    logOpen: false,
   });
   const waited = () => {
     const file = path.join(tmp, 'gh-budget-wait', 'waited');
@@ -209,6 +210,79 @@ test('another failure is not retried', async () => {
   assert.deepStrictEqual(h.slept, []);
   assert.strictEqual(h.calls.length, 1);
   h.cleanup();
+});
+
+// 2026-11-29: github-script calls were invisible to the API call log, and refused calls were never counted.
+function lineHarness(failures, { logOpen, env = {}, spare } = {}) {
+  const lines = [];
+  const { github, calls } = fakeGithub(failures);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-budget-lines-'));
+  install({
+    github, spare, logOpen, write: (text) => lines.push(text),
+    core: { notice() {}, error() {} },
+    env: { RUNNER_TEMP: dir, GH_BUDGET_WAIT_SPREAD_SECONDS: '0', GITHUB_WORKFLOW: 'Risk tier', GITHUB_JOB: 'label', 'INPUT_GITHUB-TOKEN': 'ghs_example', ...env },
+    sleep: async () => {}, now: () => 1000,
+  });
+  return { github, calls, lines, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
+test('inside the log window each request writes one gh-call line in sitecustomize.py\'s fields', async () => {
+  const h = lineHarness([], { logOpen: true });
+  await h.github.request({ method: 'GET', url: '/repos/o/r/pulls/123/files?per_page=100' });
+  assert.strictEqual(h.lines.length, 1, h.lines);
+  const fields = h.lines[0].split('\t');
+  assert.strictEqual(fields.length, 9, h.lines[0]);
+  assert.deepStrictEqual([fields[0], fields[2], fields[3]], ['gh-call', 'Risk tier', 'label']);
+  const fp = require('crypto').createHash('sha256').update('ghs_example').digest('hex').slice(0, 8);
+  assert.strictEqual(fields[8], `GET /repos/o/r/pulls/{n}/files 200 [js tok=${fp}]`);
+  assert.ok(!h.lines[0].includes('ghs_example'));
+  h.cleanup();
+});
+
+test('the call line carries the response\'s rate-limit headers', () => {
+  const text = callLine({ env: {}, method: 'post', url: 'https://api.github.com/graphql', status: 200, tok: 'abcd1234',
+    headers: { 'x-ratelimit-resource': 'graphql', 'x-ratelimit-used': '12', 'x-ratelimit-remaining': '4988', 'x-ratelimit-reset': '1795297923' } });
+  assert.deepStrictEqual(text.split('\t').slice(4), ['graphql', '12', '4988', '1795297923', 'GRAPHQL /graphql 200 [js tok=abcd1234]']);
+});
+
+test('outside the log window no gh-call line is written', async () => {
+  const h = lineHarness([], { logOpen: false });
+  await h.github.request(read);
+  assert.deepStrictEqual(h.lines, []);
+  h.cleanup();
+});
+
+test('every rate refusal writes one gh-refused line, even outside the log window', async () => {
+  const h = lineHarness([
+    httpError(403, 'You have exceeded a secondary rate limit', { 'retry-after': '1', 'x-ratelimit-remaining': '11191' }),
+    httpError(403, 'API rate limit exceeded for installation', { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1001' }),
+  ], { logOpen: false });
+  await h.github.request(read);
+  assert.strictEqual(h.lines.length, 2, h.lines);
+  assert.deepStrictEqual(h.lines.map((l) => l.split('\t')[0]), ['gh-refused', 'gh-refused']);
+  assert.deepStrictEqual(h.lines.map((l) => l.split('\t').slice(4, 6)), [['403', 'secondary'], ['403', 'primary']]);
+  h.cleanup();
+});
+
+test('a 404 is not a refusal', async () => {
+  const h = lineHarness([httpError(404, 'Not Found')], { logOpen: false });
+  await assert.rejects(h.github.request(req), /Not Found/);
+  assert.deepStrictEqual(h.lines, []);
+  h.cleanup();
+});
+
+test('the log is on unless API_CALL_LOG is off, as env.sh is', () => {
+  assert.strictEqual(logOn({}), true);
+  assert.strictEqual(logOn({ API_CALL_LOG: '' }), true);
+  assert.strictEqual(logOn({ API_CALL_LOG: 'off' }), false);
+  assert.strictEqual(logOn({ API_CALL_LOG: 'OFF' }), false);
+});
+
+test('octokit route templates are filled in before folding', () => {
+  assert.strictEqual(expandRoute('/repos/{owner}/{repo}/pulls/{pull_number}', { owner: 'manaflow-ai', repo: 'cmux', pull_number: 67594 }), '/repos/manaflow-ai/cmux/pulls/67594');
+  assert.strictEqual(expandRoute('/repos/{owner}/{repo}', { owner: 'a' }), '/repos/a/{repo}');
+  const line = callLine({ env: {}, method: 'GET', url: '/repos/{owner}/{repo}/pulls/{pull_number}', status: 200, tok: 'abcd1234', options: { owner: 'manaflow-ai', repo: 'cmux', pull_number: 7 } });
+  assert.ok(line.endsWith('GET /repos/manaflow-ai/cmux/pulls/{n} 200 [js tok=abcd1234]'), line);
 });
 
 (async () => {
