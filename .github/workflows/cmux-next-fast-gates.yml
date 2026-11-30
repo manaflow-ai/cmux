@@ -1323,8 +1323,11 @@ jobs:
 
       # Only on a seed miss: on a hit the compile runs in the seed's target dir and never reads cmux-tui/target, yet
       # this restore still ran first, 114 s on job 141513312964 (2026-11-29, seed hit, then the 180 s seed restore).
+      # Nor after the seed step hit its own bound (outcome failure; the seed script itself always exits 0): it reads the
+      # same R2 bucket, and a host too slow for it spent this step's 4 min too before compiling cold anyway (job
+      # 141812822503, 2026-11-30: seed 6 min, this restore 4 min, then the cold compile; 38 min red).
       - name: Restore the cargo build from R2
-        if: ${{ steps.r2-cargo-key.outputs.target-prefix != '' && steps.clippy-seed.outputs.dir == '' }}
+        if: ${{ steps.r2-cargo-key.outputs.target-prefix != '' && steps.clippy-seed.outputs.dir == '' && steps.clippy-seed.outcome != 'failure' }}
         timeout-minutes: 4
         continue-on-error: true
         uses: ./.github/actions/cache-restore
