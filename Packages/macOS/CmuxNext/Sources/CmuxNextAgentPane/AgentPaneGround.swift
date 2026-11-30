@@ -10,6 +10,10 @@ public import CmuxNextDesign
 /// where the page draws less the row the chat shares with its pane's tabs (no backing behind the tabs, Leo 2026-11-03),
 /// takes no clicks, and is the bottom view of the pane.
 final class AgentPaneGround: NSView {
+    /// A picture of the chat stands in under the pane (``AgentPaneView/standOverPicture()``) until
+    /// ``AgentPaneView/pictureBelowWent()``: the ground stays out over it, past the page's paint too.
+    var standsOverPicture = false
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
@@ -51,8 +55,10 @@ final class AgentPaneGround: NSView {
 extension AgentPaneView {
     /// A picture of this chat stands in under this view (its pane's launch image, the chat's last frame): the pane stays
     /// clear above it. The loading state is off, and the ground, which lies over that picture, stays out until the
-    /// picture goes (``pictureBelowWent()``) or the page paints.
+    /// picture goes (``pictureBelowWent()``). The page's paint does not bring it back: the picture can stay past it
+    /// (until the window shows the page), and an opaque ground over it showed an empty pane meanwhile (2026-11-30).
     public func standOverPicture() {
+        ground.standsOverPicture = true
         showsLoadingState = false
         ground.isHidden = true
     }
@@ -60,6 +66,7 @@ extension AgentPaneView {
     /// The picture under this view went: the ground paints again, and a chat that has not painted shows its loading
     /// state (a New Tab page has none).
     public func pictureBelowWent() {
+        ground.standsOverPicture = false
         ground.isHidden = false
         if model.newTab == nil { showsLoadingState = true }
     }
