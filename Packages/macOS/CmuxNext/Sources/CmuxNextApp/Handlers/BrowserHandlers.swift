@@ -140,7 +140,7 @@ enum BrowserHandlers {
         for (id, direction) in [("splitBrowserRight", SplitDirection.right), ("splitBrowserDown", .down)] {
             registry.bindEffect(ActionID(rawValue: id), requires: DaemonCapability.frontendBrowserTabs.rawValue, daemon: context.daemon, effect: { invocation in
                 try splitBrowser(from: try context.pane(invocation), direction: direction, byPerson: invocation.origin == .user,
-                                 context: context)
+                                 agentDriven: [ActionOrigin.cli, .mcp, .script].contains(invocation.origin), context: context)
             })
         }
     }
@@ -155,7 +155,7 @@ enum BrowserHandlers {
     /// Returns what the caller hands the registry (``ActionRegistry/settle(_:of:_:)``, or a bound handler's return).
     /// Where the daemon serves it the split and its tab show in the key's turn (BrowserTabSplitCommand); else one waiting effect (`daemonEcho`) opens the tab and moves it. Either failure is reported.
     static func splitBrowser(from pane: PaneController, direction: SplitDirection, url: URL? = nil, profile: String? = nil,
-                             byPerson: Bool, context: AppActionContext) throws -> ActionEffect {
+                             byPerson: Bool, agentDriven: Bool = false, context: AppActionContext) throws -> ActionEffect {
         let handle = pane.pane.handle, model = pane.pane
         let browserTabs = context.services.cache.browserTabs
         if let refusal = browserTabs.refusal(for: url) { throw ActionFailure(message: refusal) }
@@ -174,26 +174,25 @@ enum BrowserHandlers {
             return .done
         }
         if let refusal = browserTabs.refusal(in: model) { throw ActionFailure(message: refusal) }
-        if PaneBrowserTabOpener(controller: pane).opensInSplit { _ = pane.newBrowserTab(url: url, profile: profile, split: BrowserTabSplitRequest(direction: direction) { _ in }); return .done } // as a link to the right
+        if PaneBrowserTabOpener(controller: pane).opensInSplit { _ = pane.newBrowserTab(url: url, profile: profile, split: BrowserTabSplitRequest(direction: direction, agentDriven: agentDriven) { _ in }); return .done } // as a link to the right
         // The split goes to the pane's own machine (cx-2cob); `refusal` named a disconnected one.
         let daemon = context.services.daemon(for: model)
         let connection = try daemon.isLocal ? context.requireConnection() : daemon.connection ?? context.requireConnection()
         // The default engine (never refused: no engine is requested).
         guard case .open(let choice) = browserTabs.resolve(requested: nil, url: url) else { return .done }
-        let intent = pane.workspace?.beginFocusIntent()
+        let intent = pane.workspace?.beginFocusIntent(), outbound = OutboundTab.begin(in: pane) // out of this strip until moved (Leo 2026-11-30: no ghost tab)
         let address = url?.absoluteString ?? context.services.newTabAddress(for: choice)
         // action-wait-allow: an older daemon (no frontend-browser-tab-split-v1) has no provisional browser split; the tab is made, then moved.
         return .waiting(.daemonEcho) {
             do {
-                let surface = try await browserTabs.open(choice, in: model, url: address, profile: profile)
+                let surface = try await browserTabs.open(choice, in: model, url: address, profile: profile, activate: false)
+                outbound.made(surface)
                 try await connection.split(handle, direction: direction, movingTab: surface)
-                // The new pane takes focus (its address bar the keyboard
-                // for a new-tab page). The daemon may report the tab in the
-                // source pane before the move: land only in the new pane.
-                pane.workspace?.expectFocus(on: surface, target: url == nil ? .addressBar : .content, awayFrom: pane.paneKey,
-                                            generation: intent)
+                outbound.finish(moved: true) // the daemon may report the tab in the source pane before the move: it lands only in the new pane, focused
+                pane.workspace?.expectFocus(on: surface, target: url == nil ? .addressBar : .content, awayFrom: pane.paneKey, generation: intent)
                 return nil
             } catch {
+                outbound.finish(moved: false)
                 context.daemon.logger.error("split-browser failed: \(String(describing: error), privacy: .public)")
                 return ActionWorkFailure("split-browser", error)
             }

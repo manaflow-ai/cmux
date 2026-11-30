@@ -97,6 +97,21 @@ struct NewAtPlacementTests {
         }
     }
 
+    /// Where the daemon makes a browser in its split (`splitsDirect`), an automated browser at a right or bottom split
+    /// takes Split Browser, which marks its new pane agent-driven, instead of being made here and moved: the move drew it
+    /// in this pane's strip first (Leo 2026-11-30, ask c-08552f8ea0). Other places still make and move it.
+    @Test func anAutomatedBrowserSplitsDirectWhereTheDaemonServesIt() throws {
+        for place in ForkConversationTests.destinations.map(\.1.rawValue) {
+            let plan = try #require(NewPlacementPlan(kind: "browser", place: place, tabSplit: true) ?? NewPlacementPlan.fallback(place: place))
+            let direct = [NewPlacementPlan.Op.split(edge: "right"), .split(edge: "bottom"), .tab].contains(plan.op)
+            for origin in [ActionOrigin.cli, .mcp, .script] {
+                let route = NewAtPlacement.route("browser", plan, origin: origin, splitsDirect: true)
+                #expect(route.agentDriven, "\(place) from \(origin)")
+                #expect(route.ownCreate == (plan.madeInPlace && direct), "\(place) from \(origin)")
+            }
+        }
+    }
+
     /// Cmd-D's split on a terminal opens toward the place's edge.
     @Test func aSplitEdgeIsItsPaneDirection() {
         #expect(NewAtPlacement.direction("right") == .right)
