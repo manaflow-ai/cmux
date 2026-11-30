@@ -4,6 +4,24 @@
 #[allow(unused_imports)]
 use super::*;
 
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TriggerInputEvent {
+    pub r#type: LitEvent,
+    pub source: TriggerInputEventSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<String>,
+    pub event: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<BTreeMap<String, String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TriggerInputMessage {
+    pub r#type: LitMessage,
+    pub conversation: String,
+    pub rule: String,
+}
+
 wire_enum! {
     TriggerInputContinueUntilItem {
         GoalMet = "goal_met",
