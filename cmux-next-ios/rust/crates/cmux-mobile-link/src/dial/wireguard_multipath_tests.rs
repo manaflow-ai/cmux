@@ -472,6 +472,53 @@ async fn the_second_socket_receives_without_allocating() {
     assert_eq!(allocations, 0);
 }
 
+/// mac-host-route-choice (phone link, 11-27): a Mac with two addresses on
+/// one subnet (Wi-Fi and USB Ethernet) answered the phone from the default
+/// route's address, not the one the phone dialed, and the tunnel flapped
+/// between them. Linux's loopback holds all of 127/8, which stands in for
+/// the two interfaces: a datagram to 127.0.0.2 is answered from 127.0.0.2
+/// (before: from 127.0.0.1, the route's source).
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn replies_leave_from_the_address_the_peer_dialed() {
+    let socket = TunnelSocket::new(super::super::bind_udp().unwrap());
+    let port = socket.local_addr().unwrap().port();
+    let phone = UdpSocket::bind("127.0.0.5:0").await.unwrap();
+    let phone_addr = phone.local_addr().unwrap();
+    let mut buffer = [0u8; 64];
+    // One phone probing both addresses: each answer comes from the one probed.
+    for dialed in [Ipv4Addr::new(127, 0, 0, 2), Ipv4Addr::new(127, 0, 0, 3), Ipv4Addr::new(127, 0, 0, 2)] {
+        phone.send_to(b"hello", (dialed, port)).await.unwrap();
+        let source = tokio::time::timeout(
+            Duration::from_secs(1),
+            std::future::poll_fn(|cx| socket.poll_recv_from(cx, &mut ReadBuf::new(&mut buffer))),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(source, phone_addr);
+        socket.writable().await.unwrap();
+        socket.try_send_to(b"reply", phone_addr).unwrap();
+        let (len, from) = tokio::time::timeout(Duration::from_secs(1), phone.recv_from(&mut buffer))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&buffer[..len], b"reply");
+        assert_eq!(
+            from,
+            SocketAddr::from((dialed, port)),
+            "the reply came from an address the phone never dialed"
+        );
+    }
+    // A peer never heard from is sent to as before (the OS picks the source).
+    let cold = UdpSocket::bind("127.0.0.6:0").await.unwrap();
+    socket.try_send_to(b"cold", cold.local_addr().unwrap()).unwrap();
+    let phone = cold;
+    let (len, _) =
+        tokio::time::timeout(Duration::from_secs(1), phone.recv_from(&mut buffer)).await.unwrap().unwrap();
+    assert_eq!(&buffer[..len], b"cold");
+}
+
 /// Review P2 (follow-up 3): the second socket is dual-stack. It reaches
 /// an IPv4 peer and an IPv6 one, and an IPv4 peer's datagrams come back
 /// from its plain IPv4 address (not `::ffff:`), so they match the

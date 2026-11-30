@@ -57,3 +57,14 @@ fn every_name_is_unique_and_versioned() {
         assert!(!capability.meaning.contains('|') && !capability.meaning.contains('\n'));
     }
 }
+
+#[test]
+fn host_service_registry_round_trips() {
+    let mut seen = HashSet::new();
+    for service in HostService::ALL {
+        assert!(seen.insert(service.as_str()), "{} is listed twice", service.as_str());
+        assert_eq!(HostService::parse(service.as_str()), Some(*service));
+    }
+    assert!(HostService::parse("_link.park").is_none());
+    assert!(HostService::parse("unknown").is_none());
+}

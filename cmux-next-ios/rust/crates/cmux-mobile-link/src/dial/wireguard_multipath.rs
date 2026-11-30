@@ -183,15 +183,22 @@ fn copy_key(datagram: &[u8]) -> Option<CopyKey> {
 /// IPv4 target leaves as `::ffff:a.b.c.d` (Darwin refuses an IPv4 sockaddr
 /// on an IPv6 socket) and an IPv4 source comes back as plain IPv4, so the
 /// addresses it sees compare equal to the peer's and STUN servers'.
+///
+/// An IPv4 one answers each peer address from the local address its
+/// datagrams arrive at ([`super::reply_source`]), not the default route's:
+/// a Mac on one subnet over Wi-Fi and Ethernet at once otherwise answers a
+/// phone from an address it never dialed.
 pub(super) struct TunnelSocket {
     socket: UdpSocket,
     v6: bool,
+    reply: Option<super::reply_source::ReplySource>,
 }
 
 impl TunnelSocket {
     pub(super) fn new(socket: UdpSocket) -> Self {
         let v6 = socket.local_addr().is_ok_and(|addr| addr.is_ipv6());
-        Self { socket, v6 }
+        let reply = if v6 { None } else { super::reply_source::ReplySource::enable(&socket) };
+        Self { socket, v6, reply }
     }
 
     fn wire(&self, target: SocketAddr) -> SocketAddr {
@@ -202,6 +209,21 @@ impl TunnelSocket {
     }
 
     pub(super) fn try_send_to(&self, datagram: &[u8], target: SocketAddr) -> io::Result<usize> {
+        if let Some(reply) = &self.reply
+            && let SocketAddr::V4(v4) = target
+            && let Some(local) = reply.source_for(target)
+        {
+            let sent = self.socket.try_io(tokio::io::Interest::WRITABLE, || {
+                super::reply_source::send_from(&self.socket, datagram, v4, local)
+            });
+            match sent {
+                // The address left this machine (a roam): let the OS choose again.
+                Err(error) if matches!(error.raw_os_error(), Some(libc::EADDRNOTAVAIL | libc::EINVAL)) => {
+                    reply.forget(target);
+                }
+                other => return other,
+            }
+        }
         self.socket.try_send_to(datagram, self.wire(target))
     }
 
@@ -210,9 +232,29 @@ impl TunnelSocket {
         cx: &mut Context<'_>,
         buffer: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<SocketAddr>> {
-        self.socket
-            .poll_recv_from(cx, buffer)
-            .map_ok(|source| if self.v6 { canonical(source) } else { source })
+        let Some(reply) = &self.reply else {
+            return self
+                .socket
+                .poll_recv_from(cx, buffer)
+                .map_ok(|source| if self.v6 { canonical(source) } else { source });
+        };
+        loop {
+            std::task::ready!(self.socket.poll_recv_ready(cx))?;
+            let received = self.socket.try_io(tokio::io::Interest::READABLE, || {
+                super::reply_source::recv(&self.socket, buffer.initialize_unfilled())
+            });
+            match received {
+                Ok((len, source, local)) => {
+                    buffer.advance(len);
+                    if let Some(local) = local {
+                        reply.note(source, local, std::time::Instant::now());
+                    }
+                    return Poll::Ready(Ok(source));
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
+                Err(error) => return Poll::Ready(Err(error)),
+            }
+        }
     }
 }
 
@@ -735,5 +777,48 @@ mod tests;
 /// Allocations made on this thread inside [`counting::allocations`] (the
 /// test binary's allocator; every other allocation passes straight on).
 #[cfg(test)]
-#[path = "wireguard_multipath_counting_tests.rs"]
-mod counting;
+mod counting {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    struct Counting;
+
+    thread_local! {
+        static ON: Cell<bool> = const { Cell::new(false) };
+        static COUNT: Cell<usize> = const { Cell::new(0) };
+    }
+
+    // SAFETY: every call goes to `System` unchanged; the count is a
+    // const-initialized thread local, which never allocates.
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            if ON.with(Cell::get) {
+                COUNT.with(|count| count.set(count.get() + 1));
+            }
+            // SAFETY: the caller's contract, passed on.
+            unsafe { System.alloc(layout) }
+        }
+        unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+            // SAFETY: the caller's contract, passed on.
+            unsafe { System.dealloc(pointer, layout) }
+        }
+        unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+            if ON.with(Cell::get) {
+                COUNT.with(|count| count.set(count.get() + 1));
+            }
+            // SAFETY: the caller's contract, passed on.
+            unsafe { System.realloc(pointer, layout, size) }
+        }
+    }
+
+    #[global_allocator]
+    static ALLOCATOR: Counting = Counting;
+
+    pub(super) fn allocations<T>(run: impl FnOnce() -> T) -> (T, usize) {
+        COUNT.with(|count| count.set(0));
+        ON.with(|on| on.set(true));
+        let value = run();
+        ON.with(|on| on.set(false));
+        (value, COUNT.with(Cell::get))
+    }
+}

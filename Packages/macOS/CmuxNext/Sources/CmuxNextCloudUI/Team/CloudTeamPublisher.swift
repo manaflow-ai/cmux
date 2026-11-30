@@ -15,6 +15,7 @@ final class CloudTeamPublisher {
     private let store: CloudTeamSessionStore
     private var plan = CloudTeamPublishPlan()
     private var account: [String?] = []
+    private var ids = CloudTeamIDCheck()
     private var watching: Task<Void, Never>?
 
     init(host: any CloudTeamHost, store: CloudTeamSessionStore) {
@@ -60,14 +61,14 @@ final class CloudTeamPublisher {
         guard let host, let team = host.cloudTeamID else { return [] }
         var out: [CloudTeamPublishInput] = []
         // Only ids TeamDO takes (CloudSessionVm, CloudSessionId): another one would be refused on every change.
-        for machine in host.cloudTeamMachines where DeepLink.isCloudVM(machine.vm) {
+        for machine in host.cloudTeamMachines where ids.isVM(machine.vm) {
             let store = machine.store
             let connected = if case .connected = store.connectionState { true } else { false }
             let state = CloudTeamPublishInput.machineState(status: machine.status, connected: connected)
             for tab in store.liveTabs {
-                guard let agent = tab.agentSession, let session = agent.session, DeepLink.isCloudSessionID(session) else { continue }
+                guard let agent = tab.agentSession, let session = agent.session, ids.isSession(session) else { continue }
                 let workspace = store.pane(holding: tab).flatMap { store.location(of: $0)?.workspace }
-                    .map { $0.resourceID?.rawValue ?? $0.id }.flatMap { DeepLink.isCloudSessionID($0) ? $0 : nil }
+                    .map { $0.resourceID?.rawValue ?? $0.id }.flatMap { ids.isSession($0) ? $0 : nil }
                 out.append(CloudTeamPublishInput(
                     ref: .init(team: team, vm: machine.vm, session: session, kind: .chat), title: tab.displayTitle,
                     workspace: workspace, harness: agent.harness, machineState: state,

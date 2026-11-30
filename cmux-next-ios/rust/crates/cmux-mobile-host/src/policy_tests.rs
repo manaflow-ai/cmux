@@ -414,7 +414,20 @@ fn allows_the_workspace_resource_ops() {
     let current = json!({"machine": "current", "session": "current"});
     for line in [
         resource("notification.clear", current.clone(), Some("cmux-next-ios-notification-clear-1")),
-        resource("sidebar_layout.get", current, None),
+        resource("sidebar_layout.get", current.clone(), None),
+        resource("sidebar.get", current.clone(), None),
+        resource(
+            "sidebar.pin",
+            json!({"machine": "current", "session": "current",
+                   "items": ["itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_b2c3483ae996a3f7f8f21c42d17f407e"]}),
+            Some("cmux-next-ios-pin-1"),
+        ),
+        resource(
+            "sidebar.unpin",
+            json!({"machine": "current", "session": "current",
+                   "items": ["itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_b2c3483ae996a3f7f8f21c42d17f407e"]}),
+            Some("cmux-next-ios-unpin-1"),
+        ),
         resource(
             "sidebar_layout.update",
             json!({"machine": "current", "session": "current", "op": {"kind": "item.remove", "id": "itm_abcdefgh234567ab"}}),
@@ -450,6 +463,28 @@ fn refuses_other_resource_ops_and_params() {
         ),
         // A mutation without its idempotency key.
         resource("notification.clear", current.clone(), None),
+        // Document moves: only one workspace item, with its key; never another op.
+        resource(
+            "sidebar.pin",
+            json!({"items": ["itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_b2c3483ae996a3f7f8f21c42d17f407e"]}),
+            None,
+        ),
+        resource("sidebar.pin", json!({"items": ["sec_pinned"]}), Some("k")),
+        resource("sidebar.unpin", json!({"items": ["itm_home"]}), Some("k")),
+        resource("sidebar.unpin", json!({"items": []}), Some("k")),
+        resource(
+            "sidebar.unpin",
+            json!({"items": ["itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_b2c3483ae996a3f7f8f21c42d17f407e",
+                             "itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_0f8576ed65ae551cbf3e28d87418b20b"]}),
+            Some("k"),
+        ),
+        resource(
+            "sidebar.pin",
+            json!({"items": ["itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_b2c3483ae996a3f7f8f21c42d17f407e"],
+                   "to": {"section": "sec_pinned"}}),
+            Some("k"),
+        ),
+        resource("sidebar.move", json!({"items": ["itm_home"]}), Some("k")),
         // Layout edits other than unpinning a minted item.
         resource("sidebar_layout.update", json!({"op": {"kind": "layout.reset"}}), Some("k")),
         resource(
@@ -508,6 +543,27 @@ fn ownership_is_checked_against_the_macs_state() {
     assert!(!owns_personal_workspace(&tree, "reg", "k9"), "a key the Mac does not list");
     assert!(!owns_personal_workspace(&tree, "other", "k1"), "another session's row");
     assert!(not_owned(personal, &what).contains("forbidden"));
+
+    // A document pin names its workspace: the Mac must list it in this session.
+    let item = "itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_b2c3483ae996a3f7f8f21c42d17f407e";
+    let pin = resource("sidebar.pin", json!({"items": [item]}), Some("k"));
+    assert_eq!(
+        ownership(&pin),
+        Some(Ownership::DocumentWorkspaceItem {
+            session: "5a73805b-4338-4e9d-a123-15c110317cfc".into(),
+            workspace: "ws_b2c3483ae996a3f7f8f21c42d17f407e".into(),
+        })
+    );
+    assert!(document_workspace_item(item));
+    for bad in [
+        "itm_w_5A73805B-4338-4e9d-a123-15c110317cfc_ws_b2c3",
+        "itm_w_short_ws_b2c3",
+        "itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_",
+        "itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_zz",
+        "itm_abcdefgh234567ab",
+    ] {
+        assert!(!document_workspace_item(bad), "{bad}");
+    }
 
     let unpin = resource(
         "sidebar_layout.update",
