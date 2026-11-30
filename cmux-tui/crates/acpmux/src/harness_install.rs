@@ -259,37 +259,7 @@ async fn run_installer(_script: &str) -> Result<()> {
 
 #[cfg(unix)]
 async fn run_installer(script: &str) -> Result<()> {
-    use tokio::io::AsyncWriteExt as _;
-    let mut child = tokio::process::Command::new("/bin/bash")
-        .arg("-s")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .process_group(0)
-        .kill_on_drop(true)
-        .spawn()?;
-    let group = child.id();
-    let mut stdin = child.stdin.take().ok_or_else(|| anyhow!("no stdin for bash"))?;
-    let script = script.to_owned();
-    let run = async move {
-        stdin.write_all(script.as_bytes()).await?;
-        drop(stdin);
-        anyhow::Ok(child.wait_with_output().await?)
-    };
-    let out = match tokio::time::timeout(CLAUDE_INSTALL_LIMIT, run).await {
-        Ok(out) => out?,
-        Err(_) => {
-            if let Some(group) = group {
-                // SAFETY: killpg signals only the group this function started (process_group(0)).
-                unsafe { libc::killpg(group as i32, libc::SIGKILL) };
-            }
-            bail!("the installer did not finish in {} s", CLAUDE_INSTALL_LIMIT.as_secs())
-        }
-    };
-    if !out.status.success() {
-        bail!("the installer exited with {}: {}", out.status, last_line(&out.stderr, &out.stdout))
-    }
-    Ok(())
+    run_bounded("the installer", Path::new("/bin/bash"), &["-s"], Some(script)).await
 }
 
 /// `program ARGS` with no terminal, bounded as [`run_installer`] is; its own output is kept for
@@ -301,32 +271,59 @@ async fn run_program(_program: &Path, _args: &[&str]) -> Result<()> {
 
 #[cfg(unix)]
 async fn run_program(program: &Path, args: &[&str]) -> Result<()> {
-    let child = tokio::process::Command::new(program)
+    run_bounded(&program.display().to_string(), program, args, None).await
+}
+
+/// `program ARGS`, with `stdin` written to it (else no stdin), in a process group of its own; the
+/// limit covers the whole run: past it, the group (the program and anything it started) is
+/// killed, so nothing outlives the command. A failure names its last line of output.
+#[cfg(unix)]
+async fn run_bounded(
+    label: &str,
+    program: &Path,
+    args: &[&str],
+    stdin: Option<&str>,
+) -> Result<()> {
+    use tokio::io::AsyncWriteExt as _;
+    let mut child = tokio::process::Command::new(program)
         .args(args)
-        .stdin(std::process::Stdio::null())
+        .stdin(if stdin.is_some() {
+            std::process::Stdio::piped()
+        } else {
+            std::process::Stdio::null()
+        })
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .process_group(0)
         .kill_on_drop(true)
         .spawn()?;
     let group = child.id();
-    let out = match tokio::time::timeout(CLAUDE_INSTALL_LIMIT, child.wait_with_output()).await {
+    let input = match stdin {
+        Some(text) => Some((
+            child.stdin.take().ok_or_else(|| anyhow!("no stdin for {label}"))?,
+            text.to_owned(),
+        )),
+        None => None,
+    };
+    let run = async move {
+        if let Some((mut pipe, text)) = input {
+            pipe.write_all(text.as_bytes()).await?;
+            drop(pipe);
+        }
+        anyhow::Ok(child.wait_with_output().await?)
+    };
+    let out = match tokio::time::timeout(CLAUDE_INSTALL_LIMIT, run).await {
         Ok(out) => out?,
         Err(_) => {
             if let Some(group) = group {
                 // SAFETY: killpg signals only the group this function started (process_group(0)).
                 unsafe { libc::killpg(group as i32, libc::SIGKILL) };
             }
-            bail!("{} did not finish in {} s", program.display(), CLAUDE_INSTALL_LIMIT.as_secs())
+            bail!("{label} did not finish in {} s", CLAUDE_INSTALL_LIMIT.as_secs())
         }
     };
     if !out.status.success() {
-        bail!(
-            "{} exited with {}: {}",
-            program.display(),
-            out.status,
-            last_line(&out.stderr, &out.stdout)
-        )
+        bail!("{label} exited with {}: {}", out.status, last_line(&out.stderr, &out.stdout))
     }
     Ok(())
 }
