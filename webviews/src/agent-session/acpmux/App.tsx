@@ -4554,7 +4554,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   }, [snapshot.rows]);
   const cloudPreviewChat = snapshot.summary?.hostKind === "cloud" || cloudMachineID !== undefined;
   // A Cloud chat's agent by name: its first prompt's line names it while it starts (conversation/CloudAgentStartLine.tsx).
-  const cloudAgentStart = cloudPreviewChat ? (snapshot.switching?.name ?? asker) : undefined;
+  const hasAssistantReply = snapshot.rows.some((r) => r.kind === "assistant");
+  const cloudAgentStart = cloudPreviewChat && !hasAssistantReply ? (snapshot.switching?.name ?? asker) : undefined;
   const cloudPreviewPortList = useCloudPreviewPorts();
   // Only a Cloud pane with a card gets an after-latest footer: an empty one would still take composer room and shorten the transcript.
   const showOpenAppCard = !quick && cloudPreviewChat && cloudPreviewPortList.length > 0;
