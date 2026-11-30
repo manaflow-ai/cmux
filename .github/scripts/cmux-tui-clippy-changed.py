@@ -64,6 +64,12 @@ A stale lockfile is named as such: when cargo refuses to update a Cargo.lock und
 no lint ran, so the lint and ratchet messages would send the reader to fix lints that do not
 exist (#42133 went red on 15 checks for a thiserror bump on the base, and its lane reran this
 job twice). The error then names the lockfile and `scripts/cmux-next/cargo-locks.py fix`.
+A manifest change in a package the workspace excludes but a member builds by path (cmux-tui/crates/cmux-rd-host:
+cmux-tui and cmux-tui-lib depend on it) lints nothing here, yet its version is in cmux-tui/Cargo.lock. #67155
+bumped cmux-rd-host to 0.2.11 with the lock still at 0.2.10; this check said "no cmux-tui workspace package
+changed" and passed, and every `--locked` cmux-tui build on feat-cmux-next then stopped on the lock (cmux#67912).
+Such a change is resolved with `cargo metadata --locked` (no build, seconds) before that early pass
+(lock_reached_by_path), and a stale lock is red with the same error.
 
 Lints never fail the check (Leo, 2026-11-20, after two base clippy lints turned this required check red on
 every feat-cmux-next pull request: "WHY IS LINT EVEN STOPPING SHIT INSTEAD OF JUST BEING OOPS"). Clippy runs
@@ -72,6 +78,14 @@ is a warning; each one is printed as a `::warning file=...` annotation and liste
 the lint is fixed forward. The check fails only when the code does not build: a rustc error (an `E` code or
 no code), a failed `cargo metadata`, or a stale lockfile. The panic ratchet (--panic-ratchet) still fails on
 a new panic site: it guards against crashes in production code, not style.
+
+A base red costs no whole run. cmux-tui-clippy-seed.yml's whole-workspace run records which members its commit fails
+to compile (CMUX_CLIPPY_VERDICT_OUT, write_verdict()), with the ids of everything each red rests on; a pull request's
+step reads the newest one (CMUX_CLIPPY_BASE_VERDICT, scripts/ci/clippy-base-seed.sh verdict) and neither lints nor
+ratchet-judges a member it does not touch that is red there with the same inputs, or the same red files, at its base
+(or a user of such a member's library). The members it touches are linted and judged as before, and the step prints the base-red notice
+beside their own pass or fail. Before, the step learned of the base red only after its whole run: 32% of 60 failed
+clippy-changed steps sampled on 2026-11-27 ended in a base red, ~12 min each.
 
 --autofixed-ok HEAD_SHA (feat-cmux-next pull requests, while vars.CMUX_PR_AUTOFIX_PUSH is 1): a red that
 the PR autofix repairs is not a red (with lints capped, the red this still covers is one no JSON
@@ -94,10 +108,12 @@ import fnmatch
 import importlib.util
 import json
 import os
+import posixpath
 from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 import tomllib
 from typing import NamedTuple
 
@@ -187,11 +203,73 @@ def stale_lock_error(title: str, lock: str) -> str:
             f"root and commit the Cargo.lock files it changed; rerunning the job does not help")
 
 
-def workspace_of(repo: Path) -> tuple[dict[str, str], dict[str, set[str]], set[str], dict[str, set[str]]]:
+def path_dependency_manifests(paths: list[str], workspace: dict[str, str], requires: dict[str, set[str]]) -> list[str]:
+    """The changed manifests (repository-relative) of packages a member builds by path that are not members."""
+    reached = set().union(*requires.values()) - workspace.keys() if requires else set()
+    return sorted(path for path in paths
+                  if path.endswith("/Cargo.toml") and path.rsplit("/", 1)[0] in reached)
+
+
+def lock_reached_by_path(repo: Path, manifests: list[str]) -> int | None:
+    """Resolve the workspace under --locked when MANIFESTS (path dependencies outside it) changed: 1 and the
+    stale-lock error when the lockfile no longer matches, None when it does or cargo could not judge it."""
+    print(f"cmux-tui-clippy-changed: {', '.join(manifests)} changed outside the workspace members, which build it "
+          f"by path; checking {LOCKFILE} with cargo metadata --locked", flush=True)
+    try:
+        done = subprocess.run(["cargo", "metadata", "--locked", "--format-version", "1"], cwd=repo / ROOT,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        print(f"::warning title=cmux-tui clippy::could not check {LOCKFILE} ({error}); not judged here")
+        return None
+    if done.returncode == 0:
+        return None
+    sys.stderr.write(done.stderr)
+    if lock := next((found for line in done.stderr.splitlines() if (found := stale_lock(line, repo))), None):
+        print(stale_lock_error("cmux-tui clippy", lock))
+        return 1
+    print(f"::warning title=cmux-tui clippy::cargo metadata --locked exited {done.returncode} (above), not on a "
+          f"stale lock; not judged here")
+    return None
+
+
+def borrowed_sources(packages: list[dict], top: Path) -> dict[str, set[str]]:
+    """Directories (repository-relative) holding a member's target sources outside its own manifest directory, with
+    the members that build them. cmux-tui-lib's [lib] and [[bin]] are `path = "../cmux-tui/src/main.rs"` (#60340), so
+    a file under crates/cmux-tui/src is cmux-tui-lib's too, and its `#[cfg(test)]` modules compile only there: mapping
+    a changed file to the nearest Cargo.toml alone linted cmux-tui and never cmux-tui-lib, so cmux#67177's changed
+    fresh_tests.rs was never compiled by this required check. Build scripts are left out (their own rule)."""
+    found: dict[str, set[str]] = defaultdict(set)
+    for package in packages:
+        home = Path(package["manifest_path"]).resolve().parent
+        for target in package.get("targets", []):
+            # A metadata without src_path (the self-test's fake cargo) has no target to borrow from.
+            if "custom-build" in target.get("kind", []) or not target.get("src_path"):
+                continue
+            where = Path(target["src_path"]).resolve().parent
+            if where.is_relative_to(home) or not where.is_relative_to(top):
+                continue
+            found[where.relative_to(top).as_posix()].add(package["name"])
+    return dict(found)
+
+
+def borrowers(paths: list[str], borrowed: dict[str, set[str]]) -> set[str]:
+    """The members that build a changed Rust source from another member's directory (borrowed_sources)."""
+    return {name for path in paths if path.endswith(".rs")
+            for directory, names in borrowed.items() if _under(path, directory) for name in names}
+
+
+def _under(path: str, directory: str) -> bool:
+    return path == directory or path.startswith(directory.rstrip("/") + "/")
+
+
+def workspace_of(repo: Path) -> tuple[dict[str, str], dict[str, set[str]], set[str], dict[str, set[str]],
+                                     dict[str, set[str]], dict[str, set[str]]]:
     """The members' directories (repository-relative) with their package names, each
     member's dependents (the members naming it as a path dependency of any kind),
-    the members with a library target, and the members using each dependency key
-    (its `rename` or name, as `[workspace.dependencies]` keys it)."""
+    the members with a library target, the members using each dependency key
+    (its `rename` or name, as `[workspace.dependencies]` keys it), each member's
+    path dependencies' directories (repository-relative, members or not), and the
+    directories members build target sources from outside their own (borrowed_sources)."""
     meta = json.loads(subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--no-deps"],
         cwd=repo / ROOT, check=True, stdout=subprocess.PIPE, text=True,
@@ -204,15 +282,20 @@ def workspace_of(repo: Path) -> tuple[dict[str, str], dict[str, set[str]], set[s
     by_dir = {top / path: name for path, name in names.items()}
     dependents: dict[str, set[str]] = {name: set() for name in names.values()}
     uses: dict[str, set[str]] = defaultdict(set)
+    requires: dict[str, set[str]] = {name: set() for name in names.values()}
     for package in packages:
         for dependency in package["dependencies"]:
             uses[dependency.get("rename") or dependency["name"]].add(package["name"])
+            if dependency.get("path"):
+                where = Path(dependency["path"]).resolve()
+                if where.is_relative_to(top):
+                    requires[package["name"]].add(where.relative_to(top).as_posix())
             target = by_dir.get(Path(dependency["path"]).resolve()) if dependency.get("path") else None
             if target and target != package["name"]:
                 dependents[target].add(package["name"])
     libs = {package["name"] for package in packages
             if any(LIB_KINDS & set(target.get("kind", [])) for target in package.get("targets", []))}
-    return names, dependents, libs, uses
+    return names, dependents, libs, uses, requires, borrowed_sources(packages, top)
 
 
 def at(repo: Path, rev: str, path: str) -> str:
@@ -350,6 +433,36 @@ def with_dependents(changed: set[str], dependents: dict[str, set[str]]) -> set[s
     return seen
 
 
+SEED_MARKER = ".cmux-clippy-workspace-seed"
+
+
+def seeded_scope(packages: list[str], skipped: list[str]) -> list[str]:
+    """The cargo package arguments for a clippy run over a target the base's whole-workspace build seeded.
+
+    SEED_MARKER in CARGO_TARGET_DIR (scripts/ci/clippy-base-seed.sh restore writes it) says the target holds
+    cmux-tui-clippy-seed.yml's `--workspace` build; this run consumes it, so a reused slot later lints `-p` as
+    before (members other changes touched since its seed would all recheck under `--workspace`). Cargo (1.95, no
+    stable `resolver.feature-unification = "workspace"`) resolves features for the packages a command names, so a
+    `-p` subset (and `--workspace --exclude`) builds some shared dependencies with other features than the seed did
+    (bitflags 2, once_cell, num-traits, schemars 1 for the acpmux set) and rebuilds them and everything above them:
+    44 crates from serde_core up, 13 of the 25 minutes at one job, on #48371 (jobs 141514423210, 141529081388,
+    141538072537, each to the step limit). `--workspace` is the seed's own resolve: a member the change does not
+    reach stays Fresh, so cargo rechecks only the changed members and their dependents, the same set `-p` names.
+    A base red the run skips stays out (`--exclude`): cargo caches no failed unit, so it would recompile and fail."""
+    target = os.environ.get("CARGO_TARGET_DIR", "")
+    marker = Path(target) / SEED_MARKER if target else None
+    if marker is None or not marker.is_file():
+        return packages
+    # CMUX_CLIPPY_SEED_MARKER_KEEP=1: the caller runs this command again (cmux-next-fast-gates.yml reruns it at -j1
+    # after a SIGKILL) and removes the marker itself. Consumed here, the rerun saw no marker and linted `-p`: other
+    # dependency features than the seed, 135 units at one job, the step's 25-min cap (job 141608623019, #68584).
+    if os.environ.get("CMUX_CLIPPY_SEED_MARKER_KEEP") != "1":
+        marker.unlink(missing_ok=True)
+    print("cmux-tui-clippy-changed: the target holds the base's whole-workspace seed: --workspace keeps its "
+          "dependency features (the members this change does not reach stay Fresh)", flush=True)
+    return ["--workspace", *[arg for name in skipped for arg in ("--exclude", name)]]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo", type=Path)
@@ -358,19 +471,27 @@ def main(argv: list[str] | None = None) -> int:
                         help="run the panic ratchet on the selected packages, writing clippy's JSON here")
     parser.add_argument("--autofixed-ok", default="", metavar="HEAD_SHA",
                         help="the pull request head: a red the PR autofix repairs passes as autofixed")
+    parser.add_argument("--size-out", type=Path, metavar="FILE",
+                        help="write how many packages would be linted (the whole workspace counts every member) and exit "
+                             "without linting: the workflow sizes the compile step's time bound from it")
     parser.add_argument("--compare-base", action="store_true",
                         help="with --panic-ratchet: lint the base too; a count the base reaches is the base's red")
+    parser.add_argument("--seed-members", default="", metavar="NAME,...",
+                        help="cmux-tui-clippy-seed.yml: lint these members and their dependents as a pull request "
+                             "touching them would, to put that selection's dependency units in the seed (never fails)")
     args = parser.parse_args(argv)
     repo = (args.repo or Path(fmt_changed.git(Path.cwd(), "rev-parse", "--show-toplevel").strip())).resolve()
     known = fmt_changed.packages(repo)
     flags = ratchet_flags(repo)
     args_for_lint, hidden = lint_args(flags), flag_lints(flags)
     try:
-        workspace, dependents, libs, uses = workspace_of(repo)
+        workspace, dependents, libs, uses, requires, borrowed = workspace_of(repo)
     except subprocess.CalledProcessError:
         print("::error title=cmux-tui clippy::`cargo metadata --no-deps` failed in cmux-tui (its error is above); "
               "fix the manifest it names")
         return 1
+    if args.seed_members:
+        return seed_selection(repo, args.seed_members, workspace, dependents, args_for_lint, hidden)
     base = args.base.strip()
     paths = fmt_changed.changed(repo, base)
     compare = base if args.compare_base and paths is not None else ""
@@ -382,6 +503,9 @@ def main(argv: list[str] | None = None) -> int:
         except subprocess.CalledProcessError:
             ratchet_inputs_changed = True
     reached = None if paths is None else narrowed(repo, base, paths, workspace, uses)
+    skipped: list[str] = []
+    base_reds: dict[str, dict] = {}
+    verdict_sha = ""
     if paths is None or reached is None or ratchet_inputs_changed or any(path in EVERY_MEMBER for path in paths):
         if args.panic_ratchet:
             return panic_ratchet(repo, ["--workspace"], True, "the whole cmux-tui workspace", args.panic_ratchet, compare,
@@ -396,29 +520,66 @@ def main(argv: list[str] | None = None) -> int:
         for path in sorted(touched - workspace.keys()):
             print(f"cmux-tui-clippy-changed: {path} is not a cmux-tui workspace member (cmux-tui.yml lints it)")
         changed = {workspace[path] for path in touched if path in workspace}
+        if via_sources := sorted(borrowers(own, borrowed) - changed):
+            print(f"cmux-tui-clippy-changed: {', '.join(via_sources)} build(s) the changed sources from another "
+                  f"member's directory")
+            changed |= set(via_sources)
         if via_manifest := sorted(reached - changed):
             print(f"cmux-tui-clippy-changed: the workspace manifest or Cargo.lock change reaches {', '.join(via_manifest)}")
         changed |= reached
+        if not args.panic_ratchet and (outside := path_dependency_manifests(paths, workspace, requires)) \
+                and lock_reached_by_path(repo, outside):
+            return 1
         if not changed:
             print("cmux-tui-clippy-changed: no cmux-tui workspace package changed")
             return 0
         selected = sorted(with_dependents(changed, dependents))
         if users := [name for name in selected if name not in changed]:
             print(f"cmux-tui-clippy-changed: {', '.join(users)} depend on {', '.join(sorted(changed))}")
+        # A member this change does not touch that the base already fails to compile (the recorded verdict) is
+        # not linted again: it would only fail the step, after the whole run, with a base red (32% of the 60 failed
+        # clippy-changed steps sampled on 2026-11-27 ended so, ~12 min each). The members it touches still are.
+        base_reds, verdict_sha = trusted_base_reds(repo, base, workspace)
+        if skipped := base_red_skips(selected, changed, base_reds, dependents):
+            selected = [name for name in selected if name not in skipped]
+            print(f"cmux-tui-clippy-changed: {', '.join(skipped)} already fail(s) to compile on the base "
+                  f"{base[:12]} (verdict recorded at {verdict_sha[:12]}) and this change does not touch them: "
+                  f"not linted", flush=True)
+            if not selected:
+                report_base_red_skips(skipped, base_reds, dependents, base, verdict_sha, "", True)
+                return 0
         packages = [arg for name in selected for arg in ("-p", name)]
         if args.panic_ratchet:
             return panic_ratchet(repo, packages, any(name in libs for name in selected), ", ".join(selected),
                                  args.panic_ratchet, compare, libs)
-        command = ["cargo", "clippy", "--locked", "--keep-going", *packages, *args_for_lint]
+        command = ["cargo", "clippy", "--locked", "--keep-going", *seeded_scope(packages, skipped), *args_for_lint]
         scope = ", ".join(selected)
+    if args.size_out:
+        args.size_out.write_text(f"{len(workspace) if scope.startswith('the whole') else len(selected)}\n")
+        return 0
     print(f"cmux-tui-clippy-changed: linting {scope}", flush=True)
     print(" ".join(command), flush=True)
     # From cmux-tui/ so rustup uses its rust-toolchain.toml pin and cargo its workspace.
     text: list[str] = []
+    lint_started = time.monotonic()
     result = run_clippy(warnings_soft(command, repo), repo / ROOT, repo, text, hidden)
+    lint_seconds = time.monotonic() - lint_started
     report_lints(result.lints, scope)
-    if result.rc and not result.lock and args.autofixed_ok and paths is not None and autofixed(
-            repo, command, paths, workspace, args.autofixed_ok):
+    if paths is None and (verdict_out := os.environ.get("CMUX_CLIPPY_VERDICT_OUT")):
+        # cmux-tui-clippy-seed.yml on feat-cmux-next: the whole workspace's verdict, which pull requests read.
+        write_verdict(repo, Path(verdict_out), result, workspace, requires)
+    if result.rc and (killed := killed_units(text)):
+        # A unit the kernel killed (SIGKILL: the runner ran out of memory) is no lint and no code error: the
+        # autofix below cannot repair it, and its `clippy --fix` rebuilt every unit for ~23 min until the job's
+        # 40-min cap cancelled it with no verdict and no cache save (141020758253, 2026-11-28).
+        print(f"::error title=cmux-tui clippy::the compiler was killed ({killed[0]}) on "
+              f"{', '.join(killed[1:]) or 'a unit'} for {scope}: the runner ran out of memory, not a code error. "
+              f"Rerun the job; the autofix was not tried (it cannot repair a kill)")
+        if skipped:
+            report_base_red_skips(skipped, base_reds, dependents, base, verdict_sha, scope, False)
+        return 1
+    if result.rc and not result.lock and args.autofixed_ok and paths is not None and autofix_fits(lint_seconds) \
+            and autofixed(repo, command, paths, workspace, args.autofixed_ok):
         return 0
     if result.rc and result.lock:
         print(stale_lock_error("cmux-tui clippy", result.lock))
@@ -443,12 +604,88 @@ def main(argv: list[str] | None = None) -> int:
             return (0 if lints_only else run.rc), "".join(out)
 
         rc, _ = oops.isolated_run("cargo-member", command, runner=again, first=(rc, "".join(text)))
+    if skipped:
+        report_base_red_skips(skipped, base_reds, dependents, base, verdict_sha, scope, not rc)
     if rc:
         print(f"::error title=cmux-tui clippy::clippy found compile errors in {scope}; "
               f"run `{' '.join(command)}` in cmux-tui and fix each error (lints alone never fail this check)")
         name_base_reds(repo, base if paths is not None else "", red_files)
         return 1
     return 0
+
+
+def seed_selection(repo: Path, names: str, workspace: dict[str, str], dependents: dict[str, set[str]],
+                   args_for_lint: list[str], hidden: frozenset[str]) -> int:
+    """Lint with_dependents(NAMES) with the pull request's own arguments, into the seed's target.
+
+    Cargo resolves features for the selected packages only (resolver 2; `resolver.feature-unification =
+    "workspace"` is unstable on 1.95), so a `-p` run builds every dependency whose features some unselected member
+    widens (bitflags, once_cell, num-traits, parking_lot, mio, proc-macro2, ...) under another hash than the
+    seed's `--workspace` run, and everything above them with it. 2026-11-29, after #68569: the fast gates' compile
+    job restored the seed and still ran 111-247 Compiling/Checking units, 645-1150 s (141501530081: 47 Compiling,
+    84 Checking for -p cmux-tui -p cmux-tui-lib); a selection the seed matched ran 36 s (141502761322). `cargo
+    tree` on 86d8891710b3: 44 dependencies of -p cmux-tui -p cmux-tui-lib, and 34 of with_dependents(acpmux) (half
+    of the sampled compile jobs), resolve other features than --workspace. Linting the common selections here puts
+    their units in the seed too: correctness never rests on it (a unit that does not match is rebuilt)."""
+    known = set(workspace.values())
+    wanted = {name.strip() for name in names.split(",") if name.strip()}
+    if missing := sorted(wanted - known):
+        print(f"cmux-tui-clippy-changed: --seed-members {', '.join(missing)} is not a workspace member; skipped")
+    selected = sorted(with_dependents(wanted & known, dependents))
+    if not selected:
+        return 0
+    command = ["cargo", "clippy", "--locked", "--keep-going", *[arg for name in selected for arg in ("-p", name)],
+               *args_for_lint]
+    print(f"cmux-tui-clippy-changed: seeding the selection {', '.join(selected)}", flush=True)
+    print(" ".join(command), flush=True)
+    result = run_clippy(warnings_soft(command, repo), repo / ROOT, repo, None, hidden)
+    print(f"cmux-tui-clippy-changed: seed selection exited {result.rc} ({result.compile_errors} compile errors)")
+    return 0
+
+
+KILLED = re.compile(r"\(signal: (\d+), (SIG[A-Z]+)")
+KILLED_UNIT = re.compile(r"^error: could not compile `([^`]+)` \(([^)]+)\)")
+
+
+def killed_units(text: list[str]) -> list[str]:
+    """[signal, unit, ...] when the run's compiler was killed by a signal (`process didn't exit successfully:
+    ... (signal: 9, SIGKILL: kill)`), else []. The units are cargo's `could not compile` lines just before it."""
+    units: list[str] = []
+    signal = ""
+    for index, line in enumerate(text):
+        if (match := KILLED.search(line)) and "process didn't exit successfully" in line:
+            signal = signal or match.group(2)
+            for earlier in reversed(text[max(0, index - 4):index]):
+                if (unit := KILLED_UNIT.match(earlier.strip())) and (name := f"{unit.group(1)} ({unit.group(2)})") not in units:
+                    units.append(name)
+                    break
+    return [signal, *units] if signal else []
+
+
+# `cargo clippy --fix` runs rustc through cargo itself, so no unit the lint run built is fresh for it: it
+# rebuilt every unit of the selection (23m34s in job 141020758253, after a 15.5-min lint run). The steps after
+# this one (panic ratchet, frame work contracts, the R2 save) need their time too.
+AUTOFIX_COST = 1.5
+AUTOFIX_RESERVE_S = 10 * 60
+
+
+def autofix_fits(lint_seconds: float, now: float | None = None) -> bool:
+    """Whether the autofix's rebuild (AUTOFIX_COST times the lint run) still ends AUTOFIX_RESERVE_S before the
+    job's cap: CLIPPY_JOB_STARTED (epoch seconds, the workflow's "Start the time budget" step) plus
+    CLIPPY_JOB_MINUTES. Without them (a local run) it always fits."""
+    try:
+        started = int(os.environ["CLIPPY_JOB_STARTED"])
+        minutes = int(os.environ["CLIPPY_JOB_MINUTES"])
+    except (KeyError, ValueError):
+        return True
+    left = started + minutes * 60 - (time.time() if now is None else now)
+    need = AUTOFIX_COST * lint_seconds + AUTOFIX_RESERVE_S
+    if need <= left:
+        return True
+    print(f"::warning title=cmux-tui clippy::the autofix was not tried: its rebuild needs ~{need / 60:.0f} min "
+          f"(the lint run took {lint_seconds / 60:.1f} min) and the job has {max(left, 0) / 60:.0f} min left; "
+          f"run `scripts/cmux-next/autofix-clippy.sh` locally or let the PR autofix push it", flush=True)
+    return False
 
 
 def load_isolate(repo: Path):
@@ -662,6 +899,179 @@ def name_base_reds(repo: Path, base: str, red_files: list[str]) -> None:
         print("cmux-tui-clippy-changed: every clippy error is in a file this change does not touch: likely a base red")
         if verdict := os.environ.get("CMUX_CLIPPY_BASE_RED_FILE"):
             Path(verdict).write_text("base red\n", encoding="utf-8")
+
+
+VERDICT_VERSION = 1
+
+
+def tree_oids(repo: Path, rev: str, paths: list[str]) -> dict[str, str]:
+    """Each path's blob or tree id at REV (a path REV lacks is left out), from one `git ls-tree`, keyed by the path
+    as asked. git answers a path with `..` in it under its normal form: cmux-tui-lib's sources are
+    `crates/cmux-tui-lib/../cmux-tui/src/...`, so keyed by git's spelling every red file of it read as absent, its
+    verdict kept no `file_oids`, and the unchanged-red-files rule never held for it (2026-11-29: the `rings` E0063
+    and `cmux_view_rows` E0433 base reds linted in full on every step)."""
+    asked: dict[str, list[str]] = {}
+    for path in paths:
+        asked.setdefault(posixpath.normpath(path), []).append(path)
+    out = fmt_changed.git(repo, "ls-tree", "-z", "--full-tree", rev, "--", *asked)
+    oids = {}
+    for entry in out.split("\0"):
+        if "\t" in entry:
+            meta, path = entry.split("\t", 1)
+            for name in asked.get(path, [path]):
+                oids[name] = meta.split()[2]
+    return oids
+
+
+def package_inputs(package: str, workspace: dict[str, str], requires: dict[str, set[str]]) -> list[str]:
+    """What one member's clippy result rests on: its directory, its path dependencies' directories (through any
+    member), the workspace manifest and lockfile, and the workspace-wide inputs (EVERY_MEMBER)."""
+    by_name = {name: path for path, name in workspace.items()}
+    dirs, seen, queue = {by_name[package]}, {package}, deque([package])
+    while queue:
+        for path in requires.get(queue.popleft(), ()):
+            dirs.add(path)
+            if (name := workspace.get(path)) and name not in seen:
+                seen.add(name)
+                queue.append(name)
+    return sorted(dirs | {MANIFEST, LOCKFILE} | EVERY_MEMBER)
+
+
+def owner_of(path: str, workspace: dict[str, str], others: set[str]) -> tuple[str, str] | None:
+    """The member owning PATH (relative to cmux-tui, as cargo names it) and PATH relative to the member, or None
+    for a file of no member: outside them, or in a path dependency that is not one (OTHERS, such as vendor/)."""
+    full = f"{ROOT}/{path}"
+    for where in sorted(set(workspace) | others, key=len, reverse=True):
+        if full.startswith(where + "/"):
+            return (workspace[where], full[len(where) + 1:]) if where in workspace else None
+    return None
+
+
+def write_verdict(repo: Path, out: Path, result: ClippyRun, workspace: dict[str, str],
+                  requires: dict[str, set[str]]) -> None:
+    """Record the whole-workspace run's verdict for the commit it linted (cmux-tui-clippy-seed.yml saves it), so a
+    pull request on this base can leave out a member the base already fails to compile (trusted_base_reds()).
+    Each red member keeps the ids of everything its result rests on (package_inputs()): a later base with the same
+    ids has the same red. A red file no member owns, a compile error with no file, or a stale lock is no verdict
+    (`complete: false`), and nothing is ever left out on it."""
+    red: dict[str, dict] = {}
+    complete = not result.lock
+    others = {path for paths in requires.values() for path in paths} - set(workspace)
+    if result.rc and result.compile_errors:
+        if not result.red_files:
+            complete = False
+        for path in result.red_files:
+            owner = owner_of(path, workspace, others)
+            if owner is None:
+                complete = False
+                continue
+            name, inside = owner
+            row = red.setdefault(name, {"files": [], "lib": False})
+            row["files"].append(f"{ROOT}/{path}")
+            # A library source or build script that fails takes every member using it down with it.
+            if inside == "build.rs" or (inside.startswith("src/") and inside != "src/main.rs"
+                                        and not inside.startswith("src/bin/")):
+                row["lib"] = True
+    head = fmt_changed.git(repo, "rev-parse", "HEAD").strip()
+    if complete:
+        for name, row in red.items():
+            inputs = package_inputs(name, workspace, requires)
+            oids = tree_oids(repo, head, inputs)
+            row["inputs"] = {path: oids.get(path) for path in inputs}
+            # The red files' own ids: the red holds on a later base while they are unchanged (trusted_base_reds()).
+            files = tree_oids(repo, head, sorted(set(row["files"])))
+            row["file_oids"] = {path: files.get(path) for path in sorted(set(row["files"]))}
+    doc = {"version": VERDICT_VERSION, "sha": head, "complete": complete, "red": red if complete else {}}
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    print(f"cmux-tui-clippy-changed: verdict for {head[:12]} written to {out}: "
+          + (f"red in {', '.join(sorted(red))}" if red else "green" if complete else "no verdict (unattributed red)"))
+
+
+def trusted_base_reds(repo: Path, base: str, workspace: dict[str, str]) -> tuple[dict[str, dict], str]:
+    """The members the base fails to compile, from the recorded verdict at $CMUX_CLIPPY_BASE_VERDICT (write_verdict(),
+    for the base or an earlier feat-cmux-next commit), and that verdict's commit. A member counts only when every
+    input its recorded result rests on has the same id at the base, so an older commit's verdict holds exactly
+    where nothing it depends on changed since. A missing, unreadable or incomplete verdict trusts none."""
+    where = os.environ.get("CMUX_CLIPPY_BASE_VERDICT", "")
+    if not where or not base or set(base) == {"0"}:
+        return {}, ""
+    try:
+        doc = json.loads(Path(where).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}, ""
+    if not isinstance(doc, dict) or doc.get("version") != VERDICT_VERSION or doc.get("complete") is not True:
+        return {}, ""
+    sha = str(doc.get("sha") or "")
+    # A verdict from after the base (the newest one, read while a PR's base is older) says nothing of the base: the
+    # red it records may have landed after it, and its file ids match the base's whenever the red's own files are
+    # older than both. clippy-base-seed.sh reads the newest at or before the base; this keeps any other one out.
+    if not sha or subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, base],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+        print(f"cmux-tui-clippy-changed: the verdict at {sha[:12] or '?'} is not at or before the base "
+              f"{base[:12]}; trusting none of it", flush=True)
+        return {}, ""
+    members = set(workspace.values())
+    trusted: dict[str, dict] = {}
+    for name, row in (doc.get("red") or {}).items():
+        inputs = row.get("inputs") if isinstance(row, dict) else None
+        if name not in members or not isinstance(inputs, dict) or not inputs:
+            continue
+        try:
+            now = tree_oids(repo, base, sorted(inputs))
+        except subprocess.CalledProcessError:
+            continue
+        if all(now.get(path) == oid for path, oid in inputs.items()):
+            trusted[name] = row
+            continue
+        # The member's inputs are every directory it depends on, so on a busy base they move within minutes of
+        # the seed (cmux-tui-lib's ~30 times an hour) and the exact match above never held: on 2026-11-29 the
+        # `rings` E0063 base red in cmux-tui/src/cli/app/try_cmd/daemon_updates_tests.rs failed 109 of 147
+        # clippy-changed steps in 3.8 h (17.6 job-h), each after ~580 s, though the verdict recorded it. A red
+        # whose own files are unchanged at the base still stands there: the files that fail are the same, and a
+        # fix that leaves them alone (a revert of what they call) is caught by the next seed, which replaces this
+        # verdict at most SEED_INTERVAL_MINUTES (30) later.
+        files = row.get("file_oids")
+        if isinstance(files, dict) and files and all(files.values()):
+            try:
+                at_base = tree_oids(repo, base, sorted(files))
+            except subprocess.CalledProcessError:
+                at_base = {}
+            if all(at_base.get(path) == oid for path, oid in files.items()):
+                print(f"cmux-tui-clippy-changed: the verdict at {sha[:12]} has {name} red; its inputs changed "
+                      f"before the base {base[:12]} but its red files did not, so it is red there too", flush=True)
+                trusted[name] = row
+                continue
+        print(f"cmux-tui-clippy-changed: the verdict at {sha[:12]} has {name} red, but its inputs changed "
+              f"before the base {base[:12]}; linting it", flush=True)
+    return trusted, sha
+
+
+def base_red_skips(selected: list[str], changed: set[str], reds: dict[str, dict],
+                   dependents: dict[str, set[str]]) -> list[str]:
+    """The selected members this change does not touch that the base already fails to compile: a recorded red
+    member, or a user of a recorded red member's library. A member the change touches is always linted."""
+    roots = {name for name in reds if name not in changed}
+    down = set(roots) | with_dependents({name for name in roots if reds[name].get("lib")}, dependents)
+    return sorted((set(selected) - changed) & down)
+
+
+def report_base_red_skips(skipped: list[str], reds: dict[str, dict], dependents: dict[str, set[str]],
+                          base: str, sha: str, scope: str, passed: bool | None) -> None:
+    """The base-red notice for the members left out, then the verdict on the members this change reaches."""
+    left = set(skipped)
+    for name in sorted(reds):
+        reached = name in left or bool(left & with_dependents({name}, dependents))
+        if not reached:
+            continue
+        for path in reds[name].get("files", []):
+            print(f"::warning title=cmux-tui clippy (base red)::{path} is red and this change does not touch it: "
+                  f"the base {base[:12]} already fails here (recorded at {sha[:12]}), so this check did not lint "
+                  f"{', '.join(skipped)}. Fix it on the base branch in its own pull request")
+    if passed is None:
+        return
+    print(f"cmux-tui-clippy-changed: verdict for the members this change reaches ({scope or 'none'}): "
+          f"{'pass' if passed else 'FAIL'}; not linted (red on the base): {', '.join(skipped)}", flush=True)
 
 
 RED_CRATE = re.compile(r"^  ([A-Za-z0-9_.-]+): clippy::[a-z_]+ [0-9]+ > ")

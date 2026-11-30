@@ -88,6 +88,12 @@ APP_NAMES = {
 # (path, a piece of the line[, which occurrence]): why the grep's hit is safe. The occurrence counts, in file order,
 # the hits of PATH this piece holds (approves()); left out, it is 1. An entry approves that one hit only.
 ALLOWED = {
+    ("scripts/measure/screen-stream-eval/stage-table.sh", 'rig_root="/tmp/cmux-stage-table-$('):
+        "named by a hash of the run's secret token file, so no other account can guess it first; it must be the "
+        "same absolute path on both Macs (the two halves run in different homes), so a home folder cannot hold it",
+    ("scripts/measure/screen-stream-eval/targets/iphone-sim.sh", 'set="/tmp/iphsim.$('):
+        "made with mkdir -m 700, and an existing one is used only if this account owns it and it is not a symlink "
+        "(the next line); CoreSimulator's sockets need a short path, so it stays in /tmp",
     ("scripts/cmux-next/austins-day/austins-day.sh", '"${TMPDIR:-/tmp}/austins-day-$(date -u +%Y%m%dT%H%M%SZ).XXXXXX"'):
         "a mktemp -d template; shell_tree exempts nothing in this file because it sources $repo/scripts/cmux-next/"
         "capture-host-env.sh through a variable it cannot follow (it may redefine mktemp); that file defines no "
@@ -166,6 +172,32 @@ ALLOWED = {
         "a path in the fuzz guest VM the run boots, where its account is the only one",
     ("scripts/fuzz/macos-matrix/fuzz.py", 'g.sh(f"cat /tmp/fuzz-unresp-{i}.txt")'):
         "a path in the fuzz guest VM the run boots, where its account is the only one",
+    ('scripts/ci/cmux-next-ios-sim.sh', '"${TMPDIR:-/tmp}/cmux-sim-display.$$."*'):
+        "removal of this run's own sim_display answer files at exit; nothing is written there",
+    ('scripts/ci/cmux-next-ios-sim.sh', 'cache="${TMPDIR:-/tmp}/cmux-sim-display.$$.$1"'):
+        "sim_display's answer, kept once known after its mktemp probe; under macOS's per-user TMPDIR (/var/folders, 0700), so no other account can claim the name",
+    ('scripts/cmux-next/bench_memory.py', 'f"/tmp/cmux-next-bm-{os.getpid()}-{uuid.uuid4().hex[:8]}.sock"'):
+        "a Unix socket path, kept short (104 bytes); its uuid4 part makes it unguessable, and the app binds it fresh",
+    ('scripts/cmux-next/cloud-journey.ts', '`/tmp/cmux-exec-conformance-${process.pid}`'):
+        "a path on the throwaway cloud machine this run created (exec runs it there as its one account), never on the runner",
+    ('scripts/cmux-next/cloud-scenarios.ts', '/tmp/${name}', 1):
+        "a path on the throwaway cloud machine this run created (exec runs it there as its one account), never on the runner",
+    ('scripts/cmux-next/cloud-scenarios.ts', '/tmp/${name}', 2):
+        "a path on the throwaway cloud machine this run created (exec runs it there as its one account), never on the runner",
+    ('scripts/cmux-next/cloud-scenarios.ts', '/tmp/${name}', 3):
+        "a path on the throwaway cloud machine this run created (exec runs it there as its one account), never on the runner",
+    ('scripts/cmux-next/cloud-scenarios.ts', '/tmp/${name}', 4):
+        "a path on the throwaway cloud machine this run created (exec runs it there as its one account), never on the runner",
+    ('scripts/cmux-next/cloud-scenarios.ts', '/tmp/${name}', 5):
+        "a path on the throwaway cloud machine this run created (exec runs it there as its one account), never on the runner",
+    ('scripts/cmux-next/cloud-scenarios.ts', '/tmp/${name}', 6):
+        "a path on the throwaway cloud machine this run created (exec runs it there as its one account), never on the runner",
+    ('scripts/cmux-next/restart-to-update-migration.py', 'f"/tmp/cmux-{channel}.sock"'):
+        "the channel app's own socket name (the app's naming), which this check compares against; it is never written here",
+    ('scripts/cmux-next/restart-to-update-migration.py', 'f"/tmp/cmux-{channel}-{sanitize(bundle_id[len(channel_id) + 1:])}.sock"'):
+        "a tagged channel app's own socket name (the app's naming), which this check compares against; it is never written here",
+    ('scripts/measure/screen-share-vs-pair.sh', '"/tmp/ssvp-rd-$(printf \'%s\' "$peer_token" | shasum -a 256 | cut -c1-12)"'):
+        "the rig root both Macs must agree on, named from this run's secret peer token, so no other account can guess it first",
 }
 
 

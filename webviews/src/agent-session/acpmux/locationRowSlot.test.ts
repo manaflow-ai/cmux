@@ -29,3 +29,22 @@ test("another chat never takes the slot; a queue hides it without ending it", ()
   expect(queued.keep).toBe(false);
   expect(stripSlot(queued.slot, { visible: false, session: CHAT, queued: false, stackAbove: false }).keep).toBe(true);
 });
+
+// After a relaunch the copy drew the composer with the slot (134px) and the live one came up without
+// it (88px): the swap moved every row 46px. The restored chat's live composer takes the copy's slot.
+test("a relaunch copy that drew the slot gives the restored chat's live composer the same slot", () => {
+  const restored = stripSlot({}, { visible: false, session: CHAT, queued: false, stackAbove: false, restored: true });
+  expect(restored.keep).toBe(true);
+  expect(restored.slot.session).toBe(CHAT);
+  // Kept from then on as if the strip had been seen, until a part over the composer ends it.
+  expect(stripSlot(restored.slot, { visible: false, session: CHAT, queued: false, stackAbove: false }).keep).toBe(true);
+  expect(stripSlot(restored.slot, { visible: false, session: CHAT, queued: false, stackAbove: true }).keep).toBe(false);
+});
+
+test("without the copy's slot, or with a part over the composer, a restored chat takes none", () => {
+  expect(stripSlot({}, { visible: false, session: CHAT, queued: false, stackAbove: false }).keep).toBe(false);
+  expect(stripSlot({}, { visible: false, session: CHAT, queued: false, stackAbove: true, restored: true }).keep).toBe(
+    false,
+  );
+  expect(stripSlot({}, { visible: false, queued: false, stackAbove: false, restored: true }).keep).toBe(false);
+});

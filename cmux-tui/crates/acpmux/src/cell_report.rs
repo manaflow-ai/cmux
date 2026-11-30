@@ -8,7 +8,7 @@
 //!
 //! [`report`] joins the registry's lane hosts (`placement::lane_hosts_at`: names, aliases, holds)
 //! with the fleet session listing (`acpmux ls --json` rows). It returns, per host:
-//! - the live sessions (running, ready or waiting);
+//! - the live sessions (running or waiting, or ready and active within the last hour);
 //! - the cap (`lanes.max_lanes`);
 //! - how far past the cap it is;
 //! - why the registry keeps work off it (a hold, a reservation or a stopped `status`);
@@ -22,19 +22,71 @@ use serde_json::{Map, Value, json};
 /// The report's shape version.
 pub const SCHEMA: &str = "acpmux-cells/v1";
 
-/// The statuses a session holds a lane in.
-const LIVE: [&str; 3] = ["running", "ready", "waiting"];
+/// The statuses of a session inside a turn: it holds its lane whatever else it says.
+const MID_TURN: [&str; 2] = ["running", "waiting"];
 
-/// The host a listing row runs on: its `qualifiedSessionId`'s prefix before `/`, canonical.
-fn row_host(row: &Value) -> Option<String> {
-    let q = row.get("qualifiedSessionId")?.as_str()?;
-    let (host, _) = q.split_once('/')?;
+/// How long a `ready` session (between turns, harness resident) keeps its slot after its last
+/// activity (its last turn's end, its input start, or its creation). A session quiet longer than
+/// this is idle: it holds no slot in a machine's live count, so a machine full of finished or
+/// parked sessions still takes new work.
+const RECENT_MS: u64 = 3_600_000;
+
+/// Listing fields that mean a `ready` session still has work in flight.
+const IN_FLIGHT: [&str; 6] = [
+    "queued",
+    "bgTasksRunning",
+    "subagentsRunning",
+    "commandsRunning",
+    "children",
+    "pendingPermissions",
+];
+
+/// The host a listing row runs on, canonical: its `qualifiedSessionId`'s prefix before `/`,
+/// else its `peer`. This machine's own rows carry the prefix `local` (and no `peer`), so they
+/// count for `own`, the name `acpmux ls --host` takes for them too: counted as `local` they
+/// matched no registry machine, and the host the report runs on read 0 live (hetzner-2,
+/// 2026-11-29: `cells` said 0 of 24 with 36 live sessions there, so placement packed it blind).
+/// A peer row the relay lists with no qualified id (`via: relay`) counts for its `peer`.
+fn row_host(row: &Value, own: &str) -> Option<String> {
+    let qualified = row
+        .get("qualifiedSessionId")
+        .and_then(Value::as_str)
+        .and_then(|q| q.split_once('/'))
+        .map(|(host, _)| host)
+        .filter(|h| !h.is_empty());
+    let peer = row.get("peer").and_then(Value::as_str).filter(|p| !p.is_empty());
+    let host = match qualified.or(peer)? {
+        "local" => own,
+        h => h,
+    };
     (!host.is_empty()).then(|| crate::placement::canonical(host))
 }
 
-/// Whether a listing row holds a lane now.
-fn row_live(row: &Value) -> bool {
-    row.get("status").and_then(Value::as_str).is_some_and(|s| LIVE.contains(&s))
+/// Epoch ms of a row's last activity: its last turn's end, its current input's start, else its
+/// creation. Never `updatedAt`: the listing refreshes it on every heartbeat.
+fn last_active_ms(row: &Value) -> Option<u64> {
+    [row.pointer("/lastTurn/endedAt"), row.get("inputSince"), row.get("createdAt")]
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_u64)
+        .max()
+}
+
+/// Whether a listing row holds a lane at `now_ms`: mid-turn (running, waiting), or ready with a
+/// live lane and either work in flight or activity within `RECENT_MS`. A ready row with no
+/// timestamp at all counts (unknown keeps its lane). Idle, closed and the rest hold none.
+fn row_live(row: &Value, now_ms: u64) -> bool {
+    let status = row.get("status").and_then(Value::as_str).unwrap_or("");
+    if MID_TURN.contains(&status) {
+        return true;
+    }
+    if status != "ready" || row.pointer("/lane/state").and_then(Value::as_str) == Some("failed") {
+        return false;
+    }
+    if IN_FLIGHT.iter().any(|k| row.get(*k).and_then(Value::as_u64).is_some_and(|n| n > 0)) {
+        return true;
+    }
+    last_active_ms(row).is_none_or(|at| now_ms.saturating_sub(at) < RECENT_MS)
 }
 
 /// Why the registry keeps new work off the machine named `names[0]`: what `lane_hosts_at`
@@ -48,15 +100,16 @@ fn kept_off(registry: &Value, names: &[String], lanes: &Value) -> Option<String>
     crate::placement::stopped(machine)
 }
 
-/// The cell report for `sessions` (fleet listing rows) against `registry` at `now_ms`.
+/// The cell report for `sessions` (fleet listing rows) against `registry` at `now_ms`, read
+/// on the machine named `own`.
 ///
 /// Only lane hosts are listed: registry machines with a `lanes` object. A row whose host is
 /// not a lane host is counted in `liveElsewhere`. With no registry there are no lane hosts,
 /// and every live row counts there.
-pub fn report(registry: Option<&Value>, sessions: &[Value], now_ms: u64) -> Value {
+pub fn report(registry: Option<&Value>, sessions: &[Value], now_ms: u64, own: &str) -> Value {
     let mut live_by_host: Map<String, Value> = Map::new();
-    for row in sessions.iter().filter(|r| row_live(r)) {
-        if let Some(h) = row_host(row) {
+    for row in sessions.iter().filter(|r| row_live(r, now_ms)) {
+        if let Some(h) = row_host(row, own) {
             let n = live_by_host.get(&h).and_then(Value::as_u64).unwrap_or(0);
             live_by_host.insert(h, json!(n + 1));
         }

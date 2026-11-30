@@ -15,7 +15,7 @@ import uncommittedCreations from "../../migrations/0012_cmux_vm_uncommitted_crea
 import migration2 from "../../migrations/0002_cmux_vm_display_name_audit.sql?raw";
 import { hashApiKey, generateApiKey } from "../../src/auth/credentials.ts";
 import { SqlClient, StoreError } from "../../src/db/sql.ts";
-import { ApiKeyStore, AuditStore, OwnershipStore, sqlStoresLayer, type OwnedResource } from "../../src/db/stores.ts";
+import { ApiKeyStore, AuditStore, OwnershipStore, ownershipConflictOf, sqlStoresLayer, type OwnedResource } from "../../src/db/stores.ts";
 import { newApiKeyId, newSnapshotId, newVmId, TenantId, UpstreamId } from "../../src/lib/ids.ts";
 
 let pg: PGlite;
@@ -340,4 +340,23 @@ it("keeps an uncommitted creation listed but out of the live count until the sam
   expect(Option.map(await run(store.find(tenantId, "vm", cmuxId)), (r) => r.committed)).toEqual(Option.some(undefined));
   await run(store.markDeleted(tenantId, "vm", cmuxId, new Date()));
   expect(await run(store.creationKey(tenantId, cmuxId))).toBe(key);
+});
+
+// Production 2026-11-29 04:03-04:08Z: same-key retries of recovered creates wrote nothing on record and the 503 named
+// no field. A refused record now names the differing columns (names only), and a re-record of the same allocation
+// whose JSON only orders its keys differently is the same allocation, as jsonb compares it.
+it("names the identity columns a refused record differs in, and treats reordered JSON keys as the same allocation", async () => {
+  const store = await run(OwnershipStore), tenantId = TenantId.make("team_conflict"), key = "c".repeat(64), cmuxId = newVmId();
+  const receipt = { id: cmuxId, displayName: "agent", labels: { a: "1", b: "2" }, idleTimeoutSeconds: 300, bootImage: { id: "cmux", revision: "r1", displayName: "cmux" } };
+  const row: OwnedResource = { cmuxId, tenantId, kind: "vm", upstreamId: UpstreamId.make("conflict-upstream"), createdBy: "service:cloud", createdAt: new Date("2026-10-01T00:00:00Z"), displayName: "agent", labels: { a: "1", b: "2" }, creation: { key, receipt } };
+  await run(store.record({ ...row, committed: false }));
+  const reordered = { bootImage: { displayName: "cmux", revision: "r1", id: "cmux" }, idleTimeoutSeconds: 300, labels: { b: "2", a: "1" }, displayName: "agent", id: cmuxId };
+  await run(store.record({ ...row, labels: { b: "2", a: "1" }, creation: { key, receipt: reordered } }));
+  expect(await run(store.allocationStatus(tenantId, cmuxId))).toBe("live");
+  const refusal = async (changed: OwnedResource) => ownershipConflictOf(await Effect.runPromise(Effect.flip(Effect.provide(Effect.flatMap(OwnershipStore, (s) => s.record(changed)), layer))));
+  expect(await refusal({ ...row, upstreamId: UpstreamId.make("another-instance") })).toEqual(["upstream_id"]);
+  expect(await refusal({ ...row, displayName: "renamed", labels: { a: "1" } })).toEqual(["display_name", "labels"]);
+  expect(await refusal({ ...row, creation: { key, receipt: { ...receipt, idleTimeoutSeconds: 600 } } })).toEqual(["creation_receipt"]);
+  await run(store.markDeleted(tenantId, "vm", cmuxId, new Date()));
+  expect(await refusal(row)).toEqual(["deleted"]);
 });

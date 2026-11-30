@@ -6,9 +6,14 @@ use serde::{Deserialize, Serialize};
 /// Sockets on one slot that are not inline circuit sockets: a registration, `MAX_STANDBY_SOCKETS_PER_SLOT`
 /// standbys and up to `MAX_CLIENT_CONTROL_SOCKETS` clients mid-Connect. An inline circuit's two sockets are bounded
 /// by `MAX_CIRCUITS_PER_SLOT` instead and are not counted here (`RelaySlot::socket_counts`).
-pub(crate) const MAX_SLOT_SOCKETS: usize = 12;
-pub(crate) const MAX_SLOT_PENDING_SOCKETS: usize = 4;
-pub(crate) const MAX_CLIENT_CONTROL_SOCKETS: usize = 6;
+///
+/// Sized to the fleet: every lane VM's broker forward and probe dials the controllers' slots, and a Connect is
+/// Pending until its first message, so a burst from ~60 lanes held the old 4 pending / 6 client places and the
+/// rest got a bare HTTP 429 in under 70 ms. 32 clients plus a registration and `MAX_STANDBY_SOCKETS_PER_SLOT`
+/// standbys fit in 40 (cmux-platform#2901 made the same change in the platform copy).
+pub(crate) const MAX_SLOT_SOCKETS: usize = 40;
+pub(crate) const MAX_SLOT_PENDING_SOCKETS: usize = 16;
+pub(crate) const MAX_CLIENT_CONTROL_SOCKETS: usize = 32;
 /// A daemon upgrade is Pending until its first message: a registration and a standby it opens beside it can overlap.
 pub(crate) const MAX_DAEMON_PENDING_SOCKETS: usize = 2;
 pub(crate) const MAX_CIRCUIT_SOCKETS: usize = 4;
@@ -208,6 +213,7 @@ impl CircuitLedger {
 
     /// `reserve_for` with the slot's inline circuits (`crate::inline`) counted against the same total and
     /// allocation-rate limits as the ledger's own.
+    #[cfg(test)]
     pub fn reserve_beside(
         &mut self,
         circuit: String,
@@ -331,6 +337,7 @@ impl CircuitLedger {
 
     /// Whether one more inline circuit fits beside the ledger's: the same total and allocation-rate limits
     /// `reserve_beside` applies, read without writing the ledger.
+    #[cfg(test)]
     pub fn admits_inline(&self, now_ms: u64, inline: InlineLoad) -> bool {
         self.inline_refusal(now_ms, inline).is_none()
     }
@@ -417,6 +424,19 @@ mod tests {
         assert_eq!(ledger.active(), 200);
         // A hedge's fresh circuit beside a silent one still fits.
         assert!(ledger.reserve("hedge".into(), 10_000, 100));
+    }
+
+    #[test]
+    fn a_fleet_burst_of_clients_is_admitted_beside_a_registration_and_standbys() {
+        // 15 clients mid-Connect beside 4 standbys and a registration.
+        let counts = SlotSocketCounts {
+            total: 1 + 4 + 15,
+            pending: 15,
+            client: 15,
+            daemon_pending: 0,
+        };
+        assert!(admit_slot_socket(counts, SlotEndpoint::Client));
+        assert!(admit_slot_socket(counts, SlotEndpoint::Daemon));
     }
 
     #[test]

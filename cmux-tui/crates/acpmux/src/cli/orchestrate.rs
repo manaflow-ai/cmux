@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use std::io::Write;
 use std::sync::Arc;
 
-pub(crate) const SKILL: &str = include_str!("../../skills/acpmux/SKILL.md");
+pub(crate) const SKILL: &str = include_str!("../../skills/agents/SKILL.md");
 mod presets;
 #[cfg(test)]
 mod wait_tests;
@@ -564,7 +564,7 @@ pub(crate) fn split_target(spec: &str) -> (String, Option<String>) {
 }
 
 /// `HARNESS[/MODEL]` as written.
-fn split_target_raw(spec: &str) -> (String, Option<String>) {
+pub(crate) fn split_target_raw(spec: &str) -> (String, Option<String>) {
     match spec.split_once('/') {
         Some((h, m)) if !m.is_empty() => (h.to_owned(), Some(m.to_owned())),
         Some((h, _)) => (h.to_owned(), None),
@@ -685,7 +685,12 @@ pub(crate) async fn ensure(
                     let cwd = match (&host, cwd.clone()) {
                         (_, Some(c)) => Some(c),
                         (Some(_), None) => None,
-                        (None, None) => Some(default_ensure_cwd(std::env::current_dir()?)),
+                        (None, None) => {
+                            Some(default_ensure_cwd(crate::cli::session_folder::implicit_cwd(
+                                std::env::current_dir()?,
+                                &crate::config::home(),
+                            )?))
+                        }
                     };
                     if let Some(c) = cwd {
                         p.set("cwd", json!(c));
