@@ -879,6 +879,10 @@ impl Host {
                     _ => {}
                 }
                 jail::own(&run, uid)?;
+                // The jailer creates its device nodes and `firecracker.pid` on every start and
+                // refuses one already there (EEXIST), so a second spawn in the same chroot, a resume
+                // from disk, never came up. Those are the jailer's alone: drop them before each start.
+                jail::clear_jailer_leftovers(dir)?;
                 for f in ["rootfs.ext4", SNAPSHOT_OUT] {
                     match jail::own(&dir.join(f), uid) {
                         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
