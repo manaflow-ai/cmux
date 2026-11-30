@@ -24,12 +24,12 @@
   --acpmux-context-used: var(--agent-accent);
   --acpmux-context-free: color-mix(in srgb, var(--agent-text) 14%, transparent);
   min-width: 0;
-  padding-bottom: 4px;
+  padding-bottom: var(--ds-space-fixed-1);
 }
 .acpmux-session-info-context__total {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
   padding: 2px 8px 6px;
   white-space: nowrap;
 }
