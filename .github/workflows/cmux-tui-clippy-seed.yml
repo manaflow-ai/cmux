@@ -116,19 +116,23 @@ jobs:
       # Cargo fingerprints a registry crate by its absolute source path, so the seed is built under the CARGO_HOME the
       # fleet's clippy-changed steps use (clippy-base-seed.sh cargo-home); under another path every registry crate
       # rechecked there. Only a path that does not exist is made (never another owner's cache taken over).
+      # When the seed's CARGO_HOME is not writable here the build runs under another path, so every save below is
+      # skipped (steps.cargo-home.outputs.ok): a seed saved from that build cost each fleet reader 559 rebuilt units.
       - name: Build under the fleet step's CARGO_HOME
+        id: cargo-home
         run: |
           set -euo pipefail
           have="${CARGO_HOME:-$HOME/.cargo}"
           # Shared by every runner user on the box (clippy-base-seed.sh prepare_cargo_home).
           if ! want="$(bash scripts/ci/clippy-base-seed.sh cargo-home-prepare)"; then
-            echo "::warning::the seed's CARGO_HOME is not writable here; the seed is built under $have and fleet steps will skip it"
+            echo "::warning::the seed's CARGO_HOME is not writable here; the seed is built under $have and nothing is saved"
             exit 0
           fi
           for name in config.toml config credentials.toml; do
             if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then ln -s "$have/$name" "$want/$name"; fi
           done
           echo "CARGO_HOME=$want" >> "$GITHUB_ENV"
+          echo "ok=true" >> "$GITHUB_OUTPUT"
           echo "CARGO_HOME=$want (was $have)"
 
       - name: Key the seed
@@ -205,7 +209,7 @@ jobs:
         run: if [[ -s "$RUNNER_TEMP/clippy-verdict-out/verdict.json" ]]; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
 
       - name: Save the clippy verdict to R2
-        if: ${{ steps.verdict.outputs.found == 'true' }}
+        if: ${{ steps.verdict.outputs.found == 'true' && steps.cargo-home.outputs.ok == 'true' }}
         timeout-minutes: 3
         continue-on-error: true
         uses: ./.github/actions/cache-save
@@ -248,6 +252,7 @@ jobs:
 
       - name: Pack the workspace delta
         id: pack
+        if: ${{ steps.cargo-home.outputs.ok == 'true' }}
         run: |
           set -euo pipefail
           bash scripts/ci/cargo-target-delta.sh pack "$CARGO_TARGET_DIR" "$RUNNER_TEMP/clippy-seed.stamp" \
