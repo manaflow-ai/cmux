@@ -2908,11 +2908,6 @@ class MergedTreeCompile(unittest.TestCase):
         self.assertEqual(verdict("success", "skipped", "skipped"), "success")
         self.assertEqual(verdict("success", "skipped", "cancelled"), "pending")
         self.assertEqual(verdict("failure", "skipped", "success"), "failure")
-        # A compile that ran out its deadline with no compile error is runner time: no verdict, not the PR's red.
-        self.assertEqual(step["env"]["COMPILE_RUNNER_TIME"], "${{ needs.compile-rust.outputs.runner_time }}")
-        self.assertEqual(verdict("success", "skipped", "failure", runner_time="true"), "pending")
-        self.assertEqual(verdict("success", "skipped", "failure", runner_time=""), "failure")
-        self.assertEqual(verdict("failure", "skipped", "failure", runner_time="true"), "failure")
 
     def test_a_compile_past_its_deadline_with_no_error_is_runner_time(self):
         """cmux#67627 (run 46319160663), #67460 (46321013548), #68047 (46319870912), 2026-11-30: the compile step's
@@ -2962,11 +2957,11 @@ class MergedTreeCompile(unittest.TestCase):
         end = run.index("# A receipt audit")
         body = textwrap.dedent(run[start:end])
 
-        def verdict(gates: str, ratchet: str, compile_: str, runner_time: str = "") -> str:
+        def verdict(gates: str, ratchet: str, compile_: str) -> str:
             out = subprocess.run(["bash", "-c", "set -euo pipefail\nBASE=" + "a" * 40 + "\n" + body
                                   + '\necho "STATE=$state"'],
                                  env={**os.environ, "GATES": gates, "RATCHET": ratchet, "COMPILE": compile_,
-                                      "COMPILE_RUNNER_TIME": runner_time, "GITHUB_STEP_SUMMARY": "/dev/null"},
+                                      "GITHUB_STEP_SUMMARY": "/dev/null"},
                                  capture_output=True, text=True, check=True).stdout
             return out.strip().splitlines()[-1].removeprefix("STATE=")
         return verdict

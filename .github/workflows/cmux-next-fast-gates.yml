@@ -1059,8 +1059,9 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # The compile step's 30 min plus the setup before it (checkout, clippy seed, R2 restores: 1.1-3.1 min green).
     timeout-minutes: 36
-    # runner_time: the compile ran out its deadline with no compile error in its log, so it judged nothing (post
-    # reads it as no verdict, and the head fail-fast leaves the head's other runs alone).
+    # runner_time: the compile ran out its deadline with no compile error in its log; the head fail-fast then leaves
+    # the head's other runs alone. post does not read it: the compile runs pull request code (build scripts), which
+    # could write it, and post reads no output such code wrote; a forged one only spares the head's other runs.
     outputs:
       runner_time: ${{ steps.compile.outputs.runner_time }}
     permissions:
@@ -1261,7 +1262,8 @@ jobs:
       # its neighbours); the 25-min cap left 4 min, and under #68707's -j1 the step ran 27 min and the cap killed
       # it with nothing but warnings in its log (cmux#67627 run 46319160663, #67460 run 46321013548, #68047 run
       # 46319870912), which post then read as the pull request's red. Now a deadline with no `error[`/`could not
-      # compile` in the log sets runner_time and says so; a compile error stays the PR's red.
+      # compile` in the log says runner time in the job's annotation and summary, and the head fail-fast leaves the
+      # head's other runs alone; a compile error stays the PR's red.
       # CMUX_TUI_COMPILE_DEADLINE_S sizes the deadline.
       - name: Compile the changed cmux-tui crates and their dependents
         id: compile
@@ -1305,7 +1307,7 @@ jobs:
             else
               echo "runner_time=true" >> "$GITHUB_OUTPUT"
               echo "- cmux-tui compile: **runner time**, not this change: still compiling at the $(( (deadline - start) / 60 ))-min deadline with no compile error (runner $RUNNER_NAME, -j$CARGO_BUILD_JOBS); no verdict, run it again" >> "$GITHUB_STEP_SUMMARY"
-              echo "::error title=cmux-tui compile: runner time::still compiling at the $(( (deadline - start) / 60 ))-min deadline on $RUNNER_NAME with no compile error in the log; this is runner time, not this change's red (cmux-next/fast-gates posts no verdict)"
+              echo "::error title=cmux-tui compile: runner time::still compiling at the $(( (deadline - start) / 60 ))-min deadline on $RUNNER_NAME with no compile error in the log; this is runner time, not this change's red; run the failed job again"
             fi
           fi
           exit $rc
@@ -1593,8 +1595,6 @@ jobs:
           RATCHET: ${{ needs.panic-ratchet.result }}
           # The merged tree's Rust compile (compile-rust): skipped when the change touches no cmux-tui input.
           COMPILE: ${{ needs.compile-rust.result }}
-          # The compile ran out its deadline with no compile error (compile-rust's runner_time): no verdict.
-          COMPILE_RUNNER_TIME: ${{ needs.compile-rust.outputs.runner_time }}
           IOS_RUST: ${{ needs.compile-ios-rust.result }}
           # The route (resolve) skipped the gates: the pull request touches none of their inputs.
           ROUTED_OUT: ${{ needs.resolve.outputs.fast_gates == 'false' }}
@@ -1614,10 +1614,6 @@ jobs:
             echo "- gates skipped: the change touches none of their inputs (scripts/ci/fast-check-inputs.json)" >> "$GITHUB_STEP_SUMMARY"
           fi
           state=failure
-          if [[ "${COMPILE:-}" == failure && "${COMPILE_RUNNER_TIME:-}" == true ]]; then
-            COMPILE=timed_out
-            echo "- compile: runner time (past its deadline with no compile error), no verdict" >> "$GITHUB_STEP_SUMMARY"
-          fi
           if [[ "${COMPILE:-}" == failure ]]; then
             echo "::error title=Rust compile::the pull request merged with $BASE does not compile (compile-rust's log names the first error)"
           fi
