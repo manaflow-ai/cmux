@@ -85,6 +85,22 @@ class PeerRelayTests(unittest.TestCase):
         self.assertEqual(serve.wait(timeout=10), 0)
         self.assertTrue(self.rig_call({'cmd': 'ping'})['ok'], 'the rig still answers with the relay running')
 
+    def test_a_legs_stop_leaves_the_relay_for_the_next_leg(self):
+        port = free_port()
+        token = Path(self.tmp.name) / 'token'
+        token.write_text(TOKEN + '\n')
+        serve = self.spawn('peer-serve', '--bind', '127.0.0.1', '--port', str(port), '--token-file', str(token),
+                           '--hold-s', '120')
+        self.assertIn('listening', serve.stdout.readline())
+        relay = self.rig_call({'cmd': 'peer_relay', 'to': f'http://127.0.0.1:{port}'})
+        self.assertTrue(relay['ok'], relay)
+        url = f'http://127.0.0.1:{relay["port"]}'
+        for leg in ('key', 'click', 'scroll', 'clipboard'):
+            self.assertEqual(post(url + '/run', {'cmd': f'echo {leg}', 'timeout': 10})['out'], f'{leg}\n', leg)
+            self.assertTrue(self.rig_call({'cmd': 'stop'})['ok'], 'the leg ends with the rig stop')
+        post(url + '/done', {})
+        self.assertEqual(serve.wait(timeout=10), 0)
+
     def test_an_unreachable_viewer_is_a_502_naming_the_error(self):
         relay = self.rig_call({'cmd': 'peer_relay', 'to': f'http://127.0.0.1:{free_port()}'})
         self.assertTrue(relay['ok'], relay)
