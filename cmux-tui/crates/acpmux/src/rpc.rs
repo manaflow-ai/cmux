@@ -457,7 +457,7 @@ pub mod method {
     pub const MUX_STATUS: &str = "_acpmux/status";
     /// The live perf commentator (`perf_watch.rs`): `{op: on|off|status|read|snapshot|report|
     /// budgets}`, the always-on frame tally (`frame_tally.rs`): `{op: frames|tally}`, and the chat
-    /// packs' counters (`hub/pack_counters.rs`): `{op: pack}`; local app and unix socket only.
+    /// packs' counters (`pack_counters.rs`): `{op: pack}`; local app and unix socket only.
     pub const MUX_PERF: &str = "_acpmux/perf";
     /// Each caller's requests and bytes over a recent window (`caller_stats.rs`):
     /// `{sinceSecs?, top?}`; local app and unix socket only.

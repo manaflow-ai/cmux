@@ -63,7 +63,7 @@ impl Hub {
         // a whole pack cut short (a relaunch, a NIGHTLY's take-over) goes on from its last piece
         // in the next daemon, instead of rendering and hashing the log from its start again.
         let stamp = self.store.log_stamp(&session.id)?;
-        crate::hub::pack_counters::WHOLE_CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        crate::pack_counters::WHOLE_CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         loop {
             let (last, digest, capped) =
                 self.write_lines_capped(session, after_seq, through, lines, piece)?;

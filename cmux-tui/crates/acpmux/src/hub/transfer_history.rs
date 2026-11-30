@@ -42,10 +42,10 @@
 //! note: the history is still on the source, whose copy of a moved chat keeps its log, and
 //! steps 4 to 6 can run again. A chat that awaits its history does not move on.
 
-use super::pack_counters;
 use super::transfer_precopy::PREFIX_SCHEMA;
 use super::*;
 use crate::hub::transfer_out::{bundle_files, inside, transfers_dir};
+use crate::pack_counters;
 use cmux_session_pack as pack;
 
 /// The one file of a history export's manifest: a session-pack bundle.
@@ -760,7 +760,7 @@ impl Hub {
             }
         }
         {
-            use crate::hub::pack_counters as c;
+            use crate::pack_counters as c;
             use std::sync::atomic::Ordering::Relaxed;
             c::RENDERED_BYTES.fetch_add(out.1.saturating_sub(written_before), Relaxed);
             c::RENDERED_LINES.fetch_add(lines, Relaxed);

@@ -1088,9 +1088,9 @@ pub async fn handle(params: &Value) -> Result<Value, crate::rpc::RpcError> {
             Ok(json!({"on": true}))
         }
         "budgets" => Ok(watch.snapshot().get("budgets").cloned().unwrap_or(Value::Null)),
-        // Always-on tallies (`frame_tally.rs`, `hub/pack_counters.rs`): the watch has no say.
+        // Always-on tallies (`frame_tally.rs`, `pack_counters.rs`): the watch has no say.
         "frames" => Ok(crate::frame_tally::read()),
-        "pack" => Ok(crate::hub::pack_counters::read()),
+        "pack" => Ok(crate::pack_counters::read()),
         "tally" => crate::frame_tally::report(params).map_err(|error| {
             crate::rpc::RpcError::invalid_params(format!("_acpmux/perf tally: {error}"))
         }),

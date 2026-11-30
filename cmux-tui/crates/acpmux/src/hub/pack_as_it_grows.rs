@@ -136,7 +136,7 @@ impl Hub {
         // The turn comes first, so a seal already running for this chat cannot put back the
         // entry this one drops below.
         let _turn = PackTurn::take(id);
-        let _timer = crate::hub::pack_counters::PackTimer::start();
+        let _timer = crate::pack_counters::PackTimer::start();
         let session = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned();
         let Some(session) = session else {
             self.forget_pack_trust(id);
@@ -173,7 +173,7 @@ impl Hub {
             && let Ok(Some(manifest)) = pack::Manifest::load(&store, id)
             && self.pack_current(id, &store, &manifest, through)
         {
-            crate::hub::pack_counters::PACKS_UNCHANGED.fetch_add(1, Ordering::Relaxed);
+            crate::pack_counters::PACKS_UNCHANGED.fetch_add(1, Ordering::Relaxed);
             let stats = super::unchanged_stats(&manifest);
             return Ok(Some(Sealed { manifest, stats, extended: true }));
         }
