@@ -283,7 +283,7 @@ fn agy_options() -> Vec<serde_json::Value> {
 
 #[test]
 fn antigravity_thinking_level_is_the_effort_option() {
-    assert_eq!(crate::hub::effort_option_id(&agy_options()).as_deref(), Some("thinking_level"));
+    assert_eq!(effort_option_id(&agy_options()).as_deref(), Some("thinking_level"));
     assert_eq!(
         option_efforts(&agy_options()),
         Some(("gemini-pro-agent".to_owned(), vec!["low".to_owned(), "high".to_owned()]))
@@ -293,7 +293,7 @@ fn antigravity_thinking_level_is_the_effort_option() {
 #[test]
 fn a_category_only_effort_option_is_found() {
     let opts = vec![serde_json::json!({"id": "depth", "category": "thought_level", "options": []})];
-    assert_eq!(crate::hub::effort_option_id(&opts).as_deref(), Some("depth"));
+    assert_eq!(effort_option_id(&opts).as_deref(), Some("depth"));
     let none = vec![serde_json::json!({"id": "mode", "category": "mode"})];
-    assert_eq!(crate::hub::effort_option_id(&none), None);
+    assert_eq!(effort_option_id(&none), None);
 }

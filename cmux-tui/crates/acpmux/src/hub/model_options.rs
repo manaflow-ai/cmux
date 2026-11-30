@@ -41,30 +41,7 @@ pub fn spawn_effort(m: &SessionMeta) -> Option<String> {
     current_effort(m).or_else(|| m.effort_request.clone())
 }
 
-/// The option ids that carry thinking effort, portable name first. Antigravity (`agy acp`)
-/// calls its option `thinking_level`.
-pub const EFFORT_OPTION_IDS: [&str; 6] =
-    ["effort", "reasoning_effort", "thinking", "reasoning", "thought_level", "thinking_level"];
-
-/// The ACP category a harness puts its thinking-effort option in, whatever its id.
-pub const THOUGHT_LEVEL_CATEGORY: &str = "thought_level";
-
-/// The id of the option that carries thinking effort in `options` (a `configOptions`
-/// list): one of [`EFFORT_OPTION_IDS`], else the first option in the `thought_level`
-/// category. Leo, 2026-11-30: "and then i cant pick any reasoning levels" (Antigravity's
-/// `thinking_level` matched neither before).
-pub fn effort_option_id(options: &[Value]) -> Option<String> {
-    let id_of = |o: &Value| o.get("id").and_then(Value::as_str).map(str::to_owned);
-    EFFORT_OPTION_IDS
-        .iter()
-        .find_map(|cand| options.iter().filter_map(id_of).find(|id| id == cand))
-        .or_else(|| {
-            options
-                .iter()
-                .find(|o| o.get("category").and_then(Value::as_str) == Some(THOUGHT_LEVEL_CATEGORY))
-                .and_then(id_of)
-        })
-}
+pub use crate::model_catalog::{EFFORT_OPTION_IDS, effort_option_id};
 
 /// The option id a harness uses for thinking effort, given the name a
 /// client asked for. `effort` is the portable name; Codex calls it
