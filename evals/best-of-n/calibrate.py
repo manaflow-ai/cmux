@@ -8,7 +8,7 @@ spec = importlib.util.spec_from_file_location("bonrun", EVAL / "run.py"); run = 
 sys.argv_saved = sys.argv; spec.loader.exec_module(run)
 ap = argparse.ArgumentParser(); ap.add_argument("set"); ap.add_argument("task"); ap.add_argument("-k", type=int, default=4)
 ap.add_argument("--model", default="haiku"); ap.add_argument("--effort", default="low"); a = ap.parse_args()
-run.TASKS = EVAL / a.set
+run.TASKS = (EVAL / a.set).resolve()
 def one(i):
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp) / "repo"; (repo / a.task).mkdir(parents=True)

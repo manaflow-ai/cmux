@@ -65,3 +65,32 @@ def test_header_detection_numbers():
 def test_rows_strip_and_given_dialect():
     assert rows(" a , b \n c ,d") == [["a", "b"], ["c", "d"]]
     assert rows("a;b\n1;2", Dialect(";", None, False)) == [["a", "b"], ["1", "2"]]
+
+
+def test_multiline_quoted_field():
+    text = 'id,body\r\n1,"line one\r\n\r\nline three"\r\n2,"x"\r\n'
+    d = sniff(text)
+    assert (d.delimiter, d.quote, d.header) == (",", '"', True)
+    assert rows(text) == [["1", "line one\n\nline three"], ["2", "x"]]
+
+
+def test_sample_counts_records():
+    body = "".join(f'{i};"a\nb\nc"\n' for i in range(15))
+    text = "k;v\n" + body + "".join("x,y,z\n" for _ in range(30))
+    assert sniff(text).delimiter == ";"
+
+
+def test_space_around_delimiter_before_quote():
+    text = 'a, "b,c"\nd, "e"'
+    d = sniff(text)
+    assert (d.delimiter, d.quote) == (",", '"')
+    assert rows(text) == [["a", "b,c"], ["d", "e"]]
+
+
+def test_quote_mid_field_is_text():
+    assert split('5" pipe,"x,y"', ",", '"') == ['5" pipe', "x,y"]
+    assert rows('size,"name"\n5" pipe,"a,b"') == [["size", "name"], ['5" pipe', "a,b"]]
+
+
+def test_rows_pad_short_keep_long():
+    assert rows("a,b,c\n1\n1,2,3,4", Dialect(",", None, False)) == [["a", "b", "c"], ["1", "", ""], ["1", "2", "3", "4"]]
