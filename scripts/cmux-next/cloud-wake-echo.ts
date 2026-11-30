@@ -71,6 +71,35 @@ export type WakeCycle = {
   state_wake: unknown;
   start_retries?: string[];
   start_attempts?: StartAttempt[];
+  /**
+   * --wake-echo-provider-poll: the provider's own read of the VM (cmux-vm GET /v1/vms/{id}, which reads Freestyle
+   * live), sent every N ms from just before the pause until the start answered. Each sample is [sent, answered, state,
+   * updatedAt] on the runner clock, ms from wake_at (or from the poll's start, `provider_zero` "poll", when the cycle
+   * never reached a wake): the same clock as marks_ms and the pause-did-not-hold stop and resume.
+   */
+  provider_trace?: ProviderSample[];
+  provider_zero?: "wake_at" | "poll";
+  /** Runner-clock ms from wake_at to the pause call: where the trace's pause sits. */
+  pause_sent_ms?: number;
+  /** The guest's stop and resume (ms from wake_at) against the provider's samples around them. */
+  provider_at?: ProviderAt;
+};
+
+/** [sent ms, answered ms, state, updatedAt] (ms from the trace's zero, runner clock). */
+export type ProviderSample = [number, number, string, string];
+
+export type ProviderRead = { state: string; updatedAt?: string };
+
+export type ProviderAt = {
+  stopped_ms: number | null;
+  resumed_ms: number | null;
+  /** The last sample answered before the guest's resume, and the first one sent after it. */
+  before_resume: ProviderSample | null;
+  after_resume: ProviderSample | null;
+  /** Provider samples that read a state other than paused between its first paused read and wake_at. */
+  left_paused_before_wake: ProviderSample[];
+  /** Samples sent after the guest resumed and answered before wake_at that still read paused. */
+  paused_while_guest_ran: ProviderSample[];
 };
 
 /**
@@ -387,6 +416,8 @@ export function wakeEchoMarkdown(cycles: WakeCycle[], meta: Record<string, unkno
   ];
   lines.push("", restoreSplitMarkdown(cycles).trimEnd());
   lines.push("", intentMarkdown(cycles, INTENT_LEADS_MS).trimEnd());
+  const provider = providerMarkdown(cycles);
+  if (provider) lines.push("", provider.trimEnd());
   if (meta.stopped) lines.push("", `Stopped early: ${meta.stopped}.`);
   const bad = cycles.filter((c) => !c.ok);
   if (bad.length) {
@@ -434,6 +465,9 @@ export type WakeEchoDeps = {
   onStop?: (why: string) => void;
   settleMs?: number;
   sleep?: (ms: number) => Promise<void>;
+  /** Diagnostic (--wake-echo-provider-poll): the provider's own read of the VM, polled every providerPollMs. */
+  providerState?: (timeoutMs: number) => Promise<ProviderRead>;
+  providerPollMs?: number;
 };
 
 const sleepMs = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -566,6 +600,99 @@ async function ensureRunning(d: WakeEchoDeps, sleep: (ms: number) => Promise<voi
   if ((await settle(d.status, ms, sleep)) !== "running") throw new Error("machine read paused after a start");
 }
 
+/** At most this many provider samples a cycle: a read that answers at once can't grow the cycle's record without bound. */
+export const PROVIDER_SAMPLES_MAX = 2_000;
+
+/**
+ * Reads the provider's state one call at a time, each sent `everyMs` after the last was sent (or at once when the
+ * last took longer), until stop(). Samples are absolute runner-clock ms; a failed read is recorded as its error.
+ */
+export function pollProvider(read: (timeoutMs: number) => Promise<ProviderRead>, everyMs: number, sleep: (ms: number) => Promise<void>, now: () => number = runnerNow) {
+  const samples: ProviderSample[] = [];
+  let stopped = false;
+  const startedAt = now();
+  const loop = (async () => {
+    while (!stopped && samples.length < PROVIDER_SAMPLES_MAX) {
+      const sent = now();
+      const r = await read(Math.max(1_000, everyMs * 8)).catch((e: unknown): ProviderRead => ({ state: `unread (${short(String((e as Error)?.message ?? e)).slice(0, 120)})` }));
+      const answered = now();
+      samples.push([sent, answered, r.state, r.updatedAt ?? ""]);
+      const wait = everyMs - (answered - sent);
+      if (!stopped) await sleep(Math.max(0, wait));
+    }
+  })();
+  return {
+    startedAt,
+    /** Ends the poll after the read in flight; resolves with every sample. */
+    stop: async (): Promise<ProviderSample[]> => { stopped = true; await loop; return samples; },
+  };
+}
+
+/** Samples moved to ms from `zero`. */
+export const providerRel = (samples: ProviderSample[], zero: number): ProviderSample[] =>
+  samples.map(([s, a, st, u]) => [Math.round(s - zero), Math.round(a - zero), st, u]);
+
+/** The stop and resume a pauseHeld failure names (ms from wake_at), or nulls. */
+export function heldTimes(message: string): { stopped: number | null; resumed: number | null } {
+  const m = /stopped ([-+]\d+) and resumed ([-+]\d+) ms from wake_at/.exec(message);
+  return m ? { stopped: Number(m[1]), resumed: Number(m[2]) } : { stopped: null, resumed: null };
+}
+
+/**
+ * Lines the provider's samples (ms from wake_at) up with the guest's stop and resume on the same clock. `errMs` is the
+ * guest clock's offset error: a sample counts as after the resume only once it was sent more than errMs past it.
+ */
+export function providerAt(trace: ProviderSample[], stopped: number | null, resumed: number | null, errMs: number): ProviderAt {
+  const firstPaused = trace.findIndex((x) => x[2] === "paused");
+  const left = firstPaused < 0 ? [] : trace.slice(firstPaused + 1).filter((x) => x[0] < 0 && x[2] !== "paused" && !x[2].startsWith("unread"));
+  const before = resumed === null ? null : [...trace].reverse().find((x) => x[1] < resumed - errMs) ?? null;
+  const after = resumed === null ? null : trace.find((x) => x[0] > resumed + errMs) ?? null;
+  const ran = resumed === null ? [] : trace.filter((x) => x[0] > resumed + errMs && x[1] < 0 && x[2] === "paused");
+  return { stopped_ms: stopped, resumed_ms: resumed, before_resume: before, after_resume: after, left_paused_before_wake: left, paused_while_guest_ran: ran };
+}
+
+/** The trace's state changes: "state@sent" for the first sample of each run of one state. */
+export function providerChanges(trace: ProviderSample[]): string {
+  const out: string[] = [];
+  let last = "";
+  for (const [sent, , st] of trace) if (st !== last) { out.push(`${st}@${signed(sent)}`); last = st; }
+  return out.join(" ");
+}
+
+const sampleText = (x: ProviderSample | null) => (x ? `${x[2]} (sent ${signed(x[0])}, answered ${signed(x[1])})` : "none");
+
+/** One line for a cycle's failure or record: what the provider read around the guest's resume. */
+export function providerAtText(at: ProviderAt): string {
+  if (at.resumed_ms === null) return "";
+  return `provider read ${sampleText(at.before_resume)} before the guest's resume at ${signed(at.resumed_ms)} and ${sampleText(at.after_resume)} after it`
+    + (at.paused_while_guest_ran.length ? `; ${at.paused_while_guest_ran.length} reads of paused after the resume and before wake_at` : "")
+    + (at.left_paused_before_wake.length ? `; left paused before wake_at: ${at.left_paused_before_wake.slice(0, 3).map((x) => `${x[2]}@${signed(x[0])}`).join(" ")}` : "");
+}
+
+/** The provider poll's section of the report: per cycle, the guest's stop and resume and the provider's state changes. */
+export function providerMarkdown(cycles: WakeCycle[]): string {
+  const traced = cycles.filter((c) => c.provider_trace);
+  if (!traced.length) return "";
+  const at = traced.filter((c) => c.provider_at);
+  const left = at.filter((c) => c.provider_at!.left_paused_before_wake.length);
+  const ran = at.filter((c) => c.provider_at!.paused_while_guest_ran.length);
+  const early = at.filter((c) => c.provider_at!.resumed_ms !== null && c.provider_at!.resumed_ms < 0);
+  return [
+    "## Provider state through the pause (diagnostic)",
+    "",
+    "The provider's own read of the VM (cmux-vm GET /v1/vms/{id}, a live Freestyle read), from just before the pause until the start answered. Every time is runner-clock ms from wake_at; the guest's stop and resume are its tick gap on the same clock (+- the offset error).",
+    "",
+    `- cycles traced: ${traced.length}; guest resumed before wake_at: ${early.length}`,
+    `- provider read a state other than paused after paused and before wake_at: ${left.length}${left.length ? ` (#${left.map((c) => c.i).join(", #")})` : ""}`,
+    `- provider read paused after the guest resumed, before wake_at: ${ran.length}${ran.length ? ` (#${ran.map((c) => c.i).join(", #")})` : ""}`,
+    "",
+    "| cycle | ok | pause sent | guest stopped | guest resumed | provider states (state@sent) | around the resume |",
+    "|---:|:---:|---:|---:|---:|:---|:---|",
+    ...traced.map((c) => `| ${c.i} | ${c.ok ? "yes" : "no"} | ${c.pause_sent_ms === undefined ? "-" : signed(c.pause_sent_ms)} | ${c.provider_at?.stopped_ms == null ? "-" : signed(c.provider_at.stopped_ms)} | ${c.provider_at?.resumed_ms == null ? "-" : signed(c.provider_at.resumed_ms)} | ${providerChanges(c.provider_trace!)}${c.provider_zero === "poll" ? " (from the poll's start)" : ""} | ${c.provider_at ? `${sampleText(c.provider_at.before_resume)} / ${sampleText(c.provider_at.after_resume)}` : "-"} |`),
+    "",
+  ].join("\n");
+}
+
 const marker = (i: number) => "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"[i % 62]!;
 
 export async function runWakeEcho(d: WakeEchoDeps, n: number): Promise<WakeCycle[]> {
@@ -576,6 +703,17 @@ export async function runWakeEcho(d: WakeEchoDeps, n: number): Promise<WakeCycle
     if (d.deadlineAt && Date.now() > d.deadlineAt - 150_000) { d.log(`wake-echo: deadline near, stopping after ${i} cycles`); d.onStop?.(`deadline near after ${i} of ${n} cycles`); break; }
     const c: WakeCycle = { i, ok: false, error: "", at: new Date().toISOString(), paused_ms: null, answered_ms: null, first_exec_ms: null, offset_ms: null, offset_rtt_ms: null, offset_pre_ms: null, offset_pre_rtt_ms: null, offset_err_ms: null, read_ms: null, marks_ms: {}, phases: {}, warnings: [], guest: null, state_json: false, state_wake: null };
     cycles.push(c);
+    let poll: ReturnType<typeof pollProvider> | null = null;
+    let wakeSeen: number | null = null;
+    // Stops the provider poll (once) and keeps its samples on the cycle, from wake_at when the cycle reached it.
+    const endPoll = async () => {
+      if (!poll) return;
+      const p = poll;
+      poll = null;
+      const samples = await p.stop();
+      c.provider_zero = wakeSeen === null ? "poll" : "wake_at";
+      c.provider_trace = providerRel(samples, wakeSeen ?? p.startedAt);
+    };
     try {
       // A machine still pausing (or starting) from the last cycle settles first; one that settled paused is woken.
       await ensureRunning(d, sleep);
@@ -593,6 +731,9 @@ export async function runWakeEcho(d: WakeEchoDeps, n: number): Promise<WakeCycle
       const pre = await clockOffset(d.exec, 4);
       c.offset_pre_ms = pre?.offset ?? null;
       c.offset_pre_rtt_ms = pre?.rtt ?? null;
+      // Diagnostic: the provider's own read of the VM from just before the pause until the start answers.
+      if (d.providerState && d.providerPollMs) poll = pollProvider(d.providerState, d.providerPollMs, sleep);
+      const pauseSent = runnerNow();
       const pause = await d.pause();
       if (typeof pause === "number") c.paused_ms = pause;
       else {
@@ -617,8 +758,11 @@ export async function runWakeEcho(d: WakeEchoDeps, n: number): Promise<WakeCycle
       c.hold_status = holdStatus;
       if (holdStatus.some((h) => h.status !== "paused")) c.warnings.push(`hold status: ${holdStatus.map((h) => `${h.status}@${h.ms}`).join(" ")}`);
       const wakeAt = runnerNow();
+      wakeSeen = wakeAt;
+      c.pause_sent_ms = Math.round(pauseSent - wakeAt);
       const retries = await d.wake((attempt) => (c.start_attempts ??= []).push(attempt));
       c.answered_ms = Math.round(runnerNow() - wakeAt);
+      await endPoll();
       if (retries && retries.length) { c.start_retries = retries; c.warnings.push(`start retried: ${retries.join("; ")}`); }
       // Read the result back: exec polls (the guest may not answer yet) until the probe's file is there.
       const end = wakeAt + 150_000;
@@ -636,6 +780,13 @@ export async function runWakeEcho(d: WakeEchoDeps, n: number): Promise<WakeCycle
           const again = await d.exec(`cat ${WAKE_DIR}/result.${i}.json 2>/dev/null; echo`, 20_000).catch(() => null);
           if (again && again.stdout.includes("{")) { out = again.stdout; c.read_ms = Math.round(runnerNow() - wakeAt); break; }
           const held = gl && gl.stdout.includes("@@gaps") ? pauseHeld(gl.stdout, armedAt, minGap, c.offset_pre_ms === null ? undefined : { offset: c.offset_pre_ms, wakeAt }) : "";
+          if (held && c.provider_trace) {
+            const t = heldTimes(held);
+            c.provider_at = providerAt(c.provider_trace, t.stopped, t.resumed, Math.round((c.offset_pre_rtt_ms ?? 0) / 2));
+          }
+          // A warning, not the error: the error is cut at 300 characters, and the sniffer's lines fill it.
+          const fs = c.provider_at ? providerAtText(c.provider_at) : "";
+          if (fs) c.warnings.push(fs);
           if (held) throw new Error(`${held} (machine read paused in ${c.paused_ms ?? "?"} ms, start answered in ${c.answered_ms} ms)`);
         }
         if (runnerNow() > end) break;
@@ -664,6 +815,7 @@ export async function runWakeEcho(d: WakeEchoDeps, n: number): Promise<WakeCycle
         const r = rel(v);
         if (r !== undefined) mm[k] = r;
       }
+      if (c.provider_trace) c.provider_at = providerAt(c.provider_trace, null, mm.resumed ?? null, c.offset_err_ms);
       const p = phasesOf(mm);
       c.phases = p.phases;
       c.warnings.push(...p.warnings);
@@ -682,6 +834,7 @@ export async function runWakeEcho(d: WakeEchoDeps, n: number): Promise<WakeCycle
       if (g.echo_at === undefined) throw new Error("the probe marked no echo");
       c.ok = true;
     } catch (e) {
+      await endPoll().catch(() => {});
       c.error = short((e as Error).message ?? String(e));
       d.log(`wake-echo #${i} failed: ${c.error}`);
       // The next cycle needs a running machine: bring it back before anything else.
