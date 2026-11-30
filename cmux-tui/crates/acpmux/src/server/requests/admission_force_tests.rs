@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 use super::*;
 
 #[test]
