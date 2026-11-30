@@ -537,6 +537,8 @@ impl EarlyTurn {
         let options = options.clone();
         let task = tokio::spawn(async move {
             if let Ok(Some(carrier)) = held.await {
+                // The dial took the hold's allocation, made while it waited.
+                options.timeline.mark("turn_held");
                 return Allocated { carrier: Some(carrier), refusal: None };
             }
             options.timeline.mark("turn_hold_missed");
