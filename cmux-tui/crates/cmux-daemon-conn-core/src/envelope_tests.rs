@@ -147,6 +147,7 @@ fn a_megabyte_reply_scans_in_well_under_a_millisecond_per_hundred_kilobytes() {
 }
 
 #[test]
+#[allow(clippy::needless_update)] // the rest keeps this test compiling when a field is added
 fn the_c_abi_fills_the_struct_and_refuses_null() {
     let line = br#"{"id":5,"ok":true,"event":"e","stream_id":"sid","type":"stream_end","data":{"lines_written_before_read":2}}"#;
     let mut out = CmuxLineEnvelope::default();
@@ -168,6 +169,8 @@ fn the_c_abi_fills_the_struct_and_refuses_null() {
             has_stream_id: true,
             has_lines_written_before_read: true,
             type_kind: 2,
+            // A new field is caught by the size check in line_envelope_layout_matches_the_header.
+            ..Default::default()
         }
     );
     assert_eq!(&line[out.event_offset..out.event_offset + out.event_len], b"e");
