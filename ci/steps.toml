@@ -4864,6 +4864,7 @@ inputs = [
   # `scripts/ci/ios_app_package_paths.py --rust` prints them, --check holds them exact): a shared cmux-tui crate
   # change starts the iOS checks (cmux#55399).
   "cmux-tui/Cargo.toml",
+  "cmux-tui/crates/cmux-action-catalog/**",
   "cmux-tui/crates/cmux-agent-pane-policy/**",
   "cmux-tui/crates/cmux-auto-session/**",
   "cmux-tui/crates/cmux-braid-carrier/**",
@@ -4879,9 +4880,11 @@ inputs = [
   "cmux-tui/crates/cmux-egress/**",
   "cmux-tui/crates/cmux-felt/**",
   "cmux-tui/crates/cmux-follow-cam/**",
+  "cmux-tui/crates/cmux-layout-reducer/**",
   "cmux-tui/crates/cmux-local-url/**",
   "cmux-tui/crates/cmux-mobile-core/**",
   "cmux-tui/crates/cmux-mobile-last-place/**",
+  "cmux-tui/crates/cmux-motion/**",
   "cmux-tui/crates/cmux-proxy/**",
   "cmux-tui/crates/cmux-process/**",
   "cmux-tui/crates/cmux-rd-core/**",
@@ -5013,6 +5016,7 @@ inputs = [
   # `scripts/ci/ios_app_package_paths.py --rust` prints them, --check holds them exact): a shared cmux-tui crate
   # change starts the iOS checks (cmux#55399).
   "cmux-tui/Cargo.toml",
+  "cmux-tui/crates/cmux-action-catalog/**",
   "cmux-tui/crates/cmux-agent-pane-policy/**",
   "cmux-tui/crates/cmux-auto-session/**",
   "cmux-tui/crates/cmux-braid-carrier/**",
@@ -5028,10 +5032,12 @@ inputs = [
   "cmux-tui/crates/cmux-egress/**",
   "cmux-tui/crates/cmux-felt/**",
   "cmux-tui/crates/cmux-follow-cam/**",
+  "cmux-tui/crates/cmux-layout-reducer/**",
   "cmux-tui/crates/cmux-local-url/**",
   "cmux-tui/crates/cmux-mobile-core/**",
   "cmux-tui/crates/cmux-mobile-last-place/**",
   "cmux-tui/crates/cmux-process/**",
+  "cmux-tui/crates/cmux-motion/**",
   "cmux-tui/crates/cmux-proxy/**",
   "cmux-tui/crates/cmux-rd-core/**",
   "cmux-tui/crates/cmux-rd-ffi/**",
