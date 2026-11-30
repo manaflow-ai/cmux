@@ -23,10 +23,16 @@ lists still counts as not clean), and times each direction with cmux-tui's `move
 and leaves the p95 unmeasured: NO.
 
 Gate 4, phone: "read and reply to a kept-running chat from the phone with the Mac powered down."
-The phone reaches a Cloud chat only through the signed-in Mac today (docs/design/cloud-phone-pipe.md
-in cmuxterm-hq, item 1, "phone-direct carrier", not built), so the gate is NO until a check for that
-path exists; PHONE_GATE_CMD names it (a command that exits 0 when a phone-shaped client, with no Mac
-process running, read a Cloud chat and got a reply to a prompt it sent).
+The check is `tests/phone_direct_gate.rs` (`cargo test -p cmux-tui --test it -- --ignored phone_direct_gate::`):
+a phone-shaped client dials the Cloud machine's cmux link straight (`dial::Service::PhoneChat`), with no
+Mac process running, lists and attaches the VM's chat, sends a prompt and reads the reply; a non-owner
+is refused. It prints `GATE phone {json}`. PHONE_GATE_CMD replaces that command when set.
+
+Every test command runs in its own process group, its output streamed to the job log as it comes, and is
+bounded by the job's deadline (JOB_END_EPOCH, scripts/ci/job_deadline.py; the workflow's first step records
+it). A command still running at the deadline is stopped with its whole group, and the gate reports NOT-RUN
+with the reason. Before this, the nightly's move job printed nothing for four hours and was cancelled at its
+timeout-minutes (run 46246866745), leaving no verdict and orphaned cmux-tui processes.
 
 Each gate prints one line `GATE <name> PASS|NO <number> <json>`; `--out DIR` also writes
 DIR/<name>.json and DIR/summary.md. Exit 0 when every gate asked for ran (PASS or NO), 2 when one
@@ -42,7 +48,9 @@ import os
 import re
 import subprocess
 import tempfile
+import signal
 import sys
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -51,20 +59,76 @@ MATRIX_CELLS = 56
 P95_BUDGET_MS = 10_000
 
 
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+import job_deadline  # noqa: E402
+
+# Kept before the job's deadline for the summary and artifact steps after the gate.
+LEAVE_S = 180.0
+
+
+def _tee(pipe, sink: list[str]) -> None:
+    for line in pipe:
+        sink.append(line)
+        sys.stderr.write(line)
+        sys.stderr.flush()
+
+
+def run_bounded(cmd, what: str, *, cwd=None, env=None, shell: bool = False) -> subprocess.CompletedProcess[str]:
+    """Run CMD in its own process group, streaming stdout and stderr to the log as they come, and stop the
+    group when the job's deadline nears. A stopped run has returncode 124 and `.cut` naming why."""
+    left = job_deadline.room(LEAVE_S)
+    if left is not None and left <= 0:
+        run = subprocess.CompletedProcess(cmd, 124, "", "")
+        run.cut = f"{what}: not started, the job ends at {job_deadline.hhmm(job_deadline.end_epoch())}"
+        return run
+    proc = subprocess.Popen(cmd, cwd=cwd, env=env, shell=shell, text=True, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, start_new_session=True)
+    out: list[str] = []
+    err: list[str] = []
+    readers = [threading.Thread(target=_tee, args=(proc.stdout, out), daemon=True),
+               threading.Thread(target=_tee, args=(proc.stderr, err), daemon=True)]
+    for t in readers:
+        t.start()
+    cut = None
+    try:
+        proc.wait(timeout=left)
+    except subprocess.TimeoutExpired:
+        cut = (f"{what}: stopped at the job's deadline after {int(left)} s "
+               f"(JOB_END_EPOCH {job_deadline.hhmm(job_deadline.end_epoch())}, {int(LEAVE_S)} s kept)")
+        print(f"::error title=RFD 0135 gate cut at the job deadline::{cut}", file=sys.stderr, flush=True)
+    finally:
+        # The whole group: a test's daemons outlive cargo otherwise, and the runner reaps them as orphans.
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        proc.wait()
+        for t in readers:
+            t.join(timeout=10)
+    run = subprocess.CompletedProcess(cmd, 124 if cut else proc.returncode, "".join(out), "".join(err))
+    run.cut = cut
+    return run
+
+
+def cut_why(run) -> str | None:
+    why = getattr(run, "cut", None)
+    return why if isinstance(why, str) else None
+
+
 def cargo_test(name: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     # cmux-tui's tests are modules of one binary, `it` (cmux#56677): a test's name starts with its file's.
     cmd = ["cargo", "test", "-p", "cmux-tui", "--test", "it", "--", "--ignored", "--nocapture",
            "--test-threads", "1", name]
-    return subprocess.run(cmd, cwd=TUI, env={**os.environ, **env}, text=True, capture_output=True)
+    return run_bounded(cmd, name, cwd=TUI, env={**os.environ, **env})
 
 
 def gate_lid_close(args: argparse.Namespace) -> dict:
     run = cargo_test("lid_close_gate::",
                      {"LID_CLOSE_RUNS": str(args.runs), "LID_CLOSE_SECS": str(args.secs)})
-    sys.stderr.write(run.stderr[-20_000:])
     data = gate_line(run.stdout + "\n" + run.stderr, "lid-close")
     if data is None:
-        return {"gate": "lid-close", "ran": False, "why": f"no GATE line (cargo exit {run.returncode})"}
+        return {"gate": "lid-close", "ran": False,
+                "why": cut_why(run) or f"no GATE line (cargo exit {run.returncode})"}
     data.update(ran=True, ok=data["passed"] == data["runs"] and data["lid_s"] >= 1800 and data["runs"] >= 10,
                 number=f'{data["passed"]}/{data["runs"]} at {data["lid_s"]} s')
     return data
@@ -125,8 +189,9 @@ def move_times(args: argparse.Namespace) -> dict:
         return {}
     out = Path(tempfile.mkdtemp(prefix="rfd0135-move-times-")) / "move-times.json"
     run = cargo_test("move_times::", {"MOVE_TIMES_OUT": str(out), "MOVE_TIMES_RUNS": str(args.move_runs)})
-    sys.stderr.write(run.stderr[-20_000:])
-    return json.loads(out.read_text()) if out.is_file() else {}
+    if out.is_file():
+        return json.loads(out.read_text())
+    return {"why": cut_why(run)} if cut_why(run) else {}
 
 
 def gate_move(args: argparse.Namespace) -> dict:
@@ -136,7 +201,9 @@ def gate_move(args: argparse.Namespace) -> dict:
     else:
         run = cargo_test("move_kill_drill::move_kill_drill_matrix", {})
         log = run.stderr
-        sys.stderr.write(log[-20_000:])
+        if cut_why(run):
+            return {"gate": "move", "ran": False, "ok": False, "move_code_landed": landed,
+                    "cells": len(matrix_cells(log)), "why": cut_why(run)}
     cells = matrix_cells(log)
     clean = sum(c["clean"] for c in cells)
     # The matrix's own count line (kill-mid-move-drills, cmux#51760), when the build has it, wins over the table.
@@ -153,18 +220,20 @@ def gate_move(args: argparse.Namespace) -> dict:
             "p95_to_cloud_ms": to_cloud, "p95_back_ms": back,
             "number": f"{clean}/{MATRIX_CELLS} clean, p95 {to_cloud} / {back} ms, move code "
                       + ("landed" if landed else "missing"),
-            "why": None if n_cells else "the matrix printed no table"}
+            "why": (times.get("why") or None) if n_cells else "the matrix printed no table"}
 
 
 def gate_phone(_args: argparse.Namespace) -> dict:
     cmd = os.environ.get("PHONE_GATE_CMD")
-    if not cmd:
-        return {"gate": "phone", "ran": True, "ok": False, "number": "0/1",
-                "why": "phone-direct carrier not built: a phone reaches a Cloud chat only through the Mac "
-                       "(cmuxterm-hq docs/design/cloud-phone-pipe.md item 1; owner gcp-agent-lane-4/cloud-phone-pipe)"}
-    run = subprocess.run(cmd, shell=True, text=True, capture_output=True)
-    sys.stderr.write(run.stderr[-20_000:])
+    if cmd:
+        run = run_bounded(cmd, "PHONE_GATE_CMD", shell=True)
+    else:
+        run = cargo_test("phone_direct_gate::", {})
+    if cut_why(run):
+        return {"gate": "phone", "ran": False, "ok": False, "why": cut_why(run)}
+    measured = [json.loads(l.split(" ", 2)[2]) for l in run.stdout.splitlines() if l.startswith("GATE phone {")]
     return {"gate": "phone", "ran": True, "ok": run.returncode == 0, "number": f"{int(run.returncode == 0)}/1",
+            "measured": measured[-1] if measured else None,
             "why": None if run.returncode == 0 else run.stdout[-2000:]}
 
 

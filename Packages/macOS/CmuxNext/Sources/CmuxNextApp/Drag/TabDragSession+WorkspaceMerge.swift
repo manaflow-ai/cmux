@@ -3,6 +3,7 @@ import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextSidebar
+import CmuxNextWorkspaceRepair
 
 // A sidebar workspace dropped on a pane of the shown workspace (Leo
 // 2026-10-06): its tabs come in the way a tab drag would bring one. The
@@ -22,14 +23,13 @@ enum WorkspaceMerge {
         guard let first = tabs.first, let daemon = services.machines.daemon(forWorkspace: workspaceID) else { return }
         // Into a workspace shown beside the focused one (`sidebar.multiView`): it is focused first, as a press does.
         if !drag.filesAway { window.focusDropTarget(outcome, atScreen: drag.point) }
-        session.claimClosing(source)
+        claimClosing(source, services: services)
         let transaction = ClientTransactionID.generate()
         session.executeTab(outcome, tab: first, dropWindow: window, drag: drag, transaction: transaction) { [weak session] ok in
-            guard let session else { return }
-            guard ok else { return session.finishClosing(source, moved: false) }
-            daemon.whenApplied(transaction) { [weak session] in
+            guard session != nil, ok else { return finishClosing(source, moved: false, services: services) }
+            daemon.whenApplied(transaction) {
                 moveRest(Array(tabs.dropFirst()), following: first, services: services) { moved in
-                    session?.finishClosing(source, moved: moved)
+                    finishClosing(source, moved: moved, services: services)
                 }
             }
         }
@@ -68,14 +68,41 @@ enum WorkspaceMerge {
 
     private static let fixedKinds: Set<String> = ["home"]
 
-    /// Moves `tabs` one at a time to the end of the pane holding `anchor`.
+    /// Moves `tabs` one at a time to the end of the pane holding `anchor`, both by surface (a move into a new pane can give a tab a new record).
     static func moveRest(_ tabs: [TabModel], following anchor: TabModel, services: AppServices,
                          completion: @escaping @MainActor (Bool) -> Void) {
         guard let tab = tabs.first else { return completion(true) }
-        guard let (_, pane) = services.locateTab(model: anchor) else { return completion(false) }
-        TabMoves.move(tab, to: pane, index: pane.tabs.count, services: services) { ok in
+        let store = services.machines.daemon(forTab: tab).store
+        guard let pane = store.pane(containing: anchor.surface) else { return completion(false) }
+        TabMoves.move(store.tab(surface: tab.surface) ?? tab, to: pane, index: pane.tabs.count, services: services) { ok in
             guard ok else { return completion(false) }
             moveRest(Array(tabs.dropFirst()), following: anchor, services: services, completion: completion)
         }
+    }
+
+    /// A workspace a move empties is never refilled while its tabs move (a drag, a merge, Move Pane to Workspace…).
+    static func claimClosing(_ workspace: WorkspaceModel, services: AppServices) {
+        guard let key = workspace.key else { return }
+        repair(for: workspace, services: services).beginClosing(key)
+    }
+
+    /// After the move settled: closes the source workspace when it really
+    /// ended up empty (a same-workspace move, such as a new column, keeps
+    /// the tab in it), else lets repairs apply again.
+    static func finishClosing(_ workspace: WorkspaceModel, moved: Bool, services: AppServices) {
+        guard let key = workspace.key else { return }
+        let repair = repair(for: workspace, services: services)
+        guard moved, let current = services.workspace(id: workspace.id), current.screens.allSatisfy({ $0.panes.allSatisfy(\.tabs.isEmpty) }),
+              let daemon = services.machines.daemon(forWorkspace: workspace.id) else {
+            repair.endClosing(key)
+            return
+        }
+        // No terminal to end: every tab moved out; a tab opened there since keeps it, and repairs apply again (cx-nsiyx).
+        daemon.send("close-workspace", onFailure: { _ in repair.endClosing(key) }) { try await WorkspaceClose.close(key, terminals: [], on: $0, ifEmpty: true) }
+    }
+
+    private static func repair(for workspace: WorkspaceModel, services: AppServices) -> EmptyWorkspaceRepair {
+        let machine = services.machines.daemon(forWorkspace: workspace.id)?.machineID
+        return services.machines.emptyWorkspaceRepair(machine, local: services.emptyWorkspaces)
     }
 }

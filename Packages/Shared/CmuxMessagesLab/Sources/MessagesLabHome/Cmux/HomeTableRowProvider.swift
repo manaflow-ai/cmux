@@ -139,10 +139,6 @@ struct HomeTableGrid {
     var pictures: [[[CGImage]]] { slots.map { $0.map { $0.compactMap(\.image) } } }
     let alignments: [HomeTable.Alignment]
     let cardWidth: CGFloat
-    /// The card's offset from the row's leading edge: a card narrower than the row sits centered in it
-    /// (Leo 2026-11-22: "i dont know why we dont simply center tables in our agent chats."); a card as wide
-    /// as the row (its columns share the row) and a Before|After card start at the edge.
-    let lead: CGFloat
     /// The table's first header cell is empty (a matrix: row labels down the first column, names across the top).
     let hasEmptyCorner: Bool
     /// The large-pairs layout of a Before|After table (``HomeCompareLayout``); nil for a grid.
@@ -193,11 +189,13 @@ struct HomeTableGrid {
         hasEmptyCorner = table.columns > 1 && table.header[0].trimmingCharacters(in: .whitespaces).isEmpty
         compare = style == .pairs ? HomeCompareLayout(table, slots: pictures, available: available) : nil
         cardWidth = compare?.width ?? min(available, widths.reduce(0, +) + 2 * Self.gutter)
-        lead = compare == nil ? max(0, ((available - cardWidth) / 2).rounded(.down)) : 0
     }
 
-    /// Where the card draws in a row whose body starts at `body`: ``lead`` in from it.
-    func cardOrigin(_ body: CGPoint) -> CGPoint { CGPoint(x: body.x + lead, y: body.y) }
+    /// Where the card draws in a row whose body starts at `body`: at the body's leading edge, the edge every other
+    /// frame of the sender starts at, whatever the card's width (issue 66303, "it needs to be aligned left like all
+    /// of the other chief messages"; a card narrower than the row was centered in it). A wide row's spare room
+    /// stays on the trailing side, as a narrow text bubble's does.
+    func cardOrigin(_ body: CGPoint) -> CGPoint { body }
 
     /// Where the rule under row `r` starts and ends (x) in a card drawn at `origin`. The header's rule leaves an
     /// empty corner cell blank, so it does not cross the row labels' column (the user, 2026-11-05: "top left has
