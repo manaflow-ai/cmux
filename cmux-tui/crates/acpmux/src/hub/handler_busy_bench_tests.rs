@@ -28,8 +28,6 @@ fn pct(samples: &mut [Duration], p: f64) -> f64 {
 async fn handler_busy_bench() {
     let hub = hub_with(CHATS, 10, 100).await;
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let stopped = || stop.load(std::sync::atomic::Ordering::Relaxed);
-    let _ = stopped;
     // 100 watchers, each following every change as a notice, drained as a client reads them.
     let mut drains = Vec::new();
     for _ in 0..WATCHERS {
