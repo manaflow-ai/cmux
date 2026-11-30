@@ -4,7 +4,8 @@
 An agent asking why production refused something (prod 2026-11-11: `cmux auth token` refused the app's own
 team as "not a member") reads the Worker's own diagnostic lines here instead of asking a person for a dashboard.
 
-The run log is PUBLIC: stdout contains only row_count and a private HQ issue pointer.
+The run log is PUBLIC: stdout contains only row_count and a private HQ issue pointer. The issue is filed
+closed (a one-shot record, still readable at the pointer), so runs never pile up in HQ's open issue list.
 The private payload still uses default-deny projection:
 - A Worker console line is printed only when its `msg` is, exactly, one of PUBLIC_MSGS: constant diagnostic
   ids the Worker itself writes. Any other msg is dropped and only counted. That drops every tenant-written line
@@ -555,7 +556,26 @@ def private_upload(token, header, rows):
         comment = receipt.get("id") if isinstance(receipt, dict) else None
         if not isinstance(comment, int) or isinstance(comment, bool) or comment <= 0:
             sys.exit("private log store did not return a comment receipt")
+    close_record(token, number)
     return f"https://github.com/{HQ_REPO}/issues/{number}"
+
+
+def close_record(token, number):
+    """File the record closed: the pointer still reads it, but HQ's open issue list stays for work.
+
+    hq 2026-11-29: one open issue per run was 58% of the day's new HQ issues (173 of 300 sampled), 524 open,
+    and nothing closed them. The rows are already stored, so a refused close still returns the pointer (it
+    names only the HTTP status on stderr) rather than hide stored rows from the dispatcher.
+    """
+    try:
+        closed = hq_request(token, "PATCH", f"/issues/{number}", {"state": "closed", "state_reason": "completed"})
+    except SystemExit as refused:
+        print(f"private log record left open: {refused}", file=sys.stderr)
+        return False
+    if not isinstance(closed, dict) or closed.get("state") != "closed":
+        print("private log record left open: no closed receipt", file=sys.stderr)
+        return False
+    return True
 
 
 def main():
