@@ -162,7 +162,9 @@ pub(super) fn squash_body(pr: &Pr, missing: &[Person]) -> String {
     let mut body = match pr.setting.as_str() {
         "PR_BODY" => pr.body.trim().to_owned(),
         "BLANK" => String::new(),
-        _ if commits.len() == 1 => commits[0].body.trim().to_owned(),
+        _ if commits.len() == 1 => {
+            commits.first().map(|c| c.body.trim().to_owned()).unwrap_or_default()
+        }
         _ => commits
             .iter()
             .map(|c| {
@@ -241,8 +243,7 @@ fn pr_merge_plan(argv: &[String]) -> Option<Plan> {
     let mut flags: Vec<(String, Option<String>)> = Vec::new();
     let mut positional = Vec::new();
     let mut i = 2;
-    while i < argv.len() {
-        let a = &argv[i];
+    while let Some(a) = argv.get(i) {
         if let Some((k, v)) =
             a.split_once('=').filter(|(k, _)| k.starts_with('-') && VALUED.contains(k))
         {
@@ -291,8 +292,7 @@ fn api_plan(argv: &[String]) -> Option<Plan> {
     let mut fields = std::collections::HashMap::new();
     let mut path = None;
     let mut i = 1;
-    while i < argv.len() {
-        let a = argv[i].as_str();
+    while let Some(a) = argv.get(i).map(String::as_str) {
         match a {
             "-X" | "--method" => {
                 method = argv.get(i + 1)?.to_uppercase();
@@ -337,7 +337,10 @@ fn api_plan(argv: &[String]) -> Option<Plan> {
 
 /// Whether this call is a squash merge we may add a message to, and which PR it names.
 pub(super) fn plan(argv: &[String]) -> Option<Plan> {
-    if argv.len() >= 2 && argv[0] == "pr" && argv[1] == "merge" {
+    if let [first, second, ..] = argv
+        && first == "pr"
+        && second == "merge"
+    {
         return pr_merge_plan(argv);
     }
     if argv.first().map(String::as_str) == Some("api")
