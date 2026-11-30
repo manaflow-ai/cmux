@@ -537,7 +537,9 @@ def expand_matrix(job: Mapping[str, Any], text: str, reads: "VarReads | None" = 
     shape = _matrix_shape(text)
     if shape is None or shape[1]:
         return None
-    wholes = shape[0]
+    # GitHub reads a context key in any case, so `matrix.os` and `matrix.OS` are one key: give every
+    # spelling of a key the same value: keys are compared lowercased, never as written.
+    wholes = [(start, end, key.lower()) for start, end, key in shape[0]]
     keys = list(dict.fromkeys(key for _, _, key in wholes))
     if not keys:
         return [text]
