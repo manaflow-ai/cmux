@@ -77,6 +77,9 @@ export function GET(request: Request): Response {
       },
       // Hosted model pool gateway is opt-in. Do not advertise the retired default
       // origin to released sr clients when the deployment has no hosted URL.
+      // New clients read `modelPool`.
+      ...(hostedModelPool ? { modelPool: hostedModelPool } : {}),
+      // fleet-only-ok: pre-existing response key kept for shipped CLIs; neutral key added alongside
       ...(hostedModelPool ? { subrouter: hostedModelPool } : {}),
     },
     {

@@ -115,6 +115,10 @@ describe("CLI config route", () => {
           apiKeysSelfUrl: "https://cmux.com/api/coderouter/api-keys/self",
           openaiBaseUrl: "https://cmux.com/v1",
         },
+        modelPool: {
+          url: testEnvironment.SUBROUTER_HOSTED_URL,
+          exchangeUrl: "https://cmux.com/api/subrouter/tenant-exchange",
+        },
         subrouter: {
           url: testEnvironment.SUBROUTER_HOSTED_URL,
           exchangeUrl: "https://cmux.com/api/subrouter/tenant-exchange",
@@ -149,6 +153,8 @@ describe("CLI config route", () => {
       expect(body).toHaveProperty("auth");
       expect(body).toHaveProperty("coderouter");
       expect(body).toHaveProperty("subrouter");
+      expect(body).toHaveProperty("modelPool");
+      expect(body.modelPool).toEqual(body.subrouter);
     });
   });
 
@@ -224,6 +230,7 @@ describe("CLI config route", () => {
         expect(response.status).toBe(200);
         const body = await response.json();
         expect(body).not.toHaveProperty("subrouter");
+        expect(body).not.toHaveProperty("modelPool");
       },
     );
   });
