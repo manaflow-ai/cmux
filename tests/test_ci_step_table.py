@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import os
 import platform
 import re
@@ -311,10 +312,15 @@ class SwiftTestCompileGateTest(unittest.TestCase):
         self.assertEqual(len(got.reads), 1, got.reads)
 
     def test_the_base_read_gets_only_the_time_the_step_has_left(self) -> None:
+        # Bash's SECONDS keeps counting from 1000 in real time, so a loaded host reads 739 (base red, 11-30): the wait
+        # is 740 less the whole seconds the run itself took, never more and never less.
+        start = time.monotonic()
         got = self.run_step({"head": "fail", "base": "pass"}, seconds=1000)
+        took = math.ceil(time.monotonic() - start)
         self.assertEqual(got.returncode, 1, got.stdout + got.stderr)
         base_read = got.reads[-1].split()
-        self.assertEqual(base_read[len(base_read) - 1 - base_read[::-1].index("--wait") + 1], "740")
+        wait = int(base_read[len(base_read) - 1 - base_read[::-1].index("--wait") + 1])
+        self.assertIn(wait, range(740 - took, 741))
         late = self.run_step({"head": "fail", "base": "pass"}, seconds=1700)
         self.assertEqual(late.returncode, 0, late.stdout + late.stderr)
         self.assertIn("too little to read the base", late.stdout)
@@ -504,8 +510,9 @@ class NightlyGateTest(unittest.TestCase):
         # page.tsx routes web-typecheck and the web test shards (#67105), `land_gate` steps; a plain web step
         # (web-lint) stays off.
         # The idle daemon tests (cmux-next-idle-wakeups) read Cargo.lock but are tier B since 2026-11-28: post-merge.
+        # The iPhone link's key-to-echo budget (ios-link-echo-budget, #68345) is land_gate and reads the cmux-tui crates.
         self.assertEqual(only, ["python-tests-reading-changes", "web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
-                                "phone-speed-icount"])
+                                "ios-link-echo-budget", "phone-speed-icount"])
         start, why, (jobs, only) = self.landing(["scripts/cmux-next/generate-third-party-notices.sh"])
         self.assertIn("nightly gate: runs only next-state-roots, web-lint-hook-tests, rust-notices", why["pr-pipeline.yml"])
         self.assertEqual((jobs, only), (["linux"], ["next-state-roots", "web-lint-hook-tests", "rust-notices"]))
@@ -616,8 +623,9 @@ class NightlyGateTest(unittest.TestCase):
                 expected = {"cmux-tui/crates/cmux-terminal-projection/src/lib.rs":
                                 ["egress-scan-guards", "python-tests-reading-changes", "persisted-formats",
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
-                                 "phone-speed-icount"],
-                            "cmux-tui/Cargo.lock": ["python-tests-reading-changes", "rust-notices", "phone-speed-icount"]
+                                 "ios-link-echo-budget", "phone-speed-icount"],
+                            "cmux-tui/Cargo.lock": ["python-tests-reading-changes", "rust-notices", "ios-link-echo-budget",
+                                                    "phone-speed-icount"]
                             }.get(path, ["phone-speed-icount"])
                 self.assertEqual(only, expected)
 
@@ -2591,7 +2599,7 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(
             wf["jobs"]["linux"]["runs-on"],
             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && "
-            "github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || "
+            "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || "
             "'cmux-linux' }}")
 
     def test_the_shim_step_runs_every_cpp_script(self) -> None:
@@ -2633,12 +2641,12 @@ class MacJobTest(unittest.TestCase):
         "scripts/cmux-next/fast-tier.py",
     )
 
-    def test_it_runs_on_an_owned_mac_and_a_fork_on_blacksmith(self) -> None:
+    def test_it_runs_on_an_owned_mac_and_a_fork_on_a_github_hosted_runner(self) -> None:
         wf = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
         self.assertEqual(
             wf["jobs"]["mac"]["runs-on"],
             "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && "
-            "github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || "
+            "github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || "
             "'cmux-mac' }}")
 
     def test_its_mac_setup_steps_keep_their_names(self) -> None:
@@ -3191,14 +3199,14 @@ class IosJobTest(unittest.TestCase):
     def wf(self) -> dict:
         return yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())
 
-    def test_it_runs_where_the_picker_places_it_and_a_fork_on_blacksmith(self) -> None:
+    def test_it_runs_where_the_picker_places_it_and_a_fork_on_a_github_hosted_runner(self) -> None:
         jobs = self.wf()["jobs"]
         self.assertEqual(jobs["ios-macos"]["runs-on"], jobs["mac"]["runs-on"])
         self.assertEqual(jobs["ios"]["needs"], ["ios-runner"])
         self.assertEqual(
             jobs["ios"]["runs-on"],
             "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && "
-            "github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || "
+            "github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || "
             "fromJSON(github.run_attempt > 1 && contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), "
             "github.triggering_actor) && needs.ios-runner.outputs.retry_runs_on || "
             "needs.ios-runner.outputs.runs_on) }}")
@@ -3349,7 +3357,14 @@ class IosMacosLegTest(unittest.TestCase):
                 self.assertEqual(asked[0], "/repos/o/r/actions/runs/7/attempts/2/jobs?per_page=100&page=1")
 
     def test_it_fails_open(self) -> None:
-        self.assertEqual(self.state(RuntimeError("HTTP 403"))[0], "unknown")
+        # The fake refusal's "ios macos leg: unread (HTTP 403)" stays out of the job log: uncaptured, it read as a live
+        # 403 in base run 46224109531's linux leg (11-29), where ios-kit made no REST read at all.
+        import contextlib
+        import io
+
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(self.state(RuntimeError("HTTP 403"))[0], "unknown")
+        self.assertIn("ios macos leg: unread (HTTP 403)", err.getvalue())
         self.assertEqual(self.state([], {k: v for k, v in self.ENV.items() if k != "GITHUB_RUN_ID"}), ("unknown", []))
         import ios_macos_leg
 
@@ -3691,7 +3706,10 @@ class FailFastTest(unittest.TestCase):
         text = (ROOT / ".github" / "workflows" / "pr-pipeline.yml").read_text(encoding="utf-8")
         self.assertIn("CI_RUN_FAIL_FAST:", text)
         self.assertIn("vars.CI_PR_PIPELINE_LINUX_FAIL_FAST", text)
-        self.assertIn("steps.tooling-tests-base-red.outputs.base_red != 'true'", text)
+        # On a red base it stays on: the run leaves the base's red tooling-tests-N out, so nothing of the base's
+        # is in the run for fail-fast to stop on; only an unreadable route (every step runs) turns it off.
+        self.assertNotIn("steps.tooling-tests-base-red.outputs.base_red != 'true'", text)
+        self.assertIn("export CI_RUN_FAIL_FAST=0", text)
 
 
 # RFD 0212 (conflict-free by construction). Leo: "we ought to also have better architecture, better tests, etc. things

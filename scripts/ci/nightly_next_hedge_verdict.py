@@ -27,6 +27,15 @@ PASS, FAIL, NOT_BUILT = "pass", "fail", "not built"
 JOBS = {"primary": "nightly-next-one", "hedge": "nightly-next-hedge"}
 
 
+def _refused(error: BaseException) -> str:
+    """ERROR with GitHub's reason when it is an HTTP refusal (scripts/ci/github_refusal.py)."""
+    try:
+        from github_refusal import describe  # noqa: PLC0415 - a log line only; a checkout without it says less
+    except ImportError:
+        return str(error)
+    return describe(error)
+
+
 def primary_compile(compile_red: str, left: str, result: str) -> str:
     if compile_red == "true":
         return FAIL
@@ -68,7 +77,7 @@ def job_minutes(env: dict) -> dict[str, float | None]:
         with urllib.request.urlopen(req, timeout=20) as resp:
             jobs = json.load(resp).get("jobs", [])
     except Exception as err:  # noqa: BLE001 - advisory read
-        print(f"no job minutes: {err}", file=sys.stderr)
+        print(f"no job minutes: {_refused(err)}", file=sys.stderr)
         return out
     for role, name in JOBS.items():
         for job in jobs:

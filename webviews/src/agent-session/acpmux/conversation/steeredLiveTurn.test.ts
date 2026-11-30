@@ -8,7 +8,7 @@
 // becomes when the turn ends. A prompt queued behind the turn is no steer: the turn stays one live
 // group under its prompt's "Working for", with nothing ended in it.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
+import { isEditCard, type AcpmuxRow } from "../model";
 import { turnView } from "./turns";
 
 const T = 1_800_000_000_000;
@@ -275,3 +275,88 @@ for (const [name, first, second] of [
     expect(order(end(rows))).toEqual(order(live(rows)));
     expect(order(live(rows)).filter((id) => id.startsWith("nextStep"))).toHaveLength(1);
   });
+
+const edit = (id: string, at: number, path: string): AcpmuxRow => ({
+  id,
+  version: 1,
+  at,
+  kind: "activity",
+  toolCount: 1,
+  items: [
+    {
+      kind: "tool",
+      text: "Edit",
+      tool: {
+        id: `call-${id}`,
+        title: `Edit ${path}`,
+        kind: "edit",
+        status: "completed",
+        startedAt: at,
+        endedAt: at + 500,
+        diffs: [{ path, oldText: "a\n", newText: "b\n" }],
+      },
+    },
+  ],
+});
+
+for (const final of [false, true])
+  test(`steered after edits (${final ? "after final answer" : "mid-turn"}): no edited-files card above the steer while running; one at the end`, () => {
+    const running = [
+      { id: "p1", version: 1, at: T, kind: "user", text: "Align the divider" } as AcpmuxRow,
+      edit("e1", T + 10_000, "a.ts"),
+      edit("e2", T + 20_000, "b.ts"),
+      reply("a1", T + 30_000, "Updated both files.", final),
+      {
+        id: "s1",
+        version: 1,
+        at: STEER_AT,
+        kind: "user",
+        text: "align with the left tip of +",
+        steer: "landed",
+      } as AcpmuxRow,
+      call("check", T + 207_000, "in_progress"),
+    ];
+    const going = live(running);
+    expect(going.some(isEditCard)).toBe(false);
+    expect(going.some((row) => row.ended)).toBe(false);
+    // Opening the fold above the steer still shows the folded edit calls inside it.
+    const opened = turnView(running, new Set(["worked-p1"]), {
+      now: T + 230_000,
+      working: true,
+      turnStartedAtMs: T,
+    });
+    expect(opened.some(isEditCard)).toBe(false);
+    expect(opened.some((row) => row.id.startsWith("e1"))).toBe(true);
+    // Once the turn ends, one merged edited-files card draws at the end, after the final reply.
+    const finished = end([
+      ...running.slice(0, -1),
+      edit("e3", T + 210_000, "c.ts"),
+      reply("a2", T + 220_000, "Aligned.", true),
+    ]);
+    const cards = finished.filter(isEditCard);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.merged).toEqual(["e1", "e2", "e3"]);
+    expect(finished.indexOf(cards[0]!)).toBeGreaterThan(finished.findIndex((row) => row.id === "a2"));
+  });
+
+test("steered twice after edits: no edited-files card lands under the first steer while the turn runs", () => {
+  const running: AcpmuxRow[] = [
+    { id: "p1", version: 1, at: T, kind: "user", text: "Align the divider" },
+    edit("e1", T + 10_000, "a.ts"),
+    edit("e2", T + 20_000, "b.ts"),
+    { id: "s1", version: 1, at: STEER_AT, kind: "user", text: "left tip of +", steer: "landed" },
+    { id: "s2", version: 1, at: STEER_AT + 1_000, kind: "user", text: "think about it", steer: "landed" },
+    call("check", STEER_AT + 2_000, "in_progress"),
+  ];
+  const going = live(running);
+  expect(going.some(isEditCard)).toBe(false);
+  expect(going.map((row) => row.id).indexOf("s2")).toBe(going.map((row) => row.id).indexOf("s1") + 1);
+  const finished = end([
+    ...running.slice(0, -1),
+    call("check", STEER_AT + 2_000),
+    reply("a2", T + 220_000, "Done.", true),
+  ]);
+  const cards = finished.filter(isEditCard);
+  expect(cards).toHaveLength(1);
+  expect(finished.indexOf(cards[0]!)).toBeGreaterThan(finished.findIndex((row) => row.id === "a2"));
+});
