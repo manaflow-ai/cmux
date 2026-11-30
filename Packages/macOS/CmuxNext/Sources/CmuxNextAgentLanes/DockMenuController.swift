@@ -3,7 +3,6 @@ public import CmuxNextActions
 public import CmuxNextAgentActivity
 public import CmuxNextAgentPane
 import CmuxNextCompat
-import CmuxNextWakeups
 
 /// What the app does for the Dock menu's rows; the App forwards each to the path its own
 /// controls take (`palette.newAgentChat`, a `cmux://session/<id>` link).
@@ -30,9 +29,11 @@ public protocol DockMenuHost: AnyObject {
 /// each with More ▸ (Leo 2026-11-03, after Claude's and Codex's Dock menus).
 ///
 /// The menu never waits: `menu()` builds only from values this controller already holds. The
-/// chats are rebuilt off the main thread from a copy of the lane store and the Priority marks
-/// after they change, at most once a second while agents stream (the copy is a copy-on-write
-/// handle; the filter and sort run detached). The harnesses and machines are read at `start()`
+/// chats are rebuilt from the lane store and the Priority marks after they change, at most once a
+/// second while agents stream, in one pass over the store's own map in that turn that keeps only
+/// the rows the menu shows (`DockMenuChats.make`). The map is never kept past the turn: a copy
+/// handed to a detached build made the feed's next lane write copy every lane on the main thread
+/// (hq#43384: 2.1 and 2.2 s hangs on Leo's Mac). The harnesses and machines are read at `start()`
 /// and again each time the menu opens, for the next open, never for this one.
 @MainActor
 public final class DockMenuController: NSObject {
@@ -66,11 +67,9 @@ public final class DockMenuController: NSObject {
         // task-owner: this controller; cancelled by stop()
         watch = Task { [weak self] in
             for await _ in ObservationStream({ _ = lanes.lanes; _ = marks.state }) {
-                let (copy, state) = (lanes.lanes, marks.state)
-                let made = await Task.detached(priority: WorkPriority.bestEffort.taskPriority) {
-                    DockMenuChats.make(lanes: copy.values, marks: state)
-                }.value
                 guard !Task.isCancelled, let self else { return }
+                // In this turn, over the store's own map: nothing keeps it, so the feed's writes stay in place.
+                let made = DockMenuChats.make(lanes: lanes.lanes.values, marks: marks.state)
                 if made != chats { chats = made }
                 // wakeup-allow: one sleep per change burst while agents stream; the stream coalesces the changes meanwhile and nothing wakes when nothing changes
                 try? await Task.sleep(for: throttle)
