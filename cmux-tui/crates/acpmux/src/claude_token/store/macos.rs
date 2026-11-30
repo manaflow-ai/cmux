@@ -146,6 +146,6 @@ fn kind(account: &str) -> Option<Option<String>> {
     Some(attributes.get("desc").cloned())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "macos_tests.rs"]
 mod tests;
