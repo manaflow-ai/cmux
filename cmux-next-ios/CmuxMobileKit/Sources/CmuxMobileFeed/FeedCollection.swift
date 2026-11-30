@@ -225,6 +225,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private(set) var prefetchMainCPU: Double = 0
     private(set) var prefetchBuildCPU: Double = 0
     private(set) var prefetchLaidOutOnMain = 0
+    /// Proof only: FEED-15's thread CPU clock, which #66553's list does not have.
+    static func threadCPU() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e9 }
     #endif
     /// Event rows handed to a snapshot's `reconfigureItems`.
     private(set) var rowsReconfigured = 0
