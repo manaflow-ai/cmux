@@ -775,7 +775,8 @@ class WorkflowShape(unittest.TestCase):
     def test_status_context_and_description(self):
         doc = workflow()
         poster = job(doc, "post")
-        self.assertEqual(poster["needs"], ["resolve", "fast-gates", "panic-ratchet", "compile-rust", "compile-ios-rust", "cargo-locks"])
+        self.assertEqual(poster["needs"], ["resolve", "fast-gates", "panic-ratchet", "compile-rust", "compile-ios-rust", "cargo-locks",
+                                         "compile-swift-tests"])
         # A valid receipt posted the status itself; post judges only runs the gates ran (an audit included).
         self.assertIn("needs.resolve.outputs.receipt_valid != 'true' "
                       "|| needs.resolve.outputs.receipt_audit == 'true'", poster["if"])
@@ -2931,6 +2932,38 @@ class MergedTreeCompile(unittest.TestCase):
         self.assertEqual(verdict("success", "skipped", "success", "cancelled"), "pending")
         self.assertEqual(verdict("success", "skipped", "failure", "cancelled"), "failure")
 
+    def test_dispatch_reads_the_swift_test_compile_and_post_holds_no_verdict_pending(self):
+        self.assertEqual(self.jobs["resolve"]["outputs"]["swift"], "${{ steps.compile-route.outputs.swift }}")
+        job = self.jobs["compile-swift-tests"]
+        self.assertIn("resolve", job["needs"])
+        self.assertIn("needs.resolve.outputs.swift == 'true'", job["if"])
+        self.assertEqual(job["outputs"]["verdict"], "${{ steps.read.outputs.verdict }}")
+        read = next(s for s in job["steps"] if s.get("id") == "read")
+        self.assertIn('echo "verdict=$word"', read["run"])
+        self.assertNotIn("--no-record 180", read["run"])
+        plan = next(s for s in job["steps"] if s.get("id") == "plan")
+        self.assertIn("workflow_dispatch", plan["if"])
+        self.assertIn("compile_test_plan.py", plan["run"])
+        post = self.jobs["post"]
+        self.assertIn("compile-swift-tests", post["needs"])
+        step = next(s for s in post["steps"] if s.get("id") == "status")
+        self.assertEqual(step["env"]["SWIFT_TESTS"], "${{ needs.compile-swift-tests.result }}")
+        self.assertEqual(step["env"]["SWIFT_TESTS_WORD"], "${{ needs.compile-swift-tests.outputs.verdict }}")
+        verdict = self._verdict(step["run"])
+        ok = ("success", "skipped", "skipped", "skipped")
+        self.assertEqual(verdict(*ok, swift="failure", word="fail"), "failure")
+        self.assertEqual(verdict(*ok, swift="success", word="pass"), "success")
+        self.assertEqual(verdict(*ok, swift="success", word="unneeded"), "success")
+        self.assertEqual(verdict(*ok, swift="success", word="fork"), "success")
+        self.assertEqual(verdict(*ok), "success")
+        # the breaker cmux#68175: no record in time ended the job green; that is no verdict, not a pass
+        self.assertEqual(verdict(*ok, swift="success", word="none"), "pending")
+        self.assertEqual(verdict(*ok, swift="success", word="down"), "pending")
+        self.assertEqual(verdict(*ok, swift="success", word="pending"), "pending")
+        self.assertEqual(verdict(*ok, swift="cancelled"), "pending")
+        # another check's red stays red
+        self.assertEqual(verdict("success", "skipped", "failure", "skipped", swift="success", word="none"), "failure")
+
     @staticmethod
     def _verdict(run: str):
         """The status step's state lines, run in bash with GATES, RATCHET and COMPILE set."""
@@ -2938,10 +2971,12 @@ class MergedTreeCompile(unittest.TestCase):
         end = run.index("# A receipt audit")
         body = textwrap.dedent(run[start:end])
 
-        def verdict(gates: str, ratchet: str, compile_: str, locks: str = "skipped") -> str:
+        def verdict(gates: str, ratchet: str, compile_: str, locks: str = "skipped", swift: str = "skipped",
+                    word: str = "") -> str:
             out = subprocess.run(["bash", "-c", "set -euo pipefail\nBASE=" + "a" * 40 + "\n" + body
                                   + '\necho "STATE=$state"'],
                                  env={**os.environ, "GATES": gates, "RATCHET": ratchet, "COMPILE": compile_, "LOCKS": locks,
+                                      "SWIFT_TESTS": swift, "SWIFT_TESTS_WORD": word,
                                       "GITHUB_STEP_SUMMARY": "/dev/null"},
                                  capture_output=True, text=True, check=True).stdout
             return out.strip().splitlines()[-1].removeprefix("STATE=")
