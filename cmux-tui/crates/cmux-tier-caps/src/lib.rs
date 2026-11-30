@@ -198,7 +198,7 @@ impl Pool {
 
     /// Whether `used_mb` after a start keeps the pool under [`BURST_POOL_PCT`].
     fn burst_room(&self, used_mb: u64) -> bool {
-        used_mb * 100 < self.capacity_ram_mb * BURST_POOL_PCT
+        used_mb.saturating_mul(100) < self.capacity_ram_mb.saturating_mul(BURST_POOL_PCT)
     }
 }
 
@@ -278,15 +278,15 @@ pub struct Usage {
 pub fn usage(user: &str, machines: &[Machine]) -> Usage {
     let mut u = Usage::default();
     for m in machines.iter().filter(|m| m.user == user) {
-        u.disk_mb += m.disk_mb;
+        u.disk_mb = u.disk_mb.saturating_add(m.disk_mb);
         if m.state.holds_ram() {
-            u.active_ram_mb += m.ram_mb;
+            u.active_ram_mb = u.active_ram_mb.saturating_add(m.ram_mb);
         }
         match m.kind {
             Kind::Interactive => u.interactive_mb = u.interactive_mb.max(m.ram_mb),
             Kind::Agent if m.state.holds_ram() => {
-                u.agent_ram_mb += m.ram_mb;
-                u.active_agents += 1;
+                u.agent_ram_mb = u.agent_ram_mb.saturating_add(m.ram_mb);
+                u.active_agents = u.active_agents.saturating_add(1);
             }
             Kind::Agent => {}
         }
@@ -337,7 +337,7 @@ pub fn decide(req: &Request, machines: &[Machine], pool: Pool) -> Decision {
         if req.ram_mb <= pool_free {
             return Decision::Admit;
         }
-        return match reclaim(req.ram_mb - pool_free, machines) {
+        return match reclaim(req.ram_mb.saturating_sub(pool_free), machines) {
             Some(pause) => Decision::Reclaim { pause },
             None => Decision::Queue {
                 axis: Axis::Pool,
@@ -346,7 +346,7 @@ pub fn decide(req: &Request, machines: &[Machine], pool: Pool) -> Decision {
         };
     }
 
-    if u.disk_mb + req.disk_mb > c.disk_mb {
+    if u.disk_mb.saturating_add(req.disk_mb) > c.disk_mb {
         return Decision::Queue {
             axis: Axis::Disk,
             reason: format!(
@@ -359,7 +359,7 @@ pub fn decide(req: &Request, machines: &[Machine], pool: Pool) -> Decision {
             ),
         };
     }
-    if u.active_agents + 1 > c.machines {
+    if u.active_agents >= c.machines {
         return Decision::Queue {
             axis: Axis::Machines,
             reason: format!(
@@ -373,7 +373,7 @@ pub fn decide(req: &Request, machines: &[Machine], pool: Pool) -> Decision {
     }
     // The interactive VM's share is held back from agents whenever it exists.
     let agent_limit = c.active_ram_mb.saturating_sub(u.interactive_mb);
-    let after = u.agent_ram_mb + req.ram_mb;
+    let after = u.agent_ram_mb.saturating_add(req.ram_mb);
     if after <= agent_limit && req.ram_mb <= pool_free {
         return Decision::Admit;
     }
@@ -383,8 +383,8 @@ pub fn decide(req: &Request, machines: &[Machine], pool: Pool) -> Decision {
             reason: "Queued: AutoCloud is full right now; it starts when room frees up.".into(),
         };
     }
-    let over = after - agent_limit;
-    let used_after = pool.capacity_ram_mb - pool_free + req.ram_mb;
+    let over = after.saturating_sub(agent_limit);
+    let used_after = pool.capacity_ram_mb.saturating_sub(pool_free).saturating_add(req.ram_mb);
     if over <= c.burst_ram_mb && pool.burst_room(used_after) {
         return Decision::Burst { over_mb: over };
     }
@@ -411,14 +411,15 @@ pub fn decide(req: &Request, machines: &[Machine], pool: Pool) -> Decision {
 fn reclaim(need_mb: u64, machines: &[Machine]) -> Option<Vec<String>> {
     let mut by_user: BTreeMap<&str, u64> = BTreeMap::new();
     for m in machines.iter().filter(|m| m.kind == Kind::Agent && m.state.holds_ram()) {
-        *by_user.entry(&m.user).or_default() += m.ram_mb;
+        let t = by_user.entry(&m.user).or_default();
+        *t = t.saturating_add(m.ram_mb);
     }
     let mut order: Vec<&Machine> =
         machines.iter().filter(|m| m.kind == Kind::Agent && m.state.holds_ram()).collect();
     order.sort_by(|a, b| {
         b.burst
             .cmp(&a.burst)
-            .then(by_user[b.user.as_str()].cmp(&by_user[a.user.as_str()]))
+            .then(by_user.get(b.user.as_str()).cmp(&by_user.get(a.user.as_str())))
             .then(b.seq.cmp(&a.seq))
     });
     let mut freed = 0;
@@ -427,7 +428,7 @@ fn reclaim(need_mb: u64, machines: &[Machine]) -> Option<Vec<String>> {
         if freed >= need_mb {
             break;
         }
-        freed += m.ram_mb;
+        freed = freed.saturating_add(m.ram_mb);
         pause.push(m.id.clone());
     }
     (freed >= need_mb).then_some(pause)
@@ -461,13 +462,14 @@ impl Queue {
     /// to `PausedToDisk`) and returns what was admitted with its decision. A refused start leaves
     /// the queue with its decision.
     pub fn drain(&mut self, machines: &mut Vec<Machine>, pool: Pool) -> Vec<(Request, Decision)> {
-        self.next_seq = self.next_seq.max(machines.iter().map(|m| m.seq + 1).max().unwrap_or(0));
+        self.next_seq =
+            self.next_seq.max(machines.iter().map(|m| m.seq.saturating_add(1)).max().unwrap_or(0));
         let mut out = Vec::new();
         // Interactive starts first, in arrival order.
         let mut i = 0;
-        while i < self.items.len() {
-            if self.items[i].kind == Kind::Interactive {
-                let d = decide(&self.items[i], machines, pool);
+        while let Some(head) = self.items.get(i) {
+            if head.kind == Kind::Interactive {
+                let d = decide(head, machines, pool);
                 if d.admitted() || matches!(d, Decision::Refuse { .. }) {
                     if let Some(req) = self.items.remove(i) {
                         self.apply(&req, &d, machines);
@@ -476,21 +478,20 @@ impl Queue {
                     continue;
                 }
             }
-            i += 1;
+            i = i.saturating_add(1);
         }
         // Then one agent start per user per round, until no user's head fits.
         loop {
             let mut progressed = false;
             let mut seen: Vec<String> = Vec::new();
             let mut i = 0;
-            while i < self.items.len() {
-                let user = self.items[i].user.clone();
-                if seen.contains(&user) {
-                    i += 1;
+            while let Some(head) = self.items.get(i) {
+                if seen.contains(&head.user) {
+                    i = i.saturating_add(1);
                     continue;
                 }
-                seen.push(user);
-                let d = decide(&self.items[i], machines, pool);
+                seen.push(head.user.clone());
+                let d = decide(head, machines, pool);
                 if d.admitted() || matches!(d, Decision::Refuse { .. }) {
                     if let Some(req) = self.items.remove(i) {
                         self.apply(&req, &d, machines);
@@ -498,7 +499,7 @@ impl Queue {
                     }
                     progressed = true;
                 } else {
-                    i += 1;
+                    i = i.saturating_add(1);
                 }
             }
             if !progressed {
@@ -527,7 +528,7 @@ impl Queue {
             burst: matches!(d, Decision::Burst { .. }),
             seq: self.next_seq,
         });
-        self.next_seq += 1;
+        self.next_seq = self.next_seq.saturating_add(1);
     }
 }
 
