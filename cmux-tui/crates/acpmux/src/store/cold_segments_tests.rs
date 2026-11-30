@@ -852,3 +852,45 @@ fn a_page_back_while_segments_warm_reads_every_record() {
     seen.reverse();
     assert_eq!(seen, expected(1500), "one read across the warm");
 }
+
+/// A forward read past a cursor in a cold segment decodes from the chunk that holds the cursor,
+/// not from the segment's start: a peer's page of an older segment decoded up to the whole
+/// segment per call (`server/requests/events_peer_bench.rs`).
+#[test]
+fn a_read_past_a_cursor_in_a_cold_segment_decodes_from_its_chunk() {
+    let home = tempfile::tempdir().unwrap();
+    let store = LocalStore::new(home.path().join("sessions"), 1024 * 1024).unwrap();
+    for seq in 1..=9000 {
+        store.append(ID, &record(seq)).unwrap();
+    }
+    store.close_log(ID);
+    assert!(move_all(&store) >= 2, "no segment went cold");
+    let page = |after: u64| {
+        DECODED.with(|n| n.set(0));
+        let mut seqs = Vec::new();
+        store
+            .scan(ID, after, &mut |rec| {
+                seqs.push(rec.seq);
+                seqs.len() < 50
+            })
+            .unwrap();
+        (seqs, DECODED.with(std::cell::Cell::get))
+    };
+    // Segment 1 holds about seqs 2,200 to 4,400; 4,000 is in its last chunks.
+    let (seqs, decoded) = page(4000);
+    assert_eq!(seqs, (4001..=4050).collect::<Vec<_>>());
+    assert!(decoded <= 3 * 128 * 1024, "{decoded} bytes decoded for 50 records");
+    crate::store::COLD_SEEK_OFF.with(|off| off.set(true));
+    let (before, from_start) = page(4000);
+    crate::store::COLD_SEEK_OFF.with(|off| off.set(false));
+    assert_eq!(before, seqs, "the seek changed what the read returns");
+    assert!(from_start > decoded * 2, "{from_start} from the start against {decoded} sought");
+    // Every cursor reads what a read from the start reads.
+    for after in [1, 2_199, 2_200, 2_201, 4_399, 4_400, 4_401, 8_999, 9_000] {
+        let (sought, _) = page(after);
+        crate::store::COLD_SEEK_OFF.with(|off| off.set(true));
+        let (plain, _) = page(after);
+        crate::store::COLD_SEEK_OFF.with(|off| off.set(false));
+        assert_eq!(sought, plain, "after {after}");
+    }
+}
