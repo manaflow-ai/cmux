@@ -673624,55 +673624,121 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This pane is showing a full-screen app, which has no tmux history"
+            "value": "Full tmux history can't be loaded while this pane shows a full-screen app"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "يعرض هذا الجزء تطبيقًا بملء الشاشة، وليس له سجل tmux"
+            "value": "لا يمكن تحميل سجل tmux بالكامل أثناء عرض هذا الجزء لتطبيق بملء الشاشة"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "In diesem Bereich läuft eine Vollbild-App, die keinen tmux-Verlauf hat"
+            "value": "Solange in diesem Bereich eine Vollbild-App läuft, kann der gesamte tmux-Verlauf nicht geladen werden"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Este panel muestra una app a pantalla completa, que no tiene historial de tmux"
+            "value": "No se puede cargar todo el historial de tmux mientras este panel muestra una app a pantalla completa"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ce volet affiche une app en plein écran, qui n’a pas d’historique tmux"
+            "value": "L’historique tmux complet ne peut pas être chargé tant que ce volet affiche une app en plein écran"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このペインはフルスクリーンのアプリを表示しているため、tmux の履歴がありません"
+            "value": "このペインがフルスクリーンのアプリを表示している間は、tmux の履歴全体を読み込めません"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 창에는 전체 화면 앱이 표시되어 있어 tmux 기록이 없습니다"
+            "value": "이 창에 전체 화면 앱이 표시되는 동안에는 tmux 기록 전체를 불러올 수 없습니다"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此窗格正在显示全屏 App，它没有 tmux 历史记录"
+            "value": "此窗格显示全屏 App 时，无法加载完整的 tmux 历史记录"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "此窗格正在顯示全螢幕 App，它沒有 tmux 歷史記錄"
+            "value": "此窗格顯示全螢幕 App 時，無法載入完整的 tmux 歷史記錄"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cijela tmux historija se ne može učitati dok ovo okno prikazuje aplikaciju preko cijelog ekrana"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hele tmux-historikken kan ikke indlæses, mens denne rude viser en app i fuld skærm"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non è possibile caricare tutta la cronologia tmux mentre questo riquadro mostra un’app a schermo intero"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "មិនអាចផ្ទុកប្រវត្តិ tmux ទាំងមូលបានទេ ខណៈពេលដែលផ្ទាំងនេះបង្ហាញកម្មវិធីពេញអេក្រង់"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hele tmux-historikken kan ikke lastes inn mens denne ruten viser en fullskjermsapp"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nie można wczytać całej historii tmux, gdy ten panel wyświetla aplikację pełnoekranową"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não é possível carregar todo o histórico do tmux enquanto este painel mostra um app em tela cheia"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Полную историю tmux нельзя загрузить, пока эта панель показывает полноэкранное приложение"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "โหลดประวัติ tmux ทั้งหมดไม่ได้ขณะที่บานหน้าต่างนี้แสดงแอปแบบเต็มหน้าจอ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu bölme tam ekran bir uygulama gösterirken tmux geçmişinin tamamı yüklenemez"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Повну історію tmux не можна завантажити, поки ця панель показує повноекранну програму"
           }
         }
       }
@@ -673733,6 +673799,72 @@
             "state": "translated",
             "value": "無法載入 tmux 歷史記錄。按一下以再試一次。"
           }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nije moguće učitati tmux historiju. Kliknite da pokušate ponovo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke indlæse tmux-historikken. Klik for at prøve igen."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossibile caricare la cronologia tmux. Fai clic per riprovare."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "មិនអាចផ្ទុកប្រវត្តិ tmux បានទេ។ ចុចដើម្បីព្យាយាមម្ដងទៀត។"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunne ikke laste inn tmux-historikken. Klikk for å prøve igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nie udało się wczytać historii tmux. Kliknij, aby spróbować ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível carregar o histórico do tmux. Clique para tentar novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось загрузить историю tmux. Нажмите, чтобы повторить попытку."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "โหลดประวัติ tmux ไม่ได้ คลิกเพื่อลองอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tmux geçmişi yüklenemedi. Yeniden denemek için tıklayın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не вдалося завантажити історію tmux. Натисніть, щоб спробувати ще раз."
+          }
         }
       }
     },
@@ -673791,6 +673923,72 @@
           "stringUnit": {
             "state": "translated",
             "value": "搜尋完整的 tmux 歷史記錄（Option-Return）"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pretraži cijelu tmux historiju (Option-Return)"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Søg i hele tmux-historikken (Option-Return)"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cerca in tutta la cronologia tmux (Option-Return)"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ស្វែងរកក្នុងប្រវត្តិ tmux ទាំងមូល (Option-Return)"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Søk i hele tmux-historikken (Option-Return)"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Przeszukaj całą historię tmux (Option-Return)"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Buscar em todo o histórico do tmux (Option-Return)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Искать во всей истории tmux (Option-Return)"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ค้นหาประวัติ tmux ทั้งหมด (Option-Return)"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tüm tmux geçmişinde ara (Option-Return)"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Шукати в усій історії tmux (Option-Return)"
           }
         }
       }
@@ -673851,6 +674049,72 @@
             "state": "translated",
             "value": "正在搜尋此窗格的完整 tmux 歷史記錄。按一下以重新載入。"
           }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pretražuje se cijela tmux historija ovog okna. Kliknite da je ponovo učitate."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Søger i hele tmux-historikken for denne rude. Klik for at indlæse den igen."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ricerca in tutta la cronologia tmux di questo riquadro. Fai clic per ricaricarla."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "កំពុងស្វែងរកក្នុងប្រវត្តិ tmux ទាំងមូលរបស់ផ្ទាំងនេះ។ ចុចដើម្បីផ្ទុកវាម្ដងទៀត។"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Søker i hele tmux-historikken for denne ruten. Klikk for å laste den inn på nytt."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Przeszukiwana jest cała historia tmux tego panelu. Kliknij, aby wczytać ją ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Buscando em todo o histórico do tmux deste painel. Clique para carregá-lo novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Идёт поиск по всей истории tmux этой панели. Нажмите, чтобы загрузить её снова."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "กำลังค้นหาประวัติ tmux ทั้งหมดของบานหน้าต่างนี้ คลิกเพื่อโหลดอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu bölmenin tüm tmux geçmişinde aranıyor. Yeniden yüklemek için tıklayın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пошук в усій історії tmux цієї панелі. Натисніть, щоб завантажити її знову."
+          }
         }
       }
     },
@@ -673910,6 +674174,72 @@
             "state": "translated",
             "value": "正在載入 tmux 歷史記錄…"
           }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Učitavanje tmux historije…"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indlæser tmux-historikken …"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Caricamento della cronologia tmux…"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "កំពុងផ្ទុកប្រវត្តិ tmux…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Laster inn tmux-historikken …"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wczytywanie historii tmux…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Carregando o histórico do tmux…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загрузка истории tmux…"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "กำลังโหลดประวัติ tmux…"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "tmux geçmişi yükleniyor…"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Завантаження історії tmux…"
+          }
         }
       }
     },
@@ -673968,6 +674298,72 @@
           "stringUnit": {
             "state": "translated",
             "value": "已載入此窗格 tmux 歷史記錄中最新的部分。按一下以重新載入。"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Učitan je najnoviji dio tmux historije ovog okna. Kliknite da je ponovo učitate."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den nyeste del af tmux-historikken for denne rude er indlæst. Klik for at indlæse den igen."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "È stata caricata la parte più recente della cronologia tmux di questo riquadro. Fai clic per ricaricarla."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បានផ្ទុកផ្នែកថ្មីបំផុតនៃប្រវត្តិ tmux របស់ផ្ទាំងនេះ។ ចុចដើម្បីផ្ទុកវាម្ដងទៀត។"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den nyeste delen av tmux-historikken for denne ruten er lastet inn. Klikk for å laste den inn på nytt."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wczytano najnowszą część historii tmux tego panelu. Kliknij, aby wczytać ją ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A parte mais recente do histórico do tmux deste painel foi carregada. Clique para carregá-lo novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загружена самая новая часть истории tmux этой панели. Нажмите, чтобы загрузить её снова."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "โหลดส่วนล่าสุดของประวัติ tmux ของบานหน้าต่างนี้แล้ว คลิกเพื่อโหลดอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu bölmenin tmux geçmişinin en yeni kısmı yüklendi. Yeniden yüklemek için tıklayın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Завантажено найновішу частину історії tmux цієї панелі. Натисніть, щоб завантажити її знову."
           }
         }
       }
