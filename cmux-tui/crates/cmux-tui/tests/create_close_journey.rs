@@ -25,12 +25,13 @@ fn probe_shapes() {
         for (n, v) in p.as_object().into_iter().flatten() {
             scoped[n] = v.clone();
         }
-        let r = request(
-            &s,
-            json!({"protocol": "cmux.protocol/2", "type": "request", "id": k,
-            "operation": op, "params": scoped, "idempotency_key": k}),
-            Duration::from_secs(30),
-        );
+        let mut m = json!({"protocol": "cmux.protocol/2", "type": "request", "id": k,
+                           "operation": op, "params": scoped});
+        // Same rule as fault_support::v2: reads carry no idempotency_key.
+        if ![".list", ".get", ".show", ".status"].iter().any(|x| op.ends_with(x)) {
+            m["idempotency_key"] = json!(k);
+        }
+        let r = request(&s, m, Duration::from_secs(30));
         eprintln!("PROBE {op} {k} => {}", r.clone().unwrap_or_default());
         r.unwrap_or_default()
     };
