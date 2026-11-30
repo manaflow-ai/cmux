@@ -73,7 +73,12 @@ class PoolTokenPickTest(unittest.TestCase):
                 sid = chunk.split(")", 1)[0]
                 converted += 1
                 with self.subTest(workflow=wf.name, step=sid):
-                    self.assertIn("run: bash scripts/ci/pool-token-pick.sh", chunk.split("- name:", 1)[0])
+                    step = chunk.split("- name:", 1)[0]
+                    # a job with no checkout before the step can't run the script, so it carries the picker inline,
+                    # masked like the script's output
+                    if "run: bash scripts/ci/pool-token-pick.sh" not in step:
+                        self.assertIn('echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"', step)
+                        self.assertIn('-gt "$POOL_FLOOR"', step)
                     self.assertIn(f"steps.{sid}-pool.outputs.token == ''", text)
                     self.assertIn(f"id: {sid}-mint", text)
                     self.assertIn(f"MINT: ${{{{ steps.{sid}-mint.outputs.token }}}}", text)
