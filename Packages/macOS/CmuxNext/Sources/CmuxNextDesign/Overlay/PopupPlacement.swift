@@ -89,6 +89,7 @@ nonisolated struct PopupGeometry<Anchor: Encodable>: Encodable {
     var preferred: String?
     var trailing: Bool?
     var centered: Bool?
+    var flipped: Bool?
     var gap: CGFloat?
     var margin: CGFloat?
 }

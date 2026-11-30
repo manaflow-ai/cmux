@@ -84,8 +84,9 @@ public nonisolated struct PopupAnchor: Sendable, Equatable {
     ///   - flipped: Whether the view's y axis points down (`NSView.isFlipped`).
     /// - Returns: The menu's top-leading corner.
     public func menuOrigin(size: CGSize, flipped: Bool) -> NSPoint {
-        let x = edge == .leading ? rect.minX : rect.maxX - size.width
-        return NSPoint(x: x, y: flipped ? rect.maxY + gap : rect.minY - gap)
+        let request = PopupGeometry(anchor: self, size: WireSize(size), flipped: flipped)
+        let fallback = WirePoint(CGPoint(x: rect.minX, y: flipped ? rect.maxY + gap : rect.minY - gap))
+        return DesignCore.value("popup.anchorMenuOrigin", request, as: WirePoint.self, else: fallback).point
     }
 }
 
