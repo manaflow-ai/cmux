@@ -176,13 +176,13 @@ extension LiveCoordinator {
         } onChange: { [weak self, weak session] in
             Task { @MainActor [weak self, weak session] in
                 guard let self, let session, self.sessions[session.macID] === session else { return }
-                // A pong: only the round trip changed (every 2.5 to 10 s on a link that is up,
+                // A pong or a route change: only the round trip or the path changed (every 2.5 to 10 s on a link that is up,
                 // a new number each time over LTE). Only the diagnostics line shows it; the
                 // Mac's state, status, banner and saved list are what they were. Running the
                 // whole update wrote the store's connection state each time, which re-ran the
                 // workspace list, the open workspace's tabs and the saved-list rebuild on the
                 // main thread while the person typed: the "lag spikes in intervals" over LTE.
-                if session.link.media == seenMedia, session.link.phase.differsOnlyInRoundTrip(from: seen) {
+                if session.link.media == seenMedia, session.link.phase.differsOnlyInRoute(from: seen) {
                     self.updateDiagnostics(session)
                 } else {
                     self.phaseChanged(session)

@@ -91,6 +91,21 @@ import Testing
         #expect(list[2].pinIndex == 0 && list[2].pinItemID == "itm_w_reg_ws_c")
     }
 
+    /// With the document, this Mac's groups are its machine section's (in drawn order), not
+    /// the personal store's copy (https://github.com/manaflow-ai/cmux/issues/68902).
+    @Test func theDocumentsGroupsAreThisMacs() {
+        let personal = [MacWorkspaceGroup(id: "g_old", name: "stale", index: 0)]
+        let drawn = [MacWorkspaceGroup(id: "g2", name: "second", index: 0), MacWorkspaceGroup(id: "g1", name: "first", index: 1)]
+        let arrangement = SidebarArrangement(
+            rows: [], groups: personal, documentItems: [:],
+            documentLists: ["reg": .init(rows: [.init(resourceID: "ws_a", group: "g2")], groups: drawn)])
+        #expect(arrangement.ownGroups(registryID: "reg").map(\.id) == ["g2", "g1"])
+        #expect(arrangement.drawnGroups(registryID: "reg").map(\.id) == ["g2", "g1"])
+        // Another Mac's session, or no document: the personal groups.
+        #expect(arrangement.drawnGroups(registryID: "other").map(\.id) == ["g_old"])
+        #expect(SidebarArrangement(groups: personal).drawnGroups(registryID: "reg").map(\.id) == ["g_old"])
+    }
+
     /// An older Mac: the daemon's order and its pin flags.
     @Test func olderMacUsesTheDaemonOrderAndFlags() {
         var list = workspaces(["a", "b", "c"], resource: false)

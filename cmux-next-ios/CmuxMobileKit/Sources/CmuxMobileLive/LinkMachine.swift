@@ -552,6 +552,18 @@ extension LinkMachine.Phase {
               case .connected(let otherTransport, let otherPath, _) = other else { return false }
         return transport == otherTransport && path == otherPath
     }
+
+    /// Connected on the same transport as `other`, with only the route (direct, relay, TURN)
+    /// or the round trip changed. Nothing the person sees but the diagnostics line names the
+    /// route: the banner, the Mac's state and the status all say "Connected". A link whose
+    /// route flips between direct and TURN every few seconds (15 flips in 6 minutes on
+    /// 2026-11-29, https://github.com/manaflow-ai/cmux/issues/68902) re-ran the whole
+    /// connection update, the workspace list and the open workspace's tabs at each flip.
+    public func differsOnlyInRoute(from other: Self) -> Bool {
+        guard case .connected(let transport, _, _) = self,
+              case .connected(let otherTransport, _, _) = other else { return false }
+        return transport == otherTransport
+    }
 }
 
 extension LinkMachine {
