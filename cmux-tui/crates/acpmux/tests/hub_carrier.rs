@@ -3583,6 +3583,19 @@ fn hub_carrier_held_machines_resolve_host_names_through_the_address_book() {
     assert_eq!((keys, unlisted), (vec![key_a], Vec::<String>::new()));
 }
 
+/// `*` holds every machine the address book lists, each once, beside any named one.
+#[test]
+fn hub_carrier_held_star_is_every_machine_the_book_lists() {
+    use acpmux::hub_carrier::{held_machines, resolve_held};
+    let key_a = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=".to_owned();
+    let key_b = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=".to_owned();
+    let book = vec![(key_a.clone(), "lane-1".to_owned()), (key_b.clone(), "lane-2".to_owned())];
+    let entries = held_machines(Some("lane-1, *"));
+    assert!(entries.iter().any(|e| e == "*"));
+    let (keys, unlisted) = resolve_held(&entries, &book);
+    assert_eq!((keys, unlisted), (vec![key_a, key_b], Vec::<String>::new()));
+}
+
 /// RFD 0127 cut 3: health is link liveness plus a 1-RTT echo. With a kept circuit open, the link's
 /// age is a local read, and an echo is one stream open and one round trip through the real path;
 /// a machine that keeps no circuits answers it on a plain one.
