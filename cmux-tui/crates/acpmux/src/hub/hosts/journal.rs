@@ -171,9 +171,14 @@ impl Hub {
                 .unwrap_or_else(|e| e.into_inner())
                 .insert(session.id.clone(), Some(std::time::Instant::now()));
         };
-        if matches!(saver, Saver::FoldThread) && fold_thread::run(Box::new(save)).is_ok() {
-            return;
-        }
+        let save: Box<dyn FnOnce() + Send> = Box::new(save);
+        let save = match saver {
+            Saver::FoldThread => match fold_thread::run(save) {
+                Ok(()) => return,
+                Err(save) => save,
+            },
+            Saver::Every(_) => save,
+        };
         match tokio::runtime::Handle::try_current() {
             // bare blocking (daemon): owned startup, loader, probe, timer, or restore work
             Ok(rt) => drop(rt.spawn_blocking(save)),
