@@ -274,7 +274,7 @@ const TRANSFER_LOOKUP_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 #[cfg(unix)]
 fn root_session_stays_here(mux: &Mux, session: &str) -> bool {
     use super::agent_session_attach::agent_session_link::AcpmuxLink;
-    let Some(socket) = mux.control_clients.agent_sessions.socket() else { return false };
+    let Some(socket) = mux.control_clients().agent_sessions.socket() else { return false };
     let Ok(link) = AcpmuxLink::connect(&socket, |_| {}) else { return false };
     let info = link.call(
         "_acpmux/info",
@@ -308,7 +308,7 @@ fn landed_agent_session(_mux: &Mux, _session: &str) -> bool {
 
 #[cfg(unix)]
 fn started_here(mux: &Mux, session: &str) -> bool {
-    mux.control_clients.agent_sessions.known_children.contains(session)
+    mux.control_clients().agent_sessions.known_children.contains(session)
 }
 
 /// Agent session attach is unix-only (server.rs).
@@ -466,7 +466,7 @@ pub(super) fn bind(
     // No write to or for a teammate's attachment lands between its tab check and its write
     // (agent_session_attach.rs `while_shared`).
     #[cfg(unix)]
-    let _rebinding = mux.control_clients.agent_sessions.rebinding();
+    let _rebinding = mux.control_clients().agent_sessions.rebinding();
     let (record, replayed) = mux.bind_conversation_tab_session_as(
         actor,
         surface,
@@ -646,7 +646,7 @@ pub(super) fn set_resource_capabilities(
     let capabilities: Vec<String> = serde_json::from_value(capabilities.clone()).map_err(|_| {
         crate::resource::ResourceError::validation_invalid(Some("capabilities"), "must be strings")
     })?;
-    mux.control_clients.set_info(target, None, None, Some(capabilities)).map(|_| ()).map_err(
+    mux.control_clients().set_info(target, None, None, Some(capabilities)).map(|_| ()).map_err(
         |error| crate::resource::ResourceError::validation_invalid(None, error.to_string()),
     )
 }
