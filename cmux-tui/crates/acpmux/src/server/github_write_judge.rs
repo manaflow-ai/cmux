@@ -63,7 +63,7 @@ pub(super) fn override_of(params: &Value) -> Result<Override, RpcError> {
             {
                 Ok(Some(s.clone()))
             }
-            Some(_) => Err(RpcError::invalid_params(&format!(
+            Some(_) => Err(RpcError::invalid_params(format!(
                 "{name} must be one line of at most {MAX_OVERRIDE} characters"
             ))),
         }
@@ -93,11 +93,8 @@ pub(super) fn kind_of(args: &[String]) -> Option<Kind> {
             let cancel = rest.iter().any(|w| {
                 let segs: Vec<&str> = w.trim_start_matches('/').split(['/', '?']).collect();
                 segs.windows(4).any(|s| {
-                    s[0] == "actions"
-                        && s[1] == "runs"
-                        && !s[2].is_empty()
-                        && s[2].bytes().all(|b| b.is_ascii_digit())
-                        && matches!(s[3], "cancel" | "force-cancel")
+                    matches!(s, ["actions", "runs", id, "cancel" | "force-cancel"]
+                        if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
                 })
             });
             cancel.then_some(Kind::Cancel)

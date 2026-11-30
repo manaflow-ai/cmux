@@ -7,6 +7,8 @@ fn words(s: &str) -> Vec<String> {
     s.split_whitespace().map(str::to_owned).collect()
 }
 
+// The struct-literal gate keeps `..Default::default()` so a new field does not break these.
+#[allow(clippy::needless_update)]
 fn call(args: &str, cwd: Option<String>) -> Call {
     Call {
         args: words(args),
