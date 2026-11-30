@@ -1333,7 +1333,7 @@ final class WebMarkdownPlaces {
                 moving[ObjectIdentifier(scroller)] = moves
                 return moves
             } ?? false
-            guard moves else {
+            guard moves && false else { // MUTATION lend-moving
                 still.append((host, demand))
                 continue
             }
