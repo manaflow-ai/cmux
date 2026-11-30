@@ -3,7 +3,7 @@
 
 Leo, 2026-11-25 (ask-8fd18d379e): "when can we get the next nightly. like just the fast pass way to go".
 
-The rolling rule (nightly_next_rolling.py) spaces nightly-next build starts NIGHTLY_NEXT_CADENCE_MINUTES (20)
+The rolling rule (nightly_next_rolling.py) spaces nightly-next build starts NIGHTLY_NEXT_CADENCE_MINUTES (10)
 apart, so a landing after a quiet spell can wait up to 20 minutes for a free signer slot. That spacing is a
 comfort, not a check: it keeps a burst of landings from becoming a burst of builds (Leo, 2026-11-25,
 ask-f1544451a4: "at least evenly space them out a bit"). For a safe fix the rule waits FAST_PASS_CADENCE_MINUTES

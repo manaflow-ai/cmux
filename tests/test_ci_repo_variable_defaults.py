@@ -89,6 +89,8 @@ GATE_EXEMPT_REPORTING_READS = {
         "validates each runner variable's value; gating would validate empty",
     ("ci-repo-variables.yml", "CMUX_CI_RUNS_ON_VARIABLES"):
         "checks each runs-on variable's value for one machine; gating would check empty",
+    ("ci-repo-variables-apply.yml", "CMUX_CI_RUNNER_VARIABLES"):
+        "validates the live runner values with the checked-in file laid over them; gating would validate empty",
     ("ci-cloud-overflow-probe.yml", "CMUX_CI_RUNNER_VARIABLES"):
         "the overflow switch records each value to put back; gating would record empty",
     # #63586 added the macOS half of the same record (cloud_overflow_switch.MACOS_CLOUD_LABELS --rescue-dead).
