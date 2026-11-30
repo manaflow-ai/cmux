@@ -16,6 +16,7 @@ import { transformAsync } from "@babel/core";
 import { plugin } from "bun";
 import { readFileSync } from "node:fs";
 import { REACT_COMPILER_TARGET } from "../reactCompiler.mjs";
+import { actTurn, until } from "./support/until";
 
 // Composer.tsx loads as the app ships it: through the React Compiler (scripts/agent-pane/bundle.mjs,
 // reactCompiler.mjs), which memoizes what the frame computes. Without it this file would pass on the
@@ -190,7 +191,7 @@ async function typeKeys(editable: HTMLElement, words: string) {
     await act(async () => {
       (editable.querySelector("p") ?? editable).textContent = words.slice(0, i);
       editable.dispatchEvent(new window.InputEvent("input", { bubbles: true, inputType: "insertText" }));
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
 }
 
@@ -202,10 +203,9 @@ for (const working of [false, true])
       await typeKeys(editable, words);
       expect(editable.textContent).toBe(words);
       await pressReturn(field);
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      });
+      await until(() => sent.at(-1)?.text === words, actTurn);
+      await actTurn();
       expect(sent.at(-1)?.text).toBe(words);
       expect(editable.textContent, `the composer empties after sending "${words}"`).toBe("");
     }
-  });
+  }, 30_000);

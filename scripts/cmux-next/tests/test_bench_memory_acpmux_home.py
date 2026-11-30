@@ -78,6 +78,19 @@ class DaemonSocketPaths(unittest.TestCase):
                          ["/tmp/acpmux-501/2ff48f95b45c8872.sock"])
         self.assertEqual(bm.daemon_socket_paths("n/tmp/r/acpmux/acpmux.mcp.sock\n"), [])
 
+    def test_a_staged_bind_name_stands_for_the_socket_beside_it(self):
+        # macOS lsof names the socket by its bind path `<dir>/.b<pid><n>/s`, renamed to acpmux.sock after (steps
+        # 2502a61a, 79903677): the bench saw only that and gave up after 90 s.
+        home = "/tmp/cbw-1/t/h/.acpmux"
+        listed = f"p5563\nn{home}/.b15bb0/s\nn{home}/acpmux.mcp.sock\nn{home}/.b15bb0/s\nn->0x1\n"
+        files = {home: ["acpmux.mcp.sock", "daemon.log", "acpmux.sock"]}
+        self.assertEqual(bm.daemon_socket_paths(listed, listdir=lambda d: files.get(d, [])), [f"{home}/acpmux.sock"])
+        short = "/tmp/acpmux-501"
+        self.assertEqual(bm.daemon_socket_paths(f"n{short}/.b1a0/s\n", listdir=lambda d: ["2ff48f95b45c8872.sock"]),
+                         [f"{short}/2ff48f95b45c8872.sock"])
+        self.assertEqual(bm.daemon_socket_paths(f"n{home}/.b15bb0/s\n", listdir=lambda d: []), [])
+        self.assertEqual(bm.daemon_socket_paths("n/tmp/x/.b15bb0/s\n", listdir=lambda d: ["a.sock"]), [])
+
 
 if __name__ == "__main__":
     unittest.main()
