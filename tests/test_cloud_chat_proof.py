@@ -219,6 +219,9 @@ class CloudChatProofTests(unittest.TestCase):
                     value = {"deleted": True}
                 elif words == ["app", "quit", "--json"]:
                     value = {"quitting": True}
+                elif words == ["daemon", "stop"]:
+                    # A shipped app's launch first stops the session's owner (any NIGHTLY copy's).
+                    value = {"stopped": False}
                 else:
                     self.fail(f"Unexpected CLI invocation: {words!r}")
                 return subprocess.CompletedProcess(command, code,
@@ -249,6 +252,7 @@ class CloudChatProofTests(unittest.TestCase):
 
             with patch.object(sys, "argv", argv), patch("subprocess.run", side_effect=run), \
                     patch.dict(os.environ, token_env), \
+                    patch.object(claude_login_cache, "probe", return_value=("ok", "HTTP 200")), \
                     patch("subprocess.Popen", side_effect=popen), \
                     patch.object(codex_chatgpt_import, "Import", FakeCodexImport), \
                     patch("time.monotonic", side_effect=lambda: clock), \
@@ -347,6 +351,11 @@ class CloudChatProofTests(unittest.TestCase):
         self.assertFalse(any(words[:2] == ["app", "call"] for words in calls))
         steps = {step["step"]: step for step in evidence["steps"]}
         self.assertEqual(steps["selected backend active and signed in"]["exit"], 0)
+        # Before its launch it stops the NIGHTLY session's owner, which any proof copy's left up (run 46345728152).
+        self.assertIn(["daemon", "stop"], calls)
+        self.assertLess(calls.index(["daemon", "stop"]), calls.index(["app", "identify", "--json"]))
+        self.assertIn("stop the app session's owner", steps)
+        self.assertIn("owners_before_launch", evidence)
 
     def test_a_shipped_nightly_caches_the_login_for_the_user_its_machine_list_names(self):
         # Run 45797490933: the shipped path read sign-in from list-machines but the cache step read `actual`,
@@ -380,7 +389,8 @@ class CloudChatProofTests(unittest.TestCase):
                 code, evidence, calls = self.run_proof(backend_name=backend_name, grant=True, login="pass", cache=True)
                 self.assertEqual(code, 0, evidence)
                 self.assertEqual(evidence["claude_login"], {"consent_granted": True, "login": "pass", "cached": True,
-                                                             "connection": True})
+                                                             "connection": True,
+                                                             "rotation": ["slot 0 of 1 ok (HTTP 200)"]})
                 entries = [claude_login_cache.name("stack-user-1", "team-1"),
                            claude_login_cache.name("stack-user-1", None)]
                 self.assertEqual([words[3] for words in calls if words[:3] == ["cloud", "secret", "set"]], entries)
@@ -443,6 +453,19 @@ class CloudChatProofTests(unittest.TestCase):
         self.assertEqual(code, 0, evidence)
         self.assertEqual(evidence["codex_import"]["connection"]["kind"], "chatgpt-plan")
         self.assertIn("import codex chatgpt connection", [step["step"] for step in evidence["steps"]])
+
+    def test_a_codex_proof_never_picks_a_claude_login(self):
+        # Run 46278387862: the workflow passes --cache-claude-login to every agent, and the codex prod proof stopped at
+        # "pick claude login" (the shared Claude login spent, HTTP 429) before its Codex chat. Codex takes no Claude login.
+        spent = Mock(return_value=("spent", "HTTP 429"))
+        with patch.object(claude_login_cache, "pick", side_effect=lambda env, ask=None: ("", ["slot 0 of 1 spent (HTTP 429)"])) as pick, \
+                patch.object(claude_login_cache, "probe", spent):
+            code, evidence, calls = self.run_proof(agent="codex", grant=True, login="pass", cache=True)
+        self.assertEqual(code, 0, evidence)
+        pick.assert_not_called()
+        self.assertEqual(evidence["claude_login"]["cached"], False)
+        self.assertNotIn("pick claude login", [step["step"] for step in evidence["steps"]])
+        self.assertFalse(any(words[:3] == ["cloud", "secret", "set"] for words in calls))
 
     def test_a_refused_codex_import_fails_before_the_launch(self):
         code, evidence, calls = self.run_proof(agent="codex", codex_import={
@@ -658,7 +681,12 @@ class CloudPausedCaptureTests(unittest.TestCase):
         self.assertIn("a month while paused", evidence["paused_capture"]["detail_text"])
         order = [words[:2] for words in calls if words[0] == "cloud"]
         self.assertLess(order.index(["cloud", "new-machine"]), order.index(["cloud", "pause-machine"]))
-        self.assertEqual(calls[-2], ["cloud", "kill-machine", "--target", "machine:vm_abc", "--confirm", "--json"])
+        # The capture kills its machine last, before the app quits. Since #67857 kill_titled lists the machines once
+        # after the kill (a chat's other machines with its title), so the kill is the last cloud write, not calls[-2].
+        kill = calls.index(["cloud", "kill-machine", "--target", "machine:vm_abc", "--confirm", "--json"])
+        self.assertGreater(kill, max(i for i, words in enumerate(calls) if words[:2] == ["cloud", "pause-machine"]))
+        self.assertEqual(calls[-1], ["app", "quit", "--json"])
+        self.assertTrue(all(words == ["cloud", "list-machines", "--json"] for words in calls[kill + 1:-1]), calls[kill:])
         self.assertFalse(any(words[:2] in (["vm", "token"], ["cloud", "start-chat"]) for words in calls))
 
     def test_reuses_the_machine_its_name_already_has(self):
