@@ -21,22 +21,22 @@ pub(crate) struct Line {
 /// scalar count, so `Vec::with_capacity` replaces the 4, 8, 16, ... regrowth a line pushed into
 /// an empty `Vec` paid (about five reallocations and copies for an 80-column line).
 pub(crate) fn split_lines(text: &str) -> Vec<Line> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.iter().filter(|&&b| b == b'\n').count() + 1);
-    let mut start = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'\n' || b == b'\r' {
-            out.push(line_of(&text[start..i]));
-            i += if b == b'\r' && bytes.get(i + 1) == Some(&b'\n') { 2 } else { 1 };
-            start = i;
-            continue;
-        }
-        i += 1;
+    let lf = text.bytes().filter(|&b| b == b'\n').count();
+    let mut out = Vec::with_capacity(lf.saturating_add(1));
+    let mut rest = text;
+    while let Some(pos) = rest.bytes().position(|b| b == b'\n' || b == b'\r') {
+        let Some((line, tail)) = rest.split_at_checked(pos) else {
+            break;
+        };
+        out.push(line_of(line));
+        rest = tail
+            .strip_prefix("\r\n")
+            .or_else(|| tail.strip_prefix('\n'))
+            .or_else(|| tail.strip_prefix('\r'))
+            .unwrap_or_default();
     }
-    if start < bytes.len() {
-        out.push(line_of(&text[start..]));
+    if !rest.is_empty() {
+        out.push(line_of(rest));
     }
     out
 }
