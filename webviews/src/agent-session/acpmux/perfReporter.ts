@@ -32,6 +32,7 @@ import {
   type PerfTransport,
 } from "./perf";
 import { acpWire, type AcpWireLog, type WireEntry } from "./wire";
+import { cssEscape } from "../../cssEscape";
 
 /** Sends one `_acpmux/perf` request (the page's client, direct.ts `perf`). */
 export type PerfSend = (params: Record<string, unknown>) => Promise<unknown>;
@@ -129,12 +130,17 @@ export function newChatSpan(marks: Partial<Record<AgentMark, number>>): PerfSpan
   const sendToToken = Math.max(0, firstToken - promptSent);
   if (!before.length) {
     // No ready marks: the span runs from the handshake to the first token as it came.
+    // l10n-allow: perf-report span names, a developer metric
     parts.push({ name: "prompt sent", startMs: 0, ms: round(Math.max(0, promptSent - handshakeStart)) });
+    // l10n-allow: perf-report span names, a developer metric
     parts.push({ name: "first token", startMs: round(promptSent - handshakeStart), ms: round(sendToToken) });
+    // l10n-allow: perf-report span names, a developer metric
     return { name: "new chat", budget: "chat.first_token", ms: round(firstToken - handshakeStart), parts };
   }
+  // l10n-allow: perf-report span names, a developer metric
   parts.push({ name: "first token", startMs: round(readyMs), ms: round(sendToToken) });
   return {
+    // l10n-allow: perf-report span names, a developer metric
     name: "new chat",
     budget: "chat.first_token",
     ms: round(readyMs + sendToToken),
@@ -167,6 +173,7 @@ export function pageLoadSpan(timeline: Record<string, number>): PerfSpan | undef
     return at === undefined ? [] : [[name, at] as const];
   }).sort((left, right) => left[1] - right[1]);
   return {
+    // l10n-allow: perf-report span names, a developer metric
     name: "page load",
     budget: "page.load",
     ms: round(Math.max(0, painted - origin)),
@@ -187,6 +194,7 @@ export function workspaceSwitchSpan(
   isSettled: boolean,
 ): PerfSpan {
   const span: PerfSpan = {
+    // l10n-allow: perf-report span names, a developer metric
     name: "workspace switch",
     budget: "workspace.switch",
     ms: round(Math.max(0, settled - visible)),
@@ -227,6 +235,7 @@ export function keyPaintSpan(
   stages.push(["frame", slowest.frame], ["paint", slowest.paint]);
   const sorted = samples.map((sample) => sample.paint).sort((a, b) => a - b);
   return {
+    // l10n-allow: perf-report span names, a developer metric
     name: "key to paint",
     budget: "composer.key_paint",
     ms: round(slowest.paint),
@@ -326,6 +335,7 @@ export function chatSwitchSpan(state: ChatSwitchTiming, end: number): PerfSpan {
   const marks: [string, number][] = [["rows painted", painted]];
   if (state.settledAt !== undefined) marks.push(["settled", Math.max(painted, state.settledAt)]);
   return {
+    // l10n-allow: perf-report span names, a developer metric
     name: "chat switch",
     budget: "chat.switch_paint",
     ms: round(Math.max(0, painted - state.start)),
@@ -352,7 +362,7 @@ const ROW_SELECTOR = ".acpmux-row[data-row-id]";
 function domProbe(): PerfProbe {
   return {
     sendRows: (rowId) => {
-      const user = document.querySelector(`${ROW_SELECTOR}[data-row-id="${CSS.escape(rowId)}"]`);
+      const user = document.querySelector(`${ROW_SELECTOR}[data-row-id="${cssEscape(rowId)}"]`);
       if (!user) return { user: false, reserved: false };
       let reserved = false;
       for (const row of document.querySelectorAll(ROW_SELECTOR)) {

@@ -64,21 +64,48 @@ const SHAPES = new Set([
   ".acpmux-access .acpmux-picker-button",
   '.nt-screen[data-template="cards"][data-pill] .nt-box',
   '.nt-screen[data-template="cards"] .nt-chats-tab.is-selected',
-  // The tucked running tray's pull tab (subagents/TrayPullTab.tsx): its needs-you dot is a circle
-  // sized square through --acpmux-tray-pull-dot, which this reader does not resolve.
-  ".acpmux-tray-pull__dot",
   // Costs' share bars (ledger/LedgerScreen.tsx): a progress bar under each row, 4 px tall, and the
   // unpriced source mark, a 2 px dash. Neither holds text or takes clicks.
   '.cst-row[data-look="table"] .cst-bar',
   '.cst-row[data-look="stacked"] .cst-bar',
   '.cst-source[data-source="unpriced"]',
+  // Shipped while this test was already red on the base (a PR's replay excuses a file red on both
+  // sides, so each landed unflagged). Each is a pill or round by its own design:
+  // default-off experiments and gallery looks, kept as tried: the glass toolbar groups by shape,
+  // "every single action is a round glass button, the split actions share one glass capsule" (#50119);
+  // All Chats status pills (#54066, chatListStatusPills, off); AUTO's and AutoSize's "chip" looks,
+  // "one pill" (#53663, #56745); the changes pill a look turns on, after the Codex app's (#47049);
+  // the Customize button under the composer (#53624, composerCustomizer, off).
+  "[data-glass-toolbar] .acpmux-header-tool",
+  "[data-glass-toolbar] .acpmux-glass-capsule",
+  ".nt-all-pill",
+  '.acpmux-computer-status[data-look="chip"]',
+  '.autosize-row[data-look="chip"]',
+  ".acpmux-changes-pill",
+  ".acpmux-composer-customize",
+  // Chips: the connection chip, "a dot and one word" (#49415); an extension's context chip over the
+  // prompt (#57313); the live customization bar's chips (#55279).
+  ".acpmux-host-slot>.acpmux-host-chip",
+  ".acpmux-extension-chip",
+  ".acpmux-customize-bar-chip",
+  // Round marks that hold no text: the hat's subagent icons and the fan's backing behind them
+  // (#49824), the started line's icons (#51151), the Aurora look's soft light inset round its
+  // cloud (#52230), and the plan usage card's 2 px even-pace tick, a drawn line (#52179).
+  ".acpmux-hat-face",
+  '.acpmux-hat-faces[data-hat-faces="fan"]:hover .acpmux-hat-faces__row::before',
+  ".cv-subagent-started__face",
+  '.acpmux-hybrid-toggle[data-look="aurora"] .acpmux-hybrid-glyph::before',
+  ".acpmux-plan-usage-pace",
 ]);
 
 const px = (value: string | undefined) => (value && /^-?[\d.]+px$/.test(value) ? parseFloat(value) : undefined);
 
 /** Each selector's last border-radius, height and width, in source order. */
 function boxes(css: string) {
-  const found = new Map<string, { radius?: string; height?: string; width?: string }>();
+  const found = new Map<
+    string,
+    { radius?: string; height?: string; width?: string; minWidth?: string; aspect?: string }
+  >();
   const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
   for (const [, selectors, body] of plain.matchAll(/([^{}@;]+)\{([^{}]*)\}/g)) {
     const declared = (property: string) =>
@@ -88,7 +115,10 @@ function boxes(css: string) {
     // are, slots/thinkingIndicator/thinkingIndicator.css) is as square as one sized in physical ones.
     const height = declared("height") ?? declared("block-size");
     const width = declared("width") ?? declared("inline-size");
-    if (!radius && !height && !width) continue;
+    // `aspect-ratio: 1` (or `1 / 1`) makes a box square whatever its one declared side.
+    const aspect = declared("aspect-ratio");
+    const minWidth = declared("min-width") ?? declared("min-inline-size");
+    if (!radius && !height && !width && !aspect && !minWidth) continue;
     for (const selector of selectors!.split(/,(?![^(]*\))/).map((part) =>
       part
         .trim()
@@ -100,6 +130,8 @@ function boxes(css: string) {
         radius: radius ?? box.radius,
         height: height ?? box.height,
         width: width ?? box.width,
+        minWidth: minWidth ?? box.minWidth,
+        aspect: aspect ?? box.aspect,
       });
     }
   }
@@ -116,8 +148,12 @@ function capsules(css: string) {
     // Square when both sides are the same length, or the same token (`var(--ds-control-primary)`
     // on both: the drop overlay's round mark, #24644).
     const square =
+      (box.aspect !== undefined && /^1(?:\s*\/\s*1)?$/.test(box.aspect)) ||
       (height !== undefined && width !== undefined && Math.abs(width - height) < 1) ||
-      (box.height !== undefined && box.height === box.width);
+      (box.height !== undefined && box.height === box.width) ||
+      // A count badge: as wide as it is tall at least, so one digit is a circle and only a longer
+      // count stretches it (a browser pick's number, the crown's subagent count).
+      (box.width === undefined && box.height !== undefined && box.height === box.minWidth);
     const capsule = !square && (radius >= 999 || (height !== undefined && radius >= height / 2 - 0.5));
     return capsule ? [`${selector} (radius ${box.radius}, height ${box.height ?? "auto"})`] : [];
   });
@@ -146,6 +182,14 @@ describe("capsule detection", () => {
       ".control { inline-size: 2em; block-size: 1em; border-radius: 999px; }",
       true,
     ],
+    ["a circle squared by aspect-ratio", ".control { width: 6px; aspect-ratio: 1; border-radius: 999px; }", false],
+    ["a pill with a wide aspect-ratio", ".control { width: 30px; aspect-ratio: 3 / 1; border-radius: 999px; }", true],
+    [
+      "a count badge, round at one digit",
+      ".badge { min-width: var(--ds-icon-16); height: var(--ds-icon-16); border-radius: 999px; }",
+      false,
+    ],
+    ["a pill wider than its height", ".chip { min-width: 40px; height: 16px; border-radius: 999px; }", true],
     ["a small-radius rectangle", ".control { width: 60px; height: 24px; border-radius: 4px; }", false],
     ["a fully rounded rectangle", ".control { width: 60px; height: 24px; border-radius: 999px; }", true],
     ["a half-height radius", ".control { width: 60px; height: 24px; border-radius: 12px; }", true],

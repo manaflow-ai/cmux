@@ -893,6 +893,22 @@ fn replace_key(
     Ok(result)
 }
 
+/// `claude_token.add`'s refusal of a token Anthropic refused or that is no setup token
+/// (reason `claude_token.rejected`); none when it saves (accepted, or Anthropic not reached).
+fn claude_token_refusal(verdict: &key_check::Verdict) -> Result<(), RpcError> {
+    let message = match verdict {
+        key_check::Verdict::BadKey(_) => {
+            "Anthropic refused this Claude token: run claude setup-token again and paste the new one"
+        }
+        key_check::Verdict::BadShape => "That is not a Claude token: it starts with sk-ant-oat",
+        _ => return Ok(()),
+    };
+    Err(RpcError::invalid_params(message).with_data(json!({
+        "reason": "claude_token.rejected",
+        "result": verdict.as_str(),
+    })))
+}
+
 /// What a Cloud machine's agent needs from a secret-reference connection: its family, kind,
 /// the variable it is delivered in and the reference. A ChatGPT plan is not one (its token is
 /// the daemon's own, `chatgpt::Service::token_lasting`).
@@ -977,19 +993,38 @@ fn not_cloud(id: &str) -> RpcError {
 /// copy kept before the app stripped pastes still has it; a token has no whitespace of its own),
 /// so the launch's token check (`agent_credentials::token_shaped`) takes it. Others as stored.
 fn delivered(kind: &str, value: String) -> String {
-    if kind == "claude-token" && value.chars().any(char::is_whitespace) {
-        value.chars().filter(|c| !c.is_whitespace()).collect()
+    if kind == "claude-token" && value.chars().any(paste_noise) {
+        value.chars().filter(|c| !paste_noise(*c)).collect()
     } else {
         value
     }
 }
 
+/// Whitespace, and the invisible spaces a copy adds that Unicode does not call whitespace
+/// (zero-width space, non-joiner, joiner, word joiner, BOM; cmux#57418).
+pub(crate) fn paste_noise(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{FEFF}')
+}
+
 /// The secret a reference names; the error says why it did not resolve, never a value.
 fn resolve(id: &str, reference: &str) -> Result<String, RpcError> {
-    routes::resolve_reference(reference).map_err(|why| {
-        RpcError::invalid_params(format!("{id}'s secret did not resolve: {why}"))
-            .with_data(json!({"reason": "connections.secret_unresolved", "id": id}))
-    })
+    routes::resolve_reference(reference).map_err(|why| unresolved(id, &why))
+}
+
+/// The value a connection of KIND sends for `reference` ([`delivered`]). A Claude token kept in a
+/// `file:` is read with its line breaks too: the plain file read refuses a wrapped token as no
+/// single-line secret before [`delivered`] could take them out.
+fn resolve_delivered(kind: &str, id: &str, reference: &str) -> Result<String, RpcError> {
+    if let (true, Some(path)) = (kind == "claude-token", reference.strip_prefix("file:")) {
+        return crate::config::profiles::file_secret_unwrapped(path)
+            .map_err(|why| unresolved(id, &why));
+    }
+    resolve(id, reference).map(|value| delivered(kind, value))
+}
+
+fn unresolved(id: &str, why: &str) -> RpcError {
+    RpcError::invalid_params(format!("{id}'s secret did not resolve: {why}"))
+        .with_data(json!({"reason": "connections.secret_unresolved", "id": id}))
 }
 
 fn subscription_failure(code: crate::subscriptions::Failure) -> RpcError {
@@ -1134,26 +1169,11 @@ fn installed_claude_cli(config: &config::Config) -> Option<Cli> {
     Some(cli)
 }
 
-/// Sends the current state to watching connections.
-async fn announce(hub: &Arc<Hub>) {
-    let (dir, home, sources) = places(hub).await;
-    if let Ok(state) = blocking(move || state(dir.as_deref(), &home, &sources)).await {
-        let state = include_native_sign_ins(hub, state).await;
-        hub.send_watch_note(json!({ CONNECTIONS_NOTE: state }));
-    }
-}
-
-/// `announce` without holding up the caller's answer.
-pub(crate) fn announce_later(hub: &Arc<Hub>) {
-    let hub = hub.clone();
-    announce_scope().spawn_named("connections announce", async move { announce(&hub).await });
-}
-
-/// The owner of the connection-state announcements [`announce_later`] sends.
-fn announce_scope() -> &'static cmux_scope::Scope {
-    static SCOPE: std::sync::OnceLock<cmux_scope::Scope> = std::sync::OnceLock::new();
-    SCOPE.get_or_init(|| cmux_scope::Scope::new("connections announce"))
-}
+mod announce;
+use announce::announce_if_changed_later;
+pub(crate) use announce::announce_later;
+#[cfg(test)]
+pub(super) use announce::announce_scope;
 
 /// `_acpmux/connections/chatgpt.import`: refused on any connection but the local socket (the
 /// remote relay and the web listener never reach a login file here) and unless the daemon's
@@ -1549,6 +1569,16 @@ pub(super) async fn handle(
         method::MUX_CONNECTIONS_CLAUDE_TOKEN_ADD => {
             let secret = need("secret")?;
             let label = text("label").map(str::to_owned);
+            // Asked of Anthropic before it is saved, so Settings never says Connected for Cloud on a
+            // token every Cloud chat then fails on (cmux#57418). Anthropic not answering saves anyway.
+            let reference = secret.clone();
+            let token = Zeroizing::new(delivered(
+                "claude-token",
+                blocking(move || resolve("the token", &reference)).await??,
+            ));
+            claude_token_refusal(
+                &key_check::check("anthropic", &token, None, key_check::CHECK_TIMEOUT).await,
+            )?;
             let state = blocking(move || {
                 let added = routes::add_claude_token(dir.as_deref(), &secret, label.as_deref())
                     .map_err(|e| route_error(&e))?;
@@ -1610,7 +1640,7 @@ pub(super) async fn handle(
                         .await
                         .map_err(|error| {
                             if matches!(error.code.as_str(), "reauth_required" | "signed_out") {
-                                announce_later(hub);
+                                announce_if_changed_later(hub);
                             }
                             failure(error)
                         })?;
@@ -1627,7 +1657,7 @@ pub(super) async fn handle(
                 }
                 // The keychain may ask: off the runtime's threads.
                 Some(reference) => {
-                    (delivered(kind, blocking(move || resolve(&id, &reference)).await??), None)
+                    (blocking(move || resolve_delivered(kind, &id, &reference)).await??, None)
                 }
             };
             let wire = json!({"env": {var: value}});

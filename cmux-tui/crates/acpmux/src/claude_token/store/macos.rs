@@ -7,7 +7,7 @@
 //! (`connections/key.store`) for that reason, rather than writing it themselves.
 //!
 //! Items `security` created before this stay as they are and are read the way they always were
-//! (`profiles::keychain_lookup`'s `security` call): they are told apart by [`KIND`], which only an
+//! (`profiles::keychain_lookup`'s `security` call), and so is one this process does not find: they are told apart by [`KIND`], which only an
 //! item written here carries. They are not rewritten: a differently signed acpmux (a tagged or dev
 //! build) that rewrote one would lock the release build out of it. Adding the key again moves it.
 //!
@@ -38,8 +38,8 @@ const LOCKED: &str = "the login Keychain is locked or unavailable";
 /// What a read found.
 pub enum Read {
     Value(Zeroizing<String>),
-    Missing,
-    /// `security` wrote it: the caller reads it as before.
+    /// `security` wrote it, or the framework does not see it: the caller reads it with `security`,
+    /// as before.
     Legacy,
 }
 
@@ -78,12 +78,22 @@ pub fn read(account: &str) -> Result<Read, String> {
                 .map(|text| Read::Value(Zeroizing::new(text.to_owned())))
                 .map_err(|_| "the Keychain item is not UTF-8 text".to_owned())
         }
-        Err(error) if error.code() == ITEM_NOT_FOUND => Ok(Read::Missing),
-        Err(_) => match kind(account) {
-            Some(Some(kind)) if kind == KIND => Err(OTHER_BUILD.to_owned()),
-            Some(_) => Ok(Read::Legacy),
-            None => Err(LOCKED.to_owned()),
-        },
+        Err(error) => read_refused(error.code(), || kind(account)),
+    }
+}
+
+/// A refused framework read. Not found here is not proof it is gone: this process's Keychain
+/// search list is read once and can lag a `security list-keychains -s` made after it started (a
+/// job's own Keychain, a Keychain added since), while a `security` item there is what `security`
+/// reads. So `security` decides, as it did before acpmux read model keys itself.
+fn read_refused(code: i32, kind: impl FnOnce() -> Option<Option<String>>) -> Result<Read, String> {
+    if code == ITEM_NOT_FOUND {
+        return Ok(Read::Legacy);
+    }
+    match kind() {
+        Some(Some(kind)) if kind == KIND => Err(OTHER_BUILD.to_owned()),
+        Some(_) => Ok(Read::Legacy),
+        None => Err(LOCKED.to_owned()),
     }
 }
 
@@ -101,13 +111,20 @@ pub enum Deleted {
 pub fn delete(account: &str) -> Deleted {
     match without_ui(|| delete_generic_password(SERVICE, account)) {
         Ok(Ok(())) => Deleted::Gone,
-        Ok(Err(error)) if error.code() == ITEM_NOT_FOUND => Deleted::Gone,
-        Ok(Err(_)) => match kind(account) {
-            None => Deleted::Gone,
-            Some(Some(kind)) if kind == KIND => Deleted::Kept(OTHER_BUILD),
-            Some(_) => Deleted::Legacy,
-        },
+        Ok(Err(error)) => delete_refused(error.code(), || kind(account)),
         Err(_) => Deleted::Kept(LOCKED),
+    }
+}
+
+/// A refused framework delete. One this process cannot find still goes to `security`, which sees
+/// the current search list ([`read_refused`]) and answers an item already gone as gone.
+fn delete_refused(code: i32, kind: impl FnOnce() -> Option<Option<String>>) -> Deleted {
+    if code == ITEM_NOT_FOUND {
+        return Deleted::Legacy;
+    }
+    match kind() {
+        Some(Some(kind)) if kind == KIND => Deleted::Kept(OTHER_BUILD),
+        _ => Deleted::Legacy,
     }
 }
 
@@ -130,20 +147,5 @@ fn kind(account: &str) -> Option<Option<String>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A real login-Keychain round trip: written here with acpmux's kind, read back, deleted. Run by
-    /// hand on a Mac with an unlocked login Keychain
-    /// (`cargo test -p acpmux model_key_keychain -- --ignored`).
-    #[test]
-    #[ignore = "uses the login Keychain"]
-    fn model_key_keychain_round_trip_is_acpmux_only() {
-        let account = super::super::new_account("test");
-        store(&account, "cmux test key", "sk-test-value").unwrap();
-        assert!(matches!(read(&account), Ok(Read::Value(v)) if v.as_str() == "sk-test-value"));
-        assert_eq!(kind(&account), Some(Some(KIND.to_owned())));
-        assert!(matches!(delete(&account), Deleted::Gone));
-        assert!(matches!(read(&account), Ok(Read::Missing)));
-    }
-}
+#[path = "macos_tests.rs"]
+mod tests;

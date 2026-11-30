@@ -93,17 +93,31 @@ impl MachineFacts {
         }
     }
 
-    /// One line: "This machine now: 4 vCPU, 7.8 GB RAM, 41 GB disk free of 64 GB. Tools: …".
+    /// One line: "This machine now: 4 vCPU, 7.8 GB RAM, 41 GB disk free of 64 GB. Tools: …",
+    /// for `cmux machine info`.
     pub fn line(&self) -> String {
+        self.line_with(true)
+    }
+
+    /// The card's line: [`Self::line`] without disk free. Free space moves between any two
+    /// chats on one machine, and the card sits in Claude's system prompt, which has no cache
+    /// breakpoint before it, so one changed digit there made every first turn a 0-token cache
+    /// read. The size of the disk only changes with the machine.
+    pub fn card_line(&self) -> String {
+        self.line_with(false)
+    }
+
+    fn line_with(&self, free_space: bool) -> String {
         let mut parts = vec![format!("{} vCPU", self.vcpus)];
         if let Some(ram) = self.ram_bytes {
             parts.push(format!("{} RAM", gb(ram)));
         }
-        match (self.disk_free_bytes, self.disk_total_bytes) {
+        match (self.disk_free_bytes.filter(|_| free_space), self.disk_total_bytes) {
             (Some(free), Some(total)) => {
                 parts.push(format!("{} disk free of {}", gb(free), gb(total)))
             }
             (Some(free), None) => parts.push(format!("{} disk free", gb(free))),
+            (None, Some(total)) => parts.push(format!("{} disk", gb(total))),
             _ => {}
         }
         match self.gpus.as_deref() {
@@ -331,8 +345,8 @@ const CAPABILITIES: &[Capability] = &[
         id: "move",
         server: None,
         places: &[],
-        line: "This chat can move between Local, Cloud and AutoCloud (`cmux vm move NAME`); its work comes along.",
-        detail: "`cmux vm move NAME` moves this chat tab to that machine; the conversation and the folder follow.",
+        line: "This chat can move itself between Local, Cloud and AutoCloud (`cmux chat move --on local|cloud|auto`, or move_chat); its work comes along.",
+        detail: "`cmux chat move --on PLACE` moves this chat (its own, with no SESSION): local is this Mac, cloud stays in cmux Cloud, auto is here while the Mac is up and in the Cloud while it sleeps; the conversation and the folder follow. `cmux vm move NAME` moves it to one named Cloud machine instead.",
     },
     Capability {
         id: "grow",
@@ -434,9 +448,11 @@ pub fn render(facts: &MachineFacts, enabled: &[Enabled], can_get: &can_get::CanG
         text.push('\n');
     }
     text.push_str(&can_get.lines());
-    // Last, so a prompt cache keeps everything above it when only the numbers change.
-    text.push_str(&facts.line());
-    text.push_str(" (`cmux machine info` reads them again.)\n</where-you-are>");
+    // Only numbers that change with the machine itself: the card is in the system prompt, with
+    // no cache breakpoint before it, so any per-chat number here costs every first turn its
+    // whole cache read. Disk free is left to `cmux machine info`.
+    text.push_str(&facts.card_line());
+    text.push_str(" (`cmux machine info` reads them again, with disk free.)\n</where-you-are>");
     text
 }
 

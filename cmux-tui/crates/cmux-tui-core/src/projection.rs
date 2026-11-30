@@ -58,6 +58,7 @@
 //!   mounted, so the agent's first reads find their bytes here. `{"files", "bytes",
 //!   "fetched_bytes", "failed", "first_error", "away"}`. A daemon older than this answers it
 //!   unknown, and the Mac lets it go.
+//! - `{"id", "cmd": "projection.sync_status", "name", "paths"?}`: see `projection_sync_status.rs`.
 //!
 //! `pins` is one `{"path", "files", "bytes", "local_bytes", "present", "complete"}` per pin, and
 //! `pinned_bytes` the bytes kept on disk for them; a mount's answer carries both too.
@@ -157,6 +158,10 @@ pub const WARM_MAX_BYTES: u64 = 32 * 1024 * 1024;
 /// What the agent changed that Bring Back would carry, and what stays on the machine, as counts
 /// (module docs).
 pub const UNSYNCED: &str = "projection.unsynced";
+/// How much of the folder this machine holds (module docs).
+pub const SYNC_STATUS: &str = "projection.sync_status";
+#[path = "projection_sync_status.rs"]
+mod sync_status;
 /// How long after the daemon starts the first reaper pass runs (acpmux starts beside it).
 const REAP_FIRST_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
 /// How often the reaper runs.
@@ -397,6 +402,7 @@ pub fn frame_command(line: &str) -> Option<&'static str> {
     let cmd = object.get("cmd")?.as_str()?;
     [SERVE, LAYER, FILES, DROP, BROUGHT_BACK, RELEASE, DETACH, PIN, UNPIN, PINS, WARM, UNSYNCED]
         .into_iter()
+        .chain([SYNC_STATUS])
         .find(|known| *known == cmd)
 }
 
@@ -782,6 +788,7 @@ fn way_back_answer(
         BROUGHT_BACK | RELEASE => Ok((free(cmd, &line, &state)?, WayBackBody::None)),
         DETACH => Ok((detach(&line, &state)?, WayBackBody::None)),
         PIN | UNPIN | PINS | WARM => Ok((pin_answer(cmd, &line)?, WayBackBody::None)),
+        SYNC_STATUS => Ok((sync_status::answer(&line)?, WayBackBody::None)),
         _ => {
             end(
                 &mut projections().lock().unwrap_or_else(PoisonError::into_inner),
@@ -1166,7 +1173,7 @@ impl cmux_projection::reap::Live for DaemonMounts {
 pub fn reap_once(acpmux_socket: Option<&Path>) -> cmux_projection::reap::Report {
     use cmux_projection::reap;
     let chats = acpmux_socket.map_or_else(reap::Chats::unread, |socket| {
-        crate::server::machine_chats(socket, CHATS_WITHIN)
+        (crate::server_hooks::server_hooks().machine_chats)(socket, CHATS_WITHIN)
     });
     let started = std::time::Instant::now();
     let places = reap::Places {
@@ -1204,9 +1211,11 @@ pub fn reap_once(acpmux_socket: Option<&Path>) -> cmux_projection::reap::Report 
     report
 }
 
-/// One aging pass over every mounted projection's content store
+/// One aging pass over every projection's content store
 /// (`cmux_projection::overlay::content::Content::age`: unread bytes go cold, then are deleted
-/// unless pinned), then the machine's held number (`cmux_projection::hold::held`) written to
+/// unless pinned): a mounted one through its overlay, an unmounted one through
+/// `cmux_projection::overlay::age_unmounted` (its persisted pins; compress-only when they cannot
+/// be read), with the projection table locked so no mount opens that store meanwhile. Then the machine's held number (`cmux_projection::hold::held`) written to
 /// `projection-held.json` in the workspace state folder for NOW's now-bytes source. Logs both.
 pub fn age_once() -> Option<cmux_projection::hold::Held> {
     let started = std::time::Instant::now();
@@ -1220,11 +1229,10 @@ pub fn age_once() -> Option<cmux_projection::hold::Held> {
             .iter()
             .map(|(name, projected)| (name.clone(), projected.clone()))
             .collect();
-        for (name, projected) in live {
-            let Some(report) = projected.overlay.age(now, &aging) else { continue };
+        let log = |name: &str, how: &str, report: &cmux_projection::overlay::content::AgeReport| {
             if report.went_cold_blobs + report.deleted_blobs > 0 {
                 eprintln!(
-                    "cmux projection aging: {name}: {} blobs cold ({} bytes, {} saved), {} \
+                    "cmux projection aging: {name}{how}: {} blobs cold ({} bytes, {} saved), {} \
                      deleted ({} bytes freed); holds {} bytes",
                     report.went_cold_blobs,
                     report.went_cold_bytes,
@@ -1233,6 +1241,25 @@ pub fn age_once() -> Option<cmux_projection::hold::Held> {
                     report.deleted_stored_bytes,
                     report.held_bytes()
                 );
+            }
+        };
+        for (name, projected) in live {
+            let Some(report) = projected.overlay.age(now, &aging) else { continue };
+            log(&name, "", &report);
+        }
+        let states = crate::platform::workspace_state_dir().map(|dir| dir.join("projections"));
+        for entry in states.iter().flat_map(std::fs::read_dir).flatten().filter_map(Result::ok) {
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else { continue };
+            // Held across the pass: a mount of this name waits for it (`mount` opens the store
+            // with the table locked), as the reaper's frees do.
+            let table = projections().lock().unwrap_or_else(PoisonError::into_inner);
+            if table.contains_key(&name) {
+                continue;
+            }
+            let report = cmux_projection::overlay::age_unmounted(&entry.path(), now, &aging);
+            drop(table);
+            if let Some(report) = report {
+                log(&name, " (unmounted)", &report);
             }
         }
     }
@@ -1270,6 +1297,15 @@ pub fn age_once() -> Option<cmux_projection::hold::Held> {
 /// [`REAP_EVERY`]. Only where this daemon serves projections (Linux, with file roots), and once.
 pub fn start_reaper(acpmux_socket: Option<PathBuf>) {
     static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if let Some(state) = crate::platform::workspace_state_dir() {
+        match git_stat::heal(&state.join("projections")) {
+            Ok(true) => {
+                eprintln!("cmux projection: git settings: dropped a torn mounts file's tail")
+            }
+            Ok(false) => {}
+            Err(error) => eprintln!("cmux projection: git settings: heal: {error}"),
+        }
+    }
     if advertised().is_empty() || STARTED.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -1817,31 +1853,102 @@ mod git_stat {
 
     /// Makes `at` (and every repository below it) use [`STAT`]; `dir` is the projections'
     /// state folder, `home` the work user's home.
+    ///
+    /// `~/.gitconfig` includes [`MOUNTS`], so a torn [`MOUNTS`] (power cut mid-append) breaks
+    /// every git command on the machine ("bad config line"). Our two files are therefore
+    /// replaced whole, synced, then renamed in ([`replace`]), and [`MOUNTS`] is rebuilt from
+    /// its well-formed sections only ([`heal`]).
     pub(super) fn keep(dir: &Path, home: &Path, at: &Path) -> std::io::Result<()> {
         let stat = dir.join(STAT);
         if std::fs::read_to_string(&stat).ok().as_deref() != Some(STAT_TEXT) {
-            std::fs::write(&stat, STAT_TEXT)?;
+            replace(&stat, STAT_TEXT.as_bytes())?;
         }
         let mounts = dir.join(MOUNTS);
+        let known = std::fs::read(&mounts).unwrap_or_default();
+        let mut sections = sections(&String::from_utf8_lossy(&known), &stat);
         let section = section(at, &stat);
-        let known = std::fs::read_to_string(&mounts).unwrap_or_default();
-        if !known.contains(&section) {
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&mounts)?
-                .write_all(section.as_bytes())?;
+        if !sections.contains(&section) {
+            sections.push(section);
+        }
+        let text = sections.concat();
+        if known != text.as_bytes() {
+            replace(&mounts, text.as_bytes())?;
         }
         let global = home.join(".gitconfig");
         let include = include(&mounts);
         let text = std::fs::read_to_string(&global).unwrap_or_default();
         if !text.contains(&include) {
+            // Appended, not replaced: `~/.gitconfig` is the person's (often a dotfiles link).
             let lead = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&global)?
-                .write_all(format!("{lead}{include}").as_bytes())?;
+            let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&global)?;
+            file.write_all(format!("{lead}{include}").as_bytes())?;
+            file.sync_all()?;
+        }
+        Ok(())
+    }
+
+    /// Rewrites `dir`'s [`MOUNTS`] without what it cannot parse (a daemon start: a machine
+    /// powered off mid-write gets git back before its next mount). `Ok(false)`: nothing to do.
+    pub(super) fn heal(dir: &Path) -> std::io::Result<bool> {
+        let mounts = dir.join(MOUNTS);
+        let Ok(known) = std::fs::read(&mounts) else { return Ok(false) };
+        let text = sections(&String::from_utf8_lossy(&known), &dir.join(STAT)).concat();
+        if known == text.as_bytes() {
+            return Ok(false);
+        }
+        replace(&mounts, text.as_bytes())?;
+        Ok(true)
+    }
+
+    /// The well-formed `includeIf` sections in `text`, each once, in order; a torn tail, NULs
+    /// or any other line is dropped.
+    fn sections(text: &str, stat: &Path) -> Vec<String> {
+        let path = format!("\tpath = {}", stat.display());
+        let lines: Vec<&str> = text.split('\n').collect();
+        let mut kept: Vec<String> = Vec::new();
+        for pair in lines.windows(2) {
+            let [head, next] = pair else {
+                continue;
+            };
+            let Some(at) = head
+                .strip_prefix("[includeIf \"gitdir:")
+                .and_then(|rest| rest.strip_suffix("/\"]"))
+            else {
+                continue;
+            };
+            if *next != path || at.is_empty() || at.contains(['"', '\\', '\0']) {
+                continue;
+            }
+            // A whole path line whose newline never reached the disk still counts.
+            let section = section(Path::new(at), stat);
+            if !kept.contains(&section) {
+                kept.push(section);
+            }
+        }
+        kept
+    }
+
+    /// Writes `to` whole or not at all: a synced temp file renamed over it, then the folder
+    /// synced, so a power cut leaves the old file or the new one, never a torn one.
+    fn replace(to: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        let mut name = to.file_name().unwrap_or_default().to_owned();
+        name.push(format!(".{}.new", std::process::id()));
+        let temp = to.with_file_name(name);
+        let written = (|| {
+            let mut file = std::fs::File::create(&temp)?;
+            if let Ok(meta) = std::fs::metadata(to) {
+                file.set_permissions(meta.permissions())?;
+            }
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            std::fs::rename(&temp, to)
+        })();
+        if written.is_err() {
+            let _ = std::fs::remove_file(&temp);
+        }
+        written?;
+        if let Some(parent) = to.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+            std::fs::File::open(parent)?.sync_all()?;
         }
         Ok(())
     }

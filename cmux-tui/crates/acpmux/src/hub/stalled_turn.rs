@@ -108,6 +108,7 @@ impl Hub {
         self.note_prefetch_read(session, update);
         self.surgery_note_tool(session, update);
         self.turn_rules_tool(session, update);
+        self.sidecars_tool(session, update);
         // RFD 0144's command placer, in shadow behind `cloud.autoCloud`: records only.
         crate::placement::command_sampler::note_update(
             &session.id,
@@ -330,7 +331,8 @@ impl Hub {
                 let _ = tokio::time::timeout(CANCEL_SEND, async {
                     let child = session.child.lock().await.clone();
                     if ours(&session)
-                        && let (Some(child), Some(sid)) = (child, session.meta().agent_session_id)
+                        && let (Some(child), Some(sid)) =
+                            (child, session.read_meta(|m| m.agent_session_id.clone()))
                     {
                         let _ =
                             child.notify(method::SESSION_CANCEL, json!({"sessionId": sid})).await;

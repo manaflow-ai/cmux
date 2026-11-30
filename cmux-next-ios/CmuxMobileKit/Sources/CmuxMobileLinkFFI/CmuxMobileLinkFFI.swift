@@ -10559,6 +10559,149 @@ public func FfiConverterTypeVaultKeyStore_lower(_ value: VaultKeyStore) -> UInt6
 
 
 
+
+
+/**
+ * One channel's decoder. It keeps the stream's context across messages, so a failure loses
+ * it: every later call fails too and the channel must reopen.
+ */
+public protocol ZstdStreamDecoderProtocol: AnyObject, Sendable {
+    
+    /**
+     * The text of one envelope: `body` is its zstd bytes (after the 9-byte header) and
+     * `text_len` the header's text length. Refused unless it decodes to exactly `text_len`
+     * bytes, at most 64 MiB (the joiner's `maxMessage`), within a 1 MiB window.
+     */
+    func decode(body: Data, textLen: UInt32) throws  -> Data
+    
+}
+/**
+ * One channel's decoder. It keeps the stream's context across messages, so a failure loses
+ * it: every later call fails too and the channel must reopen.
+ */
+open class ZstdStreamDecoder: ZstdStreamDecoderProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_zstdstreamdecoder(self.handle, $0) }
+    }
+public convenience init() {
+    let handle =
+        try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_constructor_zstdstreamdecoder_new($0
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_zstdstreamdecoder(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * The text of one envelope: `body` is its zstd bytes (after the 9-byte header) and
+     * `text_len` the header's text length. Refused unless it decodes to exactly `text_len`
+     * bytes, at most 64 MiB (the joiner's `maxMessage`), within a 1 MiB window.
+     */
+open func decode(body: Data, textLen: UInt32)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeCmuxMobileError_lift) {
+    uniffi_cmux_mobile_link_ffi_fn_method_zstdstreamdecoder_decode(
+            self.uniffiCloneHandle(),
+        FfiConverterData.lower(body),
+        FfiConverterUInt32.lower(textLen),$0
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeZstdStreamDecoder: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = ZstdStreamDecoder
+
+    public static func lift(_ handle: UInt64) throws -> ZstdStreamDecoder {
+        return ZstdStreamDecoder(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: ZstdStreamDecoder) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ZstdStreamDecoder {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: ZstdStreamDecoder, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeZstdStreamDecoder_lift(_ handle: UInt64) throws -> ZstdStreamDecoder {
+    return try FfiConverterTypeZstdStreamDecoder.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeZstdStreamDecoder_lower(_ value: ZstdStreamDecoder) -> UInt64 {
+    return FfiConverterTypeZstdStreamDecoder.lower(value)
+}
+
+
+
+
 /**
  * What the Mac's sidebar knows beyond its tree. `rows` none: the Mac has no
  * personal order. `pins` none: the Mac has no sidebar layout (the legacy pin
@@ -12698,131 +12841,6 @@ public func FfiConverterTypeFeedInsertGroup_lift(_ buf: RustBuffer) throws -> Fe
 #endif
 public func FfiConverterTypeFeedInsertGroup_lower(_ value: FeedInsertGroup) -> RustBuffer {
     return FfiConverterTypeFeedInsertGroup.lower(value)
-}
-
-
-/**
- * One row order turned into another by moving a few rows.
- */
-public struct FeedMovePlan: Equatable, Hashable {
-    public var removed: [String]
-    /**
-     * From the last row to the first: each step's `before` row is already in its place.
-     */
-    public var steps: [FeedMoveStep]
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(removed: [String], 
-        /**
-         * From the last row to the first: each step's `before` row is already in its place.
-         */steps: [FeedMoveStep]) {
-        self.removed = removed
-        self.steps = steps
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension FeedMovePlan: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeFeedMovePlan: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeedMovePlan {
-        return
-            try FeedMovePlan(
-                removed: FfiConverterSequenceString.read(from: &buf), 
-                steps: FfiConverterSequenceTypeFeedMoveStep.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: FeedMovePlan, into buf: inout [UInt8]) {
-        FfiConverterSequenceString.write(value.removed, into: &buf)
-        FfiConverterSequenceTypeFeedMoveStep.write(value.steps, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeFeedMovePlan_lift(_ buf: RustBuffer) throws -> FeedMovePlan {
-    return try FfiConverterTypeFeedMovePlan.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeFeedMovePlan_lower(_ value: FeedMovePlan) -> RustBuffer {
-    return FfiConverterTypeFeedMovePlan.lower(value)
-}
-
-
-/**
- * One step of a move edit: put `id` before `before` (none: after the last
- * row). `moved`: a shown row moving; else a new row.
- */
-public struct FeedMoveStep: Equatable, Hashable {
-    public var id: String
-    public var before: String?
-    public var moved: Bool
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(id: String, before: String?, moved: Bool) {
-        self.id = id
-        self.before = before
-        self.moved = moved
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension FeedMoveStep: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeFeedMoveStep: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FeedMoveStep {
-        return
-            try FeedMoveStep(
-                id: FfiConverterString.read(from: &buf), 
-                before: FfiConverterOptionString.read(from: &buf), 
-                moved: FfiConverterBool.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: FeedMoveStep, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.id, into: &buf)
-        FfiConverterOptionString.write(value.before, into: &buf)
-        FfiConverterBool.write(value.moved, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeFeedMoveStep_lift(_ buf: RustBuffer) throws -> FeedMoveStep {
-    return try FfiConverterTypeFeedMoveStep.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeFeedMoveStep_lower(_ value: FeedMoveStep) -> RustBuffer {
-    return FfiConverterTypeFeedMoveStep.lower(value)
 }
 
 
@@ -15927,6 +15945,388 @@ public func FfiConverterTypeShareAsk_lower(_ value: ShareAsk) -> RustBuffer {
 
 
 /**
+ * A terminal grid in cells.
+ */
+public struct SizingGrid: Equatable, Hashable {
+    public var cols: UInt32
+    public var rows: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(cols: UInt32, rows: UInt32) {
+        self.cols = cols
+        self.rows = rows
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SizingGrid: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSizingGrid: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SizingGrid {
+        return
+            try SizingGrid(
+                cols: FfiConverterUInt32.read(from: &buf), 
+                rows: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SizingGrid, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.cols, into: &buf)
+        FfiConverterUInt32.write(value.rows, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSizingGrid_lift(_ buf: RustBuffer) throws -> SizingGrid {
+    return try FfiConverterTypeSizingGrid.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSizingGrid_lower(_ value: SizingGrid) -> RustBuffer {
+    return FfiConverterTypeSizingGrid.lower(value)
+}
+
+
+/**
+ * One Priority Order row.
+ */
+public struct SizingOrderRow: Equatable, Hashable {
+    public var token: String
+    public var title: String
+    public var symbol: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(token: String, title: String, symbol: String) {
+        self.token = token
+        self.title = title
+        self.symbol = symbol
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SizingOrderRow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSizingOrderRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SizingOrderRow {
+        return
+            try SizingOrderRow(
+                token: FfiConverterString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                symbol: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SizingOrderRow, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.token, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.symbol, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSizingOrderRow_lift(_ buf: RustBuffer) throws -> SizingOrderRow {
+    return try FfiConverterTypeSizingOrderRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSizingOrderRow_lower(_ value: SizingOrderRow) -> RustBuffer {
+    return FfiConverterTypeSizingOrderRow.lower(value)
+}
+
+
+/**
+ * One attached view of a terminal, as the Mac's daemon publishes it.
+ */
+public struct SizingParticipant: Equatable, Hashable {
+    public var id: String
+    public var deviceKind: String
+    public var deviceName: String?
+    public var displayName: String?
+    public var deviceId: String?
+    /**
+     * The size this viewer asks for; none while its terminal is off screen.
+     */
+    public var viewport: SizingGrid?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, deviceKind: String, deviceName: String?, displayName: String?, deviceId: String?, 
+        /**
+         * The size this viewer asks for; none while its terminal is off screen.
+         */viewport: SizingGrid?) {
+        self.id = id
+        self.deviceKind = deviceKind
+        self.deviceName = deviceName
+        self.displayName = displayName
+        self.deviceId = deviceId
+        self.viewport = viewport
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SizingParticipant: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSizingParticipant: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SizingParticipant {
+        return
+            try SizingParticipant(
+                id: FfiConverterString.read(from: &buf), 
+                deviceKind: FfiConverterString.read(from: &buf), 
+                deviceName: FfiConverterOptionString.read(from: &buf), 
+                displayName: FfiConverterOptionString.read(from: &buf), 
+                deviceId: FfiConverterOptionString.read(from: &buf), 
+                viewport: FfiConverterOptionTypeSizingGrid.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SizingParticipant, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.deviceKind, into: &buf)
+        FfiConverterOptionString.write(value.deviceName, into: &buf)
+        FfiConverterOptionString.write(value.displayName, into: &buf)
+        FfiConverterOptionString.write(value.deviceId, into: &buf)
+        FfiConverterOptionTypeSizingGrid.write(value.viewport, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSizingParticipant_lift(_ buf: RustBuffer) throws -> SizingParticipant {
+    return try FfiConverterTypeSizingParticipant.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSizingParticipant_lower(_ value: SizingParticipant) -> RustBuffer {
+    return FfiConverterTypeSizingParticipant.lower(value)
+}
+
+
+/**
+ * One Connected Devices row.
+ */
+public struct SizingRow: Equatable, Hashable {
+    public var id: String
+    public var title: String
+    /**
+     * `120×39`, or "Not showing it".
+     */
+    public var detail: String
+    public var setsSize: Bool
+    /**
+     * An SF Symbol name.
+     */
+    public var symbol: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, title: String, 
+        /**
+         * `120×39`, or "Not showing it".
+         */detail: String, setsSize: Bool, 
+        /**
+         * An SF Symbol name.
+         */symbol: String) {
+        self.id = id
+        self.title = title
+        self.detail = detail
+        self.setsSize = setsSize
+        self.symbol = symbol
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SizingRow: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSizingRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SizingRow {
+        return
+            try SizingRow(
+                id: FfiConverterString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                detail: FfiConverterString.read(from: &buf), 
+                setsSize: FfiConverterBool.read(from: &buf), 
+                symbol: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SizingRow, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.detail, into: &buf)
+        FfiConverterBool.write(value.setsSize, into: &buf)
+        FfiConverterString.write(value.symbol, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSizingRow_lift(_ buf: RustBuffer) throws -> SizingRow {
+    return try FfiConverterTypeSizingRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSizingRow_lower(_ value: SizingRow) -> RustBuffer {
+    return FfiConverterTypeSizingRow.lower(value)
+}
+
+
+/**
+ * What the view is drawn from: the daemon's size state (when there is one)
+ * and who this phone and this Mac are.
+ */
+public struct SizingViewInput: Equatable, Hashable {
+    /**
+     * False while the daemon has published no size state: no rows, no reason.
+     */
+    public var hasState: Bool
+    /**
+     * The participants that set a dimension.
+     */
+    public var owners: [String]
+    public var participants: [SizingParticipant]
+    /**
+     * This phone's participant id on the terminal.
+     */
+    public var selfParticipant: String?
+    /**
+     * The participant ids of the Mac the phone is connected to.
+     */
+    public var macParticipants: [String]
+    /**
+     * This phone's device id.
+     */
+    public var thisDeviceId: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * False while the daemon has published no size state: no rows, no reason.
+         */hasState: Bool, 
+        /**
+         * The participants that set a dimension.
+         */owners: [String], participants: [SizingParticipant], 
+        /**
+         * This phone's participant id on the terminal.
+         */selfParticipant: String?, 
+        /**
+         * The participant ids of the Mac the phone is connected to.
+         */macParticipants: [String], 
+        /**
+         * This phone's device id.
+         */thisDeviceId: String?) {
+        self.hasState = hasState
+        self.owners = owners
+        self.participants = participants
+        self.selfParticipant = selfParticipant
+        self.macParticipants = macParticipants
+        self.thisDeviceId = thisDeviceId
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SizingViewInput: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSizingViewInput: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SizingViewInput {
+        return
+            try SizingViewInput(
+                hasState: FfiConverterBool.read(from: &buf), 
+                owners: FfiConverterSequenceString.read(from: &buf), 
+                participants: FfiConverterSequenceTypeSizingParticipant.read(from: &buf), 
+                selfParticipant: FfiConverterOptionString.read(from: &buf), 
+                macParticipants: FfiConverterSequenceString.read(from: &buf), 
+                thisDeviceId: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SizingViewInput, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.hasState, into: &buf)
+        FfiConverterSequenceString.write(value.owners, into: &buf)
+        FfiConverterSequenceTypeSizingParticipant.write(value.participants, into: &buf)
+        FfiConverterOptionString.write(value.selfParticipant, into: &buf)
+        FfiConverterSequenceString.write(value.macParticipants, into: &buf)
+        FfiConverterOptionString.write(value.thisDeviceId, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSizingViewInput_lift(_ buf: RustBuffer) throws -> SizingViewInput {
+    return try FfiConverterTypeSizingViewInput.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSizingViewInput_lower(_ value: SizingViewInput) -> RustBuffer {
+    return FfiConverterTypeSizingViewInput.lower(value)
+}
+
+
+/**
  * One card. Hashes are lowercase sha256 hex, the name a blob is saved under.
  */
 public struct TabsRow: Equatable, Hashable {
@@ -16814,6 +17214,167 @@ public func FfiConverterTypeTerminalFitDecision_lift(_ buf: RustBuffer) throws -
 #endif
 public func FfiConverterTypeTerminalFitDecision_lower(_ value: TerminalFitDecision) -> RustBuffer {
     return FfiConverterTypeTerminalFitDecision.lower(value)
+}
+
+
+/**
+ * A terminal page's states. Times are milliseconds since the state began,
+ * on one monotonic clock Swift picks.
+ */
+public struct TerminalStreamFacts: Equatable, Hashable {
+    /**
+     * The page is on screen, settled and taking input.
+     */
+    public var pageShown: Bool
+    /**
+     * The app is in the foreground.
+     */
+    public var appActive: Bool
+    /**
+     * Since the page left the screen (`None` while it is shown).
+     */
+    public var offScreenMs: UInt64?
+    /**
+     * Since the app left the foreground (`None` while it is active).
+     */
+    public var backgroundMs: UInt64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The page is on screen, settled and taking input.
+         */pageShown: Bool, 
+        /**
+         * The app is in the foreground.
+         */appActive: Bool, 
+        /**
+         * Since the page left the screen (`None` while it is shown).
+         */offScreenMs: UInt64?, 
+        /**
+         * Since the app left the foreground (`None` while it is active).
+         */backgroundMs: UInt64?) {
+        self.pageShown = pageShown
+        self.appActive = appActive
+        self.offScreenMs = offScreenMs
+        self.backgroundMs = backgroundMs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TerminalStreamFacts: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTerminalStreamFacts: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalStreamFacts {
+        return
+            try TerminalStreamFacts(
+                pageShown: FfiConverterBool.read(from: &buf), 
+                appActive: FfiConverterBool.read(from: &buf), 
+                offScreenMs: FfiConverterOptionUInt64.read(from: &buf), 
+                backgroundMs: FfiConverterOptionUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TerminalStreamFacts, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.pageShown, into: &buf)
+        FfiConverterBool.write(value.appActive, into: &buf)
+        FfiConverterOptionUInt64.write(value.offScreenMs, into: &buf)
+        FfiConverterOptionUInt64.write(value.backgroundMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalStreamFacts_lift(_ buf: RustBuffer) throws -> TerminalStreamFacts {
+    return try FfiConverterTypeTerminalStreamFacts.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalStreamFacts_lower(_ value: TerminalStreamFacts) -> RustBuffer {
+    return FfiConverterTypeTerminalStreamFacts.lower(value)
+}
+
+
+/**
+ * What the session does now, and when to ask again.
+ */
+public struct TerminalStreamPlan: Equatable, Hashable {
+    /**
+     * Keep (or open) the output stream; false: close it, keep the cache.
+     */
+    public var stream: Bool
+    /**
+     * Ask again this many milliseconds from now, with no new state
+     * (`None`: nothing changes until a state does).
+     */
+    public var recheckInMs: UInt64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Keep (or open) the output stream; false: close it, keep the cache.
+         */stream: Bool, 
+        /**
+         * Ask again this many milliseconds from now, with no new state
+         * (`None`: nothing changes until a state does).
+         */recheckInMs: UInt64?) {
+        self.stream = stream
+        self.recheckInMs = recheckInMs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TerminalStreamPlan: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTerminalStreamPlan: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalStreamPlan {
+        return
+            try TerminalStreamPlan(
+                stream: FfiConverterBool.read(from: &buf), 
+                recheckInMs: FfiConverterOptionUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TerminalStreamPlan, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.stream, into: &buf)
+        FfiConverterOptionUInt64.write(value.recheckInMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalStreamPlan_lift(_ buf: RustBuffer) throws -> TerminalStreamPlan {
+    return try FfiConverterTypeTerminalStreamPlan.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalStreamPlan_lower(_ value: TerminalStreamPlan) -> RustBuffer {
+    return FfiConverterTypeTerminalStreamPlan.lower(value)
 }
 
 
@@ -24724,30 +25285,6 @@ fileprivate struct FfiConverterOptionTypeFeedInsertEdit: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterOptionTypeFeedMovePlan: FfiConverterRustBuffer {
-    typealias SwiftType = FeedMovePlan?
-
-    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-        guard let value = value else {
-            writeInt(&buf, Int8(0))
-            return
-        }
-        writeInt(&buf, Int8(1))
-        FfiConverterTypeFeedMovePlan.write(value, into: &buf)
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-        switch try readInt(&buf) as Int8 {
-        case 0: return nil
-        case 1: return try FfiConverterTypeFeedMovePlan.read(from: &buf)
-        default: throw UniffiInternalError.unexpectedOptionalTag
-        }
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 fileprivate struct FfiConverterOptionTypeLastPlaceAnchor: FfiConverterRustBuffer {
     typealias SwiftType = LastPlaceAnchor?
 
@@ -24932,6 +25469,30 @@ fileprivate struct FfiConverterOptionTypeRelayCall: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeRelayCall.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeSizingGrid: FfiConverterRustBuffer {
+    typealias SwiftType = SizingGrid?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeSizingGrid.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeSizingGrid.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -25847,31 +26408,6 @@ fileprivate struct FfiConverterSequenceTypeFeedInsertGroup: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterSequenceTypeFeedMoveStep: FfiConverterRustBuffer {
-    typealias SwiftType = [FeedMoveStep]
-
-    public static func write(_ value: [FeedMoveStep], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterTypeFeedMoveStep.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FeedMoveStep] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [FeedMoveStep]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeFeedMoveStep.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 fileprivate struct FfiConverterSequenceTypeFeedStackItem: FfiConverterRustBuffer {
     typealias SwiftType = [FeedStackItem]
 
@@ -26264,6 +26800,81 @@ fileprivate struct FfiConverterSequenceTypeRowLayoutKey: FfiConverterRustBuffer 
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeRowLayoutKey.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeSizingOrderRow: FfiConverterRustBuffer {
+    typealias SwiftType = [SizingOrderRow]
+
+    public static func write(_ value: [SizingOrderRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSizingOrderRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SizingOrderRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SizingOrderRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSizingOrderRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeSizingParticipant: FfiConverterRustBuffer {
+    typealias SwiftType = [SizingParticipant]
+
+    public static func write(_ value: [SizingParticipant], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSizingParticipant.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SizingParticipant] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SizingParticipant]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSizingParticipant.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeSizingRow: FfiConverterRustBuffer {
+    typealias SwiftType = [SizingRow]
+
+    public static func write(_ value: [SizingRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSizingRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SizingRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SizingRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSizingRow.read(from: &buf))
         }
         return seq
     }
@@ -27389,33 +28000,6 @@ public func cmuxLinkParse(url: String) -> ParsedCmuxLink?  {
 })
 }
 /**
- * The edit that moves `movers` (an ask that was answered leaves the pinned
- * group for its place in time, one that opened again goes back), with
- * inserts and removals beside them; none when any other row changes place
- * too (a re-sort), or when no mover or more than `limit` move at once.
- */
-public func feedMoveEdit(old: [String], new: [String], movers: [String], limit: UInt32) -> FeedMovePlan?  {
-    return try!  FfiConverterOptionTypeFeedMovePlan.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_feed_move_edit(
-        FfiConverterSequenceString.lower(old),
-        FfiConverterSequenceString.lower(new),
-        FfiConverterSequenceString.lower(movers),
-        FfiConverterUInt32.lower(limit),$0
-    )
-})
-}
-/**
- * The steps applied to `old` (what the list does to its snapshot).
- */
-public func feedMoveEditApplied(edit: FeedMovePlan, old: [String]) -> [String]  {
-    return try!  FfiConverterSequenceString.lift(try! rustCall() {
-    uniffi_cmux_mobile_link_ffi_fn_func_feed_move_edit_applied(
-        FfiConverterTypeFeedMovePlan_lower(edit),
-        FfiConverterSequenceString.lower(old),$0
-    )
-})
-}
-/**
  * The edit when the rows both orders keep stay in the same order (a live
  * event, a done swipe); none when they do not (a re-sort), so the list
  * rebuilds the section instead.
@@ -27841,7 +28425,7 @@ public func paneFilterDecode(saved: String) -> PaneFilter  {
 }
 /**
  * The overview's filter until the person picks another: agent sessions and
- * terminals, browsers behind their toggle.
+ * terminals with browsers shown.
  */
 public func paneFilterDefault() -> PaneFilter  {
     return try!  FfiConverterTypePaneFilter_lift(try! rustCall() {
@@ -28144,6 +28728,139 @@ public func terminalZoomToggle(grid: TerminalZoomGeometry, zoom: TerminalZoomSta
         FfiConverterTypeTerminalZoomState_lower(zoom),
         FfiConverterDouble.lower(focusX),
         FfiConverterDouble.lower(focusY),$0
+    )
+})
+}
+/**
+ * The priority-order token of a device id.
+ */
+public func hostSizeDeviceToken(deviceId: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_host_size_device_token(
+        FfiConverterString.lower(deviceId),$0
+    )
+})
+}
+/**
+ * The most tokens a stored priority order keeps.
+ */
+public func hostSizeMaxOrder() -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_host_size_max_order($0
+    )
+})
+}
+/**
+ * The device id a token names; none for the Mac token or a malformed one.
+ */
+public func hostSizeTokenDeviceId(token: String) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_host_size_token_device_id(
+        FfiConverterString.lower(token),$0
+    )
+})
+}
+/**
+ * A token the daemon accepts: `mac`, or `device:` and 1 to 128 bytes of
+ * `[A-Za-z0-9_.:-]`.
+ */
+public func hostSizeTokenValid(token: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_host_size_token_valid(
+        FfiConverterString.lower(token),$0
+    )
+})
+}
+/**
+ * `120×40`.
+ */
+public func terminalSizingGridLabel(grid: SizingGrid) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_sizing_grid_label(
+        FfiConverterTypeSizingGrid_lower(grid),$0
+    )
+})
+}
+/**
+ * A desktop viewer: a Mac, a cmux-tui frontend, or the desktop app on Linux
+ * or Windows.
+ */
+public func terminalSizingIsDesktop(deviceKind: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_sizing_is_desktop(
+        FfiConverterString.lower(deviceKind),$0
+    )
+})
+}
+/**
+ * The priority list to show: the stored order first, then every viewer not
+ * in it (this Mac and this iPhone first), so a reorder ranks every device in
+ * sight. Stored tokens of absent devices keep their slots; invalid and
+ * repeated tokens are dropped and the list never passes [`MAX_ORDER`].
+ */
+public func terminalSizingOrderRows(input: SizingViewInput, order: [String]) -> [SizingOrderRow]  {
+    return try!  FfiConverterSequenceTypeSizingOrderRow.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_sizing_order_rows(
+        FfiConverterTypeSizingViewInput_lower(input),
+        FfiConverterSequenceString.lower(order),$0
+    )
+})
+}
+/**
+ * Why the grid has its size. Swift formats the owning viewers' names with
+ * the system list formatter before passing them here.
+ */
+public func terminalSizingReason(reason: String, namedOwners: String?) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_sizing_reason(
+        FfiConverterString.lower(reason),
+        FfiConverterOptionString.lower(namedOwners),$0
+    )
+})
+}
+/**
+ * The order after moving the rows at `from` to before `to` (SwiftUI's
+ * `onMove`). Out-of-range indices are ignored, never a crash.
+ */
+public func terminalSizingReordered(tokens: [String], from: [UInt32], to: UInt32) -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_sizing_reordered(
+        FfiConverterSequenceString.lower(tokens),
+        FfiConverterSequenceUInt32.lower(from),
+        FfiConverterUInt32.lower(to),$0
+    )
+})
+}
+/**
+ * The Connected Devices rows: every viewer, the size it asks for and
+ * whether it sets the grid. None without a size state.
+ */
+public func terminalSizingRows(input: SizingViewInput) -> [SizingRow]  {
+    return try!  FfiConverterSequenceTypeSizingRow.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_sizing_rows(
+        FfiConverterTypeSizingViewInput_lower(input),$0
+    )
+})
+}
+/**
+ * The name of a viewer as the phone shows it: "This Mac", "This iPhone",
+ * its device or display name, or what kind of device it is.
+ */
+public func terminalSizingTitle(input: SizingViewInput, participant: SizingParticipant) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_sizing_title(
+        FfiConverterTypeSizingViewInput_lower(input),
+        FfiConverterTypeSizingParticipant_lower(participant),$0
+    )
+})
+}
+/**
+ * Whether the page's output stream stays open now (see the module docs).
+ */
+public func terminalStreamPlan(facts: TerminalStreamFacts) -> TerminalStreamPlan  {
+    return try!  FfiConverterTypeTerminalStreamPlan_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_stream_plan(
+        FfiConverterTypeTerminalStreamFacts_lower(facts),$0
     )
 })
 }
@@ -28787,12 +29504,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_func_cmux_link_parse() != 54420) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_feed_move_edit() != 55354) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_feed_move_edit_applied() != 40757) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_feed_snapshot_edit() != 17619) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -28901,7 +29612,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_func_pane_filter_decode() != 25789) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_func_pane_filter_default() != 6491) {
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_pane_filter_default() != 37152) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_pane_filter_encode() != 63147) {
@@ -28974,6 +29685,42 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_zoom_toggle() != 6399) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_host_size_device_token() != 24714) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_host_size_max_order() != 63656) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_host_size_token_device_id() != 4104) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_host_size_token_valid() != 59424) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_sizing_grid_label() != 8414) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_sizing_is_desktop() != 63805) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_sizing_order_rows() != 36552) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_sizing_reason() != 13155) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_sizing_reordered() != 17482) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_sizing_rows() != 49057) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_sizing_title() != 35658) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_stream_plan() != 31789) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_vault_scope() != 16234) {
@@ -29882,6 +30629,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_groupeditledger_sent() != 47637) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_zstdstreamdecoder_decode() != 4528) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_channelwritewatch_new() != 60331) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -29943,6 +30693,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_groupeditledger_new() != 12374) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_constructor_zstdstreamdecoder_new() != 58347) {
         return InitializationResult.apiChecksumMismatch
     }
 

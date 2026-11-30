@@ -454,7 +454,7 @@ fn a_skill_for_a_server_the_chat_lacks_is_not_listed() {
     for gone in ["cmux-computer-use", "cmux-sudo"] {
         assert!(!fit.join("skills").join(gone).exists(), "{gone} is listed");
     }
-    for kept in ["cmux-browser", "cmux-chat", "acpmux", "cmux-live"] {
+    for kept in ["cmux-browser", "cmux-chat", "agents", "cmux-live"] {
         assert!(fit.join("skills").join(kept).join("SKILL.md").is_file(), "{kept} is gone");
     }
     assert!(!fit.join("hooks/hooks.json").exists());
@@ -1260,7 +1260,10 @@ async fn one_start_asks_codex_once_off_the_runtime_for_everything_it_reads() {
     codex_answers(root.path(), Some("/opt/x"));
     let answer = super::CodexAnswer::default();
     super::warm_codex_answer(&work, &argv, &env, &answer).await;
-    assert!(matches!(answer.get(), Some(crate::codex_cmux_entry::CmuxEntry::Stdio { .. })));
+    assert!(matches!(
+        answer.get().map(|a| &a.entry),
+        Some(crate::codex_cmux_entry::CmuxEntry::Stdio { .. })
+    ));
     super::warm_codex_answer(&work, &argv, &env, &answer).await;
     let launch = super::CodexLaunch { cwd: &work, argv: &argv, answer: Some(&answer) };
     let tools = super::AgentTools::default();

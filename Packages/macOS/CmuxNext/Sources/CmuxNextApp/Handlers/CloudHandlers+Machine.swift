@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextAccounts
 import CmuxNextActions
 import CmuxNextCloud
 import CmuxNextCloudUI
@@ -86,7 +87,7 @@ extension CloudHandlers {
             // daemon); a machine without API exec refuses it. A person's run types it into a new tab.
             if origin(of: invocation) != .user {
                 // Typing into a tab gives a CLI or agent nothing to read: refuse instead.
-                guard session.machine.allows(.exec) else { throw ActionFailure(message: CloudStrings.execUnavailable(session.machineID)) }
+                guard session.allows(.exec) else { throw ActionFailure(message: CloudStrings.execUnavailable(session.machineID)) }
                 return result("exec on Cloud machine", context) {
                     let ran = try await cloud.machineAPI.exec(session.machineID, command: command, timeoutMs: execTimeoutMs)
                     return ["machine_id": .string(session.machineID), "exit_code": .int(ran.exitCode),
@@ -226,12 +227,12 @@ extension CloudHandlers {
             CloudPresenter.copy("http://\(address):\(port)")
         }
         bind("cloudCopyLink", registry, reason: reason) { invocation in
-            let session = try machine(invocation, context), port = try rules.port(invocation); guard session.machine.allows(.ports) else { throw operationUnavailable }
+            let session = try machine(invocation, context), port = try rules.port(invocation); guard session.allows(.ports) else { throw operationUnavailable }
             let names = CloudPortNames(session, port: port)
             run("copy machine link", context) { CloudPresenter.copy(try await previewShareLink(cloud.previewAPI, machine: session.machineID, port: port, names: names).url) }
         }
         bind("cloudResizeMachine", registry, reason: reason) { invocation in
-            let session = try machine(invocation, context); guard session.machine.allows(.sizing) else { throw operationUnavailable }
+            let session = try machine(invocation, context); guard session.allows(.sizing) else { throw operationUnavailable }
             // A menu or palette run with neither still asks for the size, as when --size was required.
             if invocation["size"] == nil, invocation["disk"] == nil, origin(of: invocation) == .user,
                registry.ask("cloudResizeMachine", invocation, ActionArgumentAsk(argument: "size")) { return }
@@ -249,7 +250,7 @@ extension CloudHandlers {
         // `cloud apply-machine-config --target machine:<id> [--machine-config FILE]` (CloudMachineConfig):
         // uploads FILE, or reapplies the --repo checkout's `.cmux/machine.toml` or the last upload.
         bind("cloudApplyMachineConfig", registry, reason: reason) { invocation in
-            let session = try machine(invocation, context); guard session.machine.allows(.exec) else { throw operationUnavailable }
+            let session = try machine(invocation, context); guard session.allows(.exec) else { throw operationUnavailable }
             // A bare `--machine-config` (no value) arrives as `true`: refused, never the automatic source instead.
             let path = try rules.arg("applyMachineConfig", invocation, extra: ["home": NSHomeDirectory()]) as? String
             let work = context.services.work, machineID = session.machineID
@@ -267,8 +268,10 @@ extension CloudHandlers {
         }
         // Not only for Cloud: an own machine needs no sign-in (deliverSecrets checks it for a Cloud machine).
         bind("cloudDeliverSecrets", registry, reason: { nil }) { invocation in try deliverSecrets(invocation, context) }
+        // One chat only, in acpmux's memory (CloudHandlers+ChatSecrets); no sign-in, this Mac's own daemon.
+        bind("agentPane.deliverSecrets", registry, reason: { nil }) { invocation in try deliverSecretsToChat(invocation, context) }
         bind("palette.cloud.status", registry, reason: reason) { invocation in
-            let session = try machine(invocation, context); guard session.machine.allows(.stats) else { throw operationUnavailable }
+            let session = try machine(invocation, context); guard session.allows(.stats) else { throw operationUnavailable }
             answer("machine status", invocation, context) {
                 // Stats are a separate provider read, while idle-pause diagnostics
                 // live on the VM record. Fetch both so a status action observes a
@@ -302,7 +305,7 @@ extension CloudHandlers {
             }
         }
         bind("palette.cloud.tools", registry, reason: reason) { invocation in
-            let session = try machine(invocation, context); guard session.machine.allows(.exec) else { throw operationUnavailable }
+            let session = try machine(invocation, context); guard session.allows(.exec) else { throw operationUnavailable }
             answer("machine tools", invocation, context) {
                 let probe = rules.ask("cloud_handler_constants", [:])?["toolsProbe"] as? String ?? ""
                 let result = try await cloud.machineAPI.exec(session.machineID, command: probe)
@@ -320,7 +323,7 @@ extension CloudHandlers {
             }
         }
         bind("palette.cloud.snapshot", registry, reason: reason) { invocation in
-            let session = try machine(invocation, context); guard session.machine.allows(.snapshot) else { throw operationUnavailable }
+            let session = try machine(invocation, context); guard session.allows(.snapshot) else { throw operationUnavailable }
             change("snapshot machine", "palette.cloud.snapshot", invocation, registry, context, sheet: true, pending: ["machine_id": .string(session.machineID)]) { allow in
                 let snapshot = try await cloud.machineChange("cloud.snapshot.create", ["machine": .string(session.machineID)], answers: "snapshot", allow: allow) ?? ""
                 return CloudAnswer(title: CloudStrings.snapshotTitle, text: CloudStrings.snapshotBody(snapshot),
@@ -338,7 +341,7 @@ extension CloudHandlers {
         }
         // `cmux vm promote-template`: a snapshot named `template-<first 12 of the id>-<unix seconds>` that Restore starts machines from.
         bind("palette.cloud.promoteTemplate", registry, reason: reason) { invocation in
-            let session = try machine(invocation, context); guard session.machine.allows(.snapshot) else { throw operationUnavailable }
+            let session = try machine(invocation, context); guard session.allows(.snapshot) else { throw operationUnavailable }
             change("promote machine to template", "palette.cloud.promoteTemplate", invocation, registry, context, sheet: true, pending: ["machine_id": .string(session.machineID)]) { allow in
                 let name = rules.ask("cloud_handler_template_name", ["machineId": session.machineID, "unix": Int(Date().timeIntervalSince1970)])?["name"] as? String
                 var args: [String: JSONValue] = ["machine": .string(session.machineID)]
@@ -357,7 +360,7 @@ extension CloudHandlers {
             }
         }
         bind("palette.cloud.fork", registry, reason: reason) { invocation in // A snapshot, then a machine from it (restored once it is ready), so it needs both ops, not `.fork`.
-            let session = try machine(invocation, context); guard session.machine.allows(.snapshot), session.machine.allows(.restore) else { throw operationUnavailable }; change("fork machine", "palette.cloud.fork", invocation, registry, context, pending: ["source_machine_id": .string(session.machineID)]) { allow in
+            let session = try machine(invocation, context); guard session.allows(.snapshot), session.allows(.restore) else { throw operationUnavailable }; change("fork machine", "palette.cloud.fork", invocation, registry, context, pending: ["source_machine_id": .string(session.machineID)]) { allow in
                 let snapshot = try await cloud.machineChange("cloud.snapshot.create", ["machine": .string(session.machineID)], answers: "snapshot", allow: allow) ?? ""; let forked = try await cloud.machineChange("cloud.snapshot.restore", ["snapshot": .string(snapshot)], answers: "machine", allow: { true }) ?? ""
                 await cloud.refresh(); return CloudAnswer(title: "", text: "", fields: machineFields(forked, ["source_machine_id": .string(session.machineID), "snapshot_id": .string(snapshot)])) }
         }
@@ -448,12 +451,7 @@ extension CloudHandlers {
     static func deliverSecrets(_ invocation: ActionInvocation, _ context: AppActionContext) throws {
         // The arguments first. A bare `--repo` (no value) arrives as `true`: refuse it, never deliver the global
         // values instead.
-        if invocation["repo"] != nil, invocation["repo"]?.stringValue == nil { throw ActionFailure(message: CloudStrings.secretRepoInvalid("--repo")) }
-        let repo = try invocation["repo"]?.stringValue.map { text in
-            guard let scope = CloudMachineSecrets.repoScope(text) else { throw ActionFailure(message: CloudStrings.secretRepoInvalid(text)) }
-            return scope
-        }
-        let names = try secretNames(invocation)
+        let repo = try KeychainSecrets().repo(invocation), names = try KeychainSecrets().names(invocation)
         // An own machine (an SSH machine or an acpmux peer) over ssh, with the names the person gives
         // (CloudHandlers+OwnMachineSecrets).
         if let target = invocation.target, target.kind == .machine, !isCloudMachine(target.id, context) {
@@ -465,7 +463,7 @@ extension CloudHandlers {
             throw ActionFailure(message: reason)
         }
         let cloud = context.services.cloud, work = context.services.work, session = try machine(invocation, context)
-        guard session.machine.allows(.exec) else { throw operationUnavailable }
+        guard session.allows(.exec) else { throw operationUnavailable }
         let machineID = session.machineID, home = FileManager.default.homeDirectoryForCurrentUser
         let ledgerURL = cloud.paths.root.appendingPathComponent("secret-ledger.json")
         // One delivery per machine at a time (plan, delivery and ledger together): an older run that
@@ -507,7 +505,7 @@ extension CloudHandlers {
                 answer["status"] = .string("unchanged")
                 return answer
             }
-            let values = try await keychainValues(items)
+            let values = try await KeychainSecrets().values(items)
             // Sealed on this Mac to the machine's daemon key and opened only there (`cmux carrier secrets`):
             // no value crosses the platform, a file API, a terminal or a log.
             let delivered = try await cloud.machineAPI.deliverSealedSecrets(machineID, values: values)
@@ -538,15 +536,15 @@ extension CloudHandlers {
             defaultValue: "This action is unavailable for this Cloud machine.", bundle: .module.inAppLanguage))
     }
 
-    /// A machine change (resize, snapshot, template, restore, fork): an agent's or a script's restore or fork waits for the person's Allow (``CloudChangeRuns``), Don't Allow a refusal, its other changes (``CloudChangeRequest/unasked``) run at once and toast; a person's own run goes as before, `sheet` showing its answer.
+    /// A machine change (resize, snapshot, template, restore, fork): an agent's or a script's restore or fork waits for the person's Allow (``CloudChangeRuns``), Don't Allow a refusal, its other changes run at once (``CloudChangeRuns/gate(_:)``, Rust's rule) with no toast, only a log line; a person's own run goes as before, `sheet` showing its answer.
     static func change(_ label: String, _ id: ActionID, _ invocation: ActionInvocation, _ registry: ActionRegistry, _ context: AppActionContext, sheet: Bool = false, pending: [String: ActionResultValue],
                        ask: CloudChangeRuns.Ask? = nil, _ work: @escaping @MainActor (_ allow: @escaping @MainActor () async -> Bool) async throws -> CloudAnswer) {
         let wait = sheet ? snapshotAnswerWait : machineAnswerWait, allow = allows(id, invocation, registry, context)
         if origin(of: invocation) == .user { if sheet { answer(label, invocation, context, pendingAfter: wait, pending: pending) { try await work(allow) } } else { result(label, context, pendingAfter: wait, pending: pending) { try await work(allow).fields } }; return }
-        let key = CloudChangeRuns.key(action: id.rawValue, machine: (try? machine(invocation, context))?.machineID ?? "", arguments: invocation.arguments, caller: invocation.callerAgentSession, account: context.services.cloud.account)
+        let gate = CloudChangeRuns.gate(id.rawValue), key = CloudChangeRuns.key(action: id.rawValue, machine: (try? machine(invocation, context))?.machineID ?? "", arguments: invocation.arguments, caller: invocation.callerAgentSession, account: context.services.cloud.account)
         result(label, context) {
-            do { return try await context.services.cloud.machineChanges.run(key, within: wait, pending: pending, ask: CloudChangeRuns.ask(id.rawValue, ask ?? { allows(id, invocation, registry, context, shown: $0) })) { allow in
-                let answer = try await work(allow); CloudChangeRequest(machine: (try? machine(invocation, context))?.machine.title, arguments: invocation.arguments).noticed(id.rawValue, title: registry.descriptor(for: id)?.title ?? id.rawValue, in: window(context)); return sheet ? answer.fields.merging(["text": .string(answer.text)]) { field, _ in field } : answer.fields } } catch CloudMachineCreateFlow.Failure.declined { throw ActionFailure(message: CloudChangeRequest.declined) }
+            do { return try await context.services.cloud.machineChanges.run(key, within: wait, pending: pending, ask: CloudChangeRuns.ask(asks: gate.asks, ask ?? { allows(id, invocation, registry, context, shown: $0) })) { allow in
+                let answer = try await work(allow); CloudChangeRequest(machine: (try? machine(invocation, context))?.machine.title, arguments: invocation.arguments).noticed(id.rawValue, title: registry.descriptor(for: id)?.title ?? id.rawValue, toast: gate.toast, in: window(context)) { context.services.cloud.logger.notice("cloud change: \($0, privacy: .public)") }; return sheet ? answer.fields.merging(["text": .string(answer.text)]) { field, _ in field } : answer.fields } } catch CloudMachineCreateFlow.Failure.declined { throw ActionFailure(message: CloudChangeRequest.declined) }
         }
     }
 

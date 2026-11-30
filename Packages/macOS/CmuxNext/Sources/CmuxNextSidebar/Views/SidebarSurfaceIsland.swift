@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextDesign
 
 /// The update surfaces the What's New design draws in React (cx-urd.61.2): the staged
 /// update's highlights in the card's hover popover, the "cmux Updated!" card after an update,
@@ -53,6 +54,9 @@ public protocol SidebarSurfaceIsland: AnyObject {
     var onDrag: ((SidebarCardDrag) -> Void)? { get set }
     /// Tells the page where the card rests and how far it may be dragged.
     func setPlace(_ place: SidebarCardPlace)
+    /// A picture of the page as it draws now, clear areas kept clear, at its view's size; nil when there is none.
+    /// The Updated card keeps it for the next launch's first frame (``SidebarUpdatedCardPicture``).
+    func picture() async -> CGImage?
 }
 
 extension SidebarSurfaceIsland {
@@ -68,6 +72,8 @@ extension SidebarSurfaceIsland {
         set {}
     }
     public func setPlace(_ place: SidebarCardPlace) {}
+    /// The page view's picture when it can take one (``ClearAreaPicturing``, a page in the App).
+    public func picture() async -> CGImage? { await (view as? any ClearAreaPicturing)?.clearAreaPicture() }
 }
 
 /// Where the sidebar's Updated card rests: at the bottom card slot (its first place), or at the top
@@ -254,7 +260,10 @@ extension SidebarViewComponents {
          "updatedCard": String(updatedCardView.card != nil),
          "updatedPage": String(updatedCardView.island != nil),
          "updatedHeight": String(Double(updatedCardView.height)),
-         "updatedCloseShown": String(updatedCardView.closeShown)]
+         "updatedCloseShown": String(updatedCardView.closeShown),
+         // The native frost under the card's page (Leo 2026-11-27: "there's a glass back that shouldnt be there"):
+         // true while it shows, so a proof reads the glass as a value, not off a video.
+         "updatedGlass": String(!updatedCardView.glass.isHiddenOrHasHiddenAncestor)]
     }
 
     /// Proofs (`debug.update_surfaces`): the Updated card's x while the card shows.

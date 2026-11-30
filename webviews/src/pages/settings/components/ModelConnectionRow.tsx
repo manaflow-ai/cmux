@@ -1,9 +1,11 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Spinner } from "../../../agent-session/acpmux/conversation/icons";
 import { Button } from "../../../ui/Button";
+import { useConnectionQuiet } from "../../../ui/lasting";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator } from "../../../ui/Menu";
 import { useSettingsState, useStore } from "../context";
 import { Switch } from "../editors/ToggleEditor";
+import { Tooltip } from "../../../ui/Tooltip";
 import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
 import { parseAccountRow } from "../../shared/signIn/accountSignIn";
 import { useSettingsSignIn } from "./useSettingsSignIn";
@@ -412,8 +414,14 @@ export function ModelRow({
   checking?: boolean;
   children?: ReactNode;
 }) {
+  // "Connecting…" waits the shared connection bound: a connect that lands under it shows the spinner alone.
+  const connectingSaid = useConnectionQuiet(!!loading && !checking);
   const iconLabel = loading
-    ? t(checking ? "settingsWindow.models.status.checking" : "settingsWindow.models.status.connecting")
+    ? checking
+      ? t("settingsWindow.models.status.checking")
+      : connectingSaid
+        ? t("settingsWindow.models.status.connecting")
+        : undefined
     : warning;
   return (
     <div className="row-main">
@@ -431,15 +439,16 @@ export function ModelRow({
         )}
       </div>
       <div className="row-control">
-        <span
-          className="models-status-slot"
-          data-warning={!loading && warning ? "" : undefined}
-          role={iconLabel ? "img" : undefined}
-          aria-label={iconLabel}
-          title={iconLabel}
-        >
-          {loading ? <Spinner size={16} loading /> : warning ? <Icon name="warning" /> : null}
-        </span>
+        <Tooltip label={iconLabel} disabled={!iconLabel}>
+          <span
+            className="models-status-slot"
+            data-warning={!loading && warning ? "" : undefined}
+            role={iconLabel ? "img" : undefined}
+            aria-label={iconLabel}
+          >
+            {loading ? <Spinner size={16} loading /> : warning ? <Icon name="warning" /> : null}
+          </span>
+        </Tooltip>
         {children}
       </div>
     </div>
