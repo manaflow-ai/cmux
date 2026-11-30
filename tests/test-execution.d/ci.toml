@@ -323,6 +323,10 @@ path = "tests/test_ci_fetch_complexity_base.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_fixit_cargo_dispatch.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_fixit_handoff.py"
 lane = "linux-guard"
 
@@ -331,15 +335,11 @@ path = "tests/test_ci_fixit_lint.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_fast_gate_static_checks.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_fleet_client_fetch.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_sparse_checkout_runs.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_fleet_rust_target_slots.py"
 lane = "linux-guard"
 
 [[test]]
@@ -356,6 +356,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_fleet_rule_lints.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_fleet_rust_target_slots.py"
 lane = "linux-guard"
 
 [[test]]
@@ -622,6 +626,10 @@ path = "tests/test_ci_land_tier_status_post.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_lane_host_heavy_jobs.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_late_placement.py"
 lane = "linux-guard"
 
@@ -771,6 +779,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_no_github_token_polling.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_no_repo_script_before_checkout.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1243,6 +1255,10 @@ path = "tests/test_ci_rust_cache_keeps_runner_bin.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_rust_cache_never_saves_a_linked_target.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_rust_cache_runner_cargo_home.py"
 lane = "linux-guard"
 
@@ -1260,10 +1276,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_rust_workspaces_land_head.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_rust_cache_never_saves_a_linked_target.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1371,6 +1383,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_sparse_checkout_imports.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_sparse_checkout_runs.py"
 lane = "linux-guard"
 
 [[test]]

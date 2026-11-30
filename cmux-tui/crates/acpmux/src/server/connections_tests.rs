@@ -334,7 +334,7 @@ fn a_key_is_added_as_a_reference_and_listed_with_its_provider() {
     assert_eq!(key["signed_in"], true);
     assert_eq!(key["can_check_access"], true);
     assert_eq!(key["serves_cloud"], false);
-    assert_eq!(key["can_serve_cloud"], false);
+    assert_eq!(key["can_serve_cloud"], true);
     let (second, _) = add_key(
         Some(&d.routes),
         &d.home,
@@ -813,14 +813,15 @@ fn older_build_can_add_a_second_key_without_resolving_the_local_only_key() {
 }
 
 #[test]
-fn saved_endpoint_profiles_are_editable_and_local_only() {
+fn saved_endpoint_profiles_serve_cloud_when_https_and_stay_local_on_loopback() {
     let d = dirs();
     let folder = d.home.join("harnesses");
     std::fs::create_dir_all(&folder).unwrap();
     let sources = ProfileSources { user_dir: Some(folder.clone()), ..Default::default() };
-    for (id, base_url) in
-        [("hosted", "https://models.example/v1"), ("local", "http://127.0.0.1:11434/v1")]
-    {
+    for (id, base_url, expect_cloud) in [
+        ("hosted", "https://models.example/v1", true),
+        ("local", "http://127.0.0.1:11434/v1", false),
+    ] {
         let account = format!("cmux-harness/{id}/CMUX_BYO_API_KEY");
         let profile = byo_endpoint::profile_text(&byo_endpoint::Endpoint {
             cloud_enabled: Some(true),
@@ -837,15 +838,25 @@ fn saved_endpoint_profiles_are_editable_and_local_only() {
             .into_iter()
             .find(|connection| connection.id == id)
             .unwrap();
-        assert!(!row.can_serve_cloud && !row.serves_cloud && row.signed_in);
+        assert_eq!(row.can_serve_cloud, expect_cloud);
+        assert_eq!(row.serves_cloud, expect_cloud);
+        assert!(row.signed_in);
         let fields = row.endpoint.unwrap();
         assert_eq!(fields.base_url, base_url);
         assert_eq!(fields.models, ["some-model"]);
         assert_eq!(fields.kind, "openai-endpoint");
-        assert_eq!(
-            credential_plan(Some(&d.routes), &d.home, id, &sources).unwrap_err().data.unwrap()["reason"],
-            "connections.not_cloud"
-        );
+        if expect_cloud {
+            let (family, kind, var, secret, _) =
+                credential_plan(Some(&d.routes), &d.home, id, &sources).unwrap();
+            assert_eq!((family.as_str(), kind, var), ("opencode", "endpoint", "CMUX_BYO_API_KEY"));
+            assert_eq!(secret.as_deref(), Some(format!("keychain:{account}").as_str()));
+        } else {
+            assert_eq!(
+                credential_plan(Some(&d.routes), &d.home, id, &sources).unwrap_err().data.unwrap()
+                    ["reason"],
+                "connections.not_cloud"
+            );
+        }
     }
 }
 
@@ -885,7 +896,7 @@ fn a_saved_endpoint_stays_editable_when_a_route_has_the_same_id() {
     let endpoint = find(&settings, "endpoint:openai-key");
     assert_eq!(endpoint["provider"], id);
     assert_eq!(endpoint["label"], "Custom OpenAI Key");
-    assert_eq!(endpoint["can_serve_cloud"], false);
+    assert_eq!(endpoint["can_serve_cloud"], true);
     assert!(endpoint["endpoint"]["revision"].is_string());
 }
 
@@ -924,7 +935,7 @@ fn which_connections_serve_cloud() {
         ("claude-token", "anthropic", true),
         ("api-key", "anthropic", true),
         ("api-key", "openai", true),
-        ("api-key", "openrouter", false),
+        ("api-key", "openrouter", true),
         ("api-key", "google", true),
         ("api-key", "xai", true),
         ("codex-login", "openai", false),
@@ -940,12 +951,14 @@ fn which_connections_serve_cloud() {
 }
 
 #[test]
-fn saved_local_plans_never_offer_a_cloud_credential() {
+fn saved_subscription_plans_can_serve_cloud() {
     let d = dirs();
     let dir = Some(d.routes.as_path());
-    for (kind, family) in
-        [("grok-plan", "grok"), ("copilot-plan", "github-copilot"), ("kimi-plan", "opencode")]
-    {
+    for (kind, family, expected_var) in [
+        ("grok-plan", "grok", "CMUX_GROK_PLAN_ACCESS_TOKEN"),
+        ("copilot-plan", "github-copilot", "CMUX_COPILOT_GITHUB_TOKEN"),
+        ("kimi-plan", "opencode", "CMUX_BYO_API_KEY"),
+    ] {
         let file = serde_json::from_value(json!({
             "kind": kind, "families": [family], "cloud_enabled": true,
         }))
@@ -954,10 +967,12 @@ fn saved_local_plans_never_offer_a_cloud_credential() {
         let settings = state(dir, &d.home, &ProfileSources::none());
         let row = find(&settings, kind);
         assert_eq!(row["kind"], kind);
-        assert_eq!(row["serves_cloud"], false);
-        assert_eq!(row["can_serve_cloud"], false);
-        let error = credential_plan(dir, &d.home, kind, &ProfileSources::none()).unwrap_err();
-        assert_eq!(error.data.unwrap()["reason"], "connections.not_cloud");
+        assert_eq!(row["serves_cloud"], true);
+        assert_eq!(row["can_serve_cloud"], true);
+        let (launch_family, launch_kind, var, launch_secret, _) =
+            credential_plan(dir, &d.home, kind, &ProfileSources::none()).unwrap();
+        assert_eq!((launch_family.as_str(), launch_kind, var), (family, kind, expected_var));
+        assert_eq!(launch_secret, None);
     }
 }
 
@@ -1011,7 +1026,7 @@ fn a_claude_token_is_added_as_a_reference_and_delivered_as_anthropic_auth() {
 }
 
 #[test]
-fn an_openrouter_key_is_local_even_with_cloud_enabled() {
+fn an_openrouter_key_delivers_openrouter_api_key_for_cloud_when_enabled() {
     let d = dirs();
     let key = secret_file(&d, "openrouter", "fixture-openrouter-key");
     let (id, _) = add_key(
@@ -1028,13 +1043,10 @@ fn an_openrouter_key_is_local_even_with_cloud_enabled() {
     let local = routes::env_for(&route, "openrouter", &d.home).unwrap();
     assert!(local.set["OPENROUTER_API_KEY"].contains(&key));
     assert_eq!(local.set[crate::agent_credentials::LOCAL_REDACTION], "OPENROUTER_API_KEY");
-    assert_eq!(
-        credential_plan(Some(&d.routes), &d.home, &id, &ProfileSources::none())
-            .unwrap_err()
-            .data
-            .unwrap()["reason"],
-        "connections.not_cloud"
-    );
+    let (_, kind, var, secret, _) =
+        credential_plan(Some(&d.routes), &d.home, &id, &ProfileSources::none()).unwrap();
+    assert_eq!((kind, var), ("api-key", "OPENROUTER_API_KEY"));
+    assert_eq!(secret.as_deref(), Some(key.as_str()));
 }
 
 /// cmux#57418: Settings said Connected for Cloud on any pasted token; one Anthropic refuses
