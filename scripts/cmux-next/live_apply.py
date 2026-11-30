@@ -52,7 +52,15 @@ IOS = re.compile(r"^(ios|cmux-next-ios|Packages/iOS|Packages/Shared/CmuxMobileFF
 # their outputs are committed where the app reads them, cmux-icons.json, AgentBrandCatalog+Generated.swift, brand.rs)
 # and design pages. vault/ is the cmux-vault Go service (its own go.mod; the app's Rust uses cmux-vault-egress);
 # capture-scratch/ holds screenshot replay output. No Xcode phase, Package.swift resource or build script copies any of them.
-NOAPP_PATH = re.compile(r"(^|/)(docs?|plans|research|\.github|tests?|Tests|UITests|scripts|skills|release-notes|schemas|fixtures|bench|benchmarks|tools|build-fleet)(/|$)|^(web|backend|workers|services|images|examples|cmux-tui/relays|evals|dogfood|design|vault|capture-scratch)/|^Native/.+/evals/|^\.gitattributes$|(^|/)ci-target-graph\.json$|-gallery\.html$|(^|/)CHANGELOG|LICENSE|\.gitignore$|\.test\.(ts|tsx)$|\.gallery\.(ts|tsx|css)$|/gallery/")
+# Prototypes/UiLayerHost is the debug UI-shell host: it consumes CmuxNext's CmuxNextUi* library products (Packages/macOS/CmuxNext/Package.swift),
+# nothing in the app depends on it, so its Package.swift, Package.resolved and Resources/ are not the app's. The root .node-version* files are
+# the Node pin setup-node and scripts/ci read; no app target reads them.
+# CmuxNext's app-ffi-pin.json is the release the NEXT app build links its Rust FFI from (the repin bot, after a publish). The library
+# itself rides the commit that changed the FFI sources (hot_apply_ffi.py swaps it in from that release, not from this pin), so the repin
+# commit changes nothing a running app loads: with its checksum comment line in Package.swift (live_apply.py PIN_LINE) it needs no build.
+# Test sources never ship: a Go `*_test.go` file only `go test` compiles, and cmuxTests/ and cmuxUITests/ are the app's XCTest bundles
+# (test targets in the Xcode project, linked into no app target), so a landing that changes only them needs no new app.
+NOAPP_PATH = re.compile(r"^Packages/macOS/CmuxNext/app-ffi-pin\.json$|^Prototypes/UiLayerHost/|^\.node-version[^/]*$|(^|/)(docs?|plans|research|\.github|tests?|Tests|UITests|scripts|skills|release-notes|schemas|fixtures|bench|benchmarks|tools|build-fleet)(/|$)|^(web|backend|workers|services|images|examples|cmux-tui/relays|evals|dogfood|design|vault|capture-scratch)/|^Native/.+/evals/|^\.gitattributes$|(^|/)ci-target-graph\.json$|-gallery\.html$|(^|/)CHANGELOG|LICENSE|\.gitignore$|\.test\.(ts|tsx)$|_test\.go$|^(cmuxTests|cmuxUITests)/|\.gallery\.(ts|tsx|css)$|/gallery/")
 # clients/ts and config/vite-plus hold TypeScript that only the web bundles import (the Cloud page's wire types,
 # clients/ts/cloud/src/generated.ts) or lint with: nothing native reads them (cmux_next_route.py BUNDLE_INPUTS).
 WEB = re.compile(r"^(webviews|cmux-tui/frontends/web|clients/ts|config/vite-plus)/")
@@ -78,6 +86,11 @@ PATH_RULES = [
     (NOAPP_EXT, "no-app", None),
 ]
 # ---- end of generated live rules ----
+# The CCmuxAppFFI repin (scripts/cmux-next/repin-app-ffi.sh) rewrites app-ffi-pin.json and exactly one comment line of this
+# manifest, the pin's checksum, so SwiftPM re-reads the manifest. The pin json is a no-app path (relevance-map.toml
+# NOAPP_PATH); a manifest diff of only that line is too. Any other line in the manifest still rebuilds.
+FFI_MANIFEST = "Packages/macOS/CmuxNext/Package.swift"
+PIN_LINE = re.compile(r"^\s*//\s*app-ffi-pin-checksum:\s*[0-9a-f]{64}\s*$")
 # The Swift diff-line rules and the verdict order live in live-apply-rules.json beside this file, one copy: the
 # cmux-tui daemon's save router (`cmux live auto`, cmux-tui-core src/live_auto/rules.rs) reads the same file, and
 # the path rules above from the same [[live_rule]] table.
@@ -322,6 +335,10 @@ def classify(files, diffs, confined=None):
             reasons.setdefault(why, []).append(path)
 
     for status, path in files:
+        if status == "M" and path == FFI_MANIFEST and diffs.get(path) and all(PIN_LINE.match(d[1]) for d in diffs[path]):
+            # The FFI repin's one line in the manifest (see PIN_LINE): nothing a running app loads.
+            note("no-app", path)
+            continue
         rule = next((r for r in PATH_RULES if r[0].search(path)), None)
         if rule:
             note(rule[1], path, rule[2])
