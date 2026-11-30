@@ -24,6 +24,10 @@ on:
       - "cmux-tui/Cargo.lock"
       - "cmux-tui/rust-toolchain.toml"
       - ".github/workflows/session-move-tests.yml"
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - ".github/actions/cargo-build-r2/action.yml"
+      - ".github/actions/setup-cmux-tui-rust/action.yml"
+      - "scripts/ci/cargo_target_strip.py"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths:
@@ -42,6 +46,10 @@ on:
       - "cmux-tui/Cargo.lock"
       - "cmux-tui/rust-toolchain.toml"
       - ".github/workflows/session-move-tests.yml"
+      # Scripts and actions its steps run (as on push).
+      - ".github/actions/cargo-build-r2/action.yml"
+      - ".github/actions/setup-cmux-tui-rust/action.yml"
+      - "scripts/ci/cargo_target_strip.py"
   workflow_dispatch:
 
 permissions:

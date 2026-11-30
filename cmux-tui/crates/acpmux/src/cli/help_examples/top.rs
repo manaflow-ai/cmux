@@ -26,6 +26,23 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "audit-export",
+        &[
+            (
+                "Write the whole audit log as JSON lines, for a bucket or SIEM",
+                "acpmux audit-export",
+            ),
+            (
+                "Check the hash chain, then export what came after the last run",
+                "acpmux audit-export --verify --cursor 4120",
+            ),
+            (
+                "One session's entries since a time (Unix ms)",
+                "acpmux audit-export --session api-review --since 1795800000000",
+            ),
+        ],
+    ),
+    (
         "unarchive",
         &[
             ("Bring a chat back to the lists", "acpmux unarchive api-review"),
@@ -140,6 +157,10 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
             (
                 "Remove it, with week-old npm cache entries too",
                 "acpmux care paused-clean ~/src/app --cache ~/.npm/_cacache --apply",
+            ),
+            (
+                "Remove what the plan names, ended worktrees too",
+                "acpmux care paused-clean ~/src/app --ended-worktrees --apply",
             ),
         ],
     ),
