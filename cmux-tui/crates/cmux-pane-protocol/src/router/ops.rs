@@ -16,6 +16,9 @@ pub enum EndpointKind {
     Ws,
     /// `path` is an absolute unix socket path.
     Unix,
+    /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
+    #[serde(other)]
+    Unknown,
 }
 
 /// How a page or peer reaches a provider directly.

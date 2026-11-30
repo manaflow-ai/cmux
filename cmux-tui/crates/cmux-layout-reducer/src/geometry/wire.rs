@@ -71,6 +71,9 @@ struct DockTargetRequest {
 enum RectKind {
     Region,
     Highlight,
+    /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Deserialize)]
@@ -201,6 +204,8 @@ pub fn call(operation: &str, request: Value) -> Result<Value, String> {
                 (RectKind::Highlight, Some(offset)) => {
                     drop_zones::highlight_rect_in_view(&r.target, offset, &r.geometry, &r.style)
                 }
+                // A kind a newer caller sent that this build does not know: no rect to give.
+                (RectKind::Unknown, _) => return Err("unknown rect kind".to_string()),
             })
         }
         "classic_highlight" => {

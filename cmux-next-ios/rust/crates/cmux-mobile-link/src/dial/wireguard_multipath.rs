@@ -58,6 +58,9 @@ pub enum InterfaceKind {
     Wifi,
     Cellular,
     Wired,
+    /// Also what a newer peer's kind this build does not know decodes to
+    /// (compat rules: readers ignore what they do not know).
+    #[serde(other)]
     Other,
 }
 

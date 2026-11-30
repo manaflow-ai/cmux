@@ -1,6 +1,7 @@
 //! The one transition function, and the rules that hold in every state.
 
 use super::out::Out;
+use crate::wire::AssignmentKind;
 use super::{Chat, Effect, Event, State, Stop, laptop, machine};
 use crate::consts::LEASE_MS;
 
@@ -48,6 +49,11 @@ pub fn step(chat: Chat, event: Event, now: u64) -> (Chat, Vec<Effect>) {
 
 /// The state's own handling of one event.
 fn apply(out: &mut Out, event: Event, now: u64) {
+    // An assignment of a kind a newer store sent that this build does not know means nothing
+    // here: the chat stays as it is (compat rules: readers ignore what they do not know).
+    if let Event::Assigned { kind: AssignmentKind::Unknown, .. } = event {
+        return;
+    }
     match out.chat.state {
         State::Off => laptop::off(out, event, now),
         State::Registering => laptop::registering(out, event, now),

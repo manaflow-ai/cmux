@@ -133,6 +133,9 @@ pub enum GuestResponse {
     Error {
         message: String,
     },
+    /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
+    #[serde(other)]
+    Unknown,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if passes a reference

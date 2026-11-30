@@ -38,12 +38,15 @@ impl ImportReason {
     }
 }
 
-impl From<AssignmentKind> for ImportReason {
-    fn from(kind: AssignmentKind) -> ImportReason {
+impl ImportReason {
+    /// Why this machine imports on `kind`; none for a kind a newer store sent that this build
+    /// does not know (it imports nothing on it).
+    pub fn of(kind: AssignmentKind) -> Option<ImportReason> {
         match kind {
-            AssignmentKind::Takeover => ImportReason::Takeover,
-            AssignmentKind::Create => ImportReason::Create,
-            AssignmentKind::Deliver => ImportReason::Deliver,
+            AssignmentKind::Takeover => Some(ImportReason::Takeover),
+            AssignmentKind::Create => Some(ImportReason::Create),
+            AssignmentKind::Deliver => Some(ImportReason::Deliver),
+            AssignmentKind::Unknown => None,
         }
     }
 }

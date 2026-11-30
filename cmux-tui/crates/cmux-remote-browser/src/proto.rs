@@ -104,6 +104,9 @@ pub enum MenuKind {
     Context,
     /// `<select>` popup; the choice is a list of option indices.
     Select,
+    /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -136,6 +139,9 @@ pub enum DialogKind {
     Confirm,
     Prompt,
     Beforeunload,
+    /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,6 +189,9 @@ pub enum PermissionKind {
     Midi,
     StorageAccess,
     WindowManagement,
+    /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
+    #[serde(other)]
+    Unknown,
 }
 
 /// One pasteboard item. `data` is UTF-8 text for text types and base64 for
@@ -210,6 +219,9 @@ pub enum SurfaceKind {
     ExtensionPopup,
     Autofill,
     Bubble,
+    /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
+    #[serde(other)]
+    Unknown,
 }
 
 /// A cookie version as the profile owners exchange it (section 5.4).
@@ -409,6 +421,9 @@ pub enum PointerKind {
     Up,
     Enter,
     Leave,
+    /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -495,4 +510,7 @@ pub enum InputEvent {
     ImeCancel {
         surface: u32,
     },
+    /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
+    #[serde(other)]
+    Unknown,
 }

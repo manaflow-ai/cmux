@@ -521,6 +521,9 @@ pub enum FsTreeEntryKind {
     Dir,
     #[serde(rename = "symlink")]
     Symlink,
+    /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -567,6 +570,9 @@ pub enum FsWatchChangeKind {
     Deleted,
     #[serde(rename = "renamed")]
     Renamed,
+    /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

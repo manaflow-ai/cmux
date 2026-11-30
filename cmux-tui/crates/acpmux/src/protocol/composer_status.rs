@@ -63,6 +63,9 @@ pub enum StatusKind {
     RestoringSessions,
     /// Pane-local, never sent by acpmux: the pane holds sends it could not deliver yet.
     SendsHeld,
+    /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
+    #[serde(other)]
+    Unknown,
 }
 
 impl StatusKind {
@@ -199,6 +202,9 @@ pub enum FactKind {
     Queued,
     /// Its running turn (`since`, the turn's start).
     Turn,
+    /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
+    #[serde(other)]
+    Unknown,
 }
 
 impl FactKind {

@@ -36,7 +36,6 @@ pub struct GitStatusParams {
 /// letters for the staged and unstaged side: ` ` unmodified, `M`, `A`,
 /// `D`, `R`, `C`, `U`, and `?` for untracked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub struct GitFileStatus {
     pub path: String,
     pub index: String,
@@ -45,7 +44,6 @@ pub struct GitFileStatus {
 
 /// Working tree status.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 #[schemars(transform = crate::ir::require_all)]
 pub struct GitStatus {
     /// The checked-out branch; null when HEAD is detached.
@@ -72,7 +70,6 @@ pub struct GitDiffParams {
 
 /// One changed file. A binary file has 0 additions and 0 deletions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub struct GitDiffFile {
     pub path: String,
     pub additions: u64,
@@ -83,7 +80,6 @@ pub struct GitDiffFile {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub struct GitDiff {
     pub files: Vec<GitDiffFile>,
 }
