@@ -65,3 +65,13 @@ fn a_move_with_no_sign_in_says_sign_in_and_can_be_asked_again() {
     let silent = move_error(&AutoCloudError::transport("no network"), MoveTo::Cloud);
     assert_eq!(reason(&silent), Some("auto.unreachable"));
 }
+
+/// A move the Cloud did not answer names what went wrong, so a refusal in 44 ms (chat-move
+/// readback run 46341796753) can be told from a Cloud that is slow.
+#[test]
+fn a_move_the_cloud_did_not_answer_names_why() {
+    let silent = move_error(&AutoCloudError::transport("connection refused"), MoveTo::Cloud);
+    assert_eq!(reason(&silent), Some("auto.unreachable"));
+    assert!(silent.message.contains("connection refused"), "{}", silent.message);
+    assert!(silent.message.contains("did not answer"), "{}", silent.message);
+}

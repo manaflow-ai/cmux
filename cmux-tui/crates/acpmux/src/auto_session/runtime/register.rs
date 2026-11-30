@@ -19,9 +19,10 @@
 use cmux_auto_session::AutoCloud;
 use cmux_auto_session::cloud::AutoCloudError;
 use cmux_auto_session::holder::{Event, State};
-use cmux_auto_session::wire::SessionView;
+use cmux_auto_session::wire::{MoveTo, SessionView};
 
 use super::chats::Opening;
+use super::moves::move_error;
 use super::run::Loop;
 use super::switch::answer;
 use super::tasks::{cloud_error, row};
@@ -68,17 +69,24 @@ impl<C: AutoCloud + 'static> Loop<C> {
         }
         // Whether the chat stays in the Cloud, as the store has it now.
         let kept = result.as_ref().ok().filter(|view| view.auto).map(|view| view.keep_in_cloud);
+        // Any other error is what a request for the Cloud now hears too, in its own words: as the
+        // row it read as a chat not registered yet, and `surface.rs` answered a bare
+        // "auto.unreachable" with the cause dropped (chat-move readback run 46341796753).
+        let unsent = result.as_ref().err();
         for Opening { reply, keep } in waiting {
             // Auto on alone runs the chat here meanwhile, as asked; only a request for the
             // Cloud now (`keep`) is a request this computer could not send.
             let failed = refused.or(signed_out.filter(|_| keep == Some(true)));
-            match (failed, kept, keep) {
-                (Some(error), _, _) => answer(Some(reply), Err(cloud_error(error))),
+            match (failed, kept, keep, unsent) {
+                (Some(error), _, _, _) => answer(Some(reply), Err(cloud_error(error))),
+                (None, _, Some(true), Some(error)) => {
+                    answer(Some(reply), Err(move_error(error, MoveTo::Cloud)));
+                }
                 // The registration that was answered said otherwise: ask now, and answer then.
-                (None, Some(kept), Some(keep)) if kept != keep => {
+                (None, Some(kept), Some(keep), _) if kept != keep => {
                     self.ask_keep(id, keep, Some(reply));
                 }
-                (None, _, _) => answer(Some(reply), Ok(row(&self.hub, id))),
+                (None, _, _, _) => answer(Some(reply), Ok(row(&self.hub, id))),
             }
         }
         self.forget_spent(id);
