@@ -339,10 +339,6 @@ path = "tests/test_ci_fleet_client_fetch.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_fleet_rust_target_slots.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_fleet_compilation_cache.py"
 lane = "linux-guard"
 
@@ -356,6 +352,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_fleet_rule_lints.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_fleet_rust_target_slots.py"
 lane = "linux-guard"
 
 [[test]]
@@ -919,6 +919,10 @@ path = "tests/test_ci_pool_snapshot_job_cache.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_pool_token_pick.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_pool_tokens.py"
 lane = "linux-guard"
 
@@ -1243,6 +1247,10 @@ path = "tests/test_ci_rust_cache_keeps_runner_bin.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_rust_cache_never_saves_a_linked_target.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_rust_cache_runner_cargo_home.py"
 lane = "linux-guard"
 
@@ -1260,10 +1268,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_rust_workspaces_land_head.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_rust_cache_never_saves_a_linked_target.py"
 lane = "linux-guard"
 
 [[test]]
