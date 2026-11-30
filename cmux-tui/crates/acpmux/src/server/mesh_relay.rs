@@ -402,7 +402,7 @@ pub(crate) struct Beat {
 }
 
 impl Beat {
-    pub(crate) fn new() -> Self {
+    fn new() -> Self {
         Self {
             nudge: tokio::sync::Notify::new(),
             asked: Default::default(),
@@ -420,7 +420,7 @@ impl Beat {
     }
 
     /// The requests a heartbeat reading the sessions now covers.
-    pub(crate) fn covers(&self) -> u64 {
+    fn covers(&self) -> u64 {
         self.asked.load(std::sync::atomic::Ordering::SeqCst)
     }
 
