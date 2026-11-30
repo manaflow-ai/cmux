@@ -33,7 +33,7 @@ import { type QueueDrawn } from "./drawnHeight";
 import { OlderRowFade } from "./OlderRowFade";
 import { rowDomId } from "./rowDomId";
 import { RowFrame, RowContent } from "./RowFrame";
-import { mountsOffscreen, skipsOffscreenRows, entersUnseen } from "../conversation/offscreenRows";
+import { mountsOffscreen, skipsOffscreenRows, entersUnseen, holdsDrawnContent } from "../conversation/offscreenRows";
 import { shelvedHeight } from "../conversation/shelvedRows";
 
 /// A row drawn as tool rows: tool calls and thoughts, a background task's or a subagent's end, a
@@ -221,6 +221,7 @@ export function drawRowFrames(
       inputs.enter = entering?.has(frameId) ?? false;
       inputs.loadFade = loadFade?.fades(row.id) ?? false;
       inputs.shelved = shelvedHeight(inputs.top, geometry.heightAt(absoluteIndex), view.shelfAbove);
+      inputs.held = holdsDrawnContent(inputs.top, geometry.heightAt(absoluteIndex), view.viewTop, view.viewHeight);
       inputs.older = older?.has(row.id) ? older : undefined;
       inputs.repository = view.githubRepository ?? view.rowRepositories?.(absoluteIndex);
       inputs.scope = view.scopeAt(absoluteIndex);
@@ -237,8 +238,14 @@ export function drawRowFrames(
       // A field-for-field clone of the row its content last drew keeps that object
       // (`RowFrameCache.drawnRow`): a frame drawn again for its place alone does not draw its content again.
       const drawnBefore = cache.drawnRow(frameId);
-      const contentRow = drawnBefore && isRowClone(drawnBefore, row) ? drawnBefore : row;
       const kind = rowKind(row);
+      // Far from the view, a row keeps the content it last drew (`holdsDrawnContent`): a reply
+      // streaming below a reader scrolled far up draws its newer tokens once it comes near.
+      const contentRow =
+        drawnBefore &&
+        (isRowClone(drawnBefore, row) || (drawnBefore.id === row.id && rowKind(drawnBefore) === kind && inputs.held))
+          ? drawnBefore
+          : row;
       const Component = view.registry[kind] ?? NoticeRow;
       const controls = opensDisclosure ? disclosureControls(rows, absoluteIndex + 1) : undefined;
       const stepHere = isStepAt(rows, absoluteIndex);
