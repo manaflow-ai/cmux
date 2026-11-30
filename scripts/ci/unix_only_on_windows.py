@@ -207,8 +207,24 @@ def item_end(code: str, start: int) -> int:
     angle = 0
     track_angle = True
     where = False  # in a `where` clause, whose commas list bounds, not items
+    # A turbofish's generic arguments (`.collect::<Result<Vec<_>, _>>()`), counted even after `=`
+    # stops the angle count: its comma lists types, not items. Without it a cfg(unix) `if let x =
+    # ...collect::<A, B>()` statement ended at that comma and its block read as live on Windows.
+    turbofish = 0
     for m in TOKEN_RE.finditer(code, start):
         t = m.group()
+        if turbofish or (t == "<" and code[:m.start()].rstrip().endswith("::")):
+            if t == "<":
+                turbofish += 1
+                continue
+            if t in (">", ">>"):
+                turbofish = max(0, turbofish - len(t))
+                continue
+            if t == "<<":
+                turbofish += 2
+                continue
+            if t == ",":
+                continue
         if t == "where":
             where = level == 0 or where
             continue

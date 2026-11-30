@@ -241,6 +241,28 @@ class Quiet(unittest.TestCase):
             fn h() { optdep::go(); }
         """), [])
 
+    def test_a_cfg_unix_statement_whose_scrutinee_has_a_turbofish_comma(self):
+        # startup_env.rs, cmux#68725: `#[cfg(unix)] if let Ok(a) = it.collect::<Result<Vec<_>, _>>() {..}`
+        # ended at the turbofish's comma, so its block read as live on Windows (base linux red 11-30).
+        self.assertEqual(scan("""
+            fn g(it: std::vec::IntoIter<Result<u8, ()>>) {
+                #[cfg(unix)]
+                if let Ok(_v) = it.collect::<Result<Vec<_>, _>>() {
+                    unixonly::sessions::x();
+                }
+            }
+        """), [])
+
+    def test_a_use_after_a_cfg_unix_turbofish_statement_still_counts(self):
+        found = scan("""
+            fn g(it: std::vec::IntoIter<Result<u8, ()>>) {
+                #[cfg(unix)]
+                let _v = it.collect::<Result<Vec<_>, _>>();
+                unixonly::sessions::x();
+            }
+        """)
+        self.assertEqual(len(found), 1, found)
+
     def test_module_files_behind_cfg_unix(self):
         self.assertEqual(scan(
             """
