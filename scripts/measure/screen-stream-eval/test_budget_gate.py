@@ -56,6 +56,42 @@ class GateTests(unittest.TestCase):
         self.assertIn("::error title=screen share budget: Screen::Screen p50 20.7 ms is over its 12 ms budget", printed)
         self.assertIn("**Over budget: Screen**", summary)
 
+    def test_screen_row_names_the_display_rate(self):
+        # Screen waits for a vsync, so its floor is the Hz: the row says which rate it was measured at.
+        source = results(render=28.2)
+        parts = source["targets"]["rd"]["split"]["key"]["input_to_capture_parts"]
+        parts.update({"refresh_hz": 120, "mode_hz": 60})
+        code, record, printed, _ = self.run_gate(source)
+        self.assertEqual(code, 0)
+        screen = next(r for r in record["rows"] if r["stage"] == "Screen")
+        self.assertTrue(screen["source"].startswith("render @ 60 Hz"))
+        self.assertIn("render @ 60 Hz", printed)
+        parts.pop("mode_hz")
+        _, record, _, _ = self.run_gate(source)
+        self.assertTrue(next(r for r in record["rows"] if r["stage"] == "Screen")["source"].startswith("render @ 120 Hz"))
+        parts.pop("refresh_hz")
+        _, record, _, _ = self.run_gate(source)
+        self.assertEqual(next(r for r in record["rows"] if r["stage"] == "Screen")["source"], "render")
+
+    def test_screen_is_judged_at_its_vsync_floor(self):
+        # Screen is the shared app and WindowServer: an AppKit commit lands a vsync late, so 2 frames at the measured
+        # rate is its floor. 28.2 ms at 60 Hz (the nightly bench's reading) sits under 33.3 and passes; 40 ms is a
+        # regression past the floor and fails; at 120 Hz the floor is 16.7, so 28.2 fails there.
+        source = results(render=28.2)
+        parts = source["targets"]["rd"]["split"]["key"]["input_to_capture_parts"]
+        parts["mode_hz"] = 60
+        code, record, _, _ = self.run_gate(source)
+        screen = next(r for r in record["rows"] if r["stage"] == "Screen")
+        self.assertEqual((code, screen["budget_ms"], screen["verdict"]), (0, 33.3, "ok"))
+        self.assertIn("budget 12 ms is under the 33.3 ms floor", screen["source"])
+        parts["render_ms"] = {"n": 30, "p50": 40.0, "p95": 45.0}
+        code, record, _, _ = self.run_gate(source)
+        self.assertEqual((code, record["over"]), (1, ["Screen"]))
+        parts.update({"render_ms": {"n": 30, "p50": 28.2, "p95": 30.0}, "mode_hz": 120})
+        code, record, _, _ = self.run_gate(source)
+        screen = next(r for r in record["rows"] if r["stage"] == "Screen")
+        self.assertEqual((code, screen["budget_ms"], record["over"]), (1, 16.7, ["Screen"]))
+
     def test_every_stage_over_is_named(self):
         code, record, printed, _ = self.run_gate(results(encode=9.5, decode=6.0, total=80.0))
         self.assertEqual(code, 1)
@@ -129,7 +165,8 @@ class GateTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("screen_share_vs", VS_PATH)
         vs = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(vs)
-        self.assertEqual({row: ms for row, ms, _, _ in vs.BUDGET_ROWS}, gate.BUDGETS)
+        # Sub-rows (" Readback", " Gate wait", ...) are informational splits of a stage and carry no budget.
+        self.assertEqual({row: ms for row, ms, _, _ in vs.BUDGET_ROWS if ms is not None}, gate.BUDGETS)
 
 
 if __name__ == "__main__":

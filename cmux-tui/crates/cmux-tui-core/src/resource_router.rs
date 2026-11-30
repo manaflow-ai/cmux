@@ -256,11 +256,11 @@ fn parse_resource_envelope(message: &str) -> Result<RequestEnvelope, ResourceErr
 /// Envelope rules and the operation's catalog params, on an envelope that
 /// is already parsed (it is moved into the request, never parsed again).
 pub(crate) fn validate_resource_envelope(
-    envelope: RequestEnvelope,
+    mut envelope: RequestEnvelope,
     actor: crate::workspace_registry::Actor,
 ) -> Result<ParsedResourceRequest, ResourceError> {
     envelope.validate()?;
-    let (selectors, fields) = validate_catalog_params(envelope.operation, &envelope.params)?;
+    let (selectors, fields) = validate_catalog_params(envelope.operation, &mut envelope.params)?;
     Ok(ParsedResourceRequest { envelope, selectors, fields, actor })
 }
 
@@ -1152,6 +1152,8 @@ pub(super) fn validation_error(message: &str, details: Value) -> ResourceError {
 }
 
 #[cfg(test)]
+mod browser_after_tests;
+#[cfg(test)]
 mod browser_engine_tests;
 #[cfg(test)]
 mod closed_content_tests;
@@ -1164,9 +1166,13 @@ mod pane_move_tests;
 #[cfg(test)]
 mod partial_create_tests;
 #[cfg(test)]
+mod sidebar_doc_catalog_tests;
+#[cfg(test)]
 mod split_fit_tests;
 #[cfg(test)]
 mod split_focus_tests;
+#[cfg(test)]
+mod terminal_after_tests;
 #[cfg(test)]
 mod terminal_get_tests;
 #[cfg(test)]

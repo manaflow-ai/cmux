@@ -13,7 +13,7 @@ import Foundation
 import enum CmuxNextLayout.ChatColumnPlacement
 import struct CmuxNextLayout.MainPaneLayout
 
-extension InternalPageID {
+nonisolated extension InternalPageID {
     /// The native New Tab page (`tabs.nativeNewTabPage`, ``NativeNewTabView``).
     static let nativeNewTab = InternalPageID(rawValue: "native-new-tab")
 }
@@ -61,7 +61,6 @@ extension NewTabPage {
         // The page's folder: the selected tab's, or (an empty pane of another machine) its workspace's there.
         let cwd = page.cwd
         page.inputToken = inputToken
-        page.draft = services.windowController(showing: pane).flatMap { services.agentTabs.unsentDrafts.leftover(inWindow: $0.state.id) }
         // A moved page (another pane, workspace or window) acts in the pane that shows it now; it
         // opened its pick in the pane it left, or nowhere once that pane closed. Its folder stays
         // the one the page shows (`page.cwd`), as a split's page does.
@@ -326,8 +325,8 @@ extension NewTabPage {
     /// the palette's switchers for jumps, the palette's own run for an action. A submit replaces the page.
     private static func nativeActions(_ key: String, cwd: String?, pane: PaneController, list: NativeNewTabList) -> NativeNewTabActions {
         NativeNewTabActions(
-            submit: { [weak pane] text, kind, search in
-                if let pane, submitNative(text, kind: kind, search: search, cwd: cwd, in: pane, page: key) { closingPage(key, in: pane)() }
+            submit: { [weak pane] text, kind, search, event in
+                if let pane, submitNative(text, kind: kind, search: search, cwd: cwd, in: pane, page: key, event: event) { closingPage(key, in: pane)() }
             },
             jump: { [weak pane] target, id in if let services = pane?.services { jump(target, id: id, services: services) } },
             // A row the palette refuses now (it cannot run, or its title is not the shown one any more): the page's list reads the actions again (a pane that is gone refuses nothing).
@@ -339,7 +338,7 @@ extension NewTabPage {
     /// What a native submit opens: an empty field makes the kind as it is; a terminal runs the text; a
     /// browser opens an address or searches; an agent's text goes through `newTab.submit` (a prompt, or a
     /// URL or `!command` typed there). With the page's tab `key`, a pick beside another tab goes where links do (``opensBeside``).
-    static func submitNative(_ text: String, kind: AgentPaneTabKind, search: Bool, cwd: String?, in page: PaneController, page key: String? = nil) -> Bool {
+    static func submitNative(_ text: String, kind: AgentPaneTabKind, search: Bool, cwd: String?, in page: PaneController, page key: String? = nil, event: NSEvent? = nil) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let refusal = MacScreenPages.pairingLinkRefusal(for: trimmed) {
             page.services.registry.refuse(refusal)
@@ -353,6 +352,7 @@ extension NewTabPage {
         case (.terminal, _): page.newTerminalTab(cwd: cwd, typing: nativeTerminalTyping(request))
         case (.browser, true): return page.newBrowserTab()
         case (.agent, true): return page.openAgentTab(seed: AgentPaneSeedSource(AgentPaneSeed(cwd: cwd)))
+        case (.agent, false) where NewTabSubmit.plan(text: request.text, search: request.search, agent: nil, resolver: page.services.cache.suggestionEngine.resolver, fixesHostTypos: true) == .chat(prompt: request.text, harness: nil) && page.services.agentTabs.paneShared.computerUse.holdsSubmit(request.text, startsRemote: !page.daemon.isLocal, registry: page.services.registry, refusal: ComputerUseSessionStrings.disabledByPolicy, event: event): return false
         case (.browser, false), (.agent, false):
             let arguments: [String: ActionValue] = ["text": .string(request.text), "search": .bool(request.search)]
             return page.services.registry.perform(NewTabSubmit.action, invocation: ActionInvocation(target: ActionTargetRef(kind: .pane, id: page.pane.id), arguments: arguments, origin: .user).onMachine(page.daemon.machineID))

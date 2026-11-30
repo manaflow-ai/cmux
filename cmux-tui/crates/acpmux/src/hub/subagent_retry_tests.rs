@@ -46,6 +46,14 @@ fn failed(id: &str) -> Value {
         "error": "API Error: 503 no non-exhausted claude accounts available"})
 }
 
+/// A top-level subagent's end on a dropped stream: a transport error, which keeps its configured
+/// attempts (an outage such as [`failed`]'s is waited out, `subagent_retry_outage.rs`).
+fn dropped(id: &str) -> Value {
+    let mut end = failed(id);
+    end["error"] = json!("API Error: Connection error (ECONNRESET)");
+    end
+}
+
 /// The chat's `subagent_retry` outcomes, `skipped:<why>` for a skip.
 fn outcomes(hub: &Hub, session: &Session) -> Vec<String> {
     let records = hub.events(&session.id, 0, 10_000).unwrap();
@@ -215,6 +223,7 @@ fn by_person() -> crate::hub::auto_resume::retry_turn::RetryBy {
         trust_gate: false,
         full_access_device: None,
         from: None,
+        person: true,
     }
 }
 
@@ -618,7 +627,7 @@ fn none_in_flight(entry: &Value) -> bool {
 #[tokio::test]
 async fn an_automatic_attempt_is_in_flight_from_its_fire_until_its_turn_ends() {
     let (hub, session, _conn) = chat(vec![0]).await;
-    hub.observe_subagents(&session, &[failed("s/t1")]);
+    hub.observe_subagents(&session, &[dropped("s/t1")]);
     for _ in 0..100 {
         if outcomes(&hub, &session).iter().any(|o| o == "exhausted") {
             break;
@@ -631,11 +640,36 @@ async fn an_automatic_attempt_is_in_flight_from_its_fire_until_its_turn_ends() {
     assert!(none_in_flight(&got[0]), "scheduled: {}", got[0]);
     let fired = &got[1]["retryInFlight"];
     assert_eq!((&fired["attempt"], &fired["of"]), (&json!(1), &json!(1)), "{fired}");
-    assert_eq!((&fired["reason"], &fired["manual"]), (&json!("capacity"), &json!(false)));
+    assert_eq!((&fired["reason"], &fired["manual"]), (&json!("transport"), &json!(false)));
     assert!(fired["firedAt"].as_u64().is_some_and(|at| at > 0), "{fired}");
     assert!(fired["promptId"].as_str().is_some_and(|p| p.starts_with("subagent-retry-")));
     assert!(none_in_flight(&got[2]), "given up: {}", got[2]);
     assert!(!retry_open(&session), "nothing left open for a load to settle");
+}
+
+/// A subagent an outage failed (SR2's 503) is not given up after the configured attempts: its
+/// attempts go on, each one counted on (`of` grows with them), as a cut turn's do. Before, a
+/// one-attempt loop logged `scheduled, fired, exhausted` and the helper sat failed until its
+/// coordinator resumed it by hand.
+#[tokio::test]
+async fn an_outage_failed_subagent_is_retried_past_the_configured_attempts() {
+    let (hub, session, _conn) = chat(vec![0]).await;
+    hub.observe_subagents(&session, &[failed("s/t1")]);
+    for _ in 0..100 {
+        if outcomes(&hub, &session).iter().filter(|o| *o == "fired").count() >= 3 {
+            break;
+        }
+        settle().await;
+    }
+    let seen = outcomes(&hub, &session);
+    assert!(seen.iter().filter(|o| *o == "fired").count() >= 3, "{seen:?}");
+    assert!(!seen.iter().any(|o| o == "exhausted"), "{seen:?}");
+    let third = entries(&hub, &session, "s/t1")
+        .into_iter()
+        .find(|e| e["retryInFlight"]["attempt"] == json!(3))
+        .expect("a third attempt in flight");
+    assert_eq!(third["retryInFlight"]["of"], json!(3), "{third}");
+    hub.stop_subagent_retries(&session, true);
 }
 
 /// A person's attempt is in flight from its fire (a second retry meanwhile is busy) until the
@@ -717,7 +751,9 @@ async fn stop_and_close_end_an_attempt_in_flight() {
 }
 
 /// A daemon restart drops an attempt in flight (and a waiting retry): the chat's load logs
-/// each entry again with neither, not retryable, once.
+/// each entry again with neither, once. A subagent a transient error failed (a 503) is re-armed
+/// (`rearmed`, still `retryable`), its next attempt planned once the queues resume (#55385); a
+/// later restart re-arms it once more, never twice.
 #[tokio::test]
 async fn a_restart_settles_an_attempt_left_in_flight() {
     let dir = std::env::temp_dir().join(format!("acpmux-inflight-{}", uuid::Uuid::now_v7()));
@@ -736,13 +772,22 @@ async fn a_restart_settles_an_attempt_left_in_flight() {
     settle().await;
     hub.claim_subagent(&session, "s/t1", 1).unwrap();
     assert!(last_entry(&hub, &session, "s/t1").unwrap()["retryInFlight"].is_object());
-    assert!(last_entry(&hub, &session, "s/t2").unwrap()["retry"].is_object());
+    let live = last_entry(&hub, &session, "s/t2").unwrap();
+    assert!(live["retry"].is_object());
+    // A live retry entry names its subagent and its failure too (cmux#52916).
+    assert_eq!((&live["task"], live.get("recovered")), (&json!("Push relay"), None), "{live}");
+    assert!(live["error"].as_str().is_some_and(|e| e.contains("503")), "{live}");
     // A fired retry prompt the queue kept, as one queued behind a turn is logged.
     let queued = json!({"text": "Resume it", "client": "acpmux", "position": 1,
         "promptId": "subagent-retry-t2-1-1", "turnId": "t-retry", "control": "local",
         "prompt": [{"type": "text", "text": "Resume it"}],
         "_meta": {"provenance": {"kind": PROVENANCE_KIND, "subagentId": "s/t2", "attempt": 1}}});
     hub.append(&session, "mux", "queued", queued);
+    // A spawn logged after the open entry (a resume) names it; its `running` is no state to settle.
+    let respawn = json!({"method": "session/update", "params": {"update":
+        {"sessionUpdate": "subagent_spawned"}, "_meta": {"acpmux": {"subagents":
+        [{"id": "s/t2", "parent": null, "name": "Push relay", "state": "running"}]}}}});
+    hub.append(&session, "in", "subagent_spawned", respawn);
     hub.shutdown_all().await;
     drop((hub, session, conn));
 
@@ -752,10 +797,16 @@ async fn a_restart_settles_an_attempt_left_in_flight() {
     for sub in ["s/t1", "s/t2"] {
         let entry = last_entry(&hub, &session, sub).unwrap();
         assert!(none_in_flight(&entry) && entry["retry"].is_null(), "{sub}: {entry}");
-        assert_eq!((&entry["state"], &entry["retryable"]), (&json!("failed"), &json!(false)));
+        assert_eq!((&entry["state"], &entry["retryable"]), (&json!("failed"), &json!(true)));
+        assert_eq!(entry["rearmed"], true, "{entry}");
         assert_eq!(entry["agentId"], format!("agent-{sub}"), "{entry}");
+        // An end written after the fact, naming what it was and why it failed: a pane that never
+        // read its spawn draws no nameless "Subagent Failed 0s" line for it (cmux#52916).
+        assert_eq!(entry["recovered"], true, "{entry}");
+        assert_eq!(entry["task"], "Push relay", "{entry}");
+        assert!(entry["error"].as_str().is_some_and(|e| e.contains("503")), "{entry}");
     }
-    assert!(!retry_open(&session));
+    assert!(retry_open(&session), "re-armed: open until the next attempt is planned");
     // Its queue came back without the retry prompt (`drop_unsent_subagent_retries`), never run.
     hub.resume_queues();
     let refused = || {
@@ -775,19 +826,20 @@ async fn a_restart_settles_an_attempt_left_in_flight() {
     }
     assert!(refused(), "the restored retry prompt settled");
     assert!(session.turn().is_none());
-    let count = entries(&hub, &session, "s/t1").len();
-    let refused = hub.retry_subagent(&session, "s/t1", by_person()).await.unwrap_err();
-    assert_eq!(refused.data.unwrap()["reason"], "retry.unknown_subagent");
+    let rearmed = |hub: &Hub, session: &Session| {
+        entries(hub, session, "s/t1").iter().filter(|e| e["rearmed"] == true).count()
+    };
+    assert_eq!(rearmed(&hub, &session), 1, "re-armed once");
     hub.shutdown_all().await;
     drop((hub, session));
     let hub = reopen();
     let session = hub.resolve(&id).unwrap();
-    assert_eq!(entries(&hub, &session, "s/t1").len(), count, "settled once");
+    assert_eq!(rearmed(&hub, &session), 2, "the next restart re-arms it once more");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A chat imported with a retry in flight (a bundle `acpmux export` wrote): the import settles
-/// its entries, as a restart does.
+/// its entries, as a restart does, and re-arms a subagent a transient error failed (#55385).
 #[tokio::test]
 async fn an_import_settles_an_attempt_left_in_flight() {
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
@@ -817,8 +869,9 @@ async fn an_import_settles_an_attempt_left_in_flight() {
     assert!(imported.meta().name_given, "a name the import gives is someone's (`acpmux ls`)");
     let entry = last_entry(&here, &imported, "s/t1").unwrap();
     assert!(none_in_flight(&entry) && entry["retry"].is_null(), "{entry}");
-    assert_eq!((&entry["state"], &entry["retryable"]), (&json!("failed"), &json!(false)));
-    assert!(!retry_open(&imported));
+    assert_eq!((&entry["state"], &entry["retryable"]), (&json!("failed"), &json!(true)));
+    assert_eq!(entry["rearmed"], true, "{entry}");
+    assert!(retry_open(&imported), "re-armed: open until the next attempt is planned");
     for dir in &dirs {
         let _ = std::fs::remove_dir_all(dir);
     }

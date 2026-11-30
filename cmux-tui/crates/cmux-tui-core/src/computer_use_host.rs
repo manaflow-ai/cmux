@@ -26,6 +26,12 @@
 //!   reason; tried again on the next request.
 //! - Off (`computerUse.mode` = off): the worker is stopped (stdin closed) and
 //!   the endpoint answers `off`.
+//! - Restart ([`ComputerUseHost::restart`], `remote-host-call restart
+//!   {worker: computer-use}`, the app's Restart Computer Use Helper): the
+//!   running worker is stopped and waited for (killed by its pid when it
+//!   outlives [`RESTART_EXIT_WAIT`]), then a new one starts. macOS answers a
+//!   process's grant checks from what it read when the process started, so a
+//!   grant given after that reaches agents only through a new worker.
 //! - Policy: [`config`] (owner file, then settings); sent to the running
 //!   worker whenever it changes.
 //! - Questions (`ask`) go to the cmux app when one is attached (a
@@ -74,6 +80,9 @@ const HEALTHY_RUN: Duration = Duration::from_secs(30);
 const ASK_LIFETIME: Duration = Duration::from_secs(120);
 /// How long a control request (`approvals list`) waits for the worker.
 const CONTROL_WAIT: Duration = Duration::from_secs(5);
+/// How long a restart waits for the old worker to exit after its stdin
+/// closes, before it kills it.
+pub(crate) const RESTART_EXIT_WAIT: Duration = Duration::from_secs(5);
 
 /// A started worker process, as a launcher hands it over.
 pub(crate) struct WorkerProcess {
@@ -138,6 +147,11 @@ struct Link {
     input: Mutex<Option<Box<dyn Write + Send>>>,
     started: Instant,
     secret: String,
+    /// The worker's pid from its `ready` line.
+    pid: Mutex<Option<u64>>,
+    /// Set once the worker's output ended and it is being reaped.
+    exited: Mutex<bool>,
+    exit: Condvar,
     /// The worker said its executable was replaced: start the new one at once.
     replaced: AtomicBool,
 }
@@ -155,6 +169,40 @@ impl Link {
     /// Closes the worker's stdin: it stops serving and exits.
     fn close(&self) {
         self.input.lock().unwrap_or_else(PoisonError::into_inner).take();
+    }
+
+    /// The worker's output ended.
+    fn mark_exited(&self) {
+        *lock(&self.exited) = true;
+        self.exit.notify_all();
+    }
+
+    /// Waits up to `wait` for the worker's output to end; whether it did.
+    fn wait_exit(&self, wait: Duration) -> bool {
+        let exited = lock(&self.exited);
+        let (exited, _) = self
+            .exit
+            .wait_timeout_while(exited, wait, |exited| !*exited)
+            .unwrap_or_else(PoisonError::into_inner);
+        *exited
+    }
+
+    /// Kills the worker by the pid it reported, unless it already exited.
+    #[cfg(unix)]
+    fn kill(&self) -> bool {
+        let Some(pid) = *lock(&self.pid) else { return false };
+        let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
+        if *lock(&self.exited) || pid <= 1 || u32::try_from(pid).ok() == Some(std::process::id()) {
+            return false;
+        }
+        // SAFETY: SIGKILL to the worker this daemon started, which has not
+        // been reaped (its output has not ended), so its pid is still its own.
+        unsafe { libc::kill(pid, libc::SIGKILL) == 0 }
+    }
+
+    #[cfg(not(unix))]
+    fn kill(&self) -> bool {
+        false
     }
 }
 
@@ -191,7 +239,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// The daemon's view of its Computer Use worker.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct ComputerUseHost {
     inner: Arc<Inner>,
 }
@@ -285,6 +333,32 @@ impl ComputerUseHost {
         }
     }
 
+    /// The running worker's socket and secret; `None` while none is ready.
+    /// Never starts a worker.
+    #[cfg(unix)]
+    fn ready_endpoint(&self) -> Option<(String, String)> {
+        match &*lock(&self.inner.phase) {
+            Phase::Ready { socket, secret, .. } => Some((socket.clone(), secret.clone())),
+            _ => None,
+        }
+    }
+
+    /// An agent's turn ended: the worker's `session/idle` ends `session`'s
+    /// cmux Computer Use (or, with `prefix`, every session whose key starts
+    /// with it), so its cursor hides and its preview turns done. A turn end
+    /// never starts a worker; with none running there is no cursor to hide.
+    /// Blocks on the worker's answer: call it off the mux's threads.
+    #[cfg(unix)]
+    pub(crate) fn turn_ended(&self, session: &str, prefix: bool) -> std::io::Result<Value> {
+        let Some((socket, secret)) = self.ready_endpoint() else {
+            return Ok(json!({"ended": []}));
+        };
+        let request =
+            json!({"id": 1, "method": "session/idle", "session": session, "prefix": prefix});
+        let answer = cmux_computer_use::client::request(&socket, &secret, &request)?;
+        Ok(answer.get("result").cloned().unwrap_or(Value::Null))
+    }
+
     /// State for status (never starts the worker; no secret).
     pub(crate) fn status(&self) -> Value {
         let (state, pid, reason) = match &*lock(&self.inner.phase) {
@@ -330,6 +404,45 @@ impl ComputerUseHost {
         Ok(
             json!({"saved": reply.get("saved").cloned().unwrap_or(Value::Null), "pending": self.pending()}),
         )
+    }
+
+    /// Stops the running worker, waits for it to exit (killing it when it
+    /// outlives [`RESTART_EXIT_WAIT`]), starts a new one and waits up to
+    /// `wait` for it to be ready. A new process reads the grants afresh: a
+    /// grant given while the old one ran takes effect without a manual kill.
+    pub(crate) fn restart(&self, wait: Duration) -> Value {
+        let Some((config, _)) = self.config() else {
+            return json!({"restarted": false, "state": "unavailable", "reason": "this daemon runs no Computer Use worker"});
+        };
+        if config.mode == Mode::Off {
+            return json!({"restarted": false, "state": "off", "reason": "Computer Use is off (Settings > Computer Use)"});
+        }
+        let old = {
+            // A start in progress finishes first; the link it made is the one stopped.
+            let _starting = lock(&self.inner.starting);
+            lock(&self.inner.link).take()
+        };
+        let mut previous = Value::Null;
+        if let Some(link) = old {
+            let pid = *lock(&link.pid);
+            lock(&self.inner.asks).retain(|_, ask| ask.generation != link.generation);
+            link.close();
+            let mut exited = link.wait_exit(RESTART_EXIT_WAIT);
+            let killed = !exited && link.kill();
+            if killed {
+                exited = link.wait_exit(RESTART_EXIT_WAIT);
+            }
+            previous = json!({"pid": pid, "exited": exited, "killed": killed});
+        }
+        self.inner.set_phase(Phase::Idle);
+        let mut answer = self.endpoint(wait);
+        if let Some(fields) = answer.as_object_mut() {
+            fields.remove("secret");
+            fields.remove("socket");
+            fields.insert("restarted".into(), json!(true));
+            fields.insert("previous".into(), previous);
+        }
+        answer
     }
 
     pub(crate) fn pending(&self) -> Vec<Value> {
@@ -423,6 +536,9 @@ impl Inner {
             input: Mutex::new(Some(process.input)),
             started: Instant::now(),
             secret: secret.clone(),
+            pid: Mutex::new(None),
+            exited: Mutex::new(false),
+            exit: Condvar::new(),
             replaced: AtomicBool::new(false),
         });
         let configure = json!({
@@ -468,6 +584,7 @@ impl Inner {
                 "ready" if current => {
                     was_ready = true;
                     let socket = message.get("socket").and_then(Value::as_str).unwrap_or_default();
+                    *lock(&link.pid) = message.get("pid").and_then(Value::as_u64);
                     inner.set_phase(Phase::Ready {
                         socket: socket.to_string(),
                         secret: link.secret.clone(),
@@ -494,6 +611,7 @@ impl Inner {
                 _ => {}
             }
         }
+        link.mark_exited();
         reap();
         let Some(inner) = this.upgrade() else { return };
         Self::gone(&inner, link, was_ready, said_unavailable);
@@ -605,7 +723,7 @@ pub(crate) fn paths_for(daemon_socket: &Path, state_root: &Path) -> Paths {
     #[cfg(unix)]
     let (endpoint, log) = {
         let mut runtime = daemon_socket.parent().unwrap_or_else(|| Path::new("/tmp")).join(&leaf);
-        if !crate::server::unix_socket_path_fits(&runtime.join("cu.sock")) {
+        if !crate::socket_path::unix_socket_path_fits(&runtime.join("cu.sock")) {
             runtime = crate::platform::fallback_runtime_dir().join(&leaf);
         }
         (
@@ -658,15 +776,16 @@ impl crate::mux::Mux {
         paths: Paths,
         launcher: Arc<dyn Launcher>,
     ) {
-        let host = &self.control_clients.computer_use;
+        let host = &self.computer_use;
         let (policy, source, problem) = current_policy(self);
         host.set_owner_problem(problem);
         let machine = hostname();
         host.configure(paths, launcher, machine, policy, source);
         let weak = Arc::downgrade(self);
         host.set_router(Arc::new(move |ask: &PendingAsk| {
-            weak.upgrade()
-                .is_some_and(|mux| crate::server::computer_use_command::route_ask(&mux, ask))
+            weak.upgrade().is_some_and(|mux| {
+                (crate::server_hooks::server_hooks().route_computer_use_ask)(&mux, ask)
+            })
         }));
         // The owner file can appear, change or go at any time (an image
         // update, the owner's edit): re-read on every hint.
@@ -684,7 +803,7 @@ impl crate::mux::Mux {
     /// policy the app pushed (`computer-use-config`) stays until the owner
     /// file or the settings change again.
     pub(crate) fn computer_use_policy_changed(self: &Arc<Self>) {
-        let host = &self.control_clients.computer_use;
+        let host = &self.computer_use;
         if !host.configured() {
             return;
         }
