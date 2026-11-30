@@ -1156,6 +1156,13 @@ jobs:
       GHOSTTY_ZIG_SOURCE: ghostty-next
       CMUX_GHOSTTY_SRC: ""
       CMUX_GHOSTTY_VT_ZIG_CPU: baseline
+      # Fixed build stamps (acpmux-build-id's ACPMUX_BUILD_OVERRIDE, cmux-build-identity's CMUX_TUI_BUILD_COMMIT and
+      # _TIME): with git's, both build scripts reran on every commit, so every job rechecked acpmux and the crates
+      # stamping cmux-tui-build-identity over a seed holding them fresh (job 141746468213: two leaf crates selected,
+      # 10.5 min in acpmux). cmux-tui-clippy-seed.yml sets the same values, so the seed's units match these.
+      ACPMUX_BUILD_OVERRIDE: clippy-seed
+      CMUX_TUI_BUILD_COMMIT: clippy-seed
+      CMUX_TUI_BUILD_TIME: "0"
     steps:
       - name: Checkout
         if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -1183,23 +1190,49 @@ jobs:
           BASE: ${{ needs.resolve.outputs.base }}
         run: python3 scripts/ci/cmux_next_fast_gates.py prepare --event workflow_dispatch --pr "$PR" --head "$HEAD_SHA" --base "$BASE"
 
+      # A green compile of the same merged tree is this job's verdict again: label events (full-ci, ready-to-land) and
+      # reruns start a fresh run on an unchanged head, and 1,539 of 8,350 compile minutes in 6 h (08-14Z 2026-11-30,
+      # timing feed, 73 of 457 jobs) were on a head this job had already passed. The key is the merge's whole tree
+      # (every source, lock, toolchain file and this workflow), so an equal key compiles equal input. A push to the base
+      # and a dispatch never reuse (.github/actions/tree-result).
+      - name: Key this compile by the merged tree
+        id: tree-key
+        timeout-minutes: 1
+        continue-on-error: true
+        run: echo "key=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+      - name: Reuse a green compile of this merged tree
+        id: tree
+        timeout-minutes: 3
+        continue-on-error: true
+        uses: ./.github/actions/tree-result
+        with:
+          mode: restore
+          job: compile-rust
+          key: ${{ steps.tree-key.outputs.key }}
+
       - name: Install Linux build dependencies
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         timeout-minutes: 5
         run: bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
 
       - name: Init the ghostty-next submodule (libghostty-vt for ghostty-vt-sys)
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         timeout-minutes: 5
         run: bash scripts/ci/init-submodule.sh ghostty-next
 
       - name: Install zig
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         timeout-minutes: 5
         run: ./scripts/install-zig-ci.sh
 
       - name: Set up pinned Rust
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         timeout-minutes: 5
         uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Cap cargo jobs at this runner's memory
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         timeout-minutes: 1
         shell: bash
         run: |
@@ -1212,7 +1245,7 @@ jobs:
 
       - name: Link the pool warm clippy target
         id: pool-link
-        if: ${{ format('{0}', vars.CI_TUI_CLIPPY_POOL_WARM) != '0' && startsWith(runner.name, 'cmux-runner-pool-') }}
+        if: ${{ steps.tree.outputs.hit != 'true' && (format('{0}', vars.CI_TUI_CLIPPY_POOL_WARM) != '0' && startsWith(runner.name, 'cmux-runner-pool-')) }}
         timeout-minutes: 4
         continue-on-error: true
         run: |
@@ -1228,7 +1261,7 @@ jobs:
 
       - name: Restore the cargo build cache
         id: rust-cache
-        if: ${{ steps.pool-link.outputs.linked != 'true' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && (steps.pool-link.outputs.linked != 'true') }}
         timeout-minutes: 6
         continue-on-error: true
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
@@ -1244,7 +1277,7 @@ jobs:
       # failed: "failed to create directory `.../cmux-tui/target`: Not a directory (os error 20)" (job 141509345167).
       # The pool link above is not taken on this path, so any link here came from the cache.
       - name: Drop a cmux-tui/target link the cargo cache restored
-        if: ${{ steps.pool-link.outputs.linked != 'true' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && (steps.pool-link.outputs.linked != 'true') }}
         timeout-minutes: 1
         continue-on-error: true
         run: |
@@ -1254,7 +1287,7 @@ jobs:
       # crate by its absolute source path: under ~/.cargo the seed's registry units would all recheck, so read it under
       # the seed's path (the seed writer's step, cmux-tui-clippy-seed.yml). Before the R2 key: the registry lands there.
       - name: Build under the clippy seed's CARGO_HOME
-        if: ${{ github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && (github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true') }}
         timeout-minutes: 1
         continue-on-error: true
         run: |
@@ -1276,7 +1309,7 @@ jobs:
       # changed since.
       - name: Key the cargo build in R2
         id: r2-cargo-key
-        if: ${{ github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true' && steps.rust-cache.outputs.cache-hit != 'true' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && (github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true' && steps.rust-cache.outputs.cache-hit != 'true') }}
         timeout-minutes: 1
         continue-on-error: true
         run: |
@@ -1301,7 +1334,7 @@ jobs:
       # its dependents. A miss leaves the compile on cmux-tui/target as before.
       - name: Seed the compile target from the base's clippy build
         id: clippy-seed
-        if: ${{ github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && (github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true') }}
         timeout-minutes: 6
         continue-on-error: true
         run: |
@@ -1317,7 +1350,7 @@ jobs:
       # Only on a seed miss: on a hit the compile runs in the seed's target dir and never reads cmux-tui/target, yet
       # this restore still ran first, 114 s on job 141513312964 (2026-11-29, seed hit, then the 180 s seed restore).
       - name: Restore the cargo build from R2
-        if: ${{ steps.r2-cargo-key.outputs.target-prefix != '' && steps.clippy-seed.outputs.dir == '' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && (steps.r2-cargo-key.outputs.target-prefix != '' && steps.clippy-seed.outputs.dir == '') }}
         timeout-minutes: 4
         continue-on-error: true
         uses: ./.github/actions/cache-restore
@@ -1330,7 +1363,7 @@ jobs:
           restore-keys: ${{ steps.r2-cargo-key.outputs.target-prefix }}
 
       - name: Restore the cargo registry from R2
-        if: ${{ steps.r2-cargo-key.outputs.target-prefix != '' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && (steps.r2-cargo-key.outputs.target-prefix != '') }}
         timeout-minutes: 4
         continue-on-error: true
         uses: ./.github/actions/cache-restore
@@ -1350,7 +1383,7 @@ jobs:
       # cmux-tui/target moves into it) and records after the compile, so the slot's next job rechecks only what changed.
       - name: Seed the pool warm clippy target from the restores
         id: pool-seed
-        if: ${{ steps.pool-link.outputs.disk != '' && steps.pool-link.outputs.linked != 'true' && steps.clippy-seed.outputs.dir == '' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && (steps.pool-link.outputs.disk != '' && steps.pool-link.outputs.linked != 'true' && steps.clippy-seed.outputs.dir == '') }}
         timeout-minutes: 4
         continue-on-error: true
         env:
@@ -1368,6 +1401,7 @@ jobs:
       # past the 25-min bound with no compile error. Fewer than 200 fingerprints in the target the compile uses reads
       # as cold and adds 20 min.
       - name: Size the compile step's time bound
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         id: compile-size
         timeout-minutes: 2
         continue-on-error: true
@@ -1389,6 +1423,7 @@ jobs:
           echo "- cmux-tui compile: $n package(s) selected, target $warmth, step bound $minutes min" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Compile the changed cmux-tui crates and their dependents
+        if: ${{ steps.tree.outputs.hit != 'true' }}
         id: compile
         timeout-minutes: ${{ fromJSON(steps.compile-size.outputs.minutes || 25) }}
         env:
@@ -1427,10 +1462,20 @@ jobs:
           echo "- cmux-tui compile (clippy, compile errors only): $((SECONDS - start)) s, exit $rc" >> "$GITHUB_STEP_SUMMARY"
           exit $rc
 
+      - name: Record this merged tree's green compile
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.compile.outcome == 'success' && github.event_name == 'pull_request' }}
+        timeout-minutes: 3
+        continue-on-error: true
+        uses: ./.github/actions/tree-result
+        with:
+          mode: save
+          job: compile-rust
+          key: ${{ steps.tree-key.outputs.key }}
+
       # Red or green, as cmux-tui-spec.yml's clippy job: the tree is the slot's own and restore trusts a recorded mtime
       # only for a source whose content still matches.
       - name: Record the pool warm clippy target
-        if: ${{ !cancelled() && (steps.pool-link.outputs.linked == 'true' || steps.pool-seed.outputs.linked == 'true') }}
+        if: ${{ steps.tree.outputs.hit != 'true' && (!cancelled() && (steps.pool-link.outputs.linked == 'true' || steps.pool-seed.outputs.linked == 'true')) }}
         timeout-minutes: 5
         continue-on-error: true
         env:
@@ -1438,7 +1483,7 @@ jobs:
         run: bash scripts/ci/machine-channel-warm-target.sh record "$POOL_DISK" clippy-x86_64-unknown-linux-gnu
 
       - name: Release the pool warm clippy target
-        if: ${{ always() && steps.pool-link.outputs.disk != '' }}
+        if: ${{ steps.tree.outputs.hit != 'true' && (always() && steps.pool-link.outputs.disk != '') }}
         timeout-minutes: 2
         continue-on-error: true
         env:
