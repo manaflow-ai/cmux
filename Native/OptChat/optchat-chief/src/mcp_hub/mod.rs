@@ -1161,17 +1161,13 @@ impl McpHub {
         self.set_state(name, "needs sign-in");
         let authorize = started.authorize_url.clone();
         // Each sign-in has its own listener; the newest one the person finishes wins.
-        self.inner
-            .signing_in
-            .lock()
-            .unwrap()
-            .insert(
-                name.to_owned(),
-                SignInPage {
-                    page: authorize.clone(),
-                    code: None,
-                },
-            );
+        self.inner.signing_in.lock().unwrap().insert(
+            name.to_owned(),
+            SignInPage {
+                page: authorize.clone(),
+                code: None,
+            },
+        );
         let hub = self.clone();
         let name_owned = name.to_owned();
         let _ = std::thread::Builder::new()
@@ -2923,7 +2919,10 @@ mod tests {
         assert_eq!(waiting_line(None, prose)["page"], "");
         // A browser sign-in's page on a line of its own still reads without the hub's record.
         assert_eq!(
-            waiting_line(None, "outcome: waiting.\nhttps://example.com/authorize?x=1\n"),
+            waiting_line(
+                None,
+                "outcome: waiting.\nhttps://example.com/authorize?x=1\n"
+            ),
             json!({"status": "waiting", "page": "https://example.com/authorize?x=1", "code": null})
         );
     }

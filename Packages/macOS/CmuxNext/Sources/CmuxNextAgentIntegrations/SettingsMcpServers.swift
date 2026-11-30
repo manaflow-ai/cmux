@@ -219,7 +219,9 @@ public final class SettingsMcpServers: PageProvider {
         }
         for index in read.indices where signIns[read[index].name] != nil {
             read[index].signingIn = true
-            read[index].page = rows.first(where: { $0.name == read[index].name })?.page
+            let shown = rows.first(where: { $0.name == read[index].name })
+            read[index].page = shown?.page
+            read[index].code = shown?.code
         }
         rows = read
         problem = nil
