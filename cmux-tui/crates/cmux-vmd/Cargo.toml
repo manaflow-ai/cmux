@@ -41,5 +41,6 @@ zeroize.workspace = true
 [dev-dependencies]
 futures-util.workspace = true
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
+tokio-tungstenite.workspace = true
 cmux-egress = { workspace = true, features = ["capture"] }
 tokio.workspace = true
