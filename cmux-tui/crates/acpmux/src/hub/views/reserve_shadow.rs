@@ -137,6 +137,7 @@ impl Shadow {
     }
 }
 
+// test-hook-allow: holds no hook; the daemon's shadow-run state, plain data (cmux-host-budget's ReserveTracker and ReserveReason)
 // test-hook-allow: the daemon's one reserve tracker, runtime state and no hook; the tests build their own Shadow
 static SHADOW: Mutex<Option<Shadow>> = Mutex::new(None);
 

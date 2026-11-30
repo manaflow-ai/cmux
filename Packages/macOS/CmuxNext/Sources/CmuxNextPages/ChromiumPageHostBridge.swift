@@ -108,15 +108,19 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// and returns what awaits their answers, so they come in about one round trip instead of one
     /// each (one at a time, the chat page's setup took about 50 ms). Other calls sent in the same
     /// turn go after them. Awaiting it throws the first failed call's error, as one at a time did.
+    /// A load may start before the answers come (`PageWebView.attachChromium` does): the calls were
+    /// sent first, in the page's order, and a failed one still fails the setup.
     public func startSetUp(documentScripts: [String]) throws -> @MainActor () async throws -> Void {
         guard let page else { throw PageError.unavailable("the Chromium page is gone") }
         // Sent in order now (the page keeps its call order), not raced as child tasks.
         let answers = Self.setupCalls(handlers: fireAndForget, documentScripts: documentScripts).map { call in
             page.startDevTools(call.0, params: call.1)
         }
+        // On from the send, not the answer: the page keeps its DevTools call order, so a load
+        // started after this turn finds the domain on (the first document's commit turns it off).
+        runtimeEnabled = true
         return {
             for answer in answers { _ = try await answer() }
-            self.runtimeEnabled = true
         }
     }
 

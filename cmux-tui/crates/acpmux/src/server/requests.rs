@@ -576,9 +576,8 @@ async fn dispatch_brief(
         );
         crate::hub::cmux_tools_answer::stamp(&mut params, answer);
         let sent = peer.request_on(method::MUX_DISPATCH, params, epoch).await;
-        // As for a forwarded `session/new`: the dispatch's start there is refused by that
-        // machine's own remote chain, or worked (`start_refusals.rs`).
-        hub.start_refusals.note(&peer_name, &sent, crate::store::now_ms());
+        // As for `session/new` (`start_refusals.rs`); a durable dispatch's Ok clears no record.
+        hub.start_refusals.note_answer(&peer_name, &sent, !durable, crate::store::now_ms());
         let mut result = match sent {
             Ok(result) => result,
             Err(e) => {
@@ -1920,8 +1919,8 @@ async fn dispatch_method(
                 crate::hub::Hub::prompt_provenance(&params, conn.origin, conn.is_trigger())?;
             // The caller's own provenance: a `cmux agent message`, never an inbox item.
             let given_provenance = provenance.is_some();
-            // A person's prompt (`author.rs`): the hub stamps who sent it, also for a peer's.
-            let author = crate::author::of_prompt(&params)?;
+            // A person's prompt (`author.rs`): the hub stamps who sent it, peers' too.
+            let author = crate::author::of_person_prompt(&params)?;
             // A tool's notice (`prompt_provenance::notice_of`): never a Web client's, and a named
             // sender's message, never the person's, whatever else the prompt says.
             let notice = crate::prompt_provenance::notice_checked(&params)?;
@@ -2830,8 +2829,9 @@ async fn dispatch_method(
             if params.get("refresh").and_then(Value::as_bool).unwrap_or(false) {
                 hub.refresh_models().await;
             } else {
-                // An old live list is probed again behind this answer (`hub/live_ages.rs`).
+                // Old or changed-binary/auth lists are probed again behind this answer.
                 hub.revalidate_live_models().await;
+                hub.revalidate_acp_models().await;
             }
             let mut cat = hub.models_catalog().await;
             super::models_fanout::add_peer_harnesses(hub, conn.origin, &params, &mut cat).await;

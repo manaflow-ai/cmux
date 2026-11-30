@@ -668,7 +668,7 @@ pub(crate) fn policy_now() -> Arc<Policy> {
     }
     let machine = MACHINE_CREDENTIAL
         .load(std::sync::atomic::Ordering::SeqCst)
-        .then(crate::joined_model_plane::secret_now)
+        .then(crate::joined_model_plane::secret_for_proxy)
         .flatten();
     let policy = Arc::new(policy_with(machine, super::entries_now()));
     *POLICY.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), policy.clone()));

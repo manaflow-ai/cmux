@@ -189,10 +189,84 @@ pub(crate) fn secret(join: &Join, value: Zeroizing<String>) -> Option<Secret> {
 
 /// The proxy's entry now ([`now`]'s rules), or None when the machine is not joined.
 pub(crate) fn secret_now() -> Option<Secret> {
-    let record = crate::machine_record::load().ok()??;
-    let join = Join::of(&record.hub_origin)?;
-    let value = Zeroizing::new(crate::cli::cloud_join::read_join_credential(join.origin()).ok()?);
-    secret(&join, value)
+    match read_now() {
+        Read::Joined(join, value) => secret(&join, value),
+        Read::NotJoined | Read::Unread => None,
+    }
+}
+
+/// One read of this machine's join for the proxy.
+pub(crate) enum Read {
+    Joined(Join, Zeroizing<String>),
+    /// No record, a revoked or cloned one, or an unusable origin: the join is gone.
+    NotJoined,
+    /// The record or credential could not be read this time (an I/O or parse error, a store
+    /// mid-replace): says nothing about the join.
+    Unread,
+}
+
+fn read_now() -> Read {
+    let record = match crate::machine_record::load() {
+        Ok(Some(record)) => record,
+        Ok(None) => return Read::NotJoined,
+        Err(_) => return Read::Unread,
+    };
+    if record.revoked || record.cloned {
+        return Read::NotJoined;
+    }
+    let Some(join) = Join::of(&record.hub_origin) else { return Read::NotJoined };
+    match crate::cli::cloud_join::read_join_credential(join.origin()) {
+        Ok(value) => Read::Joined(join, Zeroizing::new(value)),
+        Err(_) => Read::Unread,
+    }
+}
+
+/// How long a failed read keeps serving the last credential read well. At 02:08:47Z on
+/// 2026-11-29 one failed read left the proxy with no machine secret for its 2 s policy window,
+/// so lanes' model calls reached the hub with the `cmux-secret://` placeholder unfilled and were
+/// refused 401: lanes ended "stranded: auth" on a valid credential. A revoke or leave reads as
+/// [`Read::NotJoined`] and drops it at once; this bound only covers reads that keep failing.
+pub(crate) const KEEP_LAST_FOR: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// The last credential read well, kept for [`KEEP_LAST_FOR`] across [`Read::Unread`] reads.
+#[derive(Default)]
+pub(crate) struct LastGood(Option<(std::time::Instant, Join, Zeroizing<String>)>);
+
+impl LastGood {
+    /// The proxy's entry for `read` at `now`.
+    pub(crate) fn serve(&mut self, read: Read, now: std::time::Instant) -> Option<Secret> {
+        match read {
+            Read::Joined(join, value) => {
+                let entry = secret(&join, value.clone());
+                self.0 = Some((now, join, value));
+                entry
+            }
+            Read::NotJoined => {
+                self.0 = None;
+                None
+            }
+            Read::Unread => match &self.0 {
+                Some((at, join, value)) if now.duration_since(*at) < KEEP_LAST_FOR => {
+                    tracing::warn!(
+                        target: "vault",
+                        event = "vault.machine_credential_read_kept",
+                        "the machine credential could not be read; serving the last one read"
+                    );
+                    secret(join, value.clone())
+                }
+                _ => None,
+            },
+        }
+    }
+}
+
+static LAST_GOOD: std::sync::Mutex<LastGood> = std::sync::Mutex::new(LastGood(None));
+
+/// [`secret_now`] for the proxy: a failed read serves the last credential read well
+/// ([`LastGood`]), so the placeholder never goes toward the hub unfilled on a passing read error.
+pub(crate) fn secret_for_proxy() -> Option<Secret> {
+    let read = read_now();
+    LAST_GOOD.lock().unwrap_or_else(|e| e.into_inner()).serve(read, std::time::Instant::now())
 }
 
 /// This machine's join as `cmux github` asks the hub with it (`cmux_host::github_cli_joined`):

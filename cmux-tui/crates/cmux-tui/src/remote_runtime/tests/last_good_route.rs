@@ -165,6 +165,7 @@ async fn a_remembered_route_that_fails_costs_one_attempt_and_is_forgotten() {
     assert_eq!(memory.first(&routes, false), Some(2));
     memory.failed(&routes[2].endpoint);
     assert_eq!(memory.first(&routes, false), None, "a failed memory is forgotten at once");
+    assert!(memory.flush(Duration::from_secs(10)), "the write runs behind; it ends");
     assert_eq!(
         LastGoodRoute::open(Some(state.path()), Some(DAEMON)).unwrap().first(&routes, false),
         None,
@@ -743,6 +744,7 @@ fn a_failure_on_one_network_keeps_the_other_networks_winner() {
     // Route 1 fails at the cafe: forgotten as the latest, kept for the office.
     let cafe = open("cafe");
     cafe.failed(&routes[1].endpoint);
+    assert!(cafe.flush(Duration::from_secs(10)));
     assert_eq!(cafe.first(&routes, false), None);
     assert_eq!(open("cafe").first(&routes, false), None);
     assert_eq!(open("office").first(&routes, false), Some(1));
@@ -877,6 +879,43 @@ async fn braids_racer_and_the_own_loop_time_every_pass_the_same() {
         route_race::own_loops_for_test(false);
         assert_eq!(took[0], took[1], "reconnect race {race:?}");
     }
+}
+
+/// No dial waits on the disk (cmuxterm-hq#37116 F2): with every write to the file taking
+/// 400 ms, a connect and five legs' outcomes (a race's winner and its dropped losers) return at
+/// once, and what they changed lands in at most two writes. Before, each one wrote inline: the
+/// six took 2.4 s on the dial's task.
+#[test]
+fn a_dial_never_waits_on_a_slow_disk_and_its_writes_coalesce() {
+    let state = tempfile::tempdir().unwrap();
+    let path = state.path().join(route_last_good::FILE_NAME);
+    let delay = Duration::from_millis(400);
+    *route_last_good::SLOW_DISK.lock().unwrap() = Some((path.clone(), delay));
+    let before = route_last_good::SLOW_WRITES.load(Ordering::SeqCst);
+    let routes = vec![test_route("wss://a.example/v1/link"), test_route("wss://b.example/v1/link")];
+    let memory = LastGoodRoute::open(Some(state.path()), Some(DAEMON)).unwrap();
+
+    let started = std::time::Instant::now();
+    memory.connected_in(&routes[1].endpoint, Duration::from_millis(30));
+    memory.leg(&routes[1].endpoint, cmux_braid_path::Outcome::Won);
+    for _ in 0..4 {
+        memory.leg(&routes[0].endpoint, cmux_braid_path::Outcome::Outrun);
+    }
+    let took = started.elapsed();
+    assert!(took < delay / 4, "the dial waited on the disk: {took:?}");
+
+    assert!(memory.flush(Duration::from_secs(10)));
+    let writes = route_last_good::SLOW_WRITES.load(Ordering::SeqCst) - before;
+    *route_last_good::SLOW_DISK.lock().unwrap() = None;
+    assert!((1..=2).contains(&writes), "six changes took {writes} writes");
+    let file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(file["legs"]["wss"]["won"], 1, "{file}");
+    assert_eq!(file["legs"]["wss"]["outrun"], 4, "{file}");
+    assert_eq!(
+        LastGoodRoute::open(Some(state.path()), Some(DAEMON)).unwrap().first(&routes, false),
+        Some(1),
+        "the connect is on disk"
+    );
 }
 
 /// cmuxterm-hq#37116 F1, the duress number: the preferred route (0, the LAN) was down for one

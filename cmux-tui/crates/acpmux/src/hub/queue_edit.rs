@@ -271,7 +271,9 @@ fn edited_provenance(
 impl Hub {
     /// `_acpmux/queue_edit {sessionId, promptId, op, prompt?|text?, images?, index?}`, where
     /// `resume` needs no `promptId`. Answers `{sessionId, promptId, op, ok}`, and `send_now` and `interrupt` also how it was sent
-    /// (`sent`: `steer`, `interrupt` or `next`). `ok` is false when the prompt no longer waits.
+    /// (`sent`: `steer`, `interrupt` or `next`). `steer` is `send_now`, except that it stops a turn
+    /// its agent cannot steer instead of putting the prompt next. `ok` is false when the prompt no
+    /// longer waits.
     pub async fn queue_edit(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -317,12 +319,24 @@ impl Hub {
                     .ok_or_else(|| RpcError::invalid_params("move needs index"))?;
                 json!(self.move_queued(session, prompt_id, index as usize, editor)?)
             }
-            "send_now" => {
+            "send_now" | "steer" => {
                 // One of the agent's own commands (`/compact`) runs only as a turn of its own:
                 // steered in, Claude Code reads it as words and thinks about them instead (Leo,
                 // 2026-11-03: "this should have just started compacting"). Send now on one stops
                 // the running turn and runs it next, as `interrupt` does.
-                let sent = if session.turn().is_some() && queued_agent_command(session, prompt_id) {
+                // `steer` (the person's Steer on a queue row) is `send_now`, except that an agent
+                // that cannot take a steer (Antigravity) stops its turn and runs the prompt next,
+                // so the Steer reaches the model now, not after the turn (Lucas, 2026-11-28).
+                // Decided here, on the agent's negotiated `steering`: the pane's copy can lag its
+                // start. An op, not a flag: the app's pane relay passes only the keys it knows
+                // (cmux-agent-pane-policy `known_params`). Not while it compacts: that stop
+                // withdraws the other waiting prompts (`cancel.rs`).
+                let stops = op == "steer"
+                    && !session.steering.load(Ordering::SeqCst)
+                    && !session.compacting.load(Ordering::SeqCst);
+                let sent = if session.turn().is_some()
+                    && (stops || queued_agent_command(session, prompt_id))
+                {
                     self.interrupt_for_queued(session, prompt_id, editor).await?
                 } else {
                     match self.send_queued_now(session, prompt_id, control, device, editor)? {
@@ -348,7 +362,7 @@ impl Hub {
                 json!(self.withdraw_steer(session, prompt_id, control, device, editor).await?)
             }
             _ => {
-                let e = "op must be update, move, send_now, interrupt, resume or withdraw";
+                let e = "op must be update, move, send_now, steer, interrupt, resume or withdraw";
                 return Err(RpcError::invalid_params(e));
             }
         };

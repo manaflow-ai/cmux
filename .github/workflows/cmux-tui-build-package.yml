@@ -113,6 +113,11 @@ on:
         required: false
         default: ""
         type: string
+      linux_fat_runner:
+        description: "Optional label for the legs that take LINUX_FAT_RUNNER (default cmux-gcp-build-jit-x64)"
+        required: false
+        default: ""
+        type: string
       windows_runner:
         description: "Optional Windows runner label override"
         required: false
@@ -218,7 +223,7 @@ jobs:
           PACKAGE_PYPI: ${{ inputs.package_pypi }}
           BUILD_AGENT_PLUGIN: ${{ inputs.build_agent_plugin }}
           DARWIN_BUILDER: ${{ inputs.darwin_builder }}
-          MACOS_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-15' || (inputs.macos_runner != '' && inputs.macos_runner || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS).macos_15) }}
+          MACOS_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-15' || (inputs.macos_runner != '' && inputs.macos_runner || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS).macos_15) }}
           LINUX_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
           # The shipped fat-LTO musl legs of the nightly path (nightly_runner: feat-cmux-next pushes, nightly-next,
           # dispatches) take the one-job nightly VM on attempt 1 too, not a cmux-linux pool slot: under a slot's
@@ -228,7 +233,9 @@ jobs:
           # The Cloud machine channel cargo seed's thin legs (lto thin, feat-cmux-next pushes) go there too: on a slot
           # the acpmux lib's rustc alone still lost to the 14 GiB cap at CARGO_BUILD_JOBS=1, nothing else running
           # (cmux-machine-channel-cargo-seed run 46176740958, aarch64 job 141077770866, OOM rerun 19:03-19:19Z),
-          # so neither the giant lock (#65281) nor a lone rerun fits it in a slot.
+          # so neither the giant lock (#65281) nor a lone rerun fits it in a slot. A caller's linux_fat_runner names
+          # another one-job VM for those legs: the machine channel's x86_64 build takes a highmem-8 (62-64 GB) so its two
+          # giant crates compile at once (cmux-machine-channel.yml build-x86_64).
           # The thin legs take cmux-gcp-build-jit-x64 (cmuxterm-hq runner_pool.py BUILD_JIT_LABEL): a VM of their own, never a
           # one-shot. On cmux-gcp-nightly-jit-x64 the runner pool ran them as one-shots beside a busy pool VM's slots when no
           # nj VM was spare: 32-35 min a leg against 17 on an nj VM (cmux-machine-channel, 2026-11-29 04:39-05:19Z), and the
@@ -240,8 +247,8 @@ jobs:
           # cmux-oneshot-c1a-0179. The NIGHTLY signer waits for that tree: nightly-next trees took 77-117 min
           # (05:23-09:54Z, 9 runs), and NIGHTLY 46250330635 failed waiting on it. Detector:
           # tests/test_ci_tui_fat_legs_never_one_shot.py.
-          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-build-jit-x64' || '' }}
-          LINUX_ARM64_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04-arm' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404-arm' || (inputs.linux_arm64_runner != '' && inputs.linux_arm64_runner || vars.LINUX_ARM64_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_arm64) }}
+          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (inputs.linux_fat_runner != '' && inputs.linux_fat_runner || 'cmux-gcp-build-jit-x64') || '' }}
+          LINUX_ARM64_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04-arm' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04-arm' || (inputs.linux_arm64_runner != '' && inputs.linux_arm64_runner || vars.LINUX_ARM64_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_arm64) }}
           VERIFY_LINUX_ARM64: ${{ inputs.verify_linux_arm64 }}
           LTO: ${{ inputs.lto }}
           ARTIFACT_PREFIX: ${{ inputs.artifact_prefix }}
@@ -659,7 +666,9 @@ jobs:
       - name: Install cargo-zigbuild
         if: matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux
         shell: bash
-        run: cargo install --locked cargo-zigbuild@0.20.0
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo install --locked cargo-zigbuild@0.20.0
 
       # The native leg (the macOS fallback, or a feat-cmux-next push leg on a free mini) built
       # into cmux-tui/target, which actions/checkout's clean empties every job, so every one
@@ -1178,6 +1187,7 @@ jobs:
           set -euo pipefail
           # The common target directory gives staging one predictable path.
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/cmux-tui/target"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           if [[ "$CLOUD_SERVER_CROSS" == "true" && "$RUNNER_OS" == "Linux" ]]; then
             cargo zigbuild --bin cmux-cloud --release --locked --target "$CLOUD_SERVER_TARGET"
           else
@@ -1199,6 +1209,7 @@ jobs:
           # `cmux-browser-host version` reports this commit.
           CMUX_BUILD_SHA="$(git -C .. rev-parse HEAD)"
           export CMUX_BUILD_SHA
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build -p cmux-browser-host --bin cmux-browser-host --release --locked --target "$BROWSER_HOST_TARGET"
 
       - name: Build the bundled agent screen-detection plugin
@@ -1224,6 +1235,7 @@ jobs:
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/cmux-tui/target"
           # A cached copy from an earlier build must not be staged after a failure.
           rm -f "$CARGO_TARGET_DIR/$AGENT_PLUGIN_TARGET/release/cmux-agent-screen-detection"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --manifest-path bindings/examples/rust-agent-screen-detection/Cargo.toml \
             --release --locked --target "$AGENT_PLUGIN_TARGET"
 
@@ -1319,6 +1331,7 @@ jobs:
           # target directory so staging has one predictable path and the
           # plugin can reuse SDK dependencies from the TUI build.
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/cmux-tui/target"
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           if [[ "$AGENT_PLUGIN_CROSS" == "true" && "$RUNNER_OS" == "Linux" ]]; then
             cargo zigbuild \
               --manifest-path "$plugin_manifest" \
@@ -1802,6 +1815,7 @@ jobs:
           eval "$(bash scripts/ci/windows-gnu-cross-build.sh env)"
           cd cmux-tui
           mkdir -p ../dist-tests
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           # normalize_long_windows lives in cmux-tui-platform, the other two in cmux-tui-core.
           for crate in cmux-tui-core cmux-tui-platform; do
             lib="${crate//-/_}"
@@ -1829,7 +1843,7 @@ jobs:
       - name: Upload the Windows test binary
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           name: cmux-tui-core-tests-x86_64-pc-windows-gnu
           path: |
             dist-tests/cmux-tui-core-tests.exe
@@ -1961,7 +1975,7 @@ jobs:
     # cmux-tui-artifacts.yml: a Windows failure must not block the macOS and
     # Linux tree; its publish jobs go on without the Windows daemon.
     continue-on-error: ${{ inputs.windows_optional }}
-    runs-on: ${{ inputs.windows_runner || github.repository_owner != 'manaflow-ai' && 'windows-2025' || vars.WINDOWS_RUNNER || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-windows-2025' || fromJSON(vars.RUNNER_POOLS).windows) }}
+    runs-on: ${{ inputs.windows_runner || github.repository_owner != 'manaflow-ai' && 'windows-2025' || vars.WINDOWS_RUNNER || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'windows-2025' || fromJSON(vars.RUNNER_POOLS).windows) }}
     timeout-minutes: 20
     outputs:
       built: ${{ steps.built.outputs.built }}
@@ -2166,7 +2180,34 @@ jobs:
       NPM_VERSION: ${{ inputs.version }}
       PYPI_VERSION: ${{ inputs.pypi_version != '' && inputs.pypi_version || inputs.version }}
     steps:
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Checkout caller or requested ref (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ inputs.checkout_ref }}
       - name: Checkout caller or requested ref
+        if: steps.mirror-1.outputs.served != 'true'
         id: checkout
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -2445,6 +2486,13 @@ jobs:
           name: pypi-wheels
           path: dist/pypi-wheels/*.whl
           if-no-files-found: error
+      - name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          d="$GITHUB_WORKSPACE"
+          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
 
   verify-linux-packages:
     name: verify Linux package entrypoints (${{ matrix.architecture }})
