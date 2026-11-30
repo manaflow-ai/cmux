@@ -3724,6 +3724,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/hub/hosts/*",
   "cmux-tui/crates/acpmux/src/hub/journal_restore/*",
   "cmux-tui/crates/acpmux/src/hub/ledger/*",
+  "cmux-tui/crates/acpmux/src/hub/mcp_connect/*",
   "cmux-tui/crates/acpmux/src/hub/lineage/*",
   "cmux-tui/crates/acpmux/src/hub/list_tee/*",
   "cmux-tui/crates/acpmux/src/hub/peer_snapshot/*",
