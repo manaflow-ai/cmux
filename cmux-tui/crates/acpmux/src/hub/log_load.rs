@@ -319,7 +319,7 @@ impl Hub {
         if let (Some(ownership_epoch), Some(transfer_authority), Some(queue)) =
             (epoch, authority, quiet)
             && read_to > 0
-            && !session.meta().subagent_retry_open
+            && !session.read_meta(|m| m.subagent_retry_open)
             && point.as_ref().is_none_or(|p| p.seq < read_to)
             && self.settled_seq(session) == read_to
             && !Self::keeps_unstored(session)
@@ -423,7 +423,7 @@ impl Hub {
         let closed = session.status() == SessionStatus::Closed;
         let open = if closed { None } else { self.open_turn(session, after) };
         let continued = match &open {
-            Some(Some(turn)) if !hosted && session.meta().watching.is_none() => {
+            Some(Some(turn)) if !hosted && session.read_meta(|m| m.watching.clone()).is_none() => {
                 self.settle_open_turn(session, turn.clone(), from_copy.is_some())
             }
             _ => None,

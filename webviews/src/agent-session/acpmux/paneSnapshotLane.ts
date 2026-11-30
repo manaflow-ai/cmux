@@ -22,7 +22,9 @@
 // message must not leave the composer a frame before the transcript shows it.
 import { startTransition } from "react";
 import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
+import { sameValue } from "./session-info/sameValue";
 import { turnPhase } from "./turnPhase";
+import { holdSettle, releaseSettle } from "./paneSettle";
 
 /// The id of the last row the person wrote, scanning back from the end (a sent prompt is appended
 /// there, so this reads a few rows, not the chat).
@@ -111,18 +113,45 @@ function samePicks(a: Summary, b: Summary): boolean {
 /// renders, so an entry told from the pending snapshot's rows would leave the committed row
 /// without its newer output (its output would go back) until the draw commits. The output goes
 /// through the pane's draw instead, which React folds into the pending one.
+///
+/// A record that would draw the pane again while such a draw is pending waits for it (`owe`): once it
+/// commits, the newest record goes through the pane's bypasses from what that draw drew, and draws
+/// the pane again only if none takes it. Before, each one set the pane again, which restarts the
+/// pending transition, and every record until it committed (each thought chunk, each call) drew the
+/// whole pane too: 347 of 969 pane renders a replay window under load (bench replay-under-load
+/// RENDERS=1, `miss:…|pending`; goal renderer-main-busy).
 export class PendingPaneDraw {
   private rows: readonly AcpmuxRow[] | undefined;
+  private owed: (() => void) | undefined;
   get pending(): boolean {
     return this.rows !== undefined;
   }
-  /// The pane set `next` (urgent: at once, which overtakes any pending draw).
+  /// The pane set `next` (urgent: at once, which overtakes any pending draw and what it owed).
   drew(next: AcpmuxSnapshot, urgent: boolean): void {
     this.rows = urgent ? undefined : next.rows;
+    if (urgent) {
+      this.owed = undefined;
+      releaseSettle(this);
+    } else holdSettle(this);
+  }
+  /// What runs once the pending draw commits; the newest replaces any before it.
+  owe(then: () => void): void {
+    this.owed = then;
+  }
+  /// The pane stopped: it owes nothing.
+  forget(): void {
+    this.owed = undefined;
+    releaseSettle(this);
   }
   /// The pane committed `snapshot` (its layout effect).
   committed(snapshot: AcpmuxSnapshot): void {
-    if (snapshot.rows === this.rows) this.rows = undefined;
+    if (snapshot.rows !== this.rows) return;
+    this.rows = undefined;
+    // The live stores' news first (paneSettle.ts), then the record the draw owed.
+    releaseSettle(this);
+    const owed = this.owed;
+    this.owed = undefined;
+    owed?.();
   }
 }
 
@@ -138,4 +167,70 @@ export function drawPaneSnapshot(
   pending.drew(next, urgent);
   if (urgent) draw();
   else startTransition(draw);
+}
+
+/// `next` with each member that holds the same data as the one in `drawn` kept as `drawn`'s object,
+/// or `drawn` itself when every member does: a snapshot the client sends again with nothing the pane
+/// draws changed (a status read that lists the same peers, a reply that repeats the summary, the
+/// restored chat's open sends several) redraws nothing, and a member that did not change keeps its
+/// identity, so what the pane derives from it (memos, Session Info, the rows' layout) is not rebuilt.
+/// The comparison stops at the first difference and costs nothing for members that are the same
+/// object, which the ones the client kept are.
+///
+/// Each member kept goes in `aliases` (`KeptMembers`), so the client's next snapshots, which still hold
+/// the client's object, read as the drawn one.
+export function keepDrawnMembers(drawn: AcpmuxSnapshot, next: AcpmuxSnapshot, aliases?: KeptMembers): AcpmuxSnapshot {
+  if (drawn === next) return drawn;
+  const before = drawn as unknown as Record<string, unknown>;
+  const after = next as unknown as Record<string, unknown>;
+  let kept: Record<string, unknown> | undefined;
+  let changed = false;
+  for (const key of Object.keys(after)) {
+    const value = after[key];
+    if (Object.is(before[key], value)) continue;
+    if (sameValue(before[key], value)) {
+      (kept ??= { ...after })[key] = before[key];
+      aliases?.keep(key, value, before[key]);
+    } else changed = true;
+  }
+  if (!changed) for (const key of Object.keys(before)) if (!(key in after) && before[key] !== undefined) changed = true;
+  if (!changed) return drawn;
+  return (kept ?? after) as unknown as AcpmuxSnapshot;
+}
+
+/// The members `keepDrawnMembers` kept as the drawn object while the client holds another object with
+/// the same data, and what the pane reads them as from then on (`adopt`).
+///
+/// Every one-row path (streamedOnly.ts, liveToolOutput.ts `sameButRows`) compares the snapshot's other
+/// members by identity against what the pane drew. The client publishes a new object for a member once
+/// in a while with the same data (the permission client's state after a refresh, a queue or subagent
+/// views record rebuilt equal); the pane kept its drawn one, and from then on every streamed chunk
+/// differed from the drawn snapshot by that member, missed every one-row path and redrew the whole pane.
+/// The composer typing bench's WebKit L1 window (a reply streaming beside a running command, 1,500
+/// rows) drew the pane 161 times; 86 of those redraws differed only by `permissionGroups`, `queue` and
+/// `subagentViews` holding equal data, and a key typed meanwhile waited behind each one's render.
+export class KeptMembers {
+  private readonly kept = new Map<string, { client: unknown; drawn: unknown }>();
+  /// The pane drew `drawn` for `key` where the client sent `client`, which holds the same data.
+  keep(key: string, client: unknown, drawn: unknown): void {
+    if (key === "rows") return;
+    this.kept.set(key, { client, drawn });
+  }
+  /// `next` with each member still the client's object the pane kept another for read as that one,
+  /// else `next` itself. A member the client changed since drops its entry. O(kept members).
+  adopt(next: AcpmuxSnapshot): AcpmuxSnapshot {
+    if (this.kept.size === 0) return next;
+    const after = next as unknown as Record<string, unknown>;
+    let adopted: Record<string, unknown> | undefined;
+    for (const [key, { client, drawn }] of this.kept) {
+      const value = after[key];
+      if (Object.is(value, client)) (adopted ??= { ...after })[key] = drawn;
+      else if (!Object.is(value, drawn)) this.kept.delete(key);
+    }
+    return (adopted ?? next) as unknown as AcpmuxSnapshot;
+  }
+  /// Another chat, or the pane stopped: nothing it drew stands for the client's objects.
+  clear(): void {
+    this.kept.clear();
+  }
 }
