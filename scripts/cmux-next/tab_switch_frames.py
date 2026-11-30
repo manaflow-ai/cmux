@@ -1584,6 +1584,11 @@ def main(argv=None):
               f"{foreign.MAX_EXCLUDED_SHARE:.0%}): {json.dumps(foreign.by_owner(rows))}", flush=True)
         out["pass"] = False
         status = 3
+    if lost:
+        # Name what covered the app, not only its owner, so the window can be dismissed or answered at its cause.
+        out["foreign_windows_described"] = described = foreign.describe_covering(rows)
+        for item in described:
+            print("TSW-FOREIGN", json.dumps(item), flush=True)
     with open(os.path.join(args.out, "report.json"), "w") as handle:
         json.dump(out, handle, indent=1)
     with open(os.path.join(args.out, "table.md"), "w") as handle:

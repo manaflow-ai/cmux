@@ -276,6 +276,60 @@ class Watch:
                     pass
 
 
+CUA_DRIVER = "/Applications/CuaDriver.app/Contents/MacOS/cua-driver"
+
+
+def dialog_text(state):
+    """(static texts, button labels) of a CuaDriver get_window_state answer with `elements` rows, at the top or under
+    structuredContent (pure)."""
+    state = state if isinstance(state, dict) else {}
+    wrapped = state.get("structuredContent") if isinstance(state.get("structuredContent"), dict) else {}
+    rows = state.get("elements") or wrapped.get("elements") or []
+    texts, buttons = [], []
+    for e in rows if isinstance(rows, list) else []:
+        if not isinstance(e, dict):
+            continue
+        label = str(e.get("label") or e.get("value") or "")
+        if e.get("role") == "AXStaticText" and label:
+            texts.append(label)
+        elif e.get("role") == "AXButton" and e.get("label"):
+            buttons.append(str(e["label"]))
+    return texts, buttons
+
+
+def describe_covering(rows, call=None):
+    """What each window that cost a round says: one {"owner", "pid", "number", "layer", "bounds", "texts", "buttons"}
+    per (pid, window number) over an excluded round, its text read through CuaDriver's accessibility route (read only,
+    nothing pressed). Step f305e031 (cmux31, 2026-11-30) lost 10 of 10 rounds to a UserNotificationCenter window, and
+    neither its log nor the worker's console-hygiene line said what the window was. `call(pid, number) -> state`
+    stands in for the driver in tests."""
+    if call is None:
+        def call(pid, number):
+            done = subprocess.run([CUA_DRIVER, "call", "get_window_state",
+                                   json.dumps({"pid": pid, "window_id": number, "include_screenshot": False,
+                                               "tree_format": "elements"})],
+                                  capture_output=True, text=True, timeout=30)
+            return json.loads(done.stdout) if done.stdout.strip() else {"error": done.stderr.strip()[:300]}
+    out, seen = [], set()
+    for row in rows:
+        for switch in row.get("switches", []) + row.get("excluded", []):
+            for win in switch.get("windows") or []:
+                key = (win.get("pid"), win.get("number"))
+                if not win.get("covers") or key in seen or not all(key):
+                    continue
+                seen.add(key)
+                item = {k: win.get(k) for k in ("owner", "pid", "number", "layer", "bounds")}
+                try:
+                    state = call(*key)
+                    item["texts"], item["buttons"] = dialog_text(state)
+                    if isinstance(state, dict) and state.get("error"):
+                        item["error"] = str(state["error"])[:300]
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    item["error"] = f"{type(error).__name__}: {error}"[:300]
+                out.append(item)
+    return out
+
+
 class CrashDialogOff:
     """`defaults write com.apple.CrashReporter DialogType none` for the run, the previous value put back after it: a
     crashing helper process (the harness's own agent scripts, a load) then leaves a report on disk, never a dialog over

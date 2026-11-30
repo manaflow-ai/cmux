@@ -265,5 +265,32 @@ class RunSetup(unittest.TestCase):
             self.assertIs(data["diagnostics"]["hangReports"], False)
 
 
+
+class DescribeCoveringTest(unittest.TestCase):
+    """Step f305e031 (cmux31, 2026-11-30): 10 of 10 rounds lost to a UserNotificationCenter window nobody could name."""
+
+    def test_reads_each_covering_window_once(self):
+        win = {"owner": "UserNotificationCenter", "pid": 15311, "number": 4485, "layer": 8, "bounds": [1, 2, 3, 4],
+               "covers": True}
+        rows = [{"switches": [], "excluded": [{"windows": [win, dict(win, number=9, covers=False)]},
+                                              {"windows": [win]}]}]
+        calls = []
+
+        def call(pid, number):
+            calls.append((pid, number))
+            return {"structuredContent": {"elements": [
+                {"role": "AXStaticText", "label": "VPN Connection"}, {"role": "AXButton", "label": "OK"}]}}
+        got = foreign.describe_covering(rows, call)
+        self.assertEqual(calls, [(15311, 4485)])
+        self.assertEqual(got[0]["texts"], ["VPN Connection"])
+        self.assertEqual(got[0]["buttons"], ["OK"])
+
+    def test_a_driver_refusal_is_reported_not_raised(self):
+        rows = [{"switches": [{"windows": [{"owner": "X", "pid": 1, "number": 2, "covers": True}]}]}]
+
+        def call(pid, number):
+            raise OSError("no driver")
+        self.assertIn("OSError", foreign.describe_covering(rows, call)[0]["error"])
+
 if __name__ == "__main__":
     unittest.main()
