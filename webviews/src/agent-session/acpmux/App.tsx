@@ -645,6 +645,7 @@ import { type ForumRule, forumRules } from "./rulesNoticeModel";
 import { type SignIn, SignInContext, signedOutHarnesses } from "./signIn";
 import { ACCESS_ACTIONS, type AccessOffer } from "./accessOffer";
 import { type ChatAccounts, ChatAccountsContext, readChatAccounts } from "./chatAccounts";
+import { localAccountSignIn, loginFor } from "./localAccountSignIn";
 import { ForkPendingLine } from "./ForkPendingLine";
 import { HostError, HostLineSlot, HostRecoveringLine, HostUnavailableLine } from "./HostError";
 import { usePublishHostRecovery } from "./composerStatusStore";
@@ -2115,6 +2116,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [signedOut, setSignedOut] = useState<Record<string, string>>({});
   // The same rows, for Harness updates available (harnessUpdateList.ts): every outdated agent CLI.
   const [healthRows, setHealthRows] = useState<readonly unknown[]>([]);
+  const healthRowsRef = useRef(healthRows);
+  healthRowsRef.current = healthRows;
+  // The chat's folder, where a login terminal opens.
+  const cwdRef = useRef(snapshot.summary?.cwd);
+  cwdRef.current = snapshot.summary?.cwd;
   const signedOutRechecked = useRef(0);
   useEffect(() => {
     const client = directClient.current;
@@ -2343,10 +2349,35 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             set: switchRoute,
             add: async (account) => {
               await postNative("account.add", account);
+              // A new route can serve other models: acpmux reads the harnesses again (cmux#68911).
+              recheckHealth();
+            },
+            // A new Claude or ChatGPT login signs in in place; once it did, acpmux checks the
+            // harnesses again and the picker's models follow (cmux#68911).
+            signIn: localAccountSignIn({
+              client: () => directClient.current ?? undefined,
+              openURL: (url) => void callChipHost("browser.openIn", { url, browserId: "cmux" }),
+              onSignedIn: recheckHealth,
+            }),
+            // A CLI with one login of its own signs in with the command acpmux names for it, in a
+            // terminal tab on this click; coming back to the chat checks the harnesses again.
+            logIn: async (harness) => {
+              const login = loginFor(healthRowsRef.current, catalogRef.current, harness);
+              if (!login) return "none";
+              healthStale.current = true;
+              return callNative("tab.open", {
+                kind: "terminal",
+                text: login,
+                ...(cwdRef.current ? { cwd: cwdRef.current } : {}),
+                run: true,
+              }).then(
+                () => "opened" as const,
+                () => "refused" as const,
+              );
             },
           }
         : undefined,
-    [connected, healthLocal, switchRoute],
+    [connected, healthLocal, switchRoute, recheckHealth],
   );
   const loginCommand = chatLoginCommand(catalog, snapshot.summary?.harness, harnessHealth);
   // A new chat centers its composer under the hero.

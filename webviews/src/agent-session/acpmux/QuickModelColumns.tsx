@@ -1251,11 +1251,19 @@ function Columns({
   const addAccount = account?.accounts.add ?? appAccounts?.add;
   const addFamily = (onChatTab ? accounts.list?.family : undefined) ?? owner?.accountFamily;
   const canAdd = !!addAccount && !!addFamily;
-  const [adding, setAdding] = useState<{ family: string; apiKey: boolean }>();
+  const [adding, setAdding] = useState<{ family: string; apiKey: boolean; harness: string; name: string }>();
+  // The sign-ins the sheet runs: this Mac's (a chat elsewhere has none; its card signs in there).
+  const accountSignIn = account?.accounts.signIn ?? appAccounts?.signIn;
+  const accountLogIn = account?.accounts.logIn ?? appAccounts?.logIn;
   const openAdd = () => {
     if (!addFamily) return;
     close();
-    setAdding({ family: addFamily, apiKey: signedOut });
+    setAdding({
+      family: addFamily,
+      apiKey: signedOut && !accountLogIn,
+      harness: owner?.id ?? addFamily,
+      name: owner?.name ?? ownerName,
+    });
     setAddingAccount(true);
   };
   /// An account switches in place: the card folds back to the avatar and the menu stays.
@@ -1399,7 +1407,7 @@ function Columns({
                     <PlusIcon />
                   </span>
                   <span className="acpmux-cols-name">
-                    {t(signedOut ? "picker.useApiKey" : "picker.addAccountMore")}
+                    {t(signedOut && !accountLogIn ? "picker.useApiKey" : "picker.addAccountMore")}
                   </span>
                 </DrivenRow>
               )}
@@ -2070,6 +2078,9 @@ function Columns({
         <AddAccountDialog
           add={addAccount}
           family={adding.family}
+          harnessName={adding.name}
+          {...(accountSignIn ? { signIn: accountSignIn } : {})}
+          {...(accountLogIn ? { logIn: () => accountLogIn(adding.harness) } : {})}
           existing={accounts.list?.ids ?? (accounts.list?.accounts ?? []).map((choice) => choice.id)}
           {...(adding.apiKey ? { kinds: ["direct-api-key" as const] } : {})}
           onClose={() => setAddingAccount(false)}
