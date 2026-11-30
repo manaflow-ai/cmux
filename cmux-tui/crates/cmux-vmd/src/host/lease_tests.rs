@@ -17,6 +17,8 @@ fn m(state: RunState, since: u64, labels: &[(&str, &str)]) -> MachineMeta {
         on_disk: state == RunState::Paused,
         state_since_ms: since,
         shared_base: false,
+        dirty_base: false,
+        own_mem: false,
         lost: None,
     }
 }

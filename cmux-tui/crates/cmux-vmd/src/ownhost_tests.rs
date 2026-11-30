@@ -34,6 +34,7 @@ fn snap(id: &str, vcpus: u8, mem_mib: u32) -> SnapshotMeta {
         egress: Egress::default(),
         created_unix_ms: 0,
         shared_base: false,
+        last_used_unix_ms: 0,
     }
 }
 
