@@ -23,6 +23,7 @@ import { EditDiff } from "./EditDiff";
 import { ShellBlock } from "./ShellBlock";
 import { RunningTime } from "./RunningTime";
 import { BackgroundMark } from "./BackgroundMark";
+import { tagWord } from "./tagWord";
 import { PreviewChip } from "./PreviewChip";
 import { RunElsewhereBelow, RunElsewhereChip } from "./RunElsewhere";
 import { inBackground } from "./runElsewhereModel";
@@ -218,7 +219,7 @@ export const ToolRow = memo(function ToolRow({
       {failure && (
         <span className="cv-tool__failed" data-find-skip>
           {" "}
-          {failureWord(t, failure, step)}
+          {tagWord(failureWord(t, failure, step))}
         </span>
       )}
       {background ? (

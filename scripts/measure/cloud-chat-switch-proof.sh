@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # ask-17e4ae3662 (Austin via Leo): a local chat with a non-default model and effort moved to Cloud in a published
 # cmux NEXT NIGHTLY, recorded (CuaDriver, launch_reveal_record.py), every AX read during the move checked for a blank,
-# the picker read before and after; then a Cloud start on a folder whose repo cannot clone, its named error read.
+# the picker read before and after; then a Cloud start on a folder whose repo cannot clone, its named error read, and
+# the CLI's fault drill (CMUX_CLOUD_FAULT) for a machine that did not start and an agent out of usage.
 # Same rig as cloud-mvp-nightly-readback.sh (side instance, the step's agent sign-in, the step's own keychain).
-#   cmux-ci run --class exclusive --display --pin-strict --sign-in agent \
+# A pass or a fail, no number: class light on a display Mac, as .github/workflows/cloud-mvp-nightly-readback.yml runs it
+# (proof=cloud-chat-switch-proof); its waits add up to about 2900 s worst case, so the step takes 3600 s.
+#   cmux-ci run --class light --display --sign-in agent \
 #     --script scripts/measure/cloud-chat-switch-proof.sh --ref <sha> [--arg=build=VERSION | --arg=dmg=URL] \
-#     --artifact .build/cloud-chat-switch-proof/report.tgz --timeout 3000
+#     --artifact .build/cloud-chat-switch-proof/report.tgz --timeout 3600
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
