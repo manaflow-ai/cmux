@@ -6,8 +6,10 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { act, memo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { usePaneHeld } from "./paneHeld";
 import { teardownDom } from "../../../../test/support/domTeardown";
+import { importWithDom } from "../../../../test/support/importWithDom";
+
+const { usePaneHeld } = await importWithDom(() => import("./paneHeld"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = ["window", "document", "IS_REACT_ACT_ENVIRONMENT"];

@@ -7,8 +7,10 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import type { AcpmuxSnapshot } from "./model";
 import type { EventRecord } from "./direct";
-import { recordReason, sameButRows, sameLink } from "./liveToolOutput";
 import { settleReact } from "../../../test/support/domTeardown";
+import { importWithDom } from "../../../test/support/importWithDom";
+
+const { recordReason, sameButRows, sameLink } = await importWithDom(() => import("./liveToolOutput"));
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;

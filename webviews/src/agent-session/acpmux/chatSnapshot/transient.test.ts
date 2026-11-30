@@ -4,9 +4,12 @@
 // only the page's memory holds is marked SNAPSHOT_TRANSIENT_ATTRIBUTE and the copy leaves it out.
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { captureSnapshot } from "./capture";
-import { SNAPSHOT_TRANSIENT_ATTRIBUTE } from "./shared";
-import { askDrawnAtLaunch, type FolderTrustAsk } from "../useFolderTrustAsk";
+import type { FolderTrustAsk } from "../useFolderTrustAsk";
+import { importWithDom } from "../../../../test/support/importWithDom";
+
+const { captureSnapshot } = await importWithDom(() => import("./capture"));
+const { SNAPSHOT_TRANSIENT_ATTRIBUTE } = await importWithDom(() => import("./shared"));
+const { askDrawnAtLaunch } = await importWithDom(() => import("../useFolderTrustAsk"));
 
 const CWD = "/Users/someone/project";
 

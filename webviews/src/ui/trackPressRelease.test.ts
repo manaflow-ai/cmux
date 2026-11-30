@@ -3,7 +3,10 @@
 // mid-press. Then it picks and closes nothing, and a later release on a row picks nothing either.
 import { afterEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { trackPressRelease, type PressReleaseHandlers } from "./pressRelease";
+import type { PressReleaseHandlers } from "./pressRelease";
+import { importWithDom } from "../../test/support/importWithDom";
+
+const { trackPressRelease } = await importWithDom(() => import("./pressRelease"));
 
 let dom: JSDOM | undefined;
 let stop: (() => void) | undefined;
