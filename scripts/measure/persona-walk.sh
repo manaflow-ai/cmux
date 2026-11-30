@@ -122,8 +122,14 @@ blind=0
 # its STUCK lines would read as the app's; schedule with --label cua-driver-granted, and end red here otherwise.
 [ "$mode" = probe ] || [ -x "$CUA" ] || { note "BLIND: no cua-driver at $CUA on this host (schedule with --label cua-driver-granted); no timing here is valid"; exit 3; }
 pending() { grep -q 'permissions_pending' "$@" 2>/dev/null; }
+# A worker whose console never answered macOS's capture prompt for CuaDriver gets direct_capture_consent_required on
+# every shot while input still works: the run is not blind, but each shot is empty, so say so once per shot instead of
+# a bare rc=1 (11-30: five empty shots on one worker read as a walk with pictures).
+shots_blind=0
 shot() { cua get_desktop_state "{\"screenshot_out_file\":\"$PWD/$out/shots/$1.png\"}" >"$out/state-$1.json" 2>&1; note "shot $1 rc=$?"
-  if pending "$out/state-$1.json"; then blind=1; note "BLIND shot $1: cua-driver permissions_pending (no Accessibility or Screen Recording grant)"; fi; }
+  if pending "$out/state-$1.json"; then blind=1; note "BLIND shot $1: cua-driver permissions_pending (no Accessibility or Screen Recording grant)"
+  elif grep -q 'direct_capture_consent_required' "$out/state-$1.json" 2>/dev/null; then shots_blind=1
+    note "NO PICTURE shot $1: this worker never gave CuaDriver screen-capture consent (run cua-driver permissions grant in its console once); input still works"; fi; }
 step() { # step NAME START_MS: one timed step in timings.json
   printf '{"step":"%s","ms":%s}\n' "$1" "$(( $(now_ms) - $2 ))" >>"$out/timings.jsonl"; note "step $1 $(( $(now_ms) - $2 )) ms"; }
 sleep_s() { python3 -c "import time;time.sleep($1)"; }
@@ -191,6 +197,11 @@ p0() {
   t=$(now_ms)
   typeln "echo persona-ok" && { sleep_s 1; step first_command "$t"; }
   shot 03-first-command
+  # A fresh person's first window can be the intro walk: then the typed line reached no shell and no chat, which is a
+  # stuck point the person hits too (11-30: the walk typed into an intro still on screen 0, and nothing saw it).
+  local intro="$work/home/Library/Application Support/com.cmuxterm.app.nightly/intro-walk/outcomes.jsonl"
+  if [ -s "$intro" ] && tail -1 "$intro" | grep -q '"ending":"started"'; then
+    note "STUCK first_command: the intro walk was still open ($(tail -1 "$intro" | grep -o '"screen":[0-9]*')); the typed line reached no shell or chat"; fi
   [ -n "$cli" ] && to 30 "$cli" computer-use status >"$out/cu-status.txt" 2>&1
   # The Chief's answer to the first message: a failed turn is a stuck point (the person reached no value).
   # The failure lands a few seconds after the send: look for up to 20 s.
@@ -238,6 +249,7 @@ p0_casual() { # P0 tasks 1-2 (and 4's paste and Find), mouse-free but default se
   # Task 5's first half: Settings opens.
   t=$(now_ms); keys cmd "," && { sleep_s 2; step settings_open "$t"; }; shot 07-settings
   keys cmd w; sleep_s 0.5; main_window after-settings
+  [ "$shots_blind" = 1 ] && note "NO PICTURES: every shot above is empty (capture consent); read STUCK and step lines only"
   memory after-casual "$pid"
   return 0
 }
