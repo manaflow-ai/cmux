@@ -92,11 +92,12 @@ async fn a_new_host_ends_the_old_hosts_running_shells_live_as_the_log_reads_it()
 
     hub.append_host_started(&session, json!({"incarnation": "next"}));
     assert_eq!(hub.running_processes(&session), 0, "the old host's shell ended with it");
-    let table = hub.process_table(&session);
-    let shell = table.processes.iter().find(|p| p.tool_call_id == "bg").unwrap();
-    assert_eq!(shell.state, ProcessState::Lost);
-    assert_eq!(shell.reason.as_deref(), Some(HARNESS_EXIT));
-    assert!(shell.ended_at.is_some(), "its time stops at the host's start");
-    drop(table);
+    {
+        let table = hub.process_table(&session);
+        let shell = table.processes.iter().find(|p| p.tool_call_id == "bg").unwrap();
+        assert_eq!(shell.state, ProcessState::Lost);
+        assert_eq!(shell.reason.as_deref(), Some(HARNESS_EXIT));
+        assert!(shell.ended_at.is_some(), "its time stops at the host's start");
+    }
     hub.shutdown_all().await;
 }
