@@ -39,7 +39,7 @@ fn spawn_mac(mac: SignalingClient, options: DialOptions) {
     tokio::spawn(async move {
         while let Some(session) = mac.next_session().await {
             let (backend, session_id) = (mac.events(), session.first.session_id.clone());
-            let events = SessionEvents { backend, session_id, session: session.events };
+            let events = SessionEvents { backend, session_id, session: session.events }; // struct-literal-ok: live receivers
             let (mac, options) = (mac.clone(), options.clone());
             tokio::spawn(async move {
                 let Ok(connected) =
