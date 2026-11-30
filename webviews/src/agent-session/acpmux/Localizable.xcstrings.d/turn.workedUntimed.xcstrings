@@ -1,0 +1,18 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "turn.workedUntimed" : {
+      "comment" : "Agent pane: label of a finished turn's fold when its time and call count are unknown (history paged in mid-turn); one word, never an empty fold line",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Worked"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
