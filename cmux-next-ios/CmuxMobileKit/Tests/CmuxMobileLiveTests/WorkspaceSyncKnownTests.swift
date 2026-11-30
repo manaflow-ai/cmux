@@ -29,13 +29,16 @@ import Testing
         #expect(channel.knownSent.first?.isEmpty == true)
 
         let before = channel.listBytes
+        // The check after the first list is drawn may land here too (answered `unchanged`,
+        // run 46357168475 counted 6), so count only the five lists this loop asks.
+        let unchangedBefore = channel.unchangedReplies
         let clock = ContinuousClock()
         let started = clock.now
         for _ in 0..<5 { _ = try await sync.listNow() }
         let elapsed = clock.now - started
         let bytes = channel.listBytes - before
         #expect(channel.wholeReplies == wholeLists, "a list of the held tree read the whole tree again")
-        #expect(channel.unchangedReplies == 5)
+        #expect(channel.unchangedReplies - unchangedBefore == 5)
         #expect(channel.knownSent.last?["tree_revision"] as? String == channel.treeRevision)
         #expect(bytes < 5 * 400, "unchanged answers took \(bytes) bytes")
         #expect(published == publishedBefore, "an unchanged answer republished the tree")
