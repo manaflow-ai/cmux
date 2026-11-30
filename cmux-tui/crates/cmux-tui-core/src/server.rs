@@ -94,7 +94,7 @@ use crate::{
     PairingDecision, PaneId, ScreenId, SplitDir, SplitId, SurfaceId, SurfaceKind,
     ViewportWidthError, WorkspaceId, WorkspaceMutation, ZoomMode,
 };
-// `Node`: only the tests below `server` build layout nodes; `node_json` is in `tree_wire`.
+// `Node`: only tests below `server` build layout nodes; `node_json` is in `tree_wire`.
 #[cfg(test)]
 use crate::Node;
 #[cfg(test)]
@@ -3132,7 +3132,7 @@ use journal_stream::run_session_journal_stream;
 use session_event_stream::run_session_event_stream;
 
 mod git_lane;
-mod hooks;
+pub mod hooks;
 pub(crate) use hooks::hooks;
 mod resource_waits;
 use resource_waits::start_resource_wait;

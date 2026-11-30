@@ -108,6 +108,7 @@ import fnmatch
 import importlib.util
 import json
 import os
+import posixpath
 from pathlib import Path
 import re
 import subprocess
@@ -432,6 +433,32 @@ def with_dependents(changed: set[str], dependents: dict[str, set[str]]) -> set[s
     return seen
 
 
+SEED_MARKER = ".cmux-clippy-workspace-seed"
+
+
+def seeded_scope(packages: list[str], skipped: list[str]) -> list[str]:
+    """The cargo package arguments for a clippy run over a target the base's whole-workspace build seeded.
+
+    SEED_MARKER in CARGO_TARGET_DIR (scripts/ci/clippy-base-seed.sh restore writes it) says the target holds
+    cmux-tui-clippy-seed.yml's `--workspace` build; this run consumes it, so a reused slot later lints `-p` as
+    before (members other changes touched since its seed would all recheck under `--workspace`). Cargo (1.95, no
+    stable `resolver.feature-unification = "workspace"`) resolves features for the packages a command names, so a
+    `-p` subset (and `--workspace --exclude`) builds some shared dependencies with other features than the seed did
+    (bitflags 2, once_cell, num-traits, schemars 1 for the acpmux set) and rebuilds them and everything above them:
+    44 crates from serde_core up, 13 of the 25 minutes at one job, on #48371 (jobs 141514423210, 141529081388,
+    141538072537, each to the step limit). `--workspace` is the seed's own resolve: a member the change does not
+    reach stays Fresh, so cargo rechecks only the changed members and their dependents, the same set `-p` names.
+    A base red the run skips stays out (`--exclude`): cargo caches no failed unit, so it would recompile and fail."""
+    target = os.environ.get("CARGO_TARGET_DIR", "")
+    marker = Path(target) / SEED_MARKER if target else None
+    if marker is None or not marker.is_file():
+        return packages
+    marker.unlink(missing_ok=True)
+    print("cmux-tui-clippy-changed: the target holds the base's whole-workspace seed: --workspace keeps its "
+          "dependency features (the members this change does not reach stay Fresh)", flush=True)
+    return ["--workspace", *[arg for name in skipped for arg in ("--exclude", name)]]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo", type=Path)
@@ -513,7 +540,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.panic_ratchet:
             return panic_ratchet(repo, packages, any(name in libs for name in selected), ", ".join(selected),
                                  args.panic_ratchet, compare, libs)
-        command = ["cargo", "clippy", "--locked", "--keep-going", *packages, *args_for_lint]
+        command = ["cargo", "clippy", "--locked", "--keep-going", *seeded_scope(packages, skipped), *args_for_lint]
         scope = ", ".join(selected)
     print(f"cmux-tui-clippy-changed: linting {scope}", flush=True)
     print(" ".join(command), flush=True)
@@ -834,13 +861,21 @@ VERDICT_VERSION = 1
 
 
 def tree_oids(repo: Path, rev: str, paths: list[str]) -> dict[str, str]:
-    """Each path's blob or tree id at REV (a path REV lacks is left out), from one `git ls-tree`."""
-    out = fmt_changed.git(repo, "ls-tree", "-z", "--full-tree", rev, "--", *paths)
+    """Each path's blob or tree id at REV (a path REV lacks is left out), from one `git ls-tree`, keyed by the path
+    as asked. git answers a path with `..` in it under its normal form: cmux-tui-lib's sources are
+    `crates/cmux-tui-lib/../cmux-tui/src/...`, so keyed by git's spelling every red file of it read as absent, its
+    verdict kept no `file_oids`, and the unchanged-red-files rule never held for it (2026-11-29: the `rings` E0063
+    and `cmux_view_rows` E0433 base reds linted in full on every step)."""
+    asked: dict[str, list[str]] = {}
+    for path in paths:
+        asked.setdefault(posixpath.normpath(path), []).append(path)
+    out = fmt_changed.git(repo, "ls-tree", "-z", "--full-tree", rev, "--", *asked)
     oids = {}
     for entry in out.split("\0"):
         if "\t" in entry:
             meta, path = entry.split("\t", 1)
-            oids[path] = meta.split()[2]
+            for name in asked.get(path, [path]):
+                oids[name] = meta.split()[2]
     return oids
 
 
@@ -924,6 +959,14 @@ def trusted_base_reds(repo: Path, base: str, workspace: dict[str, str]) -> tuple
     if not isinstance(doc, dict) or doc.get("version") != VERDICT_VERSION or doc.get("complete") is not True:
         return {}, ""
     sha = str(doc.get("sha") or "")
+    # A verdict from after the base (the newest one, read while a PR's base is older) says nothing of the base: the
+    # red it records may have landed after it, and its file ids match the base's whenever the red's own files are
+    # older than both. clippy-base-seed.sh reads the newest at or before the base; this keeps any other one out.
+    if not sha or subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, base],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+        print(f"cmux-tui-clippy-changed: the verdict at {sha[:12] or '?'} is not at or before the base "
+              f"{base[:12]}; trusting none of it", flush=True)
+        return {}, ""
     members = set(workspace.values())
     trusted: dict[str, dict] = {}
     for name, row in (doc.get("red") or {}).items():
@@ -943,7 +986,7 @@ def trusted_base_reds(repo: Path, base: str, workspace: dict[str, str]) -> tuple
         # clippy-changed steps in 3.8 h (17.6 job-h), each after ~580 s, though the verdict recorded it. A red
         # whose own files are unchanged at the base still stands there: the files that fail are the same, and a
         # fix that leaves them alone (a revert of what they call) is caught by the next seed, which replaces this
-        # verdict at most SEED_INTERVAL_MINUTES later.
+        # verdict at most SEED_INTERVAL_MINUTES (30) later.
         files = row.get("file_oids")
         if isinstance(files, dict) and files and all(files.values()):
             try:
