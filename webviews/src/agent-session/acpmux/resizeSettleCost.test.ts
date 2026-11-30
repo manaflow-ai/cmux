@@ -101,6 +101,24 @@ test("a settle at a new width visits the rows near the view, whatever the chat's
   for (const each of large) expect(each).toBeLessThanOrEqual(120);
 });
 
+test("rows that arrived one at a time are not visited by a settle either", () => {
+  const pane = transcript(true);
+  let chat = rows(400);
+  pane.layout(chat, 800, { from: 280, to: 400 });
+  // A turn streams in: each row arrives, then grows twice (a new object at the same index).
+  for (let index = 400; index < 1_000; index += 1) {
+    chat = [...chat, row(index)];
+    pane.layout(chat, 800, { from: index - 120, to: index + 1 });
+    for (const version of [2, 3]) {
+      chat = [...chat.slice(0, index), row(index, version)];
+      pane.layout(chat, 800, { from: index - 120, to: index + 1 });
+    }
+  }
+  const before = layoutWork.walked;
+  pane.layout(chat, 640, { from: 880, to: 1_000 });
+  expect(layoutWork.walked - before).toBeLessThanOrEqual(120);
+});
+
 test("a live resize's frame visits the rows near the view, whatever the chat's length", () => {
   const visited = (count: number) => {
     const chat = rows(count);
