@@ -16,7 +16,9 @@
 //!    prompt id): the manifest the target takes. `to` names the
 //!    target's local socket, which the source asks if the client goes away (`transfer_watch.rs`);
 //!    with `ssh`, that socket is on that ssh host, reached through a forward (`ssh_forward.rs`);
-//!    `host` is the peer's name, recorded in `movedTo` when the watch ends the move.
+//!    `host` is the peer's name, recorded in `movedTo` when the watch ends the move. With
+//!    `hub` (no `socket`), the target is a machine only the team hub reaches, by its hub
+//!    `daemonId`: it pulls the pages itself (`transfer_pull.rs`), and only it may.
 //! 2. source `_acpmux/transfer_read {transferId, path, offset, limit?}` pages a file: `{data`
 //!    (base64)`, next, eof}`.
 //! 3. target `_acpmux/transfer_receive {manifest}`, `transfer_write`, `transfer_finish`.
@@ -87,11 +89,73 @@ pub(super) fn bundle_files(root: &Path) -> std::io::Result<Vec<(String, u64)>> {
     Ok(files)
 }
 
-/// Removes moves left behind: a receive never finished, a bundle no chat here is in.
+/// A scratch folder in `transfers/` for one pack of a chat's lines (`kind`: `outline`,
+/// `history-read`, `prepack`), named for this process: `work-<pid>-<kind>-<uuid>`. Its owner
+/// removes it when done; one a daemon left as it died is removed by the next sweep at once
+/// ([`sweep_transfers`]), not a day later. A compaction's outline of an 8.6 GB chat once left
+/// 8 GB there for a day after the daemon that wrote it died.
+pub(super) fn scratch_dir(kind: &str) -> PathBuf {
+    transfers_dir().join(format!("{SCRATCH}{}-{kind}-{}", std::process::id(), uuid::Uuid::now_v7()))
+}
+
+const SCRATCH: &str = "work-";
+/// Scratch folders named before [`scratch_dir`], without their owner's pid.
+const UNOWNED_SCRATCH: [&str; 2] = ["outline-", "history-read-"];
+
+/// When this daemon began: an unowned scratch folder last changed before it is a dead daemon's.
+static STARTED: std::sync::OnceLock<std::time::SystemTime> = std::sync::OnceLock::new();
+
+/// Notes when this daemon began, for [`sweep_transfers`]; the hub calls it as it starts.
+pub(super) fn note_started() {
+    STARTED.get_or_init(std::time::SystemTime::now);
+}
+
+/// Whether the transfers entry `name`, last changed at `changed`, is scratch no running daemon
+/// owns: a [`scratch_dir`] of a process that no longer runs, or one named before them that
+/// predates this daemon.
+pub(in crate::hub) fn dead_scratch(name: &str, changed: Option<std::time::SystemTime>) -> bool {
+    let before_start =
+        || STARTED.get().zip(changed).is_some_and(|(started, changed)| changed < *started);
+    if let Some(rest) = name.strip_prefix(SCRATCH) {
+        let pid = rest.split('-').next().and_then(|p| p.parse::<u32>().ok());
+        if let Some(pid) = pid {
+            return pid != std::process::id() && !process_runs(pid);
+        }
+        // A chat pack's seal scratch named before pids, `work-<uuid>` (`pack_trust.rs`).
+        return rest.len() == 32 && rest.bytes().all(|b| b.is_ascii_hexdigit()) && before_start();
+    }
+    UNOWNED_SCRATCH.iter().any(|p| name.starts_with(p)) && before_start()
+}
+
+#[cfg(unix)]
+fn process_runs(pid: u32) -> bool {
+    let Ok(pid) = i32::try_from(pid) else { return false };
+    // SAFETY: signal 0 only checks that the pid exists.
+    let signalled = unsafe { libc::kill(pid, 0) == 0 };
+    signalled || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(not(unix))]
+fn process_runs(_pid: u32) -> bool {
+    true
+}
+
+/// Removes moves left behind: a receive never finished, a bundle no chat here is in, and at once
+/// the scratch of a daemon that died packing ([`scratch_dir`]).
 pub(super) fn sweep_transfers(moving: &[String]) {
-    let Ok(entries) = std::fs::read_dir(transfers_dir()) else { return };
+    sweep_transfers_in(&transfers_dir(), moving);
+}
+
+/// [`sweep_transfers`] of the folder `dir`.
+pub(super) fn sweep_transfers_in(dir: &Path, moving: &[String]) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
+        if dead_scratch(&name, entry.metadata().and_then(|m| m.modified()).ok()) {
+            tracing::info!("removing {name} in transfers: scratch of a daemon that is gone");
+            let _ = crate::home_fs::remove_dir_all(entry.path());
+            continue;
+        }
         // A receive's last page touched its `alive` file (`transfer_in.rs`).
         let alive = entry.path().join("alive");
         let stamp = std::fs::metadata(&alive).or_else(|_| entry.metadata());
@@ -142,6 +206,15 @@ pub(in crate::hub) fn tool_runs(
 
 fn transfer_error(what: &str, message: impl std::fmt::Display) -> RpcError {
     RpcError::new(-32000, format!("transfer.{what}: {message}"))
+}
+
+/// Claim the one move lease while its caller holds `Session::moving`.
+fn claim_transfer(moving: &mut Option<String>, transfer_id: &str) -> bool {
+    if moving.is_some() {
+        return false;
+    }
+    *moving = Some(transfer_id.to_owned());
+    true
 }
 
 /// Reads the fencing epoch persisted beside an outgoing transfer. Old bundles have no marker and
@@ -248,17 +321,73 @@ pub(super) fn restored_moving(scanned: bool, moving: Option<String>) -> Option<S
 /// Whether a `moving` mark names a move (its transfer id), not a mark that only freezes the
 /// chat (`MOVED_AWAY`, `LOG_UNREADABLE`, `IMPORTING`).
 pub(super) fn names_a_move(mark: &str) -> bool {
-    mark != MOVED_AWAY && mark != LOG_UNREADABLE && mark != IMPORTING
+    mark != MOVED_AWAY && mark != LOG_UNREADABLE && mark != IMPORTING && mark != super::AUTO_AWAY
 }
 
-#[cfg(test)]
+/// The close of a chat's copy here once its move committed: reason `moved to HOST/NAME` (`to` is
+/// the commit's `movedTo`; NAME the chat's, which a move keeps), outcome `moved`, never
+/// `unfinished`: the work runs on at HOST. Before this, every source copy of a moved chat read
+/// `daemon`/`unrecorded`/`unfinished`, so a tool that revives unfinished chats started it again
+/// on the machine it had left.
+pub(super) fn moved_close_why(to: &Value, name: &str) -> crate::close_why::CloseWhy {
+    let host = to
+        .get("host")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+        .unwrap_or("another daemon");
+    let name = Some(name.trim())
+        .filter(|n| !n.is_empty())
+        .or_else(|| to.get("sessionId").and_then(Value::as_str))
+        .unwrap_or("?");
+    crate::close_why::CloseWhy::by("daemon", &format!("moved to {host}/{name}")).outcome("moved")
+}
+
+#[path = "compaction_outline.rs"]
+pub(super) mod compaction_outline;
+/// Where a move's begin token is kept, in its bundle folder.
+const BEGIN_TOKEN_FILE: &str = "begin-token";
+
+/// A client's begin token: 1 to 128 of `[A-Za-z0-9_-]`.
+fn is_begin_token(token: &str) -> bool {
+    (1..=128).contains(&token.len())
+        && token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// The begin token the client that began move `transfer_id` gave, if it gave one: a
+/// `transfer.moving` refusal hands it back, so that client alone can tell the move is its own.
+pub(super) fn moving_begin_token(transfer_id: &str) -> Option<String> {
+    if !names_a_move(transfer_id) {
+        return None;
+    }
+    let dir = inside(&transfers_dir(), transfer_id).ok()?;
+    let token = std::fs::read_to_string(dir.join(BEGIN_TOKEN_FILE)).ok()?;
+    let token = token.trim();
+    is_begin_token(token).then(|| token.to_owned())
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "auto_startup_tests.rs"]
+mod auto_startup_tests;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "move_out_unlist_tests.rs"]
+mod move_out_unlist_tests;
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "restore_freeze_tests.rs"]
 mod restore_freeze_tests;
+#[path = "transfer_history.rs"]
+pub(super) mod transfer_history;
+#[path = "transfer_live.rs"]
+pub(super) mod transfer_live;
+#[path = "transfer_precopy.rs"]
+pub(super) mod transfer_precopy;
 
 /// The longest a move that waits for the running turn (`afterTurn`) waits for it to end. The
 /// turn lock is fair, so a prompt queued before the move runs first; the queue's later prompts
 /// move with the chat.
 const AFTER_TURN_WAIT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+/// How often a move that waits for the running turn looks again for a turn that holds no lock.
+const AFTER_TURN_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// How long a `transfer_begin` with `afterTurn` waits for the running turn: its
 /// `afterTurnTimeoutMs` (the mover's `--timeout`), at most [`AFTER_TURN_WAIT`]; that when absent.
@@ -305,9 +434,33 @@ impl Hub {
                 }
                 let host = to.and_then(|to| to.get("host")).and_then(Value::as_str);
                 let host = host.filter(|h| crate::cli::hosts::checked_host(h).is_ok());
+                // A machine only the team hub reaches: its hub `daemonId`, which alone may pull
+                // the move's pages (`transfer_pull.rs`).
+                let hub = to.and_then(|to| to.get("hub")).and_then(Value::as_str);
+                if let Some(hub) = hub {
+                    let plain = (8..=128).contains(&hub.len())
+                        && hub.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=_-".contains(&b));
+                    if !plain || socket.is_some() || ssh.is_some() {
+                        return Err(RpcError::invalid_params(
+                            "transfer: `to.hub` needs a plain hub daemon id, and no socket or ssh",
+                        ));
+                    }
+                }
                 // The client hands the bundle only to a receiver whose own `initialize` listed
                 // queue approval when it carries approved prompts that still wait.
                 let gates = params.get("gatesQueueApproval").and_then(Value::as_bool) == Some(true);
+                // A pre-copied move (`transfer_precopy.rs`): the bundle holds only what follows.
+                let precopy = match (params.get("prepareId"), params.get("afterSeq")) {
+                    (None, None) => None,
+                    (Some(Value::String(id)), Some(after)) if after.is_u64() => {
+                        Some((id.as_str(), after.as_u64().unwrap_or(0)))
+                    }
+                    _ => {
+                        return Err(RpcError::invalid_params(
+                            "transfer: `prepareId` and `afterSeq` go together",
+                        ));
+                    }
+                };
                 // Wait for a running turn to end on its own, then move (`AFTER_TURN_WAIT`).
                 let after_turn =
                     !interrupt && params.get("afterTurn").and_then(Value::as_bool) == Some(true);
@@ -321,8 +474,39 @@ impl Hub {
                 };
                 // `afterTurnTimeoutMs`: the mover's `--timeout`, never past `AFTER_TURN_WAIT`.
                 let turn_wait = after_turn.then(|| after_turn_wait(params));
-                self.transfer_begin(&session, (cut, turn_wait), socket, ssh, host, gates).await
+                // The client's own mark for this begin, handed back by a `transfer.moving`
+                // refusal of the move it began (`begin_token`).
+                let token = params.get("beginToken").and_then(Value::as_str);
+                if token.is_some_and(|t| !is_begin_token(t)) {
+                    return Err(RpcError::invalid_params(
+                        "transfer: `beginToken` must be 1 to 128 of [A-Za-z0-9_-]",
+                    ));
+                }
+                let to = (socket, ssh, host, hub);
+                self.transfer_begin(&session, (cut, turn_wait), to, gates, token, precopy).await
             }
+            "hub" => self.transfer_hub(params).await,
+            "prepare" => {
+                // `historyLater: {keepTurns}`: the history follows the chat (`transfer_history.rs`).
+                let keep = params.get("historyLater").filter(|l| !l.is_null());
+                let keep = keep.map(|l| l.get("keepTurns").and_then(Value::as_u64).unwrap_or(1));
+                // A prepare copies the whole history: off the runtime's workers, so the chat
+                // and every other one answer while it runs (`qos::off_worker`, cmux#54461).
+                let session = self.resolve(text("sessionId"))?;
+                crate::qos::off_worker(|| self.transfer_prepare(&session, params.get("base"), keep))
+            }
+            "history_have" => self.transfer_history_have(params),
+            "history_export" => {
+                self.transfer_history_export(&self.resolve(text("sessionId"))?, params)
+            }
+            "history" => self.transfer_history(&self.resolve(text("sessionId"))?, params),
+            "base" => self.transfer_base(params),
+            "stage" => self.transfer_stage(params),
+            // Rewrites the staged prefix whole: off the runtime's workers too.
+            "stage_finish" => crate::qos::off_worker(|| self.transfer_stage_finish(params)),
+            "digest" => self.transfer_digest(params),
+            "end_stale" => self.transfer_end_stale(params).await,
+            "progress" => self.transfer_progress(params),
             "read" => {
                 let offset = params.get("offset").and_then(Value::as_u64).unwrap_or(0);
                 let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(1 << 20);
@@ -347,11 +531,14 @@ impl Hub {
             "commit" => {
                 let session = self.resolve(text("sessionId"))?;
                 let to = params.get("to").cloned().unwrap_or(Value::Null);
+                // What the client measured of the freeze (`{ms, bytes}`), for the receipt.
+                let freeze = params.get("freeze").filter(|f| f.is_object()).cloned();
                 self.transfer_commit_with_epoch(
                     &session,
                     text("transferId"),
                     to,
                     parse_epoch(params.get("epoch"))?,
+                    freeze,
                 )
                 .await
             }
@@ -364,6 +551,9 @@ impl Hub {
                     parse_epoch(params.get("epoch"))?,
                 )
             }
+            "preflight" => self.transfer_preflight(params).await,
+            // What a move of the chat would interrupt (RFD 0063 item 6, `move_interrupts.rs`).
+            "interrupts" => self.transfer_interrupts(params).await,
             "receive" => self.transfer_receive(params).await,
             "write" => self.transfer_write(params),
             "finish" => self.transfer_finish(params).await,
@@ -372,19 +562,84 @@ impl Hub {
         }
     }
 
+    /// This machine's route back as the owner of its agent memory, for a chat leaving it
+    /// (`memory_follow::route_back`): its `remoteDaemon` through its hub carrier. A config being
+    /// written right now reads as no route, as a machine with none does.
+    fn memory_route_back(&self) -> Option<crate::memory_follow::Followed> {
+        #[cfg(feature = "hub-carrier")]
+        {
+            let remote_daemon = self.config.try_read().ok()?.remote_daemon.clone();
+            let key = self.hub_carrier.get().map(|c| c.public_key());
+            crate::memory_follow::route_back(remote_daemon.as_deref(), key.as_deref())
+        }
+        #[cfg(not(feature = "hub-carrier"))]
+        None
+    }
+
+    /// A saved local ChatGPT plan has no portable account binding in a move bundle.
+    async fn transfer_has_local_chatgpt_plan(&self, session: &Session) -> bool {
+        let meta = session.meta();
+        let config = self.config.read().await;
+        let profile =
+            super::resolve::session_profile(&config, &meta.harness, &meta.cwd, meta.remote_origin)
+                .ok();
+        let family = profile
+            .as_ref()
+            .map(|profile| crate::config::derive_family(&meta.harness, profile))
+            .or_else(|| meta.family.clone())
+            .unwrap_or_else(|| meta.harness.clone());
+        if crate::agent_credentials::Family::of_harness(&family)
+            != Some(crate::agent_credentials::Family::Codex)
+        {
+            return false;
+        }
+        let (dir, state) = crate::routes::places(&config);
+        drop(config);
+        let bindings = crate::routes::bindings(&state);
+        let env = profile.map(|profile| profile.env).unwrap_or_default();
+        let selected = crate::routes::spawn_route(
+            &bindings,
+            &session.id,
+            meta.session_env.get("CMUX_WORKSPACE_ID").map(String::as_str),
+            &family,
+            &env,
+        );
+        if selected.is_some_and(|(id, _)| crate::chatgpt::is_chatgpt_route(dir.as_deref(), &id)) {
+            return true;
+        }
+        let uses_local_plan = session
+            .launch_env
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|env| env.contains_key(crate::chatgpt::LOCAL_EXPIRY_ENV));
+        if let Some(uses_local_plan) = uses_local_plan {
+            return uses_local_plan;
+        }
+        session
+            .child
+            .lock()
+            .await
+            .as_ref()
+            .and_then(|child| child.host_record())
+            .is_some_and(|record| record.local_chatgpt_expiry.is_some())
+    }
+
     /// Freezes the chat for its move and makes its bundle. With `after_turn` (how long to wait), a
     /// running turn is neither refused nor stopped: the move first waits (that long) for the
     /// turn lock, unfrozen, so the turn ends on its own and every prompt sent meanwhile queues
-    /// as usual; holding the lock, it freezes the chat and the queue moves with the bundle.
+    /// as usual; holding the lock, it freezes the chat and the queue moves with the bundle. With
+    /// `precopy` (a prepare and its last seq), the bundle holds the log past that seq alone, once
+    /// the prefix is checked (`transfer_precopy.rs`).
     #[allow(clippy::too_many_arguments)]
     async fn transfer_begin(
         self: &Arc<Self>,
         session: &Arc<Session>,
         (cut, after_turn): (TurnCut, Option<std::time::Duration>),
-        to: Option<&str>,
-        to_ssh: Option<&str>,
-        to_host: Option<&str>,
+        (to, to_ssh, to_host, to_hub): (Option<&str>, Option<&str>, Option<&str>, Option<&str>),
         gates_receiver: bool,
+        begin_token: Option<&str>,
+        precopy: Option<(&str, u64)>,
     ) -> Result<Value, RpcError> {
         if !session.ownership_epoch_is_valid() {
             return Err(transfer_error(
@@ -394,44 +649,114 @@ impl Hub {
         }
         // A stopped chat moves (its bundle is its whole history); one that moved away never
         // does again.
-        if let Some(to) = session.meta().moved_to {
+        if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {
             return Err(moved_error(&to));
+        }
+        // An Auto chat changes machine only as a holder change in the Cloud store
+        // (`move_authority.rs`, RFD 0172): a bundle moved here would run it on another host
+        // while the store still names this machine its holder.
+        if let super::move_authority::Authority::Store { .. } = self.move_authority(session) {
+            let name = session.read_meta(|m| m.name.clone());
+            let to_cloud =
+                crate::chat_place::person_command(&name, crate::chat_place::Place::Cloud);
+            return Err(transfer_error(
+                "auto",
+                format!(
+                    "this is an Auto chat, so the Cloud store moves it, not a session move; \
+                     `{to_cloud}` sends it to the Cloud and `--on local` brings it home"
+                ),
+            )
+            .with_data(json!({"reason": "auto_chat"})));
         }
         // Taken before the freeze, so nothing is refused while the turn finishes: its
         // permission answers, steering and new prompts go in as usual.
+        // The lock alone is not the turn: a turn an agent host runs (a chat whose host is
+        // another build's, `hosts.rs`) or one recovered from it holds no lock, so the wait is
+        // for both the lock and no turn (2026-11-22: `--after-turn` refused a coordinator's move
+        // at once with "a turn is running").
         let early = if let Some(wait) = after_turn {
-            match tokio::time::timeout(wait, session.turn_lock.lock()).await {
-                Ok(guard) => Some(guard),
-                Err(_) => {
-                    let why = format!(
-                        "the running turn did not end within {}s; try again, or pass --interrupt",
-                        wait.as_secs()
-                    );
-                    return Err(transfer_error("busy", why));
+            let deadline = tokio::time::Instant::now() + wait;
+            let busy = || {
+                let why = format!(
+                    "the running turn did not end within {}s, so nothing moved; --interrupt stops it and moves the chat now",
+                    wait.as_secs()
+                );
+                transfer_error("busy", why)
+            };
+            loop {
+                let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+                let Ok(guard) = tokio::time::timeout(left, session.turn_lock.lock()).await else {
+                    return Err(busy());
+                };
+                if session.turn().is_none() {
+                    break Some(guard);
                 }
+                drop(guard);
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(busy());
+                }
+                tokio::time::sleep(AFTER_TURN_POLL).await;
             }
         } else {
             None
         };
         // The wait may have outlasted the chat's stay here (another move took it meanwhile).
-        if let Some(to) = session.meta().moved_to {
+        if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {
             return Err(moved_error(&to));
         }
+        self.refuse_while_history_awaited(session)?;
         let transfer_id = uuid::Uuid::now_v7().to_string();
         self.sweep();
+        // The freeze begins when the chat is marked moving, just below: its length to this
+        // begin's answer is `frozenMs`, the share of a move's freeze this daemon can time.
+        let frozen_at = std::time::Instant::now();
         // This begin holds the move's watch until it starts it, below: a watch that ran now
         // would read no `alive` stamp and end the move under it (`transfer_watch.rs`). Claimed
         // under the `moving` lock, so whoever sees the chat in this move sees the claim too.
-        let watch = {
-            let mut moving = session.moving.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(other) = moving.as_ref() {
-                let e = transfer_error("moving", "this chat is already being moved");
-                return Err(e.with_data(json!({"transferId": other})));
+        // If the old driver stopped heartbeating before it read the bundle to its end, abort
+        // that fenced move first. The target cannot have finished such a bundle, so retrying
+        // cannot create a second chat or lose the original.
+        let lease = *self.transfer_lease.lock().unwrap_or_else(|e| e.into_inner());
+        let watch = loop {
+            let other = session.moving();
+            let Some(other) = other else {
+                let mut moving = session.moving.lock().unwrap_or_else(|e| e.into_inner());
+                if claim_transfer(&mut moving, &transfer_id) {
+                    let watch = self.claim_move_watch(&transfer_id);
+                    break watch;
+                }
+                continue;
+            };
+            let old_dir = transfers_dir().join(&other);
+            let idle = super::transfer_watch::idle_for(&old_dir);
+            let fully_read = super::transfer_watch::fully_read(&old_dir);
+            if super::transfer_watch::takeover_allowed(idle, fully_read, lease) {
+                let epoch =
+                    transfer_epoch_marker(&old_dir)?.or_else(|| Some(session.ownership_epoch()));
+                if self
+                    .transfer_abort_with_epoch(session, &other, Some("stalled_driver"), epoch)
+                    .is_ok()
+                {
+                    continue;
+                }
             }
-            let watch = self.claim_move_watch(&transfer_id);
-            *moving = Some(transfer_id.clone());
-            watch
+            let age = idle.map_or_else(|| "an unknown time".to_owned(), |d| format!("{d:?} ago"));
+            let e = transfer_error(
+                "moving",
+                format!(
+                    "this chat is already being moved by transfer {other} (last heartbeat {age}); retry after the {}-second lease to take it over",
+                    lease.as_secs()
+                ),
+            );
+            let mut data = json!({"transferId": other, "idle": idle.map(|d| d.as_secs()), "takeover": "retry after the lease"});
+            if let Some(token) = moving_begin_token(&other) {
+                data.set("beginToken", json!(token));
+            }
+            return Err(e.with_data(data));
         };
+        // The move fence is the freeze boundary. It is taken only after an optional
+        // `--after-turn` wait and before cancelling a running turn or exporting its bundle.
+        let freeze_started_at_ms = crate::store::now_ms();
         // Fence every prior owner before any bundle bytes are exposed. The marker is persisted
         // before transfer_out so a daemon restart restores the same epoch while this move is in flight.
         let dir = transfers_dir().join(&transfer_id);
@@ -447,6 +772,12 @@ impl Hub {
             }
             e
         };
+        if self.transfer_has_local_chatgpt_plan(session).await {
+            return Err(unfreeze(
+                transfer_error("account", super::credentials::credential_needed().message),
+                None,
+            ));
+        }
         // No turn may run while the bundle is made: one that runs stops only if asked.
         if let Some(running) = session.turn().map(|t| t.turn_id) {
             match cut {
@@ -480,26 +811,17 @@ impl Hub {
                 );
                 return Err(unfreeze(e, None));
             }
-            carried = self.log_continuation(session, &running, super::auto_resume::Cut::Move);
-            // Its place at the head, as a record of its own: a guarded target drops the
-            // provenance that would put it there (`transfer_guard.rs` `guarded_record`).
-            if let Some(id) = &carried {
-                let order: Vec<String> = std::iter::once(id.clone())
-                    .chain(
-                        session
-                            .queue
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .iter()
-                            .map(|q| q.prompt_id.clone()),
-                    )
-                    .collect();
-                self.append(session, "mux", "queue_order", json!({"promptId": id, "order": order}));
-            }
-            match &carried {
-                Some(id) => self.cancel_turn_for_replacement(session, &running, id).await,
-                None => self.cancel_turn(session, &running).await,
-            }
+            // At a tool boundary with no background work of the turn's, nothing was cut short:
+            // the continuation says so, and Claude Code goes on from its own transcript with no
+            // prompt of acpmux's (`claude_stdio/resume_cut.rs`). `--interrupt`, or a turn with a
+            // background shell or subagent (which did not come along and must be told so), keeps
+            // the continuation's text.
+            let how = if cut == TurnCut::AtToolBoundary && !self.runs_background_work(session) {
+                super::auto_resume::Cut::MoveAtBoundary
+            } else {
+                super::auto_resume::Cut::Move
+            };
+            carried = self.cut_turn_to_move(session, &running, how).await;
         }
         let carried = carried.as_deref();
         let guard = match early {
@@ -519,6 +841,17 @@ impl Hub {
             drop(guard);
             return Err(unfreeze(transfer_error("busy", "a recovered turn is running"), carried));
         }
+        let mut steps = transfer_live::MoveSteps::new("begin");
+        // Nothing appends now: the prepared prefix is the log's head, or the move is refused.
+        let mut prefix = match precopy.map(|(id, after)| self.check_prefix(session, id, after)) {
+            Some(Err(error)) => {
+                drop(guard);
+                return Err(unfreeze(error, carried));
+            }
+            Some(Ok(prefix)) => Some(prefix),
+            None => None,
+        };
+        steps.step("check_prefix");
         // Export before the ownership scan so a concurrent log-scan callback cannot remove a
         // held prompt before `held_prompts` captures the move's exact queue snapshot.
         if let Err(error) = crate::home_fs::create_dirs(&dir) {
@@ -528,21 +861,35 @@ impl Hub {
                 carried,
             ));
         }
-        let made = self
-            .export(session, &dir)
-            .map_err(|e| RpcError::internal(format!("transfer: bundle: {e}")))
-            .and_then(|bundle| {
-                let approved_waiting = self.held_prompts(&bundle)?;
-                if !approved_waiting.is_empty() && !gates_receiver {
-                    return Err(approved_prompts_error(
-                        json!(approved_waiting),
-                        "the move's client does not check that its receiver approves",
-                    ));
+        // A history-later prepare folded its prefix and copied the agent's files: the freeze
+        // reads only what came after (`transfer_precopy.rs` `PrefixFold`).
+        let mut folded = prefix.as_mut().and_then(|p| p.folded.take());
+        let grown = folded.as_ref().map(|f| (f.native_dir.as_path(), &f.native));
+        // A whole move's bundle is its whole history: made off the runtime's workers, so the
+        // daemon's other chats answer while it is (`qos::off_worker`, cmux#54461).
+        let made = crate::qos::off_worker(|| {
+            self.export_grown(session, &dir, prefix.as_ref().map(|p| p.after_seq), grown)
+        })
+        .map_err(|e| RpcError::internal(format!("transfer: bundle: {e}")))
+        .and_then(|bundle| {
+            let approved_waiting = match folded.as_mut() {
+                Some(f) => self.held_prompts_from(std::mem::take(&mut f.held), &bundle)?,
+                None => {
+                    let prefix_seq = prefix.as_ref().map(|p| (session.id.as_str(), p.after_seq));
+                    self.held_prompts_with(prefix_seq, &bundle)?
                 }
-                let files = bundle_files(&bundle)
-                    .map_err(|e| RpcError::internal(format!("transfer: bundle: {e}")))?;
-                Ok((files, approved_waiting))
-            });
+            };
+            if !approved_waiting.is_empty() && !gates_receiver {
+                return Err(approved_prompts_error(
+                    json!(approved_waiting),
+                    "the move's client does not check that its receiver approves",
+                ));
+            }
+            let files = bundle_files(&bundle)
+                .map_err(|e| RpcError::internal(format!("transfer: bundle: {e}")))?;
+            Ok((files, approved_waiting))
+        });
+        steps.step("export");
         let (files, approved_waiting) = match made {
             Ok(made) => made,
             Err(error) => {
@@ -556,13 +903,20 @@ impl Hub {
                 return Err(if logged { unfreeze(error, carried) } else { error });
             }
         };
-        if let Err(error) = self.restore_ownership_epoch(session) {
+        let restored = match (&folded, &prefix) {
+            (Some(f), Some(p)) => self
+                .ownership_epoch_after(&session.id, p.after_seq, f.epoch)
+                .map(|epoch| session.restore_ownership_epoch(epoch)),
+            _ => self.restore_ownership_epoch(session),
+        };
+        if let Err(error) = restored {
             drop(guard);
             return Err(unfreeze(
                 transfer_error("store", format!("ownership epoch unreadable: {error}")),
                 carried,
             ));
         }
+        steps.step("epoch");
         let epoch = session.bump_ownership_epoch();
         if let Err(error) = crate::home_fs::write(dir.join("epoch"), epoch.to_string()) {
             drop(guard);
@@ -586,6 +940,7 @@ impl Hub {
                 carried,
             ));
         }
+        steps.step("transfer_out");
         drop(guard);
         if let Some(socket) = to {
             let _ = crate::home_fs::write(dir.join("to"), socket);
@@ -596,8 +951,24 @@ impl Hub {
         if let Some(host) = to_host {
             let _ = crate::home_fs::write(dir.join("to-host"), host);
         }
+        // Written before the begin answers: no page is served before it names the target.
+        if let Some(daemon) = to_hub
+            && let Err(error) =
+                crate::home_fs::write(dir.join(super::transfer_pull::TO_HUB), daemon)
+        {
+            tracing::warn!(session = %session.id, transfer_id = %transfer_id, "recording a hub move's target: {error}");
+        }
         if let Some(id) = carried {
             let _ = crate::home_fs::write(dir.join("continues"), id);
+        }
+        // Beside the bundle, which a restart keeps while the log says the move runs
+        // (`queue_restore.rs`), and written only once the move is begun: a client that lost
+        // this answer ends only a move whose begin is done.
+        if let Some(token) = begin_token {
+            let _ = crate::home_fs::write(dir.join(BEGIN_TOKEN_FILE), token);
+        }
+        if let Some(prefix) = &prefix {
+            let _ = crate::home_fs::write(dir.join("prepared"), &prefix.prepare_id);
         }
         let _ = crate::home_fs::write(dir.join("epoch"), epoch.to_string());
         super::transfer_watch::note_activity(&dir, None);
@@ -606,7 +977,7 @@ impl Hub {
         }
         let files: Vec<Value> =
             files.into_iter().map(|(path, size)| json!({"path": path, "size": size})).collect();
-        let schema = if session.meta().harness == "cmux-harness" {
+        let schema = if session.read_meta(|m| m.harness.clone()) == "cmux-harness" {
             DURABLE_TRANSFER_SCHEMA
         } else {
             TRANSFER_SCHEMA
@@ -618,9 +989,33 @@ impl Hub {
             "files": files,
             "session": self.session_summary(session),
             "epoch": epoch,
+            "freezeStartedAtMs": freeze_started_at_ms,
+            "frozenMs": u64::try_from(frozen_at.elapsed().as_millis()).unwrap_or(u64::MAX),
         });
         if let Some(id) = carried {
             answer.set("continues", json!(id));
+        }
+        // The chat's agent memory goes with it (`memory_follow.rs`).
+        let settings = crate::user_settings::text();
+        let memory = crate::memory_follow::outgoing(
+            settings.as_deref(),
+            &session.read_meta(|m| m.session_env.clone()),
+            self.memory_route_back(),
+        );
+        if let Some(memory) = memory {
+            answer.set(crate::memory_follow::MANIFEST_FIELD, memory);
+        }
+        // The agent program its harness runs here: a receiver with no harness of that name
+        // checks `--as` against it and names its own one for the same agent (`transfer_in.rs`).
+        let meta = session.meta();
+        let family = self.config.read().await.family(&meta.harness).or(meta.family);
+        if let Some(family) = family {
+            answer.set("harnessFamily", json!(family));
+        }
+        if let Some(p) = prefix {
+            let named =
+                json!({"prepareId": p.prepare_id, "afterSeq": p.after_seq, "token": p.token});
+            answer.set("prefix", named);
         }
         // The receiver refuses the bundle unless it understands them (`transfer_in.rs`), and the
         // client hands it only to one that listed queue approval.
@@ -637,7 +1032,7 @@ impl Hub {
     }
 
     /// A page of one of a move's bundle files.
-    fn transfer_read(
+    pub(super) fn transfer_read(
         &self,
         transfer_id: &str,
         path: &str,
@@ -666,6 +1061,7 @@ impl Hub {
         }
         let (data, start, len) = page().map_err(|e| transfer_error("read", e))?;
         let next = start + data.len() as u64;
+        super::transfer_watch::note_paged(&dir);
         super::transfer_watch::note_activity(&dir, (next == len).then_some(path));
         Ok(json!({"data": BASE64.encode(&data), "next": next, "eof": next == len}))
     }
@@ -711,6 +1107,7 @@ impl Hub {
         transfer_id: &str,
         to: Value,
         epoch: Option<u64>,
+        freeze: Option<Value>,
     ) -> Result<Value, RpcError> {
         let dir = transfers_dir().join(transfer_id);
         let current = require_valid_epoch(session)?;
@@ -718,7 +1115,7 @@ impl Hub {
         Self::moving_as(session, transfer_id)?;
         // Committed already (by the source's own watch, or a retried commit). A stopped chat
         // is closed before its move, so the mark is where it went, not its status.
-        if session.meta().moved_to.is_some() {
+        if session.read_meta(|m| m.moved_to.clone()).is_some() {
             return Ok(
                 json!({"sessionId": session.id, "transferId": transfer_id, "committed": true}),
             );
@@ -736,18 +1133,30 @@ impl Hub {
             meta.bookmarks.clear();
             meta.moved_to = Some(if to.is_object() { to.clone() } else { json!({}) });
         }
+        self.forget_draft_attachments(session);
         // Saved now: a stopped chat is closed already, so `kill` below saves nothing, and the
         // mark must outlive a restart or the source could reopen and run it: `committed` is
         // answered only once it is on disk.
         self.save_meta_answered(session)?;
-        self.append(
-            session,
-            "mux",
-            "transferred",
-            json!({"transferId": transfer_id, "to": to, "epoch": session.ownership_epoch()}),
-        );
-        self.kill(session, false).await?;
+        let mut moved =
+            json!({"transferId": transfer_id, "to": to, "epoch": session.ownership_epoch()});
+        if let Some(freeze) = freeze {
+            moved.set("freeze", freeze);
+        }
+        self.append(session, "mux", "transferred", moved);
+        // Its close says where it went, outcome `moved`: recorded `daemon`/`unrecorded`, a lane's
+        // old copy read `unfinished`, and lane-deaths restarted it on the machine it had left.
+        let why = moved_close_why(&to, &session.read_meta(|m| m.name.clone()));
+        self.kill_why(session, false, why).await?;
+        self.note_shipped(session, transfer_id);
+        transfer_precopy::forget_prepared(&dir);
         let _ = crate::home_fs::remove_dir_all(transfers_dir().join(transfer_id));
+        // Unlisted from the hub's address book now, as the arriving side lists it before its
+        // pull answers (`transfer_pull.rs`). Else the hub keeps this closed copy's row until the
+        // next heartbeat (~30 s): a bare-id control for the chat then finds two rows
+        // (`mesh.ambiguous`), as a purge right after a move back home did. Not waited for: the
+        // commit ends the move's freeze, and a heartbeat waits up to its floor (2.5 s).
+        self.unlist_on_mesh_soon();
         Ok(json!({"sessionId": session.id, "transferId": transfer_id, "committed": true}))
     }
 
@@ -777,7 +1186,7 @@ impl Hub {
         let current = require_valid_epoch(session)?;
         require_epoch(current, epoch)?;
         Self::moving_as(session, transfer_id)?;
-        if session.meta().moved_to.is_some() {
+        if session.read_meta(|m| m.moved_to.clone()).is_some() {
             return Err(transfer_error(
                 "closed",
                 "the move committed; the chat lives on the target",
@@ -811,7 +1220,7 @@ impl Hub {
     /// (`transfer_begin`) joins the queue here, at its head, and runs, as it would have where
     /// the chat was going. Only that prompt is taken from the log, once: the rest of the live
     /// queue (an inbox digest's messages included) stays as it is.
-    fn queue_carried(self: &Arc<Self>, session: &Arc<Session>, prompt_id: &str) {
+    pub(super) fn queue_carried(self: &Arc<Self>, session: &Arc<Session>, prompt_id: &str) {
         self.restore_queue_only(session, Some(prompt_id));
         self.reword_unmoved(session, prompt_id);
         let _ = self.move_queued(session, prompt_id, 0, None);
@@ -869,80 +1278,10 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
-mod fencing_tests {
-    use super::*;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_out_fencing_tests.rs"]
+mod fencing_tests;
 
-    #[test]
-    fn a_tool_call_runs_unless_it_only_waits_on_a_permission() {
-        let mut doing = super::super::activity::TurnActivity::default();
-        assert!(!tool_runs(&doing, &[]), "no tool call: a move may stop the turn");
-        doing.open_tools.insert("t-1".into());
-        assert!(tool_runs(&doing, &[]), "a call in flight runs");
-        let asked = json!({"toolCall": {"toolCallId": "t-1"}});
-        assert!(!tool_runs(&doing, &[("r".into(), asked.clone())]), "it waits on the person");
-        doing.open_tools.insert("t-2".into());
-        assert!(tool_runs(&doing, &[("r".into(), asked)]), "another call runs beside it");
-        let past = super::super::activity::TurnActivity { open_past_cap: 1, ..Default::default() };
-        assert!(tool_runs(&past, &[]), "a call past the id cap runs");
-    }
-
-    #[test]
-    fn a_delayed_owner_is_rejected_for_every_transfer_write_path() {
-        // The four protocol operations all use the same fencing predicate. Keep this table
-        // explicit so a new endpoint cannot silently accept an old host's epoch.
-        for operation in ["read", "write", "commit", "abort"] {
-            let error = require_epoch(9, Some(8)).expect_err(operation);
-            assert!(error.message.contains("transfer.stale_epoch"));
-        }
-    }
-
-    #[test]
-    fn transfer_epoch_marker_survives_resume_and_only_moves_forward() {
-        let dir = std::env::temp_dir().join(format!("acpmux-epoch-{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("epoch"), "4").unwrap();
-        assert_eq!(transfer_epoch(&dir).unwrap(), 4);
-        // A resumed owner can never accept the old epoch after a retry increments it.
-        assert!(require_epoch(5, Some(4)).is_err());
-        assert!(require_epoch(5, Some(5)).is_ok());
-        assert!(reject_stale_epoch(4, 5).is_ok());
-        assert!(reject_stale_epoch(5, 4).is_err());
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn malformed_epoch_marker_fails_closed() {
-        let dir = std::env::temp_dir().join(format!("acpmux-epoch-bad-{}", uuid::Uuid::now_v7()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("epoch"), "not-an-epoch").unwrap();
-        assert!(transfer_epoch_marker(&dir).is_err());
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn epoch_parser_distinguishes_legacy_missing_from_malformed() {
-        assert_eq!(parse_epoch(None).unwrap(), None);
-        assert_eq!(parse_epoch(Some(&json!(7))).unwrap(), Some(7));
-        assert!(parse_epoch(Some(&json!("7"))).is_err());
-        assert!(parse_epoch(Some(&json!(null))).is_err());
-    }
-}
-
-#[cfg(test)]
-mod after_turn_wait_tests {
-    use super::{AFTER_TURN_WAIT, after_turn_wait};
-    use serde_json::json;
-    use std::time::Duration;
-
-    /// Item C: the mover's `--timeout` bounds the daemon's wait for the turn, never past 15 min.
-    #[test]
-    fn the_movers_timeout_bounds_the_wait_for_the_turn() {
-        assert_eq!(after_turn_wait(&json!({})), AFTER_TURN_WAIT);
-        assert_eq!(
-            after_turn_wait(&json!({"afterTurnTimeoutMs": 30_000})),
-            Duration::from_secs(30)
-        );
-        assert_eq!(after_turn_wait(&json!({"afterTurnTimeoutMs": u64::MAX})), AFTER_TURN_WAIT);
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_out_after_turn_wait_tests.rs"]
+mod after_turn_wait_tests;

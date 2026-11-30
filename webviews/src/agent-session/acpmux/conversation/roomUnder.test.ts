@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { floorEnd, roomUnder, type RoomUnderInput, roomUnderRows, rowsMoved } from "./roomUnder";
+import { floorEnd, roomUnder, type RoomUnderInput, roomUnderRows, rowsMoved, tailHoldFor } from "./roomUnder";
 
 // A followed chat: rows 1000 px under 32 px of padding, a 600 px view, a 200 px stack over its foot
 // whose room under the last row (with the rest gap) is 220 px. Nothing held.
@@ -30,6 +30,34 @@ const pass = (more: Partial<RoomUnderInput> = {}): RoomUnderInput => ({
   ...more,
 });
 
+describe("roomUnder: a sent prompt scrolled to the top (agentPane.display.sendScrollsToTop)", () => {
+  test("off (no sendTop): the room is exactly as before", () => {
+    expect(roomUnder(pass({ sendTop: undefined }))).toEqual(roomUnder(pass()));
+  });
+
+  test("on: room enough that the followed view's top is the prompt's; the reply fills it", () => {
+    // The prompt and its reply so far are 100 px; the view is 600: 500 px of room under them.
+    const sent = roomUnder(pass({ sendTop: () => 600 - 100 }));
+    expect(sent.room).toBe(500);
+    // The followed view's top (total - height) is where the prompt starts in the rows.
+    expect(sent.total - 600).toBe(1000 + 32 + 500 - 600);
+    // The reply grew 300 px: the room gives it back, so the content's end (and the prompt) stay put.
+    const grown = roomUnder(pass({ rowsHeight: 1300, sendTop: () => 600 - 400 }));
+    expect(grown.room).toBe(220);
+    // Taller than the view's room: the stack's room as before, the view follows the reply's end.
+    expect(roomUnder(pass({ rowsHeight: 1600, sendTop: () => 600 - 700 })).room).toBe(220);
+  });
+
+  test("on: never while scrolled up, or on another chat's first pass", () => {
+    expect(roomUnder(pass({ following: false, sendTop: () => 500 })).room).toBe(
+      roomUnder(pass({ following: false })).room,
+    );
+    expect(roomUnder(pass({ sessionSwitched: true, sendTop: () => 500 })).room).toBe(
+      roomUnder(pass({ sessionSwitched: true })).room,
+    );
+  });
+});
+
 describe("roomUnder", () => {
   test("nothing held: the room is the stack's, and the content ends under it", () => {
     const under = roomUnder(pass());
@@ -52,6 +80,73 @@ describe("roomUnder", () => {
     expect(moved.trayHold).toBe(0);
     expect(moved.room).toBe(220);
     expect(moved.next.trayTaken).toBe(true);
+  });
+
+  test("trayHold: folding a list the room had taken leaves no blank room under the rows", () => {
+    // The room took the open list (120), then the reader folds it to its line (40): nothing is held.
+    const folded = roomUnder(
+      pass({ dockTray: 40, bases: { tray: 120, trayToggled: true, card: 100, cardRest: 0, notice: 0 } }),
+    );
+    expect(folded.trayHold).toBe(0);
+    expect(folded.room).toBe(220);
+    expect(folded.next.bases.tray).toBe(40);
+    // A fold of what the reader opened over the rows still gives back only its hold.
+    const opened = roomUnder(
+      pass({ dockTray: 120, bases: { tray: 40, trayToggled: true, card: 100, cardRest: 0, notice: 0 } }),
+    );
+    expect(opened.trayHold).toBe(80);
+  });
+
+  test("trayHold: a hat line that comes and goes on its own moves no row after it first came (issue 66758)", () => {
+    // The hat (one 30 px line) is in the stack and the room took it: the stack is 230, its room 250.
+    const withHat = { dockTray: 30, dockSpace: 230, dockRoom: 250, running: true };
+    const shown = roomUnder(
+      pass({ ...withHat, lineLast: true, bases: { tray: 30, trayToggled: false, card: 100, cardRest: 0, notice: 0 } }),
+    );
+    expect(shown.room).toBe(250);
+    // The command ends and the hat goes: its room stays under the last row (nothing drops 30 px).
+    const went = roomUnder(
+      pass({
+        dockTray: 0,
+        dockSpace: 200,
+        dockRoom: 220,
+        lineLast: true,
+        running: true,
+        bases: { ...shown.next.bases, trayToggled: false, cardRest: 0 },
+      }),
+    );
+    expect(went.trayHold).toBe(-30);
+    expect(went.total).toBe(shown.total);
+    expect(went.next.heldRoom).toBe(250);
+    // The next command runs and the hat comes back into that room: nothing rises either.
+    const back = roomUnder(
+      pass({ ...withHat, lineLast: true, bases: { ...went.next.bases, trayToggled: false, cardRest: 0 } }),
+    );
+    expect(back.trayHold).toBe(0);
+    expect(back.total).toBe(shown.total);
+    // Rows that grow fill the room the hat left, so the content's end stays where it was drawn.
+    const filled = roomUnder(
+      pass({
+        dockTray: 0,
+        dockSpace: 200,
+        dockRoom: 220,
+        rowsGrew: 12,
+        rowsHeight: 1012,
+        running: true,
+        bases: { ...went.next.bases, trayToggled: false, cardRest: 0 },
+      }),
+    );
+    expect(filled.trayHold).toBe(-18);
+    expect(filled.total).toBe(shown.total);
+    // Scrolled up or on another chat, nothing is held for it.
+    const leftBases = { ...shown.next.bases, trayToggled: false, cardRest: 0 };
+    expect(roomUnder(pass({ dockTray: 0, following: false, bases: leftBases })).trayHold).toBe(0);
+    expect(roomUnder(pass({ dockTray: 0, sessionSwitched: true, bases: leftBases })).trayHold).toBe(0);
+    // The turn ended: the tray's lines go with its end fold, and the rows take that room at once
+    // rather than hold it a frame and let it go (chat-flow-shift-budget background, "turn ends").
+    expect(
+      roomUnder(pass({ dockTray: 0, dockSpace: 200, dockRoom: 220, running: false, bases: leftBases })).trayHold,
+    ).toBe(0);
   });
 
   test("trayHold: never over the running turn's live line past half its rest gap", () => {
@@ -126,7 +221,7 @@ describe("roomUnder", () => {
     expect(roomUnder(pass({ following: false, held: { room: 300, reader: { followed: false } } })).room).toBe(300);
     const back = roomUnder(pass({ held: { room: 300, reader: { followed: false, left: true } } }));
     expect(back.room).toBe(300);
-    expect(back.kept).toEqual({ room: 300, prompt: "u1" });
+    expect(back.kept).toEqual({ room: 300, prompt: "u1", end: 300 });
     // A new prompt gives the kept room up.
     expect(
       roomUnderRows(
@@ -156,25 +251,41 @@ describe("roomUnder", () => {
     expect(roomUnder(pass({ foldRoom: 2000, sessionSwitched: true })).total).toBe(1252);
   });
 
-  test("newerRoom and sendTop: newer history's room is under the rows, and a sent prompt's end holds past them", () => {
+  test("newerRoom: newer history's room is under the rows", () => {
     expect(roomUnder(pass({ newerRoom: 300 })).rowsHeight).toBe(1552);
-    const seen: number[] = [];
-    const held = roomUnder(
-      pass({
-        newerRoom: 300,
-        sendTop: (rowsHeight) => {
-          seen.push(rowsHeight);
-          return 2000;
-        },
-      }),
-    );
-    expect(seen).toEqual([1552]);
-    expect(held.rowsEnd).toBe(2000);
-    expect(held.total).toBe(2000);
-    expect(roomUnder(pass({ sendTop: () => 0 })).total).toBe(1252);
   });
 
   test("a scrollbar drag's height wins while it holds", () => {
     expect(roomUnder(pass({ dragged: 5000, foldRoom: 2000 })).total).toBe(5000);
+  });
+});
+
+describe("tailHoldFor (issue 66758)", () => {
+  const running = { following: true, sessionSwitched: false, openedAtLatest: true, prompt: "p", running: true };
+  test("a running tail that draws shorter keeps what it gave under the last row", () => {
+    const first = tailHoldFor(running, undefined, 400);
+    expect(first.hold).toBe(0);
+    const shrunk = tailHoldFor(running, first.next, 272);
+    expect(shrunk.hold).toBe(128);
+  });
+  test("growth fills the held room before anything moves", () => {
+    const shrunk = tailHoldFor(running, { prompt: "p", tail: 272, hold: 128 }, 352);
+    expect(shrunk.hold).toBe(48);
+    const past = tailHoldFor(running, shrunk.next, 500);
+    expect(past.hold).toBe(0);
+  });
+  test("a turn that is not running, a new prompt, or a view not following holds nothing", () => {
+    const base = { prompt: "p", tail: 400, hold: 0 };
+    expect(tailHoldFor({ ...running, running: false }, base, 272).hold).toBe(0);
+    expect(tailHoldFor({ ...running, prompt: "q" }, { ...base, hold: 90 }, 272).hold).toBe(0);
+    expect(tailHoldFor({ ...running, following: false }, { ...base, hold: 90 }, 272)).toEqual({
+      hold: 0,
+      next: undefined,
+    });
+    expect(tailHoldFor({ ...running, sessionSwitched: true }, { ...base, hold: 90 }, 272).next).toBeUndefined();
+  });
+  test("the room held stays after the turn ends until growth fills it", () => {
+    const ended = tailHoldFor({ ...running, running: false }, { prompt: "p", tail: 272, hold: 128 }, 272);
+    expect(ended.hold).toBe(128);
   });
 });

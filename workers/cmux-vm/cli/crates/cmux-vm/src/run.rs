@@ -356,20 +356,22 @@ async fn create(client: &Client, args: &RunArgs, local: &Path) -> Result<Provisi
     }))?;
     let key_text = new_idempotency_key();
     let key = parse_key::<types::VmsCreateVmIdempotencyKey>(&key_text)?;
-    let created = match retrying(|| fetch_body(client.vms_create_vm(Some(&key), None, &body))).await
-    {
-        Ok(created) => created,
-        Err(error) if unconfirmed(&error) => {
-            return match recover_creation(client, &key_text).await {
-                // The create committed and only its answer was lost: run on
-                // that VM, which every exit path below then ends.
-                Recovered::Vm(id) => Ok(provisioning_vm(id)),
-                Recovered::Settled(what) => Err(error.with_recovery(what)),
-                Recovered::Open(what) => Err(error.with_recovery(&what)),
-            };
-        }
-        Err(error) => return Err(error),
-    };
+    let created =
+        match retrying(|| fetch_body(client.vms_create_vm(Some(&key), None, None, None, &body)))
+            .await
+        {
+            Ok(created) => created,
+            Err(error) if unconfirmed(&error) => {
+                return match recover_creation(client, &key_text).await {
+                    // The create committed and only its answer was lost: run on
+                    // that VM, which every exit path below then ends.
+                    Recovered::Vm(id) => Ok(provisioning_vm(id)),
+                    Recovered::Settled(what) => Err(error.with_recovery(what)),
+                    Recovered::Open(what) => Err(error.with_recovery(&what)),
+                };
+            }
+            Err(error) => return Err(error),
+        };
     let id = serde_json::from_slice::<Value>(&created)
         .ok()
         .and_then(|vm| vm["id"].as_str().map(str::to_owned));
@@ -485,6 +487,11 @@ fn settled(status: &Value) -> Option<Recovered> {
         )),
         _ => None,
     }
+}
+
+/// `wait_running` by id, for callers outside this module that hold only the id (guest.rs).
+pub(crate) async fn wait_running_id(client: &Client, vm_id: &str) -> Result<(), CliError> {
+    wait_running(client, &provisioning_vm(vm_id.to_owned())).await
 }
 
 async fn wait_running(client: &Client, vm: &ProvisioningVm) -> Result<(), CliError> {
@@ -910,7 +917,7 @@ async fn finish(client: &Client, vm: RunVm, keep: bool) -> Result<&'static str, 
 async fn pause_kept(client: &Client, vm: RunningVm) -> Result<&'static str, CliError> {
     let vm_id = vm.payload().clone();
     let pausing = vm.pause();
-    let body = retrying(|| fetch_body(client.vms_pause_vm(&vm_id, None))).await?;
+    let body = retrying(|| fetch_body(client.vms_pause_vm(&vm_id, None, None))).await?;
     match parse_vm_state(&body, &vm_id)? {
         Status::Paused => {
             let _paused = pausing.paused();
@@ -921,10 +928,10 @@ async fn pause_kept(client: &Client, vm: RunningVm) -> Result<&'static str, CliE
     }
 }
 
-struct ExecResult {
-    code: Option<i32>,
-    stdout: Vec<u8>,
-    stderr: String,
+pub(crate) struct ExecResult {
+    pub(crate) code: Option<i32>,
+    pub(crate) stdout: Vec<u8>,
+    pub(crate) stderr: String,
 }
 
 async fn exec(
@@ -968,7 +975,7 @@ async fn exec_stdin(
     Ok(())
 }
 
-async fn send_exec(
+pub(crate) async fn send_exec(
     client: &Client,
     vm_id: &str,
     body: &types::ExecRequest,
@@ -999,7 +1006,7 @@ async fn send_exec(
 /// Retries a call the server refused for load (429, 503) with backoff. Only
 /// for calls that are safe to repeat: reads, and creates under one
 /// idempotency key.
-async fn retrying<T, F, Fut>(call: F) -> Result<T, CliError>
+pub(crate) async fn retrying<T, F, Fut>(call: F) -> Result<T, CliError>
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Result<T, CliError>>,
@@ -1902,7 +1909,15 @@ mod tests {
             429,
             br#"{"_tag":"QuotaExceeded","budget":"capacity","message":"VM capacity is exhausted for now; retry later"}"#
         )));
-        for budget in ["rate", "vms", "agent_vms", "agent_usd_per_hour"] {
+        for budget in [
+            "rate",
+            "vms",
+            "agent_vms",
+            "agent_usd_per_hour",
+            "agent_running_vms",
+            "agent_usd_per_day",
+            "agent_usd_per_month",
+        ] {
             let body = format!(r#"{{"_tag":"QuotaExceeded","budget":"{budget}","message":"no"}}"#);
             assert!(
                 !unconfirmed(&CliError::from_status(429, body.as_bytes())),

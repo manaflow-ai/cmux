@@ -1,6 +1,7 @@
 public import AppKit
 import CmuxNextDesign
 public import CmuxNextDevices
+import CmuxNextWakeups
 import Observation
 
 /// What the home page asks of its owner.
@@ -11,6 +12,8 @@ public struct MacScreenHomeActions {
     public var openDeviceInNewTab: (String, SessionScope?) -> Void = { _, _ in }
     /// Sign In under Your Devices while this Mac is signed out of cmux.
     public var signIn: () -> Void = {}
+    /// What that Sign In signs in to ("Signs in to cmux.com"), the line under it.
+    public var signInBackend: String?
     /// Start the same guided Share This Mac action used by the sidebar and Devices.
     public var shareThisMac: () -> Void = {}
 
@@ -33,7 +36,7 @@ final class MacScreenHomeView: MacScreenThemedView {
     let actions: MacScreenHomeActions
     let systemShortcuts: MacScreenSystemShortcuts?
     let devices: MacScreenHomeDevices?
-    private let scroll = OverlayScrollView()
+    private let scroll = MacScreenLazyRows.scrollView()
     private let document = MacScreenFlippedView()
     private let column = MacScreenStack.make(.vertical, spacing: 28, alignment: .leading)
     /// What the rows show now (nil before the first build).
@@ -46,6 +49,10 @@ final class MacScreenHomeView: MacScreenThemedView {
     var offlineExpanded = false
     /// The snapshot the rows were last built from (the page's own or a test's), for a rebuild after a local toggle.
     private(set) var built: MacScreenHomeSnapshot?
+    /// Holds This Mac's joining note until the join has lasted the quiet bound (`hubNoteShows`).
+    private lazy var hubJoining = MacScreenHomeSnapshot.hubJoiningHold()
+    /// The last build's wrapping labels, which `layoutPage` fits.
+    let wrappingLabels = MacScreenWrappingLabels()
     /// `.frame(maxWidth: 620).padding(.horizontal, 32)`: the column's width for the page's.
     private lazy var columnWidth = column.widthAnchor.constraint(equalToConstant: 620)
 
@@ -56,6 +63,12 @@ final class MacScreenHomeView: MacScreenThemedView {
         self.systemShortcuts = systemShortcuts
         self.devices = devices
         super.init(frame: .zero)
+        // A plain NSView is not an accessibility element, so its identifier never reached the AX tree (the
+        // feature-flows probe's `macScreen.home` read found nothing, 2026-11-22 09:50Z). A labelled group keeps its
+        // children reachable and names the page for VoiceOver.
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel(L.t("macScreen.home.title", "Screen Sharing"))
         setAccessibilityIdentifier("macScreen.home")
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -92,22 +105,49 @@ final class MacScreenHomeView: MacScreenThemedView {
 
     /// Frames the scroll view to the page, sets the column's width from it and frames the
     /// document to the column's height (`.frame(maxWidth: 620).padding(32, 36)`, centered).
+    ///
+    /// Field hangs hq#40967 (1a578a5de1, ac5de86357, 871c773b84): `column.fittingSize` here ran a whole second
+    /// constraint solve of the page (`systemLayoutSizeFitting`) on every `layout()` and `resizeSubviews`, 3.2-3.6 s
+    /// a time on a page of many rows, again every few seconds. The column has no bottom constraint, so once laid
+    /// out its frame height is its fitted height: the page reads that, and does nothing when its width, its rows
+    /// and the column's pending layout are all as they were at the last pass.
     func layoutPage() {
         if scroll.frame != bounds { scroll.frame = bounds }
         let width = scroll.contentSize.width
+        let key = PageLayoutKey(width: width, viewport: scroll.contentSize.height, generation: buildGeneration)
+        if key == laidOutFor, !column.needsLayout, !column.needsUpdateConstraints { return }
+        pageMeasures += 1
         let target = max(0, min(620, width - 64))
         if abs(columnWidth.constant - target) > 0.5 { columnWidth.constant = target }
         // Wrapping labels learn their width from one pass and report their height to the next.
         for _ in 0..<4 {
             column.layoutSubtreeIfNeeded()
             var changed = false
-            for case let label as MacScreenText in views(under: column) where label.fitLines() { changed = true }
+            for label in wrappingLabels.labels where label.fitLines() { changed = true }
             if !changed { break }
         }
-        let height = max(scroll.contentSize.height, ceil(column.fittingSize.height) + 72)
+        column.layoutSubtreeIfNeeded()
+        // Before the column is in a laid-out engine (no window, zero width) its frame says nothing yet.
+        let columnHeight = column.frame.height > 0 ? column.frame.height : column.fittingSize.height
+        let height = max(scroll.contentSize.height, ceil(columnHeight) + 72)
         let size = NSSize(width: width, height: height)
         if document.frame.size != size { document.setFrameSize(size) }
+        laidOutFor = column.frame.height > 0 ? key : nil
     }
+
+    /// What one `layoutPage` pass was measured for: a pass with the same one and nothing pending in the column
+    /// would measure the same page.
+    private struct PageLayoutKey: Equatable {
+        var width: CGFloat
+        var viewport: CGFloat
+        var generation: Int
+    }
+
+    private var laidOutFor: PageLayoutKey?
+    /// Bumped by every `build`: the rows changed, so the page measures again.
+    private var buildGeneration = 0
+    /// How many `layoutPage` passes measured the page (tests: a repeated layout of an unchanged page measures nothing).
+    private(set) var pageMeasures = 0
 
     override func colorsChanged() {
         wantsLayer = true
@@ -147,6 +187,15 @@ final class MacScreenHomeView: MacScreenThemedView {
         readPermissions(snapshot.deviceIDs)
     }
 
+    /// Whether This Mac's hub note shows: never once registered; a failure at once; joining only once it has
+    /// lasted the quiet bound, when the hold draws the page again.
+    func hubNoteShows(registered: Bool, status: DeviceHub.Status) -> Bool {
+        var failed = false
+        if case .failed = status { failed = true }
+        hubJoining.update(!registered && !failed) { [weak self] in self?.render() }
+        return !registered && (failed || !hubJoining.held)
+    }
+
     /// A switch shows its model's value, not the click: after a press, on the next turn (never
     /// inside the switch's own event), it shows what the model says until the model's write lands.
     func syncSwitchesSoon() {
@@ -171,6 +220,7 @@ final class MacScreenHomeView: MacScreenThemedView {
     /// Builds the rows of `snapshot` (the page's own draw; tests and galleries pass a made-up one).
     func build(_ snapshot: MacScreenHomeSnapshot) {
         built = snapshot
+        buildGeneration += 1
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         builtWithBorders = colors.borders
         needsLayout = true
@@ -184,7 +234,10 @@ final class MacScreenHomeView: MacScreenThemedView {
         }
         if let sharing = snapshot.sharing { MacScreenStack.addFullWidth(sharingSection(sharing, look: snapshot.sharingLook), to: column) }
         if let keyboard = snapshot.keyboard { MacScreenStack.addFullWidth(keyboardSection(keyboard), to: column) }
+        wrappingLabels.endBuild(views(under: column))
         paint(column)
+        // The pass above measured the emptied column: the new rows are measured on the next one.
+        laidOutFor = nil
     }
 
     private func header() -> NSView {
@@ -214,12 +267,8 @@ final class MacScreenHomeView: MacScreenThemedView {
         permissionsRead = nil
         guard !ids.isEmpty, let hub = devices?.box.hub else { return }
         // task-owner: one read of the listed hosts' permissions; cancelled when the list changes or the page goes
-        permissionsRead = Task {
-            for id in ids {
-                guard !Task.isCancelled else { return }
-                await hub.refreshPermissions(host: id)
-            }
-        }
+        // One batched read (a few hosts at a time, one write): a write per host redrew the whole page once per host.
+        permissionsRead = Task { await hub.refreshPermissions(hosts: ids) }
     }
 
     // MARK: Keyboard

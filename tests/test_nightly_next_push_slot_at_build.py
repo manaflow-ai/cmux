@@ -73,9 +73,6 @@ for name, ctx in (("a push run", context(one_job="")), ("the loop's retry", cont
     group = substitute(top, ctx)
     if group != "nightly-build-nightly-next-push":
         failures.append(f"with the one job off, {name} must keep the workflow-level push group, got {group!r}")
-if substitute(top, context("workflow_dispatch", inputs__x="") | {"inputs.nightly_next_sign_stage": "true"}) \
-        != "nightly-build-nightly-next-sign":
-    failures.append("a sign stage keeps the sign group")
 if DOC.get("concurrency", {}).get("cancel-in-progress") is not False:
     failures.append("the workflow-level group never cancels in progress")
 
@@ -142,7 +139,7 @@ for values in itertools.product(*choices.values()):
     vars_ctx = {f"vars.{var}": value for var, value in zip(choices, values)}
     decide_env = {one_job_vars[var]: value for var, value in zip(choices, values)}
     for name, event, extra in (("a push run", "push", {}), ("the loop's retry", "workflow_dispatch", RETRY)):
-        env = {**decide_env, "LOOP_RETRY": extra.get("inputs.nightly_next_loop_retry", ""), "SIGN_STAGE": ""}
+        env = {**decide_env, "LOOP_RETRY": extra.get("inputs.nightly_next_loop_retry", "")}
         try:
             one_job = bool(decide_eval("oneJob", env, event))
         except LookupError as missing:
@@ -269,8 +266,10 @@ else:
     if "-f sha=" in runs:
         failures.append("wake-nightly-next-tick asks with no sha, so the tick applies its rolling rule")
     runs_on = workflow_jobs.single_runs_on(wake)
-    if "blacksmith" in runs_on.lower() or "CI_NIGHTLY_MINI" not in runs_on:
-        failures.append("wake-nightly-next-tick runs on the nightly mini, as the other loop control jobs")
+    # Both dispatch jobs hold App keys and now use the dedicated one-job JIT nightly VM.
+    # Keep the route assertion aligned with that isolation boundary, never Blacksmith.
+    if "blacksmith" in runs_on.lower() or "cmux-gcp-nightly-jit-x64" not in runs_on:
+        failures.append("wake-nightly-next-tick runs on the dedicated nightly JIT runner, never Blacksmith")
     # The wait for the promotion moved off the signing Mac: a nightly-next-one that left before nightly-next moved
     # (left_pending) gets the loop's retry of its commit from here, unless nightly-next moved meanwhile.
     retry_step = next((s for s in wake.get("steps", [])
@@ -379,12 +378,17 @@ else:
 
 
 def leave_in_slot(heads: list[str], tip: str, *, feat: str = "", asked_min_ago: float = 0.5, calls: list | None = None,
-                  gh_prelude: str = "", **env_extra) -> tuple:
+                  gh_prelude: str = "", admitted_min_ago: float | None = None, **env_extra) -> tuple:
     """resolve-leave-build-slot.sh with IN_SLOT=1: the fake gh answers `heads` for nightly-next in turn (the last one
     repeats), `feat` for feat-cmux-next and, for the run's jobs, resolve's end `asked_min_ago` minutes ago. Every gh
-    call, with the GH_BUDGET_WAIT_MAX_SECONDS it saw, is appended to `calls`; `gh_prelude` runs first in the fake."""
+    call, with the GH_BUDGET_WAIT_MAX_SECONDS it saw, is appended to `calls`; `gh_prelude` runs first in the fake.
+    `admitted_min_ago` adds nightly-next-one's start (the slot admitted it) that many minutes ago."""
     import datetime as dt
     asked = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=asked_min_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    admitted = asked
+    if admitted_min_ago is not None:
+        # Only a filter that reads nightly-next-one's start gets it, as from the real gh.
+        admitted += " " + (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=admitted_min_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "heads").write_text("\n".join(heads) + "\n")
         fake = Path(tmp) / "gh"
@@ -395,7 +399,7 @@ case "$2" in
   */heads/nightly-next) n=$(cat {tmp}/n 2>/dev/null || echo 1); sed -n "${{n}}p" {tmp}/heads | grep . || tail -n 1 {tmp}/heads
                         echo $((n + 1)) > {tmp}/n ;;
   */heads/feat-cmux-next) echo {feat} ;;
-  */actions/runs/*/jobs*) echo {asked} ;;
+  */actions/runs/*/jobs*) case "$*" in *'"nightly-next-one"'*) echo "{admitted}" ;; *) echo "{asked}" ;; esac ;;
   */actions/runs/*) echo 2020-01-01T00:00:00Z ;;
 esac
 """)
@@ -467,6 +471,14 @@ got = leave_in_slot([OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, gh_pr
 if time.monotonic() - started > 30 or got != ("superseded=false", ""):
     failures.append(f"each gh call of the leave step is bounded (GH_CALL_SECONDS) and an unanswered read builds, "
                     f"got {got!r} after {time.monotonic() - started:.0f} s")
+# The slot wait ends when nightly-next-one starts, not at this step: retry 46215755555 of b9665b95 (2026-11-29) was
+# admitted at once on cmux15, spent 9.6 min in "Set up runner", read "waited 10 min at the slot" and left a free Mac.
+got = leave_in_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=11, admitted_min_ago=10.5)
+if got != ("superseded=false", ""):
+    failures.append(f"a run admitted at once whose runner set-up took 10 min builds its commit, got {got!r}")
+got = leave_in_slot([OLD_HEAD, OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, admitted_min_ago=1)
+if got != ("superseded=true\npending=true", "LEFT_SLOT=1"):
+    failures.append(f"a run admitted after 29 min in the group still leaves the slot, got {got!r}")
 # Admitted at once (the slot was free): it builds, however old the run (resolve already checked its age).
 if leave_in_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=1) != ("superseded=false", ""):
     failures.append("a run admitted with no wait at the slot builds its commit at once")

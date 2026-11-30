@@ -1,6 +1,8 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextDesignTokens
 import CmuxNextDevices
+import CmuxNextWakeups
 import Foundation
 
 /// What the home page reads of the device hub: the hub (while signed in),
@@ -34,10 +36,30 @@ struct MacScreenHomeSnapshot: Equatable {
         var macScreenShared: Bool
         /// This Mac's access to it.
         var access: MacScreenAccess
+        /// The SF Symbol of the kind of device it is (a MacBook, a Mac mini), from its hub record;
+        /// nil when it never said, and the row draws the iPhone or desktop icon it drew before.
+        var symbol: String?
+
         /// The hub's online word is current (this Mac's own hub link is up); false: `online` may be stale.
         var onlineKnown = true
         /// Set up cmux, Start cmux and the run's steps (a Mac only, when the daemon knows `device-setup`).
         var setup = MacScreenDeviceSetupRow.none
+        /// The hub's platform (nil: a record from before platforms; `glyph`, `viewable` read it).
+        var platform: DevicePlatform?
+
+        /// The row of `device`, one of the user's devices, with this Mac's access to it.
+        init(_ device: HubDevice, access: MacScreenAccess, hubConnected: Bool = true, setup: MacScreenDeviceSetupRow = .none) {
+            self.init(id: device.id, name: device.name, isPhone: device.platform == .ios, online: device.online,
+                      macScreenShared: device.macScreenShared, access: access,
+                      symbol: DeviceGlyphKind(name: device.kind)?.symbol, onlineKnown: hubConnected, setup: setup, platform: device.platform)
+        }
+
+        init(id: String, name: String, isPhone: Bool, online: Bool, macScreenShared: Bool = true,
+             access: MacScreenAccess, symbol: String? = nil, onlineKnown: Bool = true, setup: MacScreenDeviceSetupRow = .none, platform: DevicePlatform? = nil) {
+            self.id = id; self.name = name; self.isPhone = isPhone; self.online = online
+            self.macScreenShared = macScreenShared; self.access = access; self.symbol = symbol
+            self.onlineKnown = onlineKnown; self.setup = setup; self.platform = platform
+        }
     }
 
     /// Your Devices: a note (signed out, loading, none shared) or the list.
@@ -65,9 +87,14 @@ struct MacScreenHomeSnapshot: Equatable {
         var session: MacScreenHubHost.Session?
         var lastError: String?
         var showFirstUse: Bool
+        /// Why the switch waits: this Mac is not on the device hub yet (connecting, or why it could not). nil once
+        /// it is. This Mac is drawn either way, so a person (or a probe) sees the section and the permissions while
+        /// the hub reconnects, not a page with only Your Devices (chevron run 45954248647).
+        var hubNote: String?
 
         init(isSharing: Bool, busy: Bool, screenRecordingGranted: Bool, accessibilityGranted: Bool,
-             session: MacScreenHubHost.Session? = nil, lastError: String? = nil, showFirstUse: Bool = false) {
+             session: MacScreenHubHost.Session? = nil, lastError: String? = nil, showFirstUse: Bool = false,
+             hubNote: String? = nil) {
             self.isSharing = isSharing
             self.busy = busy
             self.screenRecordingGranted = screenRecordingGranted
@@ -75,6 +102,7 @@ struct MacScreenHomeSnapshot: Equatable {
             self.session = session
             self.lastError = lastError
             self.showFirstUse = showFirstUse
+            self.hubNote = hubNote
         }
     }
 
@@ -126,14 +154,18 @@ struct MacScreenHomeSnapshot: Equatable {
                                     setup: source.setup.row(id: device.id, isMac: device.platform != .ios, online: device.online))
                     })
                 }
-                if hub.thisDevice != nil {
-                    let hubHost = source.hubHost
-                    sharing = Sharing(isSharing: hubHost.isSharing, busy: hubHost.busy,
-                                      screenRecordingGranted: home.host.screenRecordingGranted,
-                                      accessibilityGranted: home.host.accessibilityGranted,
-                                      session: hubHost.session, lastError: hubHost.lastError,
-                                      showFirstUse: Self.showsFirstUse(store: source.store, isSharing: hubHost.isSharing))
-                }
+                // This Mac is drawn whenever signed in: before this device is registered, the switch waits and
+                // says why. Gating the section on registration hid it (and its permissions) for as long as the
+                // hub was unreachable (run 45954248647: socket connect timeouts, no This Mac section).
+                let registered = hub.thisDevice != nil || hub.status == .ready
+                let hubHost = source.hubHost
+                sharing = Sharing(isSharing: hubHost.isSharing, busy: hubHost.busy || !registered,
+                                  screenRecordingGranted: home.host.screenRecordingGranted,
+                                  accessibilityGranted: home.host.accessibilityGranted,
+                                  session: hubHost.session, lastError: hubHost.lastError,
+                                  showFirstUse: Self.showsFirstUse(store: source.store, isSharing: hubHost.isSharing),
+                                  hubNote: home.hubNoteShows(registered: registered, status: hub.status)
+                                      ? Self.hubNote(hub.status) : nil)
             } else {
                 devices = source.box.startupMessage.map(Devices.note) ?? Self.setupDevices(configured: source.box.configured,
                                                                                                restoring: source.box.restoring || source.box.connecting)
@@ -157,11 +189,25 @@ struct MacScreenHomeSnapshot: Equatable {
         }
     }
 
+    /// The hold on "Connecting this Mac to the device hub…": a join that lands under ``NoticeTiming/connectionQuiet``
+    /// says nothing; a failure (its own words, `thisMacHubFailed`) shows at once.
+    @MainActor
+    static func hubJoiningHold() -> QuietHold {
+        QuietHold(owner: "macScreen.home.hubJoining", delay: NoticeTiming.connectionQuiet)
+    }
+
+    /// What This Mac says while this device is not on the hub yet: connecting, or why it could not register.
+    static func hubNote(_ status: DeviceHub.Status) -> String {
+        if case let .failed(reason) = status {
+            return L.t("macScreen.home.thisMacHubFailed", "This Mac could not reach the device hub: \(reason). cmux keeps trying.")
+        }
+        return L.t("macScreen.home.thisMacJoining", "Connecting this Mac to the device hub…")
+    }
+
     /// One hub device as the page shows it.
     static func device(_ device: HubDevice, access: MacScreenAccess, hubConnected: Bool,
                        setup: MacScreenDeviceSetupRow = .none) -> Device {
-        Device(id: device.id, name: device.name, isPhone: device.platform == .ios, online: device.online,
-               macScreenShared: device.macScreenShared, access: access, onlineKnown: hubConnected, setup: setup)
+        Device(device, access: access, hubConnected: hubConnected, setup: setup)
     }
 
     /// Whether the page opens with the first-use steps: until this Mac has shared or viewed once.
@@ -205,32 +251,14 @@ extension MacScreenHomeView {
         case let .signedOut(text):
             let signIn = SignInButton { [weak self] in self?.actions.signIn() }
             signIn.setAccessibilityIdentifier("macScreen.home.signIn")
-            content = MacScreenStack.make(.vertical, spacing: 8, alignment: .leading, [MacScreenHomeParts.note(text), signIn])
+            content = MacScreenStack.make(.vertical, spacing: 8, alignment: .leading, [MacScreenHomeParts.note(text), signIn.withBackendLine(actions.signInBackend)])
         case let .list(list):
-            let rows = MacScreenStack.make(.vertical, spacing: 0, alignment: .leading)
-            let views = look == .classic ? list.map { classicRow($0, placement: placement) } : quietRows(list, look: look)
-            for (index, view) in views.enumerated() {
-                MacScreenStack.addFullWidth(view, to: rows)
-                if index < views.count - 1, colors.borders { MacScreenStack.addFullWidth(rowSeparator(), to: rows) }
-            }
-            content = rows
+            // A long list builds only the rows in view (`MacScreenLazyRows`); the classic look (a debug look) builds all.
+            let items = look == .classic ? list.map { d in MacScreenLazyRows.Item(kind: d.id) { self.classicRow(d, placement: placement) } } : quietRows(list, look: look)
+            content = MacScreenLazyRows.content(items, eager: look == .classic, separator: colors.borders ? { [weak self] in self?.rowSeparator() ?? NSView() } : nil,
+                                                paint: { [weak self] in self?.paint($0) }, resized: { [weak self] in self?.needsLayout = true })
         }
         return MacScreenHomeParts.section(L.t("macScreen.home.yourDevices", "Your Devices"), content: content)
-    }
-
-    private func rowSeparator() -> NSView {
-        let line = MacScreenFill(\.separator)
-        line.heightAnchor.constraint(equalToConstant: 1).isActive = true
-        let inset = NSView()
-        inset.translatesAutoresizingMaskIntoConstraints = false
-        inset.addSubview(line)
-        NSLayoutConstraint.activate([
-            line.leadingAnchor.constraint(equalTo: inset.leadingAnchor, constant: 50),
-            line.trailingAnchor.constraint(equalTo: inset.trailingAnchor),
-            line.topAnchor.constraint(equalTo: inset.topAnchor),
-            line.bottomAnchor.constraint(equalTo: inset.bottomAnchor),
-        ])
-        return inset
     }
 
     // MARK: Quiet rows (Leo 2026-11-16: "this needs to shut up")
@@ -243,6 +271,8 @@ extension MacScreenHomeView {
         case sharingOff
         /// Online, and it does not let this Mac in: one word, no buttons.
         case blocked
+        /// Online, and a screen this Mac cannot open yet (a Windows PC): one word, no buttons.
+        case notViewable
         /// Offline: the name alone, dim.
         case offline
     }
@@ -251,35 +281,39 @@ extension MacScreenHomeView {
         // Offline counts only while this Mac's hub link is up; until then the hub's word may be stale and the
         // row stays openable (the pane's Connect card says what it finds).
         guard device.online || !device.onlineKnown else { return .offline }
+        if !device.viewable { return .notViewable }
         if !device.access.allowsRequests { return .blocked }
         return device.macScreenShared ? .usable : .sharingOff
     }
 
     /// Viewable Macs first, then online ones that are not, then offline ones (folded, listed or counted by `look`).
-    private func quietRows(_ list: [MacScreenHomeSnapshot.Device], look: MacScreenDevicesLook) -> [NSView] {
-        let order: [RowState] = [.usable, .sharingOff, .blocked]
-        var views = order.flatMap { state in list.filter { Self.rowState($0) == state }.map { quietRow($0, state: state) } }
+    private func quietRows(_ list: [MacScreenHomeSnapshot.Device], look: MacScreenDevicesLook) -> [MacScreenLazyRows.Item] {
+        let order: [RowState] = [.usable, .sharingOff, .blocked, .notViewable]
+        let row = { [weak self] (d: MacScreenHomeSnapshot.Device, state: RowState) in
+            MacScreenLazyRows.Item(kind: "\(state)\(d.setup.showsStart)" + (d.setup.run == nil ? "" : d.id)) { self?.quietRow(d, state: state) ?? NSView() }
+        }
+        var views = order.flatMap { state in list.filter { Self.rowState($0) == state }.map { row($0, state) } }
         let offline = list.filter { Self.rowState($0) == .offline }
         guard !offline.isEmpty else { return views }
         switch look {
         case .quiet:
-            views.append(offlineGroupRow(count: offline.count))
-            if offlineExpanded { views += offline.map { quietRow($0, state: .offline) } }
+            views.append(MacScreenLazyRows.Item(view: offlineGroupRow(count: offline.count)))
+            if offlineExpanded { views += offline.map { row($0, .offline) } }
         case .offlineLines, .classic:
-            views += offline.map { quietRow($0, state: .offline) }
+            views += offline.map { row($0, .offline) }
         case .onlineOnly:
             let count = MacScreenText(String(format: L.t("macScreen.home.offlineCount", "%d offline"), offline.count),
                                       font: MacScreenType.caption, ink: \.tertiary)
             count.setAccessibilityIdentifier("macScreen.home.offlineCount")
-            views.append(MacScreenStack.make(.horizontal, spacing: 0, alignment: .centerY, [count, MacScreenSpacer()],
-                                             insets: NSEdgeInsets(top: 8, left: 54, bottom: 8, right: 14)))
+            views.append(MacScreenLazyRows.Item(view: MacScreenStack.make(.horizontal, spacing: 0, alignment: .centerY, [count, MacScreenSpacer()],
+                                                                          insets: NSEdgeInsets(top: 8, left: 54, bottom: 8, right: 14))))
         }
         return views
     }
 
     private func quietRow(_ device: MacScreenHomeSnapshot.Device, state: RowState) -> NSView {
         let offline = state == .offline
-        let glyph = MacScreenGlyph(device.isPhone ? "iphone" : "desktopcomputer", font: MacScreenType.glyph,
+        let glyph = MacScreenGlyph(device.glyph, font: MacScreenType.glyph,
                                    ink: offline ? \.tertiary : \.secondary, width: 26)
         let name = MacScreenText(device.name, font: offline ? MacScreenType.body : MacScreenType.emphasized,
                                  ink: offline ? \.secondary : \.primary)
@@ -320,6 +354,8 @@ extension MacScreenHomeView {
                 let thisMac = MacScreenHostSetupGuide.ThisMac(id: hub.identity.id, name: hub.thisDevice?.name ?? hub.deviceName)
                 MacScreenHostSetupGuide(host: host, fix: fix, thisMac: thisMac).present(in: window)
             })
+        case .notViewable:
+            views.append(notViewableWord(device))
         case .offline:
             if setup.showsStart { views.append(startButton(device, compact: true)) }
         }
@@ -372,7 +408,7 @@ extension MacScreenHomeView {
     // MARK: Classic rows (Debug Settings `macScreen.devicesLook` = classic)
 
     private func classicRow(_ device: MacScreenHomeSnapshot.Device, placement: MacScreenSetupPlacement) -> NSView {
-        let glyph = MacScreenGlyph(device.isPhone ? "iphone" : "desktopcomputer", font: MacScreenType.glyph, width: 26)
+        let glyph = MacScreenGlyph(device.glyph, font: MacScreenType.glyph, width: 26)
         let status = MacScreenStack.make(.horizontal, spacing: 6, alignment: .centerY, [
             MacScreenFill.dot(device.online ? \.success : \.tertiary, side: 7),
             MacScreenText(device.online ? L.t("macScreen.home.online", "Online") : L.t("macScreen.home.offline", "Offline"),
