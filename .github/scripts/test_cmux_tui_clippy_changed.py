@@ -845,6 +845,74 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertIn('"build-finished"', out.read_text())
         self.assertEqual(self.ratchet_calls(), [self.judged(out)])
 
+    def seeded_clippy_then_ratchet(self, changed: str, text: str = "pub fn changed() {}\n"
+                                   ) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
+        """The clippy step over a target the base seed filled, then the panic ratchet in the same target; each member's
+        lib artifact is in the ratchet run's JSON, as a `--workspace` run prints them."""
+        target = self.tmp / "seeded-target"
+        target.mkdir(exist_ok=True)
+        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
+        self.change(changed, text)
+        env = {"CARGO_TARGET_DIR": str(target)}
+        result = self.run_check("--base", self.base, env_extra=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        artifacts = "\n".join(json.dumps({"reason": "compiler-artifact", "target": {"kind": ["lib"]},
+                                         "package_id": f"path+file:///w/cmux-tui/crates/{d}#pkg-{d}@0.1.0"})
+                              for d in "abcd")
+        out = self.tmp / "out" / "panic-clippy.jsonl"
+        result = self.run_check("--base", self.base, "--panic-ratchet", str(out),
+                                env_extra={**env, "ARTIFACTS": artifacts})
+        return result, out, target
+
+    def ratchet_packages(self, out: Path) -> list[str]:
+        return sorted(json.loads(line)["package_id"].rsplit("#", 1)[1].split("@")[0]
+                      for line in out.read_text().splitlines() if '"package_id"' in line)
+
+    def test_after_a_seeded_clippy_step_the_ratchet_lints_its_workspace_resolve_and_judges_the_selection(self) -> None:
+        # 2026-11-30 01:25-05:00Z pool: after a seeded `--workspace` clippy step the `-p` ratchet resolved other
+        # dependency features and rebuilt ~52 dependency units and ~52 members (20 of 24 such steps, 3m48s at job
+        # 34a58e9c); after a `-p` clippy step it rebuilt none (32 of 32). The same resolve keeps every unit Fresh.
+        result, out, target = self.seeded_clippy_then_ratchet("cmux-tui/crates/a/src/lib.rs")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "--workspace", *LINT],
+                                        ["clippy", "--locked", "--workspace", "--lib", "--bins", "--examples", *PANIC]])
+        # pkg-b is no part of the change: a `-p pkg-a -p pkg-c -p pkg-d` run never built it, so it is not judged.
+        self.assertEqual(self.ratchet_packages(out), ["pkg-a", "pkg-c", "pkg-d"])
+        self.assertIn('"build-finished"', out.read_text())
+        self.assertEqual(self.ratchet_calls(), [self.judged(out)])
+        self.assertFalse((target / ".cmux-clippy-workspace-scope").exists())
+        # The hand-off is the clippy step's, one job's: a later ratchet on the reused target lints `-p` again.
+        result, out = self.run_ratchet("--base", self.base)
+        self.assertEqual(self.calls()[-1], ["clippy", "--locked", "-p", "pkg-a", "-p", "pkg-c", "-p", "pkg-d",
+                                            "--lib", "--bins", "--examples", *PANIC])
+
+    def test_the_seeded_ratchet_judges_a_dev_dependency_only_where_an_example_builds_it(self) -> None:
+        # pkg-c uses pkg-a in its tests only: `-p pkg-c -p pkg-d --lib --bins --examples` builds pkg-a only for an
+        # example of pkg-c.
+        result, out, _ = self.seeded_clippy_then_ratchet("cmux-tui/crates/c/src/lib.rs")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.ratchet_packages(out), ["pkg-c", "pkg-d"])
+        self.kinds["pkg-c"] = ["lib", "example"]
+        self.log.unlink()
+        result, out, _ = self.seeded_clippy_then_ratchet("cmux-tui/crates/c/src/lib.rs", "pub fn again() {}\n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.ratchet_packages(out), ["pkg-a", "pkg-c", "pkg-d"])
+
+    def test_an_unseeded_clippy_step_leaves_the_ratchet_on_its_packages(self) -> None:
+        target = self.tmp / "target"
+        target.mkdir()
+        # A hand-off a crashed earlier job left: the clippy step that finds no seed clears it.
+        (target / ".cmux-clippy-workspace-scope").write_text("workspace\n")
+        self.change("cmux-tui/crates/a/src/lib.rs")
+        env = {"CARGO_TARGET_DIR": str(target)}
+        self.run_check("--base", self.base, env_extra=env)
+        out = self.tmp / "out" / "panic-clippy.jsonl"
+        self.run_check("--base", self.base, "--panic-ratchet", str(out), env_extra=env)
+        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p",
+                                         "pkg-d", *LINT],
+                                        ["clippy", "--locked", "-p", "pkg-a", "-p", "pkg-c", "-p", "pkg-d",
+                                         "--lib", "--bins", "--examples", *PANIC]])
+
     def test_a_stale_lockfile_is_named_instead_of_a_lint(self) -> None:
         # #42133's shape: base moved a dependency, the merge ref's Cargo.lock no longer matched, and
         # the job said to fix lints that did not exist.
