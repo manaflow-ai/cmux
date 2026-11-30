@@ -308,7 +308,7 @@ const CALLER_HOPS: usize = 3;
 const CALLER_WORD_CHARS: usize = 28;
 
 /// Who ran a stop that named no `ACPMUX_STOP_REASON`: the acpmux session it ran in, then its
-/// nearest parents' command lines (`python3 nightly-update < launchd`). Cosmic-gray 2026-11-30
+/// nearest parents' command lines (`python3 nightly-update < launchd`). A dogfood Mac 2026-11-30
 /// 12:49Z: NIGHTLY's daemon was stopped every 5-25 min, each stop's whole record was "cli: daemon
 /// restart", and each restart reloaded ~3 GB of peer rows at 100% CPU; nothing said who asked.
 fn caller(session: Option<String>, parents: &[Vec<String>]) -> Option<String> {
