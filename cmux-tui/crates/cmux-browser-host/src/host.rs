@@ -144,6 +144,10 @@ pub struct Host {
     /// The daemon's history link (`--history-fd`), shared by every session.
     #[cfg(unix)]
     history_link: Option<Arc<crate::history_link::HistoryLink>>,
+    /// The launch's provider secret: an agent socket line that carries it
+    /// as `proof` is the person's side for `browser.repl.leases` only (the
+    /// daemon that keeps the `browser_grants` rows; host/leases.rs).
+    grant_proof: Option<crate::provider::ProviderSecret>,
 }
 
 impl Host {
@@ -164,6 +168,7 @@ impl Host {
             egress: crate::egress_scope::EgressScope::Machine,
             #[cfg(unix)]
             history_link: None,
+            grant_proof: None,
         }
     }
 
@@ -178,6 +183,13 @@ impl Host {
     #[cfg(unix)]
     pub fn with_history_link(mut self, link: crate::history_link::HistoryLink) -> Host {
         self.history_link = Some(Arc::new(link));
+        self
+    }
+
+    /// Lets the daemon that holds `secret` hand sessions their leases on
+    /// the agent socket (host/leases.rs `proves_user`).
+    pub fn with_grant_proof(mut self, secret: crate::provider::ProviderSecret) -> Host {
+        self.grant_proof = Some(secret);
         self
     }
 

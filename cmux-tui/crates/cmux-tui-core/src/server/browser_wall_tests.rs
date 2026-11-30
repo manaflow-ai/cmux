@@ -122,6 +122,22 @@ fn one_click_writes_a_session_lease_from_the_chip() {
         answered["leases"],
         json!([{"site":"github.com","tier":"act","expiresAt":grant["expires_at"]}])
     );
+    // No browser session named: the app hands them; none was handed here.
+    assert!(answered["handed"].is_null(), "{answered}");
+}
+
+#[test]
+fn an_answer_hands_the_agents_browser_session_its_leases() {
+    let mux = wall_mux();
+    let answered = run(
+        &mux,
+        json!({"cmd":"answer-browser-wall","session":"wall-h1","agent":"Claude",
+               "browser_session":"claude-1","site":"github.com","tier":"read"}),
+    )
+    .unwrap();
+    // This test daemon runs no host: the grant is written, the handoff says why not.
+    assert_eq!(answered["browser_grant"]["tier"], "read");
+    assert_eq!(answered["handed"], json!({"ok": false, "reason": "no browser host"}));
 }
 
 #[test]
