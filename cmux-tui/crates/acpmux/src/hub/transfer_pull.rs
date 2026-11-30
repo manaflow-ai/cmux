@@ -406,6 +406,11 @@ impl Hub {
                 && named("sessionId") == session_id
                 && !transfer_id.to_ascii_lowercase().starts_with("in-")
         };
+        // The target's own share of the source's `answerMs`: from here to its answer, and each
+        // step before the pages (`targetMs`, `guardMs`, `folderMs`, `envMs`, `receiveMs`), so a
+        // slow freeze names the step or, as `answerMs - targetMs`, the hub carrying op `move`
+        // (super-highway, 2026-11-30: answerMs 7034 and 13898 against pagesMs + finishMs < 400).
+        let target_started = std::time::Instant::now();
         let other_move = || RpcError::invalid_params("move: the manifest names another move");
         let ids = json!({"transferId": transfer_id, "sessionId": session_id});
         let named = match (inline, pull) {
@@ -431,8 +436,12 @@ impl Hub {
             return Ok(answer(moved));
         }
         // Built here, from this daemon's own config: the message names no rule.
+        let step = std::time::Instant::now();
         let guard = self.hub_move_guard().await?;
+        let guard_ms = step.elapsed().as_millis() as u64;
+        let step = std::time::Instant::now();
         let cwd = self.pull_folder(&guard, body.get("folder")).await?;
+        let folder_ms = step.elapsed().as_millis() as u64;
         // The freeze's split, in the answer: the circuit's open (relay and handshake; none for
         // a parked one), the pages (one round trip each) and the import.
         let mut dialed: Box<dyn PageSource>;
@@ -462,7 +471,10 @@ impl Hub {
         let epoch = manifest.get("epoch").and_then(Value::as_u64).unwrap_or(0);
         // The recorded env a start here would lack (RFD 0181 B7, `transfer_env_ask.rs`): said in
         // the answer, never a refusal.
+        let step = std::time::Instant::now();
         let env_lacking = self.env_lacking_for_move(body, manifest).await;
+        let env_ms = step.elapsed().as_millis() as u64;
+        let receiving = std::time::Instant::now();
         // Op `move` comes only from this person's own daemons (`sameUser`,
         // `mesh_relay_config.rs`), so the chat keeps the origin it had there: their own chat
         // stays theirs, and its local prompts here are owner prompts.
@@ -472,6 +484,7 @@ impl Hub {
                 Some(guard),
             )
             .await?;
+        let receive_ms = receiving.elapsed().as_millis() as u64;
         let receive_id = received.get("receiveId").cloned().unwrap_or(Value::Null);
         let (page_count, page_bytes) =
             self.pull_files(&mut pages, manifest, transfer_id, &receive_id, Some(epoch)).await?;
@@ -533,6 +546,9 @@ impl Hub {
                    "pageReads": page_reads, "inlinePages": inline_pages,
                    "pagesMs": pages_ms, "finishMs": finish_ms, "via": via,
                    "listedMs": listed.then_some(listed_ms),
+                   "guardMs": guard_ms, "folderMs": folder_ms, "envMs": env_ms,
+                   "receiveMs": receive_ms,
+                   "targetMs": target_started.elapsed().as_millis() as u64,
                    "finishSteps": finish_steps}),
         );
         Ok(answer(moved))
