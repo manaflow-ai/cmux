@@ -304,6 +304,6 @@ async fn run_once(
     Ok(answer)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "hub_tests.rs"]
 mod tests;
