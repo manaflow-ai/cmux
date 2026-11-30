@@ -196,10 +196,10 @@ public final class AgentPaneView: NSView {
     var holdsPageAway = false {
         didSet { page?.drawsWhileAway = holdsPageAway }
     }
-    var reloadCover: AgentPaneReloadCover? // the chat's picture over its page while it reloads (`AgentPaneView+ReloadCover`)
+    /// The picture of the chat held over its page while the page reloads in place (`AgentPaneView+ReloadCover`).
+    var reloadCover: AgentPaneReloadCover?
     /// A paint hold has the page drawn outside the window until the hold ends (``drawUnseenForPaintHold()``).
     var drawsUnseenForHold = false
-    var paintedPageFrameWait: PaintedPageFrameWait? // a page held away until it painted waits for its frame (``holdPageAway(moved:)``)
     /// A Chromium page moved here waits for its first layout in a window (`AgentPaneView+MoveCover`).
     var chromiumMove: ChromiumMove?
     /// The wait of a moved page held outside the window (`AgentPaneView+MoveCover`); nil when none is held.
