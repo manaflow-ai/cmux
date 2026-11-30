@@ -419,3 +419,69 @@ fn an_unanswered_probe_reloads_at_once_and_a_click_skips_the_probe() {
         vec![(ReloadPage, 1)]
     );
 }
+
+/// The host under load, 2026-11-30 02:21:42Z: a visible chat (claude-sr2-coord-old) missed its beats and
+/// its probe ("Not answering for 10 s") and was reloaded, alive. A busy page is not a dead page: with its
+/// process alive, an unanswered probe holds the page as busy, and a beat 15 s on ends the episode with no
+/// reload. Then the same page with its process gone reloads at once.
+#[test]
+fn a_visible_page_that_answers_15_s_after_its_probe_is_never_reloaded_but_a_dead_one_is() {
+    let mut h = model();
+    register(&mut h, ID, Kind::Page, "Agent chat", 0);
+    h.beat(ID, 0);
+    let mut reloads = Vec::new();
+    // Three load spikes in a row: each time the page stops beating, misses its probe, then answers
+    // 15 s after the probe went out.
+    for spike in 0..3u64 {
+        let start = spike * 100_000;
+        let mut t = start;
+        while t < start + 10_000 + 15_000 {
+            reloads.extend(run(&mut h, t));
+            t += 500;
+        }
+        let held = part(&h, ID).expect("listed while it is held");
+        assert_eq!(held.state, State::Slow, "busy, not repaired: {}", held.detail);
+        assert!(
+            held.detail.ends_with("Busy; reloads it after 60 s with no progress."),
+            "{}",
+            held.detail
+        );
+        h.beat(ID, t);
+        assert_eq!(part(&h, ID), None, "the beat ends the episode");
+        while t < start + 100_000 {
+            h.beat(ID, t);
+            reloads.extend(run(&mut h, t));
+            t += 2_000;
+        }
+    }
+    assert!(reloads.is_empty(), "0 reloads of a live page under load: {reloads:?}");
+    assert!(receipts(&h, ID).is_empty());
+
+    // Its process ends while it is held: the reload goes out on the next tick.
+    let t = 300_000;
+    h.beat(ID, t);
+    assert!(run(&mut h, t + 12_000).is_empty(), "held after the unanswered probe");
+    h.event(ID, "crashed", t + 13_000, None);
+    let repaired = run(&mut h, t + 13_000);
+    assert_eq!(repaired.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>(), vec![(ReloadPage, 1)]);
+}
+
+/// A page with no progress at all for [`crate::policy::PAGE_HUNG_MS`] after its last beat is reloaded;
+/// the page's own long frames (`busy`) count as progress and push the bound out.
+#[test]
+fn a_held_page_reloads_after_a_minute_with_no_progress_and_long_frames_hold_it() {
+    let hung = crate::policy::PAGE_HUNG_MS;
+    let mut h = model();
+    register(&mut h, ID, Kind::Page, "Agent chat", 0);
+    h.beat(ID, 0);
+    assert!(run(&mut h, hung - 1).is_empty());
+    assert_eq!(run(&mut h, hung), vec![(hung, ReloadPage, 1)]);
+
+    let mut h = model();
+    register(&mut h, ID, Kind::Page, "Agent chat", 0);
+    h.beat(ID, 0);
+    assert!(run(&mut h, 40_000).is_empty());
+    h.event(ID, "busy", 40_000, None);
+    assert!(run(&mut h, 40_000 + hung - 1).is_empty(), "a long frame at 40 s is progress");
+    assert_eq!(run(&mut h, 40_000 + hung), vec![(40_000 + hung, ReloadPage, 1)]);
+}
