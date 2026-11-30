@@ -6,11 +6,24 @@ struct Fake {
     slept: Duration,
     restarted: u32,
     pending: Option<String>,
+    /// The retry timer is armed.
+    armed: bool,
+    /// Times a call armed it.
+    arms: u32,
+    boot: String,
 }
 
 impl Fake {
     fn new(looks: Vec<Result<Vec<String>, String>>) -> Self {
-        Fake { looks, slept: Duration::ZERO, restarted: 0, pending: Some("old".into()) }
+        Fake {
+            looks,
+            slept: Duration::ZERO,
+            restarted: 0,
+            pending: Some("old".into()),
+            armed: false,
+            arms: 0,
+            boot: "boot-1".into(),
+        }
     }
 }
 
@@ -35,6 +48,27 @@ impl Machine for Fake {
     fn clear_pending(&mut self) {
         self.pending = None;
     }
+    fn read_pending(&self) -> Option<String> {
+        self.pending.clone()
+    }
+    fn boot_id(&self) -> String {
+        self.boot.clone()
+    }
+    fn arm_retry(&mut self) -> Result<bool, String> {
+        if self.armed {
+            return Ok(false);
+        }
+        self.armed = true;
+        self.arms += 1;
+        Ok(true)
+    }
+    fn cancel_retry(&mut self) {
+        self.armed = false;
+    }
+}
+
+fn marker(m: &Fake) -> cmux_server_core::update_pending::Marker {
+    cmux_server_core::update_pending::parse_marker(m.pending.as_deref().unwrap()).unwrap()
 }
 
 const BOUND: Duration = Duration::from_secs(60);
@@ -43,31 +77,75 @@ const POLL: Duration = Duration::from_secs(15);
 #[test]
 fn idle_sessions_restart_at_once_and_clear_pending() {
     let mut m = Fake::new(vec![Ok(vec![])]);
-    assert_eq!(drain(&mut m, BOUND, POLL, 7), Outcome::Restarted(vec![HOST_UNIT.into()]));
+    assert_eq!(
+        drain(&mut m, BOUND, POLL, 7, Some("2.0")),
+        Outcome::Restarted(vec![HOST_UNIT.into()])
+    );
     assert_eq!((m.restarted, m.slept, m.pending), (1, Duration::ZERO, None));
 }
 
 #[test]
 fn a_busy_session_that_ends_restarts_after_the_wait() {
     let mut m = Fake::new(vec![Ok(vec!["cmux/chat".into()]), Ok(vec![])]);
-    assert!(matches!(drain(&mut m, BOUND, POLL, 7), Outcome::Restarted(_)));
+    assert!(matches!(drain(&mut m, BOUND, POLL, 7, Some("2.0")), Outcome::Restarted(_)));
     assert_eq!((m.restarted, m.slept), (1, POLL));
 }
 
 #[test]
 fn a_busy_session_past_the_bound_defers_and_marks_pending_without_a_restart() {
     let mut m = Fake::new(vec![Ok(vec!["cmux/chat".into()])]);
-    assert_eq!(drain(&mut m, BOUND, POLL, 7), Outcome::Deferred("cmux/chat".into()));
+    assert_eq!(drain(&mut m, BOUND, POLL, 7, Some("2.0")), Outcome::Deferred("cmux/chat".into()));
     assert_eq!(m.restarted, 0, "a busy session is never restarted under");
     let pending: serde_json::Value = serde_json::from_str(m.pending.as_deref().unwrap()).unwrap();
     assert_eq!(pending["since"], 7);
+    assert_eq!(pending["version"], "2.0");
+    assert_eq!(pending["boot_id"], "boot-1");
     assert_eq!(pending["busy"], "cmux/chat");
+    assert!(m.armed, "a deferral arms the retry");
+}
+
+#[test]
+fn retries_keep_one_timer_and_the_first_since_and_an_apply_cancels_it() {
+    let mut m = Fake::new(vec![Ok(vec!["cmux/chat".into()])]);
+    m.pending = None;
+    assert!(matches!(drain(&mut m, BOUND, POLL, 7, Some("2.0")), Outcome::Deferred(_)));
+    // The timer's run: one look, no version given, still busy.
+    assert!(matches!(drain(&mut m, Duration::ZERO, POLL, 900, None), Outcome::Deferred(_)));
+    assert!(matches!(drain(&mut m, Duration::ZERO, POLL, 1800, None), Outcome::Deferred(_)));
+    assert_eq!(m.arms, 1, "re-arming an armed timer makes no second one");
+    let k = marker(&m);
+    assert_eq!((k.pending.version.as_str(), k.pending.since), ("2.0", 7));
+    // A newer package while the old one waits starts its own wait.
+    assert!(matches!(drain(&mut m, Duration::ZERO, POLL, 2000, Some("3.0")), Outcome::Deferred(_)));
+    let k = marker(&m);
+    assert_eq!((k.pending.version.as_str(), k.pending.since), ("3.0", 2000));
+    // Idle at last: applied, the marker cleared, the timer stopped.
+    m.looks = vec![Ok(vec![])];
+    assert!(matches!(drain(&mut m, Duration::ZERO, POLL, 2700, None), Outcome::Restarted(_)));
+    assert_eq!((m.pending.as_deref(), m.armed, m.restarted), (None, false, 1));
+    // A later deferral arms a fresh one.
+    m.looks = vec![Ok(vec!["b".into()])];
+    assert!(matches!(drain(&mut m, Duration::ZERO, POLL, 3000, Some("4.0")), Outcome::Deferred(_)));
+    assert_eq!((m.armed, m.arms), (true, 2));
+}
+
+#[test]
+fn a_marker_of_an_earlier_boot_starts_a_new_wait() {
+    let prior = r#"{"version":"2.0","since":7,"boot_id":"boot-0"}"#;
+    let k = pending_marker(Some(prior), None, 99, "boot-1", "a");
+    assert_eq!(
+        (k.pending.version.as_str(), k.pending.since, k.boot_id.as_str()),
+        ("", 99, "boot-1")
+    );
+    let k = pending_marker(Some(prior), Some("2.0"), 99, "boot-0", "a");
+    assert_eq!(k.pending.since, 7);
+    assert_eq!(retry_argv(), [PACKAGE_CMUX, "host", "package-upgraded", "--wait-secs", "0"]);
 }
 
 #[test]
 fn an_unreadable_acpmux_counts_as_busy() {
     let mut m = Fake::new(vec![Err("cmux: acpmux ls is unreadable".into())]);
-    assert!(matches!(drain(&mut m, BOUND, POLL, 7), Outcome::Deferred(_)));
+    assert!(matches!(drain(&mut m, BOUND, POLL, 7, Some("2.0")), Outcome::Deferred(_)));
     assert_eq!(m.restarted, 0);
 }
 

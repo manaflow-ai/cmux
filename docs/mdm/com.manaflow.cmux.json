@@ -5014,6 +5014,12 @@
       "title" : "Feed",
       "type" : "boolean"
     },
+    "experiments.findGlass" : {
+      "default" : false,
+      "description" : "The find bar in chats sits on the same glass as the app's own find bar.",
+      "title" : "Find Glass",
+      "type" : "boolean"
+    },
     "experiments.foldSummaryCounts" : {
       "default" : false,
       "description" : "A finished turn's Worked for line also says what it hides, such as ran 4 commands, edited 2 files.",
@@ -5050,6 +5056,17 @@
       "title" : "Intro Walk",
       "type" : "boolean"
     },
+    "experiments.lookDescriptions" : {
+      "default" : "phrase",
+      "description" : "How each look in the Looks gallery is described.",
+      "enum" : [
+        "phrase",
+        "name",
+        "tagged"
+      ],
+      "title" : "Look Descriptions",
+      "type" : "string"
+    },
     "experiments.menuRowStates" : {
       "default" : false,
       "description" : "Menu rows that are unavailable say why, and rows that start work show their progress.",
@@ -5084,6 +5101,12 @@
       "default" : false,
       "description" : "Hide Resuming… and connection waits that end within 10 seconds.",
       "title" : "Quiet Connections",
+      "type" : "boolean"
+    },
+    "experiments.quietToasts" : {
+      "default" : false,
+      "description" : "Show a toast only when there is something to do, such as Undo, or something went wrong. Confirmations go to the toast log instead.",
+      "title" : "Quiet Toasts",
       "type" : "boolean"
     },
     "experiments.seeThroughDock" : {
