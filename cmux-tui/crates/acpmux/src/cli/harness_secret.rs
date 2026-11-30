@@ -66,6 +66,7 @@ pub fn delete_command(os: &str, id: &str, key: &str) -> StoreCommand {
 /// The command that deletes one item by its service and account.
 pub(crate) fn delete_item(os: &str, service: &str, account: &str) -> StoreCommand {
     let argv: Vec<String> = if os == "macos" {
+        // keychain-guard: run_status fails fast on a locked keychain.
         ["/usr/bin/security", "delete-generic-password", "-s", service, "-a", account]
             .iter()
             .map(|s| (*s).to_owned())
@@ -106,6 +107,7 @@ pub fn store_item(
         stdin.push_str(&head);
         push_security_quoted(&mut stdin, value);
         stdin.push('\n');
+        // keychain-guard: run_status fails fast on a locked keychain.
         StoreCommand { argv: vec!["/usr/bin/security".into(), "-i".into()], stdin }
     } else {
         let mut stdin = Zeroizing::new(String::with_capacity(value.len()));

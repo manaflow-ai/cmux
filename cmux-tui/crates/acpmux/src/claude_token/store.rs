@@ -63,6 +63,7 @@ pub fn keychain_delete(account: &str) -> Result<(), String> {
         macos::Deleted::Legacy => {}
     }
     let argv: &[&str] = if os() == "macos" {
+        // keychain-guard: checked below, before the command runs.
         &["/usr/bin/security", "delete-generic-password", "-s", SERVICE, "-a", account]
     } else {
         &["secret-tool", "clear", "service", SERVICE, "account", account]
