@@ -121,4 +121,4 @@ jobs:
           name: acpmux-harness-parity
           path: ${{ runner.temp }}/acpmux-harness-parity
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report

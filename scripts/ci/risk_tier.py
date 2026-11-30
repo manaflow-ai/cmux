@@ -28,6 +28,25 @@ Usage:
 """
 
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 
 import argparse
 import email.utils
@@ -844,7 +863,7 @@ def gh_run(args: list[str], attempts: int = 3) -> str:
                 print(f"{shlex.join(args)}: GitHub rate limit; waiting {wait:.0f}s for the budget",
                       file=sys.stderr, flush=True)
                 _rate_waited += wait
-                time.sleep(wait)
+                job_deadline.sleep(wait, "GitHub read (rate limit)")
                 continue
         if limited or attempt == attempts - 1:
             if limited:
@@ -1313,52 +1332,74 @@ def git_entries(repo_dir: str | None, merge_base: str, head_sha: str, timeout: f
     env = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
     spec = ["-M", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none", merge_base, head_sha]
     try:
-        raw = subprocess.run(["git", "-C", repo_dir, "diff", "--raw", "-z", "--no-abbrev", *spec],
-                             capture_output=True, text=True, env=env, timeout=timeout)
-        if raw.returncode != 0:
+        def raw_entries(renames: bool) -> tuple[list[dict], set[str]] | None:
+            # Rename detection (-M) reads the blobs of an inexact rename, and with one missing (a blobless clone,
+            # lazy fetch off) `git diff -M` exits 128: so the pass that names the blobs to fetch reads the trees
+            # alone (--no-renames), and the entries come from a -M pass once the fetch brought them.
+            # Before (cmux#67674 review F1): any PR with an inexact rename fell back to the files API.
+            raw = subprocess.run(["git", "-C", repo_dir, "diff", "--raw", "-z", "--no-abbrev",
+                                  *(spec if renames else ["--no-renames", *spec[1:]])],
+                                 capture_output=True, text=True, env=env, timeout=timeout)
+            if raw.returncode != 0:
+                return None
+            fields = raw.stdout.split("\0")
+            entries: list[dict] = []
+            oids: set[str] = set()
+            i = 0
+            while i < len(fields) and fields[i]:
+                meta = fields[i].lstrip(":").split()
+                if len(meta) != 5:
+                    return None
+                old_mode, new_mode, old_oid, new_oid, status = meta
+                letter = status[:1]
+                if letter in ("R", "C"):
+                    if i + 2 >= len(fields):
+                        return None
+                    entry = {"filename": fields[i + 2], "previous_filename": fields[i + 1]}
+                    i += 3
+                else:
+                    if i + 1 >= len(fields):
+                        return None
+                    entry = {"filename": fields[i + 1]}
+                    i += 2
+                if letter not in GIT_STATUS:
+                    return None
+                entry["status"] = GIT_STATUS[letter]
+                entries.append(entry)
+                for mode, oid in ((old_mode, old_oid), (new_mode, new_oid)):
+                    if oid != NULL_OID and mode != "160000":
+                        oids.add(oid)
+            return entries, oids
+
+        listed = raw_entries(False)
+        if listed is None:
             return None
-        fields = raw.stdout.split("\0")
-        entries: list[dict] = []
-        oids: set[str] = set()
-        i = 0
-        while i < len(fields) and fields[i]:
-            meta = fields[i].lstrip(":").split()
-            if len(meta) != 5:
-                return None
-            old_mode, new_mode, old_oid, new_oid, status = meta
-            letter = status[:1]
-            if letter in ("R", "C"):
-                if i + 2 >= len(fields):
-                    return None
-                entry = {"filename": fields[i + 2], "previous_filename": fields[i + 1]}
-                i += 3
-            else:
-                if i + 1 >= len(fields):
-                    return None
-                entry = {"filename": fields[i + 1]}
-                i += 2
-            if letter not in GIT_STATUS:
-                return None
-            entry["status"] = GIT_STATUS[letter]
-            entries.append(entry)
-            for mode, oid in ((old_mode, old_oid), (new_mode, new_oid)):
-                if oid != NULL_OID and mode != "160000":
-                    oids.add(oid)
+        entries, oids = listed
         if not entries:
             return entries
         promisors = subprocess.run(["git", "-C", repo_dir, "config", "--get-regexp", r"^remote\..*\.promisor$"],
                                    capture_output=True, text=True, timeout=10).stdout.split()
         remote = next((key[len("remote."):-len(".promisor")] for key in promisors[::2]), None)
         if remote and oids:
-            have = subprocess.run(["git", "-C", repo_dir, "cat-file", "--batch-check=%(objectname)"],
-                                  input="\n".join(sorted(oids)) + "\n", capture_output=True, text=True, env=env,
-                                  timeout=timeout).stdout.split("\n")
-            missing = [oid for oid, line in zip(sorted(oids), have) if line.strip() != oid]
+            out = subprocess.run(["git", "-C", repo_dir, "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+                                 input="\n".join(sorted(oids)) + "\n", capture_output=True, text=True, env=env,
+                                 timeout=timeout).stdout
+            # With lazy fetch off, cat-file stops at the first blob it lacks (exit 128) on older git, so every blob
+            # it did not echo back is missing; git 2.56 instead answers `<oid> missing` and goes on (exit 0), so a
+            # line counts only when it names a type. Before: `.split()` read `<oid> missing` as present, nothing
+            # was fetched and -M failed, so every inexact-rename PR fell back to the files API.
+            have = {parts[0] for parts in (line.split() for line in out.splitlines())
+                    if len(parts) == 2 and parts[1] in ("blob", "tree", "commit", "tag")}
+            missing = sorted(oids - have)
             if missing:
                 subprocess.run(["git", "-C", repo_dir, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q",
                                 "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none",
                                 "--stdin", remote], input="\n".join(missing) + "\n", capture_output=True, text=True,
                                timeout=timeout)
+        listed = raw_entries(True)
+        if listed is None:
+            return None
+        entries = listed[0]
         diff = subprocess.run(["git", "-C", repo_dir, "-c", "core.quotePath=false", "diff", "--patch", "-U3", *spec],
                               capture_output=True, env=env, timeout=timeout)
         if diff.returncode != 0:

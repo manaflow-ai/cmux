@@ -290,7 +290,7 @@ jobs:
           name: fixit-compile-${{ github.job }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fixit-compile
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
       # A failed web test shard's JUnit report (the `web-tests-N` steps keep it only on failure), under the name
       # ci-web.yml's `Web tests (N/4)` job used, which scripts/ci/web_test_failure_census.py reads. No report, no artifact.
       - name: Upload the web test JUnit report (shard 1)
@@ -300,7 +300,7 @@ jobs:
           name: web-test-junit-shard1-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/web-test-junit/shard1/junit.xml
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
       - name: Upload the web test JUnit report (shard 2)
         if: ${{ failure() && !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -308,7 +308,7 @@ jobs:
           name: web-test-junit-shard2-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/web-test-junit/shard2/junit.xml
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
       - name: Upload the web test JUnit report (shard 3)
         if: ${{ failure() && !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -316,7 +316,7 @@ jobs:
           name: web-test-junit-shard3-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/web-test-junit/shard3/junit.xml
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
       - name: Upload the web test JUnit report (shard 4)
         if: ${{ failure() && !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -324,7 +324,7 @@ jobs:
           name: web-test-junit-shard4-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/web-test-junit/shard4/junit.xml
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   # The `web-browser` job: the browser suites (Playwright and real Chrome), on their own warm Linux VM so a
   # webview change never waits behind the linux job's guards, and a change that routes no browser step starts no
@@ -477,8 +477,6 @@ jobs:
       - name: Source key of the web bundles
         id: web-bundle-key
         if: steps.receipt.outputs.run == '' && inputs.web_bundle_key != ''
-        env:
-          CMUX_WEB_NODE_VERSION: "24.22.1"
         run: echo "key=$(python3 scripts/cmux-next/web-bundle-key.py . --source)" >> "$GITHUB_OUTPUT"
       - name: Validate the producer source key
         if: steps.receipt.outputs.run == '' && inputs.web_bundle_key != ''
@@ -538,7 +536,7 @@ jobs:
           name: pr-receipt-web-browser-${{ steps.receipt.outputs.key }}
           path: ${{ runner.temp }}/pr-receipt/receipt.json
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
       # The real-daemon pane checks' measurements (the agent-pane-real-acpmux step writes $RUNNER_TEMP/agent-pane-real-acpmux).
       - name: Upload the agent pane measurements
         if: ${{ !cancelled() }}
@@ -547,7 +545,7 @@ jobs:
           name: agent-pane-real-acpmux-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/agent-pane-real-acpmux
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
       # The react-apps-check step's pick, lane logs and test results (scripts/ci/react-apps-check-fleet.sh).
       - name: Upload the react-apps-check logs
         if: ${{ !cancelled() }}
@@ -556,7 +554,7 @@ jobs:
           name: react-apps-check-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/react-apps-check
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
   # The `ios` job's Mac: an idle owned simulator Mac first (scripts/ci/ios_runner_pool.py, the `pipeline` lane: one
   # simulator job on one Mac), Blacksmith macOS 26 on the rescue bot's re-run, a fork or a fork owner; a person's
   # re-run keeps this pick (Leo, 2026-11-16: past a bound on an owned label "it moves to Blacksmith", the bot's move). The markers let the pool
@@ -688,7 +686,7 @@ jobs:
         with:
           name: macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}-1-${{ steps.pool.outputs.label }}
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
       - name: Upload the simulator capacity marker
         if: steps.marker.outputs.path != ''
         continue-on-error: true
@@ -696,7 +694,7 @@ jobs:
         with:
           name: macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}-1-glaeda-ios-sim
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
       - name: Upload the owned-pool watch marker
         if: steps.marker.outputs.path != ''
         continue-on-error: true
@@ -704,7 +702,7 @@ jobs:
         with:
           name: owned-pool-watch
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
   # The `ios` job: the CmuxMobileKit tests and the reliability matrix's phone cells (ci/steps.toml's ios steps), on
   # the Mac ios-runner picked, one iPhone simulator, one step after the other. The kit's macOS swift test
@@ -860,6 +858,9 @@ jobs:
   # with it on a landing head, and left `cmux/ios-fast` pending at the head (cmux#57010, run 45957942340).
   # !cancelled(): in a called workflow the implicit success() also reads the caller's needs, and pr-router.yml's
   # pipeline needs fast-gates, which skips on a landing head (cmux#57755, router run 45952045688).
+  # vars.CI_IOS_FAST_AT_LAND=1 (unset: as before; read by pr-router.yml's route, which passes ios_fast_skip): a later
+  # push of a ready-to-land pull request skips this, and only the `labeled` event adding ready-to-land or full-ci runs
+  # it, as CI_PR_LINUX_AT_LAND does for linux (pr_router.py ios_fast_at_land).
   ios-fast-runner:
     name: ios fast verdict runner
     # Why: docs/ci/cmux-next-workflow-notes/2026-11-27-ios-fast-unset-switch.md
@@ -1030,7 +1031,7 @@ jobs:
         with:
           name: macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}-1-${{ steps.pool.outputs.label }}
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
       - name: Upload the simulator capacity marker
         if: steps.marker.outputs.path != ''
         continue-on-error: true
@@ -1038,7 +1039,7 @@ jobs:
         with:
           name: macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}-1-glaeda-ios-sim
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
       - name: Upload the owned-pool watch marker
         if: steps.marker.outputs.path != ''
         continue-on-error: true
@@ -1046,7 +1047,7 @@ jobs:
         with:
           name: owned-pool-watch
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
   ios-fast:
     name: ios fast verdict
@@ -1190,6 +1191,15 @@ jobs:
           xcf=cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
           if [[ "$FFI_HIT" == true && "$(cat "$root/link-ffi.key" 2>/dev/null)" == "$(python3 -I scripts/ci/ios_link_ffi_key.py)" ]]; then
             find "$xcf" -exec touch -h -t 202601010000 {} +
+          else
+            # This head's FFI is not the seed's: the seed's precompiled CmuxMobileLinkFFIFFI module was built from
+            # the seed's header, and Xcode stops on it ("CmuxMobileLinkFFIFFI.h has been modified since the module
+            # file ... was built", then "cannot find uniffi_..._feed_move_edit in scope") instead of rebuilding it
+            # (cmux#61425, run 46273819340, twice). Drop that module and its framework copy so they build from this
+            # head's header; the rest of the seed stays warm.
+            find "$root" \( -name 'CmuxMobileLinkFFIFFI-*.pcm' -o -name 'CmuxMobileLinkFFIFFI.framework' \) -prune \
+              -exec rm -rf {} + 2>/dev/null || true
+            echo "iOS fast DerivedData: this head's FFI differs from the seed's; its precompiled FFI module rebuilds"
           fi
           echo "CMUX_IOS_FAST_DD_ROOT=$root" >> "$GITHUB_ENV"
           echo "iOS fast DerivedData: seed $SEED"
@@ -1229,7 +1239,7 @@ jobs:
           name: ${{ needs.ios-fast-runner.outputs.reuse_key }}
           path: ${{ runner.temp }}/ci-job-pass
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           overwrite: true
       # pr-router.yml's ios-fast-status posts this as `cmux/ios-fast`.
       - name: Record the verdict
@@ -1410,7 +1420,7 @@ jobs:
           name: cmux-next-fast-tier-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-next-fast-tier.json
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   # The Mac fallback: a linux step that could not get its answer from the build fleet (the Swift canary with a
   # fail or no verdict) runs here on a Mac, and this run's verdict is the step's. Every run of this job is a

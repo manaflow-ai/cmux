@@ -1,11 +1,5 @@
 /// The browser tab rules and the SSH machine rules (cmux-window-rules `browser`, `remote`).
 extension WindowRules {
-    public func fitActions() -> [FitAction]? {
-        struct Request: Encodable {}
-        struct Reply: Decodable { var actions: [FitAction] }
-        return call("window_browser_fit_actions", Request(), as: Reply.self)?.actions
-    }
-
     /// A fit action's change: the tab's fit after it (nil: off) and the daemon capability it needs
     /// (`browserFit` or `browserFitWidth`); nil when no fit was named.
     public nonisolated struct FitChange: Decodable, Equatable, Sendable {
@@ -42,15 +36,6 @@ extension WindowRules {
         return Emulation(device: reply.device, orientation: reply.orientation)
     }
 
-    public func pipPage(_ facts: PipFacts) -> PipPage? {
-        struct Reply: Decodable { var decision: PipPage }
-        return call("window_browser_pip_page", facts, as: Reply.self)?.decision
-    }
-
-    public func pipRow(_ facts: PipRowFacts) -> PipRow? {
-        call("window_browser_pip_row", facts, as: PipRow.self)
-    }
-
     /// The machine a remote action acts on: an index into `machines`, else the refusal
     /// (`unknownMachine` or `noMachine`).
     public func machine(target: String?, machines: [Machine], active: String?) -> Result<Int, MachineRefusal>? {
@@ -74,9 +59,5 @@ extension WindowRules {
         case "open": return .open(split: reply.split)
         default: return .splitRightOrDown
         }
-    }
-
-    public func connectStep(_ facts: ConnectFacts) -> ConnectStep? {
-        call("window_remote_connect_step", facts, as: ConnectStep.self)
     }
 }

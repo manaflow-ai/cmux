@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as journey from "./cloud-journey";
 import { spawnSync } from "node:child_process";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { claudeTranscriptModelsProgram, transcriptModels } from "./cloud-journey";
@@ -19,11 +19,12 @@ import { deleteJourneyMachines, journeyMachineEligible, leakProof, machineLine, 
 import { desktopLinkDial, desktopLinkVerdict, maskAddresses, rdFrame, teamIdsIn, RD_FEEDBACK } from "./cloud-journey";
 import { carrierScrollProbe, parseScrollReport, scrollDetail, scrollNotes } from "./cloud-journey";
 import { sessionModelVerdict } from "./cloud-journey";
-import { canonicalKey, carrierDial, carrierTicketProblem, claimToBoundSplit, classifyLeaseHit, cloudSpareReadyFrame, dialDetail, dialPhases, guestTimeline, JOURNAL_FIELD, hopSpans, hopTimes, machineIds, newMachineIds, opaquePreclaimLeaseId, opRetryable, deleteRetryable, requestTimedOut, IDLE_JOURNEY_MS, listAllMachines, listPageRetryable, listedMachine, preclaimClaimRecord, preclaimFailureRecord, preclaimHealthSnapshot, preclaimLoginMode, preclaimRunComplete, preclaimSummary, preclaimSummaryMarkdown, waitForReadySpare, waitForSpareReady, spareRecordReady, claimTookSpare, anyCloudSpareReady, installTokenTeam, staleJourneyInstalls, staleJourneyMachines, machinesByState, FAILED_JOURNEY_MS, STALE_JOURNEY_MS, SHORT_JOURNEY_MS, LONG_JOURNEY_MS, KEPT_JOURNEY_MS, autoMachineName } from "./cloud-journey";
+import { canonicalKey, carrierDial, carrierTicketProblem, claimToBoundSplit, classifyLeaseHit, cloudSpareReadyFrame, dialDetail, dialPhases, guestTimeline, JOURNAL_FIELD, hopSpans, hopTimes, machineIds, newMachineIds, opaquePreclaimLeaseId, opRetryable, deleteRetryable, requestTimedOut, IDLE_JOURNEY_MS, listAllMachines, listPageRetryable, listedMachine, preclaimClaimRecord, preclaimFailureRecord, preclaimHealthSnapshot, preclaimLoginMode, preclaimRunComplete, preclaimSummary, preclaimSummaryMarkdown, waitForReadySpare, waitForSpareReady, spareRecordReady, claimTookSpare, anyCloudSpareReady, installTokenTeam, staleJourneyInstalls, staleJourneyMachines, machinesByState, FAILED_JOURNEY_MS, STALE_JOURNEY_MS, SHORT_JOURNEY_MS, LONG_JOURNEY_MS, KEPT_JOURNEY_MS, DAY_JOURNEY_MS, autoMachineName } from "./cloud-journey";
 import { http as journeyHttp, socketDropped } from "./cloud-journey";
 import { sameSurgeSlots, surgeMachineIds, SURGE_PROOF_REQUEST } from "./cloud-journey";
 import { idleHeldBy, idlePauseDeadlineMs, machineIdleSeconds } from "./cloud-journey";
 import { parseClaimedMarkers, parseWarmHomeAnswer, poolViewLine } from "./cloud-journey";
+import { launchCredentialResendProgram } from "./cloud-journey";
 import { platformVerdict, waitRunning } from "./cloud-journey";
 import { preclaimPhasesText } from "./cloud-journey";
 import { OWN_LOGIN_CHECK, preclaimInstallCommand } from "./cloud-journey";
@@ -371,6 +372,13 @@ describe("cloud journey", () => {
     expect(md).toContain("mode: preclaim");
     expect(md).not.toContain("user_secret");
     expect(md).not.toContain("install_secret");
+  });
+
+  test("preclaim public output keeps a failed step's reason code and nothing after it", () => {
+    const failed = preclaimPublicStep({ step: "preclaim burst", status: "fail", ms: 2, detail: "login.all_spent: no usable slot of 2: slot 0 spent (HTTP 429) user_secret" });
+    expect(failed.detail).toBe("fail: login.all_spent");
+    expect(preclaimPublicStep({ step: "x", status: "fail", ms: 1, detail: "user_secret.leak: oops" }).detail).toBe("fail");
+    expect(preclaimPublicStep({ step: "x", status: "pass", ms: 1, detail: "login.all_spent: no" }).detail).toBe("pass");
   });
 
   test("the preclaim install, cleanup and own-login check run as one exec", () => {
@@ -874,21 +882,25 @@ describe("cloud journey: leaked machine sweep", () => {
     const dir = join(import.meta.dir, "../../.github/workflows");
     const seen: string[] = [];
     const long: string[] = [];
+    const dayJobs: string[] = [];
     for (const f of readdirSync(dir).filter((n) => /\.ya?ml$/.test(n))) {
       const text = readFileSync(join(dir, f), "utf8");
-      if (!/cloud-journey(\.ts|-ci\.sh)/.test(text)) continue;
+      if (!/cloud-journey(\.ts|-ci\.sh)|cloud-resume-matrix-shard\.sh/.test(text)) continue;
       seen.push(f);
       // A file that runs a long journey (its machines named `… long`) is held to the long bound; every other to 3 h.
-      const isLong = /--resume-matrix|--wake-echo/.test(text);
+      const isLong = /--resume-matrix|--wake-echo|cloud-resume-matrix-shard\.sh/.test(text);
       if (isLong) long.push(f);
-      const bound = isLong ? LONG_JOURNEY_MS : STALE_JOURNEY_MS;
+      const fileBound = isLong ? LONG_JOURNEY_MS : STALE_JOURNEY_MS;
       // Every timeout in a job that runs a journey (its block names the script); a file that names it but no job
       // that does (a matrix that runs it through another script) holds every job. A job that runs none, like
       // backend.yml's `test` (95 min, #56565), makes no journey machine and so needs no age bound.
       const jobs = (text.split(/^jobs:\s*$/m)[1] ?? text).split(/^(?=  [A-Za-z0-9_-]+:\s*$)/m);
-      const journeyJobs = jobs.filter((j) => /cloud-journey(\.ts|-ci\.sh)/.test(j));
+      const journeyJobs = jobs.filter((j) => /cloud-journey(\.ts|-ci\.sh)|cloud-resume-matrix-shard\.sh/.test(j));
       for (const job of journeyJobs.length ? journeyJobs : jobs) {
         const name = /^  ([A-Za-z0-9_-]+):/.exec(job)?.[1] ?? "?";
+        // The resume matrix's 24 h cell (machine-day: pauses past LONG_PAUSE_MAX_S, machines named `… day`).
+        const bound = f === "cloud-resume-matrix.yml" && name === "machine-day" ? DAY_JOURNEY_MS : fileBound;
+        if (name === "machine-day") dayJobs.push(f);
         for (const m of job.matchAll(/timeout-minutes:\s*(\d+)/g)) {
           expect({ f, name, fits: Number(m[1]) * 60_000 * 2 <= bound }).toEqual({ f, name, fits: true });
         }
@@ -896,6 +908,26 @@ describe("cloud journey: leaked machine sweep", () => {
     }
     expect(seen).toContain("cmux-vm.yml");
     expect(long).toContain("cloud-resume-matrix.yml");
+    expect(dayJobs).toEqual(["cloud-resume-matrix.yml"]);
+  });
+
+  test("a day run (a pause past LONG_PAUSE_MAX_S, RFD 0071's 24 h cell) is named ` day` and held to DAY_JOURNEY_MS", () => {
+    expect(journey.journeyLength([], 0)).toBe(false);
+    expect(journey.journeyLength([3600], 0)).toBe(true);
+    expect(journey.journeyLength([], 50)).toBe(true);
+    expect(journey.journeyLength([86_400], 0)).toBe("day");
+    const tag = tagAt(now - LONG_JOURNEY_MS - 60_000);
+    const pastDay = tagAt(now - DAY_JOURNEY_MS - 60_000);
+    expect(autoMachineName(tag, "day")).toBe(`cloud journey auto ${tag} day`);
+    expect(journey.journeyMachineTtl("day", { GITHUB_ACTIONS: "true" })).toEqual({ ttl_seconds: DAY_JOURNEY_MS / 1000 });
+    expect(ids([
+      { id: "vm_day", name: autoMachineName(tag, "day"), status: "paused" },
+      { id: "vm_day_gw", name: `${autoMachineName(tag, "day")} gateway`, status: "paused" },
+      { id: "vm_long", name: autoMachineName(tag, true), status: "paused" },
+      { id: "vm_day_old", name: autoMachineName(pastDay, "day"), status: "paused" },
+      { id: "vm_glued", name: `cloud journey auto ${tag} days`, status: "paused" },
+    ])).toEqual(["vm_long", "vm_day_old", "vm_glued"]);
+    expect(journey.ownNamedMachines([{ id: "vm_day", name: autoMachineName(tag, "day"), status: "paused" }], tag).map((r: any) => r.id)).toEqual(["vm_day"]);
   });
 
   test("a CI run's machines carry a ttl past any run that named them; a hand run's none unless asked", () => {
@@ -1035,7 +1067,11 @@ describe("cloud journey: leaked install sweep", () => {
       inst("i_auto", `cloud journey auto ${old}`),
       inst("i_future", `cloud journey ${tagAt(now + 3_600_000)}`),
       inst("i_nottime", "cloud journey jr-zz"),
-    ], now)).toEqual(["i_old"]);
+      // A day run's install keeps DAY_JOURNEY_MS: its machine dials with it after the 24 h pause.
+      inst("i_day", journey.journeyInstallName(old, "day")),
+      inst("i_day_old", journey.journeyInstallName(tagAt(now - DAY_JOURNEY_MS - 60_000), "day")),
+      inst("i_day_glued", `cloud journey ${old} days`),
+    ], now)).toEqual(["i_old", "i_day_old"]);
   });
 
   test("takes the Auto mode journey's live cli install (auto journey aj-<tag>) once it is older than any run", () => {
@@ -3801,6 +3837,25 @@ open(out, 'w').write(json.dumps(seen))
       rmSync(home, { recursive: true, force: true });
     }
   });
+  test("after a resume the app's re-send is agent/credentials.update for the chat, never on a command line", { timeout: 30_000 }, () => {
+    const home = mkdtempSync("/tmp/jl-");
+    try {
+      mkdirSync(join(home, ".cmux/acpmux"), { recursive: true });
+      writeFileSync(join(home, "fake.py"), FAKE_ACPMUX);
+      const token = "sk-ant-oat01-journeystub-abc123";
+      const program = launchCredentialResendProgram("s-1", "CLAUDE_CODE_OAUTH_TOKEN", token);
+      expect(program.split("\n")[0]).not.toContain(token);
+      const sock = join(home, ".cmux/acpmux/acpmux.sock");
+      const script = `python3 -I fake.py ${sock} seen.json & for i in $(seq 50); do [ -S ${sock} ] && break; sleep 0.1; done\n${program}\nwait`;
+      const r = spawnSync("bash", ["-c", script], { cwd: home, env: { PATH: process.env.PATH, HOME: home }, encoding: "utf8", timeout: 20_000 });
+      expect(r.stdout).toContain("@@resent");
+      const seen = JSON.parse(readFileSync(join(home, "seen.json"), "utf8"));
+      expect(seen.map((m: any) => m.method)).toEqual(["initialize", "agent/credentials.update"]);
+      expect(seen[1].params).toEqual({ sessionId: "s-1", env: { CLAUDE_CODE_OAUTH_TOKEN: token } });
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
   test("a start with no launch credential (a receipt spare's own login) sends session/new with no credentials", { timeout: 30_000 }, () => {
     const home = mkdtempSync("/tmp/jn-");
     try {
@@ -4533,6 +4588,15 @@ describe("stubRouteVerdict", () => {
     const facts = "settings.json base URL host: ; pid 9: claude :: CLAUDE_CODE_OAUTH_TOKEN base host ";
     expect(journey.stubRouteVerdict(facts, true)).toBe("cause: settings.json's base URL is unset, not the stub: Claude took the machine's model route");
   });
+  test("a settings.json another writer replaced after the stub step says so, with the env keys it kept", () => {
+    // Staging journey 46303417140: "settings.json base URL host: (empty)" with no word on who dropped it.
+    const facts = "settings.json base URL host: ; settings.json file: 812 1795990990, stub wrote 700 1795990970, env keys none; pid 9: claude :: CLAUDE_CODE_OAUTH_TOKEN base host ";
+    expect(journey.stubRouteVerdict(facts, true)).toBe("cause: settings.json's base URL is unset, not the stub: Claude took the machine's model route; settings.json was replaced after the stub step (inode 700 -> 812, 20 s later), env keys now: none");
+    expect(journey.settingsRewrite("settings.json file: 700 1795990999, stub wrote 700 1795990970, env keys ANTHROPIC_API_KEY")).toBe("; settings.json was edited in place after the stub step (29 s later), env keys now: ANTHROPIC_API_KEY");
+    expect(journey.settingsRewrite("settings.json file: missing, stub wrote 700 1, env keys ")).toBe("; settings.json is gone");
+    expect(journey.settingsRewrite("settings.json file: 700 1, stub wrote , env keys none")).toBe("; no stub stamp on the machine (env keys now: none)");
+    expect(journey.settingsRewrite("settings.json base URL host: ")).toBe("");
+  });
   test("no Claude process, and a clean route", () => {
     expect(journey.stubRouteVerdict("settings.json base URL host: 127.0.0.1:1", true)).toBe("cause: no Claude process was running to read");
     expect(journey.stubRouteVerdict("settings.json base URL host: 127.0.0.1:1; pid 9: claude :: CLAUDE_CODE_OAUTH_TOKEN base host ", true)).toStartWith("cause: unknown");
@@ -4552,6 +4616,9 @@ describe("claudeStubSettingsProgram: the stub's placeholder key never outranks a
     expect(r.stdout.trim()).toBe("stub-ready");
     const settings = JSON.parse(readFileSync(join(home, ".claude/settings.json"), "utf8"));
     expect(readFileSync(join(home, ".config/cmux/agent-auth/claude"), "utf8")).toBe("own\n");
+    // The stamp the route facts compare against: the file's inode and mtime as the stub wrote it.
+    const st = statSync(join(home, ".claude/settings.json"));
+    expect(readFileSync(journey.STUB_SETTINGS_STAMP.replace("/home/cmux", home), "utf8")).toBe(`${st.ino} ${Math.floor(st.mtimeMs / 1000)}\n`);
     rmSync(home, { recursive: true, force: true });
     return settings.env;
   };
@@ -4562,5 +4629,28 @@ describe("claudeStubSettingsProgram: the stub's placeholder key never outranks a
     expect(run(true)).toEqual({ ANTHROPIC_BASE_URL: "http://127.0.0.1:4321", ANTHROPIC_API_KEY: "journey-stub" });
     expect(run(true, undefined, true)).toEqual({ ANTHROPIC_BASE_URL: "http://127.0.0.1:4321" });
     expect(run(true, { env: { ANTHROPIC_API_KEY: "mine", X: "1" } })).toEqual({ ANTHROPIC_BASE_URL: "http://127.0.0.1:4321", ANTHROPIC_API_KEY: "mine", X: "1" });
+  });
+});
+
+describe("daemon restart step: where the killed daemon ran (staging chaos run 46312014298)", () => {
+  test("a daemon in acpmux.service, one outside it, and a gone pid read apart", () => {
+    const unit = "ActiveState=active SubState=running Result=success MainPID=20901 NRestarts=1";
+    expect(journey.describeDaemonUnitFacts(`@@unit cgroup=0::/user.slice/user-1000.slice/user@1000.service/app.slice/acpmux.service |${unit}\n`))
+      .toBe(`in acpmux.service; ${unit}`);
+    expect(journey.describeDaemonUnitFacts("@@unit cgroup=0::/user.slice/user-1000.slice/user@1000.service/app.slice/cmux-acpmux-keyed-1-2.scope |ActiveState=inactive\n"))
+      .toStartWith("outside acpmux.service (0::/user.slice/");
+    expect(journey.describeDaemonUnitFacts("@@unit cgroup=gone|ActiveState=failed Result=exit-code\n")).toBe("process gone; ActiveState=failed Result=exit-code");
+    expect(journey.describeDaemonUnitFacts("bash: oops")).toBe("no unit facts (bash: oops)");
+  });
+
+  test("the command runs in a plain shell and prints one @@unit line, also for a gone pid", () => {
+    for (const pid of [process.pid, 2 ** 22 + 7]) {
+      const r = spawnSync("sh", ["-c", journey.daemonUnitFactsCommand(pid)], { encoding: "utf8" });
+      const lines = r.stdout.split("\n").filter((l) => l.startsWith("@@unit "));
+      expect(lines.length).toBe(1);
+      const said = journey.describeDaemonUnitFacts(r.stdout);
+      expect(said).not.toStartWith("no unit facts");
+      if (pid !== process.pid) expect(said).toStartWith("process gone");
+    }
   });
 });
