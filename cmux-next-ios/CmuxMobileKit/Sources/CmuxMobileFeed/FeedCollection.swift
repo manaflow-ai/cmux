@@ -1829,10 +1829,16 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     // MARK: Scrolling
 
+    /// MUTANT (FEED-15 probe check, never lands): each drag's first scroll callback nudges the offset 13 pt.
+    private var mutantNudged = true
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         #if DEBUG
         FeedShiftProbe.shared.scrolled(scrollView)
         #endif
+        if scrollView.isTracking, !mutantNudged {
+            mutantNudged = true
+            scrollView.contentOffset.y += 13
+        }
         if !restoringOffset { lastMotion = CACurrentMediaTime() }
         // Back at the top: what scrolling brought back from disk goes back there.
         if syncAtTop(), !scrollView.isTracking { store.restoreWindow() }
@@ -1853,6 +1859,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        mutantNudged = false
         trace("drag at \(Int(scrollView.contentOffset.y)) jumping=\(jumpingToTop)")
         // The person took over: a jump to the top in flight ends where they caught it.
         if jumpingToTop {
