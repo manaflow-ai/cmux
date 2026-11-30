@@ -29,7 +29,7 @@ env:
 jobs:
   warn:
     # pull_request_target runs for outside authors too: an ephemeral runner only.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: pull_request_target with a pull-request-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: pull_request_target with a pull-request-write token
     timeout-minutes: 5
     permissions:
       contents: read
