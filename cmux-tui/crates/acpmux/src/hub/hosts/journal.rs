@@ -8,7 +8,11 @@ use super::checkpoint::{Checkpoint, FoldInputs, Folds, UNSTARTED};
 use super::*;
 use crate::store::RecordHead;
 use crate::subagents::SubagentTree;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+/// The checkpoint a fold reached: its record and line, its folds, the unstarted ones and the
+/// incarnations started through it.
+type Kept = (u64, Option<crate::store::LinePos>, Folds, Option<Folds>, Option<BTreeSet<String>>);
 
 impl Hub {
     pub(super) fn recovery_work(
@@ -375,24 +379,35 @@ impl Hub {
         // Beside them, while saving a checkpoint, the folds of an incarnation not started yet,
         // which the next host's first adoption resumes from (`checkpoint.rs` `unstarted`).
         let unstarted_too = resume && settled.is_some() && incarnation != UNSTARTED;
-        let ((from, next), folds, mut unstarted) = match resumed {
-            Some(c) => {
-                let unstarted = c.unstarted.filter(|_| unstarted_too);
-                // Saved before this fold kept them: read from the start.
-                if unstarted_too && unstarted.is_none() {
-                    ((0, None), Folds::new(&inputs), Some(Folds::new(&inputs)))
-                } else {
-                    ((c.seq + 1, c.next), c.folds, unstarted)
-                }
+        // The incarnations started through the checkpoint (`checkpoint.rs` `started`): one saved
+        // before it kept them has them read from the log's copies once, while saving one.
+        let resumed_started = |c: &Checkpoint| match c.started.as_ref() {
+            Some(started) => Some(started.iter().cloned().collect()),
+            None if settled.is_some() => self.started_set(session, c.seq),
+            None => None,
+        };
+        let ((from, next), folds, mut unstarted, mut started) = match resumed {
+            // Saved before this fold kept them: read from the start.
+            Some(c) if unstarted_too && c.unstarted.is_none() => {
+                let fresh = Some(Folds::new(&inputs));
+                ((0, None), Folds::new(&inputs), fresh, Some(BTreeSet::new()))
             }
-            None => ((0, None), Folds::new(&inputs), unstarted_too.then(|| Folds::new(&inputs))),
+            Some(c) => {
+                let started = resumed_started(&c);
+                let unstarted = c.unstarted.filter(|_| unstarted_too);
+                ((c.seq + 1, c.next), c.folds, unstarted, started)
+            }
+            None => {
+                let unstarted = unstarted_too.then(|| Folds::new(&inputs));
+                ((0, None), Folds::new(&inputs), unstarted, Some(BTreeSet::new()))
+            }
         };
         // The last record a checkpoint may hold.
         let bound = settled.map(|settled| settled.min(turn_bound));
         let mut folded = from.saturating_sub(1);
         // Where the line of `folded` is, when the scan read it in place.
         let mut folded_at = None;
-        let mut kept: Option<(u64, Option<crate::store::LinePos>, Folds, Option<Folds>)> = None;
+        let mut kept: Option<Kept> = None;
         // Past the bound only the work fold, which `finish` takes, steps on: the other folds (and
         // the unstarted ones) are the checkpoint's, kept as they were at the bound. Copied whole
         // there, the folds and the unstarted folds beside them held four subagent trees at once:
@@ -406,9 +421,17 @@ impl Hub {
                 && let Some(whole) = folds.take()
             {
                 past = Some(whole.work.clone());
-                kept = Some((folded, at, whole, unstarted.take()));
+                kept = Some((folded, at, whole, unstarted.take(), started.take()));
             }
             if let Some(whole) = folds.as_mut() {
+                if head.dir == "mux"
+                    && head.kind == "host_started"
+                    && let Some(started) = started.as_mut()
+                    && let Some(e) = head.record()
+                    && let Some(i) = e.msg.get("incarnation").and_then(Value::as_str)
+                {
+                    started.insert(i.to_owned());
+                }
                 whole.step(head, incarnation, &inputs, reads, last_turn);
                 if let Some(unstarted) = unstarted.as_mut() {
                     unstarted.step(head, UNSTARTED, &inputs, reads, last_turn);
@@ -440,7 +463,7 @@ impl Hub {
         let work_fold = match folds {
             Some(whole) if bound.is_some() => {
                 let work_fold = whole.work.clone();
-                kept = Some((folded, folded_at, whole, unstarted));
+                kept = Some((folded, folded_at, whole, unstarted, started.take()));
                 work_fold
             }
             Some(whole) => whole.work,
@@ -459,16 +482,20 @@ impl Hub {
         // None when the log could not be read to its end, or when it is the one resumed from.
         let checkpoint = kept
             .filter(|(seq, ..)| *seq > 0 && *seq >= from && scanned.is_ok())
-            .and_then(|(seq, next, folds, unstarted)| {
+            .and_then(|(seq, next, folds, unstarted, started)| {
                 // An unstarted fold's own checkpoint is its own unstarted one too: marked so, not
                 // copied (the save left the copy out anyway).
                 if incarnation == UNSTARTED {
                     return Some(
                         Checkpoint::new(seq, next, incarnation, inputs, folds, None, stamp?)
-                            .unstarted_is_folds(),
+                            .unstarted_is_folds()
+                            .with_started(started),
                     );
                 }
-                Some(Checkpoint::new(seq, next, incarnation, inputs, folds, unstarted, stamp?))
+                Some(
+                    Checkpoint::new(seq, next, incarnation, inputs, folds, unstarted, stamp?)
+                        .with_started(started),
+                )
             });
         (work, checkpoint)
     }
