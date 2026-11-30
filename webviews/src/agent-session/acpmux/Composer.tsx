@@ -44,13 +44,25 @@ import { useTurnHandover } from "./composer/turnHandover";
 import { glideComposerFromHeld } from "./composer/composerHandover";
 import { awaitsOriginals } from "./promptBudget";
 import type { UploadProgressReport, UploadResult } from "./cloudUploads";
-import { cappedShellChips, shellAttachment, type ShellRun } from "./shell/shellRuns";
+import {
+  cappedShellChips,
+  shellAttachment,
+  type ShellRun,
+} from "./shell/shellRuns";
 import { chatProcessesHere } from "./processTerminal";
 import type { Project } from "./ProjectChooser";
 import { ComposerContext, ComposerBranch } from "./ComposerContext";
 import type { CloudMachine } from "./cloudMachines";
-import { chatHasFirstSend, showsLocationRow, stripSlot, type StripSlot } from "./locationRow";
-import { createUnsentDraftThrottle, type UnsentDraftThrottle } from "./unsentDraftThrottle";
+import {
+  chatHasFirstSend,
+  showsLocationRow,
+  stripSlot,
+  type StripSlot,
+} from "./locationRow";
+import {
+  createUnsentDraftThrottle,
+  type UnsentDraftThrottle,
+} from "./unsentDraftThrottle";
 import { ComposerQueue } from "./ComposerQueue";
 import { ownQueue } from "./conversation/queuedMessages";
 import { BuildIcon, PlanIcon, LiveContextRing } from "./ComposerPickers";
@@ -58,19 +70,41 @@ import { type Choice } from "./composerPickerModel";
 import { SendSlotGlyph, SendSlot, StopPulse } from "./composer/SendSlotGlyph";
 import { type StopPresence } from "./composer/turnPresence";
 import { SendMenu } from "./composer/SendMenu";
-import { SIDE_COMMAND, sendChoiceForKey, sendMenuChoices, type SendChoice } from "./composer/sendMenuModel";
+import {
+  SIDE_COMMAND,
+  sendChoiceForKey,
+  sendMenuChoices,
+  type SendChoice,
+} from "./composer/sendMenuModel";
 import { newSlotMemory, type SlotMemory } from "./composer/sendSlotGlyphModel";
 import { isActive, type Dictation } from "./dictation";
 import { DictationStrip } from "./DictationListening";
 import { FileSearch } from "./FileSearch";
 import { PromptFocusProvider } from "./promptFocus";
 import { ComposerBox, type ComposerBoxHandle } from "./ComposerBox";
-import { handleVimKey, VIM_INITIAL, type VimMode, type VimState } from "./composer/vimKeys";
+import {
+  handleVimKey,
+  VIM_INITIAL,
+  type VimMode,
+  type VimState,
+} from "./composer/vimKeys";
 import { MentionMenu } from "./MentionMenu";
-import { mentionAsk, useExtensionMentionPrefixes, useExtensionMentions } from "./composer/extensionMentions";
-import { type ExtensionChip, useExtensionChips, withChipText } from "./composer/extensionChipModel";
+import {
+  mentionAsk,
+  useExtensionMentionPrefixes,
+  useExtensionMentions,
+} from "./composer/extensionMentions";
+import {
+  type ExtensionChip,
+  useExtensionChips,
+  withChipText,
+} from "./composer/extensionChipModel";
 import { ExtensionChips } from "./composer/ExtensionChips";
-import { markdownOffset, mentionResults, useMentionSearch } from "./mentionMenuModel";
+import {
+  markdownOffset,
+  mentionResults,
+  useMentionSearch,
+} from "./mentionMenuModel";
 import {
   loadRecentMentionPaths,
   mentionInsert,
@@ -149,7 +183,10 @@ import { useComposerChrome } from "./composerChromeModel";
 import { useQueueing } from "./queueing";
 import { followUpSteers, returnQueues } from "./followUpMode";
 import { useMenuPressGuard } from "./menuPressGuard";
-import { setScrollToBottomOnSend, useComposerSettings } from "./composerSettings";
+import {
+  setScrollToBottomOnSend,
+  useComposerSettings,
+} from "./composerSettings";
 import { lookRowInBox } from "./composerLook";
 import { useComposerLookWithV2 } from "./composerV2";
 import { useEscapeStop } from "./escapeStop";
@@ -161,13 +198,27 @@ import {
   useSendWhenAttached,
   useSendWhenOriginals,
 } from "./composer/attachmentIntakeModel";
-import { keepElsewhere, type KeptAttachments, useKeptAttachments } from "./composer/keptAttachments";
-import { holdWebSwap, takeWebSwapFocus, WEB_SWAP_FOCUS, WEB_SWAP_KEPT_TEXT } from "../../pages/shared/webSwap";
+import {
+  keepElsewhere,
+  type KeptAttachments,
+  useKeptAttachments,
+} from "./composer/keptAttachments";
+import {
+  holdWebSwap,
+  takeWebSwapFocus,
+  WEB_SWAP_FOCUS,
+  WEB_SWAP_KEPT_TEXT,
+} from "../../pages/shared/webSwap";
 import { usePasteAnywhere } from "./composer/pasteAnywhere";
 import { markPastes, unmarkPastes } from "./composer/pasteMarks";
 import { DropOverlay } from "./composer/DropOverlay";
 import type { SendBlock } from "./useFolderTrustAsk";
-import { folder, promptSuggestion, type LivePullRequest, type PromptSuggestion } from "./promptSuggestion";
+import {
+  folder,
+  promptSuggestion,
+  type LivePullRequest,
+  type PromptSuggestion,
+} from "./promptSuggestion";
 import { useHeaderState } from "./header/headerState";
 import { queuePauseReason, resumePausedQueue } from "./queuePause";
 import { stopTurnFromAction } from "./stopTurnAction";
@@ -178,7 +229,11 @@ import {
   type ComposerPlusExtension,
 } from "./composerPlusRegistry";
 import { ComposerPlusMenu } from "./ComposerPlusMenu";
-import { loadRecentCommandNames, recentCommands, rememberRecentCommand } from "./recentCommands";
+import {
+  loadRecentCommandNames,
+  recentCommands,
+  rememberRecentCommand,
+} from "./recentCommands";
 import { openPicker } from "./pickerOpeners";
 import type { RepickMachine } from "./cloudRepick";
 import { useExperimentSwitch } from "../../experiments/switches";
@@ -199,12 +254,21 @@ import { dotSaysQueuePaused, statusDotMounts } from "./composerStatusDotModel";
 import { peerLink, type PeerLink } from "./peerLink";
 import type { EmojiTrigger } from "./emojiShortcodes";
 import type { MentionTrigger } from "./composer/emojiTokens";
-import { useEmojiCompletion, type EmojiCompletion } from "./composer/useEmojiCompletion";
+import {
+  useEmojiCompletion,
+  type EmojiCompletion,
+} from "./composer/useEmojiCompletion";
 import { COMPOSER_LABELS } from "./composerModel";
 import { moveStash, stashMoves, useNewChatStash } from "./composer/draftStash";
 import { isStashKey, useDraftStash } from "./composer/useDraftStash";
 import { StashedChip } from "./composer/StashedChip";
-import { fillPrompt, refreshSavedPrompts, savedPromptCommands, useSavedPrompts, wordEnd } from "./savedPrompts";
+import {
+  fillPrompt,
+  refreshSavedPrompts,
+  savedPromptCommands,
+  useSavedPrompts,
+  wordEnd,
+} from "./savedPrompts";
 import { attachmentViewMenu } from "./composer/attachmentViewMenu";
 import { focusRoute } from "../../ui/focusRoute";
 import { outcomeAsk } from "./outcomeAsk.experiment";
@@ -224,7 +288,11 @@ const TYPED_WINDOW_MS = 250;
 const TYPED_FLUSH_MS = 150;
 /// Runs `run` with `flag` set to `typing`, clearing it even if `run` throws. Plain function:
 /// the React Compiler can't lower a `try` without `catch` inside a component.
-function editWhileTyping(flag: { current: boolean }, typing: boolean, run: () => void) {
+function editWhileTyping(
+  flag: { current: boolean },
+  typing: boolean,
+  run: () => void,
+) {
   flag.current = typing;
   try {
     run();
@@ -267,7 +335,11 @@ export type ComposerHandle = {
   take(): { text: string; attachments: ComposerAttachment[] };
   /// Puts a held-back prompt in: `text` before the current text, `attachments` before the rest
   /// (`behind`: after, for prompts sent after one already given back).
-  restore(text: string, attachments: ComposerAttachment[], behind?: boolean): void;
+  restore(
+    text: string,
+    attachments: ComposerAttachment[],
+    behind?: boolean,
+  ): void;
   /// Removes a handed-back prompt acpmux took after all (handedBack.ts): its words where they
   /// still stand, its chips by id. Nothing the person changed goes.
   withdraw(text: string, attachments: ComposerAttachment[]): void;
@@ -370,7 +442,11 @@ type Props = {
   /// Withdraws a queued prompt (`_acpmux/queue_remove`); false if it already started.
   onQueueRemove?(promptId: string): Promise<boolean>;
   /// Pulls a queued prompt back into the composer with its text and attachments.
-  onQueueCancelEdit?(promptId: string, text: string, attachments: ComposerAttachment[]): Promise<boolean>;
+  onQueueCancelEdit?(
+    promptId: string,
+    text: string,
+    attachments: ComposerAttachment[],
+  ): Promise<boolean>;
   /// Edits a queued prompt (`_acpmux/queue_edit`): text, place, or send now.
   onQueueChange?(promptId: string, edit: QueueEdit): Promise<boolean>;
   /// Text of an edit whose prompt started meanwhile; goes back in the prompt.
@@ -475,7 +551,11 @@ type Props = {
   ): Promise<UploadResult>;
   /// Chat on this Mac: where a drop or paste's files are, so a folder or unblocked file goes as a link,
   /// nothing copied (composer/intakeFiles.ts droppedPaths).
-  localPaths?(kind: DroppedKind, files: File[], gestureAt?: number): Promise<KnownPaths | undefined>;
+  localPaths?(
+    kind: DroppedKind,
+    files: File[],
+    gestureAt?: number,
+  ): Promise<KnownPaths | undefined>;
   /// Starts a new chat in another project; the tray's project pill chooses only when set.
   onProject?(cwd: string, peer?: string): void;
   /// A new chat's machine was picked with no known folder: the chat starts there.
@@ -658,13 +738,27 @@ function relayedSnapshot(snapshot: AcpmuxSnapshot): AcpmuxSnapshot {
       summary: {
         sessionId: snapshot.summary.sessionId,
         turnCount: 0,
-        ...(snapshot.summary.cwd !== undefined && { cwd: snapshot.summary.cwd }),
-        ...(snapshot.summary.host !== undefined && { host: snapshot.summary.host }),
-        ...(snapshot.summary.machine !== undefined && { machine: snapshot.summary.machine }),
-        ...(snapshot.summary.peer !== undefined && { peer: snapshot.summary.peer }),
-        ...(snapshot.summary.hostKind !== undefined && { hostKind: snapshot.summary.hostKind }),
-        ...(snapshot.summary.harness !== undefined && { harness: snapshot.summary.harness }),
-        ...(snapshot.summary.family !== undefined && { family: snapshot.summary.family }),
+        ...(snapshot.summary.cwd !== undefined && {
+          cwd: snapshot.summary.cwd,
+        }),
+        ...(snapshot.summary.host !== undefined && {
+          host: snapshot.summary.host,
+        }),
+        ...(snapshot.summary.machine !== undefined && {
+          machine: snapshot.summary.machine,
+        }),
+        ...(snapshot.summary.peer !== undefined && {
+          peer: snapshot.summary.peer,
+        }),
+        ...(snapshot.summary.hostKind !== undefined && {
+          hostKind: snapshot.summary.hostKind,
+        }),
+        ...(snapshot.summary.harness !== undefined && {
+          harness: snapshot.summary.harness,
+        }),
+        ...(snapshot.summary.family !== undefined && {
+          family: snapshot.summary.family,
+        }),
         promptCapabilities: { image: false, audio: false },
       },
     }),
@@ -689,7 +783,10 @@ function useRelayProps(props: Props): Props {
     [handle],
   );
   const relayed = relay !== undefined;
-  const shown = useMemo(() => (relayed ? relayedSnapshot(snapshot) : snapshot), [relayed, snapshot]);
+  const shown = useMemo(
+    () => (relayed ? relayedSnapshot(snapshot) : snapshot),
+    [relayed, snapshot],
+  );
   // The relay's draft comes in once at mount (the caller keys by relay target); a draft handed back
   // replaces the prompt.
   useLayoutEffect(() => {
@@ -697,20 +794,23 @@ function useRelayProps(props: Props): Props {
     if (!start) return;
     const put = (draft: ComposerDraft) => {
       inner.current?.take();
-      if (draft.text || draft.attachments.length) inner.current?.restore(draft.text, draft.attachments);
+      if (draft.text || draft.attachments.length)
+        inner.current?.restore(draft.text, draft.attachments);
     };
     put(start.initial);
     return start.subscribe(put);
   }, []);
   if (!relay) return props;
   const kept: Partial<Props> = {};
-  for (const key of RELAY_KEEPS) (kept as Record<string, unknown>)[key] = props[key];
+  for (const key of RELAY_KEEPS)
+    (kept as Record<string, unknown>)[key] = props[key];
   return {
     ...kept,
     snapshot: shown,
     chips: relay.chips ?? noChips,
     onStop: noStop,
-    onSend: (text, attachments) => latest.current?.send?.(text, attachments ?? []) ?? false,
+    onSend: (text, attachments) =>
+      latest.current?.send?.(text, attachments ?? []) ?? false,
     blockSend: !relay.send,
     placeholder: relay.placeholder,
     chatKnown: false,
@@ -746,8 +846,15 @@ export function Composer(props: Props) {
     undefined,
     stable.snapshot.sessionId,
   ).placeControl;
-  usePropChurn("composer", stable, acpmuxPerf.enabled, (key) => acpmuxPerf.render(key));
-  return <MemoComposer {...stable} {...(place === undefined ? {} : { placeControl: place })} />;
+  usePropChurn("composer", stable, acpmuxPerf.enabled, (key) =>
+    acpmuxPerf.render(key),
+  );
+  return (
+    <MemoComposer
+      {...stable}
+      {...(place === undefined ? {} : { placeControl: place })}
+    />
+  );
 }
 
 /// The prompt box with the agent's `/` command menu: the prompt over a bar with +, mode and model
@@ -861,7 +968,10 @@ function ComposerFrame({
   acpmuxPerf.render("composer");
   const t = useT();
   // A send held while acpmux starts or reconnects stays in the prompt; this says so (sendWhenReady.ts).
-  const heldForHost = useSyncExternalStore(sendsHeldForHost.subscribe, sendsHeldForHost.get);
+  const heldForHost = useSyncExternalStore(
+    sendsHeldForHost.subscribe,
+    sendsHeldForHost.get,
+  );
   // The chat's peer link for the quiet row, as acpmux reports it; null on this Mac (peerLink.ts).
   const machineLink = peerLink(snapshot);
   const chrome = useComposerChrome();
@@ -874,7 +984,8 @@ function ComposerFrame({
   // `/help`'s sheet (HelpSheet.tsx), where the `/` list draws.
   const [helpOpen, setHelpOpen] = useState(false);
   useEffect(() => setHelpOpen(false), [sessionId]);
-  const openFileSearch = () => setFindingFiles(form.current?.parentElement ?? null);
+  const openFileSearch = () =>
+    setFindingFiles(form.current?.parentElement ?? null);
   // A new folder (another chat) closes the palette, so no stale row stays pickable.
   useEffect(() => setFindingFiles(null), [searchFiles]);
   // Search Files… (command palette, cx-ncc.69) opens the same search as the + menu.
@@ -903,7 +1014,10 @@ function ComposerFrame({
   // The queue's list, as ComposerQueue mounts it: sets the form's `data-queue` (composerStates.css,
   // composerLocation.css), avoiding `:has(> .acpmux-composer-queue)`.
   const markQueue = useCallback((list: HTMLElement | null) => {
-    (list?.parentElement ?? form.current)?.toggleAttribute("data-queue", list !== null);
+    (list?.parentElement ?? form.current)?.toggleAttribute(
+      "data-queue",
+      list !== null,
+    );
   }, []);
   const importInput = useRef<HTMLInputElement>(null);
   // Seed from the handshake before the editor mounts; the relaunch draft and local cache can arrive
@@ -912,7 +1026,13 @@ function ComposerFrame({
   // the first frame. Text and caret live outside React state (composer/promptRef.current.ts): a key
   // renders only when what is drawn from the text changes (`facts`, below).
   const [promptText] = useState(
-    () => new PromptText(draft ?? readPersistedDraft(sessionId) ?? restoredDraft(sessionId) ?? ""),
+    () =>
+      new PromptText(
+        draft ??
+          readPersistedDraft(sessionId) ??
+          restoredDraft(sessionId) ??
+          "",
+      ),
   );
   /// The same store for handlers and effects, as a ref so hooks reading the text needn't list it.
   const promptRef = useRef(promptText);
@@ -920,7 +1040,8 @@ function ComposerFrame({
   /// (`pendingCaret`) applies after the field takes the text.
   const writeText = (value: string, at: number) => {
     flushTyped();
-    if (field.current && field.current.value() !== value) field.current.reset(value);
+    if (field.current && field.current.value() !== value)
+      field.current.reset(value);
     promptRef.current.set(value, at);
     promptRef.current.draw();
   };
@@ -937,9 +1058,10 @@ function ComposerFrame({
   /// (goals/typing-latency.md: about 0.5 ms a key on Linux WebKit). Each reads the text as it is then,
   /// so keys between cost one write. Any other text write, send, blur, page hidden, switch, quit or
   /// unmount runs them first, at once.
-  const typedFlush = useRef<{ timer: ReturnType<typeof setTimeout>; text: boolean; signal: boolean } | undefined>(
-    undefined,
-  );
+  const typedFlush = useRef<
+    | { timer: ReturnType<typeof setTimeout>; text: boolean; signal: boolean }
+    | undefined
+  >(undefined);
   const flushTyped = () => {
     const pending = typedFlush.current;
     if (!pending) return;
@@ -951,7 +1073,11 @@ function ComposerFrame({
   const holdTyped = (part: "text" | "signal") => {
     let pending = typedFlush.current;
     if (pending == null) {
-      pending = { timer: setTimeout(() => flushTyped(), TYPED_FLUSH_MS), text: false, signal: false };
+      pending = {
+        timer: setTimeout(() => flushTyped(), TYPED_FLUSH_MS),
+        text: false,
+        signal: false,
+      };
       typedFlush.current = pending;
     }
     pending[part] = true;
@@ -1003,7 +1129,9 @@ function ComposerFrame({
   // @ picker (MentionMenu.tsx): active row key, and the prompt text Esc closed it on.
   const [mentionActive, setMentionActive] = useState<string | undefined>();
   // Suggested prompt Esc dismissed: its chat and PR, so it stays away for this chat only.
-  const [suggestionDismissed, setSuggestionDismissed] = useState<string | undefined>();
+  const [suggestionDismissed, setSuggestionDismissed] = useState<
+    string | undefined
+  >();
   // The handle is made once: its notices read the current locale's strings.
   const tRef = useRef(t);
   const field = useRef<MarkdownFieldHandle>(null);
@@ -1017,30 +1145,46 @@ function ComposerFrame({
   // Focus leaving the queue returns to the prompt. Stable for the composer's life: ComposerFrame renders on every key and the queue is memoised, so a new function redrew and re-laid out its rows each key.
   const leaveQueue = useCallback(() => field.current?.focus(), []);
   // The editor stays mounted while a turn streams. Stable callbacks keep the memoized Milkdown field from reconciling on every snapshot; refs are refreshed below after render.
-  const promptBeforeInput = useRef<NonNullable<MarkdownFieldProps["onBeforeInput"]>>(() => false);
+  const promptBeforeInput = useRef<
+    NonNullable<MarkdownFieldProps["onBeforeInput"]>
+  >(() => false);
   const promptChange = useRef<MarkdownFieldProps["onChange"]>(() => {});
-  const promptCaret = useRef<NonNullable<MarkdownFieldProps["onCaret"]>>(() => {});
-  const promptKeyDown = useRef<NonNullable<MarkdownFieldProps["onKeyDown"]>>(() => {});
-  const promptReturnInput = useRef<NonNullable<MarkdownFieldProps["onReturnInput"]>>(() => {});
-  const promptComposition = useRef<NonNullable<MarkdownFieldProps["onCompositionChange"]>>(() => {});
+  const promptCaret = useRef<NonNullable<MarkdownFieldProps["onCaret"]>>(
+    () => {},
+  );
+  const promptKeyDown = useRef<NonNullable<MarkdownFieldProps["onKeyDown"]>>(
+    () => {},
+  );
+  const promptReturnInput = useRef<
+    NonNullable<MarkdownFieldProps["onReturnInput"]>
+  >(() => {});
+  const promptComposition = useRef<
+    NonNullable<MarkdownFieldProps["onCompositionChange"]>
+  >(() => {});
   const promptUnplacedQuotes = useRef(onUnplacedQuotes);
   // Emoji list (`useEmojiCompletion`, below), for the field's stable callbacks.
   const emojiNow = useRef<EmojiCompletion | undefined>(undefined);
   const stablePromptCallbacks = useMemo(
     () => ({
-      onBeforeInput: (...args: Parameters<NonNullable<MarkdownFieldProps["onBeforeInput"]>>) =>
-        promptBeforeInput.current(...args),
-      onChange: (...args: Parameters<MarkdownFieldProps["onChange"]>) => promptChange.current(...args),
+      onBeforeInput: (
+        ...args: Parameters<NonNullable<MarkdownFieldProps["onBeforeInput"]>>
+      ) => promptBeforeInput.current(...args),
+      onChange: (...args: Parameters<MarkdownFieldProps["onChange"]>) =>
+        promptChange.current(...args),
       onCaret: (at: number) => promptCaret.current(at),
       onKeyDown: (event: KeyboardEvent) => promptKeyDown.current(event),
       onReturnInput: () => promptReturnInput.current(),
-      onEmoji: (trigger: EmojiTrigger | undefined) => emojiNow.current?.onEmoji(trigger),
+      onEmoji: (trigger: EmojiTrigger | undefined) =>
+        emojiNow.current?.onEmoji(trigger),
       // The `@word` ending the caret, on any line (composer/emojiTokens.ts).
-      onMention: (trigger: MentionTrigger | undefined) => promptRef.current.setMention(trigger),
+      onMention: (trigger: MentionTrigger | undefined) =>
+        promptRef.current.setMention(trigger),
       // Pasted `:code:`s become emoji once the table loads (on prompt focus).
-      transformPaste: (pasted: string) => emojiNow.current?.transformPaste(pasted) ?? pasted,
+      transformPaste: (pasted: string) =>
+        emojiNow.current?.transformPaste(pasted) ?? pasted,
       onCompositionChange: (value: boolean) => promptComposition.current(value),
-      onUnplacedQuotes: (quotes: string[]) => promptUnplacedQuotes.current?.(quotes),
+      onUnplacedQuotes: (quotes: string[]) =>
+        promptUnplacedQuotes.current?.(quotes),
     }),
     [],
   );
@@ -1059,14 +1203,18 @@ function ComposerFrame({
   const commandsNow = useRef(snapshot.commands);
   /// Codex skills picked into this draft, by shown name: on a name clash with a command, send still writes `/$name` (slashCommands.ts withSkillDollars).
   const pickedSkills = useRef(new Set<string>());
-  const prompts = usePromptHistory(snapshot.rows, (sent) => withoutSkillDollars(sent, commandsNow.current));
+  const prompts = usePromptHistory(snapshot.rows, (sent) =>
+    withoutSkillDollars(sent, commandsNow.current),
+  );
   // Send becomes Stop in place: a double-click's second click or a click right after Enter must not cancel the new turn.
   const sentAt = useRef(0);
   // When the person last sent: a turn starting just after shows Stop at once (turnPresence.ts).
   const lastSent = useCallback(() => sentAt.current, []);
   /// What + wrote over the draft, so Escape can restore it.
   /// `shown`: the frame rendered the write. A blur in the same event (the + menu closing as it writes "/") reads the prior text.
-  const plusDraft = useRef<{ written: string; original: string; shown?: boolean } | undefined>(undefined);
+  const plusDraft = useRef<
+    { written: string; original: string; shown?: boolean } | undefined
+  >(undefined);
   useLayoutEffect(() => {
     if (plusDraft.current) plusDraft.current.shown = true;
   });
@@ -1083,7 +1231,9 @@ function ComposerFrame({
   /// Set during a switch until the session change it brings (Lucas 2026-10-19).
   const carryPrompt = useRef(false);
   /// A folder-trust recovery carries only draft text: keep source chips with their chat while the destination is selected, release once rendered.
-  const suppressedAttachmentCarry = useRef<{ from?: string } | undefined>(undefined);
+  const suppressedAttachmentCarry = useRef<{ from?: string } | undefined>(
+    undefined,
+  );
   // After a new chat shows its location strip, keep its layout slot through the first send; reset on session key so a reopened chat doesn't inherit it.
   const [locationSlot, setLocationSlot] = useState<StripSlot>({});
   const sendButton = useRef<HTMLButtonElement>(null);
@@ -1119,12 +1269,19 @@ function ComposerFrame({
     setSendingShown(on);
   };
   const resumeInFlight = useRef<{ sessionId?: string } | undefined>(undefined);
-  const [resumePending, setResumePending] = useState<{ sessionId?: string } | undefined>(undefined);
+  const [resumePending, setResumePending] = useState<
+    { sessionId?: string } | undefined
+  >(undefined);
   const readOnly = useTranscriptReadOnly();
   /// Newest submit, for the handle's `send` (rendered after the trust answer lands).
-  const submitNow = useRef<(force: boolean, steer?: boolean, gesture?: SendGesture, route?: "side") => boolean>(
-    () => false,
-  );
+  const submitNow = useRef<
+    (
+      force: boolean,
+      steer?: boolean,
+      gesture?: SendGesture,
+      route?: "side",
+    ) => boolean
+  >(() => false);
   /// Set while the send a finished dictation waited for goes (send, below).
   const dictationEnded = useRef(false);
   /// Newest `onOpenInWindow`, for a ⌘Return held until a screenshot chip is ready.
@@ -1136,7 +1293,11 @@ function ComposerFrame({
   const [dropHost, setDropHost] = useState<Element | null>(null);
   const setComposerBox = useCallback((element: HTMLDivElement | null) => {
     composerBox.current = element;
-    setDropHost(element ? (element.closest(".acpmux-main") ?? element.ownerDocument.body) : null);
+    setDropHost(
+      element
+        ? (element.closest(".acpmux-main") ?? element.ownerDocument.body)
+        : null,
+    );
   }, []);
   const landingTarget = useCallback(() => composerBox.current, []);
   const {
@@ -1169,7 +1330,9 @@ function ComposerFrame({
     // Parked under New Tab (App.tsx `parked`) the card is unseen: New Tab's box takes the drag.
     dropTarget: () => composerBox.current,
     // During a Cloud start the host carries text, not chips: files are refused with this note rather than lost with the tab.
-    refusal: () => attachRefusal ?? (cloudStarting ? t("composer.cloudStartingAttach") : undefined),
+    refusal: () =>
+      attachRefusal ??
+      (cloudStarting ? t("composer.cloudStartingAttach") : undefined),
     // A file pasted in shell mode is kept for the next prompt, uploads nothing; mode stays.
     pasteTarget: (target) =>
       shellField.current?.contains(target)
@@ -1186,7 +1349,9 @@ function ComposerFrame({
     elsewhere: (chat, chips) => {
       if (keptAttachments) void keepElsewhere(keptAttachments, chat, chips);
     },
-    carries: () => !suppressedAttachmentCarry.current && (carryPrompt.current || Boolean(switching)),
+    carries: () =>
+      !suppressedAttachmentCarry.current &&
+      (carryPrompt.current || Boolean(switching)),
     suppressCarry: (from) => {
       const suppressed = suppressedAttachmentCarry.current;
       return Boolean(suppressed && suppressed.from === from);
@@ -1225,15 +1390,22 @@ function ComposerFrame({
     withoutInlineTokens(
       value,
       (id) =>
-        attachmentsRef.current.some((chip) => chip.id === id) || pendingRef.current.some((chip) => chip.id === id),
+        attachmentsRef.current.some((chip) => chip.id === id) ||
+        pendingRef.current.some((chip) => chip.id === id),
     );
   // A send during a pasted screenshot's read goes once its chip is ready. It binds the gesture at once, since the upload would spend it meanwhile.
   const bindHeldSend = () => onBindSendGesture?.();
   // A video's read (composer/videoAttachments.ts) holds no send: the chip is its path from paste, and whatever the host has read by send goes along (Leo, 2026-11-10: "it's 99% of the time fine for it to just to be a path and stuff, so idk why it's so slow").
-  const holdForAttachments = useSendWhenAttached<SendGesture>(loading, sessionId, unsettled, bindHeldSend);
+  const holdForAttachments = useSendWhenAttached<SendGesture>(
+    loading,
+    sessionId,
+    unsettled,
+    bindHeldSend,
+  );
   /// A prompt too large for one acpmux message waits for its images' originals to upload, then sends them as links (promptBudget.ts); removing one lets it go without.
   const holdForOriginals = useSendWhenOriginals<SendGesture>(
-    attachments.filter((attachment) => originalUploads.has(attachment.id)).length,
+    attachments.filter((attachment) => originalUploads.has(attachment.id))
+      .length,
     sessionId,
     bindHeldSend,
   );
@@ -1244,7 +1416,10 @@ function ComposerFrame({
     const shellInput = shellRef.current.shell ? shellField.current : null;
     if (shellInput) {
       shellInput.focus();
-      shellInput.setSelectionRange(shellInput.value.length, shellInput.value.length);
+      shellInput.setSelectionRange(
+        shellInput.value.length,
+        shellInput.value.length,
+      );
       return true;
     }
     const prompt = field.current;
@@ -1264,7 +1439,11 @@ function ComposerFrame({
     if (!refocusSend.current) return;
     const focused = document.activeElement;
     // The user moved on: leave their focus alone.
-    if (focused && focused !== document.body && focused !== sendButton.current) {
+    if (
+      focused &&
+      focused !== document.body &&
+      focused !== sendButton.current
+    ) {
       refocusSend.current = false;
       return;
     }
@@ -1272,7 +1451,10 @@ function ComposerFrame({
     if (snapshot.isWorking) refocusSend.current = false;
   });
   /// Single path for every answered read of `sessionId`'s acpmux draft (load or quit, whichever answers first): decides the prompt (hydratedDraft), sets the editor, records it as hydrated, writes to acpmux if needed, then marks the draft read. A later read reruns the rule on what the editor now holds, so it never overwrites a merge with a pre-merge prompt (cmux#28204 review at ffdbd9d1: a quit's read saved "saved\n\ntyped" while the editor held "typed", then the load's read wrote "typed" over the merge).
-  const applyDraftRead = (session: string | undefined, saved: string | undefined): string => {
+  const applyDraftRead = (
+    session: string | undefined,
+    saved: string | undefined,
+  ): string => {
     const currentText = field.current?.value() ?? promptRef.current.text;
     const history = draftHistory(session);
     const edited = editedBeforeHydration.current || history.edited;
@@ -1280,7 +1462,9 @@ function ComposerFrame({
     // The held prompt is the relaunch copy's (chatSnapshot/restoredDraft.ts), acpmux's draft as last seen, not text to merge: untouched, acpmux's draft replaces it; typed on while acpmux still holds that draft, typed text stays. Merging would double an untouched copy.
     const stoodIn = restoredDraft(session);
     replacedRestoredDraft(session);
-    const onCopy = stoodIn !== undefined && (edited ? (saved ?? "") === stoodIn : currentText === stoodIn);
+    const onCopy =
+      stoodIn !== undefined &&
+      (edited ? (saved ?? "") === stoodIn : currentText === stoodIn);
     const next = hydratedDraft({
       current: currentText,
       restored: saved,
@@ -1293,14 +1477,16 @@ function ComposerFrame({
       restoringSession.current = next.text !== promptRef.current.text;
       notTyped();
       // Set the editor now, not next render: a quit about to unmount reads it, and a read answering before render must see the merge.
-      if (field.current && field.current.value() !== next.text) field.current.reset(next.text);
+      if (field.current && field.current.value() !== next.text)
+        field.current.reset(next.text);
       writeText(next.text, next.text.length);
       pendingCaret.current = next.text.length;
     }
     hydratedText.current = next.text;
     // A local remount cache or keystroke predated the daemon read: persist it.
     if (next.write) writePersistedDraft(session, next.text);
-    else if (session && next.text === (saved ?? "")) noteDraftHeld(session, next.text);
+    else if (session && next.text === (saved ?? ""))
+      noteDraftHeld(session, next.text);
     // After the write: a chat with nothing headed to acpmux is settled; one with a write out stays the page's until a later read finds it answered.
     markDraftRead(session);
     hydratedSession.current = session;
@@ -1313,23 +1499,40 @@ function ComposerFrame({
   const sendResuming = useRef(false);
   /// Whether `draft` sends words to an agent: cmux's own commands except `/side` and `/btw` (`/cd @folder`, `/model`) send no prompt, so the Computer Use hold skips them.
   const sendsPrompt = (draft: string) => {
-    const own = composerCommand(withoutInlineTokens(draft, attachmentId).trim(), snapshot.summary?.harness);
-    return own?.kind !== "cmux" || own.command.action === "side" || own.command.action === "btw";
+    const own = composerCommand(
+      withoutInlineTokens(draft, attachmentId).trim(),
+      snapshot.summary?.harness,
+    );
+    return (
+      own?.kind !== "cmux" ||
+      own.command.action === "side" ||
+      own.command.action === "btw"
+    );
   };
-  const restoreDraft = (restoredText: string, restoredAttachments: ComposerAttachment[], behind = false) => {
+  const restoreDraft = (
+    restoredText: string,
+    restoredAttachments: ComposerAttachment[],
+    behind = false,
+  ) => {
     // A prompt coming back (refused, taken back, queue-edited) that went with a Codex skill as `/$name` is typed `/name`; send restores the `$`. Its skills are the draft's picks; with nothing typed they replace the old ones.
     const picks = pickedSkillsOf(restoredText, commandsNow.current);
     if (!(field.current?.value() ?? "").trim()) pickedSkills.current = picks;
     else for (const name of picks) pickedSkills.current.add(name);
     // A placed paste chip (markPastes) under the chip size returns as its draft text, remembered as a paste; only a huge one stays a chip.
     const restored = unmarkPastes(
-      bindMarks(withoutSkillDollars(restoredText, commandsNow.current), restoredAttachments),
+      bindMarks(
+        withoutSkillDollars(restoredText, commandsNow.current),
+        restoredAttachments,
+      ),
     );
     restoredText = restored.text;
     restoredAttachments = restored.attachments;
     box.current?.rememberPastes(restored.pastes);
     // The editor parses tokens synchronously: register payload IDs before replacing its document.
-    attachmentsRef.current = appendAttachments(attachmentsRef.current, restoredAttachments);
+    attachmentsRef.current = appendAttachments(
+      attachmentsRef.current,
+      restoredAttachments,
+    );
     // Put back, not typed: the sending Enter says nothing about this change.
     notTyped();
     // What returns goes first; later typing/attachments follow. `behind`: goes after existing text (prompts held by folder trust, sent after one already returned: trustHeld.ts).
@@ -1343,8 +1546,13 @@ function ComposerFrame({
     playUnpop(composerBox.current);
     if (restoredAttachments.length)
       setAttachments((current) => {
-        const others = current.filter((attachment) => !restoredAttachments.some((back) => back.id === attachment.id));
-        return behind ? [...others, ...restoredAttachments] : [...restoredAttachments, ...others];
+        const others = current.filter(
+          (attachment) =>
+            !restoredAttachments.some((back) => back.id === attachment.id),
+        );
+        return behind
+          ? [...others, ...restoredAttachments]
+          : [...restoredAttachments, ...others];
       });
   };
   /// The handle's restore: last committed render's (handle is made once).
@@ -1354,7 +1562,8 @@ function ComposerFrame({
   const stashChat = sessionId ?? newChatKey;
   /// A stash or restore is the person's edit like typing: a pending durable draft read merges with it (applyDraftRead) rather than writing acpmux's older draft over a restored one whose stash is dropped.
   const stashEdited = () => {
-    if (hydratedSession.current !== sessionId) editedBeforeHydration.current = true;
+    if (hydratedSession.current !== sessionId)
+      editedBeforeHydration.current = true;
     noteDraftEdited(sessionId);
   };
   const {
@@ -1369,29 +1578,46 @@ function ComposerFrame({
         attachments: attachmentsRef.current.filter((chip) => !chip.shellRun),
       }),
       // An attachment loading, an image original uploading (a send waits for both), or the chat's chips unread (that read would overwrite a restored draft's): clearing or restoring now loses one.
-      loading: () => pendingRef.current.length > 0 || originalUploadsRef.current.size > 0 || !keptReadRef.current,
+      loading: () =>
+        pendingRef.current.length > 0 ||
+        originalUploadsRef.current.size > 0 ||
+        !keptReadRef.current,
       clear: () => {
         stashEdited();
         notTyped();
         if (!field.current?.type("")) writeText("", 0);
-        attachmentsRef.current = attachmentsRef.current.filter((chip) => chip.shellRun);
+        attachmentsRef.current = attachmentsRef.current.filter(
+          (chip) => chip.shellRun,
+        );
         setAttachments((current) => current.filter((chip) => chip.shellRun));
       },
       restore: (restoredText, restoredAttachments) => {
         stashEdited();
         restoreDraft(restoredText, restoredAttachments);
       },
-      takeKeys: () => focusRoute(field.current, "person", "a stashed draft came back: the composer"),
+      takeKeys: () =>
+        focusRoute(
+          field.current,
+          "person",
+          "a stashed draft came back: the composer",
+        ),
     },
     sessionId ? newChatKey : undefined,
   );
   // A new chat's stack follows it into its session once it has one, and to the tab's key once
   // the tab is known (`stashMoves`). A page opened on a session moves none of the tab's leftovers
   // (e.g. a move that failed before a reload); the session's Stashed list shows them.
-  const stashedFor = useRef<{ sessionId?: string; newChatKey: string } | undefined>(undefined);
+  const stashedFor = useRef<
+    { sessionId?: string; newChatKey: string } | undefined
+  >(undefined);
   useEffect(() => {
     const now = { sessionId, newChatKey };
-    for (const [from, to] of stashMoves(stashedFor.current ?? now, now, !stashedFor.current)) void moveStash(from, to);
+    for (const [from, to] of stashMoves(
+      stashedFor.current ?? now,
+      now,
+      !stashedFor.current,
+    ))
+      void moveStash(from, to);
     stashedFor.current = now;
   }, [sessionId, newChatKey]);
   useImperativeHandle(
@@ -1400,26 +1626,36 @@ function ComposerFrame({
       draft() {
         return {
           text: field.current?.value() ?? promptRef.current.text,
-          attachments: attachmentsRef.current.filter((attachment) => !attachment.shellRun),
+          attachments: attachmentsRef.current.filter(
+            (attachment) => !attachment.shellRun,
+          ),
         };
       },
       take() {
         const taken = {
           text: field.current?.value() ?? promptRef.current.text,
-          attachments: attachmentsRef.current.filter((attachment) => !attachment.shellRun),
+          attachments: attachmentsRef.current.filter(
+            (attachment) => !attachment.shellRun,
+          ),
         };
         // Removed by the page, not typed: not a person's edit.
         notTyped();
-        attachmentsRef.current = attachmentsRef.current.filter((attachment) => attachment.shellRun);
-        setAttachments((current) => current.filter((attachment) => attachment.shellRun));
+        attachmentsRef.current = attachmentsRef.current.filter(
+          (attachment) => attachment.shellRun,
+        );
+        setAttachments((current) =>
+          current.filter((attachment) => attachment.shellRun),
+        );
         if (!field.current?.type("")) {
           writeText("", 0);
         }
         return taken;
       },
       draftText: () =>
-        withoutInlineTokens(field.current?.value() ?? promptRef.current.text, (id) =>
-          attachmentsRef.current.some((attachment) => attachment.id === id),
+        withoutInlineTokens(
+          field.current?.value() ?? promptRef.current.text,
+          (id) =>
+            attachmentsRef.current.some((attachment) => attachment.id === id),
         ),
       suppressAttachmentCarryFor(sessionId) {
         suppressedAttachmentCarry.current = { from: sessionId };
@@ -1438,10 +1674,16 @@ function ComposerFrame({
         }
         const ids = landedAttachments
           .map((chip) => chip.id)
-          .filter((id) => attachmentsRef.current.some((chip) => chip.id === id));
+          .filter((id) =>
+            attachmentsRef.current.some((chip) => chip.id === id),
+          );
         if (!ids.length) return;
-        attachmentsRef.current = attachmentsRef.current.filter((chip) => !ids.includes(chip.id));
-        setAttachments((current) => current.filter((chip) => !ids.includes(chip.id)));
+        attachmentsRef.current = attachmentsRef.current.filter(
+          (chip) => !ids.includes(chip.id),
+        );
+        setAttachments((current) =>
+          current.filter((chip) => !ids.includes(chip.id)),
+        );
         for (const id of ids) field.current?.removeInline(id);
       },
       attach(attachment) {
@@ -1462,7 +1704,9 @@ function ComposerFrame({
         if (files.length) void attach(files, true, kind);
       },
       detach(ids) {
-        setAttachments((current) => current.filter((chip) => !ids.includes(chip.id)));
+        setAttachments((current) =>
+          current.filter((chip) => !ids.includes(chip.id)),
+        );
         // Their places in the text go too: no empty atom stays in the draft.
         for (const id of ids) field.current?.removeInline(id);
       },
@@ -1470,7 +1714,9 @@ function ComposerFrame({
       send: () => runResumed(sendResuming, () => submitNow.current(true)),
       focus: () => field.current?.focus(),
       prefill(prefix) {
-        const typed = (field.current?.value() ?? promptRef.current.text).trimStart();
+        const typed = (
+          field.current?.value() ?? promptRef.current.text
+        ).trimStart();
         if (!typed.startsWith(prefix.trimEnd())) {
           const next = prefix + typed;
           pendingCaret.current = next.length;
@@ -1489,7 +1735,9 @@ function ComposerFrame({
         }
       },
       wakeState: () => {
-        const attachments = attachmentsRef.current.filter((chip) => !chip.shellRun);
+        const attachments = attachmentsRef.current.filter(
+          (chip) => !chip.shellRun,
+        );
         return {
           attachments,
           shell: shellRef.current.shell,
@@ -1505,21 +1753,35 @@ function ComposerFrame({
         // Typed while the chat loaded and acpmux's draft never read: read it now so the quit keeps
         // both (mergedDraft). No answer: as before.
         let readAnswered = !session || draftWasRead(session);
-        if (session && hydratedSession.current !== session && editedBeforeHydration.current && !readAnswered) {
+        if (
+          session &&
+          hydratedSession.current !== session &&
+          editedBeforeHydration.current &&
+          !readAnswered
+        ) {
           const saved = await readDurableDraftState(session);
           if (!saved) {
             // A failed read is not an empty draft. Keep the text in the remount cache and send nothing
             // to acpmux until a read succeeds, so reconnect can't overwrite a durable draft.
-            cachePersistedDraft(session, field.current?.value() ?? promptRef.current.text);
+            cachePersistedDraft(
+              session,
+              field.current?.value() ?? promptRef.current.text,
+            );
             const unsent = unsentDraft.current;
-            if (unsent) unsent.push(unsentText(field.current?.value() ?? promptRef.current.text));
+            if (unsent)
+              unsent.push(
+                unsentText(field.current?.value() ?? promptRef.current.text),
+              );
             await Promise.all([unsent?.settle(), settlePendingDraftWrites()]);
             return;
           }
           // The composer moved to another chat while acpmux answered: the text stays in the remount
           // cache (see the text effect), and that chat's own read merges it.
           if (persistedSession.current !== session) {
-            await Promise.all([unsentDraft.current?.settle(), settlePendingDraftWrites()]);
+            await Promise.all([
+              unsentDraft.current?.settle(),
+              settlePendingDraftWrites(),
+            ]);
             return;
           }
           // Re-read after the async call: the person may have typed meanwhile. Same step as the read on
@@ -1531,10 +1793,14 @@ function ComposerFrame({
         // A restore not yet committed (`restoringSession`) is acpmux's own draft; writing the stale
         // editor would clear it. Before the durable read answers, only typed text goes; an untouched
         // editor leaves acpmux's draft alone.
-        const ready = hydratedSession.current === session || (editedBeforeHydration.current && readAnswered);
+        const ready =
+          hydratedSession.current === session ||
+          (editedBeforeHydration.current && readAnswered);
         const known =
           lastQueuedDraftText(session ?? "") ??
-          (hydratedSession.current === session ? hydratedText.current : undefined);
+          (hydratedSession.current === session
+            ? hydratedText.current
+            : undefined);
         if (session && ready && !restoringSession.current && typed !== known) {
           writePersistedDraft(session, typed);
         }
@@ -1547,7 +1813,9 @@ function ComposerFrame({
         if (back.length)
           setAttachments((current) => [
             ...back,
-            ...current.filter((chip) => !back.some((kept) => kept.id === chip.id)),
+            ...current.filter(
+              (chip) => !back.some((kept) => kept.id === chip.id),
+            ),
           ]);
         if (state.shell) {
           setShell(true);
@@ -1578,14 +1846,21 @@ function ComposerFrame({
   useEffect(() => {
     if (persistedSession.current === sessionId) return;
     // A switch's new session has no draft yet: the prompt typed before the pick moves to it.
-    const carried = carryPrompt.current ? (field.current?.value() ?? promptRef.current.text) : "";
+    const carried = carryPrompt.current
+      ? (field.current?.value() ?? promptRef.current.text)
+      : "";
     const previous = persistedSession.current;
     // The composer had no chat yet (page loading/reconnecting, new chat just started): what it
     // holds was typed for this chat, so it stays, merged with the saved draft.
     const typedBefore =
-      previous === undefined && !carryPrompt.current ? (field.current?.value() ?? promptRef.current.text) : "";
+      previous === undefined && !carryPrompt.current
+        ? (field.current?.value() ?? promptRef.current.text)
+        : "";
     if (previous && hydratedSession.current === previous)
-      writePersistedDraft(previous, field.current?.value() ?? promptRef.current.text);
+      writePersistedDraft(
+        previous,
+        field.current?.value() ?? promptRef.current.text,
+      );
     // Leaving that chat: only a quit compares its queued text, and only for the shown chat.
     forgetQueuedDraft(previous);
     persistedSession.current = sessionId;
@@ -1634,14 +1909,27 @@ function ComposerFrame({
   // switching can carry attachments once the destination session is shown.
   useEffect(() => {
     const suppressed = suppressedAttachmentCarry.current;
-    if (suppressed && sessionId !== suppressed.from) suppressedAttachmentCarry.current = undefined;
+    if (suppressed && sessionId !== suppressed.from)
+      suppressedAttachmentCarry.current = undefined;
   }, [sessionId]);
   // WEB-SWAP: a web update reloads the page only when the prompt returns intact: text and chips
   // kept with the chat (composerDraft.ts, keptAttachments.ts), nothing sending, reading or
   // dictating, no shell mode (pages/shared/webSwap.ts).
-  const swapState = useRef({ dictating, reading: 0, sessionId, chips: 0, relayed });
+  const swapState = useRef({
+    dictating,
+    reading: 0,
+    sessionId,
+    chips: 0,
+    relayed,
+  });
   useInsertionEffect(() => {
-    swapState.current = { dictating, reading: pending.length, sessionId, chips: attachments.length, relayed };
+    swapState.current = {
+      dictating,
+      reading: pending.length,
+      sessionId,
+      chips: attachments.length,
+      relayed,
+    };
   });
   useEffect(
     () =>
@@ -1653,9 +1941,14 @@ function ComposerFrame({
         // A new chat's prompt has no chat to keep it with. A relay's draft is the relay's
         // (subagentDrafts.ts holds a swap for one it could not store).
         if (!state.sessionId) {
-          if (!state.relayed && ((field.current?.value() ?? promptRef.current.text).trim() || state.chips))
+          if (
+            !state.relayed &&
+            ((field.current?.value() ?? promptRef.current.text).trim() ||
+              state.chips)
+          )
             return "composer.new-chat";
-        } else if (hydratedSession.current !== state.sessionId) return "composer.draft-restoring";
+        } else if (hydratedSession.current !== state.sessionId)
+          return "composer.draft-restoring";
         // Last: a hidden-chat release skips it (wake state carries shell mode, webSwap.ts
         // WAKE_CARRIED_HOLDS), so it must not hide a hold the release keeps the page for.
         if (shellRef.current.shell) return "composer.shell";
@@ -1682,7 +1975,8 @@ function ComposerFrame({
         if (request !== generation.n) return;
         // Settled once acpmux answered, or the page asked and it could not say (no drafts support, a
         // dropped read); not while no client can ask yet.
-        if (sessionId && (state || readsDurableDrafts())) onDraftSettled?.(sessionId);
+        if (sessionId && (state || readsDurableDrafts()))
+          onDraftSettled?.(sessionId);
         // No answer from acpmux (action map missing, connection failed or dropped): its draft is
         // unknown, so the chat is not hydrated. Typed text stays in the remount cache and goes only
         // after a read answered and merged (the next action map version reruns this).
@@ -1709,11 +2003,17 @@ function ComposerFrame({
   useEffect(() => {
     if (!sessionId) return;
     const take = () => {
-      if (hydratedSession.current === sessionId || editedBeforeHydration.current) return;
+      if (
+        hydratedSession.current === sessionId ||
+        editedBeforeHydration.current
+      )
+        return;
       const shown = restoredDraft(sessionId);
-      if (!shown || (field.current?.value() ?? promptRef.current.text).trim()) return;
+      if (!shown || (field.current?.value() ?? promptRef.current.text).trim())
+        return;
       notTyped();
-      if (field.current && field.current.value() !== shown) field.current.reset(shown);
+      if (field.current && field.current.value() !== shown)
+        field.current.reset(shown);
       writeText(shown, shown.length);
       pendingCaret.current = shown.length;
     };
@@ -1782,21 +2082,29 @@ function ComposerFrame({
   const commands = snapshot.commands;
   const remote = remoteComposer(snapshot);
   // Permission modes live in the access chip beside +; the + menu keeps only Plan/Build.
-  const permissionModes = (snapshot.summary?.modes?.availableModes ?? []).filter(
-    (mode) => !/(^|[-_])plan$/i.test(mode.id),
+  const permissionModes = (
+    snapshot.summary?.modes?.availableModes ?? []
+  ).filter((mode) => !/(^|[-_])plan$/i.test(mode.id));
+  const plan = snapshot.summary?.modes?.availableModes?.find((mode) =>
+    /(^|[-_])plan$/i.test(mode.id),
   );
-  const plan = snapshot.summary?.modes?.availableModes?.find((mode) => /(^|[-_])plan$/i.test(mode.id));
   const currentModeId = snapshot.summary?.modes?.currentModeId;
   const lastMode = useRef<{ sessionId?: string; mode?: string }>({});
   const modeSession = snapshot.summary?.sessionId;
   useInsertionEffect(() => {
-    if (lastMode.current.sessionId !== modeSession) lastMode.current = { sessionId: modeSession };
-    if (currentModeId && !/(^|[-_])plan$/i.test(currentModeId)) lastMode.current.mode = currentModeId;
+    if (lastMode.current.sessionId !== modeSession)
+      lastMode.current = { sessionId: modeSession };
+    if (currentModeId && !/(^|[-_])plan$/i.test(currentModeId))
+      lastMode.current.mode = currentModeId;
   });
   const planning = plan?.id === currentModeId;
   /// Plan/Build: leaving Plan returns to the session's previous mode.
   const togglePlan = (planId: string) =>
-    onMode?.(planning ? (lastMode.current.mode ?? permissionModes[0]?.id ?? planId) : planId);
+    onMode?.(
+      planning
+        ? (lastMode.current.mode ?? permissionModes[0]?.id ?? planId)
+        : planId,
+    );
   const planChoice: Choice | undefined =
     plan && onMode
       ? {
@@ -1806,21 +2114,31 @@ function ComposerFrame({
         }
       : undefined;
   // A prompt recalled with ↑ keeps its arrows for history: no / or @ menu opens in it.
-  const recallProbe = (value: string) => prompts.showing(() => field.current?.agentText(value) ?? value);
+  const recallProbe = (value: string) =>
+    prompts.showing(() => field.current?.agentText(value) ?? value);
   const facts = usePromptFacts(promptText, recallProbe);
   const recalling = facts.recalling;
   // A `/word` at the prompt's start lists every command; one after a space or line break lists
   // those the agent reads anywhere (slashCommands.ts slashMatches). Opens only on a match:
   // `/tmp` with nothing to offer is plain text.
-  const typedSlash = slash !== undefined && !facts.slashDismissed && !recalling ? slash : undefined;
+  const typedSlash =
+    slash !== undefined && !facts.slashDismissed && !recalling
+      ? slash
+      : undefined;
   const query = typedSlash?.query;
   // The `/` menu's list, as on the New Tab (slashMenuCommands): tools only after `@`, skills
   // first, A to Z. Saved prompts lead (savedPrompts.ts); the prompt colours only the chat's own.
   const listed = useMemo(() => slashMenuCommands(commands ?? []), [commands]);
   const slashOpen = typedSlash !== undefined;
   const savedPrompts = useSavedPrompts(slashOpen);
-  const menuCommands = useMemo(() => [...savedPromptCommands(savedPrompts), ...listed], [savedPrompts, listed]);
-  const matches = useMemo(() => (typedSlash ? slashMatches(menuCommands, typedSlash) : []), [menuCommands, typedSlash]);
+  const menuCommands = useMemo(
+    () => [...savedPromptCommands(savedPrompts), ...listed],
+    [savedPrompts, listed],
+  );
+  const matches = useMemo(
+    () => (typedSlash ? slashMatches(menuCommands, typedSlash) : []),
+    [menuCommands, typedSlash],
+  );
   const open = typedSlash !== undefined && matches.length > 0;
   const slashNames = useSlashNames(commands);
   // Each opening re-reads the list, so a prompt saved in another chat appears.
@@ -1842,7 +2160,8 @@ function ComposerFrame({
   // offered, so the menu always has rows.
   // Extension mention providers (`@pr`): composer/extensionMentions.ts.
   const mentionPrefixes = useExtensionMentionPrefixes();
-  const mentionTyped = !open && !recalling && !facts.mentionDismissed ? facts.mention : undefined;
+  const mentionTyped =
+    !open && !recalling && !facts.mentionDismissed ? facts.mention : undefined;
   const mentionWord = mentionTyped?.query;
   const extensionMentions = useExtensionMentions(mentionWord, mentionPrefixes);
   // Any typed word asks for files; a short one lists only an exact file name (mentionItems.ts):
@@ -1852,10 +2171,14 @@ function ComposerFrame({
   const mentionFiles = mentionResults(mentionSearch);
   // Recent @ picks are scoped to this chat's folder and machine, only where files are searched.
   const recentScope = searchFiles
-    ? recentMentionScope(snapshot.summary?.cwd, snapshot.summary?.peer ?? snapshot.summary?.host)
+    ? recentMentionScope(
+        snapshot.summary?.cwd,
+        snapshot.summary?.peer ?? snapshot.summary?.host,
+      )
     : undefined;
   const mentionProviderAsked =
-    mentionWord !== undefined && mentionAsk(mentionWord, mentionPrefixes).prefix !== undefined;
+    mentionWord !== undefined &&
+    mentionAsk(mentionWord, mentionPrefixes).prefix !== undefined;
   const mentions = useMemo(
     () =>
       mentionWord === undefined
@@ -1869,13 +2192,23 @@ function ComposerFrame({
             extension: extensionMentions,
             extensionFirst: mentionProviderAsked,
           }),
-    [mentionWord, mentionFiles, guestHarnesses, recentScope, extensionMentions, mentionProviderAsked, t],
+    [
+      mentionWord,
+      mentionFiles,
+      guestHarnesses,
+      recentScope,
+      extensionMentions,
+      mentionProviderAsked,
+      t,
+    ],
   );
   // A chat whose folder can't be searched (remote) opens the picker only on a matching row and
   // never hints at file search.
   // File results pending: asked, or about to be once typing settles.
   const mentionPending =
-    !!searchFiles && !!fileWord?.trim() && (mentionSearch.kind === "idle" || mentionSearch.kind === "searching");
+    !!searchFiles &&
+    !!fileWord?.trim() &&
+    (mentionSearch.kind === "idle" || mentionSearch.kind === "searching");
   // A short word whose lookups settled with no row opens nothing, so Return still sends. While
   // an answer is pending (exact file for `@go`, provider items for `@pr`) the picker holds Return
   // so it never sends the bare word; a specific word holds it for its files.
@@ -1886,11 +2219,19 @@ function ComposerFrame({
     (searchFiles && mentionWord !== undefined && mentionWantsFiles(mentionWord))
       ? mentionTyped
       : undefined;
-  const mentionSelected = mentionSelection(mentions, mentionActive, mentionPending, mentionProviderAsked);
+  const mentionSelected = mentionSelection(
+    mentions,
+    mentionActive,
+    mentionPending,
+    mentionProviderAsked,
+  );
   useEffect(() => setMentionActive(undefined), [mentionWord]);
   // The `:` emoji list (composer/useEmojiCompletion.tsx), shared with New Tab; off while the `/`
   // or `@` list, a recalled prompt or shell mode has the keys.
-  const emoji = useEmojiCompletion({ field, off: open || Boolean(mentionTyped) || recalling || shell });
+  const emoji = useEmojiCompletion({
+    field,
+    off: open || Boolean(mentionTyped) || recalling || shell,
+  });
   useInsertionEffect(() => {
     emojiNow.current = emoji;
   });
@@ -1946,46 +2287,74 @@ function ComposerFrame({
     if (!value.trim() && sessionId) onTyping?.("", sessionId);
   };
   const notePicked = (command: SlashCommand) => {
-    if (command.name.length > 1 && command.name.startsWith("$")) pickedSkills.current.add(shownName(command));
+    if (command.name.length > 1 && command.name.startsWith("$"))
+      pickedSkills.current.add(shownName(command));
   };
   /// A recalled prompt replaces the draft: its skills become the draft's picks, old ones gone.
   const notePickedIn = (sent: string) => {
     pickedSkills.current = pickedSkillsOf(sent, commands);
   };
   // Last-picked commands (any chat) for the + menu's recent rows; re-read as + opens.
-  const [recentCommandNames, setRecentCommandNames] = useState(loadRecentCommandNames);
+  const [recentCommandNames, setRecentCommandNames] = useState(
+    loadRecentCommandNames,
+  );
   /// A saved prompt writes its text over the `/word`, variables filled (savedPrompts.ts
   /// fillPrompt); the first remaining variable is selected.
   const pickSaved = (command: SlashCommand) => {
     const body = command.body ?? "";
-    const filled = fillPrompt(body, { cwd: snapshot.summary?.cwd, branch: snapshot.summary?.branch });
+    const filled = fillPrompt(body, {
+      cwd: snapshot.summary?.cwd,
+      branch: snapshot.summary?.branch,
+    });
     const plain = field.current?.text();
     if (plain && typedSlash) {
       const start = Math.max(0, plain.selectionStart - typedSlash.length);
       const end = wordEnd(plain.value, plain.selectionStart);
-      const value = plain.value.slice(0, start) + filled.text + plain.value.slice(end);
-      const [from, to] = filled.open ?? [filled.text.length, filled.text.length];
+      const value =
+        plain.value.slice(0, start) + filled.text + plain.value.slice(end);
+      const [from, to] = filled.open ?? [
+        filled.text.length,
+        filled.text.length,
+      ];
       field.current?.writeText(value, start + from, start + to);
-      focusRoute(field.current, "person", "a saved prompt was picked: the composer");
+      focusRoute(
+        field.current,
+        "person",
+        "a saved prompt was picked: the composer",
+      );
       return;
     }
     const next = filled.text;
     pendingCaret.current = next.length;
     edit(next, next.length);
-    focusRoute(field.current, "person", "a saved prompt was picked: the composer");
+    focusRoute(
+      field.current,
+      "person",
+      "a saved prompt was picked: the composer",
+    );
   };
   const pick = (command: SlashCommand) => {
     if (command.source === "saved") return pickSaved(command);
     // A row that writes its own text (built-in tool, extension command) is not recallable: the +
     // menu's recents write `/name`, losing what it writes.
-    if (!insertsText(command)) setRecentCommandNames(rememberRecentCommand(command.name));
+    if (!insertsText(command))
+      setRecentCommandNames(rememberRecentCommand(command.name));
     notePicked(command);
     // In place over the typed `/word`, surrounding text kept; the field reports the edit.
-    if (field.current?.insertCommand(shownName(command), insertsText(command) ? command.insert : undefined)) {
+    if (
+      field.current?.insertCommand(
+        shownName(command),
+        insertsText(command) ? command.insert : undefined,
+      )
+    ) {
       field.current.focus();
       return;
     }
-    const next = applyCommand(promptRef.current.text, promptRef.current.caret, command);
+    const next = applyCommand(
+      promptRef.current.text,
+      promptRef.current.caret,
+      command,
+    );
     pendingCaret.current = next.caret;
     edit(next.text, next.caret);
     field.current?.focus();
@@ -2007,12 +2376,18 @@ function ComposerFrame({
   };
   /// `text` without tokens of attachments neither staged nor being read.
   const withoutDeadTokens = (text: string) => {
-    const dead = inlineTokenSpans(text, (id) => attachmentId(id)).filter((span) => !span.known);
-    return dead.reduceRight((rest, span) => rest.slice(0, span.from) + rest.slice(span.to), text);
+    const dead = inlineTokenSpans(text, (id) => attachmentId(id)).filter(
+      (span) => !span.known,
+    );
+    return dead.reduceRight(
+      (rest, span) => rest.slice(0, span.from) + rest.slice(span.to),
+      text,
+    );
   };
   /// An attachment id, staged or being read: its token in the text is a place, not words.
   const attachmentId = (id: string) =>
-    attachmentsRef.current.some((chip) => chip.id === id) || pendingRef.current.some((chip) => chip.id === id);
+    attachmentsRef.current.some((chip) => chip.id === id) ||
+    pendingRef.current.some((chip) => chip.id === id);
   /// The person's words: the draft minus attachment places, for reading a command.
   const typedWords = () => withoutInlineTokens(unwrapped(), attachmentId);
   /// Writes the picked chat, folder or file over the `@word` being typed.
@@ -2022,13 +2397,25 @@ function ComposerFrame({
     // Written over the `@word` in place on its line as one undo step, plus one space (the text's
     // own if one follows); the editor escapes markdown formatting.
     const { shown } = mentionInsert(item);
-    if (!field.current?.replaceBeforeCaret(1 + mentionAt.query.length, shown.trimEnd(), true)) return;
+    if (
+      !field.current?.replaceBeforeCaret(
+        1 + mentionAt.query.length,
+        shown.trimEnd(),
+        true,
+      )
+    )
+      return;
     field.current.focus();
   };
   const resumeSend = <T,>(run: () => T): T => runResumed(sendResuming, run);
   /// `kept`: the gesture an earlier hold of this send bound (`useSendWhenAttached`). `route`
   /// "side": the draft goes as `/side`'s prompt to a side chat forked from this one.
-  const send = (force: boolean, steer = false, kept?: SendGesture, route?: "side"): boolean => {
+  const send = (
+    force: boolean,
+    steer = false,
+    kept?: SendGesture,
+    route?: "side",
+  ): boolean => {
     // A send waiting for its images' originals is replaced by this one: whatever this one does, the earlier never goes on its own.
     holdForOriginals(false, () => undefined);
     // acpmux refuses this chat on this connection (remoteEditing.ts): keep the draft.
@@ -2037,23 +2424,37 @@ function ComposerFrame({
     if (cloudStarting) {
       // "Just go": Return queues the words with the start (no files: those wait for the chat).
       const queued = withoutDeadTokens(unwrapped()).trim();
-      if (!onCloudStartQueue || !queued || attachments.length > 0 || !onCloudStartQueue(queued)) return false;
+      if (
+        !onCloudStartQueue ||
+        !queued ||
+        attachments.length > 0 ||
+        !onCloudStartQueue(queued)
+      )
+        return false;
       edit("", 0);
       sentAt.current = Date.now();
       return true;
     }
     // The folder's trust question is open: the prompt stays.
-    if (authBlock || authBlocked || blockSend || (blocked?.reason && !force)) return false;
+    if (authBlock || authBlocked || blockSend || (blocked?.reason && !force))
+      return false;
     // The host has not taken the last prompt yet: Enter sends no copy, and the composer says so.
     if (sending.current) {
       setAttachError(t("composer.stillSending"));
       return false;
     }
     // A running dictation ends first, keeping its words, and this send goes once they are in the prompt (dictation.ts finish).
-    if (dictation && isActive(dictation.state) && !shell && !dictationEnded.current) {
+    if (
+      dictation &&
+      isActive(dictation.state) &&
+      !shell &&
+      !dictationEnded.current
+    ) {
       dictation.finish(() => {
         // The session is over even if this render has not heard yet.
-        holdFlag(dictationEnded, true, () => resumeSend(() => submitNow.current(force, steer, kept, route)));
+        holdFlag(dictationEnded, true, () =>
+          resumeSend(() => submitNow.current(force, steer, kept, route)),
+        );
       });
       return true;
     }
@@ -2063,7 +2464,10 @@ function ComposerFrame({
     // Held before anything binds the gesture (a hold for files, a side chat): the draft stays.
     if (
       sendsPrompt(draftText) &&
-      holdsSend?.(sentWords(draftText, attachments), sendResuming.current || submitResumed())
+      holdsSend?.(
+        sentWords(draftText, attachments),
+        sendResuming.current || submitResumed(),
+      )
     )
       return false;
     // Attachments placed in the text go at their places (attachments.ts placeInline); a chip still being read is not one yet.
@@ -2084,16 +2488,32 @@ function ComposerFrame({
       slash !== undefined &&
       (composerCommand(words, snapshot.summary?.harness) !== undefined ||
         // A row that writes its own text (a tool's `@` word, an extension's) is never sent as `/name`.
-        (commands ?? []).some((command) => command.name === slash && !insertsText(command)));
+        (commands ?? []).some(
+          (command) => command.name === slash && !insertsText(command),
+        ));
     let placed = isCommand
-      ? { text: words, attachments: attachments.map(({ inline: _, ...attachment }) => attachment) }
+      ? {
+          text: words,
+          attachments: attachments.map(
+            ({ inline: _, ...attachment }) => attachment,
+          ),
+        }
       : inText;
     let prompt = placed.text;
-    const command = composerCommand(prompt, snapshot.summary?.harness, attachments.length);
+    const command = composerCommand(
+      prompt,
+      snapshot.summary?.harness,
+      attachments.length,
+    );
     // Send in side chat: the draft as written is `/side`'s prompt, through the command's own path.
     const side = route === "side" ? SIDE_COMMAND : undefined;
-    let owned = side ?? (command?.kind === "cmux" ? command.command : undefined);
-    const ownedArgs = side ? prompt : command?.kind === "cmux" ? command.args : undefined;
+    let owned =
+      side ?? (command?.kind === "cmux" ? command.command : undefined);
+    const ownedArgs = side
+      ? prompt
+      : command?.kind === "cmux"
+        ? command.args
+        : undefined;
     // A bare `/plan` is the + menu's Plan/Build toggle: leaving Plan returns to the remembered mode.
     if (owned?.action === "plan" && !ownedArgs?.trim() && plan && onMode) {
       togglePlan(plan.id);
@@ -2105,11 +2525,16 @@ function ComposerFrame({
     }
     if (owned) {
       // A side question carries text only; staged files stay for the main turn. A file still being read counts too: /btw must not cancel it.
-      if (owned.action === "btw" && (attachments.length > 0 || pending.length > 0)) return false;
+      if (
+        owned.action === "btw" &&
+        (attachments.length > 0 || pending.length > 0)
+      )
+        return false;
       // `/side`'s prompt takes staged files to its side chat (#40066): it waits for a file still being read and for the originals a too-large prompt goes with.
       const sideFiles = owned.action === "side";
       if (sideFiles) {
-        const again = (gesture?: SendGesture) => resumeSend(() => submitNow.current(force, steer, gesture, route));
+        const again = (gesture?: SendGesture) =>
+          resumeSend(() => submitNow.current(force, steer, gesture, route));
         // Bound to no chat: one bound to this chat would not let its prompt go to the side chat.
         const bindSide = () => onBindSideGesture?.();
         if (holdForAttachments(again, kept, bindSide)) return false;
@@ -2165,7 +2590,8 @@ function ComposerFrame({
         if (accepted instanceof Promise) {
           // The draft as the command took it, minus the places of reads it cancels: their nodes leave the text later (inlineAttachments.tsx), which is no user edit.
           const dropped = new Set(pending.map((item) => item.id));
-          const asTaken = (value: string) => withoutInlineTokens(value, (id) => dropped.has(id));
+          const asTaken = (value: string) =>
+            withoutInlineTokens(value, (id) => dropped.has(id));
           const written = asTaken(field.current?.value() ?? "");
           holdForAttachments.cancel();
           // Accepted commands consume staged files before their async work starts, so a pending read cannot leak into the next prompt.
@@ -2173,7 +2599,9 @@ function ComposerFrame({
           const went = new Set(attachments.map((attachment) => attachment.id));
           const consume = () => {
             box.current?.sent(went);
-            setAttachments((current) => current.filter((attachment) => !went.has(attachment.id)));
+            setAttachments((current) =>
+              current.filter((attachment) => !went.has(attachment.id)),
+            );
           };
           // `/side`'s files go with its prompt: a side chat that did not open leaves them here.
           if (!sideFiles) consume();
@@ -2184,13 +2612,18 @@ function ComposerFrame({
             () => {
               markSending(false);
               if (sideFiles) consume();
-              if (asTaken(field.current?.value() ?? "") === written) edit("", 0);
+              if (asTaken(field.current?.value() ?? "") === written)
+                edit("", 0);
               sentAt.current = Date.now();
             },
             (reason: unknown) => {
               markSending(false);
               // A command may refuse with its own sentence (`/cd` to a non-folder).
-              setAttachError(reason instanceof CmuxCommandRefused ? reason.message : t("composer.cmuxUnavailable"));
+              setAttachError(
+                reason instanceof CmuxCommandRefused
+                  ? reason.message
+                  : t("composer.cmuxUnavailable"),
+              );
             },
           );
           return true;
@@ -2204,7 +2637,9 @@ function ComposerFrame({
         // By id: a chip patched after it went (its original's path arriving) is still the one sent.
         const went = new Set(attachments.map((attachment) => attachment.id));
         box.current?.sent(went);
-        setAttachments((current) => current.filter((attachment) => !went.has(attachment.id)));
+        setAttachments((current) =>
+          current.filter((attachment) => !went.has(attachment.id)),
+        );
         setAttachError(undefined);
         plusDraft.current = undefined;
         edit("", 0);
@@ -2217,7 +2652,10 @@ function ComposerFrame({
       !command && !side && attachments.length === 0 && pending.length === 0
         ? localCommand(prompt, snapshot.summary?.harness)
         : undefined;
-    if (local && (local.action.kind === "commands" || onLocalCommand?.(local))) {
+    if (
+      local &&
+      (local.action.kind === "commands" || onLocalCommand?.(local))
+    ) {
       setAttachError(undefined);
       plusDraft.current = undefined;
       // `/help`: the `/` menu, every command with what it does.
@@ -2237,7 +2675,8 @@ function ComposerFrame({
       if (ahead) {
         const went = new Set(ahead.map((chip) => chip.id));
         placed = placeInline(typedText.trim(), [...attachments, ...ahead], {
-          dropped: (id) => !went.has(id) && pending.some((chip) => chip.id === id),
+          dropped: (id) =>
+            !went.has(id) && pending.some((chip) => chip.id === id),
         });
         prompt = placed.text;
         holdForAttachments.cancel();
@@ -2245,12 +2684,25 @@ function ComposerFrame({
       }
     }
     // A file still being read for the prompt (an image's preview): the prompt waits for its chip.
-    if (!wentAhead && holdForAttachments((gesture) => resumeSend(() => submitNow.current(force, steer, gesture)), kept))
+    if (
+      !wentAhead &&
+      holdForAttachments(
+        (gesture) => resumeSend(() => submitNow.current(force, steer, gesture)),
+        kept,
+      )
+    )
       return false;
     // Too large for one message until originals still uploading are saved: it waits.
     if (
       holdForOriginals(
-        awaitsOriginals(prompt, placed.attachments, (id) => originalUploads.has(id), {}, undefined, needsOriginal),
+        awaitsOriginals(
+          prompt,
+          placed.attachments,
+          (id) => originalUploads.has(id),
+          {},
+          undefined,
+          needsOriginal,
+        ),
         (gesture) => resumeSend(() => submitNow.current(force, steer, gesture)),
         kept,
       )
@@ -2264,15 +2716,19 @@ function ComposerFrame({
       plusDraft.current = undefined;
       return false;
     }
-    const fromSend = document.activeElement?.classList.contains("acpmux-send") ?? false;
+    const fromSend =
+      document.activeElement?.classList.contains("acpmux-send") ?? false;
     // The key that sent it is spent: the composer's writes after the send are not typing.
     notTyped();
     flushTyped();
     unsentDraft.current?.flush();
     // Each paste still as pasted goes as a pasted block, not typed words (composer/pasteMarks.ts); a slash command's text stays the command.
-    const marked = isCommand ? placed : markPastes(placed, box.current?.pastes() ?? []);
+    const marked = isCommand
+      ? placed
+      : markPastes(placed, box.current?.pastes() ?? []);
     const sentDoneWhen = outcomeAskEnabled && !isCommand ? doneWhen : undefined;
-    if (sentDoneWhen !== undefined) marked.text = withOutcomeAsk(marked.text, sentDoneWhen);
+    if (sentDoneWhen !== undefined)
+      marked.text = withOutcomeAsk(marked.text, sentDoneWhen);
     const sent = marked.attachments;
     // What the composer draws of the prompt as it goes becomes the sent message from the latest row (conversation/sendMorph.ts).
     noteSendOrigins(sent, composerBox.current);
@@ -2280,12 +2736,22 @@ function ComposerFrame({
     const following = transcriptFollowing?.() ?? true;
     const tucks = sendTucks({
       following,
-      ridesToLatest: shouldScrollToBottomAfterSend(scrollToBottomOnSend, following),
+      ridesToLatest: shouldScrollToBottomAfterSend(
+        scrollToBottomOnSend,
+        following,
+      ),
     });
     // Its copy is the prompt as sent: a later send clears a composer that may hold the next draft.
-    const tuck = tucks ? tuckContent(composerBox.current, marked.text) : undefined;
+    const tuck = tucks
+      ? tuckContent(composerBox.current, marked.text)
+      : undefined;
     // `/customize …` goes as the ask it stands for (customizeCommand.ts).
-    const taken = onSend(customizeMessage(marked.text) ?? marked.text, sent, steer, kept);
+    const taken = onSend(
+      customizeMessage(marked.text) ?? marked.text,
+      sent,
+      steer,
+      kept,
+    );
     if (taken === false || taken instanceof Promise) keepSendOrigins();
     if (taken === false) return false;
     const written = field.current?.value() ?? "";
@@ -2293,12 +2759,15 @@ function ComposerFrame({
       if (tuck) tuckSent(composerBox.current, tuck);
       const went = new Set(sent.map((attachment) => attachment.id));
       box.current?.sent(went);
-      setAttachments((current) => current.filter((attachment) => !went.has(attachment.id)));
+      setAttachments((current) =>
+        current.filter((attachment) => !went.has(attachment.id)),
+      );
       setAttachError(undefined);
       plusDraft.current = undefined;
       if (field.current && rest) field.current.type(rest);
       else edit(rest, rest.length);
-      if (sentDoneWhen !== undefined && doneWhenRef.current === sentDoneWhen) setDoneWhen("");
+      if (sentDoneWhen !== undefined && doneWhenRef.current === sentDoneWhen)
+        setDoneWhen("");
       // The sent text is no draft any more: a read still on its way never brings it back.
       noteDraftSent(persistedSession.current);
       sentAt.current = Date.now();
@@ -2324,7 +2793,13 @@ function ComposerFrame({
         markSending(false);
         // What was typed while the host took the prompt stays.
         const now = field.current?.value() ?? written;
-        clear(now === written ? "" : now.startsWith(written) ? now.slice(written.length).trimStart() : now);
+        clear(
+          now === written
+            ? ""
+            : now.startsWith(written)
+              ? now.slice(written.length).trimStart()
+              : now,
+        );
       },
       () => {
         markSending(false);
@@ -2361,7 +2836,9 @@ function ComposerFrame({
     // At the editor's own caret, on whatever line (one undo step).
     const typed = field.current?.textBeforeCaret();
     if (typed !== undefined && field.current) {
-      const typedShown = (!typed || /\s$/.test(typed) ? "@" : " @") + (mentioned ? `${mentioned} ` : "");
+      const typedShown =
+        (!typed || /\s$/.test(typed) ? "@" : " @") +
+        (mentioned ? `${mentioned} ` : "");
       plusDraft.current = undefined;
       if (field.current.replaceBeforeCaret(0, typedShown, false)) {
         field.current.focus();
@@ -2384,7 +2861,9 @@ function ComposerFrame({
     if (composing.current) return;
     const text = promptRef.current.text;
     const first = /^\/(\S*)/.exec(text)?.[1];
-    const named = first !== undefined && (commands ?? []).some((command) => command.name.startsWith(first));
+    const named =
+      first !== undefined &&
+      (commands ?? []).some((command) => command.name.startsWith(first));
     const next = named ? text : text ? `/ ${text}` : "/";
     plusDraft.current = { written: next, original: text, shown: false };
     pendingCaret.current = 1;
@@ -2415,11 +2894,20 @@ function ComposerFrame({
     if (!command || !onShell) return;
     const run = onShell(command);
     if (!run) return;
-    setAttachments((current) => cappedShellChips([...current, shellAttachment(run)]));
+    setAttachments((current) =>
+      cappedShellChips([...current, shellAttachment(run)]),
+    );
     showPrompt();
   };
   const interrupt = (event: KeyboardEvent | React.KeyboardEvent) => {
-    if (event.key !== "c" || !event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false;
+    if (
+      event.key !== "c" ||
+      !event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      event.shiftKey
+    )
+      return false;
     if (!onShellInterrupt?.()) return false;
     event.preventDefault();
     return true;
@@ -2427,7 +2915,8 @@ function ComposerFrame({
   const shellKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (interrupt(event)) return;
-    const plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
+    const plain =
+      !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
     if (event.key === "Enter" && plain) {
       event.preventDefault();
       runShell();
@@ -2457,9 +2946,15 @@ function ComposerFrame({
   useEffect(() => {
     const stopFromAction = (event: Event) => {
       const detail =
-        event instanceof CustomEvent && event.detail && typeof event.detail === "object" ? event.detail : undefined;
+        event instanceof CustomEvent &&
+        event.detail &&
+        typeof event.detail === "object"
+          ? event.detail
+          : undefined;
       const requestedSessionId =
-        detail && "sessionId" in detail && typeof detail.sessionId === "string" ? detail.sessionId : undefined;
+        detail && "sessionId" in detail && typeof detail.sessionId === "string"
+          ? detail.sessionId
+          : undefined;
       stopTurnFromAction(
         { sessionId: actionSessionId, isWorking: actionWorking },
         requestedSessionId,
@@ -2468,7 +2963,8 @@ function ComposerFrame({
       );
     };
     window.addEventListener("cmux-acpmux-stopTurn", stopFromAction);
-    return () => window.removeEventListener("cmux-acpmux-stopTurn", stopFromAction);
+    return () =>
+      window.removeEventListener("cmux-acpmux-stopTurn", stopFromAction);
   }, [actionSessionId, actionWorking, stopTurn]);
 
   // Stop was sent and the turn has not ended: Stop turns and says so.
@@ -2488,7 +2984,9 @@ function ComposerFrame({
   const running = !shell && (snapshot.isWorking || holding || handingOver);
   // Whether the slot draws Stop: `running` with hysteresis (composer/turnPresence.ts, the Rust model's copy). A turn shorter than the dwell draws none, an end keeps it a moment, and no frame shows or hides it for less than the hold.
   // Only drawing reads it; Esc, resume and labels read `running`. SendSlot owns it, so timer wakes draw the slot alone and a turn's start and end draw the composer once each (#51225).
-  const hasDraft = Boolean(!facts.empty || attachments.length || pending.length);
+  const hasDraft = Boolean(
+    !facts.empty || attachments.length || pending.length,
+  );
   useEffect(() => onFilled?.(hasDraft), [hasDraft, onFilled]);
   // Esc stops the turn on a double press (escapeStop.ts). The Quick Composer's page-level Esc hides its panel, so only the pane counts an Esc reaching the page.
   const escapeStop = useEscapeStop({
@@ -2498,13 +2996,22 @@ function ComposerFrame({
     onStop: stopTurn,
   });
   // While a turn runs, what is sent waits behind it, so the empty prompt says so.
-  const queues = !shell && snapshot.isWorking && remote.canSend && !blockSend && !blocked?.reason;
+  const queues =
+    !shell &&
+    snapshot.isWorking &&
+    remote.canSend &&
+    !blockSend &&
+    !blocked?.reason;
   // An agent that steers takes Return into the running turn at its current step's end; ⌘Return queues for after the turn (Claude's keys, Leo 2026-10-20). Attachments go along, so staged files alone can steer. An agent that cannot steer queues on both keys.
   // The agent's own slash commands always queue (cliOnlyCommands.ts): they run as their own turn, never a steer.
   const steers =
     queues &&
     snapshot.summary?.steering === true &&
-    !commandWaitsForTurn(facts.command ?? "", snapshot.summary?.harness, commands);
+    !commandWaitsForTurn(
+      facts.command ?? "",
+      snapshot.summary?.harness,
+      commands,
+    );
   const returnSteers = steers && (!facts.empty || attachments.length > 0);
   // Queueing off (ChatGPT's and Codex's "Turn off queueing", queueing.ts): ⌘Return and Send steer too. An agent that cannot steer still runs it after the turn.
   const steersAlways = steers && !queueing;
@@ -2513,7 +3020,11 @@ function ComposerFrame({
     !shell &&
     !snapshot.isWorking &&
     snapshot.summary?.steering === true &&
-    !commandWaitsForTurn(facts.command ?? "", snapshot.summary?.harness, commands);
+    !commandWaitsForTurn(
+      facts.command ?? "",
+      snapshot.summary?.harness,
+      commands,
+    );
   // Settings' Follow-Up Messages (agentPane.followUpMode, followUpMode.ts): "queue" swaps the keys, so Return and Send hold for after the turn and ⌘Return steers.
   const followUp = { returnSteers, steersAlways, steersUnseen };
   const returnHolds = returnQueues(followUpMode, followUp);
@@ -2533,13 +3044,16 @@ function ComposerFrame({
   // A side session's idle prompt reads "Reply in this session…" (`placeholder` prop); mid-turn and Esc hints win, as they say what a key does now. Otherwise `agentPane.composerPlaceholder` (empty by default) replaces cmux's idle text.
   const idlePlaceholder = placeholder || composerPlaceholder;
   const placeholderText =
-    idlePlaceholder && placeholderKey === COMPOSER_LABELS.placeholder ? idlePlaceholder : t(placeholderKey);
+    idlePlaceholder && placeholderKey === COMPOSER_LABELS.placeholder
+      ? idlePlaceholder
+      : t(placeholderKey);
   // An idle new chat suggests the open PR another chat in this checkout made, Tab to take it (promptSuggestion.ts; Leo 2026-10-18). It never sends: Tab writes, Return sends.
   const cwd = snapshot.summary?.cwd;
   const branch = snapshot.summary?.branch;
   // The chat folder's own PR, which the App reads with gh for the header chip: no session summary reports a PR yet, so this is the live source.
   const headerPullRequest = useHeaderState().pullRequest;
-  const headerHere = headerCwd === undefined || folder(headerCwd) === folder(cwd);
+  const headerHere =
+    headerCwd === undefined || folder(headerCwd) === folder(cwd);
   const livePullRequest = useMemo<LivePullRequest | undefined>(
     () =>
       headerPullRequest && headerHere
@@ -2596,16 +3110,29 @@ function ComposerFrame({
     !blocked?.reason
       ? snapshot.promptSuggestion
       : undefined;
-  const agentSuggestionKey = agentSuggestion && `${snapshot.sessionId ?? ""}|agent|${agentSuggestion.seq}`;
+  const agentSuggestionKey =
+    agentSuggestion &&
+    `${snapshot.sessionId ?? ""}|agent|${agentSuggestion.seq}`;
   const draftShown = !facts.blank || attachments.length > 0;
   // Typing (or an existing draft) spends the suggestion; emptying the field does not bring it back. Set during render so the hiding keystroke never lets Tab take it.
-  const [agentSuggestionSpent, setAgentSuggestionSpent] = useState<string | undefined>();
-  if (agentSuggestionKey && draftShown && agentSuggestionSpent !== agentSuggestionKey)
+  const [agentSuggestionSpent, setAgentSuggestionSpent] = useState<
+    string | undefined
+  >();
+  if (
+    agentSuggestionKey &&
+    draftShown &&
+    agentSuggestionSpent !== agentSuggestionKey
+  )
     setAgentSuggestionSpent(agentSuggestionKey);
-  const suggestionKey = suggestion ? `${snapshot.sessionId ?? ""}|${cwd}|${suggestion.number}` : agentSuggestionKey;
+  const suggestionKey = suggestion
+    ? `${snapshot.sessionId ?? ""}|${cwd}|${suggestion.number}`
+    : agentSuggestionKey;
   // Exactly empty, as the field draws its placeholder: a typed space hides the suggestion, so Tab must not take it.
   const suggestionOpen =
-    !dictating && suggestionKey !== suggestionDismissed && suggestionKey !== agentSuggestionSpent && !draftShown;
+    !dictating &&
+    suggestionKey !== suggestionDismissed &&
+    suggestionKey !== agentSuggestionSpent &&
+    !draftShown;
   const suggested =
     suggestion && suggestionOpen
       ? t(
@@ -2634,7 +3161,11 @@ function ComposerFrame({
   const startingPlaceholder =
     !cloudStarting || startQueues || startLook === "dimmed"
       ? undefined
-      : t(startLook === "status" ? "composer.cloudStartingStatus" : "composer.cloudStartingPlaceholder");
+      : t(
+          startLook === "status"
+            ? "composer.cloudStartingStatus"
+            : "composer.cloudStartingPlaceholder",
+        );
   const startHoldsSend = cloudStarting && !shell && !startQueues;
   // Dock edge lifts for the chat prompt only, not the shell; the form's mark waits for its ref on first commit.
   useLayoutEffect(() => {
@@ -2645,7 +3176,8 @@ function ComposerFrame({
   }, [shell, onFocusEdge]);
   // Focus leaving closes the menu and undoes what + wrote.
   const blur = (event: React.FocusEvent<HTMLFormElement>) => {
-    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+    if (event.currentTarget.contains(event.relatedTarget as Node | null))
+      return;
     flushTyped();
     unsentDraft.current?.flush();
     const unrendered = plusDraft.current?.shown === false;
@@ -2659,7 +3191,10 @@ function ComposerFrame({
   };
   // Prompt context menu, as a text field's (POLISH.md): edit items, Select All, Attach Files…, Insert Mention. Cut/Copy need a selection, Undo/Redo a history, read on open.
   const [fieldSelected, setFieldSelected] = useState(false);
-  const [fieldHistory, setFieldHistory] = useState({ undo: false, redo: false });
+  const [fieldHistory, setFieldHistory] = useState({
+    undo: false,
+    redo: false,
+  });
   const noteSelection = () => {
     const shellInput = shellField.current;
     if (shell && shellInput) {
@@ -2670,7 +3205,13 @@ function ComposerFrame({
     }
     const selection = window.getSelection();
     const element = field.current?.element();
-    setFieldSelected(Boolean(selection && !selection.isCollapsed && element?.contains(selection.anchorNode)));
+    setFieldSelected(
+      Boolean(
+        selection &&
+        !selection.isCollapsed &&
+        element?.contains(selection.anchorNode),
+      ),
+    );
     setFieldHistory(field.current?.history() ?? { undo: false, redo: false });
   };
   const runField = (command: "undo" | "redo" | "selectAll") => {
@@ -2685,7 +3226,8 @@ function ComposerFrame({
     field.current?.[command]();
   };
   /// Focuses the visible prompt: the shell line in shell mode (Markdown field hidden).
-  const focusPrompt = () => (shell ? shellField.current : field.current)?.focus();
+  const focusPrompt = () =>
+    (shell ? shellField.current : field.current)?.focus();
   const runEdit = (command: ComposerEditCommand) => {
     focusPrompt();
     if (command === "pasteAsPlainText") box.current?.plainPaste();
@@ -2729,7 +3271,11 @@ function ComposerFrame({
       disabled: !onEdit,
       onSelect: () => runEdit("pasteAsPlainText"),
     },
-    { id: "selectAll", label: t(COMPOSER_LABELS.selectAll), onSelect: () => runField("selectAll") },
+    {
+      id: "selectAll",
+      label: t(COMPOSER_LABELS.selectAll),
+      onSelect: () => runField("selectAll"),
+    },
     {
       id: "attach",
       label: t(COMPOSER_LABELS.attachFiles),
@@ -2766,10 +3312,14 @@ function ComposerFrame({
     queued: ownQueue(snapshot.queue).length > 0,
     stackAbove,
     // The relaunch copy drew the slot: the live composer keeps it, so the swap moves nothing.
-    restored: locationSlot.session === undefined && !locationVisible && restoredStripSlot(locationKey),
+    restored:
+      locationSlot.session === undefined &&
+      !locationVisible &&
+      restoredStripSlot(locationKey),
   });
   // Slot as last rendered, kept until its session changes (new object every render).
-  if (stripNow.slot.session !== locationSlot.session) setLocationSlot(stripNow.slot);
+  if (stripNow.slot.session !== locationSlot.session)
+    setLocationSlot(stripNow.slot);
   const keepLocationSlot = stripNow.keep;
   // Page's route to its acpmux, for the machine chip name (chatMachine.ts); ComposerContext keys lists on that name, not this object.
   const route = chatPlace(snapshot);
@@ -2800,9 +3350,13 @@ function ComposerFrame({
       sessions={snapshot.sessions}
       peers={snapshot.peers}
       {...(snapshot.peerKinds ? { peerKinds: snapshot.peerKinds } : {})}
-      {...(snapshot.peerConnected ? { peerConnected: snapshot.peerConnected } : {})}
+      {...(snapshot.peerConnected
+        ? { peerConnected: snapshot.peerConnected }
+        : {})}
       {...(snapshot.peerStates ? { peerStates: snapshot.peerStates } : {})}
-      {...(snapshot.peerResources ? { peerResources: snapshot.peerResources } : {})}
+      {...(snapshot.peerResources
+        ? { peerResources: snapshot.peerResources }
+        : {})}
       {...(snapshot.peerGroups ? { peerGroups: snapshot.peerGroups } : {})}
       {...(snapshot.peerLinks ? { peerLinks: snapshot.peerLinks } : {})}
       {...(onRefreshMachines ? { onRefreshMachines } : {})}
@@ -2831,7 +3385,11 @@ function ComposerFrame({
   // Stop, while a turn runs and the prompt is empty, in the one send slot (sendControl). Once sent it turns until the turn ends so a press (or Esc) visibly takes (Leo 2026-10-21:
   // "IDK IF IM ACTUALLY STOPPING YOU"); pressing again re-sends Stop.
   const stopLabel = t(
-    stopping ? COMPOSER_LABELS.stopping : escapeStop.armed ? COMPOSER_LABELS.escapeAgainToStop : COMPOSER_LABELS.stop,
+    stopping
+      ? COMPOSER_LABELS.stopping
+      : escapeStop.armed
+        ? COMPOSER_LABELS.escapeAgainToStop
+        : COMPOSER_LABELS.stop,
   );
   // What the send slot drew last, so Send/Stop morph only on a real change, not first draw or chat switch (composer/SendSlotGlyph.tsx). Quick Composer can show both, so it draws at once.
   const morphMemory = onOpenInWindow ? undefined : slotMemory;
@@ -2863,7 +3421,8 @@ function ComposerFrame({
       </button>
     ) : null;
   // Attachment-only drafts still get Send, never Stop alone. While dictating the slot is Send, draft or not (as Claude and ChatGPT): it ends the session and sends.
-  const listening = !shell && dictation !== undefined && isActive(dictation.state);
+  const listening =
+    !shell && dictation !== undefined && isActive(dictation.state);
   const canResume = canResumeFromComposer(snapshot, {
     offered: onResume !== undefined,
     blank: facts.blank,
@@ -2873,20 +3432,34 @@ function ComposerFrame({
     running,
     readOnly,
     blocked: Boolean(
-      authBlock || authBlocked || blockSend || blocked?.reason || startHoldsSend || switching || sendingShown,
+      authBlock ||
+      authBlocked ||
+      blockSend ||
+      blocked?.reason ||
+      startHoldsSend ||
+      switching ||
+      sendingShown,
     ),
     dictating: dictating || listening,
   });
-  const resuming = resumePending !== undefined && resumePending.sessionId === sessionId;
+  const resuming =
+    resumePending !== undefined && resumePending.sessionId === sessionId;
   const runResume = useCallback(
     (eligible: boolean): boolean => {
-      if (!eligible || !onResume || (resumeInFlight.current && resumeInFlight.current.sessionId === sessionId))
+      if (
+        !eligible ||
+        !onResume ||
+        (resumeInFlight.current &&
+          resumeInFlight.current.sessionId === sessionId)
+      )
         return false;
       const attempt = { sessionId };
       sentAt.current = Date.now();
       resumeInFlight.current = attempt;
       setResumePending(attempt);
-      const stillHere = () => resumeInFlight.current === attempt && swapState.current.sessionId === attempt.sessionId;
+      const stillHere = () =>
+        resumeInFlight.current === attempt &&
+        swapState.current.sessionId === attempt.sessionId;
       void resumeOrFail(onResume, () => {
         if (stillHere()) setAttachError(t("notice.resumeFailed"));
       }).finally(() => {
@@ -2904,14 +3477,31 @@ function ComposerFrame({
     ? []
     : sendMenuChoices({
         // Send refused for now (trust, sign-in, held send): no other way goes either.
-        draft: hasDraft && !(authBlock || authBlocked || blockSend || blocked?.reason || startHoldsSend),
-        sendSteers: returnSteers && !steersAlways && !returnHolds && !onOpenInWindow,
+        draft:
+          hasDraft &&
+          !(
+            authBlock ||
+            authBlocked ||
+            blockSend ||
+            blocked?.reason ||
+            startHoldsSend
+          ),
+        sendSteers:
+          returnSteers && !steersAlways && !returnHolds && !onOpenInWindow,
         side: Boolean(sendsToSide) && remote.canSend && !onOpenInWindow,
       });
   const chooseSend = (choice: SendChoice) => {
     if (choice === "side") send(false, false, undefined, "side");
     // Queue for later is ⌘Return; Send is the button's own send.
-    else send(false, followUpSteers(choice === "queue" ? "menuQueue" : "return", followUpMode, followUp));
+    else
+      send(
+        false,
+        followUpSteers(
+          choice === "queue" ? "menuQueue" : "return",
+          followUpMode,
+          followUp,
+        ),
+      );
   };
   // Declared after every value they read: the React Compiler refuses a closure that reads one declared
   // below it.
@@ -2923,7 +3513,9 @@ function ComposerFrame({
     return send(false, followUpSteers("return", followUpMode, followUp));
   };
   // Enter sends unless it picks a command (slashCommands.ts returnPicks): with the list shown it takes the highlighted row, unless the typed word is that row's full name with no arguments (Return runs it) or a `$word` the arrows did not choose. Esc closes the list.
-  const returnSends = () => !open || !returnPicks(matches[selected], query ?? "", arrowed, typedSlash?.mark);
+  const returnSends = () =>
+    !open ||
+    !returnPicks(matches[selected], query ?? "", arrowed, typedSlash?.mark);
   const sendOnReturn = (event: { preventDefault(): void }) => {
     if (!returnSteers || returnHolds) return submit(event);
     event.preventDefault();
@@ -2932,7 +3524,10 @@ function ComposerFrame({
   // A Return passed on by an input method or Dictation (keyCode 229) reaches no key handler and the browser inserts a paragraph (Leo's dictated prompt, d5829ff). Return never adds a line here (Shift-Return does): it sends or picks the menu command.
   const returnInput = () => {
     if (shell) return;
-    if (mentionAt) return mentions[mentionSelected] ? pickMention(mentions[mentionSelected]) : undefined;
+    if (mentionAt)
+      return mentions[mentionSelected]
+        ? pickMention(mentions[mentionSelected])
+        : undefined;
     if (emoji.pickSelected()) return;
     if (returnSends()) return void sendOnReturn({ preventDefault() {} });
     if (matches.length > 0) pick(matches[selected].command);
@@ -2951,12 +3546,18 @@ function ComposerFrame({
         event.preventDefault();
         event.stopPropagation();
         if (result.undo) field.current.undo();
-        else if (result.caret !== undefined) field.current.writeText(result.value ?? value, result.caret, result.caret);
+        else if (result.caret !== undefined)
+          field.current.writeText(
+            result.value ?? value,
+            result.caret,
+            result.caret,
+          );
         return;
       }
     }
     if (interrupt(event)) return;
-    const plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
+    const plain =
+      !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
     // ⌃S stashes the draft; on an empty prompt it restores the newest stash.
     if (isStashKey(event) && !shell) {
       event.preventDefault();
@@ -2965,7 +3566,11 @@ function ComposerFrame({
     }
     // Tab takes the suggested prompt into the field; next Tab moves focus. Esc dismisses it for this chat (and still does its usual job). Neither sends.
     // The agent's suggestion also takes Right-arrow, as Claude Code does: the field is empty, so the caret is at its end.
-    if (suggested && plain && (event.key === "Tab" || (agentSuggestion && event.key === "ArrowRight"))) {
+    if (
+      suggested &&
+      plain &&
+      (event.key === "Tab" || (agentSuggestion && event.key === "ArrowRight"))
+    ) {
       event.preventDefault();
       if (agentSuggested) onSuggestionTaken?.();
       if (field.current) field.current.type(suggested);
@@ -2974,7 +3579,8 @@ function ComposerFrame({
       }
       return;
     }
-    if (suggested && plain && event.key === "Escape") setSuggestionDismissed(suggestionKey);
+    if (suggested && plain && event.key === "Escape")
+      setSuggestionDismissed(suggestionKey);
     // During a turn ⌘Return queues the prompt, Return steers; Follow-Up Messages = Queue swaps them. Nothing sent from the composer stops the turn: only Stop and Esc (Leo 2026-10-20). Quick Composer keeps its own ⌘Return and Esc, below.
     const quick = Boolean(onOpenInWindow);
     const commandReturn = sendChoiceForKey(event) === "queue" && !quick;
@@ -3005,20 +3611,34 @@ function ComposerFrame({
         promptRef.current.dismiss("mention");
         return;
       }
-      const control = event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+      const control =
+        event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
       const step =
-        (event.key === "ArrowDown" && plain) || (control && (event.key === "n" || event.key === "j"))
+        (event.key === "ArrowDown" && plain) ||
+        (control && (event.key === "n" || event.key === "j"))
           ? 1
-          : (event.key === "ArrowUp" && plain) || (control && (event.key === "p" || event.key === "k"))
+          : (event.key === "ArrowUp" && plain) ||
+              (control && (event.key === "p" || event.key === "k"))
             ? -1
             : 0;
       if (step && mentions.length > 0) {
         event.preventDefault();
-        const next = mentionSelected < 0 ? (step > 0 ? 0 : mentions.length - 1) : mentionSelected + step;
-        setMentionActive(mentions[(next + mentions.length) % mentions.length]!.key);
+        const next =
+          mentionSelected < 0
+            ? step > 0
+              ? 0
+              : mentions.length - 1
+            : mentionSelected + step;
+        setMentionActive(
+          mentions[(next + mentions.length) % mentions.length]!.key,
+        );
         return;
       }
-      if ((event.key === "Enter" || event.key === "Tab") && plain && mentions[mentionSelected]) {
+      if (
+        (event.key === "Enter" || event.key === "Tab") &&
+        plain &&
+        mentions[mentionSelected]
+      ) {
         event.preventDefault();
         pickMention(mentions[mentionSelected]);
         return;
@@ -3032,7 +3652,13 @@ function ComposerFrame({
     // The emoji menu owns arrows (and Ctrl-N/P/J/K), Return, Tab (highlighted row) and Esc.
     if (emoji.keyDown(event)) return;
     // ↑ on an empty prompt goes to the queue's last prompt (keys in ComposerQueue.tsx).
-    if (event.key === "ArrowUp" && plain && !open && !text.trim() && ownQueue(snapshot.queue).length) {
+    if (
+      event.key === "ArrowUp" &&
+      plain &&
+      !open &&
+      !text.trim() &&
+      ownQueue(snapshot.queue).length
+    ) {
       // The list draws at the form's top, over the strip (ComposerQueue.tsx).
       const chat = form.current?.closest(".acpmux-main") ?? form.current;
       // A long queue's fold ("N more queued") sits under its rows, so ↑ reaches it first.
@@ -3047,7 +3673,12 @@ function ComposerFrame({
       }
     }
     // ↑/↓ on an empty (or recalled) prompt step through the chat's prompts. In a multi-line recalled prompt they move the caret first, recalling from its first (↑) or last (↓) line.
-    if ((event.key === "ArrowUp" || event.key === "ArrowDown") && plain && !open && !shell) {
+    if (
+      (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+      plain &&
+      !open &&
+      !shell
+    ) {
       const up = event.key === "ArrowUp";
       const lines = recalling ? field.current?.text() : undefined;
       const edge =
@@ -3055,7 +3686,9 @@ function ComposerFrame({
         (up
           ? !lines.value.slice(0, lines.selectionStart).includes("\n")
           : !lines.value.slice(lines.selectionEnd).includes("\n"));
-      const recalled = edge ? prompts.step(up ? -1 : 1, field.current?.agentText(text) ?? text) : undefined;
+      const recalled = edge
+        ? prompts.step(up ? -1 : 1, field.current?.agentText(text) ?? text)
+        : undefined;
       if (recalled !== undefined) {
         event.preventDefault();
         if (recalled === null) return;
@@ -3067,7 +3700,14 @@ function ComposerFrame({
     }
     // Esc stops a running turn like Stop, with or without a draft (draft stays; Send takes Stop's slot when typed). By default the second of two presses stops (escapeStop.ts); the first arms Stop: same glyph, accent, named
     // "Press Esc again to stop". Menus, pickers and the @ list take Esc above.
-    if (event.key === "Escape" && plain && !open && running && !stopping && !quick) {
+    if (
+      event.key === "Escape" &&
+      plain &&
+      !open &&
+      running &&
+      !stopping &&
+      !quick
+    ) {
       event.preventDefault();
       // Holding Esc is one press: auto-repeat is not the second.
       escapeStop.press(event.repeat);
@@ -3076,7 +3716,8 @@ function ComposerFrame({
     // Esc with nothing to stop releases the keyboard, as Claude desktop: caret goes, a printed key or click restores it (composerFocus.ts). Menus and pickers took theirs above.
     if (event.key === "Escape" && plain && !open && !quick) {
       const focused = document.activeElement;
-      if (focused instanceof HTMLElement && form.current?.contains(focused)) focused.blur();
+      if (focused instanceof HTMLElement && form.current?.contains(focused))
+        focused.blur();
       return;
     }
     // ⌘Return sends whatever is typed, even over an open command menu, then opens the window.
@@ -3091,18 +3732,34 @@ function ComposerFrame({
       event.preventDefault();
       const typed = typedWords().trim() !== "";
       const sendAndOpen = (gesture?: SendGesture) => {
-        const sent = submitNow.current(false, followUpSteers("quickOpen", followUpMode, followUp), gesture);
+        const sent = submitNow.current(
+          false,
+          followUpSteers("quickOpen", followUpMode, followUp),
+          gesture,
+        );
         // A prompt the host refused stays in the composer, and the chat stays here.
         if (typed && !sent) return;
         openInWindow.current?.(sent);
       };
       // Owned commands (esp. /import) open their picker at once, even while a screenshot is still being read. Ordinary prompts keep Return's attachment wait.
       const owned =
-        composerCommand(typedWords().trim(), snapshot.summary?.harness, attachments.length)?.kind === "cmux";
+        composerCommand(
+          typedWords().trim(),
+          snapshot.summary?.harness,
+          attachments.length,
+        )?.kind === "cmux";
       // Held for Computer Use on this key press, before a file wait reserves its gesture (CMUX-682).
       const quickDraft = withoutDeadTokens(unwrapped());
-      if (sendsPrompt(quickDraft) && holdsSend?.(sentWords(quickDraft, attachments))) return;
-      if (!owned && holdForAttachments((gesture) => resumeSend(() => sendAndOpen(gesture)))) return;
+      if (
+        sendsPrompt(quickDraft) &&
+        holdsSend?.(sentWords(quickDraft, attachments))
+      )
+        return;
+      if (
+        !owned &&
+        holdForAttachments((gesture) => resumeSend(() => sendAndOpen(gesture)))
+      )
+        return;
       sendAndOpen();
       return;
     }
@@ -3125,8 +3782,13 @@ function ComposerFrame({
       return;
     }
     if (matches.length === 0) return;
-    const control = event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp" || (control && (event.key === "j" || event.key === "k"))) {
+    const control =
+      event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+    if (
+      event.key === "ArrowDown" ||
+      event.key === "ArrowUp" ||
+      (control && (event.key === "j" || event.key === "k"))
+    ) {
       event.preventDefault();
       const step = event.key === "ArrowDown" || event.key === "j" ? 1 : -1;
       setActive((selected + step + matches.length) % matches.length);
@@ -3145,7 +3807,14 @@ function ComposerFrame({
       // The `:` closing a known `:code:` writes its emoji (composer/useEmojiCompletion.tsx).
       if (emoji.beforeInput(data, state)) return true;
       // `!` first: shell mode in place; a pasted `!cmd` keeps what follows. Not while a Cloud start is out: the started chat has no shell yet and only prompt text reaches it, so `!` stays text.
-      if (!onShell || cloudStarting || state.composing || !state.empty || !data.startsWith("!")) return false;
+      if (
+        !onShell ||
+        cloudStarting ||
+        state.composing ||
+        !state.empty ||
+        !data.startsWith("!")
+      )
+        return false;
       enterShell(data.slice(1));
       return true;
     };
@@ -3153,9 +3822,12 @@ function ComposerFrame({
     promptChange.current = (value, at) => {
       const typing = performance.now() - typedAt.current < TYPED_WINDOW_MS;
       // The person's key: draft writes and typing presence wait (`flushTyped`). Not while a Cloud start is out: the host may open its chat any moment, seeded with what it holds.
-      editWhileTyping(typingChange, typing && !cloudStarting, () => edit(value, at, true));
+      editWhileTyping(typingChange, typing && !cloudStarting, () =>
+        edit(value, at, true),
+      );
       if (!typing) return;
-      if (hydratedSession.current !== sessionId) editedBeforeHydration.current = true;
+      if (hydratedSession.current !== sessionId)
+        editedBeforeHydration.current = true;
       // Kept past this mount: a returning composer keeps the person's text over acpmux's.
       noteDraftEdited(sessionId);
       // One change per key: the field's later normalizing is not another.
@@ -3196,7 +3868,12 @@ function ComposerFrame({
       disabled={resuming}
       onClick={() => runResume(canResume)}
     >
-      <SendSlotGlyph glyph="play" state="queued" memory={morphMemory} scope={sessionId} />
+      <SendSlotGlyph
+        glyph="play"
+        state="queued"
+        memory={morphMemory}
+        scope={sessionId}
+      />
     </button>
   ) : remote.canSend && (!emptyQuietSlot || buttonsVisible) ? (
     // One send control in both looks (Leo 2026-10-31: "THE F***ING TWO SEND
@@ -3209,7 +3886,14 @@ function ComposerFrame({
         type="submit"
         disabled={
           emptyQuietSlot ||
-          (Boolean(authBlock || authBlocked || blockSend || blocked?.reason || startHoldsSend) && !shell)
+          (Boolean(
+            authBlock ||
+            authBlocked ||
+            blockSend ||
+            blocked?.reason ||
+            startHoldsSend,
+          ) &&
+            !shell)
         }
         className={`acpmux-send${(shell ? shellText.trim() : !blockSend && !blocked?.reason && !startHoldsSend && hasDraft) ? " acpmux-send-ready" : ""}`}
         aria-label={shell ? t("composer.shellRun") : t(COMPOSER_LABELS.send)}
@@ -3242,7 +3926,13 @@ function ComposerFrame({
         <SendSlotGlyph
           glyph={quietActions && !shell ? "return" : "arrow"}
           // Slot state (composer/sendSlotTransitions.ts): draft to send, send not yet taken by host, or nothing.
-          state={hasDraft || listening ? "send-ready" : sendingShown ? "sending" : "idle"}
+          state={
+            hasDraft || listening
+              ? "send-ready"
+              : sendingShown
+                ? "sending"
+                : "idle"
+          }
           memory={morphMemory}
           scope={sessionId}
         />
@@ -3252,7 +3942,10 @@ function ComposerFrame({
   // Quick Composer's Esc hides its panel, so it cannot stop a turn: with a draft it keeps Stop beside its one Send (never two sends).
   const sendControlFor = (stopPresence: StopPresence) => {
     const stopButton = stopButtonFor(stopPresence);
-    const sendOrStop = stopButton && facts.empty && !hasDraft && !listening ? stopButton : sendOrResume;
+    const sendOrStop =
+      stopButton && facts.empty && !hasDraft && !listening
+        ? stopButton
+        : sendOrResume;
     return onOpenInWindow && stopButton && hasDraft && sendOrStop ? (
       <>
         {stopButton}
@@ -3264,14 +3957,20 @@ function ComposerFrame({
   };
   // The slot's one reserved cell: Stop comes and goes without moving the row, fading out when nothing replaces it (composer/SendSlotGlyph.tsx SendSlot).
   const slot = (
-    <SendSlot memory={morphMemory} scope={sessionId} running={running} sentAt={lastSent}>
+    <SendSlot
+      memory={morphMemory}
+      scope={sessionId}
+      running={running}
+      sentAt={lastSent}
+    >
       {sendControlFor}
     </SendSlot>
   );
   // The + menu rows, same array until their inputs change. ComposerFrame is uncompiled by the React Compiler, so an inline array was new per keystroke and redrew the menu.
   const plusCanCapture = Boolean(capture && allowImages);
   const plusCanRecord = Boolean(capture && canRecord);
-  const plusCanChooseProject = locationVisible && Boolean(projectChoices || onBrowseProject);
+  const plusCanChooseProject =
+    locationVisible && Boolean(projectChoices || onBrowseProject);
   const plusPlanId = planChoice && plan ? plan.id : undefined;
   const plusPlanName = planChoice?.name;
   const plusSearchesFiles = Boolean(searchFiles);
@@ -3286,7 +3985,13 @@ function ComposerFrame({
         canRecord: plusCanRecord,
         canChooseProject: plusCanChooseProject,
         ...(plusPlanId !== undefined && plusPlanName !== undefined
-          ? { planMode: { id: plusPlanId, name: plusPlanName, description: t("picker.planHint") } }
+          ? {
+              planMode: {
+                id: plusPlanId,
+                name: plusPlanName,
+                description: t("picker.planHint"),
+              },
+            }
           : {}),
       }).filter((entry) => {
         if (entry.id === "files.search") return plusSearchesFiles;
@@ -3307,12 +4012,18 @@ function ComposerFrame({
     ],
   );
   // Why a failed turn paused the queue: the paused note names it (queuePause.ts).
-  const pauseReason = snapshot.summary?.queuePaused === true ? queuePauseReason(snapshot.rows) : undefined;
+  const pauseReason =
+    snapshot.summary?.queuePaused === true
+      ? queuePauseReason(snapshot.rows)
+      : undefined;
   // The status dot says a paused queue, reason and Resume (RFD 0128): the queue's note stays out.
-  const pauseSaid = snapshot.summary?.queuePaused === true && dotSaysQueuePaused(snapshot);
+  const pauseSaid =
+    snapshot.summary?.queuePaused === true && dotSaysQueuePaused(snapshot);
   // The dot's Resume is the paused note's (the queue's first held prompt), there whenever the note's was; with no queued prompt, the composer's own Resume.
   const resumeQueue =
-    snapshot.summary?.queuePaused === true && onQueueChange && snapshot.queue.length > 0
+    snapshot.summary?.queuePaused === true &&
+    onQueueChange &&
+    snapshot.queue.length > 0
       ? () => resumePausedQueue(snapshot.queue, onQueueChange)
       : canResume && !resuming
         ? () => runResume(canResume)
@@ -3356,12 +4067,18 @@ function ComposerFrame({
         </p>
       )}
       {!remote.note && authBlock && !authChecking && (
-        <p className="acpmux-composer-remote-note acpmux-composer-trust-note" role="alert">
+        <p
+          className="acpmux-composer-remote-note acpmux-composer-trust-note"
+          role="alert"
+        >
           {authBlock}
         </p>
       )}
       {!remote.note && !authBlock && blocked?.reason && !blocked.shownAbove && (
-        <p className="acpmux-composer-remote-note acpmux-composer-trust-note" role="note">
+        <p
+          className="acpmux-composer-remote-note acpmux-composer-trust-note"
+          role="note"
+        >
           {t(blocked.reason)}
         </p>
       )}
@@ -3388,7 +4105,9 @@ function ComposerFrame({
         chat={snapshot.summary?.sessionId || sessionId}
         queue={snapshot.queue}
         paused={snapshot.summary?.queuePaused === true}
-        {...(snapshot.summary?.rateLimitedUntil ? { heldUntil: snapshot.summary.rateLimitedUntil } : {})}
+        {...(snapshot.summary?.rateLimitedUntil
+          ? { heldUntil: snapshot.summary.rateLimitedUntil }
+          : {})}
         {...(pauseReason ? { pauseReason } : {})}
         pauseSaid={pauseSaid}
         t={t}
@@ -3404,11 +4123,18 @@ function ComposerFrame({
       />
       {context}
       {dropHost && (
-        <DropOverlay state={drop} onLanded={dropLanded} container={dropHost} landingTarget={landingTarget} />
+        <DropOverlay
+          state={drop}
+          onLanded={dropLanded}
+          container={dropHost}
+          landingTarget={landingTarget}
+        />
       )}
       {outcomeAskEnabled && !shell && (
         <div className="acpmux-outcome-ask" data-outcome-ask="on">
-          <label htmlFor={outcomeFieldId}>{t("composer.outcomeAskLabel")}</label>
+          <label htmlFor={outcomeFieldId}>
+            {t("composer.outcomeAskLabel")}
+          </label>
           <textarea
             id={outcomeFieldId}
             rows={1}
@@ -3439,18 +4165,28 @@ function ComposerFrame({
           // (test/composer-clears-after-send-compiled.test.tsx).
           value: facts.text,
           selectionKey: sessionId,
-          placeholder: dictating ? t("dictation.listening") : (startingPlaceholder ?? suggested ?? placeholderText),
+          placeholder: dictating
+            ? t("dictation.listening")
+            : (startingPlaceholder ?? suggested ?? placeholderText),
           placeholderKey:
-            suggested && !dictating && !startingPlaceholder && (!agentSuggested || suggestionLook === "keycap")
+            suggested &&
+            !dictating &&
+            !startingPlaceholder &&
+            (!agentSuggested || suggestionLook === "keycap")
               ? t(COMPOSER_LABELS.suggestionKey)
               : undefined,
           attributes: {
-            "aria-description": suggested ? `${suggested}. ${t(COMPOSER_LABELS.suggestionHint)}` : undefined,
+            "aria-description": suggested
+              ? `${suggested}. ${t(COMPOSER_LABELS.suggestionHint)}`
+              : undefined,
             role: "combobox",
             // A relay's prompt is named by where it goes ("Message <subagent>").
-            "aria-label": relayed && placeholder ? placeholder : t(COMPOSER_LABELS.prompt),
+            "aria-label":
+              relayed && placeholder ? placeholder : t(COMPOSER_LABELS.prompt),
             "aria-multiline": "true",
-            "aria-expanded": String(open || Boolean(mentionAt) || Boolean(emojiAt)),
+            "aria-expanded": String(
+              open || Boolean(mentionAt) || Boolean(emojiAt),
+            ),
             "aria-controls": open
               ? "acpmux-slash-menu"
               : mentionAt
@@ -3473,7 +4209,8 @@ function ComposerFrame({
             autocorrect: listShown ? "off" : undefined,
             writingsuggestions: listShown ? "false" : undefined,
             // Attached or still-reading files count as a draft: an ask's keys leave it alone (composerTyped.ts).
-            "data-draft-attachments": attachments.length + pending.length > 0 ? "" : undefined,
+            "data-draft-attachments":
+              attachments.length + pending.length > 0 ? "" : undefined,
             [WEB_SWAP_KEPT_TEXT]: "",
           },
           onBeforeInput: stablePromptCallbacks.onBeforeInput,
@@ -3495,9 +4232,15 @@ function ComposerFrame({
         attachmentsRef={attachmentsRef}
         // A held send is the status dot's to show when mounted (ComposerStatusDot.tsx).
         attachError={
-          attachError ?? (heldForHost && !statusDotMounts(snapshot) ? t("composer.sendingWhenReady") : undefined)
+          attachError ??
+          (heldForHost && !statusDotMounts(snapshot)
+            ? t("composer.sendingWhenReady")
+            : undefined)
         }
-        codex={snapshot.summary?.family === "codex" || snapshot.summary?.harness === "codex"}
+        codex={
+          snapshot.summary?.family === "codex" ||
+          snapshot.summary?.harness === "codex"
+        }
         onRemoveAttachment={(id) => {
           setAttachments((current) => current.filter((item) => item.id !== id));
           field.current?.focus();
@@ -3558,7 +4301,11 @@ function ComposerFrame({
                 if (file)
                   void Promise.resolve()
                     .then(() => onImportFile?.(file))
-                    .catch((error: unknown) => setAttachError(error instanceof Error ? error.message : String(error)));
+                    .catch((error: unknown) =>
+                      setAttachError(
+                        error instanceof Error ? error.message : String(error),
+                      ),
+                    );
               }}
             />
             {/* Anchored to the field, like the picker menus, so a queue above it never pushes the menu up.
@@ -3573,7 +4320,11 @@ function ComposerFrame({
                   }}
                   onClose={() => {
                     setHelpOpen(false);
-                    focusRoute(field.current, "person", "/help closed: the composer");
+                    focusRoute(
+                      field.current,
+                      "person",
+                      "/help closed: the composer",
+                    );
                   }}
                 />
               </ComposerListLayer>
@@ -3634,22 +4385,31 @@ function ComposerFrame({
                 planning={planning}
                 entries={plusEntries}
                 onCommand={(action, modeId) => {
-                  if (action === "composer.attachFiles") chooser.current?.click();
+                  if (action === "composer.attachFiles")
+                    chooser.current?.click();
                   else if (CAPTURE_MODES[action]) {
                     void capture?.(CAPTURE_MODES[action])
                       .then(async (shot) => {
                         // Over the image cap goes as a paste does: preview plus original saved to the chat; send waits
                         // for the original (the preview is reduced). Never refused for size.
-                        const over = Boolean(shot && shot.size > MAX_IMAGE_BYTES);
+                        const over = Boolean(
+                          shot && shot.size > MAX_IMAGE_BYTES,
+                        );
                         if (shot) await attach([shot], over, undefined, over);
                       })
                       .finally(() => {
                         const focused = document.activeElement;
-                        if (!focused || focused === document.body || form.current?.contains(focused))
+                        if (
+                          !focused ||
+                          focused === document.body ||
+                          form.current?.contains(focused)
+                        )
                           field.current?.focus();
                       });
-                  } else if (action === "composer.chooseProject") openPicker("Location");
-                  else if (action === "composer.planMode" && modeId) togglePlan(modeId);
+                  } else if (action === "composer.chooseProject")
+                    openPicker("Location");
+                  else if (action === "composer.planMode" && modeId)
+                    togglePlan(modeId);
                   else if (action === "composer.mention") mention();
                   else if (action === "searchFiles") openFileSearch();
                   else if (action === "composer.commands") openCommands();
@@ -3665,8 +4425,18 @@ function ComposerFrame({
           <PromptFocusProvider focus={focusPrompt}>
             <Chips snapshot={snapshot} />
             {/* The branch, in the row that stays at the bottom as the draft grows (ComposerBranch). */}
-            {locationVisible && snapshot.summary?.branch && <ComposerBranch branch={snapshot.summary.branch} />}
-            <StashedChip drafts={stashed} onRestore={unstash} chat={stashChat} />
+            {locationVisible && snapshot.summary?.branch && (
+              <ComposerBranch branch={snapshot.summary.branch} />
+            )}
+            <StashedChip
+              drafts={stashed}
+              onRestore={unstash}
+              chat={stashChat}
+            />
+            {/* A started chat's Local, Cloud, Auto control (PlaceChip, App.tsx placeControl): the location
+                strip that drew it goes at the first send (locationRow.ts), so the chat keeps its AutoCloud
+                on/off here. Leo 2026-11-30: "we need to be able to toggle a chat on and off of autocloud". */}
+            {!locationVisible && placeControl}
             <ComposerStatusFoot
               snapshot={snapshot}
               link={machineLink}
@@ -3701,8 +4471,11 @@ function ComposerFrame({
                   ? {
                       plan: {
                         limits:
-                          typeof snapshot.summary?.usageLimits === "object" ? snapshot.summary.usageLimits : undefined,
-                        family: snapshot.summary?.family ?? snapshot.summary?.harness,
+                          typeof snapshot.summary?.usageLimits === "object"
+                            ? snapshot.summary.usageLimits
+                            : undefined,
+                        family:
+                          snapshot.summary?.family ?? snapshot.summary?.harness,
                       },
                     }
                   : {})}
@@ -3712,7 +4485,9 @@ function ComposerFrame({
         }
         actionsLead={
           <>
-            {dictation && <DictationStrip dictation={dictation} shown={!!listening} />}
+            {dictation && (
+              <DictationStrip dictation={dictation} shown={!!listening} />
+            )}
             {quietActions && slot}
           </>
         }
