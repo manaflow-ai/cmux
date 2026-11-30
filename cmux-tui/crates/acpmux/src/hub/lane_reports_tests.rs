@@ -934,3 +934,17 @@ async fn a_lane_still_waiting_on_its_own_work_wakes_its_idle_parent_once_at_the_
         hub.kill(s, true).await.unwrap();
     }
 }
+
+#[test]
+fn a_report_of_one_sentence_says_it_once() {
+    let once = Report { reply: "I'll wait for both background tasks.".into(), ..report(2, &[]) };
+    assert_eq!(once.text(), "[lane] I'll wait for both background tasks. · turn 2, idle");
+    let more = Report {
+        reply: "Fixed the crash. The retry now waits for the socket.".into(),
+        ..report(4, &[])
+    };
+    assert_eq!(
+        more.text(),
+        "[lane] Fixed the crash. · turn 4, idle\nFixed the crash. The retry now waits for the socket."
+    );
+}

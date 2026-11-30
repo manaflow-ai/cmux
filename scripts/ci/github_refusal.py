@@ -29,6 +29,14 @@ def refusal(body: bytes, headers) -> str:
     return "; ".join([f"message={message!r}", *seen])
 
 
+def gh_reason(stderr: str) -> str:
+    """What `gh api` printed when GitHub refused: its message line (gh puts GitHub's message and "(HTTP N)" on
+    stderr), else the tail."""
+    lines = [line.strip() for line in (stderr or "").splitlines() if line.strip()]
+    said = [line for line in lines if "HTTP " in line or line.startswith("gh:")]
+    return " ".join(said or lines)[-500:]
+
+
 def describe(error: BaseException) -> str:
     """An exception from a REST read, with GitHub's reason when it is an HTTP refusal."""
     if isinstance(error, urllib.error.HTTPError):

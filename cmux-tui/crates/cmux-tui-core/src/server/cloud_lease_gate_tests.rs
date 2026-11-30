@@ -30,10 +30,10 @@ fn daemon() -> (Arc<Mux>, u64, u64, Arc<FakeBackend>) {
     assert!(
         mux.install_cloud_conversations(CloudConversations::with_options(backend.clone(), options))
     );
-    let app = mux.control_clients.register(ClientTransport::Unix, writer());
+    let app = mux.control_clients().register(ClientTransport::Unix, writer());
     set_role_for_test(&mux, app, "main");
     set_verified_app_for_test(&mux, app, true);
-    let plain = mux.control_clients.register(ClientTransport::Unix, writer());
+    let plain = mux.control_clients().register(ClientTransport::Unix, writer());
     (mux, app, plain, backend)
 }
 
@@ -192,7 +192,7 @@ fn assert_environment_forbidden(reply: &Value, what: &str) {
 fn cloud_environment_refuses_a_websocket_or_remote_connection_before_sending_anything() {
     let (mux, _, _, backend) = daemon();
     for transport in [ClientTransport::WebSocket, ClientTransport::Remote] {
-        let page = mux.control_clients.register(transport, writer());
+        let page = mux.control_clients().register(transport, writer());
         assert_environment_forbidden(
             &reply(&mux, page, environment("list", json!({}))),
             "environment read",
@@ -410,7 +410,7 @@ fn cloud_environment_create_posts_only_the_platform_create_fields() {
         assert_eq!(reply(&mux, app, request)["ok"], false);
     }
     assert_eq!(backend.posted().len(), 1, "a refused create sends nothing");
-    let page = mux.control_clients.register(ClientTransport::WebSocket, writer());
+    let page = mux.control_clients().register(ClientTransport::WebSocket, writer());
     assert_environment_forbidden(
         &reply(&mux, page, environment("create", json!({"environment":{"name":"x"}}))),
         "environment create",
@@ -512,7 +512,7 @@ fn vault_env_refuses_bad_requests_and_pages_before_sending_anything() {
         assert!(!answer.to_string().contains("xxxx"));
     }
     for transport in [ClientTransport::WebSocket, ClientTransport::Remote] {
-        let page = mux.control_clients.register(transport, writer());
+        let page = mux.control_clients().register(transport, writer());
         assert_environment_forbidden(&reply(&mux, page, vault("list", json!({}))), "vault read");
     }
     assert!(backend.got().is_empty());
