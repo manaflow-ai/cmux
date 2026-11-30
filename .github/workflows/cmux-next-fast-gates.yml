@@ -116,6 +116,8 @@ jobs:
       locks: ${{ steps.compile-route.outputs.locks }}
       # and its Swift route: compile-swift-tests reads the build fleet's test-target compile for the landing verdict.
       swift: ${{ steps.compile-route.outputs.swift }}
+      # and its TypeScript route: compile-ts typechecks these workspaces on the merge.
+      ts_workspaces: ${{ steps.compile-route.outputs.ts_workspaces }}
       # A receipt step that failed (its status post included) or ran past its bound counts as no receipt: the gates
       # run, and post writes the status.
       receipt_valid: ${{ steps.receipt-verify.outcome == 'success' && steps.receipt-post.outcome != 'failure' && steps.receipt-verify.outputs.valid || '' }}
@@ -873,6 +875,8 @@ jobs:
       rust: ${{ steps.route.outputs.rust }}
       swift_test_packages: ${{ steps.route.outputs.swift_test_packages }}
       locks: ${{ steps.route.outputs.locks }}
+      # The TypeScript workspaces the change reaches (cmux_next_fast_gates.py TS_WORKSPACES), comma-separated.
+      ts_workspaces: ${{ steps.route.outputs.ts_workspaces }}
     steps:
       - name: Checkout the merge ref
         if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -908,7 +912,7 @@ jobs:
         timeout-minutes: 1
         run: |
           set -euo pipefail
-          swift=false rust=false locks=false tests=""
+          swift=false rust=false locks=false tests="" ts=""
           if base="$(git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null && git rev-parse HEAD^1)"; then
             changed="$(git diff --no-renames --name-only "$base" HEAD)"
             # The app the build fleet's Debug compile builds is CmuxNext and the macOS packages it links.
@@ -927,11 +931,13 @@ jobs:
               echo "::warning title=compile route::compile_test_plan.py failed; compiling CmuxNext's test targets"
               tests=CmuxNext
             fi
+            # The TypeScript workspaces no other pull request job typechecks (cmux_next_fast_gates.py ts_route).
+            ts="$(python3 -I scripts/ci/cmux_next_fast_gates.py compile-route --changed "$RUNNER_TEMP/changed.txt" | sed -n 's/^ts_workspaces=//p')"
           else
             echo "no merge commit (the head conflicts with its base): nothing to route"
           fi
-          echo "swift=$swift rust=$rust locks=$locks swift_test_packages=${tests:-}"
-          { echo "swift=$swift"; echo "rust=$rust"; echo "locks=$locks"; echo "swift_test_packages=${tests:-}"; } >> "$GITHUB_OUTPUT"
+          echo "swift=$swift rust=$rust locks=$locks swift_test_packages=${tests:-} ts_workspaces=${ts:-}"
+          { echo "swift=$swift"; echo "rust=$rust"; echo "locks=$locks"; echo "swift_test_packages=${tests:-}"; echo "ts_workspaces=${ts:-}"; } >> "$GITHUB_OUTPUT"
 
   # The checks job's whole-tree guards on the merge (scripts/ci/fast_gate_static_checks.py): cmux-next.yml's checks job
   # runs on a feat-cmux-next pull request only with full-ci, so these first ran after the merge (base tier run

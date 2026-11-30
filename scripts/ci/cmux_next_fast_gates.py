@@ -1013,8 +1013,13 @@ def ts_check(args: argparse.Namespace) -> int:
         made = subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", str(worktree), args.base],
                               capture_output=True, text=True, check=False)
         if made.returncode == 0:
-            with ThreadPoolExecutor(max_workers=min(4, len(red))) as pool:
-                based = dict(zip(red, pool.map(lambda n: ts_typecheck(worktree, n), red)))
+            try:
+                with ThreadPoolExecutor(max_workers=min(4, len(red))) as pool:
+                    based = dict(zip(red, pool.map(lambda n: ts_typecheck(worktree, n), red)))
+            finally:
+                # A pool runner keeps its checkout: the base tree (and its installs) goes with this run.
+                subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(worktree)],
+                               capture_output=True, check=False)
         else:
             log(f"ts check: no base worktree at {args.base}: {made.stderr.strip()}")
     rows, failed = [], []
