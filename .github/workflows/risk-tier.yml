@@ -372,7 +372,10 @@ jobs:
       # included), so this step creates them only when adding one fails: creating all four on every
       # run spent four GITHUB_TOKEN calls on 422s. The read goes on the App's budget; writes stay on
       # GITHUB_TOKEN, whose label events start no workflow (this one would re-grade itself otherwise).
+      # It runs only on a graded head: the grade step is continue-on-error, so a failed or ungraded grade
+      # leaves the label empty, and the loop below would then strip every risk:low/normal/high label.
       - name: Set the risk label
+        if: steps.grade.outputs.label != ''
         continue-on-error: true
         env:
           READ_TOKEN: ${{ (steps.glaeda-token-bot.outputs.token || steps.glaeda-token.outputs.token) }}
