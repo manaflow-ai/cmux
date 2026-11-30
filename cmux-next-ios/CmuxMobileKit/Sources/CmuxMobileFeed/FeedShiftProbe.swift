@@ -255,6 +255,7 @@ final class FeedShiftProbe {
 
     /// Diag: the last scroll callbacks and frame edges, kept with each shifted frame.
     private var motion: [String] = []
+    private var dragDumps = 0
     private func motionLine(_ line: String) {
         motion.append(String(format: "%.3f ", CACurrentMediaTime() - startedAt) + line)
         if motion.count > 24 { motion.removeFirst(motion.count - 24) }
@@ -267,10 +268,11 @@ final class FeedShiftProbe {
         let height = scrollView.contentSize.height
         do {
             let pan = scrollView.panGestureRecognizer
-            motionLine(String(format: "scroll %+.1f to %.1f %@%@%@ pan %ld tr %.1f size %+.1f",
+            let touchY = pan.numberOfTouches > 0 ? pan.location(in: scrollView.window).y : .nan
+            motionLine(String(format: "scroll %+.1f to %.1f %@%@%@ pan %ld tr %.1f touch %.1f size %+.1f",
                               offset - lastOffset, offset, scrollView.isTracking ? "tracking" : scrollView.isDecelerating ? "decel" : "rest",
                               isCorrecting ? " correcting" : "", inTableLayout ? " layout" : "", pan.state.rawValue,
-                              pan.translation(in: scrollView).y, height - lastContentHeight))
+                              pan.translation(in: scrollView).y, touchY, height - lastContentHeight))
         }
         defer {
             lastOffset = offset
@@ -299,6 +301,12 @@ final class FeedShiftProbe {
             // A move under the finger that its travel does not explain: who set the offset, and the pan's
             // state then (offsetSet skips the drag, so a shifted drag frame had no stack: 6647838b).
             if abs(move - part) > 0.5 {
+                // The callbacks before it, once per drag move like this (capped with the shifted frames' stacks).
+                if dragDumps < 6 {
+                    dragDumps += 1
+                    frameStacks.append(String(format: "%.2f DRAG-UNEXPLAINED move %+.1f finger %+.1f", CACurrentMediaTime() - startedAt, move, part))
+                    for line in motion { frameStacks.append("  motion " + line) }
+                }
                 let pan = scrollView.panGestureRecognizer
                 capture("drag", String(format: "drag offset %+.1f (finger %+.1f) to %.1f pan %ld translation %.1f was %@ touches %ld decel %@ dragging %@",
                                        move, part, offset, pan.state.rawValue, translation,
