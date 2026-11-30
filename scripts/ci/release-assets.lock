@@ -12,7 +12,7 @@ https://github.com/getsentry/sentry-cli/releases/download/3.3.0/sentry-cli-Linux
 https://github.com/sparkle-project/Sparkle/releases/download/2.8.1/Sparkle-2.8.1.tar.xz 5cddb7695674ef7704268f38eccaee80e3accbf19e61c1689efff5b6116d85be
 
 # scripts/ci/install-actionlint.sh, with the version and sha256 ci-guards.yml passes it
-https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz 023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757
+https://github.com/manaflow-ai/actionlint/releases/download/v1.7.12-manaflow.1/actionlint_1.7.12-manaflow.1_linux_amd64.tar.gz 9446e75901c9bc4447fa6cc1706b7b1b0c1af77fac1586a7c227170c902ecc25
 
 # scripts/ci/install-rcodesign.sh
 https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002

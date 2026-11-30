@@ -361,7 +361,7 @@ class DownloaderTest(ServerCase):
         self.assertIn("trying immutable asset API endpoint", result.stderr)  # the old fallback still ran
         argv = calls.read_text().splitlines()
         self.assertEqual(argv[argv.index("--also") + 1],
-                         "https://api.github.com/repos/rhysd/actionlint/releases/assets/42")
+                         "https://api.github.com/repos/manaflow-ai/actionlint/releases/assets/42")
         self.assertLessEqual(float(argv[argv.index("--deadline") + 1]), 180)
 
 
@@ -465,7 +465,7 @@ class LockTest(unittest.TestCase):
         guards = read(".github/workflows/ci-guards.yml")
         version = assignment(guards, "ACTIONLINT_VERSION")
         self.assertIn('releases/download/v${ACTIONLINT_VERSION}/${asset_name}', read("scripts/ci/install-actionlint.sh"))
-        expected.add((f"https://github.com/rhysd/actionlint/releases/download/v{version}/"
+        expected.add((f"https://github.com/manaflow-ai/actionlint/releases/download/v{version}/"
                       f"actionlint_{version}_linux_amd64.tar.gz", assignment(guards, "ACTIONLINT_SHA256")))
 
         rcodesign = read("scripts/ci/install-rcodesign.sh")
