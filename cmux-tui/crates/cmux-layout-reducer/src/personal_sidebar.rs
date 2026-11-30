@@ -123,13 +123,13 @@ pub fn group_placement(
         (landed != old).then_some(insertion)
     };
     let place = |candidate: &MixedGroup| candidate.top_index.filter(|top| *top < rows);
-    if let Some(MixedNode::Group { id: next }) = follower {
-        if let Some(target) = position(next) {
-            if !mixed {
-                return GroupPlacement { move_to: move_to(target), ..Default::default() };
-            }
-            return GroupPlacement::top(place(&groups[target as usize]), move_to(target));
+    if let Some(MixedNode::Group { id: next }) = follower
+        && let Some(target) = position(next)
+    {
+        if !mixed {
+            return GroupPlacement { move_to: move_to(target), ..Default::default() };
         }
+        return GroupPlacement::top(place(&groups[target as usize]), move_to(target));
     }
     if !mixed {
         return match previous {
