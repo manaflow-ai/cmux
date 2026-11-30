@@ -880,17 +880,17 @@ fn a_read_past_a_cursor_in_a_cold_segment_decodes_from_its_chunk() {
     let (seqs, decoded) = page(4000);
     assert_eq!(seqs, (4001..=4050).collect::<Vec<_>>());
     assert!(decoded <= 3 * 128 * 1024, "{decoded} bytes decoded for 50 records");
-    super::COLD_SEEK_OFF.with(|off| off.set(true));
+    crate::store::COLD_SEEK_OFF.with(|off| off.set(true));
     let (before, from_start) = page(4000);
-    super::COLD_SEEK_OFF.with(|off| off.set(false));
+    crate::store::COLD_SEEK_OFF.with(|off| off.set(false));
     assert_eq!(before, seqs, "the seek changed what the read returns");
     assert!(from_start > decoded * 2, "{from_start} from the start against {decoded} sought");
     // Every cursor reads what a read from the start reads.
     for after in [1, 2_199, 2_200, 2_201, 4_399, 4_400, 4_401, 8_999, 9_000] {
         let (sought, _) = page(after);
-        super::COLD_SEEK_OFF.with(|off| off.set(true));
+        crate::store::COLD_SEEK_OFF.with(|off| off.set(true));
         let (plain, _) = page(after);
-        super::COLD_SEEK_OFF.with(|off| off.set(false));
+        crate::store::COLD_SEEK_OFF.with(|off| off.set(false));
         assert_eq!(sought, plain, "after {after}");
     }
 }
