@@ -315,6 +315,8 @@ class PrivateOutputTests(unittest.TestCase):
         output = io.StringIO()
 
         def request(token, method, suffix, data):
+            if method == "PATCH":
+                return {"state": "closed"}
             writes.append(data["body"])
             return {"number": 456} if suffix == "/issues" else {"id": 789}
 
@@ -398,9 +400,12 @@ class PrivateOutputTests(unittest.TestCase):
 
     def test_private_issue_parts_preserve_all_rows_without_printing(self):
         rows = [{"log": {"msg": "team selection unreachable", "team": logs.tag(TEAM)}, "i": i} for i in range(6)]
-        writes = []
+        writes, closes = [], []
 
         def request(token, method, suffix, data):
+            if method == "PATCH":
+                closes.append((suffix, data))
+                return {"state": "closed"}
             self.assertEqual((token, method), ("fixture-hq-token", "POST"))
             writes.append((suffix, data))
             return {"number": 123} if suffix == "/issues" else {"id": 456}
@@ -419,6 +424,28 @@ class PrivateOutputTests(unittest.TestCase):
             self.assertLessEqual(len(payload), 140)
             recovered.extend(json.loads(line) for line in payload.splitlines())
         self.assertEqual(recovered, [{"header": {"count": 6}}, *rows])
+        # Filed closed only after every part is stored: the pointer reads it, HQ's open list never sees it.
+        self.assertEqual(closes, [("/issues/123", {"state": "closed", "state_reason": "completed"})])
+
+    def test_a_refused_close_still_returns_the_pointer_to_stored_rows(self):
+        def request(token, method, suffix, data=None):
+            if method == "PATCH":
+                raise SystemExit("private log store refused: HTTP 403")
+            return {"number": 77}
+
+        output, err = io.StringIO(), io.StringIO()
+        with patch.object(logs, "hq_request", side_effect=request), \
+                patch.object(logs.sys, "stdout", output), patch.object(logs.sys, "stderr", err):
+            pointer = logs.private_upload("fixture-hq-token", {"count": 0}, [])
+        self.assertEqual(pointer, "https://github.com/manaflow-ai/cmuxterm-hq/issues/77")
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(err.getvalue().strip(), "private log record left open: private log store refused: HTTP 403")
+
+    def test_a_close_without_a_closed_receipt_says_so(self):
+        with patch.object(logs, "hq_request", return_value={"state": "open"}), \
+                patch.object(logs.sys, "stderr", io.StringIO()) as err:
+            self.assertFalse(logs.close_record("fixture-hq-token", 5))
+        self.assertIn("no closed receipt", err.getvalue())
 
     def test_partial_upload_without_comment_receipt_never_succeeds(self):
         rows = [{"log": {"msg": "team selection unreachable", "team": logs.tag(TEAM)}, "i": i} for i in range(6)]

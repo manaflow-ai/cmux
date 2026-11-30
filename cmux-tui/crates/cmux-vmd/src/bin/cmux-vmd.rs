@@ -3,7 +3,7 @@
 //! ```text
 //! cmux-vmd --listen 127.0.0.1:7070 --token-file /etc/cmux-vmd/token \
 //!          [--root /var/lib/cmux-vmd] [--firecracker /usr/local/bin/firecracker] \
-//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--edge] [--raw-guest-io]
+//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--disk-reserve-mib N] [--jailer PATH [--jail-uid-base N] [--vm-cgroup-parent PATH] [--vm-mem-overhead-mib N]] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--lease-grace-secs N] [--edge] [--raw-guest-io]
 //!          [--block-smtp] [--conn-rate N] [--egress-mbit N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N]
 //!          [--forward-bind 127.0.0.1]   # where port forwards listen; loopback unless set
 //! cmux-vmd fleet fill|place VxG [--host NAME=ORIGIN]... [--registry PATH] ...   (see cmux_vmd::fleet)
@@ -64,7 +64,7 @@ async fn main() -> Result<()> {
         }
         if flag == "-h" || flag == "--help" {
             println!(
-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--edge] [--credproxy-rules PATH] [--credproxy-port N] [--block-smtp] [--conn-rate N] [--egress-mbit N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N] [--forward-bind IP] [--raw-guest-io]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
+                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--disk-reserve-mib N] [--jailer PATH [--jail-uid-base N] [--vm-cgroup-parent PATH] [--vm-mem-overhead-mib N]] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--lease-grace-secs N] [--edge] [--credproxy-rules PATH] [--credproxy-port N] [--block-smtp] [--conn-rate N] [--egress-mbit N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N] [--forward-bind IP] [--raw-guest-io]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
             );
             return Ok(());
         }
@@ -75,6 +75,7 @@ async fn main() -> Result<()> {
             "--credproxy-rules" => credproxy_rules = Some(value.into()),
             "--credproxy-port" => credproxy_port = value.parse()?,
             "--root" => cfg.root = value.into(),
+            "--disk-reserve-mib" => cfg.disk_reserve_mib = value.parse()?,
             "--firecracker" => cfg.firecracker = value.into(),
             "--image" => cfg.default_image = value,
             "--vcpus" => cfg.default_vcpus = value.parse()?,
@@ -82,6 +83,15 @@ async fn main() -> Result<()> {
             "--warm-slots" => cfg.warm_slots = value.parse()?,
             "--max-mem-mib" => cfg.max_mem_mib = value.parse()?,
             "--idle-pause-seconds" => cfg.idle_pause_seconds = value.parse()?,
+            "--jailer" => cfg.jail = Some(cmux_vmd::jail::Jail::new(value.into())),
+            "--jail-uid-base" => jail_opt(&mut cfg, "--jail-uid-base")?.uid_base = value.parse()?,
+            "--vm-cgroup-parent" => {
+                jail_opt(&mut cfg, "--vm-cgroup-parent")?.cgroup_parent =
+                    value.trim_matches('/').to_owned();
+            }
+            "--vm-mem-overhead-mib" => {
+                jail_opt(&mut cfg, "--vm-mem-overhead-mib")?.mem_overhead_mib = value.parse()?;
+            }
             "--conn-rate" => cfg.limits.new_conns_per_sec = value.parse()?,
             "--egress-mbit" => cfg.limits.egress_mbit = value.parse()?,
             "--egress-pool" => {
@@ -94,6 +104,10 @@ async fn main() -> Result<()> {
             "--quarantine-smtp" => cfg.quarantine_smtp = value.parse()?,
             "--quarantine-rate" => cfg.quarantine_rate = value.parse()?,
             "--forward-bind" => forward_bind = value.parse()?,
+            // Leases (RFD 0100 §6): a running machine the hub has not renewed this long is paused to disk.
+            "--lease-grace-secs" => {
+                cfg.lease_grace = Some(std::time::Duration::from_secs(value.parse()?));
+            }
             "--dns" => cfg.dns = value.parse::<std::net::IpAddr>()?.to_string(),
             other => bail!("unknown flag {other}"),
         }
@@ -136,4 +150,9 @@ async fn main() -> Result<()> {
     )
     .await?;
     Ok(())
+}
+
+/// A jail option, which only means something after `--jailer`.
+fn jail_opt<'a>(cfg: &'a mut Config, flag: &str) -> Result<&'a mut cmux_vmd::jail::Jail> {
+    cfg.jail.as_mut().with_context(|| format!("{flag} needs --jailer PATH first"))
 }
