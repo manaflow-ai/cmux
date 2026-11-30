@@ -387,7 +387,7 @@ fn terminal_font_repaints_only_when_the_effective_face_changes() {
     let config = json!({"terminalConfigFontFamily": "Menlo"});
     assert_eq!(effects("terminalFontFamily", json!(null), json!("Menlo"), config.clone()), []);
     assert_eq!(
-        effects("terminalFontFamily", json!(null), json!("SF Mono"), config.clone()),
+        effects("terminalFontFamily", json!(null), json!("SF Mono"), config),
         [Effect::RepaintAll]
     );
     let font = json!({"terminalFontFamily": "SF Mono"});
