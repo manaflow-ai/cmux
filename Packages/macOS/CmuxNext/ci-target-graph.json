@@ -2744,6 +2744,7 @@
       "targets": [
         "CmuxNextActions",
         "CmuxNextBridge",
+        "CmuxNextBrowserCore",
         "CmuxNextCompat",
         "CmuxNextDaemon",
         "CmuxNextDesignTokens"
