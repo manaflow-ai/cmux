@@ -4,8 +4,9 @@ import CmuxNextDesign
 /// An agent driving a browser tab (it holds the tab's automation lease, RFD 0125 D7.5), as the pane shows it.
 /// Nil on the tab state is no agent, or the marks turned off (`browser.agents.driveIndicator`).
 public struct BrowserAgentDrive: Equatable {
-    /// Which marks show: the three gallery variants of D7.5. Stop shows in each.
-    public enum Marks: Equatable, Sendable, CaseIterable {
+    /// Which marks show: the three gallery variants of D7.5, by `browser.agents.driveIndicator`'s values (its
+    /// `off` is no case: no marks). Stop shows in each.
+    public enum Marks: String, Equatable, Sendable, CaseIterable {
         /// D7.5 as written: the D1 ring on the profile button, the 2 pt pane border and Stop.
         case ringBorderStop
         /// The pane border and Stop; the profile button stays plain.
