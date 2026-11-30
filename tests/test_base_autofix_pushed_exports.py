@@ -16,6 +16,7 @@ import http.server
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -731,7 +732,8 @@ sys.exit(subprocess.run(["jq", "-r", query], input=json.dumps(body), text=True).
         self.assertIn("steps.carrier.outputs.mac_busy != 'true'", step["if"])
         carrier = next(s for s in job["steps"] if s.get("id") == "carrier")
         self.assertEqual(carrier["env"]["GH_TOKEN"], step["env"]["GH_TOKEN"])
-        mint = next(s for s in job["steps"] if s.get("id") == "read-token")
+        # #69728: a CI pool token first (read-token-pool), the routing App's mint second, read-token picks one.
+        mint = next(s for s in job["steps"] if s.get("id") == "read-token-mint")
         self.assertEqual(mint["with"]["permission-actions"], "read")
         self.assertTrue(step["continue-on-error"])
         self.assertIn("--wait 2700", step["run"])
@@ -1020,8 +1022,13 @@ class PrAutofixTakesTheGeneratedFilesPack(unittest.TestCase):
         self.assertIn("github.event_name == 'pull_request'", pack["if"])
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", pack["if"])
         self.assertTrue(pack["continue-on-error"])
-        self.assertIn("git archive HEAD^1 scripts/cmux-next", pack["run"])
-        self.assertIn('"$pack" "$RUNNER_TEMP/pr-exports" --pr', pack["run"])
+        run = pack["run"]
+        # The block moved to a step script to keep cmux-next.yml under its size budget.
+        moved = re.fullmatch(r"bash -e (scripts/ci/cmux-next-steps/[\w.-]+\.sh)\s*", run)
+        if moved:
+            run = (ROOT / moved.group(1)).read_text()
+        self.assertIn("git archive HEAD^1 scripts/cmux-next", run)
+        self.assertIn('"$pack" "$RUNNER_TEMP/pr-exports" --pr', run)
         self.assertLess(names.index("Check the settings exports"), names.index(pack["name"]))
         self.assertLess(names.index(pack["name"]), names.index("Regenerate stale files"))
         upload = steps[names.index(pack["name"]) + 1]
