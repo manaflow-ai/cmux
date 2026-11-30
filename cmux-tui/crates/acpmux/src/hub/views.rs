@@ -6,6 +6,7 @@ use cmux_json::JsonSet as _;
 mod host_build;
 mod host_load;
 mod reserve_shadow;
+mod update_turns;
 
 pub(crate) use host_build::{
     host_build_differs, live_host_build, other_build_host_line, other_build_hosts_line,
@@ -1020,6 +1021,7 @@ impl Hub {
                 .unwrap_or(Value::Null),
             model: current_model(&m),
             effort: current_effort(&m).or_else(|| current_option(&m, "reasoning_effort")),
+            pending_effort: super::start_defaults::pending_effort(session, &m),
             policy: m.permission_policy.clone(),
             enforcement: self.session_enforcement(&m),
             rules: m.permission_rules.is_some(),
@@ -1335,6 +1337,10 @@ impl Hub {
             // NOW reads per host through the census (`acpmux_lag`).
             "abiRange": crate::protocol::range::AbiRange::ours().json(),
             "updateInventory": crate::update_inventory::read(),
+            // The turns the restarts for updates kept and cut here (`update_turns.rs`): the
+            // `update_turns_lost` a Cloud updater reports, for a Mac relaunch and a package
+            // upgrade too.
+            "updateTurns": crate::update_turns::read_in(&crate::config::home()),
             // The protocol surfaces this build serves (`capabilities.rs`).
             "capabilities": crate::capabilities::ids(),
             // Its ABI revision and the hellos heard since the start (`abi_hello.rs`).
