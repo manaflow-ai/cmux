@@ -130,7 +130,8 @@ pub struct LayoutTree {
     free: Vec<usize>,
     root: Option<usize>,
     /// A split id can repeat in one tree (`split@<firstPane>` from a daemon without split ids); a ratio
-    /// set reaches every node with that id, as `settingRatio` does.
+    /// set reaches each outermost node with that id and not one nested under another, as
+    /// `settingRatio` does.
     splits: HashMap<String, Vec<usize>>,
     panes: HashMap<String, usize>,
     style: TreeStyle,
@@ -187,7 +188,7 @@ impl LayoutTree {
 
     /// A split's ratio: one map lookup (Swift `ratio(of:)` is a DFS).
     pub fn ratio(&self, split: &str) -> Option<f64> {
-        let &index = self.splits.get(split)?.first()?;
+        let &index = self.outermost(split).first()?;
         match self.nodes[index].kind {
             Kind::Split { ratio, .. } => Some(ratio),
             Kind::Leaf { .. } => None,
@@ -196,7 +197,7 @@ impl LayoutTree {
 
     /// A split's last divider.
     pub fn divider(&self, split: &str) -> Option<&Divider> {
-        let &index = self.splits.get(split)?.first()?;
+        let &index = self.outermost(split).first()?;
         self.nodes[index].divider.as_ref()
     }
 
@@ -214,7 +215,7 @@ impl LayoutTree {
     /// Panes under `split`, in visual order.
     pub fn panes_under(&self, split: &str) -> Vec<String> {
         let mut out = Vec::new();
-        if let Some(&index) = self.splits.get(split).and_then(|nodes| nodes.first()) {
+        if let Some(&index) = self.outermost(split).first() {
             self.collect_panes(index, &mut out);
         }
         out
@@ -228,7 +229,10 @@ impl LayoutTree {
     /// A divider drag tick: `split`'s ratio set to `ratio`, only its subtree laid out again.
     pub fn set_ratio(&mut self, split: &str, ratio: f64) -> Result<Changes, TreeError> {
         self.ops = Ops::default();
-        let targets = self.splits.get(split).cloned().ok_or_else(|| TreeError::UnknownSplit(split.to_owned()))?;
+        if !self.splits.contains_key(split) {
+            return Err(TreeError::UnknownSplit(split.to_owned()));
+        }
+        let targets = self.outermost(split);
         let mut moved = false;
         for index in targets {
             if let Kind::Split { ratio: old, .. } = &mut self.nodes[index].kind {
@@ -345,6 +349,28 @@ impl LayoutTree {
             }
         }
         Ok(changes)
+    }
+
+    /// The nodes with id `split` that no node with the same id holds: one entry unless the id repeats.
+    fn outermost(&self, split: &str) -> Vec<usize> {
+        let Some(nodes) = self.splits.get(split) else { return Vec::new() };
+        if nodes.len() == 1 {
+            return nodes.clone();
+        }
+        nodes
+            .iter()
+            .copied()
+            .filter(|&node| {
+                let mut at = self.nodes[node].parent;
+                while let Some(index) = at {
+                    if matches!(&self.nodes[index].kind, Kind::Split { id, .. } if id == split) {
+                        return false;
+                    }
+                    at = self.nodes[index].parent;
+                }
+                true
+            })
+            .collect()
     }
 
     // MARK: arena

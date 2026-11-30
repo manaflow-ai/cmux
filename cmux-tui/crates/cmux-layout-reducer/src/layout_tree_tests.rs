@@ -237,7 +237,7 @@ fn drag_row(shape: &'static str, value: TreeNode) -> Row {
         let t = tree(&value);
         t.ratio(&split).expect("ratio")
     };
-    let next_ratio = (old + 0.5) / 2.;
+    let next_ratio = if old < 0.5 { old + 0.2 } else { old - 0.2 };
     let (_, before) = baseline::drag_tick(&value, &split, next_ratio, VIEWPORT, &style());
 
     let mut t = tree(&value);
@@ -309,15 +309,28 @@ fn viewport_resize_skips_unchanged_subtrees_and_keeps_minimums() {
 
 #[test]
 fn resize_of_a_chain_at_its_minimums_moves_only_the_last_pane() {
-    // 200 panes side by side in 1,200 pt: every leading pane is pinned at its minimum, so a wider
-    // window moves only the trailing pane, and the bound says so.
-    let value = chain(200);
+    // 200 panes side by side, every split at ratio 0: each leading pane is pinned at its minimum, so a
+    // wider window moves only the trailing pane, and only it is handed back.
+    let mut value = leaf(199);
+    for i in (0..199).rev() {
+        value = TreeNode::Split {
+            split: format!("c{i}"),
+            axis: SplitAxis::Horizontal,
+            ratio: 0.,
+            a: Box::new(leaf(i)),
+            b: Box::new(value),
+        };
+    }
     let mut t = tree(&value);
     t.resize(Rect::new(0., 0., 1_200., 900.));
     assert_same_frames(&t, &value, "chain at minimums");
     let changes = t.resize(Rect::new(0., 0., 1_300., 900.));
     let ops = t.last_ops();
-    eprintln!("resize chain 200 at its minimums: {} panes moved, {} visits", changes.panes.len(), ops.visits);
+    eprintln!("resize pinned chain 200: {} pane moved, {} visits", changes.panes.len(), ops.visits);
+    assert_eq!(changes.panes.len(), 1);
+    assert_eq!(changes.panes[0].0, "p199");
+    assert_eq!(ops.frame_applies, 1);
+    assert!(ops.visits <= 200, "{ops:?}");
     assert_same_frames(&t, &value, "chain resize");
 }
 
