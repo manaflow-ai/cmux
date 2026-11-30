@@ -266,7 +266,7 @@ impl RegisterLog {
 
 /// How long a registration told its VM pauses sends nothing when no pause follows (a hold the
 /// platform then refused): it pings again after this.
-pub(crate) const PAUSE_HOLD: Duration = Duration::from_secs(120);
+pub(super) const PAUSE_HOLD: Duration = Duration::from_secs(120);
 
 type PausingAck = oneshot::Sender<()>;
 

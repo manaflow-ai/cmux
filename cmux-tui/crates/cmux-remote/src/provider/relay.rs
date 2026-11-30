@@ -124,6 +124,7 @@ use crate::provider::{
 use liveness::{
     CHECK_INTERVAL, CLOCK_JUMP, Check, ClockWatch, Ended, Liveness, Retry, random_unit,
 };
+pub use registration_loop::announce_registrations_pausing;
 use registration_loop::*;
 pub use registration_state::RegistrationState;
 #[cfg(test)]

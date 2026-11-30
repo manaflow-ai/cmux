@@ -742,6 +742,31 @@ async fn authenticated_control_socket_has_an_idle_deadline() {
     ));
 }
 
+/// A daemon whose VM pauses says so on its last Ping: the relay does not idle-close the
+/// registration (that close resumes the paused VM) while the daemon is silent.
+#[tokio::test]
+async fn a_pausing_ping_holds_off_the_idle_close() {
+    let config = RelayConfig {
+        lease_duration: Duration::from_secs(5),
+        control_idle_timeout: Duration::from_millis(50),
+        ..RelayConfig { allow_open: true, ..RelayConfig::default() }
+    };
+    let server = TestServer::start(config).await;
+    let mut daemon = register_open_daemon(&server, "slot-a").await;
+    send_control(&mut daemon, RelayControl::Ping { nonce: 4, pausing: true }).await;
+    assert!(matches!(receive_control(&mut daemon).await, RelayControl::Pong { nonce: 4 }));
+    // Silent for 6x the idle deadline: no close.
+    let quiet = tokio::time::timeout(Duration::from_millis(300), daemon.next()).await;
+    assert!(quiet.is_err(), "the relay wrote to a paused daemon: {quiet:?}");
+    // Back from the pause: a plain Ping restores the idle deadline.
+    send_control(&mut daemon, RelayControl::Ping { nonce: 5, pausing: false }).await;
+    assert!(matches!(receive_control(&mut daemon).await, RelayControl::Pong { nonce: 5 }));
+    assert!(matches!(
+        receive_control(&mut daemon).await,
+        RelayControl::Error { code, retryable: true, .. } if code == "control-idle-timeout"
+    ));
+}
+
 /// A Connect to `slot-a` with a fresh Connect ticket: what the relay answers first.
 async fn connect_answer(server: &TestServer, config: &RelayConfig) -> RelayControl {
     let lane = LaneToken("interactive".into());
