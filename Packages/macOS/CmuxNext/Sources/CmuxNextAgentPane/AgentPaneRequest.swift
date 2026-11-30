@@ -246,7 +246,6 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     case gitHub(AgentPaneGitHubRequest)
     case cloudEnvironment(AgentPaneCloudEnvironmentRequest)
     /// Fork a Cloud machine as it is now and its latest completed transcript turn into one sibling.
-    case tryAnotherApproach(AgentPaneTryAnotherApproach)
     /// A Cloud chat's whole-machine turn checkpoint, or a rewind to one (`cloud.turnCheckpoints`).
     case cloudTurnRewind(AgentPaneCloudTurnRewind)
     /// Sources > Add Folder on a Cloud chat (`cloud.folder.add`, ``AgentPaneModel/onCloudFolderAdd``).

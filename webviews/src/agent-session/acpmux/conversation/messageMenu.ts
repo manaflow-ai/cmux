@@ -98,10 +98,22 @@ export function messageMenuSessionMatches(
   );
 }
 
-/// Whether acpmux can fork the chat at all here: it serves forks and the pane is connected. A chat
-/// on another computer forks there: acpmux forwards the fork to that computer (`fork_through.rs`).
+/// Whether the chat's own machine forks it, not the pane's acpmux: a Cloud or SSH chat's page talks to
+/// the app's wire (RemoteAcpmuxWire), which serves no `acp.session.fork` (no `canFork`), and that
+/// machine opens side chats (`sideChatOnMachine`). Fork from here, the chat menu's Fork and Fork
+/// Conversation fork there through the turn and open the fork beside the chat, as `/fork` does
+/// (cmux#65863). RED before (cmux#66587): a Cloud chat's replies offered no Fork at all, only Try
+/// another approach, which read as "this chat cannot fork".
+export const forksOnMachine = (snapshot: Pick<AcpmuxSnapshot, "canFork" | "sideChatOnMachine">) =>
+  !snapshot.canFork && snapshot.sideChatOnMachine === true;
+
+/// Whether the chat can fork at all here: the pane's acpmux serves forks (a chat on another computer
+/// that acpmux holds forks there: it forwards the fork, `fork_through.rs`) or the chat's own machine
+/// does (`forksOnMachine`), and the pane is connected.
 const forkServed = (snapshot: AcpmuxSnapshot) =>
-  Boolean(snapshot.canFork) && snapshot.connection !== "disconnected" && !snapshot.connection.startsWith("connecting");
+  (Boolean(snapshot.canFork) || forksOnMachine(snapshot)) &&
+  snapshot.connection !== "disconnected" &&
+  !snapshot.connection.startsWith("connecting");
 
 /// Whether a pick of another harness's model can fork the chat onto it in place (forkHold.ts, App.tsx
 /// `chat.switchModel`): acpmux serves forks, and a chat on another computer (a peer's, a Cloud machine's)

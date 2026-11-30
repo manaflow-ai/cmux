@@ -34,7 +34,7 @@ import type { CloudStartPick } from "../newtab/draftFolder";
 import { configurationSessionMatches, pickEffort } from "../configurationActions";
 import { rememberRecentFolders } from "../newtab/recentProject";
 import { publishWarmNewTab } from "../newtab/warmSnapshot";
-import { drawPaneSnapshot, drawsAtOnce, type PendingPaneDraw, keepDrawnMembers } from "../paneSnapshotLane";
+import { drawPaneSnapshot, type PendingPaneDraw, drawsAtOnce, keepDrawnMembers } from "../paneSnapshotLane";
 import { setBookmarkTransport } from "../threadMinimap/bookmarks";
 import { setSavedPromptsTransport } from "../savedPrompts";
 import { setStashTab, setStashTransport } from "../composer/draftStash";
@@ -69,10 +69,10 @@ import { perfReporter } from "../perfReporter";
 import { frameTally } from "../conversation/frameTally";
 import { reconciledProject } from "../newtab/startHint";
 import { streamingRow, streamingRowBlocked } from "../streamingRow";
-import { liveToolOutput, sameButRows, toolOutputOnly } from "../liveToolOutput";
-import { liveThought, thoughtMiss, thoughtOnly } from "../liveThought";
+import { liveToolOutput, toolOutputOnly, sameButRows } from "../liveToolOutput";
+import { liveThought, thoughtOnly, thoughtMiss } from "../liveThought";
 import { changeHidden } from "../drawnRows";
-import { callMiss, callOnly, callOnlyMiss, liveCallLine, setLiveLine, setOpenRows } from "../liveCallLine";
+import { callOnly, liveCallLine, setLiveLine, callMiss, callOnlyMiss, setOpenRows } from "../liveCallLine";
 import { liveSummary, usageOnly } from "../liveSummary";
 import { hiddenReply, hiddenReplyOnly } from "../hiddenReply";
 import { pageLanes } from "../schedule/lanes";
@@ -115,8 +115,8 @@ import { type ChatMarks, type CloudTurnCheckpoints, handshakeMarks } from "../co
 import type { ChatFind } from "../conversation/chatFind";
 import {
   forkRefusal,
+  forksOnMachine,
   forkToTarget,
-  latestForkSeq,
   messageMenuSessionMatches,
   messageMenuTarget,
   openReportedImage,
@@ -124,6 +124,7 @@ import {
   withSendPromptAgain,
 } from "../conversation/messageMenu";
 import { actOnReportedImage } from "../conversation/imageMenuActions";
+import { forkOnMachine, type ForkOnMachineDeps } from "./forkOnMachine";
 import { callChipHost } from "../chips/host";
 import { forkAnchor } from "../conversation/branches";
 import { readShortcuts } from "../shortcuts";
@@ -158,10 +159,10 @@ import {
   lostRetryDelay,
   nextRetryDelay,
   offersAcpmuxRestart,
+  hostPlannedRestart,
   quickRetry,
   readHostRestoring,
   troubleSinceAfterLoss,
-  hostPlannedRestart,
   hostRetryStep,
   HOST_WAKE_EVENTS,
   hostWakeAsks,
@@ -170,10 +171,10 @@ import {
   RETRY_FIRST_MS,
 } from "../hostRetry";
 import {
-  acpmuxSendsReady,
   heldStartStop,
   sendsHeldForHost,
   untilHostAnswers,
+  acpmuxSendsReady,
   pageClientLink,
   paneSends,
 } from "../sendWhenReady";
@@ -281,7 +282,6 @@ export type PaneSnapshotArgs = {
   setLocalMachineName: React.Dispatch<React.SetStateAction<string | undefined>>;
   setAutoCloudStartKey: React.Dispatch<React.SetStateAction<string | undefined>>;
   setCloudMachineID: React.Dispatch<React.SetStateAction<string | undefined>>;
-  cloudMachineIDRef: React.RefObject<string | undefined>;
   setCloudRepositoryAvailable: React.Dispatch<React.SetStateAction<boolean>>;
   setCloudChatIdentity: React.Dispatch<React.SetStateAction<CloudChatIdentity | undefined>>;
   cloudIdentityBound: React.RefObject<boolean>;
@@ -476,7 +476,6 @@ export function paneSnapshotEffect({
   setLocalMachineName,
   setCloudMachineID,
   setAutoCloudStartKey,
-  cloudMachineIDRef,
   setCloudRepositoryAvailable,
   setCloudChatIdentity,
   cloudIdentityBound,
@@ -1917,6 +1916,13 @@ export function paneSnapshotEffect({
         return turn;
       };
       let sendAgainPending = false;
+      // Fork on a Cloud or SSH chat's own machine (`forksOnMachine`): the fork opens beside the chat.
+      const forkOnMachineDeps = (): ForkOnMachineDeps => ({
+        fork: (boundary) => client.sideChatOnMachine(boundary),
+        open: (sessionId) => postNative("chat.sideChat", { sessionId }),
+        takeBack: (sessionId) => client.takeBackSide(sessionId),
+        failed: () => notices.failed(translate("notice.forkFailed")),
+      });
       const runInterruptedResume = interruptedResumeRunner({
         read: () => {
           const state = readInterruptedResume();
@@ -2513,6 +2519,9 @@ export function paneSnapshotEffect({
         // the new chat in this tab.
         "chat.fork": async ({ throughSeq, placement }) => {
           harnessSwitch.cancel();
+          // A Cloud or SSH chat forks on its machine and opens beside the chat (cmux#66587).
+          if (snapshotRef.current && forksOnMachine(snapshotRef.current))
+            return forkOnMachine(Number(throughSeq), forkOnMachineDeps());
           const chat = client.selectedSession;
           const forked = await client.fork(Number(throughSeq), undefined, true);
           return openFork(forked, chat, placement, {
@@ -2536,6 +2545,8 @@ export function paneSnapshotEffect({
             return undefined;
           }
           harnessSwitch.cancel();
+          if (shown && forksOnMachine(shown))
+            return forkOnMachine("live" in target ? "live" : target.throughSeq, forkOnMachineDeps());
           const chat = client.selectedSession;
           // A working chat forks as it is; its own turn goes on (acpmux `hub/fork.rs`).
           const forked = await client.fork("live" in target ? "live" : target.throughSeq, undefined, true);
@@ -2546,14 +2557,6 @@ export function paneSnapshotEffect({
             persist: persistSession,
             focus: () => focusComposer(),
           });
-        },
-        // Cloud's Try another approach is native-owned: it snapshots the machine, then asks the
-        // child acpmux to fork its latest transcript before opening a sibling. postNative, never
-        // callNative, which would pick this same page action again.
-        "chat.tryAnotherApproach": async ({ throughSeq }) => {
-          if (!cloudMachineIDRef.current || Number(throughSeq) !== latestForkSeq(snapshotRef.current?.rows ?? []))
-            return undefined;
-          return postNative("chat.tryAnotherApproach", { throughSeq: Number(throughSeq) });
         },
         // Edit and resend (cx-ncc.60): fork through the turn before the prompt, then send the edited
         // text with the prompt's attachments; the original chat is unchanged.

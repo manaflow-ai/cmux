@@ -506,7 +506,6 @@ public final class AgentPaneModel {
     /// Runs the Cloud machine + latest transcript fork and opens its sibling without selecting this chat.
     /// The session is the one this pane showed when the click arrived, so a pane that switched
     /// sessions meanwhile never forks the newly selected chat.
-    @ObservationIgnored public var onTryAnotherApproach: (@MainActor (_ throughSeq: Int, _ session: String) async throws -> [String: Any])?
     /// Runs a Cloud chat's turn checkpoint or rewind for the session this pane showed when the call
     /// arrived; nil unless the app offers it (signed in, a Cloud chat, `cloud.turnCheckpoints` on).
     @ObservationIgnored public var onCloudTurnRewind: (@MainActor (_ request: AgentPaneCloudTurnRewind, _ session: String) async throws -> [String: Any])?
@@ -990,19 +989,6 @@ public final class AgentPaneModel {
                 return Self.transportFailure(.gestureRequired)
             }
             return await onIMessage(action)
-        case .tryAnotherApproach(let request):
-            guard remoteChat, newTab == nil, let session = sessionId, let onTryAnotherApproach else {
-                return Self.unsupported(AgentPaneTryAnotherApproach.method)
-            }
-            // A Cloud machine snapshot plus a durable sibling chat: only the person's click starts
-            // one (the host's authenticated click, or the legacy bridge's one-use gesture credit).
-            guard userGesture || transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
-            do {
-                return AgentPaneReply.success(try await onTryAnotherApproach(request.throughSeq, session))
-            } catch {
-                return AgentPaneReply.failure(code: "try_another_approach_failed", message: error.localizedDescription,
-                                              details: nil, retryable: true, origin: "native")
-            }
         case .cloudTurnRewind(let request):
             guard remoteChat, newTab == nil, let session = sessionId, let onCloudTurnRewind else {
                 return Self.unsupported(request.method)

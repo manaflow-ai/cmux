@@ -261,7 +261,7 @@ const longCommandRows = [
 /// sent to the in-page mock daemon (mock.ts).
 type GalleryCall = {
   method: string;
-  params?: { id?: string; sessionId?: string; archived?: unknown; throughSeq?: unknown };
+  params?: { id?: string; sessionId?: string; archived?: unknown; throughSeq?: unknown; splitRight?: unknown; prompt?: unknown };
 };
 /// The pane's client attached the mock daemon's chat (the menu can show before, from the stage's
 /// snapshot), and its header offers the chat menu.
@@ -1969,49 +1969,28 @@ export default agentPaneEntry({
         );
       },
     },
-    "try-another-approach-cloud": {
-      note: "Cloud's latest completed turn offers Try another approach. It snapshots the machine now, copies the transcript through that turn, and opens one sibling labelled with its parent; the parent stays selected.",
-      // This action is host-owned; keep the preview transport so the fixture's transcript remains
-      // the selected parent's latest turn while the native call is recorded by the gallery bridge.
-      ready: { cloudMachineID: "vm_gallery_cloud" },
-      native: {
-        "chat.tryAnotherApproach": {
-          childId: "child-gallery",
-          parentLabel: "Try another approach · Add retries to the fetch helper",
-        },
-      },
-      snapshot: forkTurns(undefined),
+    "try-another-approach": {
+      note: "The latest completed turn offers Try another approach (cmux#66587). It forks the chat through that turn on its own machine into a side chat beside it, asked at once to take another route; no machine is copied.",
+      snapshot: forkTurns("claude"),
       play: async (ctx) => {
         const page = ctx.document.defaultView as unknown as { cmuxGalleryLog: GalleryCall[] };
+        const tries = () =>
+          ctx.document.querySelectorAll<HTMLButtonElement>('.cv-turn-actions button[aria-label="Try another approach"]');
         await ctx.focus({ selector: "[contenteditable='true']" });
-        await ctx.waitFor(
-          () =>
-            ctx.document.querySelectorAll('.cv-turn-actions button[aria-label="Try another approach"]').length === 1,
-        );
-        const buttons = ctx.document.querySelectorAll<HTMLButtonElement>(
-          '.cv-turn-actions button[aria-label="Try another approach"]',
-        );
-        buttons[0]!.click();
+        await ctx.waitFor(() => tries().length === 1);
+        tries()[0]!.click();
         await ctx.waitFor(() =>
           page.cmuxGalleryLog.some(
-            ({ method, params }) => method === "chat.tryAnotherApproach" && params?.throughSeq === 6,
+            ({ method, params }) =>
+              method === "chat.side" &&
+              params?.throughSeq === 6 &&
+              params?.splitRight === true &&
+              typeof params?.prompt === "string" &&
+              params.prompt.startsWith("Try another approach to my last request"),
           ),
         );
-        // The button says it is working until the snapshot call answers, then offers itself again.
-        await ctx.waitFor(() => ctx.document.querySelector('.cv-turn-try-another[data-try-state="idle"]'));
-        if (ctx.document.querySelectorAll('.cv-turn-actions button[aria-label="Try another approach"]').length !== 1)
-          throw new Error("parent action changed");
-      },
-    },
-    "try-another-approach-child": {
-      note: "Sibling chat opened by Try another approach, with the parent label visible in its title.",
-      ready: { cloudMachineID: "vm_gallery_cloud" },
-      snapshot: forkTurns(undefined, "Try another approach · Add retries to the fetch helper"),
-      play: async (ctx) => {
-        await ctx.focus({ selector: "[contenteditable='true']" });
-        await ctx.waitFor(() =>
-          ctx.document.querySelector('[aria-label="Try another approach · Add retries to the fetch helper"]'),
-        );
+        if (page.cmuxGalleryLog.some(({ method }) => method === "chat.tryAnotherApproach"))
+          throw new Error("Try another approach asked the host to copy the machine");
       },
     },
     "mark-unread-menu": {

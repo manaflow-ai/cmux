@@ -1262,9 +1262,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // This Mac's own name (`localMachineName`): `machineName` names a seeded chat's machine instead.
   const [localMachineName, setLocalMachineName] = useState<string | undefined>();
   const [cloudMachineID, setCloudMachineID] = useState<string | undefined>();
-  // Lets the host bridge read the current machine without re-registering native handlers.
-  const cloudMachineIDRef = useRef(cloudMachineID);
-  cloudMachineIDRef.current = cloudMachineID;
   const [cloudRepositoryAvailable, setCloudRepositoryAvailable] = useState(false);
   const [cloudChatIdentity, setCloudChatIdentity] = useState<CloudChatIdentity>();
   // A fresh composer can select a paused Cloud machine before it has a session. Keep only that explicit picker choice; never guess from account inventory. Null records a non-Cloud destination, suppressing the previous identity until the handshake catches up.
@@ -4032,6 +4029,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         stablePromptSeqs,
         forkSeq,
         cloudMachineID,
+        opensBeside: !quick,
         tryAnotherApproachInFlight,
         cloudTurnRewind,
         rewindReady,
@@ -4086,6 +4084,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       hunkReview,
       loginCommand,
       cloudMachineID,
+      quick,
       cloudTurnRewind,
       rewindRows,
       rewindReady,
@@ -8451,7 +8450,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       setLocalMachineName,
       setCloudMachineID,
       setAutoCloudStartKey,
-      cloudMachineIDRef,
       setCloudRepositoryAvailable,
       setCloudChatIdentity,
       cloudIdentityBound,

@@ -72,13 +72,8 @@ await requireBrowserLane("turn-fork.test.ts", async () => {
     expect(playFailures(result.report)).toEqual([]);
   });
 
-  test("Cloud offers Try another approach only on the latest turn", async () => {
-    const result = await play("try-another-approach-cloud");
-    expect(playFailures(result.report)).toEqual([]);
-  });
-
-  test("The sibling shows its parent label", async () => {
-    const result = await play("try-another-approach-child");
+  test("Try another approach forks the latest turn on the chat's machine and asks it for another route", async () => {
+    const result = await play("try-another-approach");
     expect(playFailures(result.report)).toEqual([]);
   });
 });

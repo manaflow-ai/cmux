@@ -975,9 +975,9 @@ function TurnFailure({
   );
 }
 
-/// Cloud's Try another approach, labelled. A machine snapshot takes a while, so the button says it
-/// is working; a refused click or a Cloud error says the fork failed (the Fork button's copy) and a
-/// second click tries again.
+/// Try another approach, labelled: a fork of the latest turn on the chat's own machine, beside the chat, asked to
+/// take another route (cmux#66587). The button says it is working until the side chat is open; a refused fork says
+/// the fork failed (the Fork button's copy) and a second click tries again.
 function TryAnotherApproachButton({ onTry }: { onTry(): Promise<unknown> }) {
   const t = useT();
   const [state, setState] = useState<"idle" | "pending" | "failed">("idle");

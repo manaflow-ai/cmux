@@ -52,7 +52,6 @@
     "chat.tail": "chat.tail",
     "chat.tail.get": "chat.tail.get",
     "chat.toolCard.respond": "chat.toolCard.respond",
-    "chat.tryAnotherApproach": "chat.tryAnotherApproach",
     "chat.turnCheckpoint": "chat.turnCheckpoint",
     "chat.unsentDraft": "chat.unsentDraft",
     "chat.unsentPrompt.put": "chat.unsentPrompt.put",

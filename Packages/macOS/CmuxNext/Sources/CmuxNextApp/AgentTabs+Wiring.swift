@@ -270,8 +270,6 @@ extension AgentTabStore {
             return AgentProcessTerminal(services: services).open(viewer, beside: chat)
         }
         tabs.syncCloudAccountActions(services: services)
-        // A pane may outlive the Cloud teardown: clear its Cloud action as soon as sign-out begins.
-        services.cloud.willSignOut.append { [weak tabs] in tabs?.tryAnotherApproach = nil }
         // A chat opens on the right as a link does (LinkOpener, RightColumnPlacement): a split right of
         // the chat, else one split below what is already there (a plain split's terminal included), else a tab in the lower pane.
         // A pane of another machine holds no chat of this Mac's acpmux: nothing opens there.
@@ -699,14 +697,6 @@ extension AgentTabStore {
     /// construction and on each observed sign-in/account transition, so sign-in restores them.
     /// A Cloud machine reaches models through its edge, so no action here moves a login to it.
     func syncCloudAccountActions(services: AppServices) {
-        if services.cloud.auth.isSignedIn {
-            tryAnotherApproach = { [weak services] (chat: String, session: String, throughSeq: Int) async throws -> [String: Any] in
-                guard let services else { throw CancellationError() }
-                return try await cloudTryAnotherApproach(chat: chat, session: session, throughSeq: throughSeq, services: services)
-            }
-        } else {
-            tryAnotherApproach = nil
-        }
         cloudTurnRewind = services.cloudTurnRewindHost
         cloudFolderAdd = { [weak services] chat, session in
             guard let services else { throw CancellationError() }

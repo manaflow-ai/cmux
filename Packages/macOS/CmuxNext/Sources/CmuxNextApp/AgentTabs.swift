@@ -369,7 +369,6 @@ final class AgentTabStore {
     /// A background task's terminal beside chat tab `chat` (``AgentProcessTerminal``); false when none opened.
     var openProcess: (@MainActor (_ chat: String, _ viewer: AgentPaneProcessViewer) -> Bool)?
     /// Cloud's latest-turn machine + transcript fork. Tests inject a mocked platform here.
-    var tryAnotherApproach: (@MainActor (_ chat: String, _ session: String, _ throughSeq: Int) async throws -> [String: Any])?
     /// A Cloud chat's turn checkpoints and rewinds (``AppServices/cloudTurnRewindHost``).
     var cloudTurnRewind: AgentPaneCloudTurnRewindHost?
     /// Sources > Add Folder on a Cloud chat (``CloudUploads/addFolder(tab:session:services:)``); nil: never.
@@ -684,10 +683,6 @@ final class AgentTabStore {
             if bindsHere(key, machine: scoped.machine) { sendSession(session, for: key, machine: scoped.machine) }
         }
         model.onSessionHarness = { [weak self] session in self.map { $0.sendSession(session, for: $0.resolve(provisional, machine: scoped.machine), machine: scoped.machine) } }
-        model.onTryAnotherApproach = { [weak self] throughSeq, session in
-            guard let self, let operation = self.tryAnotherApproach else { throw AgentPaneHostError.timedOut }
-            return try await operation(self.resolve(provisional, machine: scoped.machine), session, throughSeq)
-        }
         model.onCloudTurnRewind = { [weak self] request, session in
             guard let self, let host = self.cloudTurnRewind else { throw AgentPaneHostError.timedOut }
             return try await host.run(chat: self.resolve(provisional, machine: scoped.machine), session: session, request: request)

@@ -6730,7 +6730,7 @@ a.cv-sha:focus-visible {
   letter-spacing: var(--text-caption--letter-spacing);
   white-space: nowrap;
 }
-/* Try another approach (a Cloud chat's latest turn) is a labelled button too: its own width, never
+/* Try another approach (the latest finished turn) is a labelled button too: its own width, never
    the 24 square the icon buttons take, so its label never runs over Copy, Fork or Pin. */
 .cv-turn-actions .cv-iconbtn.cv-turn-try-another {
   width: auto;

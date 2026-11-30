@@ -29,6 +29,7 @@ import {
   compactThrough,
   offersCompact,
   resumeThrough,
+  TRY_ANOTHER_APPROACH_PROMPT,
   type TurnActions,
 } from "../conversation/turnActions";
 import {
@@ -42,7 +43,7 @@ import {
   withoutHeldRows,
 } from "../conversation/turnEndHold";
 import { retryFailedPrompt, sendUntilTaken } from "../conversation/turnRetry";
-import { NO_MESSAGE_BREAKS, trayWaitAgents, turnViewFrom, warmLiveTurn, type TurnView } from "../conversation/turns";
+import { NO_MESSAGE_BREAKS, trayWaitAgents, turnViewFrom, type TurnView, warmLiveTurn } from "../conversation/turns";
 import type { Folds } from "../conversation/viewFolds";
 import type { AcpmuxDirectClient, WarmedChat } from "../direct";
 import { currentTranslator, translate } from "../i18n";
@@ -134,6 +135,8 @@ export interface TurnActionsDeps {
   stablePromptSeqs: Map<string, number>;
   forkSeq: number | undefined;
   cloudMachineID: string | undefined;
+  /// The chat opens a fork beside it (not Quick Chat's panel, which has no split): Try another approach.
+  opensBeside: boolean;
   tryAnotherApproachInFlight: RefObject<Promise<void> | undefined>;
   cloudTurnRewind: ChatMarks | undefined;
   rewindReady: ReadonlySet<string>;
@@ -449,6 +452,7 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
     stablePromptSeqs,
     forkSeq,
     cloudMachineID,
+    opensBeside,
     tryAnotherApproachInFlight,
     cloudTurnRewind,
     rewindReady,
@@ -503,16 +507,17 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
       forkAny,
       promptTurns: stablePromptSeqs,
     }),
-    // Cloud's latest-turn action is available even when the harness does not advertise the
-    // ordinary transcript fork capability; ForkRuns supplies the machine copy and this action
-    // uses the child acpmux bridge for the transcript.
     forkSeq,
-    ...(cloudMachineID &&
+    // Try another approach (cmux#66587): the latest finished turn forks on the chat's own machine, in its own folder,
+    // into a side chat beside it that is asked at once to take another route (`/side <prompt>`'s path, `chat.side`).
+    // No machine is copied: the fork sees what the reply did and goes another way from there, in every harness
+    // (acpmux forks any agent's chat through its latest turn) and in every place a chat forks (this Mac, Cloud, SSH).
+    ...(turnForkable &&
+      opensBeside &&
       forkSeq !== undefined && {
         tryAnotherApproach: async (throughSeq: number) => {
           if (tryAnotherApproachInFlight.current) return tryAnotherApproachInFlight.current;
-          // Straight to native: callNative would select the page action of the same name.
-          const task = postNative("chat.tryAnotherApproach", { throughSeq });
+          const task = callNative("chat.side", { throughSeq, splitRight: true, prompt: TRY_ANOTHER_APPROACH_PROMPT });
           const settled = task.then(
             () => undefined,
             () => undefined,
@@ -526,7 +531,7 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
         },
       }),
     // Back to before this turn: the host restores the Cloud machine to the checkpoint taken before
-    // the prompt's turn and answers how long it took. Straight to native, as Try another approach.
+    // the prompt's turn and answers how long it took. Straight to native: callNative would pick a page action.
     ...(cloudMachineID &&
       cloudTurnRewind && {
         rewind: {
