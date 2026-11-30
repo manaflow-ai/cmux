@@ -334,7 +334,11 @@ fn a_vertical_selection_moves_together_when_there_are_no_groups() {
     assert!(drop.moves_selection("t1") && !drop.moves_selection("t2"));
     let order = ["t0", "t2", "t4", "t5", "t1", "t3"].map(s).to_vec();
     assert_eq!(drop.intent("t1", 6, None), Some(ListIntent::ReorderTabs { order }));
-    assert_eq!(drop.intent("t1", 1, None), None, "the order stays");
+    let gathered = ["t0", "t1", "t3", "t2", "t4", "t5"].map(s).to_vec();
+    assert_eq!(drop.intent("t1", 1, None), Some(ListIntent::ReorderTabs { order: gathered }));
+    let together =
+        VerticalDrop { selection: [s("t1"), s("t2")].into_iter().collect(), ..drop.clone() };
+    assert_eq!(together.intent("t1", 1, None), None, "the order stays");
     let grouped = VerticalDrop { has_groups: true, ..drop };
     assert!(!grouped.moves_selection("t1"));
 }

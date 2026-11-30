@@ -4,7 +4,7 @@
 //! read (ids, flags, counts) and runs the answer. The drag's own preview and outcome rules are
 //! `cmux_layout_reducer::tab_drag_rules`; the tab drag session's are `tab_drag_session`.
 
-use crate::tabs_selection;
+use crate::tabs::selection as tabs_selection;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use unicode_normalization::UnicodeNormalization;
