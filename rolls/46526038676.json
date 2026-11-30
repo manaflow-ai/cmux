@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46526038676",
+  "recorded_at": "2026-11-30T22:36:37Z",
+  "reason": "cmux-tui f1c873761306 changes the image's cmux-tui (pinned bf42e89f4bed)",
+  "dry_run": false,
+  "cmux_tui": "f1c873761306dc50e9e2fcf7c6c95c2487a890ea",
+  "fixes": [
+    {
+      "sha": "c1f765cdbb35f8aba8ba572dc621e74f014e9909",
+      "mergedAt": "2026-11-30T21:34:44Z",
+      "subject": "cmux-vmd: cold snapshot tier (content-addressed, TTL) so a paused machine survives its host (#67467)"
+    },
+    {
+      "sha": "b1f569889d219516795b4ff7f26292a0f6dd6db3",
+      "mergedAt": "2026-11-30T13:33:41-08:00",
+      "subject": "cmux: list_spellings writes its words with get_mut, not by index"
+    },
+    {
+      "sha": "b8b68b9addb70d75655954066def1197f5bbb936",
+      "mergedAt": "2026-11-30T13:33:41-08:00",
+      "subject": "acpmux: session_service's comment no longer reads as a second daemon-socket opener"
+    },
+    {
+      "sha": "c39f4109a21104fe34d8972eece61075b72a8206",
+      "mergedAt": "2026-11-30T21:33:12Z",
+      "subject": "cloud start-chat: an unread machine list at the bound is read again, not called stuck (#69837) (#70059)"
+    },
+    {
+      "sha": "02b6a0e12d613ea7b13aed5d825daa1183602897",
+      "mergedAt": "2026-11-30T21:24:36Z",
+      "subject": "resource API boundary check: scan Rust string literals in linear time (#70304)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-11-30T22:36:37Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
