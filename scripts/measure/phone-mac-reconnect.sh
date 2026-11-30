@@ -55,10 +55,10 @@ rm -f "$work"/*.log "$work/lines.txt"
 target="${PHONE_MAC_RECONNECT_TARGET_DIR:-$work/target}"
 echo "RECONNECT-MACHINE host=$(hostname) os=$(uname -sr) cores=$(getconf _NPROCESSORS_ONLN) rev=$(git rev-parse HEAD)"
 
-# One build. cargo -j at most 4: a 16-core lane VM's session cgroup OOM-killed rustc on cmux-mobile-link at the
-# default (2026-11-30, this lane's first run).
+# One build. cargo -j 2 by default: a lane session cgroup caps memory at 5 GB, and -j 4 was OOM-killed on cmux-mobile-link
+# (2026-11-30, exit 137); CARGO_BUILD_JOBS overrides.
 started=$SECONDS
-(cd cmux-next-ios/rust && CARGO_TARGET_DIR="$target" CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" \
+(cd cmux-next-ios/rust && CARGO_TARGET_DIR="$target" CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}" \
   cargo test --release --locked -p cmux-mobile-host --test pair_matrix_ios_mac --no-run --message-format=json 2>"$work/build.log" |
   python3 -I -c 'import json, sys
 for line in sys.stdin:
