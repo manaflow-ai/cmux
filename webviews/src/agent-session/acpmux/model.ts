@@ -1261,6 +1261,8 @@ export type QueueEdit =
   | { op: "update"; text: string; images?: string[] }
   | { op: "move"; index: number }
   | { op: "send_now" }
+  /** The queue row's Steer: `send_now`, except that an agent that cannot steer stops its turn and runs it next. */
+  | { op: "steer" }
   | { op: "interrupt" }
   /** Runs a queue a failed turn paused; any of its prompts names it. */
   | { op: "resume" }
