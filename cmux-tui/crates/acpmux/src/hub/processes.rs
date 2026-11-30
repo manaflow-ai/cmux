@@ -232,30 +232,30 @@ fn key(text: &str) -> u64 {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "processes_index_tests.rs"]
 mod process_index_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "processes_active_tests.rs"]
 mod process_active_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "processes_page_tests.rs"]
 mod process_page_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "processes_shrink_tests.rs"]
 mod process_shrink_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "processes_workflow_tests.rs"]
 mod process_workflow_tests;
 
 #[path = "process_preview.rs"]
 mod preview;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "processes_preview_tests.rs"]
 mod process_preview_tests;
 
@@ -319,10 +319,15 @@ impl ProcessTable {
     /// (`at_once`: once more than `HELD_ENDED` have), whole ends at a time: every ended row held
     /// ended at or after every dropped one, so a chat's page reads only rows it holds
     /// ([`Self::answers_recent`]). Running rows stay, however old.
+    ///
+    /// At `SHRINK_AT`, not one past it: the rows' Vec, grown by doubling from the `HELD_ENDED` a
+    /// shrink leaves, is full at `SHRINK_AT`, and one more push doubled it to `2 * SHRINK_AT`
+    /// slots (1.87 MB of a 1 GB chat's daemon heap peak at that push, dhat; none at 1M) only for
+    /// this shrink to cut it back.
     fn shrink(&mut self, at_once: bool) {
         let live = self.running.len() + self.daemon_running.len();
         let ended = self.processes.len().saturating_sub(live);
-        if self.held_whole || ended <= if at_once { HELD_ENDED } else { SHRINK_AT } {
+        if self.held_whole || if at_once { ended <= HELD_ENDED } else { ended < SHRINK_AT } {
             return;
         }
         let mut ends: Vec<u64> = self
@@ -2063,6 +2068,6 @@ fn unknown_process(id: &str) -> RpcError {
     RpcError::not_found(format!("no background process {id:?}"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "processes_process_list_snapshot_tests.rs"]
 mod process_list_snapshot_tests;

@@ -197,7 +197,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: 0e45bb893c0a5b5ff6b361d3703bad556a5125eb187a10bba9c6fdf3b45fd1a1
+// app-ffi-pin-checksum: f3182cb9a6bc39d5275cf3636b7efc70468f41beb4ac9bbad1173da9b42080a8
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -2754,7 +2754,12 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             resources: [
                 .process("Resources"),
             ],
-            swiftSettings: uiSwiftSettings
+            swiftSettings: uiSwiftSettings,
+            // The FFI wire types cmux-tui/bindings/codegen/swift_ffi/sidebar.json lists, generated from the Rust
+            // crate cmux-layout-reducer by every build (never committed, RFD 0048).
+            plugins: [
+                .plugin(name: "WindowRulesWireTypesPlugin"),
+            ]
         ),
         .testTarget(
             name: "CmuxNextSidebarTests",
@@ -3107,6 +3112,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextChiefMemory",
                 "CmuxNextChiefPetWiring",
                 "CmuxNextChromiumRuntime",
+                "CmuxNextCloud",
                 "CmuxNextCloudCredentials",
                 "CmuxNextCloudPlace",
                 "CmuxNextCloudUI",
