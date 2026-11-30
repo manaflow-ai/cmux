@@ -227,6 +227,12 @@ pub struct SessionMeta {
     /// phase says whether it paid the agent boot (goal `cloud-instant-start`). Never stored.
     #[serde(skip)]
     pub start_pool: Option<&'static str>,
+    /// For an `unshaped` start, the pool rules it failed, comma-joined (`lifecycle.rs` `failed`):
+    /// `not_person`, `session_env`, `route`, ...; for a `cold` one, which way its claim missed
+    /// (`pool_claim` `missed`: `no_entry`, `key_changed,machine`, `secrets_changed`, ...).
+    /// The answer carries it (`startPoolWhy`). Never stored.
+    #[serde(skip)]
+    pub start_pool_why: Option<String>,
     #[serde(default)]
     pub last_prompt: Option<String>,
     #[serde(default)]
@@ -370,6 +376,10 @@ pub struct SessionMeta {
     /// before the restart, and the wake's log says how long it slept.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub hibernated_ms: u64,
+    /// Its last gaps between one turn's end and the next one's start, ms, oldest first
+    /// (`hub/residency.rs` `Rhythm`): kept so `adaptive-v1` knows its rhythm after a restart.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub idle_gaps_ms: Vec<u64>,
     /// Who closed the chat last, why, and whether its work was done (`close_why.rs`): kept on
     /// every close, so a closed row (`close`) says what closed it after its log is compacted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -414,6 +424,11 @@ pub struct SessionMeta {
     /// its harness never spawns with a preset's args or system prompt.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub remote_origin: bool,
+    /// The owner's Mac gave this chat a launch credential (`agent_credentials.rs`): a fact, never
+    /// the value or its name. The credential itself lives in memory only, so a chat that says this
+    /// and holds none lost it to a daemon restart, which its sign-in failure says (cmux#57418).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub owner_credential: bool,
     /// A remote-origin session whose caller asked for the VM boundary
     /// (`hub/vm_boundary.rs`): its Claude Code runs without the platform
     /// sandbox while this machine takes the boundary. A fork or sub-session

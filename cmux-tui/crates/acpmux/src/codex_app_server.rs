@@ -24,7 +24,7 @@ mod background;
 mod catalog;
 mod message_phases;
 mod provider;
-pub use background::TERMINATE;
+pub use background::{END_WAKES, OUTPUT_TAIL, TERMINATE};
 mod usage_limits;
 #[cfg(test)]
 mod usage_limits_tests;

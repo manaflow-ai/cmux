@@ -95,14 +95,34 @@ permissions:
 concurrency:
   # A pull request's newer head supersedes its build (pr-router.yml cancels its run too). A push is never held
   # as a whole run: its stages wait in the job-level groups below, so a run's journey never holds the next build.
-  group: cmux-machine-channel-${{ github.event_name == 'push' && format('run-{0}', github.run_id) || github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+  group: cmux-machine-channel-${{ github.event_name == 'push' && format('run-{0}', github.run_id) || github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
 jobs:
+  # CI_POSTMERGE_BATCH (cmuxterm-hq RFD 0200's post-merge row, hq#40428; off unless the repo variable is 'on'):
+  # the channel's build runs on the first feat-cmux-next push of each CI_POSTMERGE_BATCH_MINUTES window (default 30),
+  # not on every push, so merge-to-channel latency grows by up to the window (goal cloud-fix-to-machine; Leo's call).
+  # Unset or any other value: this job is skipped and plan runs exactly as before.
+  postmerge-batch:
+    if: ${{ vars.CI_POSTMERGE_BATCH == 'on' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' }}
+    permissions:
+      actions: read
+    uses: ./.github/workflows/base-coalesce.yml
+    with:
+      key: cmux-machine-channel-postmerge-batch
+      hold_minutes: ${{ fromJSON(vars.CI_POSTMERGE_BATCH_MINUTES || '30') }}
+      run_direct_pushes: true
+
   plan:
     name: does the machine channel need this commit
     # A pull request's router already answered (inputs.build): no runner here.
-    if: ${{ github.repository == 'manaflow-ai/cmux' && (inputs.build || '') == '' }}
+    needs: [postmerge-batch]
+    # !cancelled(): a skipped postmerge-batch (the flag off, a pull request) still runs the plan.
+    if: ${{ !cancelled() && needs.postmerge-batch.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && (inputs.build || '') == '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     # A merge waits here for its head's build still running (PR_HEAD_FAST_LANE, at most 25 min).
     timeout-minutes: 30
@@ -124,6 +144,8 @@ jobs:
       lane: ${{ steps.plan.outputs.lane }}
       lto: ${{ steps.plan.outputs.lto }}
       artifact_prefix: ${{ steps.plan.outputs.artifact_prefix }}
+      x86_64_matrix: ${{ steps.plan.outputs.x86_64_matrix }}
+      aarch64_matrix: ${{ steps.plan.outputs.aarch64_matrix }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -163,6 +185,8 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || '' }}
+          # build-x86_64's linux_fat_runner, for its targets_matrix (tests/test_cmux_tui_select_targets.py).
+          CHANNEL_X86_64_FAT_RUNNER: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER || 'cmux-gcp-highmem-jit-x64' }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
@@ -176,6 +200,22 @@ jobs:
           p = json.load(open("scripts/cmux-next/cmux-tui-build-profiles.json"))["machine_channel"]
           for k in ("x86_64_target_set", "aarch64_target_set", "lto", "artifact_prefix"):
               print(f"{k}={p[k]}")' >> "$GITHUB_OUTPUT"
+          # Each leg's build matrix, from the script the build workflow's plan-build runs, passed as targets_matrix:
+          # plan-build ("select binary targets", 6 s) then never waits for a pool runner (p50 3.2 min, max 10.7,
+          # runs 46312438440 and 46312907742, 2026-11-29). A push only: a dispatch's inputs pick their own sets.
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            for arch in x86_64 aarch64; do
+              fat_label=""
+              [[ "$arch" == x86_64 ]] && fat_label="$CHANNEL_X86_64_FAT_RUNNER"
+              m="$(LINUX_FAT_RUNNER_LABEL="$fat_label" TARGET_SET="$(sed -n "s/^${arch}_target_set=//p" "$GITHUB_OUTPUT" | tail -1)" \
+                LTO="$(sed -n 's/^lto=//p' "$GITHUB_OUTPUT" | tail -1)" \
+                ARTIFACT_PREFIX="$(sed -n 's/^artifact_prefix=//p' "$GITHUB_OUTPUT" | tail -1)" \
+                PACKAGE_NPM=false PACKAGE_PYPI=false REPO_OWNER="$GITHUB_REPOSITORY_OWNER" \
+                EVENT_NAME="$GITHUB_EVENT_NAME" GIT_REF="$GITHUB_REF" \
+                python3 -I scripts/ci/cmux_tui_select_targets.py | sed -n 's/^matrix=//p')"
+              [[ -n "$m" ]] && echo "${arch}_matrix=$m" >> "$GITHUB_OUTPUT"
+            done
+          fi
           # The channel's commit (an unverified read: it only decides whether to build; a wrong
           # answer at worst leaves the move to point-machine-channel after publish).
           chan="$(curl -fsS --max-time 20 https://files.cmux.com/cmux-tui/channels/cloud-machine.json | python3 -c '
@@ -183,7 +223,7 @@ jobs:
           print(json.loads(base64.b64decode(json.load(sys.stdin)["payload"]))["commit"])' 2>/dev/null)" || chan=""
           build=true
           if [[ "$chan" =~ ^[0-9a-f]{40}$ && "$chan" != "$GITHUB_SHA" ]]; then
-            scripts/ci/timeout.sh 60 git fetch --no-tags --depth=200 origin "$chan" >/dev/null 2>&1 || true
+            scripts/ci/timeout.sh 60 git fetch --no-recurse-submodules --no-tags --depth=200 origin "$chan" >/dev/null 2>&1 || true
             if git merge-base --is-ancestor "$GITHUB_SHA" "$chan" 2>/dev/null; then
               echo "::notice title=machine channel is ahead::the channel names $chan, a later commit"
               build=false
@@ -254,9 +294,16 @@ jobs:
       package_pypi: false
       include_windows: false
       target_set: ${{ inputs.x86_64_target_set || needs.plan.outputs.x86_64_target_set }}
+      targets_matrix: ${{ needs.plan.outputs.x86_64_matrix }}
       lto: ${{ inputs.lto || needs.plan.outputs.lto }}
       artifact_prefix: ${{ inputs.artifact_prefix || needs.plan.outputs.artifact_prefix }}
       linux_runner: cmux-linux
+      # HIGHMEM_X86_64: acpmux peaks 18.3 GiB and cmux-tui-core 8 GiB (run 46214229641, job 141195175906); on the
+      # nightly JIT VM's 28 GiB MemAvailable cargo-groups.sh ran them one at a time and core waited 318 s. A
+      # highmem-8 (62-64 GB, hq runner_pool.py HIGHMEM_JIT_LABEL) holds both. CMUX_CHANNEL_X86_64_RUNNER switches it
+      # back with no PR; a rerun (attempt 2+) takes the build JIT VM, the label this leg used before.
+      linux_fat_runner: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER || 'cmux-gcp-highmem-jit-x64' }}
+      linux_retry_runner: cmux-gcp-build-jit-x64
 
   build-aarch64:
     # Shows as "build-machine-channel aarch64 lane N / build TARGET" on a push, as build-x86_64.
@@ -295,6 +342,7 @@ jobs:
       package_pypi: false
       include_windows: false
       target_set: ${{ inputs.aarch64_target_set || needs.plan.outputs.aarch64_target_set }}
+      targets_matrix: ${{ needs.plan.outputs.aarch64_matrix }}
       lto: ${{ inputs.lto || needs.plan.outputs.lto }}
       artifact_prefix: ${{ inputs.artifact_prefix || needs.plan.outputs.artifact_prefix }}
       linux_runner: cmux-linux
@@ -339,43 +387,12 @@ jobs:
           run="$(python3 -I scripts/ci/cmux_machine_channel_twin.py wait "$TWIN_RUN" --target x86_64-unknown-linux-musl)" || run=""
           echo "from_run=$run" >> "$GITHUB_OUTPUT"
 
-  # POINT_AT_UPLOAD (scripts/ci/cmux_machine_channel_twin.py): this run's own x86_64 artifact, so point-x86_64 starts
-  # at the upload, not at the end of the build job, whose workspace delta pack and save took 266-356 s more
-  # (4 builds, 09:00-10:18Z 2026-11-28). The wait covers the lane's queue too: 0.5-24.5 min, 12 runs.
-  self-x86_64:
-    name: wait for this run's x86_64 build
-    needs: plan
-    if: ${{ github.event_name == 'push' && needs.plan.outputs.build == 'true' && needs.plan.outputs.from_run == '' && needs.plan.outputs.twin_run == '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 60
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      from_run: ${{ steps.wait.outputs.from_run }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts
-      - name: Mint the wait's App token
-        id: app
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          permission-actions: read
-      - name: Wait for this run's artifact
-        id: wait
-        env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-        run: |
-          set -euo pipefail
-          run="$(python3 -I scripts/ci/cmux_machine_channel_twin.py wait "$GITHUB_RUN_ID" --target x86_64-unknown-linux-musl --wait 3300)" || run=""
-          echo "from_run=$run" >> "$GITHUB_OUTPUT"
+  # NO_SELF_WAITER: point-x86_64 needs build-x86_64 itself. The self-x86_64 waiter it replaces (POINT_AT_UPLOAD)
+  # held a runner for the whole build to start the point 266-356 s before the build job's delta save ended: 1,718
+  # runner-min over 206 runs 01-07Z 2026-11-29, 136-160 min/h after WAITER_PER_LANE, for 32 points.
 
   # TWIN_BUILD: both Linux artifacts for point-linux, as twin-x86_64. The twin's aarch64 builds after its x86_64
-  # (SPLIT_PAIR_STARVED, build-aarch64), so the wait is as long as self-x86_64's.
+  # (SPLIT_PAIR_STARVED, build-aarch64), so the wait is as long as the build's.
   twin-linux:
     name: wait for the earlier push's Linux builds
     needs: plan
@@ -416,15 +433,15 @@ jobs:
     # R2 credentials and the channel signing key.
     environment:
       name: artifacts
-      deployment: false
+      deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     name: point the Cloud machine channel at this commit's x86_64 Linux build
-    needs: [plan, twin-x86_64, self-x86_64]
+    needs: [plan, build-x86_64, twin-x86_64]
     # One channel writer of this workflow at a time on a push (both points share it); a pull request's run is already one group of its own.
     concurrency:
       group: cmux-machine-channel-point-${{ github.event_name == 'push' && github.ref || format('run-{0}', github.run_id) }}
       cancel-in-progress: false
-    # This run's build at its upload (self-x86_64, POINT_AT_UPLOAD), the merged PR head's (PR_HEAD_FAST_LANE) or the twin's; a pull request run points nothing.
-    if: ${{ !cancelled() && github.event_name == 'push' && (needs.self-x86_64.outputs.from_run != '' || needs.plan.outputs.from_run != '' || needs.twin-x86_64.outputs.from_run != '') }}
+    # This run's build (NO_SELF_WAITER), the merged PR head's (PR_HEAD_FAST_LANE) or the twin's; a pull request run points nothing.
+    if: ${{ !cancelled() && github.event_name == 'push' && (needs.build-x86_64.result == 'success' || needs.plan.outputs.from_run != '' || needs.twin-x86_64.outputs.from_run != '') }}
     # A pool runner, never Freestyle: `cmux-has-netem` is on every pool VM and on no fsr-* VM (docs/ci/cmux-next-workflow-notes.md
     # note-206). Run 46098698250 (139abf15, 2026-11-28): on fsr-1795834231-bc4fc1 this job took 7 min of the merge's 25,
     # checkout 103 s (77,525 files) and the 315 MB artifact 202 s (about 1.5 MB/s); point-linux on cmux-runner-pool-e4a-0261-2
@@ -469,7 +486,7 @@ jobs:
           path: assets/cmux-tui
           merge-multiple: true
           # PR_HEAD_FAST_LANE: the merged PR head's pr-router run when the plan found one; else this run.
-          run-id: ${{ needs.plan.outputs.from_run || needs.twin-x86_64.outputs.from_run || needs.self-x86_64.outputs.from_run || github.run_id }}
+          run-id: ${{ needs.plan.outputs.from_run || needs.twin-x86_64.outputs.from_run || github.run_id }}
           # A token only for another run's artifacts: with one, download-artifact lists them through the
           # REST API, here on the App's budget above: on the shared GITHUB_TOKEN quota, run 45730730942 (c0374e0b,
           # 01:29Z 2026-11-26) failed both points on "API rate limit exceeded for installation". Empty, it reads
@@ -484,6 +501,13 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          # RFD 0224 phase 3, staged rollout: unset (the default), no rollout field is signed and every machine
+          # takes the build, as before. Set, the build starts at this share or its predecessor's (first-pct).
+          CLOUD_MACHINE_FIRST_PCT: ${{ vars.CLOUD_MACHINE_FIRST_PCT }}
+          # The internal-first ring (RFD 0224): unset (the default), one ring, as before. Set beside
+          # CLOUD_MACHINE_FIRST_PCT, hosts with /etc/cmux/rollout-ring = internal start at this share or more.
+          CLOUD_MACHINE_INTERNAL_FIRST_PCT: ${{ vars.CLOUD_MACHINE_INTERNAL_FIRST_PCT }}
+          CLOUD_MACHINE_INVENTORY_URL: ${{ vars.CLOUD_MACHINE_INVENTORY_URL }}
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/machine-channel"
@@ -493,9 +517,13 @@ jobs:
           scripts/ci/cmux-machine-linux-bytes.sh early assets/cmux-tui || rc=$?
           [[ $rc == 3 ]] && exit 0
           [[ $rc == 0 ]] || exit "$rc"
+          rollout=()
+          [[ -z "$CLOUD_MACHINE_FIRST_PCT" ]] || rollout=(--rollout-pct "$(scripts/ci/cmux-machine-channel-first-pct.sh "$dir")")
+          [[ -z "$CLOUD_MACHINE_FIRST_PCT" || -z "$CLOUD_MACHINE_INTERNAL_FIRST_PCT" ]] || rollout+=(--internal-pct \
+            "$(CLOUD_MACHINE_FIRST_PCT=$CLOUD_MACHINE_INTERNAL_FIRST_PCT scripts/ci/cmux-machine-channel-first-pct.sh "$dir" internal)")
           python3 scripts/ci/cmux-machine-channel.py payload --binaries-dir assets/cmux-tui --machine-path \
             --commit "$GITHUB_SHA" --committed-at "$(git show -s --format=%ct HEAD)" \
-            --download-dir "$dir/binaries" --out "$dir/payload.json" --target x86_64-unknown-linux-musl
+            --download-dir "$dir/binaries" --out "$dir/payload.json" --target x86_64-unknown-linux-musl ${rollout[@]+"${rollout[@]}"}
           rm -rf "$dir/binaries"
           scripts/ci/cmux-machine-channel-point.sh "$dir/payload.json" "$dir"
 
@@ -504,7 +532,7 @@ jobs:
     # R2 credentials and the channel signing key.
     environment:
       name: artifacts
-      deployment: false
+      deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     name: point the Cloud machine channel at this commit's Linux builds
     needs: [plan, build-x86_64, build-aarch64, point-x86_64, twin-linux]
     # One channel writer of this workflow at a time on a push (both points share it); a pull request's run is already one group of its own.
@@ -566,6 +594,13 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          # Staged rollout (RFD 0224 phase 3), as point-x86_64: unset, no rollout field. Set, this commit keeps the
+          # share point-x86_64 signed (first-pct: the same commit's own share), so adding aarch64 never narrows it.
+          CLOUD_MACHINE_FIRST_PCT: ${{ vars.CLOUD_MACHINE_FIRST_PCT }}
+          # The internal-first ring (RFD 0224): unset (the default), one ring, as before. Set beside
+          # CLOUD_MACHINE_FIRST_PCT, hosts with /etc/cmux/rollout-ring = internal start at this share or more.
+          CLOUD_MACHINE_INTERNAL_FIRST_PCT: ${{ vars.CLOUD_MACHINE_INTERNAL_FIRST_PCT }}
+          CLOUD_MACHINE_INVENTORY_URL: ${{ vars.CLOUD_MACHINE_INVENTORY_URL }}
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/machine-channel"
@@ -575,9 +610,13 @@ jobs:
           scripts/ci/cmux-machine-linux-bytes.sh early assets/cmux-tui || rc=$?
           [[ $rc == 3 ]] && exit 0
           [[ $rc == 0 ]] || exit "$rc"
+          rollout=()
+          [[ -z "$CLOUD_MACHINE_FIRST_PCT" ]] || rollout=(--rollout-pct "$(scripts/ci/cmux-machine-channel-first-pct.sh "$dir")")
+          [[ -z "$CLOUD_MACHINE_FIRST_PCT" || -z "$CLOUD_MACHINE_INTERNAL_FIRST_PCT" ]] || rollout+=(--internal-pct \
+            "$(CLOUD_MACHINE_FIRST_PCT=$CLOUD_MACHINE_INTERNAL_FIRST_PCT scripts/ci/cmux-machine-channel-first-pct.sh "$dir" internal)")
           python3 scripts/ci/cmux-machine-channel.py payload --binaries-dir assets/cmux-tui --machine-path \
             --commit "$GITHUB_SHA" --committed-at "$(git show -s --format=%ct HEAD)" \
-            --download-dir "$dir/binaries" --out "$dir/payload.json"
+            --download-dir "$dir/binaries" --out "$dir/payload.json" ${rollout[@]+"${rollout[@]}"}
           rm -rf "$dir/binaries"
           scripts/ci/cmux-machine-channel-point.sh "$dir/payload.json" "$dir"
 

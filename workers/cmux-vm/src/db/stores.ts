@@ -3,7 +3,7 @@
  * tenant: a row that belongs to another tenant is indistinguishable from a row
  * that does not exist.
  */
-import { Context, Effect, Layer, Option, Schema } from "effect";
+import { Context, Data, Effect, Layer, Option, Schema } from "effect";
 import { ApiKeyId, ResourceKind, TenantId, UpstreamId } from "../lib/ids.ts";
 import { VmCreationReceipt } from "../api/creations.ts";
 import { SqlClient, StoreError, type SqlParam } from "./sql.ts";
@@ -116,6 +116,63 @@ export interface ApiKeyStoreService {
   readonly findActiveById: (tenantId: TenantId, id: ApiKeyId, now: Date) => Effect.Effect<Option.Option<ApiKeyRecord>, StoreError>;
 }
 
+/**
+ * Why `record` wrote nothing: the cmux id is already recorded with another identity, or as deleted. `fields` names the
+ * identity columns that differ (column names only, never their values), "deleted" for a tombstoned row, "unread" when
+ * the row could not be read back. Production 2026-11-29 04:03-04:08Z: four creates cut at 45 s were recovered and
+ * resized, and every same-key retry's record wrote nothing; the bare "allocation identity conflict" 503 said neither
+ * which field differed nor that retrying the key could never pass, so the platform retried it until create_overdue.
+ */
+export class OwnershipConflict extends Data.TaggedError("OwnershipConflict")<{ readonly fields: ReadonlyArray<string> }> {}
+export const ownershipConflictOf = (error: unknown): ReadonlyArray<string> | undefined =>
+  error instanceof StoreError && error.cause instanceof OwnershipConflict ? error.cause.fields : undefined;
+
+/** The recorded identity a re-record is compared against (what the INSERT's ON CONFLICT ... WHERE checks). */
+export interface RecordedIdentity {
+  readonly tenantId: string;
+  readonly kind: string;
+  readonly upstreamId: string;
+  readonly createdBy: string;
+  readonly displayName: string | null;
+  readonly labels: unknown;
+  readonly creationKey: string | null;
+  readonly creationReceipt: unknown;
+  readonly deleted: boolean;
+}
+
+/** JSON with object keys sorted, so two values jsonb holds equal compare equal here too. */
+const canonicalJson = (value: unknown): string => JSON.stringify(value, (_key, item: unknown) =>
+  item !== null && typeof item === "object" && !Array.isArray(item)
+    ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+    : item);
+
+/** The identity columns `resource` differs from the recorded row in, by column name; empty when it matches. */
+export const identityDifferences = (recorded: RecordedIdentity, resource: OwnedResource): ReadonlyArray<string> => {
+  const fields: string[] = [];
+  if (recorded.deleted) fields.push("deleted");
+  if (recorded.tenantId !== resource.tenantId) fields.push("tenant_id");
+  if (recorded.kind !== resource.kind) fields.push("kind");
+  if (recorded.upstreamId !== resource.upstreamId) fields.push("upstream_id");
+  if (recorded.createdBy !== resource.createdBy) fields.push("created_by");
+  if (recorded.displayName !== resource.displayName) fields.push("display_name");
+  if (canonicalJson(recorded.labels) !== canonicalJson(resource.labels)) fields.push("labels");
+  if (recorded.creationKey !== (resource.creation?.key ?? null)) fields.push("creation_key");
+  if (canonicalJson(recorded.creationReceipt ?? null) !== canonicalJson(resource.creation?.receipt ?? null)) fields.push("creation_receipt");
+  return fields;
+};
+
+const IdentityRow = Schema.Struct({
+  tenant_id: Schema.String,
+  kind: Schema.String,
+  upstream_id: Schema.String,
+  created_by: Schema.String,
+  display_name: Schema.NullOr(Schema.String),
+  labels: Schema.parseJson(Schema.Unknown),
+  creation_key: Schema.NullOr(Schema.String),
+  creation_receipt: Schema.NullOr(Schema.parseJson(Schema.Unknown)),
+  deleted: Schema.Boolean,
+});
+
 export class OwnershipStore extends Context.Tag("cmux-vm/OwnershipStore")<OwnershipStore, OwnershipStoreService>() {}
 export class ApiKeyStore extends Context.Tag("cmux-vm/ApiKeyStore")<ApiKeyStore, ApiKeyStoreService>() {}
 export class AuditStore extends Context.Tag("cmux-vm/AuditStore")<AuditStore, AuditStoreService>() {}
@@ -175,6 +232,23 @@ const decodeRows = <A, I>(schema: Schema.Schema<A, I>, operation: string) => (ro
 export const sqlStoresLayer: Layer.Layer<OwnershipStore | ApiKeyStore | AuditStore, never, SqlClient> = Layer.effectContext(
   Effect.gen(function* () {
     const sql = yield* SqlClient;
+    // Read back after a record that wrote nothing, to name what differs. A failed read still answers the conflict.
+    const conflictOf = (resource: OwnedResource): Effect.Effect<ReadonlyArray<string>> => sql.query(
+      "ownership.recordConflict",
+      `SELECT tenant_id, kind, upstream_id, created_by, display_name, labels::text AS labels, creation_key, creation_receipt::text AS creation_receipt, deleted_at IS NOT NULL AS deleted
+         FROM cmux_vm.resources WHERE cmux_id = $1`,
+      [resource.cmuxId],
+    ).pipe(
+      Effect.flatMap(decodeRows(IdentityRow, "ownership.recordConflict")),
+      Effect.map((rows) => {
+        const row = rows[0];
+        if (row === undefined) return ["unread"];
+        const fields = identityDifferences({ tenantId: row.tenant_id, kind: row.kind, upstreamId: row.upstream_id, createdBy: row.created_by, displayName: row.display_name, labels: row.labels, creationKey: row.creation_key, creationReceipt: row.creation_receipt, deleted: row.deleted }, resource);
+        // Every column equal yet nothing written: name it, never answer an empty list.
+        return fields.length === 0 ? ["unexplained"] : fields;
+      }),
+      Effect.orElseSucceed(() => ["unread"]),
+    );
 
     const ownership: OwnershipStoreService = {
       findCreation: (tenantId, key) => sql.query("ownership.findCreation", `SELECT creation_receipt::text AS receipt, labels::text AS labels, created_by, deleted_at IS NOT NULL AS deleted, committed FROM cmux_vm.resources WHERE tenant_id = $1 AND creation_key = $2 AND kind = 'vm' ORDER BY created_at DESC, cmux_id DESC LIMIT 1`, [tenantId, key]).pipe(
@@ -249,7 +323,9 @@ export const sqlStoresLayer: Layer.Layer<OwnershipStore | ApiKeyStore | AuditSto
              RETURNING cmux_id`,
             params,
           )
-          .pipe(Effect.flatMap((rows) => rows.length === 1 ? Effect.void : Effect.fail(new StoreError({ operation: "ownership.record", cause: "allocation identity conflict" }))));
+          .pipe(Effect.flatMap((rows) => rows.length === 1 ? Effect.void : conflictOf(resource).pipe(
+            Effect.flatMap((fields) => Effect.fail(new StoreError({ operation: "ownership.record", cause: new OwnershipConflict({ fields }) }))),
+          )));
       },
       listPage: (tenantId, kind, options) => {
         const params: ReadonlyArray<SqlParam> = [

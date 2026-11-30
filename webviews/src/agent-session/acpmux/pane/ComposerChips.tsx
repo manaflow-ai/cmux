@@ -1,13 +1,18 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { type AcpmuxSnapshot } from "../model";
 import { newTabChipSnapshot } from "../newtab/chipDefaults";
 import { useHarnessesPage } from "../harnesses/harnessesPage";
 import { holdCloudModePick } from "../cloudModePick";
+import { rememberNewChatMode } from "../newChatMode";
+import { modeBucket } from "./modeBucket";
 import {
   cloudPickShown,
   holdCloudAgentEffort,
   holdCloudAgentPick,
+  isCloudPickerActive,
+  localPickForCloud,
   publishCloudAgentShown,
+  resolveCloudPick,
   useCloudAgentPicked,
 } from "../cloudAgentPick";
 import { HELD_EFFORT_ID, HELD_FAST_ID, isEffortOption, isFastModeOption } from "../heldOptions";
@@ -85,17 +90,8 @@ function PickerChips({
   // model, level or modes (cmux#59716: the chip read just "Codex", a local Codex session that had named no
   // model or level yet).
   const picked = useCloudAgentPicked();
-  const cloudSide = snapshot.startsOnCloud === true || snapshot.cloudPicker === true;
-  const onCloud = cloudSide && (!snapshot.summary?.sessionId || (snapshot.summary.turnCount ?? 0) === 0);
-  const localHarness = snapshot.summary?.harness;
-  const thisMac = {
-    ...(localHarness ? { harness: localHarness } : {}),
-    ...(snapshot.summary?.model ? { model: snapshot.summary.model } : {}),
-    ...(() => {
-      const family = snapshot.catalog.find((entry) => entry.id === localHarness)?.family;
-      return family ? { family } : {};
-    })(),
-  };
+  const onCloud = isCloudPickerActive(snapshot);
+  const thisMac = localPickForCloud(snapshot);
   const cloudAgent = onCloud ? cloudPickShown(thisMac, undefined, picked).harness : undefined;
   const picker = usePickerCatalog(
     snapshot.catalog,
@@ -111,16 +107,7 @@ function PickerChips({
   // The pick drawn and sent, with the model and level a pick naming none starts on (the model catalog's
   // default for the agent, and that model's default level), named so the start runs exactly what the
   // chip says: the machine's own saved defaults never pick a model or level the chip did not name.
-  const cloud = onCloud
-    ? (() => {
-        const row = (harness: string) =>
-          picker.catalog.harnesses.find((entry) => (entry.acpmuxHarness ?? entry.id) === harness);
-        const pick = cloudPickShown(thisMac, (harness) => row(harness)?.defaultModel, picked);
-        if (pick.effort || !pick.model) return pick;
-        const effort = row(pick.harness)?.models.find((model) => model.id === pick.model)?.defaultEffort;
-        return effort ? { ...pick, effort } : pick;
-      })()
-    : undefined;
+  const cloud = onCloud ? resolveCloudPick(thisMac, picker.catalog.harnesses, picked) : undefined;
   // What the chips draw is what the Cloud send sends (cloudStartPick): one source for both.
   publishCloudAgentShown(cloud);
   const localSession = cloud !== undefined && !!snapshot.summary?.sessionId;
@@ -144,15 +131,20 @@ function PickerChips({
   // page's snapshot names it goes to that agent's chat, never back to the one the page showed before
   // (cmux#59716: Opus 5.5, then Medium, switched the page back to Codex).
   const pickedHarness = useRef<string | undefined>(undefined);
-  // Dropped once the page names that agent itself, or has a session.
-  if (snapshot.summary?.sessionId || snapshot.summary?.harness === pickedHarness.current)
-    pickedHarness.current = undefined;
+  // Dropped once the page names that agent itself, or has a session (an effect, so render reads
+  // no ref; `start` applies the same test for a pick before the effect runs).
+  const summarySession = snapshot.summary?.sessionId;
+  const summaryHarness = snapshot.summary?.harness;
+  useEffect(() => {
+    if (summarySession || summaryHarness === pickedHarness.current) pickedHarness.current = undefined;
+  }, [summarySession, summaryHarness]);
   // `chat.new` for the same agent and folder is the switch already running, so a second pick
   // never restarts it.
   // `faceHarness`: the agent the chips name where the snapshot names none yet (ComposerPickers'
   // chip harness), the one a New Tab's mode pick starts.
   const start = (faceHarness?: string) => {
-    const harness = pickedHarness.current ?? snapshot.summary?.harness ?? faceHarness;
+    const picked = summarySession || summaryHarness === pickedHarness.current ? undefined : pickedHarness.current;
+    const harness = picked ?? summaryHarness ?? faceHarness;
     if (!startsChat || !harness || snapshot.summary?.sessionId) return;
     void callNative("chat.new", { harness, ...inFolder }).catch(() => undefined);
   };
@@ -175,6 +167,10 @@ function PickerChips({
       holdCloudModePick(shown.summary?.harness ?? faceHarness, modeId);
       return Promise.resolve();
     }
+    // The pick is also its bucket's last one (newChatMode.ts, cmux#57157), the mode the next new chat
+    // there starts in: Auto's and a Cloud chat's go to Cloud's bucket, a chat on This Mac's to This Mac's.
+    const bucket = modeBucket(snapshot);
+    if (bucket) rememberNewChatMode(bucket, shown.summary?.harness ?? faceHarness, modeId);
     if (!startsChat || window.cmuxAcpmuxActions?.["chat.mode"] !== undefined) return pickMode(modeId, faceHarness);
     return holdModePick(modeId, (held) => pickMode(held, faceHarness));
   };

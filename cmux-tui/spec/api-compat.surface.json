@@ -16093,6 +16093,16 @@
         "required": true
       }
     },
+    "request:live-auto": {
+      "/op": {
+        "ty": "string",
+        "required": true
+      },
+      "/worktree": {
+        "ty": "string",
+        "nullable": true
+      }
+    },
     "request:machine-listening-tcp": {},
     "request:machine-usage": {},
     "request:mark-workspaces-provider-managed": {
@@ -19321,6 +19331,25 @@
       },
       "/terminal_ids/*": {
         "ty": "string"
+      }
+    },
+    "request:vault-env": {
+      "/access_token": {
+        "ty": "string",
+        "required": true
+      },
+      "/action": {
+        "ty": "string",
+        "required": true
+      },
+      "/params": {
+        "ty": "json",
+        "required": true,
+        "nullable": true
+      },
+      "/platform_origin": {
+        "ty": "string",
+        "required": true
       }
     },
     "request:vt-state": {
@@ -26396,6 +26425,12 @@
         "ty": "uint64"
       }
     },
+    "response:live-auto": {
+      "/data": {
+        "ty": "json",
+        "required": true
+      }
+    },
     "response:machine-listening-tcp": {
       "/data/stdout": {
         "ty": "string",
@@ -30663,6 +30698,12 @@
     "response:url-open-subscribe": {
       "/data/url_open_ready": {
         "ty": "boolean",
+        "required": true
+      }
+    },
+    "response:vault-env": {
+      "/data": {
+        "ty": "json",
         "required": true
       }
     },

@@ -267,10 +267,6 @@ pub struct SpawnSpec {
     pub socket: PathBuf,
     /// Bytes of unacknowledged entries before back-pressure.
     pub buffer_cap: usize,
-    /// The local router's owner FIFO of the daemon's home; the host holds
-    /// a write end for its whole life (`daemon::router_owner_fifo`).
-    #[serde(default)]
-    pub router_owner_fifo: Option<PathBuf>,
     /// The folder the harness must exec in, by identity: a sub-session's checked folder
     /// (`cwd_pin.rs`). The host's harness spawn fails when `cwd` leads elsewhere by then.
     #[serde(default)]
@@ -449,6 +445,7 @@ impl SpawnSpec {
 /// The host's answer on the bootstrap pipe.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant, reason = "one reply per host start, read once off its pipe")]
 pub enum BootstrapReply {
     Ready { record: HostRecord },
     SpawnFailed { message: String },
