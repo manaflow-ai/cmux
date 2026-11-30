@@ -128,8 +128,9 @@ impl Translator {
                 // The tool runs: the same reply carries the plugin decision, for the same
                 // Bash/MCP matcher the session-tool callback has elsewhere.
                 if output == json!({}) {
-                    let tool = input["tool_name"].as_str().unwrap_or("");
-                    let tool_callback = input["hook_event_name"] == "PreToolUse"
+                    let tool = input.get("tool_name").and_then(Value::as_str).unwrap_or("");
+                    let tool_callback = input.get("hook_event_name").and_then(Value::as_str)
+                        == Some("PreToolUse")
                         && (tool == "Bash"
                             || tool == crate::bg_hook::TASK_STOP_TOOL
                             || crate::bg_hook::MCP_CALLS.contains(&tool)
@@ -265,16 +266,21 @@ pub(super) fn with_context(mut output: Value, text: &str) -> Value {
     if !output.is_object() {
         output = json!({});
     }
-    let specific = &mut output["hookSpecificOutput"];
+    let Some(map) = output.as_object_mut() else {
+        return output;
+    };
+    let specific = map.entry("hookSpecificOutput").or_insert_with(|| json!({}));
     if !specific.is_object() {
         *specific = json!({});
     }
-    specific["hookEventName"] = json!("PreToolUse");
-    let context = match specific["additionalContext"].as_str() {
-        Some(before) if !before.is_empty() => format!("{before}\n\n{text}"),
-        _ => text.to_owned(),
-    };
-    specific["additionalContext"] = json!(context);
+    if let Some(specific) = specific.as_object_mut() {
+        specific.insert("hookEventName".to_owned(), json!("PreToolUse"));
+        let context = match specific.get("additionalContext").and_then(Value::as_str) {
+            Some(before) if !before.is_empty() => format!("{before}\n\n{text}"),
+            _ => text.to_owned(),
+        };
+        specific.insert("additionalContext".to_owned(), json!(context));
+    }
     output
 }
 
