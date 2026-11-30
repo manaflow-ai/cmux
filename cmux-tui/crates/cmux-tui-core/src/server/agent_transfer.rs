@@ -101,6 +101,11 @@ use crate::agent_transfer_state::{
 };
 use crate::mux::Mux;
 use crate::resource::TabPublicId;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
+use crate::server::agent_session_start::MuxAgentSessionStartExt;
+use crate::server::agent_transfer::askable::MuxAskableExt;
+use crate::server::agent_transfer::landed::MuxLandedExt;
+use crate::server::native_owner::MuxNativeOwnerExt;
 use crate::state::conversation_tabs_store::ConversationTabRecord;
 
 mod bundle;

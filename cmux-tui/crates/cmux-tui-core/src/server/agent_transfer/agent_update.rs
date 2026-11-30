@@ -55,8 +55,10 @@ use serde_json::{Value, json};
 
 pub use crate::agent_transfer_state::AcpmuxHandoff;
 use crate::mux::Mux;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 use crate::server::agent_session_attach::agent_session_link::{AcpmuxLink, LinkError};
 use crate::server::agent_session_attach::agent_session_start;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::server::responses::send_response;
 use crate::server::{MessageWriter, Response};
 
