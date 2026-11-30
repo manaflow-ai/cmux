@@ -203,7 +203,7 @@ async fn a_registration_told_its_vm_pauses_pings_once_then_goes_quiet() {
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let (pings, mut heard) = tokio::sync::mpsc::unbounded_channel::<bool>();
+    let (pings, mut heard) = mpsc::unbounded_channel::<bool>();
     let relay = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
         let (mut socket, _) = accept_with_authorization(stream).await;
@@ -253,6 +253,6 @@ fn test_daemon_config(address: std::net::SocketAddr) -> RelayDaemonConfig {
         endpoint: Url::parse(&format!("relay+ws://{address}")).unwrap(),
         slot: "clock-jump-slot".into(),
         ticket: String::new(),
-        ..super::tests::standby_config(address)
+        ..tests::standby_config(address)
     }
 }
