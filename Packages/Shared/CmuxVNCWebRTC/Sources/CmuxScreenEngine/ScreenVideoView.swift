@@ -297,5 +297,6 @@ private final class FrameTap: NSObject, RTCVideoRenderer, @unchecked Sendable {
 #if canImport(UIKit) || canImport(AppKit)
 /// A received libwebrtc track the view renders.
 /// As `VideoTrackBox` was: the track is only added to and removed from, which libwebrtc locks internally.
+// crash-allow: the one stored track is immutable (`let`), and libwebrtc locks its add/remove renderer calls internally.
 private struct TrackRef: @unchecked Sendable { let track: RTCVideoTrack }
 #endif
