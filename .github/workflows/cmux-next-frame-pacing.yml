@@ -110,6 +110,7 @@ jobs:
           INPUT_REVISION: ${{ needs.resolve-ref.outputs.sha }}
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           timeout 900 cargo build --locked --release -p cmux-shotdiff --bin cmux-shotdiff
           keyjson="$(target/release/cmux-shotdiff key --inputs "$GITHUB_WORKSPACE/.github/golden-inputs.json" \
             --family desktop-frame-pacing --variant 120hz --rev "$INPUT_REVISION" --repo "$GITHUB_WORKSPACE")"
@@ -488,7 +489,7 @@ jobs:
         with:
           name: frame-pacing-${{ github.run_id }}
           path: ${{ runner.temp }}/frame-pacing/out
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
   # A gate skip prevents the bench job from starting, so keep a receipt for
   # that outcome too. This makes skipped nights distinguishable from missing
@@ -530,4 +531,4 @@ jobs:
         with:
           name: frame-pacing-${{ github.run_id }}
           path: ${{ runner.temp }}/frame-pacing/out
-          retention-days: 7
+          retention-days: 7  # retention-class: publish

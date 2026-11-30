@@ -58,11 +58,27 @@ fn a_page_hang_round_trips_through_the_c_abi() {
         m.call("tick", json!({"nowMs": 5000})),
         json!({"actions": [], "nextTickMs": 10000, "nextTickId": id})
     );
+    // Stuck at 10 s: the page is asked first (probePage, attempt 0); it does not answer.
     assert_eq!(
         m.call("tick", json!({"nowMs": 10000})),
         json!({
             "actions": [{
-                "id": id, "kind": "page", "action": "reloadPage", "attempt": 1, "token": 1,
+                "id": id, "kind": "page", "action": "probePage", "attempt": 0, "token": 1,
+                "label": "Agent chat", "cause": "Not answering for 10 s."
+            }],
+            "nextTickMs": 12000,
+            "nextTickId": id
+        })
+    );
+    m.call(
+        "repairResult",
+        json!({"id": id, "action": "probePage", "token": 1, "ok": false, "nowMs": 10000}),
+    );
+    assert_eq!(
+        m.call("tick", json!({"nowMs": 10000})),
+        json!({
+            "actions": [{
+                "id": id, "kind": "page", "action": "reloadPage", "attempt": 1, "token": 2,
                 "label": "Agent chat", "cause": "Not answering for 10 s."
             }],
             "nextTickMs": 40000,

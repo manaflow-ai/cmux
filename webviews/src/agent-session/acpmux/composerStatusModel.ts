@@ -221,6 +221,14 @@ export function nextWake(times: readonly (number | undefined)[], now: number): n
   return next;
 }
 
+/// Whether an item lights and tints the dot. A provider's own state (its rate limit, its "over
+/// capacity") does not: it is the provider's, not the chat's or the machine's, and it passes on its own
+/// (Leo, 2026-11-29, of the lone pink dot it lit: "dont have that dot"). The card still lists it
+/// whenever something else shows the dot.
+export function lightsDot(item: Pick<StatusItem, "kind" | "words">): boolean {
+  return item.kind !== "rateLimited" && item.words !== "status.stuck.capacity";
+}
+
 /// The worst level among `items`, or undefined for none.
 export function worstLevel(items: readonly StatusItem[]): StatusLevel | undefined {
   let worst: StatusLevel | undefined;

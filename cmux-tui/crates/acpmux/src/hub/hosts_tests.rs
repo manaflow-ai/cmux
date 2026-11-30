@@ -906,6 +906,10 @@ async fn a_checkpoint_saved_with_no_host_serves_the_hosts_started_after_it() {
                 continue;
             };
             let point: checkpoint::Checkpoint = serde_json::from_slice(&bytes).unwrap();
+            // Its unstarted folds are its folds, written once.
+            let raw: Value = serde_json::from_slice(&bytes).unwrap();
+            assert!(raw.get("unstarted").is_none_or(Value::is_null), "log {n} split {split}");
+            assert_eq!(raw["unstartedSame"], true, "log {n} split {split}");
             for record in &log.records[split..] {
                 hub.store.append("chat0", record).unwrap();
             }
