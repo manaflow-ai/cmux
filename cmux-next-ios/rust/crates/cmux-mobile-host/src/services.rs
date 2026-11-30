@@ -197,7 +197,9 @@ pub async fn serve_with_upload_timeout(
         Some(HostService::Surface) => {
             crate::surface::serve(&config.surface, &*config, &peer, &args, &sender, receiver).await
         }
-        Some(HostService::Localhost) => crate::localhost::serve(&config.daemon_socket(), &args, &sender, receiver).await,
+        Some(HostService::Localhost) => {
+            crate::localhost::serve(&config.daemon_socket(), &args, &sender, receiver).await
+        }
         Some(HostService::TryPr) => crate::try_pr::serve(&sender, &args).await,
         Some(HostService::SiteData) => {
             let (socket, query) = (config.daemon_socket(), crate::site_data::tabs_query());
