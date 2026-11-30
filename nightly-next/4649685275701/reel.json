@@ -1,0 +1,188 @@
+{
+  "version": 1,
+  "build": "4649685275701",
+  "notes": "notes/4649685275701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 69728,
+      "title": "ci: 14 read mints take a CI pool token before the controller's routing App (WIP)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69713,
+      "title": "perf(pane): keep a quiet thought's chunks off the pane while the running row leaves it out",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/69713/hv-835167791eb8-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 69993,
+      "title": "cmux-next daemon tests: app health counts only stdout restore lines; column-resize fixture advertises its capability",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 70047,
+      "title": "dev-signin-token: replace a dangling symlink or file at the seed's project folder",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69846,
+      "title": "measure: acpmux heap under the agent pane's reconnect/status/events mix",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 70086,
+      "title": "cmux-next: Chief card and profile call Rust chief_settings card ops",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69999,
+      "title": "cloud-chat-proof: flow and github-pr-app run on the model stub, no Claude secret",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69783,
+      "title": "cloud-chat-proof: a running app that never answers says where it waits",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 70130,
+      "title": "Forum two-owner run: ask a create the provider lost again (create_overdue)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69976,
+      "title": "webviews: react-apps-check reds left by #69330, #68839 and two pointing-hand rules",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69682,
+      "title": "plan: reasoning levels pickable for every harness/model (Antigravity/Gemini first)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 70068,
+      "title": "base-red classifier: the mobile kit's declared reads cover cmux-tailnet-local",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69601,
+      "title": "sidebar layout engine: folderless grouping and a packed layout for Swift (step A, slice I)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69389,
+      "title": "measure: app-try-phases.sh, cold cmux app try phases on a NIGHTLY side copy",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69970,
+      "title": "ci: ios fast verdict status row fails when it posts a failed verdict",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 70030,
+      "title": "perf.drive.scroll: put synthesized scroll events in the target window",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 66970,
+      "title": "agent-pane-policy: AcpmuxPathPolicy's folder rule as the path_check op (step A)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/66970/hv-77823883da65-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 69724,
+      "title": "fix(webviews): an older-history ask during an in-flight page reads the next page when that one lands",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 50043,
+      "title": "cmux models: router models as an Endpoint tab preset (NEXT)",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/50043/hv-c0add6357614-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 70056,
+      "title": "reload-build: take the tree's published release acpmux before building it",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 70073,
+      "title": "ci: re-sync docs-only path blocks; fallback renderer keeps github_refusal.py",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69991,
+      "title": "fast gates: no failure for merged, closed or conflicting PRs",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69176,
+      "title": "MacScreenHome: time the window's display-cycle constraint pass (hq#40963 bench)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 57121,
+      "title": "ci: acpmux and cmux n/n-1 check, both directions, one real prompt each",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 70055,
+      "title": "customize-prompts-cold-model: Claude Code on the shared model stub, no real model or login",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69739,
+      "title": "iOS terminal draws in the Mac's terminal font and size",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68833,
+      "title": "main thread: the Settings sign-in pick keeps its candidates and rebuilds only what changed",
+      "author": "cmux-app[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 70089,
+      "title": "cmux-vmd: Host::replace takes &Arc<Self> (fix base compile)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 70061,
+      "title": "CmuxNextDesign quit: participant deadline default from cmux-design-core (PR B)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
