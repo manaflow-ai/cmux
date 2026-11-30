@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "build": "4645475424901",
+  "notes": "notes/4645475424901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 69539,
+      "title": "CmuxNextDesign: card material and attention look read cmux-design-core theme.* ops",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69897,
+      "title": "ci: name a feat-cmux-next merge that did not wait for its compile gate",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69876,
+      "title": "ci(ios): the link FFI's OIDC route builds only a checkout that is the token's commit",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69637,
+      "title": "ci(linux-batch): copy #69370's fail-fast change into the batch's linux step",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69558,
+      "title": "ios-fast: a red fast gate is named in the no-verdict post",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68356,
+      "title": "first run: log the launch's first-run route and when the Classic import asks by dialog",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 68634,
+      "title": "cloud: name why a carried GitHub login fails (rejected, SSO) and add cmux github login check",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/68634/hv-41771eb2a76b-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 69796,
+      "title": "measure: ios-live-slots.sh runs the warm-phone capacity measure as a fleet step",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69413,
+      "title": "measure: drop stale explicit PCMs in measure_app_at_commit for every bench",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69588,
+      "title": "testbox keepalive: log which source keeps the box",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69192,
+      "title": "iOS base red: mirror #68879's sidebar.get/pin/unpin into the Mac's phone lane; count the 8th setup request",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 69466,
+      "title": "RFD 0216 adoption 7: spatial and effects springs in the motion scale",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/69466/hv-3af12cf82b3a-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
