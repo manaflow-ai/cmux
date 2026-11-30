@@ -76,9 +76,12 @@ fn routed_create_writes_none() {
         assert!(creates(&agent(), false, over, &params).is_empty(), "{params}");
         assert!(creates(&script(Some("ssh")), true, over, &params).is_empty(), "{params}");
     }
-    // Not a bypass either: under the cap with no ssh login, the person's own start past it,
-    // and an ssh-stamped create arriving over a peer link (its daemon routed it).
-    assert!(creates(&script(None), true, None, &json!({})).is_empty());
+    // Not a bypass either: a create offered to placement under the cap with no ssh login, the
+    // person's own start past it, and an ssh-stamped create arriving over a peer link (its
+    // daemon routed it).
+    let offered = json!({"_meta": {"acpmux": {"placeRedirect": 1}}});
+    assert!(creates(&script(None), true, None, &offered).is_empty());
+    assert!(creates(&agent(), true, None, &offered).is_empty());
     let person = CreatedBy { kind: CreatorKind::Person, ..Default::default() };
     assert!(creates(&person, true, over, &json!({})).is_empty());
     assert!(creates(&script(Some("ssh")), false, None, &json!({})).is_empty());
@@ -137,4 +140,18 @@ fn launcher_tells_an_ssh_login() {
     // A tmux pane is no ssh login, though tmux was started from one.
     let tmux = [(40, 30, "acpmux new"), (30, 20, "zsh"), (20, 1, "tmux: server")];
     assert!(!launcher_in(chain(&tmux), 40).ssh);
+}
+
+#[test]
+fn create_with_no_placement_decision_writes_one_event() {
+    // An MCP or raw-protocol `new`, never offered to placement: this host by default.
+    for by in [agent(), script(None)] {
+        let rows = creates(&by, true, None, &json!({"_meta": {"acpmux": {"name": "mcp"}}}));
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0]["reason"], "unrouted");
+        assert_eq!(rows[0]["why"], "unrouted");
+    }
+    // An aside is its parent's, not a placement.
+    let aside = json!({"_meta": {"acpmux": {"ephemeral": true}}});
+    assert!(creates(&agent(), true, None, &aside).is_empty());
 }
