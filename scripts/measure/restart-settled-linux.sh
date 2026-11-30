@@ -94,6 +94,18 @@ if [[ "$only" != terminal ]]; then
         grep -v BABEL "$out/chat-$link.log" | tail -n 20
       }
     grep -E "^RESTART_SETTLED_JSON |^restart split" "$out/chat-$link.log" || true
+    # A round measured while other processes kept a quarter of the cores or more busy (bench/hostBusy.ts) is the
+    # machine's time, not the change's: say so beside the row.
+    python3 - "$out/chat-$link.log" "$link" <<'LOADED' || true
+import json, sys
+for line in open(sys.argv[1], errors="replace"):
+    if line.startswith("RESTART_SETTLED_JSON "):
+        row = json.loads(line[len("RESTART_SETTLED_JSON "):])
+        if row.get("loadedRounds"):
+            print(f"RESTART_SETTLED_LOADED link={sys.argv[2]} rounds={row['loadedRounds']}/{row['rounds']} "
+                  f"busyCores={row.get('hostBusyCoresEach')} spinMs={row.get('spinMsEach')}: "
+                  "this machine was busy with other work; run the pair again before reading it")
+LOADED
     # PROFILE=1 or WIRE_TRACE=1 (the bench's knobs, passed through the environment): what they print, too.
     if [[ "${PROFILE:-}" == 1 || "${WIRE_TRACE:-}" == 1 ]]; then
       grep -E "^wire |relaunch long tasks|^  round |^    [0-9]+-[0-9]+ |profile|^ +[0-9.]+ ms " "$out/chat-$link.log" | head -n 3000 || true
@@ -125,6 +137,7 @@ for link in sorted(set(chat) | set(term)):
         "chatFirstContentMs": c.get("firstContentMs"), "chatSettledMs": cs, "chatShifts": c.get("shifts"),
         "chatShiftPxMax": c.get("shiftPxMax"), "chatBytes": c.get("bytesDown"),
         "chatWireBytes": c.get("wireDown"), "chatZlib": c.get("zlib"),
+        "chatLoadedRounds": c.get("loadedRounds"),
         "terminalFirstContentMs": t.get("firstContentMs"), "terminalSettledMs": ts,
         "terminalChanges": t.get("changesAfterFirst"), "terminalBytes": t.get("bytes"),
         "ratio": round(cs / ts, 2) if cs and ts else None,

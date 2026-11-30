@@ -574,7 +574,7 @@ pub(crate) const TEAM_MARKER: &str = "ACPMUX_CLAUDE_TEAM_PLANE";
 pub(crate) const HEADERS: &str = "ANTHROPIC_CUSTOM_HEADERS";
 
 /// The `x-cmux-*` lines of a `ANTHROPIC_CUSTOM_HEADERS` value, one per line, and the
-/// `X-Subrouter-Priority` line [`team_headers`] put there.
+/// priority line [`team_headers`] put there.
 pub(crate) fn cmux_headers(value: &str) -> String {
     value
         .lines()
@@ -587,13 +587,14 @@ pub(crate) fn cmux_headers(value: &str) -> String {
 }
 
 fn is_priority_line(lower: &str) -> bool {
+    // fleet-only-ok: every user's Cloud chat goes through the team gateway, whose queue reads this priority (as hub/btw.rs, lifecycle_cold_start.rs); a person's own login never gets team mode
     lower.split(':').next().is_some_and(|name| name.trim() == "x-subrouter-priority")
 }
 
 /// The headers a team-mode launch sends: the inherited value's `x-cmux-*` lines, never a
-/// person's own priority line, and acpmux's own `X-Subrouter-Priority` for this session
-/// (`subrouter_priority.rs`), since the team's gateway reads it (cmux-platform GatewayQueue.ts:
-/// a call with none waits as background, and sr2 behind it keeps its reserve from it). The
+/// person's own priority line, and acpmux's own priority line for this session, since the
+/// team's gateway reads it (cmux-platform GatewayQueue.ts: a call with none waits as
+/// background, outside the share kept for interactive chats). The
 /// `--settings` env outranks the line `agent/command.rs` adds to the process env, so it goes
 /// here or nowhere.
 pub(crate) fn team_headers(
@@ -611,6 +612,7 @@ pub(crate) fn team_headers(
         "ANTHROPIC_BASE_URL" => Some(origin.to_owned()),
         _ => env.get(k).cloned(),
     };
+    // fleet-only-ok: every user's Cloud chat goes through the team gateway, whose queue reads this priority (as hub/btw.rs, lifecycle_cold_start.rs); a person's own login never gets team mode
     crate::subrouter_priority::custom_headers(get, false).unwrap_or(kept)
 }
 
