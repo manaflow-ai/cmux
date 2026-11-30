@@ -153,8 +153,8 @@ class WorkflowShape(unittest.TestCase):
         doc = workflow()
         self.assertEqual(doc["name"], "cmux-next fast gates")
         self.assertEqual(list(doc["jobs"]), ["resolve", "fast-gates", "compile-route", "static-checks", "compile-swift",
-                                           "compile-swift-tests", "compile-rust", "compile-ios-rust", "cargo-locks",
-                                           "panic-ratchet", "post", "fast-gates-fail-fast",
+                                           "compile-swift-tests", "compile-rust", "compile-ios-rust", "compile-affected",
+                                           "cargo-locks", "panic-ratchet", "post", "fast-gates-fail-fast",
                                            "compile-swift-fail-fast", "compile-swift-tests-fail-fast",
                                            "compile-rust-fail-fast", "cargo-locks-fail-fast",
                                            "lane-receipt-audit"])
@@ -201,7 +201,7 @@ class WorkflowShape(unittest.TestCase):
                 # runs cmux-tui-clippy-changed.py, the same clippy cmux-tui-spec.yml budgets 40 for (10-16 min warm).
                 # #69101 sizes compile-rust's compile step by crate count (25 min floor, 60 cap) plus its seed steps.
                 limit = {"panic-ratchet": 40, "fast-gates": 25, "compile-swift": 25, "compile-swift-tests": 30,
-                         "compile-rust": 70, "compile-ios-rust": 30}.get(key, 15)
+                         "compile-rust": 70, "compile-ios-rust": 30, "compile-affected": 30}.get(key, 15)
                 self.assertLessEqual(int(each["timeout-minutes"]), limit)
                 cells = workflow_jobs.runs_on_cells(each)
                 self.assertTrue(cells, f"{key}: no runs-on, or a matrix value nothing resolves")
@@ -777,7 +777,7 @@ class WorkflowShape(unittest.TestCase):
         doc = workflow()
         poster = job(doc, "post")
         self.assertEqual(poster["needs"], ["resolve", "fast-gates", "panic-ratchet", "compile-rust", "compile-ios-rust", "cargo-locks",
-                                         "compile-swift-tests", "compile-swift"])
+                                         "compile-swift-tests", "compile-swift", "compile-affected"])
         # A valid receipt posted the status itself; post judges only runs the gates ran (an audit included).
         self.assertIn("needs.resolve.outputs.receipt_valid != 'true' "
                       "|| needs.resolve.outputs.receipt_audit == 'true'", poster["if"])
@@ -3014,6 +3014,22 @@ class MergedTreeCompile(unittest.TestCase):
         self.assertEqual(verdict(*ok, app="cancelled"), "pending")
         self.assertEqual(verdict("success", "skipped", "failure", "skipped", app="cancelled"), "failure")
 
+    def test_post_folds_the_changed_workspaces_compile_into_the_status(self):
+        # Leo, 2026-11-29: "compile breaking logic needs to be part of fast-guards absolutely".
+        post = self.jobs["post"]
+        self.assertIn("compile-affected", post["needs"])
+        step = next(s for s in post["steps"] if s.get("id") == "status")
+        self.assertEqual(step["env"]["AFFECTED"], "${{ needs.compile-affected.result }}")
+        verdict = self._verdict(step["run"])
+        self.assertEqual(verdict("success", "skipped", "skipped", affected="failure"), "failure")
+        self.assertEqual(verdict("success", "skipped", "skipped", affected="success"), "success")
+        self.assertEqual(verdict("success", "skipped", "skipped", affected="skipped"), "success")
+        job = self.jobs["compile-affected"]
+        self.assertEqual(job["needs"], "compile-route")
+        self.assertIn("needs.compile-route.outputs.affected != ''", job["if"])
+        route = next(s for s in self.jobs["compile-route"]["steps"] if s.get("id") == "route")
+        self.assertIn("fast_compile_affected.py route", route["run"])
+
     @staticmethod
     def _verdict(run: str):
         """The status step's state lines, run in bash with GATES, RATCHET and COMPILE set."""
@@ -3022,11 +3038,11 @@ class MergedTreeCompile(unittest.TestCase):
         body = textwrap.dedent(run[start:end])
 
         def verdict(gates: str, ratchet: str, compile_: str, locks: str = "skipped", swift: str = "skipped",
-                    app: str = "skipped") -> str:
+                    app: str = "skipped", affected: str = "skipped") -> str:
             out = subprocess.run(["bash", "-c", "set -euo pipefail\nBASE=" + "a" * 40 + "\n" + body
                                   + '\necho "STATE=$state"'],
                                  env={**os.environ, "GATES": gates, "RATCHET": ratchet, "COMPILE": compile_, "LOCKS": locks,
-                                      "SWIFT_TESTS": swift, "SWIFT_APP": app,
+                                      "SWIFT_TESTS": swift, "SWIFT_APP": app, "AFFECTED": affected,
                                       "GITHUB_STEP_SUMMARY": "/dev/null"},
                                  capture_output=True, text=True, check=True).stdout
             return out.strip().splitlines()[-1].removeprefix("STATE=")
