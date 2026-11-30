@@ -248,11 +248,17 @@ pub(super) fn admits(frame: &str) -> bool {
         })
 }
 
-impl Mux {
+/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
+pub(crate) trait MuxNativeOwnerExt {
     /// Signed connection metadata only; no request or local guest marker can
     /// manufacture this authority. Revocation and host policy are read again
     /// on every request, including read/attach/transfer continuation requests.
-    pub(super) fn is_native_agent_owner(&self, client: u64) -> bool {
+    fn is_native_agent_owner(&self, client: u64) -> bool;
+    fn agent_carrier_allowed(&self, client: u64) -> bool;
+}
+
+impl MuxNativeOwnerExt for Mux {
+    fn is_native_agent_owner(&self, client: u64) -> bool {
         let signed_owner = self.control_clients().state.lock().ok().is_some_and(|state| {
             state.clients.get(&client).is_some_and(|record| {
                 matches!(record.transport, ClientTransport::Remote)
@@ -264,7 +270,7 @@ impl Mux {
             && self.agent_host_gate(client, None).is_ok()
     }
 
-    pub(super) fn agent_carrier_allowed(&self, client: u64) -> bool {
+    fn agent_carrier_allowed(&self, client: u64) -> bool {
         (self.control_clients().is_unix(client) && !self.is_remote_client(client))
             || self.is_native_agent_owner(client)
     }
