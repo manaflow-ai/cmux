@@ -1397,7 +1397,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         guard indexPath.section != 0 else { return headerHeight > 0 ? headerHeight : Self.estimatedRowHeight }
         estimateQueries += 1
         guard let id = dataSource?.itemIdentifier(for: indexPath) else { return Self.estimatedRowHeight }
-        return shownHeights[id] ?? shownKeys[id].flatMap { layouts.cached($0)?.height } ?? Self.estimatedRowHeight
+        return Self.estimatedRowHeight
     }
 
     // MARK: Prefetch
