@@ -40,8 +40,7 @@ use crate::terminal_host_protocol::{
     PROTOCOL_VERSION, RESIZE_ACK_CANONICAL_CHANGED, SPAWN_CWD_MARKER_PROTOCOL_VERSION,
     TERMINAL_METADATA_PROTOCOL_VERSION, TerminalExit, decode_host_launch_failure,
     decode_terminal_exit, encode_host_launch_failure, encode_terminal_exit, read_frame,
-    wait_for_native_child_status_with_reap_result, write_frame, write_frames,
-    write_frames_at_version,
+    wait_for_native_child_status_with_reap_result, write_frame, write_frames_at_version,
 };
 #[cfg(unix)]
 use crate::terminal_host_protocol::{PTY_CUSTODY_PROTOCOL_VERSION, pty_custody_versions};

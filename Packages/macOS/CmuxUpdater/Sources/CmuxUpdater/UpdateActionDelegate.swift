@@ -50,6 +50,12 @@ public protocol UpdateActionDelegate: AnyObject {
     /// and Sparkle's relaunch through LaunchServices drops the launch environment. False lets
     /// Sparkle install and relaunch.
     func updaterQuitsForInstall(build: String) -> Bool
+
+    /// True when Sparkle's own relaunch (LaunchServices, launchd's environment) would bring the
+    /// app back outside the home it launched in, so the driver never hands an install to Sparkle
+    /// to relaunch: the host's reopen helper (``updaterQuitsForInstall(build:)``,
+    /// ``updaterQuitsForAutomaticInstall(build:)``) is the only relaunch there.
+    func updaterSparkleRelaunchLeavesLaunchHome() -> Bool
 }
 
 extension UpdateActionDelegate {
@@ -70,4 +76,7 @@ extension UpdateActionDelegate {
 
     /// Hosts that do not reopen themselves let Sparkle relaunch.
     public func updaterQuitsForInstall(build: String) -> Bool { false }
+
+    /// Hosts that do not reopen themselves let Sparkle relaunch.
+    public func updaterSparkleRelaunchLeavesLaunchHome() -> Bool { false }
 }
