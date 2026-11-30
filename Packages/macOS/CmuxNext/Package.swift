@@ -2422,7 +2422,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         ),
         .testTarget(
             name: "CmuxNextSignpostsTests",
-            dependencies: ["CmuxNextSignposts"],
+            dependencies: ["CmuxNextCompat", "CmuxNextSignposts"],
             swiftSettings: uiSwiftSettings
         ),
         .target(
