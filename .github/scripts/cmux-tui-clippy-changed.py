@@ -453,7 +453,11 @@ def seeded_scope(packages: list[str], skipped: list[str]) -> list[str]:
     marker = Path(target) / SEED_MARKER if target else None
     if marker is None or not marker.is_file():
         return packages
-    marker.unlink(missing_ok=True)
+    # CMUX_CLIPPY_SEED_MARKER_KEEP=1: the caller runs this command again (cmux-next-fast-gates.yml reruns it at -j1
+    # after a SIGKILL) and removes the marker itself. Consumed here, the rerun saw no marker and linted `-p`: other
+    # dependency features than the seed, 135 units at one job, the step's 25-min cap (job 141608623019, #68584).
+    if os.environ.get("CMUX_CLIPPY_SEED_MARKER_KEEP") != "1":
+        marker.unlink(missing_ok=True)
     print("cmux-tui-clippy-changed: the target holds the base's whole-workspace seed: --workspace keeps its "
           "dependency features (the members this change does not reach stay Fresh)", flush=True)
     return ["--workspace", *[arg for name in skipped for arg in ("--exclude", name)]]
@@ -467,6 +471,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="run the panic ratchet on the selected packages, writing clippy's JSON here")
     parser.add_argument("--autofixed-ok", default="", metavar="HEAD_SHA",
                         help="the pull request head: a red the PR autofix repairs passes as autofixed")
+    parser.add_argument("--size-out", type=Path, metavar="FILE",
+                        help="write how many packages would be linted (the whole workspace counts every member) and exit "
+                             "without linting: the workflow sizes the compile step's time bound from it")
     parser.add_argument("--compare-base", action="store_true",
                         help="with --panic-ratchet: lint the base too; a count the base reaches is the base's red")
     parser.add_argument("--seed-members", default="", metavar="NAME,...",
@@ -547,6 +554,9 @@ def main(argv: list[str] | None = None) -> int:
                                  args.panic_ratchet, compare, libs)
         command = ["cargo", "clippy", "--locked", "--keep-going", *seeded_scope(packages, skipped), *args_for_lint]
         scope = ", ".join(selected)
+    if args.size_out:
+        args.size_out.write_text(f"{len(workspace) if scope.startswith('the whole') else len(selected)}\n")
+        return 0
     print(f"cmux-tui-clippy-changed: linting {scope}", flush=True)
     print(" ".join(command), flush=True)
     # From cmux-tui/ so rustup uses its rust-toolchain.toml pin and cargo its workspace.
