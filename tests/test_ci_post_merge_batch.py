@@ -454,6 +454,19 @@ class PlanAndJudgeTest(unittest.TestCase):
         got = pmb.stuck_reds("a" * 40, verdicts, [step] + dead + runs2, lambda rid: older[rid], self.suites, start)
         self.assertEqual(len(got), 1)
 
+    def test_a_git_failure_skips_one_stuck_red_not_the_judge(self) -> None:
+        # Judge 141873671139 (11-30 16:25Z) died in stuck_chain_start with "fatal: not a git repository" while its
+        # runner pruned the checkout: no red of that batch was judged and its revert was skipped.
+        verdicts, runs, older = self.stuck_setup()
+
+        def broken(good, bad):
+            raise RuntimeError("git rev-list --first-parent --reverse: fatal: not a git repository")
+
+        skipped: dict[str, str] = {}
+        got = pmb.stuck_reds("a" * 40, verdicts, runs, lambda rid: older[rid], self.suites, broken, skipped=skipped)
+        self.assertEqual(got, [])
+        self.assertIn("git could not read", skipped["rust / test (linux, 1)"])
+
     def test_a_stuck_red_needs_a_green_in_reach(self) -> None:
         verdicts, runs, older = self.stuck_setup()
         older[1] = (older[2][0], True)
