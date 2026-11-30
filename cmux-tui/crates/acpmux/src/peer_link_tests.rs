@@ -509,3 +509,51 @@ fn env_sets_the_connect_handshake_and_ping_deadlines() {
     assert_eq!(t.send, Duration::from_secs(80));
     assert!(t.connect >= Duration::from_secs(30) && t.handshake >= t.connect);
 }
+
+/// Offline needs two independent signals: the link failed twice in a row since it was last
+/// ready, and the hub has had no heartbeat from the machine in `BEAT_FRESH_MS`. On 2026-11-29 a
+/// lane VM was called offline every few minutes on one failed ssh dial while it still heartbeat
+/// to the hub and its helpers ran.
+#[test]
+fn offline_needs_two_failed_dials_and_a_silent_hub() {
+    let now = 10_000_000;
+    let fresh = Some(now - 30_000);
+    let old = Some(now - BEAT_FRESH_MS - 1);
+    let mut link = Link::default();
+    link.opened(now - 60_000);
+    link.ready(now - 60_000);
+    assert!(!offline_verdict(&link, None, now), "a ready link is never offline");
+
+    link.down(now - 20_000, Duration::from_secs(30));
+    assert!(!offline_verdict(&link, None, now), "one failed dial is no verdict");
+    link.down(now - 10_000, Duration::from_secs(30));
+    assert!(offline_verdict(&link, None, now), "two failed dials and no hub word");
+    assert!(offline_verdict(&link, old, now), "two failed dials and a stale hub heartbeat");
+    assert!(!offline_verdict(&link, fresh, now), "the hub still hears it: not offline");
+
+    let mut idle = Link::default();
+    idle.opened(now - 60_000);
+    idle.ready(now - 60_000);
+    idle.idle();
+    assert_eq!(idle.state(), PeerState::Idle);
+    assert!(!offline_verdict(&idle, None, now), "a link closed for disuse is not offline");
+
+    let mut restart = Link::default();
+    restart.opened(now - 60_000);
+    restart.ready(now - 60_000);
+    restart.restarting(now - 5_000);
+    assert!(!offline_verdict(&restart, None, now), "a daemon restart is not offline");
+}
+
+#[test]
+fn a_young_outage_keeps_a_wanted_peer_on_the_fast_cap() {
+    let young = Some(Backoff::WANTED_FAST_OUTAGE - Duration::from_secs(1));
+    let old = Some(Backoff::WANTED_FAST_OUTAGE);
+    assert_eq!(Backoff::outage_failures(12, young), 0);
+    assert_eq!(Backoff::wanted_cap(Backoff::outage_failures(12, young)), Backoff::WANTED_CAP);
+    assert_eq!(Backoff::outage_failures(12, old), 12);
+    assert_eq!(Backoff::outage_failures(12, None), 12);
+    // A 60 s blackout: the doubling delay is bounded by the 1 s cap through all of it.
+    let wait = Backoff::wanted_after(Backoff::CAP, 0.999_999, Backoff::outage_failures(9, young));
+    assert!(wait <= Backoff::WANTED_CAP, "{wait:?}");
+}

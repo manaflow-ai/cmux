@@ -17,11 +17,14 @@
 # Worker that reads it. The dev Worker reads the `mobile_*` tables of cmux-next-vitess
 # `development` through Hyperdrive (PS_MYSQL); their migrations live in
 # backend/db/drizzle-mysql (the old Postgres drizzle/ directory under cmux-next-ios/backend is
-# no longer bound). This job holds no database credentials, so it cannot read or apply them.
-# DEV_DB_LATEST_MOBILE_MIGRATION records the newest drizzle-mysql migration touching `mobile_*`
-# tables that is applied to `development`; a tree with a newer one stops before the deploy.
-# Apply it (`bun migrate-mysql.ts --branch development` in backend/db), then raise
-# DEV_DB_LATEST_MOBILE_MIGRATION in the same PR.
+# no longer bound). With the environment secret CMUX_NEXT_VITESS_DEV_ADMIN_URL (an admin password
+# on cmux-next-vitess `development`, which holds no real data) the job applies every pending expand
+# migration there before the deploy, as backend.yml's deploy-staging does for staging; contract files
+# wait for an operator. Without it, DEV_DB_LATEST_MOBILE_MIGRATION records the newest drizzle-mysql
+# migration touching `mobile_*` tables that is applied to `development`, and a tree with a newer one
+# stops before the deploy: apply it (`bun migrate-mysql.ts --branch development` in backend/db), then
+# raise DEV_DB_LATEST_MOBILE_MIGRATION. 0005_mobile_model_kind (#43444) held every dev deploy red
+# for 33 h that way (run 46439177705), with nobody holding the credential to apply it.
 #
 # Secrets: the job runs in the GitHub environment `cmux-next-development`, the one backend.yml's
 # deploy-development uses to deploy the NEXT development Worker on the same Cloudflare account
@@ -51,8 +54,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # Newest backend/db/drizzle-mysql migration touching mobile_* tables that is applied to
   # cmux-next-vitess development. 0002_mobile created them; 0004_mobile_build_space (the `space`
   # column on mobile_devices, mobile_push_tokens and mobile_team_prefs, #43648) is applied to
@@ -63,6 +66,8 @@ env:
 jobs:
   deploy-dev:
     environment: cmux-next-development
+    env:
+      HAS_DEV_ADMIN_URL: ${{ secrets.CMUX_NEXT_VITESS_DEV_ADMIN_URL != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 20
     defaults:
@@ -97,7 +102,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "22"
+          node-version-file: .node-version-22
 
       - name: Check Cloudflare secrets
         env:
@@ -110,7 +115,20 @@ jobs:
             exit 1
           fi
 
+      - name: "Vitess development: install the migration runner"
+        if: env.HAS_DEV_ADMIN_URL == 'true'
+        working-directory: backend
+        run: bun install --frozen-lockfile
+
+      - name: "Vitess development: expand migrations before the deploy"
+        if: env.HAS_DEV_ADMIN_URL == 'true'
+        working-directory: backend/db
+        env:
+          VITESS_DEV_URL: ${{ secrets.CMUX_NEXT_VITESS_DEV_ADMIN_URL }}
+        run: bun migrate-mysql.ts --url-env VITESS_DEV_URL --phase expand
+
       - name: No mobile migration newer than the dev database
+        if: env.HAS_DEV_ADMIN_URL != 'true'
         working-directory: backend/db/drizzle-mysql
         run: |
           latest="$(grep -lE '\bmobile_' -- [0-9][0-9][0-9][0-9]_*.sql | sort | tail -n 1)"
