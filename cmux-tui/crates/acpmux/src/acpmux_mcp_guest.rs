@@ -295,7 +295,7 @@ pub(super) fn late_outcome(out: &std::io::Result<std::process::Output>) -> Value
 fn write_outcome(path: &std::path::Path, outcome: &Value) {
     let write = || -> anyhow::Result<()> {
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
+            crate::home_fs::create_dirs(dir)?;
         }
         crate::config::write_atomic(path, outcome.to_string().as_bytes())
     };
