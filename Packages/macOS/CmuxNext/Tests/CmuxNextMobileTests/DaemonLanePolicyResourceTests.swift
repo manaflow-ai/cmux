@@ -23,6 +23,7 @@ struct DaemonLanePolicyResourceTests {
         for request in [
             resource("notification.clear", current, key: "cmux-next-ios-notification-clear-1"),
             resource("sidebar_layout.get", current),
+            resource("sidebar.get", current),
         ] {
             guard case .rewrite(let sent) = policy.evaluate(request) else {
                 Issue.record("refused \(String(decoding: request, as: UTF8.self))")
@@ -38,6 +39,12 @@ struct DaemonLanePolicyResourceTests {
         let unpin = resource("sidebar_layout.update", current.merging(["op": ["kind": "item.remove", "id": "itm_abcdefgh234567ab"]]) { a, _ in a },
                              key: "cmux-next-ios-unpin-1")
         guard case .refuse = policy.evaluate(unpin) else { Issue.record("forwarded an unpin"); return }
+        let item = "itm_w_0123abcd-0123-4567-89ab-0123456789ab_ws_0a1b"
+        #expect(DaemonLanePolicy.documentWorkspaceItem(item))
+        for operation in ["sidebar.pin", "sidebar.unpin"] {
+            let request = resource(operation, current.merging(["items": [item]]) { a, _ in a }, key: "cmux-next-ios-pin-1")
+            guard case .refuse = policy.evaluate(request) else { Issue.record("forwarded \(operation)"); return }
+        }
         guard case .refuse = policy.evaluate(line(["cmd": "set-personal-workspace", "id": "m2", "session_id": "reg",
                                                    "workspace_key": "k", "index": 3])) else {
             Issue.record("forwarded set-personal-workspace")
@@ -75,6 +82,10 @@ struct DaemonLanePolicyResourceTests {
             resource("notification.clear", current.merging(["terminal_id": "term_1"]) { a, _ in a }, key: "k"),
             resource("notification.clear", current),
             resource("sidebar_layout.update", ["op": ["kind": "layout.reset"]], key: "k"),
+            resource("sidebar.pin", current.merging(["items": ["itm_abcdefgh234567ab"]]) { a, _ in a }, key: "k"),
+            resource("sidebar.unpin", current.merging(["items": []]) { a, _ in a }, key: "k"),
+            resource("sidebar.pin", current.merging(["items": ["itm_w_0123abcd-0123-4567-89ab-0123456789ab_ws_0A"]]) { a, _ in a }, key: "k"),
+            resource("sidebar.pin", current.merging(["items": ["itm_w_0123abcd-0123-4567-89ab-0123456789ab_ws_0a"]]) { a, _ in a }),
             resource("sidebar_layout.update", ["op": ["kind": "item.remove", "id": "itm_account"]], key: "k"),
             resource("sidebar_layout.update", ["op": ["kind": "item.remove", "id": "itm_abcdefgh234567ab", "x": 1]], key: "k"),
             line(["protocol": "cmux.protocol/2", "type": "request", "id": "r7", "operation": "notification.clear",
