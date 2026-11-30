@@ -31,6 +31,7 @@ const REPO: &str = "manaflow-ai/cmux";
 /// The base NEXT work goes to.
 pub const NEXT_BASE: &str = "feat-cmux-next";
 /// How long one git read may take.
+// timeout: one local git read in the call's checkout (killed on drop); past it the read is None, as a failed read.
 const GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 /// The paths that are NEXT's.
 pub const NEXT_PATHS: [&str; 3] = ["cmux-tui/", "Packages/macOS/CmuxNext/", "webviews/"];

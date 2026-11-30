@@ -895,3 +895,26 @@ fn a_same_titled_machine_made_before_the_run_keeps_every_machine_with_the_title(
     );
     assert!(error["message"].as_str().unwrap().contains("made before this run began"), "{error}");
 }
+
+/// The look tells a name with no record (`nxdomain`) from a resolver that did not answer (`timeout`), asks the
+/// `cmux` user's cmux-server (the system scope always said `inactive`), and reads whether cmux-dns-scope stopped
+/// watching (`start-limit-hit`): app-chat probes 2026-11-26..30 read `dns=fail` and `cmux-server: inactive` on
+/// every stuck machine, booted or not, which named neither cause.
+#[test]
+fn the_look_names_how_a_name_failed_and_the_units_it_can_see() {
+    let look = super::super::fresh::LOOK;
+    let ok = std::process::Command::new("bash").args(["-n", "-c", look]).status().expect("bash");
+    assert!(ok.success(), "the look parses");
+    for want in [
+        "2) a=nxdomain",
+        "124) a=timeout",
+        "timeout 3 getent hosts",
+        "systemctl --user is-active cmux-server",
+        "cmux-dns-scope.path cmux-dns-scope.service -p Id,ActiveState,Result",
+    ] {
+        assert!(look.contains(want), "{want}");
+    }
+    assert!(!look.contains("for u in cmux-host cmux-server"), "cmux-server is a user unit");
+    // Four hosts, each at most a 3 s lookup or a 3 s fetch after a quick one, inside the bound.
+    assert!(4 * 4 < LOOK_BOUND.as_secs());
+}
