@@ -32,6 +32,8 @@ use crate::proto::{GuestRequest, GuestResponse};
 use crate::{cmd, console, fc, jail, vsock};
 use capacity::contract_capacity;
 
+pub mod lease;
+
 #[derive(Debug)]
 pub enum VmdError {
     MachineNotFound,
@@ -125,6 +127,9 @@ pub struct Config {
     pub disk_mbps: u32,
     /// Each machine's root drive operations-per-second cap; 0 is off.
     pub disk_iops: u32,
+    /// Leases (RFD 0100 §6, [`lease`]): a running machine the hub has not renewed for this long
+    /// is paused to disk and kept. None (the default) is off.
+    pub lease_grace: Option<Duration>,
 }
 
 impl Default for Config {
@@ -150,6 +155,7 @@ impl Default for Config {
             raw_guest_io: false,
             disk_mbps: 0,
             disk_iops: 0,
+            lease_grace: None,
         }
     }
 }
@@ -298,6 +304,10 @@ struct State {
     last_active: HashMap<String, Instant>,
     /// Guest calls in flight per machine; idle pause never pauses a machine with one.
     inflight: HashMap<String, u32>,
+    /// When the hub last renewed each machine's lease, ms since the epoch ([`lease`]).
+    lease_renewed: HashMap<String, u64>,
+    /// What the last lease sweep did, for `GET /v1/leases`.
+    lease_last: serde_json::Value,
 }
 
 /// The label that sets one machine's idle-pause window in seconds (0 or unparseable: the host's).
@@ -549,6 +559,16 @@ impl Host {
                     }
                 })
                 .await;
+            }
+        });
+        let weak = Arc::downgrade(&host);
+        host.scope.spawn_until_cancelled("leases", async move {
+            loop {
+                tokio::time::sleep(lease::LEASE_SWEEP).await;
+                let Some(host) = weak.upgrade() else { return };
+                if host.leases_wanted() {
+                    host.sweep_leases(now_ms()).await;
+                }
             }
         });
         Ok(host)
