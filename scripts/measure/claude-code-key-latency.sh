@@ -4,7 +4,7 @@
 # changed pixel of the app's window found in ScreenCaptureKit frames (scripts/measure/composer-key-latency.swift,
 # the helper of composer-key-latency.sh and terminal-key-latency.sh). The in-app rows
 # (acp.<engine>.typing.to_frame) cannot time Claude Code; this does, from outside both alike.
-#   cmux-ci run --class exclusive --measurement --display \
+#   cmux-ci run --class exclusive --measurement --display --label screen-eval-granted \
 #     --script scripts/measure/claude-code-key-latency.sh --ref <sha> [--arg=rounds=4] [--arg=per-round=10] \
 #     [--arg=gap-ms=100] [--arg=turns=2000] [--arg=rate=20] [--arg=duress=idle,stream,long-stream] \
 #     [--arg=claude=2.1.332] [--arg=dmg=nightly|https://...] \
@@ -34,9 +34,21 @@
 #   KEYLAT-RIVAL <duress> claude-code-terminal-app p95 <ms> cmux-composer p95 <ms> ratio <x>
 # report.json has every sample, the versions and the host; report.tgz adds screenshots and logs. Everything it
 # makes is removed at the end; the checkout's .build/claude-code-key-latency keeps only the report.
+# The helper captures windows and posts keys, and a fleet step's own processes hold neither Screen Recording nor
+# Accessibility (step d881b809 on cmux12: every input "blocked: no-echo"). So the driver runs through
+# screen-stream-eval.sh granted-step=, which runs it in place where the step holds both grants and inside
+# CmuxScreenEvalLauncher.app (the fleet's granted app; its README says who may run there) where it does not:
+# --label screen-eval-granted picks a Mac whose launcher holds them.
 # Exit 0: Claude Code in Terminal.app and the cmux composer both measured under one duress; 1: not; 3: could not
-# run (no GUI session, no download).
+# run (no GUI session, no download, no grants on this Mac).
 set -uo pipefail
+if [[ "${1:-}" == --granted ]]; then
+  # The driver itself, under the grants (screen-stream-eval.sh granted-step= calls this): its arguments, one a line.
+  cd "$(dirname "$0")/../.." || exit 3
+  args=()
+  while IFS= read -r line; do args+=("$line"); done <"${2:?--granted FILE}"
+  exec python3 -I scripts/measure/claude_code_key_latency.py ${args[@]+"${args[@]}"} 2>&1 # one stream: the launcher keeps only the end of stderr
+fi
 cd "$(dirname "$0")/../.." || exit 3
 here="$PWD"
 out="$here/.build/claude-code-key-latency"
@@ -128,10 +140,16 @@ facts "KEYLAT duress turns=$turns rate=$rate chunks/s list=$duress"
 source scripts/ci/lib/signing-runtime-guard.sh
 cmux_signing_runtime_guard || exit 3
 
-GITHUB_WORKSPACE="$here" scripts/ci/frame-pacing/console-session.sh python3 -I scripts/measure/claude_code_key_latency.py \
-  "$here" "$out" "$work" "$work/bin/keylat" "$work/bin/claude" "$route" "$rounds" "$per_round" "$gap_ms" "$turns" \
-  "$duress" "$claude_version" "$work/dl/cmux.dmg" 2>&1 | tee "$out/run.log"
+printf '%s\n' "$here" "$out" "$work" "$work/bin/keylat" "$work/bin/claude" "$route" "$rounds" "$per_round" "$gap_ms" "$turns" \
+  "$duress" "$claude_version" "$work/dl/cmux.dmg" >"$work/driver.args"
+GITHUB_WORKSPACE="$here" scripts/ci/frame-pacing/console-session.sh bash scripts/measure/screen-stream-eval.sh \
+  granted-step=claude-code-key-latency "granted-args=$work/driver.args" 2>&1 | tee "$out/run.log"
 rc=${PIPESTATUS[0]}
+no_grants=0
+if [ "$rc" = 3 ] && ! grep -q '^KEYLAT-LOG permissions' "$out/run.log"; then
+  no_grants=1
+  echo "KEYLAT could not run: no Screen Recording or Accessibility for this step or its launcher app (send it with --label screen-eval-granted)"
+fi
 echo "KEYLAT-LOG driver exit $rc"
 
 # report.json: the helper's numbers plus the host and versions this script printed, and the rival comparison.
@@ -149,16 +167,27 @@ for part in sorted(out.glob("keylat-*.json")):
 rows = {m.group(1): {"n": int(m.group(2)), "p50": float(m.group(3)), "p95": float(m.group(4))}
         for m in re.finditer(r"^KEYLAT ([a-z-]+) n (\d+) p50 ([\d.]+) p95 ([\d.]+)", log, re.M)}
 report["rival"] = {}
+# `rows` is what NOW reads (hq now_benches.RIVAL_TYPING_ROWS, published with `now_hand_measures.py step`): p95 ms of
+# Claude Code in Terminal.app, the composer and Claude Code in a cmux terminal per duress, and the composer's ratio.
+report["rows"] = []
 for duress, suffix in (("idle", ""), ("stream", "-stream"), ("long-stream", "-long-stream")):
     rival, ours = rows.get("claude-code-terminal-app" + suffix), rows.get("cmux-composer" + suffix)
     if rival and ours:
         ratio = round(ours["p95"] / rival["p95"], 2) if rival["p95"] else None
         report["rival"][duress] = {"claude_code_terminal_app": rival, "cmux_composer": ours, "ratio_p95": ratio,
                                    "claude_code_cmux_terminal": rows.get("claude-code-cmux-terminal" + suffix)}
+        in_pane = rows.get("claude-code-cmux-terminal" + suffix)
+        for who, got in (("claude-code", rival), ("cmux-composer", ours), ("claude-code-cmux-pane", in_pane)):
+            if got:
+                report["rows"].append({"name": f"typing.rivals.{who}.{duress}.key_to_paint", "p95": got["p95"],
+                                       "p50": got["p50"], "n": got["n"], "unit": "ms"})
+        if ratio is not None:
+            report["rows"].append({"name": f"typing.rivals.ratio.{duress}", "p95": ratio, "unit": "x"})
         print(f"KEYLAT-RIVAL {duress} claude-code-terminal-app p95 {rival['p95']} cmux-composer p95 {ours['p95']} ratio {ratio}")
 report["lines"] = [line for line in log.splitlines() if re.match(r"KEYLAT(-DEL|-DURESS|-RIVAL)? |KEYLAT version ", line)]
 (out / "report.json").write_text(json.dumps(report, indent=2, sort_keys=True))
 PY
 tar -czf "$work/report.tgz" -C "$out" . 2>/dev/null && mv "$work/report.tgz" "$out/report.tgz"
 grep -qE '^KEYLAT-RIVAL ' "$out/run.log" 2>/dev/null && exit 0
+[ "$no_grants" = 1 ] && exit 3
 exit 1

@@ -4,9 +4,9 @@
 11-29 20Z to 11-30 01Z every 150 min cancel of cmux-next-ios-verify-auto.yml was a signed pair-e2e step: cmux-ci
 --sign-in needs the client attached until the worker takes its session, so ios_verify sent it no --queue-timeout.
 Jobs 141488172290 and 141493600213 queued 140+ min and never ran; 141518316374 was taken after 102 min and cut 36 min
-into its test. Now the step waits to SIGNED_RUN_S before JOB_END_EPOCH, is cancelled there (a signed step taken with
-no client attached builds and then fails without its session), and the head parks; the next run sends a fresh key,
-since the controller answers an old key with its cancelled step.
+into its test. cmux#69034 bounds its run and a fixed queue wait and cancels it at the bound; this clamps that wait to leave its
+build and run before JOB_END_EPOCH, and has the next run send a fresh key, since the controller answers an old key
+with its cancelled step (main.go existingStep/archivedStep), which read as a fail.
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ class Harness(unittest.TestCase):
             seen["cmds"].append(cmd)
             return code, out if out is not None else "cmux-ci: step 0123456789abcdef01234567 is still queued"
 
-        env = {"JOB_END_EPOCH": "" if end is None else str(end)}
+        env = {"JOB_END_EPOCH": "" if end is None else str(end), "IOS_VERIFY_SIGNED_QUEUE_S": ""}
         with mock.patch.object(ios_verify, "stream", stream), \
                 mock.patch.object(ios_verify, "xcode_label", lambda: None), \
                 mock.patch.object(ios_verify, "sign_in", lambda s: "agent" if s["mode"] == "pair-e2e" else None), \
@@ -54,18 +54,19 @@ class SignedBoundTest(Harness):
         # 150 min job, verify started 5 min in: 145 min left, 60 of them kept for the build and test.
         run, seen = self.run_dispatch(0, NOW + 145 * 60, jobs=[])
         cmd = seen["cmds"][0]
-        self.assertEqual(int(cmd[cmd.index("--queue-timeout") + 1]), 145 * 60 - ios_verify.SIGNED_RUN_S)
+        self.assertEqual(int(cmd[cmd.index("--queue-timeout") + 1]), 145 * 60 - ios_verify.SIGNED_RUN_S - ios_verify.SIGNED_BUILD_S)
         self.assertIn("--sign-in", cmd)
         self.assertEqual(run["result"], "pass")
         self.assertEqual(seen["cancelled"], [])
 
-    def test_still_queued_at_the_bound_is_cancelled_and_parked(self) -> None:
-        run, seen = self.run_dispatch(ios_verify.QUEUED_EXIT, NOW + 145 * 60, jobs=[])
-        self.assertEqual(run["result"], "queued")
-        self.assertEqual(seen["cancelled"], ["0123456789abcdef01234567"])
+    def test_fixed_bound_from_69034_still_applies(self) -> None:
+        # IOS_VERIFY_SIGNED_QUEUE_S (cmux#69034) caps the wait when the deadline leaves more.
+        self.assertEqual(ios_verify.signed_queue_bound(NOW, {"JOB_END_EPOCH": str(NOW + 145 * 60),
+                                                             "IOS_VERIFY_SIGNED_QUEUE_S": "1800"}), 1800)
+        self.assertEqual(ios_verify.signed_queue_bound(NOW, {"IOS_VERIFY_SIGNED_QUEUE_S": "1800"}), 1800)
 
     def test_no_time_left_sends_nothing_and_parks(self) -> None:
-        run, seen = self.run_dispatch(0, NOW + ios_verify.SIGNED_RUN_S - 60, jobs=[])
+        run, seen = self.run_dispatch(0, NOW + ios_verify.SIGNED_RUN_S + ios_verify.SIGNED_BUILD_S - 60, jobs=[])
         self.assertEqual(seen["cmds"], [])
         self.assertEqual(run["result"], "queued")
 
@@ -83,7 +84,7 @@ class SignedBoundTest(Harness):
     def test_bound_reads_the_deadline(self) -> None:
         self.assertIsNone(ios_verify.signed_queue_bound(NOW, {"JOB_END_EPOCH": ""}))
         self.assertEqual(ios_verify.signed_queue_bound(NOW, {"JOB_END_EPOCH": str(NOW + 7200)}),
-                         7200 - ios_verify.SIGNED_RUN_S)
+                         7200 - ios_verify.SIGNED_RUN_S - ios_verify.SIGNED_BUILD_S)
 
 
 class SignedKeyTest(Harness):

@@ -504,6 +504,21 @@ def run_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "1",
     return run
 
 
+# A signed-in pair-e2e step had no bound: its client must follow it (cmux-ci --sign-in), so it was never parked, and
+# it held a mac-gateway runner to the 150 min job timeout. Run 46305556466 (cmux#64126, 11-29 20:16-22:46Z): 75 min
+# in the simulator queue, a 9 min build, then 62 min with no output after app launch, cancelled with nothing posted.
+# Cancelled `cmux ios verify` jobs were 4,835 runner-min/day (NOW, 11-29 22:30Z). Now the step's run stops at
+# SIGNED_RUN_S from its claim (cmux-ci --timeout; compile excluded), and with IOS_VERIFY_SIGNED_QUEUE_S its queue wait
+# is bounded too: past it the step is cancelled and this exits QUEUED_EXIT, so the next run re-sends it.
+SIGNED_RUN_S = int(os.environ.get("IOS_VERIFY_SIGNED_RUN_S") or 2700)
+
+
+def signed_queue_s(environ=os.environ) -> int:
+    """Seconds a signed-in step may wait in the fleet queue (IOS_VERIFY_SIGNED_QUEUE_S); unset: no bound, as before."""
+    raw = (environ.get("IOS_VERIFY_SIGNED_QUEUE_S") or "").strip()
+    return int(raw) if raw.isdigit() else 0
+
+
 def queue_timeout(environ=os.environ) -> int | None:
     """Seconds a step may wait in the fleet queue (IOS_VERIFY_QUEUE_TIMEOUT_S); unset or not a positive int: no
     bound, the client waits as it always did."""
@@ -528,30 +543,29 @@ def step_queue_bound(steps: list[dict], reused: dict, flag: int | None, environ=
     return fallback if flag is None else max(flag, 0)
 
 
-# A signed-in pair-e2e step waited in the fleet queue with no bound: cmux-ci --sign-in needs this client attached
-# until the worker takes its session, so dispatch_step sent it no --queue-timeout, and the job held its gateway Mac
-# runner to its 150 min timeout-minutes. 11-29 20Z to 11-30 01Z every 150 min cancel of this workflow was one: jobs
-# 141488172290 and 141493600213 queued 140+ min and never ran; 141518316374 was taken after 102 min and cut 36 min
-# into its test, so nothing was posted and the step ran on, orphaned, without the session it lost at the cancel.
-# Now a signed step may wait until SIGNED_RUN_S before the job's deadline (JOB_END_EPOCH), which leaves its build
-# and test inside the job; at that bound ios_verify cancels it (a queued signed step that a worker takes with no
-# client attached builds and then fails without its session) and parks the head for the requeue.
-SIGNED_RUN_S = int(os.environ.get("IOS_VERIFY_SIGNED_RUN_S") or 3600)
+# #69034's IOS_VERIFY_SIGNED_QUEUE_S is a fixed wait; a verify step that starts late in its job (a slot try, the base
+# merge, a rate-limit wait) could still be taken too late to finish: job 141518316374 was taken after 102 min and cut
+# 36 min into its test at the 150 min timeout-minutes. The wait is also clamped to SIGNED_RUN_S plus SIGNED_BUILD_S
+# (the build, which --timeout does not count) before the job's deadline (JOB_END_EPOCH).
+SIGNED_BUILD_S = int(os.environ.get("IOS_VERIFY_SIGNED_BUILD_S") or 900)
 
 
 def signed_queue_bound(now: float | None = None, environ=os.environ) -> int | None:
-    """Seconds a signed-in step may wait in the fleet queue: JOB_END_EPOCH less now less SIGNED_RUN_S (0 or less:
-    no time to run it in this job), or None with no deadline set (no bound, as before)."""
+    """Seconds a signed-in step may wait in the fleet queue: signed_queue_s, clamped to leave SIGNED_RUN_S and
+    SIGNED_BUILD_S before JOB_END_EPOCH (0 or less: no time to run it in this job). None: neither is set, no bound."""
+    fixed = signed_queue_s(environ) or None
     end = (environ.get("JOB_END_EPOCH") or "").strip()
     if not end.isdigit():
-        return None
-    return int(end) - int(time.time() if now is None else now) - SIGNED_RUN_S
+        return fixed
+    left = int(end) - int(time.time() if now is None else now) - SIGNED_RUN_S - SIGNED_BUILD_S
+    return left if fixed is None else min(fixed, left)
 
 
 def cancel_step(step_id: str, why: str) -> bool:
     """`cmux-ci cancel STEP_ID`; True when the controller took it."""
     try:
-        p = subprocess.run(["cmux-ci", "cancel", step_id], capture_output=True, text=True, timeout=120)
+        p = subprocess.run(["cmux-ci", "cancel", step_id, "--reason", f"cmux ios verify: {why}"],
+                           capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.SubprocessError):
         return False
     print(f"ios verify: cancelled step {step_id} ({why})" if p.returncode == 0 else
@@ -671,7 +685,7 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
         tries = signed_attempt(step, head, pr, strict, attempt) if signed_wait is not None else attempt
         if tries is None or (signed_wait is not None and signed_wait <= 0):
             why = (f"its keys are spent ({RESUBMITS + 1} sent)" if tries is None else
-                   f"the job's deadline leaves under the {SIGNED_RUN_S} s it runs")
+                   f"the job's deadline leaves under the {SIGNED_RUN_S + SIGNED_BUILD_S} s it builds and runs")
             if tries is None:
                 return step_result(step, {}, "error", f"signed step not sent: {why}")
             print(f"ios verify: {step['name']}: not sent, {why}; parked for the next run", file=sys.stderr, flush=True)
@@ -707,6 +721,8 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
         cmd += ["--queue-timeout", str(wait)]
     else:
         wait = 0
+    if sign_in(step):
+        cmd += ["--timeout", str(SIGNED_RUN_S)]
     t0 = time.monotonic()
     # CMUX_CI_PR names the PR to cmux-ci: where the controller is out of reach (a 429, a Freestyle lane) its broker
     # route runs the PR's head only with the number, and a detached checkout of the head has no branch to read it
@@ -726,9 +742,10 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
     if run["result"] == "error":
         run["reason"] = not_run_reason(text)
     if run["result"] == "queued" and sign_in(step) and sid:
-        # cmux-ci keeps a timed-out foreground step's queue place; a signed one taken with this client gone would
-        # build and then fail without its session, so it gives its place back and the next run sends a new key.
-        cancel_step(sid, f"signed step still queued after {wait} s, {SIGNED_RUN_S} s before the job's deadline")
+        # Its sign-in session is delivered only by this client, so a signed step left queued would later run
+        # unsigned and fail at pairing: drop it; the head's next run sends it again.
+        subprocess.run(["cmux-ci", "cancel", sid, "--reason", "cmux ios verify: signed step past its queue bound"],
+                       capture_output=True, text=True, timeout=120)
     return run
 
 
