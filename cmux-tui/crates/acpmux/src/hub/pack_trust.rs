@@ -133,15 +133,13 @@ impl Hub {
         let sealed = manifest.segments.iter().take_while(|s| s.sealed).count();
         // Kept by the rules its lines are written by; an unstamped build's only with them.
         let build = build_kept().or(super::pack_reuse().then(crate::build_info::build));
-        let kept = build.zip(sealed_hash(manifest, sealed)).map(|(build, sealed_hash)| {
-            KeptTrust {
-                stamp,
-                build: build.to_owned(),
-                sealed,
-                sealed_hash,
-                rules: Some(PACK_LINE_RULES),
-                all_hash: Some(all_hash(manifest)),
-            }
+        let kept = build.zip(sealed_hash(manifest, sealed)).map(|(build, sealed_hash)| KeptTrust {
+            stamp,
+            build: build.to_owned(),
+            sealed,
+            sealed_hash,
+            rules: Some(PACK_LINE_RULES),
+            all_hash: Some(all_hash(manifest)),
         });
         let written = match kept {
             Some(kept) => serde_json::to_vec(&kept)
@@ -174,11 +172,11 @@ impl Hub {
         if !ends {
             return false;
         }
-        let trusted_at = self.pack_checked.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied();
+        let trusted_at =
+            self.pack_checked.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied();
         let Some(kept) = read_kept(store) else { return false };
         // The kept file is the one the trust at this stamp wrote, of this very pack.
-        Some(kept.stamp) == trusted_at
-            && kept.all_hash.is_some_and(|h| h == all_hash(manifest))
+        Some(kept.stamp) == trusted_at && kept.all_hash.is_some_and(|h| h == all_hash(manifest))
     }
 
     /// Forgets the trust in chat `id`'s sealed segments, this daemon's and the kept one.
