@@ -2040,7 +2040,8 @@ def test_deferring_run_gets_its_commit_manifest_without_a_build():
 def test_cdn_gate_skips_only_a_pending_deferral_or_a_superseded_push():
     detector = workflow_job(workflow("cmux-tui-artifacts.yml"), "verify-cdn-publication")
     step = detector.split("name: Verify commit and tree metadata through the CDN", 1)[1]
-    script = step.split("run: |", 1)[1]
+    # The step's own block only: the job's next step (#69356's "Drop the mirror-borrowing git store") is no bash.
+    script = step.split("run: |", 1)[1].split("\n      - ", 1)[0]
     skips = re.findall(r'if \[\[ "\$([A-Z_]+)" == ([a-z]+) \]\]; then', script)
     assert skips == [("STALE", "true"), ("ADOPT_STATE", "pending")]
     for state, checked in (("pending", False), ("missing", True), ("adopted", True), ("present", True), ("", True)):
