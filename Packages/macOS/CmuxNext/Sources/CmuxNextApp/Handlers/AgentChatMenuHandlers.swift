@@ -16,6 +16,7 @@ enum AgentChatMenuHandlers {
         bindMarkUnread(into: registry, context: context)
         bindRevealCwd(into: registry, context: context)
         bindAdoptAsChief(into: registry, context: context)
+        bindSessionRecap(into: registry, context: context)
     }
 
     /// The page commands the rows run (cmux-window-rules `chat::agent::tables`), and which a remote chat refuses.
@@ -123,6 +124,49 @@ enum AgentChatMenuHandlers {
             return ChiefParticipantActions.adoptAsChief(session: session, connection: connection)
         })
         registry.gate(id) { _ = target($0) }
+    }
+
+    /// Session Recap (Leo 2026-11-29: "i feel like i shuold be able to disable session recaps" / "while im in the
+    /// chat itself"): checked while this chat recaps, by its own `session-recap` choice or, with none, Settings >
+    /// Chats > Session Recap; a run sets the opposite on the chat (acpmux gates the recap, hub/away_recap.rs).
+    private static func bindSessionRecap(into registry: ActionRegistry, context: AppActionContext) {
+        let id: ActionID = "agentPane.toggleSessionRecap"
+        // Whether the chat `view` shows recaps; nil when its agent has no session recap.
+        let recaps: @MainActor (AgentPaneView) -> Bool? = { view in
+            switch view.sessionRecap {
+            case "on": true
+            case "off": false
+            case .some: context.services.settings?.chatSettings.sessionRecap ?? true
+            case nil: nil
+            }
+        }
+        // The started chat with a session recap the row acts on, else nil after refusing with why.
+        let target: @MainActor (ActionInvocation) -> (AgentPaneView, Bool)? = { invocation in
+            guard let view = chatView(id, context, invocation) else { return nil }
+            guard let on = recaps(view) else { return context.registry.refuse(.noRecap, id) }
+            return (view, on)
+        }
+        registry.bind(id, run: { invocation in
+            guard let (view, on) = target(invocation) else { return }
+            let work: ActionWork = Task { @MainActor in
+                do { try await view.setConfigOption(AcpmuxPaneSessions.recapOption, value: on ? "off" : "on"); return nil }
+                catch { return ActionWorkFailure(log: error.localizedDescription) }
+            }
+            context.registry.trackOrRefuse(work)
+        })
+        registry.gate(id) { _ = target($0) }
+        // The checkmark, read without refusing: the row's chat, else the pane's.
+        let quietView: @MainActor (ActionInvocation) -> AgentPaneView? = { invocation in
+            if let chat = rowChat(invocation) { return openView(chat, context) }
+            guard let pane = context.scope(invocation).pane,
+                  let key = context.scope(invocation).tab?.id.rawValue ?? pane.currentTabKey else { return nil }
+            return context.services.agentTabs.existingView(key)
+        }
+        ActionTargetTitles.setState(id, in: registry) { quietView($0).flatMap(recaps) }
+        ActionTargetTitles.setPaletteState(id, in: registry) {
+            context.services.windows.active?.focusedPane.flatMap { $0.currentTabKey }
+                .flatMap { context.services.agentTabs.existingView($0) }.flatMap(recaps) ?? false
+        }
     }
 
     private static func chatView(_ id: ActionID, _ context: AppActionContext, _ invocation: ActionInvocation) -> AgentPaneView? {

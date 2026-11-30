@@ -355,6 +355,7 @@ nonisolated final class AcpmuxPaneSocket: NSObject, URLSessionWebSocketDelegate,
                         options.observe(object, replyTo: method)
                         sessions.observe(object)
                         sessions.observeFolder(object, replyTo: method)
+                        sessions.observeRecap(object)
                         if wire != nil { sessions.observeTabSession(object, replyTo: method) }
                         // Any pending change, a tool permission's too: the other-install line reads them all.
                         let questionVersion = decisions.pendingQuestionVersion()
