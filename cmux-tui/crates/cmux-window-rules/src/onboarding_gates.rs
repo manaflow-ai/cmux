@@ -822,7 +822,7 @@ impl OfferState {
     }
 }
 
-/// A `cmux app try` copy's bundle id: a part `side-<name>-<7 lowercase hex>` after the first.
+/// A `cmux app try` copy's bundle id: a part `side-<name>-<6 lowercase hex>` after the first.
 pub fn is_side_instance(bundle_id: Option<&str>) -> bool {
     let Some(bundle_id) = bundle_id else { return false };
     bundle_id.split('.').skip(1).any(|part| {
