@@ -187,6 +187,7 @@ class ClippyChangedTests(unittest.TestCase):
         self.env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CARGO_LOG": str(self.log),
                     "CARGO_METADATA": str(self.metadata), "RATCHET_LOG": str(self.ratchet_log),
                     "METADATA_LOG": str(self.tmp / "metadata-locked.log")}
+        self.env.pop("CARGO_TARGET_DIR", None)
 
     def write_metadata(self) -> None:
         """`cargo metadata --no-deps` for the members and path dependencies the test declares."""
@@ -338,6 +339,34 @@ class ClippyChangedTests(unittest.TestCase):
         result = self.run_check("--base", self.base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p", "pkg-d", *LINT]])
+
+    def test_a_target_the_base_seed_filled_lints_the_workspace_once(self) -> None:
+        # #48371: `-p` over the seed's `--workspace` build resolved other dependency features and rebuilt 44 crates,
+        # past the 25 min step limit three times; `--workspace` keeps the seed's resolve.
+        target = self.tmp / "seeded-target"
+        target.mkdir()
+        marker = target / ".cmux-clippy-workspace-seed"
+        marker.write_text("inputs\n")
+        self.change("cmux-tui/crates/a/tests/journey.rs", "#[test]\nfn t2() {}\n")
+        result = self.run_check("--base", self.base, env_extra={"CARGO_TARGET_DIR": str(target)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "--workspace", *LINT]])
+        self.assertFalse(marker.exists())
+        result = self.run_check("--base", self.base, env_extra={"CARGO_TARGET_DIR": str(target)})
+        self.assertEqual(self.calls()[-1], ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p",
+                                            "pkg-d", *LINT])
+
+    def test_a_seeded_workspace_run_still_leaves_out_a_base_red(self) -> None:
+        verdict = self.record_verdict("crates/d/src/lib.rs")
+        target = self.tmp / "seeded-target"
+        target.mkdir()
+        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
+        self.change("cmux-tui/crates/a/src/lib.rs")
+        result = self.run_check("--base", self.base, env_extra={"CMUX_CLIPPY_BASE_VERDICT": str(verdict),
+                                                                 "CARGO_TARGET_DIR": str(target)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "--workspace", "--exclude", "pkg-d",
+                                         *LINT]])
 
     def test_a_compile_error_in_a_touched_package_fails_and_names_it(self) -> None:
         self.change("cmux-tui/crates/a/tests/journey.rs", "#[test]\nfn t2() {}\n")
