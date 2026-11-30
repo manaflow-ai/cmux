@@ -1004,6 +1004,10 @@ impl FrameLink for EarlyFrames {
         self.link.maximum_frame_bytes()
     }
 
+    fn closed_by(&self) -> Option<String> {
+        self.link.closed_by()
+    }
+
     fn terminal_control_drain_active(&self) -> bool {
         self.link.terminal_control_drain_active()
     }
