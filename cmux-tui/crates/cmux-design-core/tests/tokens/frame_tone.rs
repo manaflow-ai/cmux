@@ -244,17 +244,13 @@ fn backing_input(
     tint: f64,
     shade: f64,
 ) -> RowBackingInput {
-    RowBackingInput {
-        // struct-literal-ok: every field is an input the fit reads
-        surface: Rgb::hex(surface).into(),
-        ink: Rgb::hex(selected).into(),
-        label: Rgb::hex(label).into(),
-        selected_label: Rgb::hex(selected).into(),
-        window_tint: tint,
-        frame_shade: shade,
-        minimum: 3.0,
-        selected_minimum: 4.5,
-    }
+    // Through serde, as the op takes it, so a field another change adds fails here by name.
+    let hex = |h: u32| serde_json::to_value(Color::from(Rgb::hex(h))).expect("a colour");
+    serde_json::from_value(json!({
+        "surface": hex(surface), "ink": hex(selected), "label": hex(label), "selectedLabel": hex(selected),
+        "windowTint": tint, "frameShade": shade, "minimum": 3.0, "selectedMinimum": 4.5,
+    }))
+    .expect("a row backing input")
 }
 
 fn reads(input: &RowBackingInput, coverage: f64, b: &RowBacking) -> bool {
