@@ -103,8 +103,6 @@ pub(super) const MAC_SCREENS_METHOD: &str = "mac_screen.state";
 /// `cmux app hangs`: read-only main-thread stalls (>100/250 ms, longest, busy share, newest
 /// by top frames); tested by AppHangsControl.method.
 pub(super) const APP_HANGS_METHOD: &str = "app.hangs";
-/// `app.doctor` (AppDoctorControl.swift): build, counts and caches for `cmux doctor`.
-pub(super) const APP_DOCTOR_METHOD: &str = "app.doctor";
 /// `cmux app clicks`; tested by ClickTrace.controlMethod.
 pub(super) const CLICKS_METHOD: &str = "input.clicks";
 pub(super) const WAITING_RUN_TIMEOUT: Duration = Duration::from_secs(45);

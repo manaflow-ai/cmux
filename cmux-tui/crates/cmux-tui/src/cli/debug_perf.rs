@@ -17,6 +17,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+mod doctor;
+
 use super::{GlobalArgs, OutputMode, parse_globals};
 
 const HELP: &str = "Usage: cmux debug perf [status|on|off|--follow [--json]|snapshot|budgets|frames]\n\nThe live perf commentator of the app's acpmux (off by default): how long new chats, workspace switches and page loads take, part by part; what is higher than expected; and which channels move the most bytes.\n\n  cmux debug perf                  On or off, and its tail file\n  cmux debug perf on|off           Turn it on or off\n  cmux debug perf --follow         Print each span, note and meter summary as it comes (turns it on)\n  cmux debug perf --follow --json  The same, one JSON object a line\n  cmux debug perf snapshot         The last minute as one JSON object (for a bug report)\n  cmux debug perf budgets          What each span and check is expected to stay under\n  cmux debug perf frames           The visible chat's frame times over the last 5 minutes (always on; reads only)\n";
@@ -24,9 +26,13 @@ const HELP: &str = "Usage: cmux debug perf [status|on|off|--follow [--json]|snap
 /// How long one follow read waits on the daemon for a new event.
 const FOLLOW_WAIT_MS: u64 = 25_000;
 
-/// Handles `cmux debug perf` before the app scope (`debug ...` app actions).
+/// Handles `cmux debug perf` and `cmux doctor` before the app scope (`debug ...` app actions).
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let (global, command_args) = parse_globals(args).ok()?;
+    // `cmux doctor` (doctor.rs) reads the same always-on counters as one report.
+    if command_args.first().is_some_and(|word| word == "doctor") {
+        return Some(doctor::run(&global, &command_args[1..]));
+    }
     match command_args.as_slice() {
         [debug, perf, rest @ ..] if debug == "debug" && perf == "perf" => Some(run(&global, rest)),
         _ => None,
