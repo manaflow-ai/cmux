@@ -38,6 +38,50 @@ pub(super) fn read(global: &GlobalArgs) -> Option<Result<Vec<Value>, String>> {
     Some(super::app::socket_path(global).and_then(read_by_deadline))
 }
 
+/// What the app's Cloud machine list says about one machine a command names. A list
+/// that is not loaded, carries the app's `last_error`, or was not read at all says
+/// nothing about a machine missing from it: that is `Unknown`, never "no such
+/// machine" ("stop having unreliable machines"). A list never confirms a machine
+/// gone; only the Cloud API's own record does (`confirmed_by: "cloud_api"`,
+/// `cloud_start_chat::refusal`).
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Lookup<T> {
+    /// The list has it.
+    Present(T),
+    /// A loaded, error-free list lacks it: the name matches no machine of this account.
+    NotListed,
+    /// The list cannot tell (why, for the person): retry once the app has read it.
+    Unknown(String),
+}
+
+/// Why `listed` (a `cloud.machines` / `cloud list-machines --json` answer) cannot
+/// say a machine is missing; `None` when it is loaded, has its rows, and no error.
+pub(super) fn unread_why(listed: &Value) -> Option<String> {
+    if listed.get("loaded") == Some(&Value::Bool(false)) {
+        return Some("the cmux app has not loaded its Cloud machines yet".into());
+    }
+    if let Some(error) =
+        listed.get("last_error").and_then(Value::as_str).map(str::trim).filter(|e| !e.is_empty())
+    {
+        return Some(format!("the cmux app's last Cloud machine read failed ({error})"));
+    }
+    listed
+        .get("machines")
+        .and_then(Value::as_array)
+        .is_none()
+        .then(|| "the cmux app's Cloud machine list has no rows to read".into())
+}
+
+/// The [`Lookup`] of a machine `found` (or not) in `listed`, an answer or why it
+/// could not be read.
+pub(super) fn lookup<T>(found: Option<T>, listed: Result<&Value, String>) -> Lookup<T> {
+    match (found, listed) {
+        (Some(found), _) => Lookup::Present(found),
+        (None, Err(why)) => Lookup::Unknown(why),
+        (None, Ok(listed)) => unread_why(listed).map_or(Lookup::NotListed, Lookup::Unknown),
+    }
+}
+
 /// The daemon's `machine.list` result with `cloud` (a [`read`]) added, and a
 /// note on stderr when it could not be read.
 pub(super) fn apply(
