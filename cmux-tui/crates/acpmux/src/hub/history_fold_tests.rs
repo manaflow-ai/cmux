@@ -145,3 +145,36 @@ async fn history_fold_cost() {
     let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3 / f64::from(reads);
     println!("MEASURE history before_ms={:.2} after_ms={:.3}", ms(before), ms(after));
 }
+
+/// `cargo test -p acpmux --lib history_read_cost -- --ignored --nocapture`: ms per
+/// `Hub::history` call on a 2,000-turn chat (8,000 records, 33 MB), one new turn before each,
+/// through `Hub::history` alone, so the same harness runs against the code before the fold.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn history_read_cost() {
+    let root = root();
+    seed(&root.0, 2000);
+    let hub = open(&root.0);
+    let s = hub.resolve("c").unwrap();
+    let reads = 20u32;
+    let t = std::time::Instant::now();
+    let _ = hub.history(&s, 20);
+    let first = t.elapsed();
+    let mut each = Vec::new();
+    for i in 0..reads {
+        grow(&hub, &s, 2000 + u64::from(i), 2001 + u64::from(i));
+        let t = std::time::Instant::now();
+        assert_eq!(hub.history(&s, 20).len(), 20);
+        each.push(t.elapsed());
+    }
+    each.sort();
+    let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
+    let mean = each.iter().map(|d| ms(*d)).sum::<f64>() / f64::from(reads);
+    println!(
+        "MEASURE history_read first_ms={:.2} mean_ms={:.3} p50_ms={:.3} max_ms={:.3}",
+        ms(first),
+        mean,
+        ms(each[each.len() / 2]),
+        ms(*each.last().unwrap())
+    );
+}
