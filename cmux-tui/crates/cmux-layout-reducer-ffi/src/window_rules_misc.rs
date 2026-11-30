@@ -52,6 +52,9 @@ use serde_json::{Value, json};
 
 use crate::ERR_INVALID;
 
+#[path = "window_rules_misc/blueprint_ops.rs"]
+mod blueprint_ops;
+
 fn read<'a, T: Deserialize<'a>>(request: &'a [u8]) -> Result<T, i32> {
     serde_json::from_slice(request).map_err(|_| ERR_INVALID)
 }
@@ -1230,57 +1233,9 @@ pub(crate) fn respond_misc(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, 
             let facts: Facts = read(request)?;
             json!({ "progress": onboarding_classic::progress(facts.handled, facts.total) })
         }
-        // A workspace's shape without its processes (the app's `WorkspaceBlueprint`): where a duplicate starts.
-        b"window_workspace_blueprint_first_directory" => {
-            #[derive(Deserialize)]
-            struct Facts {
-                blueprint: workspace_blueprint::Blueprint,
-            }
-            let facts: Facts = read(request)?;
-            json!({ "directory": facts.blueprint.first_directory() })
-        }
-        // The same shape without browser tabs (empty panes collapse; nothing left: one terminal).
-        b"window_workspace_blueprint_without_browser_tabs" => {
-            #[derive(Deserialize)]
-            #[serde(rename_all = "camelCase")]
-            struct Facts {
-                blueprint: workspace_blueprint::Blueprint,
-                fallback_directory: Option<String>,
-            }
-            let facts: Facts = read(request)?;
-            value(facts.blueprint.without_browser_tabs(facts.fallback_directory.as_deref()))?
-        }
-        // One mirrored screen's blueprint screen (null: nothing on it a duplicate re-creates).
-        b"window_workspace_blueprint_capture_screen" => {
-            #[derive(Deserialize)]
-            struct Facts {
-                screen: workspace_blueprint::SourceScreen,
-            }
-            let facts: Facts = read(request)?;
-            json!({ "screen": workspace_blueprint::capture_screen(&facts.screen) })
-        }
-        // The daemon commands, in order, that fill a new workspace with a blueprint (the app's
-        // `WorkspaceBlueprintBuilder`); panes are slots, slot 0 the workspace's first pane.
-        b"window_workspace_blueprint_plan" => {
-            #[derive(Deserialize)]
-            struct Facts {
-                blueprint: workspace_blueprint::Blueprint,
-                #[serde(flatten)]
-                facts: workspace_blueprint::BuildFacts,
-            }
-            let facts: Facts = read(request)?;
-            json!({ "steps": workspace_blueprint::plan(&facts.blueprint, &facts.facts) })
-        }
-        // The split ratios to set once built: `built` is each screen's column layouts.
-        b"window_workspace_blueprint_ratio_updates" => {
-            #[derive(Deserialize)]
-            struct Facts {
-                blueprint: workspace_blueprint::Blueprint,
-                #[serde(default)]
-                built: Vec<Vec<workspace_blueprint::Layout>>,
-            }
-            let facts: Facts = read(request)?;
-            json!({ "updates": workspace_blueprint::ratio_updates(&facts.blueprint, &facts.built) })
+        // A workspace's shape and its build plan (the app's `WorkspaceBlueprint` and its builder).
+        operation if operation.starts_with(b"window_workspace_blueprint_") => {
+            blueprint_ops::respond(operation, request)?
         }
         _ => return Err(ERR_INVALID),
     };
