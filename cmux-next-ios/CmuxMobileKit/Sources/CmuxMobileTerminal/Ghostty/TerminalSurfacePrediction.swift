@@ -102,6 +102,14 @@ final class TerminalSurfacePrediction {
         overlay.hide()
     }
 
+    /// The link is redialing with the session holding typed keys for the
+    /// connection that replaces it (`held`), or came back and sent them. While
+    /// held, what is drawn stays and new keys draw at once (the engine's
+    /// `set_link_held`); the reattach's replay then confirms or withdraws them.
+    func linkHeld(_ held: Bool) {
+        if engine.setLinkHeld(held: held, nowUs: Self.now()) || !overlay.isHidden { refresh() }
+    }
+
     /// Settings → Terminal → Predictive echo.
     func applySetting() {
         let fullScreen = CmuxMobilePreferences.predictiveEchoFullScreen()
