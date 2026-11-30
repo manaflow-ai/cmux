@@ -114,7 +114,10 @@ memory() { # memory LABEL PID: the app's physical footprint (what Force Quit sho
     ps -axo pid=,ppid=,rss=,command= | grep "/persona-walk\.[A-Za-z0-9]\{6\}/" | grep -v grep | cut -c1-220; } >>"$log" 2>&1
   printf '{"label":"%s","footprint":"%s"}\n' "$1" "$(footprint "$2" 2>/dev/null | grep -i "footprint" | head -1 | tr -s ' ' | tr -d '"')" >>"$out/memory.jsonl"; }
 CUA=/Applications/CuaDriver.app/Contents/MacOS/cua-driver
-cua() { HOME=$(eval echo "~$(id -un)") to 30 env -u CFFIXED_USER_HOME "$CUA" call "$@"; }
+# A display worker's screen is virtual and nobody sits at it, which is the case cua-driver's own consent refusal names:
+# CUA_DRIVER_ALLOW_CAPTURE_CONSENT_ALERT=1 lets it capture anyway (the alert shows on a screen no one watches), so no
+# person has to click Allow there. It reaches a daemon this call starts; a daemon already running keeps its own env.
+cua() { HOME=$(eval echo "~$(id -un)") to 30 env -u CFFIXED_USER_HOME CUA_DRIVER_ALLOW_CAPTURE_CONSENT_ALERT=1 "$CUA" call "$@"; }
 # Without its Accessibility or Screen Recording grant cua answers permissions_pending and does nothing: the run is
 # blind (no shot, no input), so it ends red (exit 3) instead of timing keystrokes that never arrived.
 blind=0
@@ -129,7 +132,7 @@ shots_blind=0
 shot() { cua get_desktop_state "{\"screenshot_out_file\":\"$PWD/$out/shots/$1.png\"}" >"$out/state-$1.json" 2>&1; note "shot $1 rc=$?"
   if pending "$out/state-$1.json"; then blind=1; note "BLIND shot $1: cua-driver permissions_pending (no Accessibility or Screen Recording grant)"
   elif grep -q 'direct_capture_consent_required' "$out/state-$1.json" 2>/dev/null; then shots_blind=1
-    note "NO PICTURE shot $1: this worker never gave CuaDriver screen-capture consent (run cua-driver permissions grant in its console once); input still works"; fi; }
+    note "NO PICTURE shot $1: this worker never gave CuaDriver screen-capture consent (its running cua-driver daemon lacks CUA_DRIVER_ALLOW_CAPTURE_CONSENT_ALERT=1); input still works"; fi; }
 step() { # step NAME START_MS: one timed step in timings.json
   printf '{"step":"%s","ms":%s}\n' "$1" "$(( $(now_ms) - $2 ))" >>"$out/timings.jsonl"; note "step $1 $(( $(now_ms) - $2 )) ms"; }
 sleep_s() { python3 -c "import time;time.sleep($1)"; }
