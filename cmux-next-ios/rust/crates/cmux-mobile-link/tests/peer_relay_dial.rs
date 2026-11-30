@@ -38,12 +38,8 @@ fn spawn_mac(mac: SignalingClient, options: DialOptions) {
     mac.accept_early_relay_cue(options.relay_first);
     tokio::spawn(async move {
         while let Some(session) = mac.next_session().await {
-            let events = SessionEvents {
-                // struct-literal-ok: live receivers, no default (as https_relay.rs)
-                backend: mac.events(),
-                session_id: session.first.session_id.clone(),
-                session: session.events,
-            };
+            let (backend, session_id) = (mac.events(), session.first.session_id.clone());
+            let events = SessionEvents { backend, session_id, session: session.events };
             let (mac, options) = (mac.clone(), options.clone());
             tokio::spawn(async move {
                 let Ok(connected) =
