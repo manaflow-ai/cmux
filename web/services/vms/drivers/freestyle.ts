@@ -1514,6 +1514,22 @@ export class FreestyleProvider implements VMProvider {
     }
   }
 
+  /**
+   * Keep a machine awake at the provider: no idle timeout in production, no
+   * per-run or lifetime runtime cap, automatic restart on. Idempotent; safe on a
+   * running or paused machine.
+   */
+  async applyNeverSleepPolicy(vmId: string): Promise<void> {
+    // Outside production the provider's finite idle timer stays the backstop
+    // (freestyleIdleTimeoutSeconds); the runtime caps are still removed.
+    await this.deps.client(CREATE_CLEANUP_TIMEOUT_MS).vms.ref(vmId).update({
+      idleTimeoutSeconds: freestyleIdleTimeoutSeconds(this.environment),
+      maxRunSeconds: FREESTYLE_NO_LIMIT_SECONDS,
+      maxRunTotalSeconds: FREESTYLE_NO_LIMIT_SECONDS,
+      automaticRestart: true,
+    });
+  }
+
   async resume(vmId: string, options?: ResumeOptions): Promise<VMHandle> {
     return withVmSpan(
       "cmux.vm.provider.resume",
@@ -1541,28 +1557,16 @@ export class FreestyleProvider implements VMProvider {
           // the first time the user wakes one so the box stays available after
           // this explicit wake. For never-sleep teams, also clear any runtime
           // caps and enforce automaticRestart. A provider rejection is
-          // non-fatal: the VM is still awake and the next attach can retry.
+          // non-fatal: the VM is still awake and the idle cron retries.
           // Outside production the finite timeout is the backstop; keep it.
           if (options?.neverSleep) {
             try {
-              await vm.update({
-                idleTimeoutSeconds: freestyleIdleTimeoutSeconds(this.environment),
-                maxRunSeconds: FREESTYLE_NO_LIMIT_SECONDS,
-                maxRunTotalSeconds: FREESTYLE_NO_LIMIT_SECONDS,
-                automaticRestart: true,
-              });
+              await this.applyNeverSleepPolicy(vmId);
               span.setAttribute("cmux.vm.idle_timeout_seconds", freestyleIdleTimeoutSeconds(this.environment));
               span.setAttribute("cmux.vm.never_sleep", true);
             } catch (policyError) {
+              // Non-fatal: the idle cron reapplies it (idlePauseJob.ts).
               recordSpanError(span, policyError);
-              try {
-                await vm.update({
-                  idleTimeoutSeconds: freestyleIdleTimeoutSeconds(this.environment),
-                  automaticRestart: true,
-                });
-              } catch (fallbackError) {
-                recordSpanError(span, fallbackError);
-              }
             }
           } else if (isProductionDeployment(this.environment) && typeof data.idleTimeoutSeconds === "number" && data.idleTimeoutSeconds >= 0) {
             try {

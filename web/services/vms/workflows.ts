@@ -19,7 +19,7 @@ import { eq } from "drizzle-orm";
 import { cloudDb } from "../../db/client";
 import { cloudVms } from "../../db/schema";
 import { hasProviderTlsRuleLimitCause, ProviderGuestUnresponsiveError, ProviderStateConflictError, type CreateOptions, type ProviderCustomer } from "./drivers/types";
-import { isTeamNeverSleep } from "./teamEntitlementOverride";
+import { isTeamNeverSleep, isVmNeverSleep } from "./teamEntitlementOverride";
 import { isVmProviderHang, VM_ROUTE_ANSWER_MARGIN_MS, withVmAnswerDeadline, withVmRouteDeadline, type VmRouteDeadline } from "./routeDeadline";
 import * as Layer from "effect/Layer";
 import type {
@@ -1981,6 +1981,7 @@ function finishBaseCreate(
         customer: vmProviderCustomer(create.vm) ?? undefined,
         imageSize: input.imageSize,
         runtimeBudgetSeconds: input.runtimeBudgetSeconds,
+        ...(isTeamNeverSleep({ override: input.entitlementOverride, teamId: input.billingTeamId }) ? { neverSleep: true } : {}),
         displayName: create.vm.slug ?? undefined,
         promptIdentity: vmPromptIdentity(create.vm),
         providerMetadata: create.vm.providerMetadata,
@@ -4216,6 +4217,20 @@ function recoverFromResumeError(
   });
 }
 
+/** Never fails: a running machine stays up; the idle cron reapplies a failed policy (idlePauseJob.ts). */
+function applyNeverSleepPolicyBestEffort(
+  providers: VmProviderGatewayShape,
+  vm: CloudVmRow,
+  providerVmId: string,
+): Effect.Effect<void, never> {
+  if (!providers.applyNeverSleepPolicy) return Effect.void;
+  return providers.applyNeverSleepPolicy(vm.provider, providerVmId).pipe(
+    Effect.catchAll((error) => Effect.sync(() => {
+      console.error("[VM] never-sleep policy apply failed after wake", { vmId: vm.id, error });
+    })),
+  );
+}
+
 /** Resume at the provider and wait for running; recovers from transient resume errors before rolling back. */
 function resumeAndWaitRunning(
   providers: VmProviderGatewayShape,
@@ -4229,7 +4244,10 @@ function resumeAndWaitRunning(
     const resumeOpts = { customer: vmProviderCustomer(vm), ...(neverSleep ? { neverSleep: true } : {}) };
     const first = yield* resume(vm.provider, providerVmId, resumeOpts).pipe(Effect.either);
     if (Either.isLeft(first)) {
-      return yield* recoverFromResumeError(providers, vm, providerVmId, resumeOpts, first.left);
+      yield* recoverFromResumeError(providers, vm, providerVmId, resumeOpts, first.left);
+      // The driver applies the policy only after a start it saw succeed.
+      if (neverSleep) yield* applyNeverSleepPolicyBestEffort(providers, vm, providerVmId);
+      return;
     }
     yield* settleResumedHandle(providers, vm, providerVmId, first.right.status);
   });
@@ -4589,7 +4607,7 @@ function preflightResumeIfSuspended(
     if (status !== "paused") return false;
     if (options.allowPausedSnapshot) return false;
 
-    const neverSleep = isTeamNeverSleep({ override: options.entitlementOverride, teamId: vm.ownerTeamId || vm.billingTeamId });
+    const neverSleep = isVmNeverSleep({ ownerTeamId: vm.ownerTeamId, billingTeamId: vm.billingTeamId, override: options.entitlementOverride });
     const reserved = yield* reservePausedResumeIfTeam(repo, vm, providerVmId, options.maxActiveVms, options.callerPlanId, options.entitlementOverride);
     yield* resumeUntilRunning(providers, vm, providerVmId, neverSleep).pipe(
       Effect.tapError(() => rollbackPausedResumeReservation(repo, vm, providerVmId, reserved)),
@@ -4678,7 +4696,7 @@ function withResumeOnSuspendedAfterFailure<A>(
           return yield* Effect.fail(originalError);
         }
 
-        const neverSleep = isTeamNeverSleep({ override: entitlementOverride, teamId: vm.ownerTeamId || vm.billingTeamId });
+        const neverSleep = isVmNeverSleep({ ownerTeamId: vm.ownerTeamId, billingTeamId: vm.billingTeamId, override: entitlementOverride });
         const reserved = yield* reservePausedResumeIfTeam(repo, vm, providerVmId, maxActiveVms, callerPlanId, entitlementOverride);
         yield* resumeUntilRunning(providers, vm, providerVmId, neverSleep).pipe(
           Effect.tapError(() => rollbackPausedResumeReservation(repo, vm, providerVmId, reserved)),

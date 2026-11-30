@@ -84,6 +84,8 @@ export type VmProviderGatewayShape = {
   readonly resume?: (provider: ProviderId, vmId: string, options?: ResumeOptions) => Effect.Effect<VMHandle, VmProviderOperationError>;
   readonly pause?: (provider: ProviderId, vmId: string) => Effect.Effect<void, VmProviderOperationError>;
   readonly setRuntimeBudget?: (provider: ProviderId, vmId: string, remainingSeconds: number | null) => Effect.Effect<void, VmProviderOperationError>;
+  /** Keep the machine awake at the provider (drivers/types.ts applyNeverSleepPolicy). */
+  readonly applyNeverSleepPolicy?: (provider: ProviderId, vmId: string) => Effect.Effect<void, VmProviderOperationError>;
   readonly snapshot?: (
     provider: ProviderId,
     vmId: string,
@@ -361,6 +363,11 @@ export const VmProviderGatewayLive = Layer.succeed(VmProviderGateway, {
     const driver = getProvider(provider);
     if (!driver.setRuntimeBudget) throw new Error("Provider runtime caps are unavailable");
     await driver.setRuntimeBudget(vmId, remainingSeconds);
+  }),
+  applyNeverSleepPolicy: (provider, vmId) => providerEffect(provider, "applyNeverSleepPolicy", async () => {
+    const driver = getProvider(provider);
+    if (!driver.applyNeverSleepPolicy) throw new Error("Provider never-sleep policy is unavailable");
+    await driver.applyNeverSleepPolicy(vmId);
   }),
   snapshot: (provider, vmId, name) =>
     providerEffect(provider, "snapshot", () => getProvider(provider).snapshot(vmId, name)),

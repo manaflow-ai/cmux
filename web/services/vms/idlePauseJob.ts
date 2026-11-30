@@ -9,6 +9,7 @@ import {
   vmIdleEpochFromRow,
   vmIdleObservationFromRow,
   vmIdlePauseClaimFromRow,
+  vmIdlePauseDiagnosticsFromRow,
   vmIdlePauseMinutesFromRow,
   vmIdlePrivateAddressesFromRow,
   vmIdleProbeCommand,
@@ -21,7 +22,7 @@ import {
 } from "./idlePause";
 import { VmProviderGateway } from "./providerGateway";
 import { VmRepository, type CloudVmRow } from "./repository";
-import { isTeamNeverSleep } from "./teamEntitlementOverride";
+import { isVmNeverSleep } from "./teamEntitlementOverride";
 import {
   isDeliberatePauseSince,
   pauseIdleVmRow,
@@ -74,9 +75,11 @@ export function enforceVmIdlePause(input: { readonly now?: () => number; readonl
     const limit = input.limit ?? VM_IDLE_PAUSE_BATCH_LIMIT;
     const startedAt = Date.now();
     const rows = yield* candidates({ limit });
-    // A failed read falls back to the built-in never-sleep list; it never pauses more.
+    // Without the teams' never-sleep settings this run cannot tell which
+    // machines it may pause, so a failed read fails the run: nothing pauses
+    // until the next run reads them.
     const neverSleepOverrides: ReadonlyMap<string, boolean> = repo.teamNeverSleepOverrides
-      ? yield* repo.teamNeverSleepOverrides().pipe(Effect.catchAll(() => Effect.succeed(new Map<string, boolean>())))
+      ? yield* repo.teamNeverSleepOverrides()
       : new Map<string, boolean>();
     let checked = 0;
     const now = input.now ?? Date.now;
@@ -138,12 +141,35 @@ function warnIfSaturated(checked: number, limit: number, elapsedMs: number) {
 
 /** A team's explicit override wins; otherwise the built-in list (teamEntitlementOverride.ts) decides. */
 function isVmTeamNeverSleep(vm: CloudVmRow, overrides: ReadonlyMap<string, boolean>): boolean {
-  const teamNeverSleep = (teamId: string | null) => {
-    if (!teamId) return false;
-    const explicit = overrides.get(teamId);
-    return explicit ?? isTeamNeverSleep({ teamId });
-  };
-  return teamNeverSleep(vm.ownerTeamId) || teamNeverSleep(vm.billingTeamId);
+  return isVmNeverSleep({ ownerTeamId: vm.ownerTeamId, billingTeamId: vm.billingTeamId, overrides });
+}
+
+/** How often a never-sleep machine's provider policy is reapplied (it is idempotent). */
+export const NEVER_SLEEP_POLICY_REAPPLY_MS = 60 * 60_000;
+
+/**
+ * A never-sleep machine is never probed or paused. Its provider policy (no
+ * idle timeout, no runtime caps) is reapplied when this cron first sees it, a
+ * run after a failed apply, and hourly, so a wake whose own apply failed or
+ * was skipped (a start answered with an error, then found running) is repaired.
+ */
+function keepNeverSleepMachineAwake(vm: CloudVmRow, providerVmId: string, at: number) {
+  return Effect.gen(function* () {
+    const providers = yield* VmProviderGateway;
+    const last = vmIdlePauseDiagnosticsFromRow(vm).lastDecision;
+    const fresh = last?.reason === "team_never_sleep" && at - last.at < NEVER_SLEEP_POLICY_REAPPLY_MS;
+    if (fresh || !providers.applyNeverSleepPolicy) return { outcome: "off", reason: "team_never_sleep" } as const;
+    const applied = yield* providers.applyNeverSleepPolicy(vm.provider, providerVmId).pipe(
+      Effect.as(true),
+      Effect.catchAll((error) => Effect.sync(() => {
+        console.error("[VM] never-sleep policy apply failed", { vmId: vm.id, error });
+        return false;
+      })),
+    );
+    return applied
+      ? { outcome: "off", reason: "team_never_sleep" } as const
+      : { outcome: "off", reason: "team_never_sleep_policy_pending" } as const;
+  });
 }
 
 function checkMachine(vm: CloudVmRow, now: () => number, neverSleepOverrides: ReadonlyMap<string, boolean>) {
@@ -156,7 +182,7 @@ function checkMachine(vm: CloudVmRow, now: () => number, neverSleepOverrides: Re
       return { outcome, reason: `recover_claim:${outcome}` };
     }
     if (vm.status !== "running") return { outcome: "off", reason: "not_running" } as const;
-    if (isVmTeamNeverSleep(vm, neverSleepOverrides)) return { outcome: "off", reason: "team_never_sleep" } as const;
+    if (isVmTeamNeverSleep(vm, neverSleepOverrides)) return yield* keepNeverSleepMachineAwake(vm, providerVmId, now());
     const minutes = vmIdlePauseMinutesFromRow(vm);
     const addresses = vmIdlePrivateAddressesFromRow(vm);
     const decide = (probe: VmIdleProbe | null, at: number) => decideVmIdlePause({

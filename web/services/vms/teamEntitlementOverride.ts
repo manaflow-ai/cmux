@@ -45,6 +45,27 @@ export function isTeamNeverSleep(input: {
   return typeof input.teamId === "string" && DEFAULT_NEVER_SLEEP_TEAM_IDS.has(input.teamId);
 }
 
+/**
+ * Whether a machine's teams keep it awake: its owner team or its billing team.
+ * Create, wake and the idle cron all use this one scope. `override` is the
+ * billing team's deal; `overrides` maps team ids to an explicit `neverSleep`.
+ */
+export function isVmNeverSleep(input: {
+  readonly ownerTeamId?: string | null;
+  readonly billingTeamId?: string | null;
+  readonly override?: TeamEntitlementOverride | null;
+  readonly overrides?: ReadonlyMap<string, boolean>;
+}): boolean {
+  const team = (teamId: string | null | undefined, override?: TeamEntitlementOverride | null) => {
+    if (!teamId) return false;
+    const explicit = input.overrides?.get(teamId);
+    if (explicit !== undefined) return explicit;
+    return isTeamNeverSleep({ override, teamId });
+  };
+  return team(input.ownerTeamId, input.ownerTeamId === input.billingTeamId ? input.override : null)
+    || team(input.billingTeamId, input.override);
+}
+
 /** Machine sizes an override may name: the image ladder, 4 GB through 64 GB. */
 export const TEAM_OVERRIDE_MEMORY_OPTIONS_MB: readonly number[] = [4096, 8192, 16384, 24576, 32768, 65536];
 

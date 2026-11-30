@@ -657,6 +657,8 @@ export interface VMProvider {
    */
   detachCustomer?(vmId: string): Promise<void>;
   setRuntimeBudget?(vmId: string, remainingSeconds: number | null): Promise<void>;
+  /** Remove the provider's idle timeout and runtime caps and turn automatic restart on. */
+  applyNeverSleepPolicy?(vmId: string): Promise<void>;
 
   exec(vmId: string, command: string, opts?: ExecOptions): Promise<ExecResult>;
 

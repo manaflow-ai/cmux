@@ -453,3 +453,128 @@ describe("never-sleep explicit override", () => {
     expect(probed).toEqual(["vm-default-team-opted-out"]);
   });
 });
+
+describe("never-sleep review follow-ups", () => {
+  function cronHarness(input: {
+    readonly row: CloudVmRow;
+    readonly overrides?: () => Effect.Effect<ReadonlyMap<string, boolean>, unknown>;
+    readonly applyFails?: boolean;
+  }) {
+    const applied: string[] = [];
+    const paused: string[] = [];
+    const decisions: Array<{ outcome: string; reason: string }> = [];
+    const repo = {
+      idlePauseCandidates: () => Effect.succeed([input.row]),
+      teamNeverSleepOverrides: input.overrides ?? (() => Effect.succeed(new Map<string, boolean>())),
+      recordIdleDecision: (args: { decision: { outcome: string; reason: string } }) =>
+        Effect.sync(() => {
+          decisions.push({ outcome: args.decision.outcome, reason: args.decision.reason });
+        }),
+      recordIdleObservation: () => Effect.succeed(true),
+      claimIdlePause: () => Effect.succeed(1),
+      claimIdleResume: () => Effect.succeed(1),
+    } as unknown as VmRepositoryShape;
+    const providers = {
+      exec: () => Effect.succeed({ exitCode: 1, stdout: "", stderr: "" }),
+      pause: (_p: string, id: string) => Effect.sync(() => { paused.push(id); }),
+      applyNeverSleepPolicy: (_p: string, id: string) =>
+        input.applyFails
+          ? Effect.fail(new VmProviderOperationError({ provider: "freestyle", operation: "applyNeverSleepPolicy", cause: new Error("503") }))
+          : Effect.sync(() => { applied.push(id); }),
+    } as unknown as VmProviderGatewayShape;
+    const layer = Layer.mergeAll(Layer.succeed(VmRepository, repo), Layer.succeed(VmProviderGateway, providers));
+    return { layer, applied, paused, decisions };
+  }
+
+  const runningDefaultTeamRow = (lastDecision?: Record<string, unknown>) => makeRow({
+    id: "row-ns",
+    providerVmId: "vm-ns",
+    ownerTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID,
+    billingTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID,
+    status: "running",
+    providerMetadata: { networkIpv4: "10.0.0.2", ...(lastDecision ? { cmuxIdleLastDecision: lastDecision } : {}) },
+  });
+
+  test("a failed never-sleep settings read fails the run instead of pausing exempt machines", async () => {
+    const h = cronHarness({
+      row: makeRow({ status: "running", ownerTeamId: "team-custom", billingTeamId: "team-custom" }),
+      overrides: () => Effect.fail(new Error("db down")),
+    });
+    const exit = await Effect.runPromiseExit(enforceVmIdlePause().pipe(Effect.provide(h.layer)));
+    expect(exit._tag).toBe("Failure");
+    expect(h.paused).toEqual([]);
+    expect(h.decisions).toEqual([]);
+  });
+
+  test("the cron applies the provider policy the first time it sees a never-sleep machine", async () => {
+    const h = cronHarness({ row: runningDefaultTeamRow() });
+    await Effect.runPromise(enforceVmIdlePause().pipe(Effect.provide(h.layer)));
+    expect(h.applied).toEqual(["vm-ns"]);
+    // Each check is recorded, then republished with the run totals.
+    expect(h.decisions.length).toBeGreaterThan(0);
+    expect(h.decisions.every((d) => d.outcome === "off" && d.reason === "team_never_sleep")).toBe(true);
+  });
+
+  test("the cron skips the provider call while the last apply is fresh", async () => {
+    const h = cronHarness({
+      row: runningDefaultTeamRow({ at: Date.now() - 60_000, outcome: "off", reason: "team_never_sleep", run: { checked: 1, elapsedMs: 1 } }),
+    });
+    await Effect.runPromise(enforceVmIdlePause().pipe(Effect.provide(h.layer)));
+    expect(h.applied).toEqual([]);
+  });
+
+  test("a failed apply is recorded pending, so the next run retries it, and never pauses", async () => {
+    const h = cronHarness({
+      row: runningDefaultTeamRow({ at: Date.now() - 60_000, outcome: "off", reason: "team_never_sleep_policy_pending", run: { checked: 1, elapsedMs: 1 } }),
+      applyFails: true,
+    });
+    await Effect.runPromise(enforceVmIdlePause().pipe(Effect.provide(h.layer)));
+    expect(h.paused).toEqual([]);
+    // Each check is recorded, then republished with the run totals.
+    expect(h.decisions.length).toBeGreaterThan(0);
+    expect(h.decisions.every((d) => d.outcome === "off" && d.reason === "team_never_sleep_policy_pending")).toBe(true);
+  });
+
+  test("isVmNeverSleep uses owner or billing team, and an explicit override wins", () => {
+    expect(teamOverride.isVmNeverSleep({ ownerTeamId: "team-other", billingTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID })).toBe(true);
+    expect(teamOverride.isVmNeverSleep({ ownerTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID, billingTeamId: null })).toBe(true);
+    expect(teamOverride.isVmNeverSleep({ ownerTeamId: "a", billingTeamId: "b" })).toBe(false);
+    expect(teamOverride.isVmNeverSleep({
+      ownerTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID,
+      billingTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID,
+      overrides: new Map([[DEFAULT_NEVER_SLEEP_TEAM_ID, false]]),
+    })).toBe(false);
+  });
+
+  test("a wake recovered after a start error applies the provider policy", async () => {
+    const row = makeRow({ ownerTeamId: "team-owner-elsewhere", billingTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID, status: "paused" });
+    let statusIdx = 0;
+    const statuses: VMStatus[] = ["paused", "running"];
+    const applied: string[] = [];
+    const resumeOpts: Array<ResumeOptions | undefined> = [];
+    const repo = {
+      findUserVm: () => Effect.succeed(row),
+      reservePausedResume: () => Effect.succeed({ ...row, status: "running" as const }),
+      rollbackPausedResume: () => Effect.void,
+      markProviderObservedStatus: () => Effect.succeed(true),
+      recordUsageEvent: () => Effect.void,
+      setIdlePauseMinutes: () => Effect.void,
+    } as unknown as VmRepositoryShape;
+    const providers = {
+      getStatus: () => Effect.sync(() => statuses[Math.min(statusIdx++, statuses.length - 1)]!),
+      resume: (_p: string, _id: string, opts?: ResumeOptions) => {
+        resumeOpts.push(opts);
+        return Effect.fail(new VmProviderOperationError({ provider: "freestyle", operation: "resume(vm-1)", cause: new Error("502") }));
+      },
+      pause: () => Effect.void,
+      applyNeverSleepPolicy: (_p: string, id: string) => Effect.sync(() => { applied.push(id); }),
+    } as unknown as VmProviderGatewayShape;
+    const layer = Layer.mergeAll(Layer.succeed(VmRepository, repo), Layer.succeed(VmProviderGateway, providers));
+    const result = await Effect.runPromise(
+      resumeVm({ userId: "user-1", billingTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID, teamIds: ["team-owner-elsewhere", DEFAULT_NEVER_SLEEP_TEAM_ID], providerVmId: "vm-1", maxActiveVms: 40 }).pipe(Effect.provide(layer)),
+    );
+    expect(result).toEqual({ id: "vm-1", status: "running" });
+    expect((resumeOpts[0] as Record<string, unknown>)?.neverSleep).toBe(true);
+    expect(applied).toEqual(["vm-1"]);
+  });
+});
