@@ -124,9 +124,10 @@ pub(super) const WALL_CHIP_SETTING: &str = "browser.agents.wallChip";
 
 fn chip_on(mux: &std::sync::Arc<Mux>) -> bool {
     let target = cmux_config::Target::Key(WALL_CHIP_SETTING.to_string());
-    mux.with_settings(|state| state.get(&target).row.and_then(|row| row.value))
-        .and_then(|value| value.as_bool())
-        .unwrap_or(false)
+    mux.with_settings(|state| {
+        let view = state.get(&target);
+        view.row.and_then(|row| row.value).or(view.value)
+    }) == Some(serde_json::Value::Bool(true))
 }
 
 pub(super) fn ask(mux: &std::sync::Arc<Mux>, params: AskParams) -> anyhow::Result<Value> {
