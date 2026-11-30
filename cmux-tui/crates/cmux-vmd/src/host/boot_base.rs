@@ -158,8 +158,10 @@ impl Host {
                 if let Some(m) = self.lock_state().machines.get_mut(&meta.id) {
                     *m = meta.clone();
                 }
-                timing["boot"] = json!("base");
-                timing["base"] = json!(sid);
+                if let Some(t) = timing.as_object_mut() {
+                    t.insert("boot".into(), json!("base"));
+                    t.insert("base".into(), json!(sid));
+                }
                 Some((meta, timing))
             }
             Err(e) => {
