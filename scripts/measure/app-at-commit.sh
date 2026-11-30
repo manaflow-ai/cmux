@@ -85,11 +85,6 @@ measure_app_at_commit() {
     (cd "$tree" && ./scripts/download-prebuilt-ghosttykit.sh) >&2 || return 1
   fi
   mkdir -p "$root/.build/DerivedData"
-  # The explicit precompiled modules of the kept DerivedData go stale when a C header a module map names changes
-  # between two commits, and every bench at a commit then failed its build ("cmux_layout_reducer_ffi.h has been
-  # modified since the module file", drag-lag A/B, 2026-11-30; glass-parity step b144aae4 before
-  # it, which removed them in that one script). They rebuild in seconds; the compiled Swift stays.
-  rm -rf "$root/.build/DerivedData/cmux-measure-at/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules"
   : >"$tree.reload.log"
   # The progress loop's stdout and stderr are /dev/null and its sleep closes fd 9, so a sleep it leaves behind holds
   # no pipe: a caller that sourced this file inside a $(...) (fd 9 is then that pipe) would otherwise wait for it.
