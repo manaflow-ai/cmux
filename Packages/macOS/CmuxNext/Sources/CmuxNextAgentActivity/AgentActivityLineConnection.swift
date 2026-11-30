@@ -33,9 +33,8 @@ public nonisolated final class AgentActivityLineConnection: @unchecked Sendable 
     static let sendTimeout = timeval(tv_sec: 10, tv_usec: 0)
 
     /// Whether the socket's server, read on this connection, may get the
-    /// first frame (nil: no check). The CUA clients pass
-    /// ``CuaHelperIdentity/isHelperServer(_:)``: this user's process running
-    /// the Developer ID signed helper, so an impostor never receives a token.
+    /// first frame (nil: no check). The activity clients pass a check that the
+    /// server is this user's process, so another user's never receives a token.
     let acceptsServer: (@Sendable (UnixSocketPeer) -> Bool)?
     let path: String
     /// The most one read takes (1 MiB unless the caller passes less): a raw consumer holds at most
@@ -90,7 +89,7 @@ public nonisolated final class AgentActivityLineConnection: @unchecked Sendable 
         if let acceptsServer {
             let peer = UnixSocketPeer(descriptor: fd)
             guard let peer, acceptsServer(peer) else {
-                Self.logger.error("CUA socket \(self.path, privacy: .public): server \(peer?.executablePath ?? "unknown", privacy: .public) is not the signed helper; nothing sent")
+                Self.logger.error("CUA socket \(self.path, privacy: .public): server \(peer?.executablePath ?? "unknown", privacy: .public) is not an accepted server; nothing sent")
                 return finish()
             }
         }
@@ -109,25 +108,6 @@ public nonisolated final class AgentActivityLineConnection: @unchecked Sendable 
             guard rawReadSuspended else { return }
             rawReadSuspended = false
             source?.resume()
-        }
-    }
-
-    /// Hands a raw connection back to the line consumer after a v2 fallback.
-    /// `prefix` is delivered before any bytes read after the handback; no bytes
-    /// are interpreted beyond the existing newline framing.
-    public func handBackToLines(prefix: Data, onLine: @escaping @Sendable (Data) -> Void,
-                                onClose: @escaping @Sendable () -> Void) {
-        queue.async { [self] in
-            guard rawMode, !closed else { return }
-            rawMode = false
-            onBytes = nil
-            self.onLine = onLine
-            self.onClose = onClose
-            if rawReadSuspended {
-                rawReadSuspended = false
-                source?.resume()
-            }
-            consumeLines(prefix)
         }
     }
 

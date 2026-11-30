@@ -137,9 +137,10 @@ pub(super) fn start(mux: Arc<Mux>, client: u64, writer: MessageWriter, start: Ev
     let (worker_mux, worker_writer) = (mux.clone(), writer.clone());
     let spawned = std::thread::Builder::new()
         .name("mux-resource-conversation-events".into())
+        .stack_size(crate::server::RESOURCE_WORKER_STACK_BYTES)
         .spawn(move || run(&worker_mux, client, &worker_writer, start));
     if spawned.is_err() {
-        let _ = mux.control_clients.take_resource_stream(client, &stream_id);
+        let _ = mux.control_clients().take_resource_stream(client, &stream_id);
         let error = ResourceError::operation_failed(
             OPERATION.wire_name(),
             "could not start the conversation event stream",
@@ -170,7 +171,7 @@ pub(super) fn run(mux: &Arc<Mux>, client: u64, writer: &MessageWriter, mut strea
                 item,
             )
         {
-            mux.control_clients.finish_resource_stream(
+            mux.control_clients().finish_resource_stream(
                 client,
                 &stream.stream_id,
                 stream.outbound.id,
@@ -230,7 +231,7 @@ pub(super) fn run(mux: &Arc<Mux>, client: u64, writer: &MessageWriter, mut strea
             }
         }
     }
-    mux.control_clients.finish_resource_stream(client, &stream.stream_id, stream.outbound.id);
+    mux.control_clients().finish_resource_stream(client, &stream.stream_id, stream.outbound.id);
 }
 
 /// Whether the stream's principal still reads the conversation: the
