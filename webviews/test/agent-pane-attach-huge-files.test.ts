@@ -1714,6 +1714,8 @@ os.replace(path + ".part", path)
       await page.locator(PROMPT).click();
       await page.keyboard.type(`look at this ${token}`);
       const before = await sentPrompts(page);
+      const prof = process.env.PROFILE_DROP ? await context.newCDPSession(page) : undefined;
+      if (prof) { await prof.send("Profiler.enable"); await prof.send("Profiler.setSamplingInterval", { interval: 50 }); await prof.send("Profiler.start"); }
       const timed = await page.evaluate(
         ({ folder, type, editor, token }) =>
           new Promise<{
@@ -1796,6 +1798,7 @@ os.replace(path + ".part", path)
           }),
         { folder: c.folder, type: c.file?.type ?? "", editor: PROMPT, token },
       );
+      if (prof) { const { profile } = await prof.send("Profiler.stop"); writeFileSync(`/tmp/dropprof-${c.kind.replace(/\W+/g, "_")}-${c.mode}-${run}.cpuprofile`, JSON.stringify({ ...profile, marks: timed })); }
       if (timed.failed) row.problems.push(`run ${run}: ${timed.failed}`);
       if (timed.chip !== undefined) row.chip.push(timed.chip);
       if (timed.press !== undefined) row.press.push(timed.press);
