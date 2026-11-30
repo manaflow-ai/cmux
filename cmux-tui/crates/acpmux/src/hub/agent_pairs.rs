@@ -920,6 +920,23 @@ impl Hub {
         }
     }
 
+    /// Whether [`Self::pair_peer_logs`] has nothing to read for `session`: its log and its
+    /// peers' are read, so the person's prompt resets its pairs at once, without an await.
+    pub(crate) fn pair_peer_logs_read(&self, session: &Session) -> bool {
+        let cold = |s: &Session| s.meta.lock().unwrap_or_else(|e| e.into_inner()).cold.is_some();
+        if cold(session) || !self.session_log_loaded(session) {
+            return false;
+        }
+        if self.logs_loaded() {
+            return true;
+        }
+        let peers: Vec<String> =
+            self.pairs_state().peers.get(&session.id).into_iter().flatten().cloned().collect();
+        peers.iter().all(|peer| {
+            self.resolve(peer).map_or(true, |s| !cold(&s) && self.session_log_loaded(&s))
+        })
+    }
+
     /// The person prompted `session`: every pair it is in starts over, and a paused one is
     /// resumed.
     pub fn agent_pair_person_prompt(self: &Arc<Self>, session: &Session) {
