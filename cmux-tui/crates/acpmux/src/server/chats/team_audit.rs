@@ -93,6 +93,8 @@ struct Client {
 /// The client for config.json's `meshRelay`, kept while that stays the same (the hub holds the
 /// token it minted until it expires). None without a person's sign-in.
 fn client() -> Option<Arc<Client>> {
+    // test-hook-allow: not a test hook; its one closure is `HttpHub`'s fixed client builder
+    // (`mesh_http::QuietClient`, #67378), and no test sets or replaces the held client
     static HELD: Mutex<Option<(MeshRelayConfig, Arc<Client>)>> = Mutex::new(None);
     let text = std::fs::read_to_string(crate::config::Config::path()).unwrap_or_default();
     let (_, relay) = crate::acpmux_mcp::artifacts::settings_from(&text);

@@ -46,7 +46,9 @@ impl App {
     fn fields(&self) -> Value {
         let mut fields = json!({"id": self.id, "name": self.name});
         if let Some(pid) = self.pid {
-            fields["pid"] = json!(pid);
+            if let Some(map) = fields.as_object_mut() {
+                map.insert("pid".into(), json!(pid));
+            }
         }
         fields
     }
@@ -143,10 +145,14 @@ impl ActivityReporter {
             "at_ms": entry.acted_ms.unwrap_or(now),
         });
         if let Some(app) = &entry.app {
-            line["app"] = app.fields();
+            if let Some(map) = line.as_object_mut() {
+                map.insert("app".into(), app.fields());
+            }
         }
         if entry.stopped {
-            line["stopped"] = json!(true);
+            if let Some(map) = line.as_object_mut() {
+                map.insert("stopped".into(), json!(true));
+            }
         }
         Some(line)
     }

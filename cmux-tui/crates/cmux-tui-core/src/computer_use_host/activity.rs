@@ -40,8 +40,10 @@ fn app(value: Option<&Value>) -> Option<Value> {
         "id": bounded(app.get("id").and_then(Value::as_str)),
         "name": bounded(app.get("name").and_then(Value::as_str)),
     });
-    if let Some(pid) = app.get("pid").and_then(Value::as_u64).filter(|pid| *pid > 0) {
-        fields["pid"] = json!(pid);
+    if let Some(pid) = app.get("pid").and_then(Value::as_u64).filter(|pid| *pid > 0)
+        && let Some(map) = fields.as_object_mut()
+    {
+        map.insert("pid".into(), json!(pid));
     }
     Some(fields)
 }
@@ -98,11 +100,13 @@ impl ActivityTable {
                     let mut fields = json!({
                         "session": session, "label": row.label, "last_action_ms": row.last_action_ms,
                     });
-                    if let Some(app) = &row.app {
-                        fields["app"] = app.clone();
-                    }
-                    if row.stopped {
-                        fields["stopped"] = json!(true);
+                    if let Some(map) = fields.as_object_mut() {
+                        if let Some(app) = &row.app {
+                            map.insert("app".into(), app.clone());
+                        }
+                        if row.stopped {
+                            map.insert("stopped".into(), json!(true));
+                        }
                     }
                     fields
                 })

@@ -46,6 +46,8 @@ struct State {
 }
 
 fn state() -> &'static State {
+    // test-hook-allow: not a test hook; weak links to every live client pool (`Quiets`), which
+    // each pool registers once at its own construction and no test sets or replaces
     static STATE: OnceLock<State> = OnceLock::new();
     STATE.get_or_init(|| State {
         quiet: watch::channel(false).0,

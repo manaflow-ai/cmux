@@ -1723,10 +1723,10 @@ pub(super) async fn handle(
                 return Ok(json!({
                     "family": id,
                     "kind": "endpoint",
-                    "env": wire["env"],
+                    "env": wire.get("env"),
                     "harness": launch.harness(),
                     "model": model,
-                    "endpoint": wire["endpoint"],
+                    "endpoint": wire.get("endpoint"),
                     "expires_at": null,
                     "credential_instance": instance,
                 }));
