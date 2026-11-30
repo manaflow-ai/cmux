@@ -18,11 +18,12 @@ name: nightly-next rollback drill
 #                 this run (the probe matches it to the receipt), empties the drill pulled.json, and
 #                 writes receipt.json with the pull fields empty.
 #   step pull     refuses a receipt that is not this week's unpulled publish,
-#                 orders the pull of N (nightly-next-rollback.yml with drill
-#                 true; no fix-forward), waits until files-next.cmux.com serves
-#                 the rolled-back appcast and a pulled.json that lists N, and
-#                 writes receipt.json with pull_ordered_at and served_at. A
-#                 failed pull writes outcome failed.
+#                 stamps pull_ordered_at on receipt.json before the pull starts
+#                 (outcome stays published), orders the pull of N
+#                 (nightly-next-rollback.yml with drill true; no fix-forward),
+#                 waits until files-next.cmux.com serves the rolled-back appcast
+#                 and a pulled.json that lists N, and adds served_at. A failed
+#                 pull writes outcome failed.
 #   step health   (dispatch only) like pull, but the health gate
 #                 (nightly-next-health.yml with drill true) judges N from a
 #                 made-up failing reading and orders the pull, so feed_s
