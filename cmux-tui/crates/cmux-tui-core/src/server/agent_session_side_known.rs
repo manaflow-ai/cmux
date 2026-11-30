@@ -50,7 +50,7 @@ pub(super) fn tagged(page: &Value) -> bool {
 /// tags): what the daemon's memory cannot say after a restart. They are remembered from here
 /// on. `None` when the list cannot be read whole: the caller then shows no chat at all.
 pub(super) fn tagged_now(mux: &Mux) -> Option<HashSet<String>> {
-    let sessions = &mux.control_clients.agent_sessions;
+    let sessions = &mux.control_clients().agent_sessions;
     let socket = sessions.socket()?;
     let link = AcpmuxLink::connect(&socket, |_| {}).ok()?;
     let list = link.call_whole_list("_acpmux/sessions", json!({}), CALL_TIMEOUT);
@@ -74,22 +74,5 @@ pub(super) fn tagged_now(mux: &Mux) -> Option<HashSet<String>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn side_sessions_keep_the_newest_and_only_a_tagged_page_is_a_side_chat() {
-        let known = SideSessions::default();
-        for index in 0..=MAX_KNOWN {
-            known.remember(&format!("acp_{index}"));
-        }
-        known.remember("");
-        assert!(!known.contains("acp_0"));
-        assert!(known.contains("acp_1"));
-        assert!(known.contains(&format!("acp_{MAX_KNOWN}")));
-        assert!(!known.contains(""));
-        assert!(tagged(&json!({"session": {"tags": {"side": "acp_chat"}}})));
-        assert!(!tagged(&json!({"session": {"tags": {"bead:cx-1": "1"}}})));
-        assert!(!tagged(&json!({"session": {"sessionId": "acp_chat"}})));
-    }
-}
+#[path = "agent_session_side_known_tests.rs"]
+mod tests;
