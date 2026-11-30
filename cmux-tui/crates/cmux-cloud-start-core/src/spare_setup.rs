@@ -58,12 +58,10 @@ pub fn looks_secret(text: &str) -> bool {
 /// A URL carrying a user and password (`https://user:TOKEN@host`, as a `.gitconfig` `insteadOf`
 /// rewrite holds one): the text between `://` and the next `/` or space has a `:` before an `@`.
 fn has_url_credential(text: &str) -> bool {
-    text.match_indices("://").any(|(i, _)| {
-        let rest = &text[i + 3..];
-        let end =
-            rest.find(|c: char| c == '/' || c.is_whitespace() || c == '"').unwrap_or(rest.len());
-        let authority = &rest[..end];
-        authority.rfind('@').is_some_and(|at| authority[..at].contains(':'))
+    text.split("://").skip(1).any(|rest| {
+        let authority =
+            rest.split(|c: char| c == '/' || c.is_whitespace() || c == '"').next().unwrap_or("");
+        authority.rsplit_once('@').is_some_and(|(user, _)| user.contains(':'))
     })
 }
 
@@ -170,11 +168,13 @@ fn base64(bytes: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
-        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        let byte = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
+        let n = (byte(0) << 16) | (byte(1) << 8) | byte(2);
         for i in 0..4 {
             if i <= chunk.len() {
-                out.push(T[((n >> (18 - 6 * i)) & 63) as usize] as char);
+                out.push(char::from(
+                    T.get(((n >> (18 - 6 * i)) & 63) as usize).copied().unwrap_or(b'='),
+                ));
             } else {
                 out.push('=');
             }
