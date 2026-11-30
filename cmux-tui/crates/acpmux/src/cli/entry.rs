@@ -5,7 +5,9 @@
 
 use crate::cli::command::{Cli, Command, aliases, flatten};
 use crate::cli::errors;
-use crate::cli::one_shot::{ONE_SHOT_WORKERS, one_shot_kind, workers_for};
+#[cfg(test)]
+use crate::cli::one_shot::ONE_SHOT_WORKERS;
+use crate::cli::one_shot::{one_shot_kind, workers_for};
 use crate::cli::run::run_client;
 use crate::daemon::{DaemonOptions, connect};
 use anyhow::Result;
@@ -810,7 +812,7 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 Err(message) => {
                     let app = errors::AppError::new(errors::Code::Usage, "usage.invalid", message)
                         .with_exit(2);
-                    return errors::exit_with(&anyhow::Error::new(app), cli.json);
+                    errors::exit_with(&anyhow::Error::new(app), cli.json)
                 }
             };
             let report = crate::cli::machine_logout::report(&agents).await;
