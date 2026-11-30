@@ -1642,6 +1642,9 @@ os.replace(path + ".part", path)
     chip: number[];
     press: number[];
     sent: number[];
+    /// From Send to its bubble in the transcript, and to the composer empty of it (the sent mark is both).
+    bubble: number[];
+    cleared: number[];
     delivered?: string;
     problems: string[];
   };
@@ -1707,7 +1710,7 @@ os.replace(path + ".part", path)
       const before = await sentPrompts(page);
       const timed = await page.evaluate(
         ({ folder, type, editor, token }) =>
-          new Promise<{ chip?: number; press?: number; sent?: number; failed?: string }>((resolve) => {
+          new Promise<{ chip?: number; press?: number; sent?: number; bubble?: number; cleared?: number; failed?: string }>((resolve) => {
             const data = new DataTransfer();
             if (folder) data.items.add(new File([], folder, { type: "" }));
             else {
@@ -1724,10 +1727,16 @@ os.replace(path + ".part", path)
                   getComputedStyle(chip).visibility !== "hidden" &&
                   chip.getBoundingClientRect().width > 0,
               );
-            const sentRow = () =>
-              [...document.querySelectorAll(".acpmux-row.acpmux-user")].some((row) =>
-                row.textContent?.includes(token),
-              ) && !document.querySelector(editor)?.textContent?.includes(token);
+            const bubbled = () =>
+              [...document.querySelectorAll(".acpmux-row.acpmux-user")].some((row) => row.textContent?.includes(token));
+            const emptied = () => !document.querySelector(editor)?.textContent?.includes(token);
+            let bubble = 0;
+            let cleared = 0;
+            const sentRow = () => {
+              if (!bubble && bubbled()) bubble = performance.now();
+              if (!cleared && emptied()) cleared = performance.now();
+              return Boolean(bubble && cleared);
+            };
             let at = 0;
             let chip = 0;
             let press = 0;
@@ -1737,6 +1746,8 @@ os.replace(path + ".part", path)
               resolve({
                 ...(chip ? { chip: chip - at } : {}),
                 ...(press ? { press: press - at } : {}),
+                ...(press && bubble ? { bubble: bubble - press } : {}),
+                ...(press && cleared ? { cleared: cleared - press } : {}),
                 ...(failed ? { failed } : { sent: performance.now() - at }),
               });
             };
@@ -1776,6 +1787,8 @@ os.replace(path + ".part", path)
       if (timed.chip !== undefined) row.chip.push(timed.chip);
       if (timed.press !== undefined) row.press.push(timed.press);
       if (timed.sent !== undefined) row.sent.push(timed.sent);
+      if (timed.bubble !== undefined) row.bubble.push(timed.bubble);
+      if (timed.cleared !== undefined) row.cleared.push(timed.cleared);
       // A chat on this Mac: the prompt reaches the agent with the file where it is, never without it.
       if (c.mode === "local" && run === 0) {
         const went = await promptAfter(page, before, 30_000);
@@ -1795,7 +1808,7 @@ os.replace(path + ".part", path)
 
   for (const c of DROP_CASES)
     test(`drop-instant: ${c.kind} ${c.mode}`, async () => {
-      const row: DropRow = { id: `${c.kind} ${c.mode}`, chip: [], press: [], sent: [], problems: [] };
+      const row: DropRow = { id: `${c.kind} ${c.mode}`, chip: [], press: [], sent: [], bubble: [], cleared: [], problems: [] };
       dropRows.push(row);
       for (let run = 0; run < DROP_RUNS; run += 1) await dropOnce(c, run, row);
       const chip = median(row.chip);
@@ -1804,7 +1817,8 @@ os.replace(path + ".part", path)
       console.log(
         `DROP-INSTANT ${row.id}: drop→chip ms ${row.chip.map((ms) => ms.toFixed(1)).join("/")} (median ${chip.toFixed(1)}); ` +
           `drop→Send ${row.press.map((ms) => ms.toFixed(1)).join("/")}; drop→sent ${row.sent.map((ms) => ms.toFixed(1)).join("/")} ` +
-          `(median ${sent.toFixed(1)}); delivered ${row.delivered ?? "-"}`,
+          `(median ${sent.toFixed(1)}); Send→bubble ${row.bubble.map((ms) => ms.toFixed(1)).join("/")}; ` +
+          `Send→composer empty ${row.cleared.map((ms) => ms.toFixed(1)).join("/")}; delivered ${row.delivered ?? "-"}`,
       );
       if (!(chip < DROP_FRAME_MS)) row.problems.push(`its chip showed ${chip.toFixed(1)} ms after the drop`);
       if (!(median(row.press) < DROP_FRAME_MS))
