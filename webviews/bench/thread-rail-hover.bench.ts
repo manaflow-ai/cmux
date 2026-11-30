@@ -326,6 +326,21 @@ async function sweep(page: Page, rate: number) {
     };
     requestAnimationFrame(stamp);
   });
+  if (process.env.MUTATIONS === "1")
+    await page.evaluate(() => {
+      const w = window as any;
+      w.benchMut = new Map<string, number>();
+      const key = (n: Node) => {
+        const e = n as Element;
+        return e.tagName ? `${e.tagName.toLowerCase()}${e.id ? "#" + e.id : ""}.${String(e.className?.baseVal ?? e.className ?? "").split(" ").slice(0, 2).join(".")}` : n.nodeName;
+      };
+      new MutationObserver((list) => {
+        for (const m of list) {
+          const k = m.type === "attributes" ? `attr ${m.attributeName} on ${key(m.target)}${(m.target as Element).classList?.contains("acpmux-thread") && m.attributeName === "style" ? " = " + String((m.target as Element).getAttribute("style")).replace(/-?[0-9.]+/g, "N") : ""}` : m.type === "childList" ? `child of ${key(m.target)}` : `text in ${key(m.target.parentNode!)}`;
+          w.benchMut.set(k, (w.benchMut.get(k) ?? 0) + 1);
+        }
+      }).observe(document.documentElement, { subtree: true, attributes: true, childList: true, characterData: true });
+    });
   const stopStream = stream(rate);
   const t0 = Date.now();
   let y = ticks.top;
@@ -339,6 +354,8 @@ async function sweep(page: Page, rate: number) {
   }
   stopStream();
   await page.waitForTimeout(200);
+  if (process.env.MUTATIONS === "1")
+    log(`unmoved misses @${rate}: ` + JSON.stringify(await page.evaluate(() => (globalThis as any).__unmoved))), log(`mutations @${rate}:\n` + (await page.evaluate(() => [...(window as any).benchMut.entries()].sort((a: any, b: any) => b[1] - a[1]).slice(0, 40).map(([k, n]: any) => `${String(n).padStart(6)} ${k}`).join("\n"))));
   const latency = (await page.evaluate(() => {
     const w = window as any;
     const rows = w.benchRows as { row: number; at: number; seen?: number }[];

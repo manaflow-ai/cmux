@@ -4755,34 +4755,34 @@ function TranscriptView({
     const with_ = passedWith.current;
     const view = previousViewport.current;
     const oldRows = previousRows.current;
-    if (!old || !with_ || previousSession.current !== sessionId || !didOpenAtLatest.current) return false;
-    if (!followingRef.current || followDeferred.current || readerUpPending.current) return false;
+    if (!old || !with_ || previousSession.current !== sessionId || !didOpenAtLatest.current) return ((globalThis as any).__unmoved ??= {})[0] = (((globalThis as any).__unmoved[0] ?? 0) + 1), false;
+    if (!followingRef.current || followDeferred.current || readerUpPending.current) return ((globalThis as any).__unmoved ??= {})[1] = (((globalThis as any).__unmoved[1] ?? 0) + 1), false;
     // Anything in flight that the pass drives or hands over: a held or bottom-stacked fold, a ride, a jump,
     // a live resize, the turn's end, a send's window, a drain.
-    if (foldAnchor.current || bottomStackFold.current || jumpTarget.current !== undefined) return false;
-    if (turnEndCapture.current !== undefined || liveResize.current.flow !== undefined) return false;
-    if (heightFoldPlaying()) return false;
+    if (foldAnchor.current || bottomStackFold.current || jumpTarget.current !== undefined) return ((globalThis as any).__unmoved ??= {})[2] = (((globalThis as any).__unmoved[2] ?? 0) + 1), false;
+    if (turnEndCapture.current !== undefined || liveResize.current.flow !== undefined) return ((globalThis as any).__unmoved ??= {})[3] = (((globalThis as any).__unmoved[3] ?? 0) + 1), false;
+    if (heightFoldPlaying()) return ((globalThis as any).__unmoved ??= {})[4] = (((globalThis as any).__unmoved[4] ?? 0) + 1), false;
     const now = performance.now();
-    if (sends !== seenSends.current || now < sendRiseUntil.current || now < chaseDrainUntil.current) return false;
+    if (sends !== seenSends.current || now < sendRiseUntil.current || now < chaseDrainUntil.current) return ((globalThis as any).__unmoved ??= {})[5] = (((globalThis as any).__unmoved[5] ?? 0) + 1), false;
     if (view.height !== height || view.width !== width || view.dockSpace !== dockSpace || view.dockCard !== dockCard)
-      return false;
-    if (with_.first !== range.first || with_.room !== room || with_.lift !== lift) return false;
+      return ((globalThis as any).__unmoved ??= {})[6] = (((globalThis as any).__unmoved[6] ?? 0) + 1), false;
+    if (with_.first !== range.first || with_.room !== room || with_.lift !== lift) return ((globalThis as any).__unmoved ??= {})[7] = (((globalThis as any).__unmoved[7] ?? 0) + 1), false;
     if (with_.followResume !== followResume || appliedLift.current !== lift || liftedBefore.current !== lifted)
-      return false;
+      return ((globalThis as any).__unmoved ??= {})[8] = (((globalThis as any).__unmoved[8] ?? 0) + 1), false;
     // The same rows at the same places: count, first and last ids, content end, and the tops of the first
     // mounted row and the last row.
     const geometry = layout.geometry;
     const was = old.geometry;
     const count = geometry.count;
-    if (count === 0 || was.count !== count || rows.length !== oldRows.length) return false;
-    if (rows[0]?.id !== oldRows[0]?.id || rows[count - 1]?.id !== oldRows[count - 1]?.id) return false;
-    if (old.totalHeight !== layout.totalHeight || was.totalHeight !== geometry.totalHeight) return false;
+    if (count === 0 || was.count !== count || rows.length !== oldRows.length) return ((globalThis as any).__unmoved ??= {})[9] = (((globalThis as any).__unmoved[9] ?? 0) + 1), false;
+    if (rows[0]?.id !== oldRows[0]?.id || rows[count - 1]?.id !== oldRows[count - 1]?.id) return ((globalThis as any).__unmoved ??= {})[10] = (((globalThis as any).__unmoved[10] ?? 0) + 1), false;
+    if (old.totalHeight !== layout.totalHeight || was.totalHeight !== geometry.totalHeight) return ((globalThis as any).__unmoved ??= {})[11] = (((globalThis as any).__unmoved[11] ?? 0) + 1), false;
     if (was.topAt(count - 1) !== geometry.topAt(count - 1) || was.heightAt(count - 1) !== geometry.heightAt(count - 1))
-      return false;
+      return ((globalThis as any).__unmoved ??= {})[12] = (((globalThis as any).__unmoved[12] ?? 0) + 1), false;
     const first = Math.min(range.first, count - 1);
-    if (was.topAt(first) !== geometry.topAt(first)) return false;
-    if (thread.current?.hasAttribute(TURN_END_ATTR) || thread.current?.classList.contains(FLOW_CLASS)) return false;
-    return !pageAway(ref.current?.ownerDocument ?? document);
+    if (was.topAt(first) !== geometry.topAt(first)) return ((globalThis as any).__unmoved ??= {})[13] = (((globalThis as any).__unmoved[13] ?? 0) + 1), false;
+    if (thread.current?.hasAttribute(TURN_END_ATTR) || thread.current?.classList.contains(FLOW_CLASS)) return ((globalThis as any).__unmoved ??= {})[14] = (((globalThis as any).__unmoved[14] ?? 0) + 1), false;
+    return ((globalThis as any).__unmoved ??= {})["away"] = 0, !pageAway(ref.current?.ownerDocument ?? document);
   };
   // Reads `openAt` and the rest of this render as they are, run only on the inputs below.
   const anchorPass = useCommittedEvent(() => {
