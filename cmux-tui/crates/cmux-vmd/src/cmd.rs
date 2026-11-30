@@ -100,20 +100,26 @@ pub async fn kill_firecracker(api: &Path, pid: u32) -> bool {
     true
 }
 
-/// Wait (`bound` at most) until nothing answers on API socket `api`. A killed Firecracker keeps
-/// its listening socket until the kernel has torn its memory down, which for a large guest is
-/// long after its pid stopped showing (in `cgroup.procs`, to `kill(pid, 0)`): a connect that
-/// still succeeds right after the kill is a process on its way out, not one that survived.
-/// True once the socket refuses.
+/// Wait (`bound` at most) until nothing listens on API socket `api`. A killed Firecracker keeps
+/// its listening socket until the kernel has closed its files, which for a large guest is
+/// after its memory is freed and can be after its pid stopped showing in `cgroup.procs`: a
+/// connect that still succeeds right after the kill is a process on its way out, not one that
+/// survived. Only a refused connect (or no socket) counts as gone: a connect that fails any
+/// other way (a full accept queue, since nobody accepts any more) is a listener still there.
+/// True once it is gone.
 pub async fn wait_firecracker_gone(api: &Path, bound: Duration) -> bool {
+    use std::io::ErrorKind::{ConnectionRefused, NotFound};
     let start = Instant::now();
     loop {
-        if firecracker_pid(api).await.is_none() {
+        let tried =
+            tokio::time::timeout(Duration::from_secs(1), tokio::net::UnixStream::connect(api))
+                .await;
+        if matches!(&tried, Ok(Err(e)) if matches!(e.kind(), ConnectionRefused | NotFound)) {
             return true;
         }
         if start.elapsed() >= bound {
             return false;
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }

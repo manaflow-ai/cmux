@@ -720,7 +720,7 @@ async fn lingering_vmm(api: &Path, linger_s: u32) -> u32 {
     for (dst, src) in addr.sun_path.iter_mut().zip(bytes) {
         *dst = *src as libc::c_char;
     }
-    let len = libc::socklen_t::try_from(std::mem::size_of::<libc::sockaddr_un>()).unwrap();
+    let len = libc::socklen_t::try_from(size_of::<libc::sockaddr_un>()).unwrap();
     // SAFETY: fork(2); the child calls only async-signal-safe functions (socket, bind, listen,
     // fork, sleep, pause, _exit) on memory prepared above, and never returns into the test.
     let pid = unsafe { libc::fork() };
@@ -735,12 +735,14 @@ async fn lingering_vmm(api: &Path, linger_s: u32) -> u32 {
             {
                 libc::_exit(1);
             }
+            let me = libc::getpid();
             if libc::fork() == 0 {
-                // The grandchild: outlives the kill of its parent, holding the socket.
-                loop {
-                    if libc::kill(libc::getppid(), 0) != 0 || libc::getppid() == 1 {
-                        break;
-                    }
+                // The grandchild: outlives the kill of its parent, holding the socket. It
+                // keeps none of the test's output pipes, so the test run does not wait on it.
+                libc::close(0);
+                libc::close(1);
+                libc::close(2);
+                while libc::getppid() == me {
                     libc::usleep(10_000);
                 }
                 libc::sleep(linger_s);
@@ -779,6 +781,7 @@ async fn a_killed_vmm_that_still_answers_keeps_its_snapshot() {
     std::fs::write(next.join("vmstate"), b"state").unwrap();
     let meta = m.host.machine(&m.id).unwrap();
 
+    let t = Instant::now();
     let mem_bytes = m
         .host
         .stop_and_commit(&m.id, &meta, false, Duration::from_secs(20))
@@ -793,7 +796,7 @@ async fn a_killed_vmm_that_still_answers_keeps_its_snapshot() {
     assert_eq!(after.state, RunState::Paused);
     assert!(after.on_disk, "the machine is not marked on disk");
     assert_eq!(after.pid, 0);
-    assert!(cmd::firecracker_pid(&api).await.is_none(), "committed before the VMM was gone");
+    assert!(t.elapsed() >= Duration::from_secs(1), "committed before the VMM was gone");
     std::fs::remove_dir_all(&m.root).unwrap();
 }
 
