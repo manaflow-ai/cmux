@@ -28,18 +28,21 @@
 // the state alone and is hidden from assistive tech: the radios carry every answer.
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { cx } from "../../ui/cx";
+import { Button } from "../../ui/Button";
 import { Switch } from "../../ui/Switch";
 import { SlidingIndicator } from "../../ui/motion/SlidingIndicator";
 import type { ChatsRunIn, MakeItYoursBackground, MakeItYoursMaterial, MakeItYoursState, WorkStyle } from "./ops";
 import { HostIcon, useOnboarding } from "./parts";
 import {
-  CHAT_FEELS,
+  COMPUTER_USE_MODES,
   LOOK_BUNDLES,
   NOISES,
   PERMISSIONS,
   bundleWrites,
-  chatFeel,
-  chatFeelWrites,
+  computerUse,
+  computerUseWrites,
+  finishSoundOn,
+  finishSoundWrites,
   noise,
   noiseWrites,
   permission,
@@ -51,13 +54,13 @@ import {
   type MakeItYoursScreen,
   type WalkValues,
   type WalkWrite,
-  COMPUTER_USE_MODES,
-  computerUse,
-  computerUseWrites,
-  finishSoundOn,
-  finishSoundWrites,
+  CHAT_FEELS,
+  chatFeel,
+  chatFeelWrites,
 } from "./walk";
+import { SHELF_SETUPS, keepSetup, revertSetup, shelfValues, trySetup, type SetupId, type Shelf } from "./setupShelf";
 import { Faces } from "./walkLook";
+import { rangeDrag } from "../../ui/rangeRelease";
 
 /** The looks of the screen (the gallery's variant switch): `preview` ships. */
 export type MakeItYoursLook = "preview" | "segmented" | "form" | "cards" | "rows";
@@ -136,9 +139,6 @@ function OpacitySlider({ value, label, disabled }: { value: number; label: strin
           aria-labelledby="onb-make-opacity-label"
           aria-valuetext={percent(shown)}
           disabled={disabled}
-          onPointerDown={() => {
-            dragging.current = true;
-          }}
           onChange={(event) => {
             const next = Number(event.currentTarget.value);
             if (dragging.current) {
@@ -149,10 +149,8 @@ function OpacitySlider({ value, label, disabled }: { value: number; label: strin
             // A key (or an assistive app's step): its own gesture, written now.
             send(next);
           }}
-          onPointerUp={release}
-          onPointerCancel={release}
-          onLostPointerCapture={release}
-          onBlur={release}
+          // A drag on the thumb ends on its mouseup, with no pointerup (rangeRelease.ts).
+          {...rangeDrag({ start: () => (dragging.current = true), end: release })}
         />
         <span className="onb-make-adjust-value" aria-hidden="true">
           {percent(shown)}
@@ -188,7 +186,7 @@ const NOISE_KEYS = {
   bannersSound: "onboarding.makeItYours.noise.bannersSound",
 } as const;
 
-/** Screen 1: the five look tiles (House, what the person has, first) and Tidy, off unless already set. */
+/** Screen 1: the six look tiles (Studio, our pick, badged) (House, what the person has, first) and Tidy, off unless already set. */
 function LookScreen({ opened, current }: { opened: WalkValues; current: WalkValues }) {
   const { strings } = useOnboarding();
   const walk = useWalk();
@@ -222,7 +220,12 @@ function LookScreen({ opened, current }: { opened: WalkValues; current: WalkValu
                 />
                 <Faces bundle={bundle} />
                 <span className="onb-walk-look-text">
-                  <span className="onb-walk-look-name">{strings.t(bundle.nameKey)}</span>
+                  <span className="onb-walk-look-name">
+                    {strings.t(bundle.nameKey)}
+                    {bundle.pick && (
+                      <span className="onb-make-badge">{strings.t("onboarding.makeItYours.bundle.pick")}</span>
+                    )}
+                  </span>
                   <span className="onb-walk-line">{strings.t(bundle.lineKey)}</span>
                 </span>
               </label>
@@ -245,6 +248,77 @@ function LookScreen({ opened, current }: { opened: WalkValues; current: WalkValu
         />
       </div>
     </>
+  );
+}
+
+/** `experiments.setupShelf` (off by default): the four setups, each with Try, then Keep or Revert.
+ * The shelf's trials live on the page (setupShelf.ts); each click is one walk op, one publish. */
+function SetupShelf({ choices }: { choices: MakeItYoursState }) {
+  const { strings } = useOnboarding();
+  const walk = useWalk();
+  const [shelf, setShelf] = useState<Shelf>({});
+  const current = shelfValues(choices);
+  const run = (next: { shelf: Shelf; writes: WalkWrite[] }) => {
+    setShelf(next.shelf);
+    walk(next.writes);
+  };
+  return (
+    <fieldset className="onb-make-group onb-setups" aria-describedby="onb-setups-detail">
+      <legend className="onb-make-label">{strings.t("onboarding.makeItYours.setups.label")}</legend>
+      <p className="onb-make-option-detail onb-setups-detail" id="onb-setups-detail">
+        {strings.t("onboarding.makeItYours.setups.detail")}
+      </p>
+      <ul className="onb-setups-list">
+        {SHELF_SETUPS.map((setup) => {
+          const entry = shelf[setup.id];
+          const id: SetupId = setup.id;
+          const name = strings.t(setup.nameKey);
+          return (
+            <li key={id} className="onb-setups-row" data-setup={id} data-status={entry?.status}>
+              <span className="onb-make-option-text">
+                <span className="onb-make-option-title">{name}</span>
+                <span className="onb-make-option-detail">{strings.t(setup.lineKey)}</span>
+              </span>
+              <span className="onb-setups-actions">
+                {entry == null && (
+                  <Button
+                    size="sm"
+                    aria-label={`${strings.t("onboarding.makeItYours.setups.try")} ${name}`}
+                    onClick={() => run(trySetup(shelf, id, current))}
+                  >
+                    {strings.t("onboarding.makeItYours.setups.try")}
+                  </Button>
+                )}
+                {entry?.status === "trying" && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`${strings.t("onboarding.makeItYours.setups.revert")} ${name}`}
+                      onClick={() => run(revertSetup(shelf, id, current))}
+                    >
+                      {strings.t("onboarding.makeItYours.setups.revert")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      aria-label={`${strings.t("onboarding.makeItYours.setups.keep")} ${name}`}
+                      onClick={() => setShelf(keepSetup(shelf, id))}
+                    >
+                      {strings.t("onboarding.makeItYours.setups.keep")}
+                    </Button>
+                  </>
+                )}
+                {entry?.status === "kept" && (
+                  <span className="onb-make-option-detail" role="status">
+                    {strings.t("onboarding.makeItYours.setups.kept")}
+                  </span>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </fieldset>
   );
 }
 
@@ -398,6 +472,9 @@ export function MakeItYoursStep({
   opened?: WalkValues | null;
 }) {
   const { strings, store } = useOnboarding();
+  // The walk's Tune asks density as three levels, the outer two behind More (hq RFD 0057, S6); it opens
+  // on all of them when the setting is already an outer one.
+  const [outerShown, setOuterShown] = useState(() => !DENSITY_THREE.includes(choices?.density ?? "cozy"));
   if (choices == null) return null;
   const current = walkValues(choices);
   if (screen === "look" || screen === "trust") {
@@ -503,14 +580,17 @@ export function MakeItYoursStep({
         </p>
       </Group>
     );
+  const three = choices.densities.filter((item) => DENSITY_THREE.includes(item.id));
+  const folds = screen === "tune" && three.length === DENSITY_THREE.length && three.length < choices.densities.length;
+  const densities = folds && !outerShown && DENSITY_THREE.includes(choices.density) ? three : choices.densities;
   const density = (
     <Group look={look} className="onb-make-density" label={strings.t("onboarding.makeItYours.density.label")}>
       <div
         className="onb-make-segments ui-slide-host"
-        style={{ "--onb-make-count": choices.densities.length } as CSSProperties}
+        style={{ "--onb-make-count": densities.length } as CSSProperties}
       >
         <SlidingIndicator selected={choices.density} selector="[data-checked]" className="onb-make-thumb" />
-        {choices.densities.map((item) => (
+        {densities.map((item) => (
           <label
             key={item.id}
             className="onb-make-segment ui-slide-item"
@@ -532,6 +612,19 @@ export function MakeItYoursStep({
           </label>
         ))}
       </div>
+      {folds && densities.length < choices.densities.length && (
+        <Button
+          type="button"
+          className="onb-walk-more-button"
+          variant="ghost"
+          size="sm"
+          data-density-more=""
+          aria-expanded={false}
+          onClick={() => setOuterShown(true)}
+        >
+          {strings.t("onboarding.makeItYours.density.more")}
+        </Button>
+      )}
     </Group>
   );
   const background = (
@@ -616,6 +709,9 @@ export function MakeItYoursStep({
     </Group>
   );
 
+  // The setups shelf leads today's one screen and the walk's How you work (experiments.setupShelf).
+  const shelf = askWork && choices.setupShelf === true ? <SetupShelf choices={choices} /> : null;
+
   // The walk shows the preview on Tune, where the picks it draws are made; screen 2 has no stage.
   if (look === "preview" && askTune) {
     return (
@@ -625,6 +721,7 @@ export function MakeItYoursStep({
           <figcaption className="onb-make-caption">{chosenLabel}</figcaption>
         </figure>
         <div className="onb-make-choices">
+          {shelf}
           {askWork && work}
           {askWork && runIn}
           {density}
@@ -635,6 +732,7 @@ export function MakeItYoursStep({
   }
   return (
     <div className="onb-make" data-look={look} data-screen={walkScreen}>
+      {shelf}
       {askWork && work}
       {askWork && runIn}
       {walkScreen === "work" && <ChatFeelRow opened={opened ?? current} current={current} />}
@@ -643,6 +741,9 @@ export function MakeItYoursStep({
     </div>
   );
 }
+
+/** The walk's three density levels; the outer two (the tightest and the roomiest) wait behind More. */
+const DENSITY_THREE = ["compact", "cozy", "comfortable"];
 
 /** One choice: a fieldset with its question. The form look sets the question beside the control. */
 function Group({

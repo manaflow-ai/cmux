@@ -136,10 +136,7 @@ fn an_approved_create_the_server_finishes_soon_is_seen_within_a_second() {
 fn the_retries_fill_the_patience_and_no_more() {
     let waits = waits(TIMEOUT_MS);
     let pauses: u64 = (1..waits).map(backoff_ms).sum();
-    assert!(
-        pauses >= TIMEOUT_MS && pauses < TIMEOUT_MS + 2_000,
-        "{waits} waits add up to {pauses}"
-    );
+    assert!((TIMEOUT_MS..TIMEOUT_MS + 2_000).contains(&pauses), "{waits} waits add up to {pauses}");
     assert_eq!(super::waits(0), 1);
 }
 
@@ -330,7 +327,7 @@ fn the_default_machine_trims_its_name() {
 fn a_plain_create_sends_its_size_and_name() {
     let params =
         create_params(&CreateInput { name: Some(" box ".into()), ..CreateInput::default() });
-    assert_eq!(params.op, "cloud.machine.create");
+    assert_eq!(params.op, "cloud.machine.place");
     assert_eq!(
         params.args,
         json!({ "name": "box", "size": { "cpu": 2, "memory_mb": 4096, "disk_mb": 20480 } })
@@ -345,6 +342,14 @@ fn an_environment_boot_sends_the_environment() {
     assert_eq!(params.op, "cloud.environment.boot");
     assert_eq!(params.args["environment"], "env_1");
     assert!(params.args.get("name").is_none());
+}
+
+#[test]
+fn an_explicit_provider_is_part_of_the_approved_create_args() {
+    let params =
+        create_params(&CreateInput { provider: Some("gcp".into()), ..CreateInput::default() });
+    assert_eq!(params.args["provider"], "gcp");
+    assert_eq!(params.options["provider"], "gcp");
 }
 
 #[test]
@@ -416,7 +421,7 @@ fn the_bootstrap_left_to_do() {
         bootstrap_needs(&running, &failed),
         Needs { script: false, machine_config: true, bootstrap: true }
     );
-    assert_eq!(bootstrap_needs(&running, &running).bootstrap, false);
+    assert!(!bootstrap_needs(&running, &running).bootstrap);
 }
 
 fn key(name: &str) -> CreateKey {

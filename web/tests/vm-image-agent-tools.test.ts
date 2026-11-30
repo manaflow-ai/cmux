@@ -3,7 +3,34 @@ import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { agentStepPlan, attachedComputerUse, computerUseWorkerCommand, CU_SERVER, gatewayProblems, LEGACY_CU_SERVER, parseRecordedLaunch, probeOptionsFromArgv, rdActivateCommand, rdConnectCommand, rdOtherUserCommand, rdReadCommand, rdStaticCheckCommand, recorderScript, requiredTools, screenshotShowsDisplay, staticCheckCommand, toolListProblems, videoToolProblems } from "../scripts/cmux-vm-image/agent-tools-probe";
+import {
+  agentStepPlan,
+  DAEMON_TERMINAL_TRIES,
+  guestEvidenceCommand,
+  stallEvidenceCommand,
+  workspaceEnsureCommand,
+  attachedComputerUse,
+  computerUseWorkerCommand,
+  CU_SERVER,
+  gatewayProblems,
+  LEGACY_CU_SERVER,
+  parseRecordedLaunch,
+  probeOptionsFromArgv,
+  rdActivateCommand,
+  rdConnectCommand,
+  rdOtherUserCommand,
+  rdReadCommand,
+  rdStaticCheckCommand,
+  RECORD_TRIES,
+  recorderScript,
+  recordSteps,
+  requiredTools,
+  screenshotShowsDisplay,
+  staticCheckCommand,
+  toolListProblems,
+  videoToolProblems,
+  browserStallDiagnosticsCommand,
+} from "../scripts/cmux-vm-image/agent-tools-probe";
 import { readFileSync as readSource } from "node:fs";
 import {
   A11Y_SCRIPT,
@@ -63,6 +90,7 @@ import {
   desktopStarterScript,
   NO_NEW_PRIVS_ENV,
   WORK_USER_CMUX_JSON_TEXT,
+  namedCheck,
 } from "../scripts/cmux-vm-image/agent-tools";
 import { bakeOptionsFromArgv, daemonUnit, desktopRecord, refusedFirstUsePackages } from "../scripts/cmux-vm-image/bake";
 import { CURRENT_BIN, type InputsLock, type LockedProgram, readInputsLock, rolesManifest, storeEntry } from "../scripts/cmux-vm-image/lock";
@@ -261,6 +289,46 @@ describe("cmux VM agent tools (bead cx-h8n)", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("probe: launches acpmux makes at once (the session and live_models' -p model list) never interleave their records (roll 45906244147)", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "cmux-agent-tools-rec-"));
+    try {
+      const out = path.join(dir, "launches.txt");
+      writeFileSync(path.join(dir, "claude"), recorderScript(out));
+      chmodSync(path.join(dir, "claude"), 0o755);
+      const configFile = path.join(dir, "session.json");
+      writeFileSync(configFile, JSON.stringify({ mcpServers: { cmux: { type: "stdio", command: `${AGENT_TOOLS_BIN}/cmux`, args: ["mcp", "serve"], env: { PAD: "x".repeat(4000) } } } }), { mode: 0o600 });
+      // A session launch of ~50 arguments, like acpmux's, beside model-list launches, many times over.
+      const session = [...Array.from({ length: 24 }, (_, i) => [`--flag-${i}`, `value-${i}`]).flat(), "--mcp-config", configFile, "--plugin-dir", "/p/x", "--name", "recorder"];
+      const modelList = ["-p", "--input-format", "stream-json", "--no-session-persistence", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--settings", '{"disableAllHooks":true}'];
+      const rounds = 12;
+      for (let round = 0; round < rounds; round++) {
+        await Promise.all([runChild(path.join(dir, "claude"), session, { timeout: 20_000 }), ...Array.from({ length: 3 }, () => runChild(path.join(dir, "claude"), modelList, { timeout: 20_000 }))]);
+      }
+      const records = readFileSync(out, "utf8").split("\x1e\n").filter((r) => r.trim());
+      expect(records.length).toBe(rounds * 4);
+      const sessions = records.filter((r) => r.includes("\n--plugin-dir\n") || r.startsWith("--plugin-dir\n"));
+      expect(sessions.length).toBe(rounds);
+      for (const r of sessions) {
+        expect(r).toContain("MCP_CONFIG_FILE ");
+        expect(r).not.toContain("--strict-mcp-config");
+        expect(parseRecordedLaunch(`${r}\x1e\n`).servers.map((s) => s.name)).toEqual(["cmux"]);
+      }
+      // Whichever launch was recorded last, the probe reads the session's.
+      expect(parseRecordedLaunch(readFileSync(out, "utf8")).servers.map((s) => s.name)).toEqual(["cmux"]);
+      expect(parseRecordedLaunch(`${sessions[0]}\x1e\n${records.find((r) => r.includes("--strict-mcp-config"))}\x1e\n`).pluginDir).toBe("/p/x");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("probe: a record step whose session launch was not recorded starts it once more (roll 45914140136)", () => {
+    const script = recordSteps("gateway", "PATH=/x:$PATH", "/tmp/l.txt").join("\n");
+    expect(RECORD_TRIES).toBe(2);
+    expect(script).toContain(`for try in $(seq 1 ${RECORD_TRIES}); do`);
+    expect(script).toContain("grep -qx -- --plugin-dir /tmp/l.txt 2>/dev/null && break");
+    expect(script.match(/acp new -d -m claude -n gateway/g)?.length).toBe(1);
   });
 
   test("probe: a model listing that acpmux starts after the chat's launch is not read as the chat's (roll 45890407908)", () => {
@@ -1035,7 +1103,35 @@ describe("refusedFirstUsePackages", () => {
   });
 });
 
+describe("browserStallDiagnosticsCommand", () => {
+  test("parses as shell, times a fresh Chrome start, and prints only the host env values it names", async () => {
+    const command = browserStallDiagnosticsCommand();
+    expect((await runChild("bash", ["-n", "-c", command], { timeout: 20_000 })).status).toBe(0);
+    expect(command).toContain("chrome-start-ms=");
+    expect(command).toContain("/proc/pressure/");
+    const env = "DISPLAY=:99\nCMUX_BROWSER_HOST_EGRESS=isolated\nGITHUB_TOKEN=ghp_secret\nFONTCONFIG_FILE=/etc/fonts/fonts.conf\n";
+    const sed = /sed -E '([^']+)'/.exec(command)?.[1] ?? "";
+    const out = (await runChild("sed", ["-E", sed], { input: env, timeout: 20_000 })).stdout;
+    expect(out).toBe("DISPLAY=:99\nCMUX_BROWSER_HOST_EGRESS=isolated\nGITHUB_TOKEN=(set)\nFONTCONFIG_FILE=/etc/fonts/fonts.conf\n");
+  });
+});
+
 describe("image tools (bc, browser on PATH)", () => {
+  test("the agents layer does not run cmux: this lock's cmux-tui arrives in the app layer (roll 46228478948)", async () => {
+    const m = await import("../scripts/cmux-vm-image/agent-tools");
+    const link = m.agentToolsLinkCommand("/opt/x/chrome");
+    expect(link).not.toContain(`${m.AGENT_TOOLS_BIN}/cmux --version`);
+    expect(link).not.toContain(`test -x ${m.AGENT_TOOLS_BIN}/cmux &&`);
+    expect(link).not.toContain(`test -x ${m.AGENT_TOOLS_BIN}/cmux;`);
+    const check = m.agentToolsCmuxCheckCommand();
+    expect(check).toContain(`${m.AGENT_TOOLS_BIN}/cmux --version`);
+    expect(check).toContain("agent-tools-cmux: check failed: cmux --version");
+    await bashSyntax(check);
+    const bake = readFileSync(new URL("../scripts/cmux-vm-image/bake.ts", import.meta.url), "utf8");
+    const app = bake.slice(bake.indexOf("await wireCmuxTui(ctx);\n  if (ctx.options.agentTools) await checkAgentToolsCmux(ctx);"));
+    expect(app.length).toBeLessThan(bake.length);
+  });
+
   test("the profile exports the baked browser and the bake links and runs it headless", async () => {
     const m = await import("../scripts/cmux-vm-image/agent-tools");
     expect(m.agentToolsProfileScript("/opt/x/chrome")).toContain("export CHROME_BIN=/opt/x/chrome");
@@ -1044,5 +1140,63 @@ describe("image tools (bc, browser on PATH)", () => {
     for (const l of m.BROWSER_LINKS) expect(cmd).toContain(l);
     expect(cmd).toContain("--headless=new");
     expect(m.imageToolsSmokeCommand()).toContain("bc");
+  });
+});
+
+describe("the probe asks a slow clone's daemon for its workspace again (roll 46100096471)", () => {
+  test("the workspace ask is show-or-create, so a second try is safe", () => {
+    expect(DAEMON_TERMINAL_TRIES).toBe(2);
+    const cmd = workspaceEnsureCommand("/x/cmux-tui --session cloud");
+    expect(cmd).toMatch(/^\/x\/cmux-tui --session cloud workspace name:\S+ show >\/dev\/null 2>&1 \|\| \/x\/cmux-tui --session cloud workspace create --name \S+ >\/dev\/null && echo ok$/);
+  });
+
+  test("a stalled daemon's machine is read without the daemon's socket", async () => {
+    const cmd = stallEvidenceCommand();
+    expect(cmd).not.toContain("cmux-tui --session");
+    for (const part of ["/proc/loadavg", "/proc/pressure/$r", "--sort=-pcpu", "cmux-tui server [s]tart"]) expect(cmd).toContain(part);
+    const out = await new Promise<{ code: number | null; stdout: string }>((resolve) => {
+      const child = spawn("bash", ["-c", cmd]);
+      let stdout = "";
+      child.stdout.on("data", (d) => (stdout += d));
+      child.on("close", (code) => resolve({ code, stdout }));
+    });
+    expect(out.code).toBe(0);
+    expect(out.stdout).toMatch(/^uptime: \S+s load: /);
+    expect(out.stdout).toMatch(/daemon(: no cmux-tui server process| \d+ threads: )/);
+  });
+});
+
+describe("a failing agent-tools-link check names itself (rolls 46227523819, 46228478948: status 1, stderr empty)", () => {
+  test("a silent test failure prints its label and the diagnostic, and stops the chain", async () => {
+    const cmd = [namedCheck("agent-tools-link", "units not running", "! true", "echo saw-active"), "echo after"].join(" && ");
+    const r = await runChild("sh", ["-c", cmd], { timeout: 20_000 });
+    expect(r.status).toBe(1);
+    expect(r.stdout).not.toContain("after");
+    expect(r.stderr).toContain("agent-tools-link: check failed: units not running");
+    expect(r.stderr).toContain("saw-active");
+  });
+  test("a passing check prints nothing extra, and every link check is named", async () => {
+    const r = await runChild("sh", ["-c", `${namedCheck("s", "ok", "true", "echo no")} && echo after`], { timeout: 20_000 });
+    expect(r.status).toBe(0);
+    expect(r.stdout.trim()).toBe("after");
+    expect(r.stderr).toBe("");
+    const link = agentToolsLinkCommand("/opt/x/chrome");
+    for (const label of ["browser link and headless run", "cmux-cua executable", "display and cua units not running at bake"])
+      expect(link).toContain(`agent-tools-link: check failed: ${label}`);
+    await bashSyntax(link);
+  });
+});
+
+describe("agent tools probe guest evidence", () => {
+  test("reads load, pressure, processes and every recent daemon.log, and parses as bash", async () => {
+    const cmd = guestEvidenceCommand();
+    for (const part of ["/proc/loadavg", "/proc/pressure/", "--sort=-time", "-name daemon.log", "/tmp/cmux-agent-tools-probe", "journalctl"]) expect(cmd).toContain(part);
+    await bashSyntax(`{ ${cmd}; } 2>&1`);
+  });
+
+  test("is read from the candidate and the live clone before each is deleted", () => {
+    const source = readSource(new URL("../scripts/cmux-vm-image/agent-tools-probe.ts", import.meta.url), "utf8");
+    expect(source).toContain("await guestEvidence(created.vm, outDir);\n      await deleteVm(created.vm");
+    expect(source).toContain("await guestEvidence(vm, options.outDir);\n    if (!options.vmId) await deleteVm(vm");
   });
 });

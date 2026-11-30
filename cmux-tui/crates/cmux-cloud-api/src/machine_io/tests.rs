@@ -130,6 +130,7 @@ fn request(origin: &str, cache: &std::path::Path, op: Op) -> Request {
         app_version: None,
         local_only: false,
         max_bytes: None,
+        answer_within_ms: None,
     }
 }
 
@@ -1227,6 +1228,45 @@ fn a_command_longer_than_the_provider_edge_holds_a_request_runs_as_a_background_
     );
 }
 
+/// Rebake 45960390204 (2026-11-27): Freestyle answered 503 to every poll for 9 min while the
+/// command ran on. Five failed polls in a row lost it; failures now back off and keep polling.
+#[test]
+fn a_provider_overload_is_waited_out_and_the_stored_answer_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let cell = Arc::new(Mutex::new(String::new()));
+    let polls = Arc::new(Mutex::new(0usize));
+    let (c, p) = (Arc::clone(&cell), Arc::clone(&polls));
+    let (origin, seen) = fake(move |s| {
+        if s.is_mint() {
+            minted(&c.lock().unwrap())
+        } else if s.is_exec_await() {
+            (202, json!({ "requestId": "bg-3" }).to_string())
+        } else if s.line.starts_with("GET /v5/background-requests/bg-3 ") {
+            let mut n = p.lock().unwrap();
+            *n += 1;
+            if *n <= 9 {
+                (503, "{}".into())
+            } else {
+                (200, json!({ "statusCode": 0, "stdout": "ran\n", "stderr": "" }).to_string())
+            }
+        } else {
+            proxy_reply()
+        }
+    });
+    *cell.lock().unwrap() = origin.clone();
+    let req = Request {
+        command: Some("sleep 200; echo ran".into()),
+        timeout_ms: Some(290_000),
+        ..request(&origin, dir.path(), Op::Exec)
+    };
+    let (route, mut answer) = go(&req, T0);
+    assert_eq!((route, answer.status), (Route::Direct, 200));
+    let body = wire_body(route, &mut answer);
+    assert_eq!(body["stdout"], json!("ran\n"));
+    assert_eq!(*polls.lock().unwrap(), 10);
+    assert_eq!(count(&seen, Seen::is_proxy), 0, "a command that may have run never goes twice");
+}
+
 #[test]
 fn a_background_exec_whose_answer_never_comes_is_reported_as_maybe_run() {
     let dir = tempfile::tempdir().unwrap();
@@ -1245,8 +1285,9 @@ fn a_background_exec_whose_answer_never_comes_is_reported_as_maybe_run() {
     });
     *cell.lock().unwrap() = origin.clone();
     let req = Request {
+        // The shortest exec: polls past its deadline (1 s + 15 s) only while within the outage window.
         command: Some("touch /tmp/once".into()),
-        timeout_ms: Some(200_000),
+        timeout_ms: Some(1_000),
         ..request(&origin, dir.path(), Op::Exec)
     };
     let (route, answer) = go(&req, T0);
@@ -1255,4 +1296,153 @@ fn a_background_exec_whose_answer_never_comes_is_reported_as_maybe_run() {
         (Route::Direct, 502, Some("vm_unavailable"))
     );
     assert_eq!(count(&seen, Seen::is_proxy), 0);
+}
+
+/// A paused machine: every read and send first answers "not running; start it first". The resume
+/// wakes it, and the same operation then answers, so no caller sees the refusal.
+#[test]
+fn a_paused_machine_is_resumed_and_the_read_and_the_send_then_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let awake = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (flag, count) = (Arc::clone(&awake), Arc::clone(&polls));
+    let (origin, seen) = fake(move |s| {
+        use std::sync::atomic::Ordering::SeqCst;
+        if s.line.starts_with(&format!("POST /v1/machines/{VM}/resume ")) {
+            return (200, json!({"id": VM, "status": "running"}).to_string());
+        }
+        // The machine needs two asks after the resume to come up.
+        if flag.load(SeqCst) || count.fetch_add(1, SeqCst) >= 3 {
+            flag.store(true, SeqCst);
+            return proxy_reply();
+        }
+        (
+            409,
+            json!({"ok": false, "error": {"code": "vm_not_running",
+                "message": "the machine is not running; start it first"}})
+            .to_string(),
+        )
+    });
+    let steps = Arc::new(Mutex::new(Vec::<String>::new()));
+    for op in [Op::Read, Op::Exec] {
+        awake.store(false, std::sync::atomic::Ordering::SeqCst);
+        polls.store(0, std::sync::atomic::Ordering::SeqCst);
+        let req = Request {
+            route: RouteChoice::Proxy,
+            command: Some("echo hi".into()),
+            ..request(&origin, dir.path(), op)
+        };
+        let log = Arc::clone(&steps);
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let policy = Resume {
+            budget: std::time::Duration::from_secs(20),
+            poll: std::time::Duration::from_millis(20),
+        };
+        let started = std::time::Instant::now();
+        let (route, answer) =
+            runtime.block_on(perform_with(&client(), &req, || T0, policy, &move |step| {
+                log.lock().unwrap().push(step.to_owned());
+            }));
+        assert_eq!((route, answer.status), (Route::Proxy, 200), "{op:?}: {answer:?}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    }
+    let steps = steps.lock().unwrap();
+    assert_eq!(steps.iter().filter(|s| s.contains("resuming")).count(), 2);
+    assert_eq!(steps.iter().filter(|s| s.contains("running again")).count(), 2);
+    let resumes = seen.lock().unwrap().iter().filter(|s| s.line.contains("/resume ")).count();
+    assert_eq!(resumes, 2, "one resume per paused operation, not one per ask");
+}
+
+/// A machine that never wakes ends as the refusal after the budget, not a hang.
+#[test]
+fn a_machine_that_stays_paused_ends_as_the_refusal_after_the_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, _seen) = fake(|s| {
+        if s.line.contains("/resume ") {
+            return (200, "{}".into());
+        }
+        (409, json!({"error": {"code": "cloud.machine.paused", "message": "paused"}}).to_string())
+    });
+    let req = Request { route: RouteChoice::Proxy, ..request(&origin, dir.path(), Op::Read) };
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let policy = Resume {
+        budget: std::time::Duration::from_millis(200),
+        poll: std::time::Duration::from_millis(20),
+    };
+    let (_, answer) = runtime.block_on(perform_with(&client(), &req, || T0, policy, &|_| {}));
+    assert_eq!(answer.status, 409);
+}
+
+/// A machine still waking when the caller's wait ends: the platform's exec route holds the ask
+/// for the wake, then refuses "not running". The resume and its asks again stop when the next ask
+/// could not answer inside `answer_within_ms`, so the app gets that refusal (which its callers
+/// resume on) before its own bound, never "cmux did not answer" ("Couldn't reach cmux Cloud",
+/// `chat.settings_refused`, hq#39915).
+#[test]
+fn a_machine_still_waking_answers_its_refusal_inside_the_callers_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, seen) = fake(|s| {
+        if s.line.contains("/resume ") {
+            return (200, json!({"id": VM, "status": "starting"}).to_string());
+        }
+        // The route's wake hold.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        (
+            409,
+            json!({"ok": false, "error": {"code": "vm_not_running",
+                "message": "the machine is not running; start it first"}})
+            .to_string(),
+        )
+    });
+    let req = Request {
+        route: RouteChoice::Proxy,
+        command: Some("echo hi".into()),
+        answer_within_ms: Some(1_000),
+        ..request(&origin, dir.path(), Op::Exec)
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let policy = Resume {
+        budget: std::time::Duration::from_secs(150),
+        poll: std::time::Duration::from_millis(100),
+    };
+    let started = std::time::Instant::now();
+    let (_, answer) = runtime.block_on(perform_with(&client(), &req, || T0, policy, &|_| {}));
+    assert_eq!(answer.status, 409, "{answer:?}");
+    assert!(machine_asleep(&answer), "the machine's own refusal: {answer:?}");
+    // Well inside the app's own bound past `answer_within_ms` (its 30 s margin; 2 s here).
+    assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.iter().filter(|s| s.line.contains("/resume ")).count(), 1);
+    // The first ask (300 ms), one more that fits (100 ms + 300 ms), none that would end past 1 s.
+    assert_eq!(seen.iter().filter(|s| !s.line.contains("/resume ")).count(), 2);
+}
+
+/// With room in the caller's wait, a paused machine is still woken and the exec answers.
+#[test]
+fn a_machine_that_wakes_inside_the_callers_wait_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let asks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::clone(&asks);
+    let (origin, _seen) = fake(move |s| {
+        if s.line.contains("/resume ") {
+            return (200, json!({"id": VM, "status": "starting"}).to_string());
+        }
+        if count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 2 {
+            return proxy_reply();
+        }
+        (409, json!({"error": {"code": "vm_not_running", "message": "start it first"}}).to_string())
+    });
+    let req = Request {
+        route: RouteChoice::Proxy,
+        command: Some("echo hi".into()),
+        answer_within_ms: Some(10_000),
+        ..request(&origin, dir.path(), Op::Exec)
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let policy = Resume {
+        budget: std::time::Duration::from_secs(150),
+        poll: std::time::Duration::from_millis(20),
+    };
+    let (_, answer) = runtime.block_on(perform_with(&client(), &req, || T0, policy, &|_| {}));
+    assert_eq!(answer.status, 200, "{answer:?}");
 }

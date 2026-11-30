@@ -67,6 +67,8 @@ for kv in ${host_env[@]+"${host_env[@]}"}; do
 done
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
+# measure_remove_scratch: a build tree here holds a read-only Go module cache, which a bare rm -rf cannot remove.
+. scripts/measure/remove-scratch.sh
 work="$root/.build/chief-latency"
 sides=(before)
 [[ -n "$after" ]] && sides+=(after)
@@ -77,7 +79,7 @@ remove_trees() {
   git worktree prune 2>/dev/null || true
 }
 remove_trees
-rm -rf "$work"
+measure_remove_scratch "$work"
 mkdir -p "$work/home/.local/bin"
 case "$(uname -s)" in
   Darwin)
@@ -115,8 +117,10 @@ build_side() {
   [[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth 1)
   # A fleet step's source is a bundle with no origin remote: fetch the public repo by URL then.
   local remote; remote="$(git remote get-url origin 2>/dev/null || echo https://github.com/manaflow-ai/cmux.git)"
-  git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet ${depth[@]+"${depth[@]}"} "$remote" "$sha"
+  git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --no-recurse-submodules --quiet ${depth[@]+"${depth[@]}"} "$remote" "$sha"
   git worktree add --quiet --detach "$src" "$sha"
+  # acpmux and cmux-tui both link ghostty-vt-sys, which builds libghostty-vt from ghostty-next.
+  git -C "$src" submodule update --init --depth 1 ghostty-next
   mkdir -p "$bin"
   "$src/scripts/cmux-next/build-acpmux.sh" --output "$bin/acpmux"
   "$src/scripts/cmux-next/build-optchat-chief.sh" --output "$bin/optchat-chief"
@@ -128,8 +132,6 @@ build_side() {
     [[ "$(sha256 "$bin/cmux-tui")" == "$sum" ]] || { echo "CHIEF-LAT cmux-tui sha256 mismatch ($side $key)" >&2; exit 1; }
     tui_from="published tree $key"
   else
-    # cmux-tui crates build libghostty-vt from ghostty-next.
-    git -C "$src" submodule update --init --depth 1 ghostty-next
     (cd "$src/cmux-tui" && CARGO_TARGET_DIR="$root/.build/chief-latency-target/cmux-tui" cargo build --release --locked -p cmux-tui)
     cp "$root/.build/chief-latency-target/cmux-tui/release/cmux-tui" "$bin/cmux-tui"
     tui_from="cargo build"
