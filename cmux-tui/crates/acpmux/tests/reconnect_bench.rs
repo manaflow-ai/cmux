@@ -55,6 +55,7 @@ const HERMETIC: daemon_env::Process = daemon_env::Process::deny().keep(&[
     "CASES",
     "DEADLINE_S",
     "DAEMON_LOG",
+    "BENCH_DIR",
 ]);
 
 use acpmux::god_fixture;
@@ -395,7 +396,12 @@ fn chat_pages_reconnect_to_the_agent_service() {
     let cases = std::env::var("CASES").unwrap_or_else(|_| "cold,restart,update".into());
     let cases: Vec<&str> = cases.split(',').map(str::trim).filter(|c| !c.is_empty()).collect();
 
-    let dir = cmux_unix_socket::short_test_dir("amx-rcb");
+    // `BENCH_DIR=folder`: the scratch home there instead of /tmp (a host whose /tmp the store's
+    // ancestor check refuses, such as a user namespace where host root shows as the overflow uid).
+    let dir = match std::env::var_os("BENCH_DIR") {
+        Some(root) => tempfile::Builder::new().prefix("rcb").tempdir_in(root).unwrap(),
+        None => cmux_unix_socket::short_test_dir("amx-rcb"),
+    };
     let scratch = dir.path().to_path_buf();
     let home = scratch.join("h");
     std::fs::create_dir_all(&home).unwrap();
