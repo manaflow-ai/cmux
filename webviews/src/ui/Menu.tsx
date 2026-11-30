@@ -1,5 +1,5 @@
-// Menus over Base UI Menu: a menu button, items, check and radio items, groups, separators and
-// submenus. Base UI owns roles, focus, arrows (direction-aware), typeahead and Escape per level.
+// Menus over Base UI Menu: button, items, check/radio items, groups, separators, submenus.
+// Base UI owns roles, focus, direction-aware arrows, typeahead and Escape per level.
 import { PopupResizeGrips, type PopupResizeOptions } from "./PopupResize";
 import {
   createContext,
@@ -44,12 +44,12 @@ import { menuRowStates, type MenuRowStatesArm } from "./menuRowStates.experiment
 
 export interface MenuProps {
   open?: boolean;
-  /** Optional declarative rows for WebPopupHost. When supplied, no popup rows mount in the page. */
+  /** Optional declarative rows for WebPopupHost; when set, no popup rows mount in the page. */
   native?: {
     model: NativePopupDescription;
     onEvent?(event: NativePopupEvent): void;
     onDismiss?(): void;
-    /** The host refused to draw the rows; when set, the menu stays open for the owner's fallback. */
+    /** The host refused to draw the rows; the menu stays open for the owner's fallback. */
     onRefused?(): void;
   };
   onOpenChange?(open: boolean): void;
@@ -59,27 +59,27 @@ export interface MenuProps {
 
 const POINTER_SLOP = 4;
 type PointerSession = { pointerId: number; x: number; y: number; moved: boolean; handled: boolean };
-/** What a row asks of its menu: one object for the menu's life (MenuRowContext), so a menu that draws
- * again does not draw every mounted row again; only a row whose own props changed does. */
+/** What a row asks of its menu: one object for the menu's life (MenuRowContext), so a menu redraw
+ * redraws only rows whose own props changed. */
 interface MenuRowActions {
   movePointer(event: PointerEvent<HTMLElement>): void;
-  /** `keepOpen`: the row shows or hides rows of its own menu (`MenuItem` `closeOnClick={false}`). */
+  /** `keepOpen`: the row shows or hides rows of its own menu (`closeOnClick={false}`). */
   activatePointer(event: PointerEvent<HTMLElement>, activate: () => void, keepOpen?: boolean): boolean;
   endPointer(): void;
-  /** Closes the menu (an async row whose work settled, menu-row-states). */
+  /** Closes the menu (an async row settled, menu-row-states). */
   close(): void;
 }
 interface MenuContextValue {
   isOpen: boolean;
   nativeAvailable: boolean;
-  /** The menu button, where Escape hands the keyboard back. */
+  /** The menu button, where Escape returns the keyboard. */
   trigger: RefObject<HTMLButtonElement | null>;
-  /** What had focus when the menu opened, where a pointer close puts it back. */
+  /** Focus when the menu opened; a pointer close restores it. */
   opener: RefObject<Element | null>;
   /** The last input in the open menu was a key (Base UI's close type names how it opened). */
   keyed: RefObject<boolean>;
   beginPointer(event: PointerEvent<HTMLElement>): void;
-  /** Whether a mouse press already opened or closed the menu on its pointerdown (once per press). */
+  /** Whether a mouse press already toggled the menu on pointerdown (once per press). */
   takePress(): boolean;
 }
 const MenuContext = createContext<MenuContextValue | null>(null);
@@ -94,8 +94,7 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
   const opener = useRef<Element | null>(null);
   const keyed = useRef(false);
   const captured = useRef(false);
-  // Set by a mouse press that opened or closed the menu on its pointerdown; the press's mousedown
-  // takes it (MenuButton).
+  // Set by a mouse press that toggled the menu on pointerdown; its mousedown takes it (MenuButton).
   const pressed = useRef(false);
   const isOpen = open ?? internalOpen;
   const nativePopup = useNativePopup({
@@ -124,7 +123,7 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
     onOpenChange?.(next);
   };
   const nativeAvailable = native !== undefined && nativePopup.available;
-  // The rows' actions close through this render's setMenuOpen, read when a row is picked.
+  // Row actions close through this render's setMenuOpen, read at pick time.
   const closeMenu = useRef(() => {});
   useLayoutEffect(() => {
     closeMenu.current = () => setMenuOpen(false);
@@ -167,8 +166,8 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
       pointerCleanup.current?.();
       pointerCleanup.current = null;
       session.current = null;
-      // A mouse press on an open trigger is a toggle. Base UI's click handler would
-      // otherwise see the outside press close the menu and reopen it on the same click.
+      // A mouse press on an open trigger is a toggle; otherwise Base UI's click would see the outside
+      // press close the menu and reopen it.
       if (wasOpen) {
         setMenuOpen(false);
         return;
@@ -181,9 +180,9 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
         handled: false,
       };
       setMenuOpen(true);
-      // The App draws this menu (a native popup): its panel follows the held press and picks the
-      // row the release lands on (NativePopupHost's press-release). The page sees only that
-      // release; a page row under the panel must not run, and the menu must not close on it.
+      // The App draws this menu natively: its panel follows the held press and picks the row under the
+      // release (NativePopupHost press-release). The page sees only that release; a page row under the
+      // panel must not run and the menu must not close on it.
       if (nativeAvailable) {
         session.current = null;
         return;
@@ -207,7 +206,7 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
             }),
           );
         },
-        // A row that keeps its menu open (`MenuItem` `closeOnClick={false}`) keeps it open here too.
+        // A row that keeps its menu open (`closeOnClick={false}`) keeps it open here too.
         picked: (row) => {
           if (!row.hasAttribute("data-keeps-open")) setMenuOpen(false);
         },
@@ -224,8 +223,8 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
       return taken;
     },
   };
-  // A menu opened through `open` (automation, a parent's state) skips setMenuOpen: record what has
-  // focus now, unless the popup already took it, so a close never returns to a past session's opener.
+  // A menu opened via `open` (automation, parent state) skips setMenuOpen: record current focus
+  // unless the popup took it, so a close never returns to a past session's opener.
   useLayoutEffect(() => {
     if (!isOpen) {
       captured.current = false;
@@ -255,9 +254,9 @@ export function Menu({ open, onOpenChange, onOpenChangeComplete, native, childre
 
 export interface MenuButtonProps {
   className?: string;
-  /** The accessible name when the button shows only an icon. */
+  /** Accessible name when the button shows only an icon. */
   label?: string;
-  /** The hover tooltip (the page's title tooltips show it). */
+  /** Hover tooltip (shown by the page's title tooltips). */
   title?: string;
   disabled?: boolean;
   "aria-disabled"?: boolean;
@@ -265,14 +264,14 @@ export interface MenuButtonProps {
   "aria-labelledby"?: string;
   /** The name automation finds the menu by (`button[data-menu]`), whatever the UI language. */
   "data-menu"?: string;
-  /** The keycaps of the shortcut that opens it, drawn after the tooltip (ui/titleTooltips.ts). */
+  /** Keycaps of the shortcut that opens it, drawn after the tooltip (ui/titleTooltips.ts). */
   "data-tooltip-shortcut"?: string | undefined;
-  /** Also holds the button, for a caller that anchors other UI to it. */
+  /** Also holds the button, for callers anchoring other UI to it. */
   buttonRef?: RefObject<HTMLButtonElement | null>;
-  /** A field-like trigger (a select, a host field): its menu opens as wide as it (`matchTrigger`). */
+  /** A field-like trigger (select, host field): its menu opens as wide as it (`matchTrigger`). */
   fieldTrigger?: boolean;
-  /** With the `ui-btn` class: a `Button`'s variant and size, so the trigger takes its hover, press
-   *  and open fills (controls.css). */
+  /** With the `ui-btn` class: a `Button`'s variant and size, for its hover, press and open fills
+   *  (controls.css). */
   variant?: "ghost" | "subtle" | "solid";
   size?: "sm" | "md" | "lg";
   children: ReactNode;
@@ -297,8 +296,8 @@ export function MenuButton({
   const context = use(MenuContext);
   const self = useRef<HTMLButtonElement | null>(null);
   const isOpen = !!context?.isOpen;
-  // While open, its row keeps its actions shown (ui/popupWithin.ts), in the frame its
-  // `data-popup-open` lands; cleared on close and on unmount.
+  // While open, its row keeps its actions shown (ui/popupWithin.ts) from the frame
+  // `data-popup-open` lands; cleared on close and unmount.
   useLayoutEffect(() => (isOpen ? markPopupWithin(self.current) : undefined), [isOpen]);
   // menu-row-states "on": the open trigger takes the panel's fill (popupSurface.css).
   const joined = useExperimentArm(menuRowStates) === "on";
@@ -338,11 +337,10 @@ export function MenuButton({
         if (event.pointerType === "mouse" && event.button === 0) event.preventDefault();
       }}
       onMouseDown={(event: MouseEvent<HTMLButtonElement> & { preventBaseUIHandler?: () => void }) => {
-        // WebKit dispatches a native mousedown after pointerdown. The press already opened or
-        // closed the menu, so Base UI's own mousedown toggle must not act on it again: once React
-        // has drawn the opened menu before this mousedown (a busy page, Leo's long chat on nightly
-        // 3a63d6d), that toggle read it as open and closed it a frame later, and the click did
-        // nothing. On a close, it would reopen it.
+        // WebKit sends a native mousedown after pointerdown. The press already toggled the menu, so Base
+        // UI's mousedown toggle must not act again: once React had drawn the opened menu before this
+        // mousedown (busy page, Leo's long chat on nightly 3a63d6d), it read open and closed it a frame
+        // later. On a close, it would reopen.
         if (event.button !== 0) return;
         if (context?.takePress()) {
           event.preventDefault();
@@ -350,8 +348,8 @@ export function MenuButton({
         } else if (context?.isOpen) event.preventDefault();
       }}
       onClick={(event) => {
-        // A mouse click has already opened on press; keep it open after release. Keyboard clicks
-        // retain Base UI's native toggle behavior.
+        // A mouse click already opened on press; keep it open after release. Keyboard clicks keep Base
+        // UI's toggle.
         if (event.detail > 0) event.preventDefault();
       }}
     >
@@ -368,58 +366,48 @@ export interface MenuPopupProps {
   className?: string;
   /** Side of the trigger; submenus open at the inline end. */
   side?: "top" | "bottom" | "inline-end" | "inline-start";
-  /** False keeps `side` while open (`useOpenSide` chose it); "shift" keeps it and slides the popup
-   *  along it to stay in the window (openSide.ts `UiPopupFlip`); default flips when there is no room. */
+  /** False keeps `side` while open (`useOpenSide` chose it); "shift" keeps it and slides along it to
+   *  stay in the window (openSide.ts `UiPopupFlip`); default flips when there is no room. */
   flip?: UiPopupFlip;
   align?: "start" | "center" | "end";
   /** What the menu is placed against (default: the menu button). */
   anchor?: ComponentProps<typeof BaseMenu.Positioner>["anchor"];
-  /**
-   * Where focus goes when the menu closes (default: its trigger). A page whose keys live in one
-   * field (a picker's search) returns focus there.
-   */
+  /** Where focus goes on close (default: the trigger); a page whose keys live in one field returns it there. */
   finalFocus?: boolean | RefObject<HTMLElement | null>;
-  /** Keys the menu takes beyond Base UI's own (a mode menu's number keys). */
+  /** Keys the menu takes beyond Base UI's (a mode menu's number keys). */
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
-  /**
-   * A selector for the box the menu (and its submenus) stays inside, found from the menu button
-   * (the agent pane's chat column). Base UI sizes `--available-width` and `--available-height` to
-   * it; without one, or when the button has no such ancestor, the box is the window.
-   */
+  /** Selector for the box the menu and submenus stay inside, found from the menu button (the agent
+   * pane's chat column). Base UI sizes `--available-width`/`--available-height` to it; with none, the
+   * box is the window. */
   boundary?: string;
-  /**
-   * False keeps the menu in the page when it has no room (default: it goes past the window's edge,
-   * popupHost.ts). For a menu the native panel cannot draw: a rail beside its rows, a scroll area of
-   * its own. It then fits by its own max height.
-   */
+  /** False keeps the menu in the page when it has no room (default: it goes past the window's edge,
+   * popupHost.ts). For menus the native panel cannot draw (a rail beside rows, own scroll area); it
+   * fits by its own max height. */
   escapes?: boolean;
-  /**
-   * The menu starts at its trigger's leading edge and is at least as wide (Base UI's
-   * `--anchor-width`): for a field-like trigger, a select or a host field, whose menu reads as its
-   * drop-down (leo-workspace design/menus.md). The trigger says so with `data-field-trigger`.
-   */
+  /** The menu starts at the trigger's leading edge and is at least as wide (`--anchor-width`), so a
+   * select or host field reads as a drop-down (leo-workspace design/menus.md). The trigger sets
+   * `data-field-trigger`. */
   matchTrigger?: boolean;
   /** False for a custom layout with its own scrolling columns. */
   scroll?: boolean;
-  /** The popup rule this menu follows instead of the shared one (ui/popupSettle.ts): "results" for a
-   * list that is the live answer to what is typed elsewhere, "own" for a popup that sizes itself. */
+  /** Popup rule instead of the shared one (ui/popupSettle.ts): "results" for a list answering what is
+   * typed elsewhere, "own" for a popup that sizes itself. */
   popupSettle?: "results" | "own";
   /** Pinned below the scrolling rows, outside their edge fade. */
   footer?: ReactNode;
-  /** Resizable from its edges away from its button, its size kept under `resize.id` (PopupResize.tsx).
-   *  A top or bottom menu only; never a submenu. */
+  /** Resizable from edges away from its button, size kept under `resize.id` (PopupResize.tsx).
+   *  Top or bottom menu only; never a submenu. */
   resize?: PopupResizeOptions;
   children: ReactNode;
 }
 
-/// The surface class of the popup a submenu sits in, so the submenu wears the same surface (a themed
-/// menu never gets a bare, see-through submenu).
+/// Surface class of the popup a submenu sits in, so a themed menu never gets a bare submenu.
 const PopupSurface = createContext<string | undefined>(undefined);
-/// Inside a menu's popup: a submenu's popup leaves its focus return to Base UI (its own item).
+/// Inside a menu's popup: a submenu's popup leaves focus return to Base UI.
 const InPopup = createContext(false);
-/// The box a menu's popups stay inside (`MenuPopupProps.boundary`), so its submenus keep to it too.
+/// The box a menu's popups stay inside (`MenuPopupProps.boundary`); submenus keep to it too.
 const PopupBoundary = createContext<Element | undefined>(undefined);
-/// The experiments' arms a menu's rows draw (menu-style-v2, menu-row-states), read once per menu.
+/// Experiment arms a menu's rows draw (menu-style-v2, menu-row-states), read once per menu.
 type MenuArmsValue = { look: MenuStyleArm; states: MenuRowStatesArm };
 const MenuArms = createContext<MenuArmsValue | null>(null);
 
@@ -449,7 +437,7 @@ export function MenuPopup({
   const host = usePopupHost();
   const menu = use(MenuContext);
   const nested = use(InPopup);
-  // The boundary box, found from the menu button as the menu opens; a submenu inherits it.
+  // Boundary box, found from the menu button on open; a submenu inherits it.
   const inherited = use(PopupBoundary);
   const [own, setOwn] = useState<Element | undefined>(undefined);
   const triggerRef = menu?.trigger;
@@ -459,15 +447,15 @@ export function MenuPopup({
     if (menuOpen) setOwn(boundary ? (triggerRef?.current?.closest(boundary) ?? undefined) : undefined);
   }, [boundary, triggerRef, menuOpen]);
   const collisionBoundary = boundary ? own : inherited;
-  // The experiments' arms (a Settings flip redraws live); a submenu draws its menu's.
+  // Experiment arms (a Settings flip redraws live); a submenu draws its menu's.
   const parentArms = use(MenuArms);
   const look = useExperimentArm(menuStyleV2);
   const states = useExperimentArm(menuRowStates);
   const arms = useMemo<MenuArmsValue>(() => parentArms ?? { look, states }, [parentArms, look, states]);
-  // menu-style-v2: a submenu's panel is flush with its row, its first row level with it.
+  // menu-style-v2: a submenu's panel is flush with its row, first row level with it.
   const flush = nested && side === "inline-end" && arms.look !== "off";
   const [popup, setPopup] = useState<HTMLElement | null>(null);
-  // The popup's last node: Base UI asks where focus goes after the close fade, as it unmounts.
+  // Last popup node: Base UI asks where focus goes after the close fade, as it unmounts.
   const popupNode = useRef<HTMLElement | null>(null);
   const edges = useScrollEdges();
   const keepPopup = useCallback(
@@ -477,7 +465,7 @@ export function MenuPopup({
     },
     [host, atPointer],
   );
-  // Opens at its final size and keeps it while data arrives (popupSettle.ts).
+  // Opens at final size and keeps it while data arrives (popupSettle.ts).
   const attachPopup = usePopupSettle<HTMLElement>(keepPopup);
   const pointPlace = usePointerMenuPosition(popup, atPointer ? (triggerRef ?? null) : null);
   // No room above or below in the page: past the window's edge (popupHost.ts). Side menus stay.
@@ -503,15 +491,15 @@ export function MenuPopup({
         collisionPadding={atPointer ? 0 : padding}
         {...(collisionBoundary ? { collisionBoundary } : {})}
         align={align}
-        // Base UI types both offsets as `number | OffsetFunction` (internals/useAnchorPositioning.d.ts) and calls a
-        // function on each placement, so a look's tokens are read when the submenu opens, not when it mounts.
-        // Unset, a submenu keeps today's offsets: flush with its row under menu-style-v2, else the anchor gap.
+        // Base UI accepts `number | OffsetFunction` (internals/useAnchorPositioning.d.ts) and calls the
+        // function per placement, so a look's tokens are read on open. Unset: flush under menu-style-v2,
+        // else the anchor gap.
         sideOffset={atPointer ? 0 : nested ? (flush ? flushSubmenuOffset : submenuOffset) : UI_ANCHOR_GAP}
         {...(nested ? { alignOffset: flush ? flushSubmenuAlignOffset : submenuAlignOffset } : {})}
       >
         <BaseMenu.Popup
           data-pointer-menu={atPointer ? "" : undefined}
-          // A shifted popup may use the window's height, not only the room on its side (popupSurface.css).
+          // A shifted popup may use the window's height, not just its side's room (popupSurface.css).
           data-popup-shift={flip === "shift" ? "" : undefined}
           data-popup-settle={popupSettle}
           // A point menu measures its rows, as does a menu that can escape to the host.
@@ -522,7 +510,7 @@ export function MenuPopup({
           data-host-glass="menu"
           data-host-glass-cover=""
           data-surface-role="menu"
-          // The experiments' arms (menuStyleV2, menuRowStates), styled in popupSurface.css; off draws none.
+          // Experiment arms (menuStyleV2, menuRowStates), styled in popupSurface.css; off draws none.
           data-menu-style={arms.look === "off" ? undefined : arms.look}
           data-menu-states={arms.states === "off" ? undefined : arms.states}
           className={cx(
@@ -539,8 +527,8 @@ export function MenuPopup({
           }}
           onKeyDown={(event) => {
             if (menu) menu.keyed.current = true;
-            // Escape puts the keyboard back on the menu button (escapeFocus.ts). Its own Escape
-            // only, not a submenu's (React carries that one up through the portal).
+            // Escape returns the keyboard to the menu button (escapeFocus.ts), for its own Escape only; a
+            // submenu's bubbles up through the portal.
             if (
               event.key === "Escape" &&
               !nested &&
@@ -576,11 +564,10 @@ export function MenuPopup({
   );
 }
 
-/// Where focus goes when a top-level menu closes. A keyboard close puts it on the trigger, with its
-/// ring. A pointer close (a pick or a press outside) puts focus back where it was when the menu
-/// opened (the prompt), else on the trigger, never with a focus ring: a ring left on a chip after a
-/// click away read as a stuck focus state (Leo 2026-10-18). Focus the close left elsewhere on purpose
-/// (another chip's menu opened by the same press, a field clicked into) stays there.
+/// Where focus goes when a top-level menu closes. Keyboard close: the trigger, with ring. Pointer
+/// close (pick or outside press): where focus was at open, else the trigger, never with a ring: a
+/// ring left on a chip read as stuck focus (Leo 2026-10-18). Focus the close left elsewhere on
+/// purpose (another chip's menu, a clicked field) stays.
 function focusAfterClose(
   closeType: string,
   menu: MenuContextValue | null,
@@ -602,20 +589,19 @@ function focusAfterClose(
   return false;
 }
 
-/** A submenu's distance from its menu: a look's `--menu-submenu-offset` (px, on :root; negative
- *  overlaps the menu), else the gap every anchored menu takes. Read as the submenu is placed, so a
- *  look's stylesheet applies on the next open with no reload. */
+/** A submenu's distance from its menu: a look's `--menu-submenu-offset` (px on :root; negative
+ *  overlaps), else the anchor gap. Read at placement, so a new look applies on next open. */
 function submenuOffset(): number {
   return rootLength("--menu-submenu-offset") ?? UI_ANCHOR_GAP;
 }
 
-/** A submenu's shift along its row: a look's `--menu-submenu-align-offset` (px; negative moves a
- *  submenu that grows down up, so its first row lines up with the row that opened it), else none. */
+/** A submenu's shift along its row: `--menu-submenu-align-offset` (px; negative moves a
+ *  down-growing submenu up to line its first row with the opener), else 0. */
 function submenuAlignOffset(): number {
   return rootLength("--menu-submenu-align-offset") ?? 0;
 }
 
-/** The same two under menu-style-v2, whose submenu sits flush with its row: unset, MENU_V2_INSET. */
+/** The same under menu-style-v2 (flush submenu): unset, MENU_V2_INSET. */
 function flushSubmenuOffset(): number {
   return rootLength("--menu-submenu-offset") ?? MENU_V2_INSET;
 }
@@ -629,7 +615,7 @@ function rootLength(token: string): number | undefined {
   return Number.isFinite(value) ? value : undefined;
 }
 
-/** What a menu opened from: its `anchor` (an element or a virtual anchor), else its open trigger. */
+/** What a menu opened from: its `anchor` (element or virtual), else its open trigger. */
 function anchorElement(anchor: MenuPopupProps["anchor"], popup: HTMLElement | null): AnchorBox | null {
   const resolved = typeof anchor === "function" ? anchor() : anchor && "current" in anchor ? anchor.current : anchor;
   if (resolved && "getBoundingClientRect" in resolved) return resolved;
@@ -644,31 +630,31 @@ export interface MenuItemProps {
   "data-value"?: string;
   disabled?: boolean;
   /** Why a disabled row is disabled, one amber line under its label ("Needs sign-in"); drawn under
-   *  the menu-row-states experiment.
+   *  menu-row-states.
    * @status experimental */
   reason?: string;
-  /** The row's keyboard shortcut ("⌘C", "↩"), drawn with the one key hint (ui/KeyHint). */
+  /** The row's shortcut ("⌘C", "↩"), drawn with ui/KeyHint. */
   shortcut?: string | undefined;
-  /** Text in the shortcut's column that is not a key (a count). */
+  /** Non-key text in the shortcut column (a count). */
   trailing?: ReactNode;
-  /** A second, quieter line under the row's title (`children`, the title's text). */
+  /** A quieter second line under the title (`children`). */
   subtitle?: ReactNode;
   onPointerMove?(event: PointerEvent<HTMLElement>): void;
   onPointerEnter?(event: PointerEvent<HTMLElement>): void;
   onPointerLeave?(event: PointerEvent<HTMLElement>): void;
   onMouseEnter?(event: MouseEvent<HTMLElement>): void;
   onMouseLeave?(event: MouseEvent<HTMLElement>): void;
-  /** The row took focus: the arrow keys focus the highlighted row. */
+  /** The row took focus: arrow keys focus the highlighted row. */
   onFocus?(event: FocusEvent<HTMLElement>): void;
-  /** An `async` row returns its work's promise (the type stays `void`, so any handler fits). */
+  /** An `async` row returns its work's promise (type stays `void`, so any handler fits). */
   onSelect?(event: MouseEvent<HTMLElement> | PointerEvent<HTMLElement>): void;
-  /** The row's place among all of a windowed menu's rows (only some are mounted). */
+  /** The row's place among all rows of a windowed menu (only some mounted). */
   "aria-posinset"?: number;
   "aria-setsize"?: number;
   children: ReactNode;
 }
 
-/// A row's label, and under a disabled row its reason (menu-row-states). Off: the label alone.
+/// A row's label, plus the reason under a disabled row (menu-row-states). Off: label only.
 function RowLabel({ disabled, reason, children }: { disabled?: boolean; reason?: string; children: ReactNode }) {
   const arms = use(MenuArms);
   if (!reason || !disabled || !arms || arms.states === "off") return children;
@@ -708,14 +694,14 @@ export function MenuItem({
   closeOnClick?: boolean;
   /** A disclosure row: whether the rows it controls show. */
   expanded?: boolean;
-  /** A disclosure row: the id of the rows it shows and hides. */
+  /** A disclosure row: id of the rows it shows and hides. */
   controls?: string;
   /** Red, as a delete or close. */
   destructive?: boolean;
   /**
-   * `onSelect` returns a promise (Open PR, Restart agent): under the menu-row-states experiment the
-   * menu stays open at its size, the row spins in its trailing slot, and the menu closes when the
-   * promise settles. Elsewhere the menu closes at once, as for any row.
+   * `onSelect` returns a promise (Open PR, Restart agent): under menu-row-states the menu stays open at
+   * its size, the row spins in its trailing slot, and the menu closes on settle. Elsewhere it closes
+   * at once.
    */
   async?: boolean;
 }) {
@@ -724,7 +710,7 @@ export function MenuItem({
   const handledClick = useRef(false);
   const waits = Boolean(isAsync && arms && arms.states !== "off");
   const [pending, setPending] = useState(false);
-  // The row is still drawn: a settle after the menu closed (Escape, a click away) does nothing.
+  // A settle after the menu closed (Escape, click away) does nothing.
   const mounted = useRef(true);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -889,9 +875,9 @@ export function MenuRadioItem({
   children,
 }: {
   value: string;
-  /** Close the menu when picked (Base UI keeps a radio menu open by default). */
+  /** Close when picked (Base UI keeps a radio menu open by default). */
   closeOnClick?: boolean;
-  /** The row's accessible name, for a row that draws only an icon. */
+  /** Accessible name for an icon-only row. */
   label?: string;
   /** The row's tooltip. */
   title?: string;
@@ -941,7 +927,7 @@ export function MenuSeparator() {
   return <BaseMenu.Separator className="ui-separator" />;
 }
 
-/** Keys a menu search field passes on to its menu: the arrows into the rows, Tab, Escape. */
+/** Keys a menu search field passes to its menu: arrows into the rows, Tab, Escape. */
 const MENU_SEARCH_PASSES = new Set(["ArrowDown", "ArrowUp", "Tab", "Escape"]);
 
 export interface MenuSearchFieldProps {
@@ -951,8 +937,8 @@ export interface MenuSearchFieldProps {
   label: string;
 }
 
-/** A search field at the top of a long menu: what it types narrows the rows below. The menu's
- * typeahead and Home/End never see its keys; the arrows move into the rows, Escape closes. */
+/** A search field atop a long menu narrowing the rows below. Menu typeahead and Home/End never see
+ * its keys; arrows move into the rows, Escape closes. */
 export function MenuSearchField({ value, onChange, label }: MenuSearchFieldProps) {
   return (
     <input
@@ -974,7 +960,7 @@ export function MenuSearchField({ value, onChange, label }: MenuSearchFieldProps
 export interface SubmenuProps {
   label: ReactNode;
   className?: string;
-  /** Extra classes on the nested popup, so it matches its parent menu's surface. */
+  /** Extra classes on the nested popup, to match its parent's surface. */
   popupClassName?: string;
   disabled?: boolean;
   /** Vertical alignment of the nested popup; omitted keeps the room-aware default. */
@@ -982,14 +968,13 @@ export interface SubmenuProps {
   children: ReactNode;
 }
 
-/** A submenu: its item opens the nested popup at the inline end (right in LTR, left in RTL). Its popup
- * wears the parent popup's surface unless `popupClassName` names another.
+/** A submenu: its item opens the nested popup at the inline end. The popup wears the parent's
+ * surface unless `popupClassName` names another.
  *
- * It grows the way its menu opened: up from the row's bottom in a menu that opened up (a composer's
- * menu at the window's foot), as Claude Code's and macOS's menus do (Leo 2026-10-21: "this effort
- * should open up top instead of bottom"), and down from the row's top in a menu that opened down. A
- * menu that opened sideways (a submenu's submenu) grows toward the room its row has. Base UI's
- * collision avoidance still flips or shifts it when that side has no room. */
+ * It grows the way its menu opened: up from the row's bottom in a menu that opened up, as Claude
+ * Code's and macOS's do (Leo 2026-10-21: "this effort
+ * should open up top instead of bottom"); down from the row's top otherwise; sideways menus grow
+ * toward the room the row has. Base UI collision avoidance still flips or shifts it. */
 export function Submenu({ label, className, popupClassName, disabled, align: requestedAlign, children }: SubmenuProps) {
   const surface = use(PopupSurface);
   const boundary = use(PopupBoundary);
@@ -1017,9 +1002,9 @@ export function Submenu({ label, className, popupClassName, disabled, align: req
   );
 }
 
-/// Whether a submenu row's submenu grows up: when its menu opened up, never when it opened down
-/// (a taller menu can put the row past the window's middle). Otherwise, whether the row has more
-/// room above it than below it, inside the menu's box (the window when it has none).
+/// Whether a submenu grows up: always when its menu opened up, never when it opened down (a taller
+/// menu can put the row past the window's middle); else when the row has more room above than
+/// below, inside the menu's box (window if none).
 function growsUp(row: Element, boundary: Element | undefined): boolean {
   const opened = row.closest(".ui-popup")?.getAttribute("data-side");
   if (opened === "top") return true;

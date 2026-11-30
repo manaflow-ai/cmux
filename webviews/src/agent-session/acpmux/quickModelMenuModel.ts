@@ -9,114 +9,95 @@ import { type ReasoningSliderStyle, type HarnessPlacement } from "./composerSett
 import { harnessIcon } from "../shared/harnessIcons";
 import type { ClaudeConnectRowProps } from "./claudeConnect";
 
-/// What the model button's menu lists (Leo 2026-10-20: every composer's one model control): the
-/// harness's top models, numbered, then Effort, More models and Account submenus, then Fast mode.
+/// The model button's menu (Leo 2026-10-20: every composer's one model control): the harness's top
+/// models, numbered, then Effort, More models, Account submenus, then Fast mode.
 export type QuickMenu = {
-  /// The numbered rows: this harness's top models, with the running one among them.
   models: readonly Omit<QuickModel, "family">[];
   current?: string;
   onModel(id: string): void;
   onModelEffort?(id: string, effort: string): void;
-  /** Opt in to inline model/effort segments; omitted or false keeps the Effort submenu. */
+  /** Opt in to inline model/effort segments; default keeps the Effort submenu. */
   inlineEffort?: boolean;
-  /// A model's effort is a side dropdown at the row's trailing edge, its levels in a vertical
-  /// column (Leo 2026-10-30: "we dont like horizontal text for effort. just make it vertical. hell,
-  /// why not do a vertical slider?"), never a row of effort words. `list` (the default) the levels
-  /// one per line with the model's recommended one named; `plain` the levels alone; `slider` a
-  /// vertical slider from Low to the model's highest.
+  /// A model's effort is a vertical side dropdown at the row's trailing edge (Leo 2026-10-30: "we dont like horizontal text for effort. just make it vertical. hell,
+  /// why not do a vertical slider?"). `list` (default): levels one per line, recommended one named; `plain`: levels alone;
+  /// `slider`: vertical slider from Low to the model's highest.
   effortLook?: EffortLook;
-  /// The reasoning levels; absent when the model offers no choice.
+  /// Reasoning levels; absent when the model offers no choice.
   effort?: {
     levels: Choice[];
     current?: string;
     onPick(value: string): void;
-    /// The optional stepped slider is opt-in; the Effort submenu remains the default.
+    /// Opt-in stepped slider; the Effort submenu is the default.
     slider?: boolean;
     sliderStyle?: ReasoningSliderStyle;
   };
-  /// The chat's accounts (acpmux routes); absent for a chat with no session yet or off this Mac.
+  /// The chat's accounts (acpmux routes); absent with no session yet or off this Mac.
   account?: { sessionId: string; accounts: ChatAccounts };
-  /// How the chat's agent signs in, as acpmux reports it (the session's `authSource`, as `/status`
-  /// shows it): "SR2 account pool (sr2 claude)", "Claude subscription (keychain)". The Account row and card
-  /// name it while no account route is bound, in place of a "CLI login" the harness may not have
-  /// (cmux#63167: a chat on SR2 showed "CLI login · Claude Code"). Absent when acpmux reports none.
+  /// How the agent signs in per acpmux (session `authSource`, as `/status`): "SR2 account pool (sr2 claude)".
+  /// The Account row and card show it while no route is bound, instead of a "CLI login" the harness may lack
+  /// (cmux#63167). Absent when acpmux reports none.
   signIn?: string;
-  /// The chat's harness picks its own model (the Chief, `picksOwnModel`): the menu says so in place
-  /// of its model list, and offers no More models, refresh or account.
+  /// The harness picks its own model (the Chief, `picksOwnModel`): the menu says so instead of a model
+  /// list, with no More models, refresh or account.
   ownModel?: boolean;
-  /// Account presentation alternatives for the gallery; the compact submenu is the default. Every
-  /// layout but inline lists Cmux routers under a Provider heading inside the Account choices.
+  /// Account presentation alternatives for the gallery; compact submenu is default. All but inline list
+  /// Cmux routers under a Provider heading.
   routeLayout?: "submenu" | "inline" | "grouped";
-  /// How wide the menu is, for the gallery's versions; `fit` is the default (Leo 2026-11-01: "i
+  /// Menu width for gallery versions; `fit` is default (Leo 2026-11-01: "i
   /// also don't like the way this composer has so much space between stuff surely we can get more
-  /// compact horizontally" / "see claude code has that"). `fit`: as wide as the open tab's rows, as
-  /// Claude Code's menu is, with an effort column as wide as a level's name. `stable`: as wide as the
-  /// rows every tab shows. `snug`: `stable` with tighter columns and a lower floor. Each of these
-  /// keeps its widest width while open, so a tab switch never narrows it (#25796). `wide`: the fixed
-  /// 480px menu with the 112px effort column (before).
+  /// compact horizontally" / "see claude code has that"). `fit`: as wide as the open tab's rows, effort column as wide as a level name.
+  /// `stable`: widest rows of any tab. `snug`: `stable`, tighter columns, lower floor. These keep their widest width while open (#25796).
+  /// `wide`: fixed 480px menu, 112px effort column.
   widthLook?: "fit" | "stable" | "snug" | "wide";
   /// Auth for the selected session/route only, as acpmux last verified it.
   auth?: { verdict: SessionAuth; onLogin?(): void; onRefresh?(): void };
-  /// A picked model's harness being set up (harnessSetup.ts): a strip over the lists says what it is
-  /// doing (`busy`: a spinner), with the last installer line under it and its actions (Sign In,
-  /// Try Again, Cancel). It shows whatever tab or search the menu shows.
+  /// A picked model's harness being set up (harnessSetup.ts): a strip over the lists shows status
+  /// (`busy`: spinner), the last installer line and actions (Sign In, Try Again, Cancel), on any tab or search.
   setup?: QuickSetup;
-  /// Fast mode: the menu's last checkbox row, its one place. Absent where the running model has
-  /// none; the model button owns it for every harness.
+  /// Fast mode: the menu's last checkbox row. Absent where the running model has none.
   fast?: { checked: boolean; onChange(on: boolean): void };
   /// The rail beside the list: Starred (when any), then each harness. Without it the menu lists
   /// `models` alone and More models opens the full picker.
   families?: QuickFamilies;
-  /// The chat's agent CLI has an update (hq#2569 #12): a quiet footer under the list starts it, apart
-  /// from the model choices and their held height.
+  /// The agent CLI has an update (hq#2569 #12): a quiet footer under the list starts it.
   update?: { text: string; run(): void };
-  /// Every agent CLI on this Mac with an update, the chat's own first (harnessUpdateList.ts): drawn
-  /// in `update`'s place as Harness updates available.
+  /// Every agent CLI here with an update, the chat's first (harnessUpdateList.ts): replaces `update` as Harness updates available.
   updates?: HarnessUpdates;
-  /// Search (Lawrence 2026-10-22: "spacing + needs search"): the models a typed query finds, with
-  /// the full picker's matching (ModelPicker's `searchModels`), and the pick of one, which lands
-  /// the effort and fast mode the query named. Without it typing opens the full picker.
+  /// Search (Lawrence 2026-10-22: "spacing + needs search"): models a typed query finds, using the full picker's
+  /// matching (`searchModels`); picking one lands the query's effort and fast mode. Without it typing opens the full picker.
   search?: {
     find(query: string): QuickModel[];
-    /// Lands `model`; true when the pick instead sets its harness up (installs it or signs it in), whose
-    /// progress the columns menu shows, so it stays open (QuickModelColumns.tsx).
+    /// Lands `model`; true when the pick instead sets its harness up, with progress shown in the columns menu, which stays open (QuickModelColumns.tsx).
     pick(model: QuickModel): boolean | void;
   };
-  /// When the search field shows (gallery versions): `always` (the default), `typed` (only once
-  /// a key is typed), or `long` (when the list holds more than LONG_LIST models, or once typed).
+  /// When the search field shows (gallery): `always` (default), `typed` (once a key is typed), `long` (list over LONG_LIST models, or once typed).
   searchField?: QuickSearchField;
-  /// How a model several providers serve offers them (gallery versions; Lawrence 2026-10-22,
-  /// OpenCode's DeepSeek rows): `row` (the default) lists it once and adds a Provider row for the
-  /// running one, `submenu` makes its row a submenu of providers, `expanded` lists its providers
-  /// under its name.
+  /// How a multi-provider model offers them (gallery; Lawrence 2026-10-22, OpenCode's DeepSeek rows):
+  /// `row` (default) one row plus a Provider row for the running one, `submenu` a provider submenu, `expanded` providers listed under its name.
   providers?: QuickProviderLook;
-  /// How a search with a rail lists its matches (gallery versions; Lawrence, via Leo 2026-10-28:
-  /// "search feels confusing here in the model picker"): `harness` (the default) heads each
-  /// harness's matches with its name and keeps only those harnesses on the rail, `flat` is one list
-  /// whose rows name their harness beside the provider.
+  /// How a railed search lists matches (gallery; Lawrence, via Leo 2026-10-28:
+  /// "search feels confusing here in the model picker"): `harness` (default) groups under harness names, keeping only those on the rail;
+  /// `flat` one list, rows naming harness beside provider.
   searchGroups?: QuickSearchGroups;
   harnessPlacement?: HarnessPlacement;
 };
 
 export type QuickSearchGroups = "harness" | "flat";
 
-/// How a model's effort side dropdown draws its levels (`QuickMenu.effortLook`).
+/// How a model's effort dropdown draws levels (`QuickMenu.effortLook`).
 export type EffortLook = "list" | "plain" | "slider";
 
-/// Whether a rail tab draws its harness's own symbol: a mark the AgentMark set has, never a
-/// monogram (a machine or session initial says nothing about the harness).
+/// Whether a rail tab draws its harness's own symbol: an AgentMark mark, never a monogram.
 export function symbolOf(family: { mark?: string }): boolean {
   const mark = family.mark;
   if (!mark || !hasAgentMark(mark)) return false;
-  // As AgentMark picks: a harness's own icon wins over its brand, but a glyph draws the brand's
-  // mark, so a glyph with no brand behind it draws nothing and the tab needs its name.
+  // As AgentMark: a harness's own icon beats its brand, but a glyph draws the brand's mark, so a glyph with no brand draws nothing and the tab needs its name.
   const own = harnessIcon(mark);
   if (own && (own.source === "profile" || !agentBrand(mark)) && own.kind !== "glyph") return own.kind !== "monogram";
   return !!agentBrand(mark);
 }
 
-/// A harness with no symbol of its own draws its name's first letter as a mark in the symbols row,
-/// so every tab there is a mark and none is text.
+/// A harness without its own symbol draws its name's first letter as a mark, so every symbols-row tab is a mark.
 export function initialOf(name: string): string {
   return (name.match(/\p{L}|\p{N}/u)?.[0] ?? "?").toLocaleUpperCase();
 }
@@ -125,40 +106,36 @@ export type QuickSearchField = "always" | "typed" | "long";
 
 export type QuickProviderLook = "row" | "submenu" | "expanded";
 
-/// A model row of any harness: `family` is the rail tab (harness) it belongs to. A searched row
-/// names its provider, effort and fast mode in `hint`, and lands `effort` and `fast` when picked. A
-/// model several providers serve is one row (modelVariants.ts): it lands its own `id`, and `offers`
-/// holds every provider's row; `tag` is a note its name carried ("New").
+/// A model row of any harness; `family` is its rail tab. A searched row names provider, effort and fast mode in `hint` and lands
+/// `effort`/`fast` when picked. A multi-provider model is one row (modelVariants.ts) landing its own `id`; `offers` holds each
+/// provider's row; `tag` is a name note ("New").
 export type QuickModel = {
   id: string;
   name: string;
   family: string;
   disabled?: boolean;
-  /// A searched row's harness name: the heading its matches sit under (or, with no rail, its detail).
+  /// A searched row's harness name: its matches' heading (or its detail with no rail).
   harness?: string;
   hint?: string;
   effort?: string;
-  /** Only levels advertised for this model; [] means no reasoning control. */
+  /** Levels advertised for this model; [] means no reasoning control. */
   efforts?: readonly string[];
-  /** The catalog's recommended level, which the row's effort column names before a pick. */
+  /** The catalog's recommended level, named in the effort column before a pick. */
   defaultEffort?: string;
   fast?: boolean;
-  /// The model honors Fast mode (its catalog entry says so): on a tab other than the chat's own,
-  /// the menu's Fast mode row lands it with Fast on.
+  /// The catalog says the model honors Fast mode: on another tab than the chat's own, Fast mode lands it with Fast on.
   canFast?: boolean;
   tag?: string;
-  /// The provider the row lands, named at its trailing edge (a harness that routes to several).
+  /// The provider the row lands, shown at its trailing edge.
   provider?: string;
-  /// Where a search lists the row's family: 0 (unset) its harness is set up here, 1 a pick sets it
-  /// up first (installs or signs it in), 2 that harness lists the feed's models until it runs.
+  /// Search order of the row's family: 0 (unset) harness set up here, 1 a pick sets it up first (install or sign-in), 2 the feed's models until it runs.
   rank?: number;
-  /// Why a pick sets the row's harness up first ("Not installed", "Signed out"): its search
-  /// heading says so.
+  /// Why a pick sets the harness up first ("Not installed", "Signed out"); its search heading says so.
   setupNote?: string;
   offers?: (QuickModel & { provider: string })[];
 };
 
-/// The setup strip's text and its buttons (QuickMenuProps `setup`).
+/// Setup strip text and buttons (QuickMenuProps `setup`).
 export type QuickSetup = {
   text: string;
   detail?: string;
@@ -166,9 +143,8 @@ export type QuickSetup = {
   actions: { label: string; run(): void }[];
 };
 
-/// A rail tab: its harness's top models (numbered), the rest under More models, or a `note` in
-/// their place (a signed-out harness). `mark` is the AgentMark brand; without one the tab draws
-/// the name's initial.
+/// A rail tab: its harness's top models (numbered), the rest under More models, or a `note` instead (signed-out harness).
+/// `mark` is the AgentMark brand; without one the tab draws the name's initial.
 export type QuickFamily = {
   id: string;
   name: string;
@@ -179,39 +155,34 @@ export type QuickFamily = {
   note?: string;
   /** Shows the Cloud availability hint below the Connect row. */
   cloudSoon?: boolean;
-  /** A Cloud family with no connection yet: its models and levels draw as the local picker's, muted and
-   *  not pickable, so the menu keeps its size, and its Connect row (`logIn`) leads the list. */
+  /** A Cloud family with no connection: models and levels draw muted, unpickable, as the local picker's, so the menu keeps its size;
+   *  its Connect row (`logIn`) leads. */
   locked?: boolean;
   cloudReason?: string;
   /// Runs a signed-out harness's login (its Log In row).
   logIn?(): void;
   logInLabel?: string;
-  /// Sets up a harness this machine does not have (its Install… row).
+  /// Sets up a harness this machine lacks (Install… row).
   setUp?(): void;
-  /// The Claude Connect row that leads the tab (ClaudeConnectRow.tsx), while no Claude connection
-  /// serves Cloud.
+  /// The Claude Connect row leading the tab (ClaudeConnectRow.tsx) while no Claude connection serves Cloud.
   connect?: ClaudeConnectRowProps;
   /// A distinctly named launch configuration; choosing it changes the harness.
   launch?: boolean;
-  /// The harness's probe failed (its catalog entry is unavailable): its catalog rows are stale, so
-  /// a launch entry keeps its one-click launch tab instead of listing them.
+  /// The harness's probe failed (catalog entry unavailable): its catalog rows are stale, so a launch entry keeps its one-click tab.
   unavailable?: boolean;
   /// The acpmux family an account added from this tab serves ("claude", "codex", "opencode").
   accountFamily?: string;
-  /// Its harness offers Claude Code's Ultracode on a model that runs Extra High (acpmux's own Claude
-  /// Code backend, CLAUDE_STDIO_KIND): the Effort column lists it before a chat runs the model.
+  /// Offers Claude Code's Ultracode on a model running Extra High (acpmux's Claude Code backend, CLAUDE_STDIO_KIND): Effort lists it before a chat runs the model.
   ultracode?: boolean;
-  /// The model family the entry runs ("claude", "openai"): entries of one family share one tab,
-  /// and each is a route of it (its transport, login or launch setup) the Account row chooses
-  /// (Leo 2026-10-31: "FUCKING HELL WHY DO YOU GUYS STILLLLLLLLLLLLLLLLLLLLLL SHOW THESE AS
+  /// The model family the entry runs ("claude", "openai"): one tab per family, each entry a route (transport, login, launch setup)
+  /// chosen by the Account row (Leo 2026-10-31: "FUCKING HELL WHY DO YOU GUYS STILLLLLLLLLLLLLLLLLLLLLL SHOW THESE AS
   /// SEPARATE HARNESSES" / "THE FUCKING APP SERVER THE FUCKING SR" / "WHERE IS THE FUCKING
-  /// ACCOUNTS"). Absent: the entry is its own family.
+  /// ACCOUNTS"). Absent: its own family.
   group?: string;
 };
 
-/// The tab a rail entry sits under: its model family (its `group`, else the brand its mark draws:
-/// Claude Code, claude-sr2 and a work login are all Claude; Codex and its app server are OpenAI),
-/// or itself when it has neither.
+/// The tab a rail entry sits under: its model family (`group`, else its mark's brand: Claude Code, claude-sr2 and work login are Claude;
+/// Codex and its app server are OpenAI), or itself.
 export const groupKey = (family: Pick<QuickFamily, "id" | "group" | "starred" | "mark">) => {
   if (family.starred) return family.id;
   if (family.group) return family.group;
@@ -219,33 +190,28 @@ export const groupKey = (family: Pick<QuickFamily, "id" | "group" | "starred" | 
   return (brand && TAB_OF_BRAND[brand]) ?? brand ?? family.id;
 };
 
-/// Brands whose harnesses run another brand's models as a route of that brand's tab: Antigravity is
-/// Google's agent for Gemini models, so it is a route of the Gemini tab beside Gemini CLI, never a
-/// second tab (Lucas 2026-11-25: "we should probably just have the gemini symbol").
+/// Brands whose harnesses run another brand's models as a route of its tab: Antigravity serves Gemini models, so it is a route of the
+/// Gemini tab (Lucas 2026-11-25: "we should probably just have the gemini symbol").
 const TAB_OF_BRAND: Readonly<Record<string, string>> = { antigravity: "gemini" };
 
-/// The brand whose tab a harness of `mark` is a route of, when that is another brand's
-/// (Antigravity: Gemini). Its menu then lists only that brand's models there: agy also serves
-/// Claude Opus and Sonnet and GPT-OSS, which are no Gemini models (Lucas 2026-11-25: "no bleeding
+/// The brand whose tab a harness of `mark` routes into, when another's (Antigravity: Gemini). Its menu lists only that brand's
+/// models there: agy also serves Claude and GPT-OSS (Lucas 2026-11-25: "no bleeding
 /// through other harnesses").
 export function hostTabBrand(mark: string | undefined): string | undefined {
   const brand = mark ? agentBrand(mark) : undefined;
   return brand ? TAB_OF_BRAND[brand] : undefined;
 }
 
-/// One tab of the symbols row: a model family and its routes (transports, logins, launch setups),
-/// never a tab per route.
+/// One symbols-row tab: a model family and its routes (transports, logins, launch setups), not a tab per route.
 export type QuickTab = {
   key: string;
   name: string;
   routes: QuickFamily[];
-  /// The mark the rail draws for a tab whose routes are other products: its brand's (the Gemini
-  /// mark also while the Antigravity route is shown). Absent: the shown route's own.
+  /// The rail mark for a tab of other products' routes: its brand's (Gemini mark even while Antigravity shows). Absent: the shown route's own.
   mark?: string;
 };
 
-/// The rail's tabs: one per model family, in the order its first route comes. A family's name is
-/// its first route's without a launch setup's "(suffix)".
+/// The rail's tabs: one per model family, ordered by first route. Its name is the first route's without a launch "(suffix)".
 export function familyTabs(list: readonly QuickFamily[]): QuickTab[] {
   const tabs = new Map<string, QuickTab>();
   for (const family of list) {
@@ -259,14 +225,13 @@ export function familyTabs(list: readonly QuickFamily[]): QuickTab[] {
       const lead = tab.routes.find((route) => !route.launch) ?? tab.routes[0]!;
       tab.name = lead.name.replace(/\s*\([^)]*\)\s*$/, "") || lead.name;
     }
-    // Routes of other products (Gemini CLI and Antigravity), or one product's routes in another
-    // brand's tab (Antigravity alone), take the brand's name and mark, not one product's.
+    // Routes of different products, or one product's routes in another brand's tab (Antigravity alone), take the brand's name and mark.
     const brands = new Set(tab.routes.map((route) => agentBrand(route.mark ?? route.id)));
     if ((brands.size > 1 || !brands.has(tab.key as never)) && Object.hasOwn(AGENT_BRANDS, tab.key)) {
       tab.name = AGENT_BRANDS[tab.key as keyof typeof AGENT_BRANDS].name;
       tab.mark = tab.key;
     }
-    // The Gemini tab shows as Antigravity, Google's current name for its agent, with its mark
+    // The Gemini tab shows as Antigravity, Google's current name, with its mark
     // (Lawrence 2026-11-27: "let's call it antigravity", "needs the new antigravity logo").
     if (tab.key === "gemini") {
       tab.name = AGENT_BRANDS.antigravity.name;
@@ -276,9 +241,8 @@ export function familyTabs(list: readonly QuickFamily[]): QuickTab[] {
   return [...tabs.values()];
 }
 
-/// The route a family's tab opens on: the chat's own when it runs this family and can start, else
-/// the first that lists models and can start (Antigravity in the Gemini tab while Gemini CLI fails
-/// its probe, not signed in), else the chat's own, else the first.
+/// The route a tab opens on: the chat's own if it runs this family and can start, else the first that lists models and can start
+/// (Antigravity while Gemini CLI fails its probe), else the chat's own, else the first.
 export function leadRoute(tab: QuickTab, running: string | undefined): QuickFamily {
   const listsModels = (route: QuickFamily) =>
     !route.launch &&
@@ -294,8 +258,7 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
   );
 }
 
-/// How the menus mark what a started chat ran, beside a held pick of another harness's model
-/// (UsedMark): `glyph` ships; `dot` and `caption` are the gallery's other versions.
+/// How menus mark what a started chat ran beside a held pick of another harness's model (UsedMark): `glyph` ships; `dot`, `caption` are gallery versions.
 export type UsedLook = "glyph" | "dot" | "caption";
 
 export type QuickFamilies = {
@@ -307,23 +270,18 @@ export type QuickFamilies = {
   /// Add harness…, the last item in the harness strip.
   onAddHarness?(): void;
   onLaunch?(id: string): void;
-  /// A started chat's pick of another harness's model (or launch route, `id` absent), held as its
-  /// next message's target (forkHold.ts): its row is the checked one and its tab opens first, and
-  /// the columns' settings show its `effort` and `fast`.
+  /// A started chat's pick of another harness's model (or launch route, `id` absent), held as the next message's target (forkHold.ts):
+  /// its row is checked, its tab opens first, columns show its `effort` and `fast`.
   held?: { family: string; id?: string; effort?: string; fast?: boolean };
-  /// A started chat with another harness's model held: the chat's own tab and running model (and
-  /// its provider) carry the "used here" mark (UsedMark) in this look. Absent while nothing is
-  /// held, where the running row's check already says it.
+  /// With another harness's model held: the chat's own tab and running model (and provider) carry the "used here" mark (UsedMark) in this look.
+  /// Absent while nothing is held; the running row's check says it.
   used?: UsedLook;
-  /// Starred models: each row's star at its trailing edge shows and toggles it (the Starred tab
-  /// lists them). Absent: no stars on the rows.
+  /// Starred models: each row's trailing star shows and toggles it (Starred tab lists them). Absent: no stars.
   stars?: { has(model: QuickModel): boolean; toggle(model: QuickModel): void };
 };
 
-/// Every model name the models column can show (each tab's models and its Legacy ones), a tag ("New")
-/// with its name, once each and sorted: the menu's default width fits the widest. Sorted, so a star on
-/// or off (a name in or out of Starred, the rail's first tab) never measures the menu again (Lucas
-/// 2026-11-28: an unstar changed the menu's size).
+/// Every model name the models column can show (each tab's models and Legacy ones, tag ("New") included), unique and sorted: the default
+/// width fits the widest. Sorted so starring never remeasures the menu (Lucas 2026-11-28: an unstar changed the menu's size).
 export function menuSizeNames(list: readonly QuickFamily[]): string[] {
   const names = list.flatMap((family) =>
     [...family.models, ...family.more].map((model) => (model.tag ? `${model.name}  ${model.tag}` : model.name)),
@@ -331,15 +289,14 @@ export function menuSizeNames(list: readonly QuickFamily[]): string[] {
   return [...new Set(names)].sort();
 }
 
-/// The tab a held pick of another harness opens the menu on, when the rail lists it.
+/// The tab a held pick of another harness opens on, when the rail lists it.
 export function heldTab(families: QuickFamilies | undefined): string | undefined {
   const held = families?.held;
   return held && families.list.some((family) => family.id === held.family) ? held.family : undefined;
 }
 
-/// One harness's search matches under its name. Groups keep the rail's order; Starred is never one,
-/// since every starred model also sits under its own harness.
-/// One harness family's matches; `note` says a pick sets the harness up first ("Not installed").
+/// One harness family's search matches under its name, in rail order; `note` says a pick sets it up first ("Not installed").
+/// Starred is never a group: starred models also sit under their harness.
 export type QuickSearchGroup = { id: string; name: string; note?: string; rows: QuickModel[] };
 
 export function searchGroups(
@@ -347,8 +304,7 @@ export function searchGroups(
   rail: readonly QuickFamily[],
   running?: string,
 ): QuickSearchGroup[] {
-  // A model family's routes share one heading, the tab's: a model several routes run is listed
-  // once, from the route its tab opens on, so search shows no transport as a harness either.
+  // A family's routes share the tab's heading: a model several routes run is listed once, from the route its tab opens on, so search shows no transport as a harness.
   const tabs = familyTabs(rail.filter((family) => !family.starred));
   const tabOf = new Map(tabs.flatMap((tab) => tab.routes.map((route) => [route.id, tab] as const)));
   const groups = new Map<string, QuickSearchGroup & { lead?: string; seen: Map<string, number> }>();
@@ -370,8 +326,7 @@ export function searchGroups(
       group.rows.push(row);
     } else if (row.family === group.lead && group.rows[at]!.family !== group.lead) group.rows[at] = row;
   }
-  // A family whose harness a pick must set up first comes after the ready ones (QuickModel `rank`),
-  // each in rail order.
+  // Families a pick must set up first come after ready ones (QuickModel `rank`), each in rail order.
   const rank = (group: QuickSearchGroup) => Math.min(...group.rows.map((row) => row.rank ?? 0));
   return [...groups.values()]
     .filter((group) => group.rows.length > 0)
@@ -384,8 +339,8 @@ export function searchGroups(
     .map(({ group }) => group);
 }
 
-/// The rows of a group that another row of it would read the same as (name and detail): they also
-/// show their model id, so "GPT-6.1 Sol · OpenRouter" twice is two tellable rows.
+/// Rows another row of the group reads the same as (name and detail); they also show
+/// their model id, so duplicates like "GPT-6.1 Sol · OpenRouter" stay distinguishable.
 export function twinRows(groups: readonly QuickSearchGroup[]): Set<QuickModel> {
   const twins = new Set<QuickModel>();
   for (const group of groups) {
@@ -399,20 +354,20 @@ export function twinRows(groups: readonly QuickSearchGroup[]): Set<QuickModel> {
   }
   return twins;
 }
-/// The running model's row when several providers serve it: the running offer may be another
-/// provider's than the row lands, when the running one is unavailable.
+/// The running model's row when several providers serve it; the running offer may differ
+/// from the row's provider when the running one is unavailable.
 export const runsOffers = (model: Pick<QuickModel, "id" | "offers">, current: string | undefined) =>
   !!model.offers?.some((offer) => offer.id === current);
 
-/// The chat's accounts, read each time the menu opens (acpmux holds them; nothing polls), and a
-/// pick that switches the chat. A refused switch (acpmux's route.unavailable, a route of another
+/// The chat's accounts, read each time the menu opens (acpmux holds them; no polling), plus
+/// a pick that switches the chat. A refused switch (route.unavailable, a route of another
 /// family) stays named on the Account row until a switch succeeds or the chat changes.
 export function useAccountList(open: boolean, account: QuickMenu["account"]) {
   const [list, setList] = useState<ChatAccountList>();
   const [failed, setFailed] = useState(false);
   const [switchFailed, setSwitchFailed] = useState(false);
-  // An account was picked here for this chat: the sign-in the chat last reported (`signIn`) is the
-  // one before the switch until its agent restarts on the new one.
+  // Account picked here for this chat: until its agent restarts on the new one, the chat's
+  // last reported `signIn` is the pre-switch one.
   const [picked, setPicked] = useState(false);
   const sessionId = account?.sessionId;
   const accounts = account?.accounts;
@@ -428,7 +383,7 @@ export function useAccountList(open: boolean, account: QuickMenu["account"]) {
       live = false;
     };
   }, [open, sessionId, accounts]);
-  // The chat the latest pick was for: a late answer for another chat changes nothing here.
+  // Chat the latest pick was for: a late answer for another chat is ignored.
   const pickFor = useRef(sessionId);
   // Another chat's accounts never show for this one.
   useEffect(() => {
