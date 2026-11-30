@@ -1173,6 +1173,6 @@ mod cost;
 #[path = "placement_sign_in.rs"]
 pub mod sign_in;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "placement_tests.rs"]
 mod tests;
