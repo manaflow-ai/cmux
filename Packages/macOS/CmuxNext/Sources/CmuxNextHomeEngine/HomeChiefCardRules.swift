@@ -167,8 +167,13 @@ nonisolated enum HomeChiefCardRules {
                             planUnreadable: Bool) -> HomeChiefProfileView.Gate? {
         let request = GateRequest(paid: paid, cloudChief: cloudChief, hasComputer: hasComputer, machine: machine, setsUp: setsUp,
                                   planUnreadable: planUnreadable)
-        let gate: HomeChiefProfileView.Gate?? = try? HomeRules.call("chief_settings.profileGate", request)
-        return gate ?? .paywall
+        do {
+            let gate: HomeChiefProfileView.Gate? = try HomeRules.call("chief_settings.profileGate", request)
+            return gate
+        } catch {
+            // Rules that cannot answer keep the tab closed, as an unpaid account sees it.
+            return .paywall
+        }
     }
 
     struct GateState: Encodable {
@@ -225,7 +230,7 @@ nonisolated enum HomeChiefCardRules {
     }
 }
 
-extension HomeChiefModelMenu.WireEntry {
+nonisolated extension HomeChiefModelMenu.WireEntry {
     init(_ entry: HomeChiefModelMenu.Entry) {
         switch entry {
         case .header(let title): self.init(kind: "header", title: title, value: nil, detail: nil)
