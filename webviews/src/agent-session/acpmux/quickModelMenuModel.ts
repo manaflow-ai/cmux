@@ -314,10 +314,19 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
   return (
     tab.routes.find((route) => route.id === running && !route.unavailable) ??
     tab.routes.find(listsModels) ??
+    installRoute(tab) ??
     tab.routes.find((route) => route.id === running) ??
     tab.routes.find((route) => !route.launch && !route.note) ??
     tab.routes[0]!
   );
+}
+
+/// The route a tab with nothing installed installs: the one its name is (the Antigravity tab installs
+/// Antigravity's `agy`, never Gemini CLI: ask-c328aebd40, "it says gemini cli instead of antigravity
+/// cli"), else none and the tab's first.
+function installRoute(tab: QuickTab): QuickFamily | undefined {
+  if (!tab.routes.every((route) => route.notInstalled)) return undefined;
+  return tab.routes.find((route) => !route.launch && tabOfAgent(route.id) === tab.key);
 }
 
 /// How the menus mark what a started chat ran, beside a held pick of another harness's model

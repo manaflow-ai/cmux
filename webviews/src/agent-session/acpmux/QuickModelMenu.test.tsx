@@ -1125,6 +1125,26 @@ test("familyTabs: Antigravity is a route of the Gemini tab, drawn with the Gemin
   expect(familyTabs(familyRail)[0]?.mark).toBeUndefined();
 });
 
+// ask-c328aebd40: "it says gemini cli instead of antigravity cli". Nothing installed: the Antigravity
+// tab opens (and installs) on Antigravity's agy, whichever route the catalog lists first.
+test("leadRoute: an Antigravity tab with nothing installed installs Antigravity, not Gemini CLI", async () => {
+  const { familyTabs, leadRoute } = await import("./quickModelMenuModel");
+  const missing = { models: [], more: [], note: "Not installed", notInstalled: true, setUp: () => {} };
+  const tabs = familyTabs([
+    { id: "gemini", name: "Gemini CLI", mark: "gemini", ...missing },
+    { id: "antigravity", name: "Antigravity", mark: "antigravity", ...missing },
+  ]);
+  expect(tabs[0]?.name).toBe("Antigravity");
+  expect(leadRoute(tabs[0]!, undefined).id).toBe("antigravity");
+  expect(leadRoute(tabs[0]!, "claude").id).toBe("antigravity");
+  // Gemini CLI installed: the tab keeps it, as before.
+  const geminiHere = familyTabs([
+    { id: "gemini", name: "Gemini CLI", mark: "gemini", models: [], more: [], note: "Sign in" },
+    { id: "antigravity", name: "Antigravity", mark: "antigravity", ...missing },
+  ]);
+  expect(leadRoute(geminiHere[0]!, undefined).id).toBe("gemini");
+});
+
 // cmux#57125: "lets move gemini above github copilot and on top of opencode as well.. under codex".
 test("familyTabs: the Gemini tab sits directly under Codex, above GitHub Copilot and OpenCode", async () => {
   const { familyTabs } = await import("./quickModelMenuModel");

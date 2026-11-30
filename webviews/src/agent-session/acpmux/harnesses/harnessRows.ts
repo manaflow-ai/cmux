@@ -37,6 +37,15 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
   ),
   opencode: npmOrNative("opencode-ai", "curl -fsSL https://opencode.ai/install | bash", "https://opencode.ai"),
   gemini: npmOrNative("@google/gemini-cli", "brew install gemini-cli", "https://registry.npmjs.org"),
+  // The Antigravity CLI (`agy`) has no npm package: Google's own installer, which puts `agy` in
+  // ~/.local/bin and adds it to the shell's PATH (https://antigravity.google/cli/install.sh). Without
+  // it, Install on the Antigravity tab fell to the Gemini CLI route (ask-c328aebd40: "it says gemini
+  // cli instead of antigravity cli").
+  antigravity: withNetworkRetry(
+    // l10n-allow: a shell command Install runs, never shown as text
+    "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+    { probeUrl: "https://antigravity.google" },
+  ),
 };
 
 export type HarnessRow = {
