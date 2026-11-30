@@ -23,7 +23,7 @@ struct Target {
     env: BTreeMap<String, String>,
 }
 
-fn live_cli(name: &str, profile: &HarnessProfile) -> Option<Cli> {
+pub(super) fn live_cli(name: &str, profile: &HarnessProfile) -> Option<Cli> {
     match profile.kind {
         HarnessKind::ClaudeStdio if !profile.argv.is_empty() => Some(Cli::Claude),
         HarnessKind::Acp if crate::config::derive_family(name, profile) == "codex" => {

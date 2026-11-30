@@ -783,52 +783,6 @@ impl ClientRegistry {
         Ok((record.name.clone(), record.kind.clone()))
     }
 
-    /// Keep what `client` said about itself on join (join.rs). Call after
-    /// [`Self::set_info`], so the capabilities it kept are known.
-    pub(super) fn set_join(
-        &self,
-        client: u64,
-        version: Option<String>,
-        install: Option<String>,
-        api_revision: Option<u32>,
-        advertised: Option<&[String]>,
-    ) {
-        let mut state = self.state.lock().recover_poison();
-        let Some(record) = state.clients.get_mut(&client) else { return };
-        let ClientRecord { join, capabilities, .. } = record;
-        join.record(version, install, api_revision, advertised, capabilities);
-    }
-
-    /// The client's declared API revision (server/api_revision_wire.rs).
-    pub(super) fn set_api_revision(&self, client: u64, revision: u32) -> anyhow::Result<()> {
-        let state = self.state.lock().recover_poison();
-        let record =
-            state.clients.get(&client).ok_or_else(|| anyhow::anyhow!("unknown client {client}"))?;
-        record.writer.api_revision.declare(revision)
-    }
-
-    /// Merge identity fields: absent fields keep their previous value.
-    pub(super) fn set_sizing_identity(&self, client: u64, identity: ClientIdentityWire) {
-        let mut state = self.state.lock().recover_poison();
-        let Some(record) = state.clients.get_mut(&client) else { return };
-        let current = &mut record.identity;
-        if identity.user_id.is_some() {
-            current.user_id = identity.user_id;
-        }
-        if identity.display_name.is_some() {
-            current.display_name = identity.display_name;
-        }
-        if identity.device_kind.is_some() {
-            current.device_kind = identity.device_kind;
-        }
-        if identity.device_name.is_some() {
-            current.device_name = identity.device_name;
-        }
-        if identity.device_id.is_some() {
-            current.device_id = identity.device_id;
-        }
-    }
-
     /// Marks the connection as a remote device's lane (`host-size-policy-v1`).
     pub(super) fn mark_remote_device(&self, client: u64) {
         let mut state = self.state.lock().recover_poison();
