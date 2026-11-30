@@ -199,8 +199,9 @@ class WorkflowShape(unittest.TestCase):
                 # job's own budget (--budget-seconds) ends a stalled gate with its reason well inside its 25.
                 # compile-swift waits on the build fleet's app-debug compile (--wait 1260, 21 min) and compile-rust
                 # runs cmux-tui-clippy-changed.py, the same clippy cmux-tui-spec.yml budgets 40 for (10-16 min warm).
+                # #69101 sizes compile-rust's compile step by crate count (25 min floor, 60 cap) plus its seed steps.
                 limit = {"panic-ratchet": 40, "fast-gates": 25, "compile-swift": 25, "compile-swift-tests": 30,
-                         "compile-rust": 30, "compile-ios-rust": 30}.get(key, 15)
+                         "compile-rust": 70, "compile-ios-rust": 30}.get(key, 15)
                 self.assertLessEqual(int(each["timeout-minutes"]), limit)
                 cells = workflow_jobs.runs_on_cells(each)
                 self.assertTrue(cells, f"{key}: no runs-on, or a matrix value nothing resolves")
@@ -2152,7 +2153,7 @@ class PortableTimeout(unittest.TestCase):
 
 # A `timeout` or `gtimeout` in command position: first on a line or after a separator, `then`, `do`, `exec`, ...
 BARE_TIMEOUT = re.compile(
-    r"(?:^|[;&|({!`]|\$\(|\b(?:then|do|else|exec|env|nohup|nice|xargs|time))\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*"
+    r"(?:^|[;&|({!`]|\$\(|\b(?:if|while|until|then|do|else|exec|env|nohup|nice|xargs|time))\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*"
     r"(g?timeout)\s")
 
 
@@ -2228,6 +2229,7 @@ class CiScriptsCallPortableTimeout(unittest.TestCase):
         self.assertEqual(len(bare_timeout_calls('  timeout --kill-after=15 "$s" bun install "$@"\n')), 1)
         self.assertEqual(len(bare_timeout_calls("if command -v timeout >/dev/null; then timeout 5 x; fi\n")), 1)
         self.assertEqual(len(bare_timeout_calls('out="$(FOO=1 gtimeout 9 cmd)"\n')), 1)
+        self.assertEqual(len(bare_timeout_calls('  if timeout 45 git fetch origin "$SHA"; then\n')), 1)
         self.assertEqual(bare_timeout_calls('# timeout 5 cmd\necho "no result in a timeout"\nbun test --timeout 5\n'
                                             'bash "$ci_timeout" 5 cmd\necho "$f: its own retry; timeout budget"\n'), [])
 
