@@ -141,7 +141,7 @@ import { gzipSync } from "node:zlib";
 import { appStartDetail } from "./cloud-chat-matrix.ts";
 import { codeword, deviceHome as memoryDeviceHome, follow as memoryFollow, PROMPT as MEMORY_PROMPT, push as memoryPush, PUSH_STEP as MEMORY_PUSH_STEP, REPLY_STEP as MEMORY_REPLY_STEP, replyNamesCodeword } from "./cloud-memory-codeword.ts";
 import { collectGuestDiagnostics, guestFailedStep, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
-import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, forkRetryable, MACHINE_AUTH, PLANT_LOGINS, UNPLANT_LOGINS } from "./cloud-journey-first-run.ts";
+import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, forkJobReading, FORK_JOB, forkRetryable, MACHINE_AUTH, PLANT_LOGINS, UNPLANT_LOGINS } from "./cloud-journey-first-run.ts";
 import { parseRepoSeed, REPO_SEED_STEP, repoSeedDetail, repoSeedRuns, repoSeedScripts } from "./cloud-journey-repo-seed.ts";
 import { EXEC_CONFORMANCE_CARGO_CASE, EXEC_CONFORMANCE_STEP, execConformanceCargoStart, execConformanceCargoWait, execConformanceCase, execConformanceOn, execConformanceProbe, JOURNEY_ACPMUX_DIR, JOURNEY_ACPMUX_MAX_BYTES, journeyAcpmuxAssemble, journeyAcpmuxPieces, journeyAcpmuxWrite, parseCaseNames, parseRows, rowText, verdict } from "./cloud-journey-exec-conformance.ts";
 import { ChatClient, chaosProbeRow, countingTurnScript, feltTurnScript, macComesBack, runChaos, signInToFirstToolCall } from "./cloud-chaos.ts";
@@ -1312,6 +1312,27 @@ export function waitForCloudSpareReady(api: Pick<Api, "origin" | "bearer" | "tea
       done(undefined, value as WireEvent);
     });
   });
+}
+
+/** A `cloud.machine.pausing` frame for `machine` in `team`, as the app reads it (CloudMachineWire.machinePausing). */
+export function cloudMachinePausingFrame(value: any, machine: string, team?: string): boolean {
+  return value?.t === "ephemeral" && value?.event === "cloud.machine.pausing" && value?.data?.machine === machine
+    && (!team || value?.data?.team === team);
+}
+
+/** Listen on the team's cloud wire for `machine`'s pausing frame (the app's park signal); returns the close. */
+export function listenCloudMachinePausing(api: Pick<Api, "origin" | "bearer" | "team">, machine: string, onFrame: () => void): () => void {
+  const url = `${api.origin.replace(/^http/, "ws")}/v1/wire/cloud`;
+  const protocols = ["cmux.wire.v1", ...(api.team ? [`team.${api.team}`] : [])];
+  let ws: any;
+  try { ws = new (globalThis as any).WebSocket(url, { protocols, headers: { authorization: `Bearer ${api.bearer}` } }); } catch { return () => {}; }
+  ws.addEventListener("open", () => ws.send(JSON.stringify({ t: "subscribe", after_seq: 0, pending: [] })));
+  ws.addEventListener("message", (message: any) => {
+    let value: any;
+    try { value = JSON.parse(String(message.data)); } catch { return; }
+    if (cloudMachinePausingFrame(value, machine, api.team)) onFrame();
+  });
+  return () => { try { ws.close(); } catch {} };
 }
 
 /** A spare's own record says it is up: running on a host, the same test prepareSpareLogin's next waitMachine makes. */
@@ -7672,8 +7693,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             }
             const detail = `${parentNote}; the fork POST answered ${forked.status} mutation.indeterminate for 240 s; the team listed ${named}; ${readings.join("; ")} (each deleted)`;
             if (problem) throw new Error(problem);
-            if (!readings.some((r) => r.includes("holds a credential"))) throw new Error(detail);
-            return { value: null, detail };
+            // The team's other machines are not proof of a fork: run 9 read a setup VM and a failed one and passed while
+            // the fork never came. G3 holds only on a machine the fork route returned, after one job there.
+            throw new Error(`no fork was made: ${detail}`);
           }
           if (!fork) throw new Error(`fork: HTTP ${forked.status} ${short(forked.body)}`);
           try {
@@ -7685,10 +7707,15 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
               if (Date.now() - t0 > 180_000) throw new Error(`no exec on the fork ${fork} in 180 s`);
               await sleep(1_000);
             }
+            // Read right after the fork (the fork route scrubs before it answers, cmux-platform#2864), then again after
+            // one job there (a fork's job scrubs before it runs, cmux#68382): both must name no login.
             const reading = authReading((await forkExec(`${GUEST}${MACHINE_AUTH}`, 60_000)).stdout);
-            const problem = forkProblem(reading);
-            if (problem) throw new Error(`${fork}: ${problem}`);
-            return { value: null, detail: `${parentNote}; fork ${fork}: ${authDetail(reading)}` };
+            const job = forkJobReading((await forkExec(`${GUEST}${FORK_JOB}`, 120_000)).stdout);
+            const after = authReading((await forkExec(`${GUEST}${MACHINE_AUTH}`, 60_000)).stdout);
+            const detail = `${parentNote}; fork ${fork} right after the fork: ${authDetail(reading)}; one job: ${job.detail || "no frame"}; after it: ${authDetail(after)}`;
+            const problem = [forkProblem(reading) && `right after the fork, ${forkProblem(reading)}`, job.problem, forkProblem(after) && `after one job, ${forkProblem(after)}`].filter(Boolean).join("; ");
+            if (problem) throw new Error(`${fork}: ${problem} (${detail})`);
+            return { value: null, detail };
           } finally {
             await api.deleteMachine(fork, `${tag}-first-run-fork-delete`).catch((e) => console.log(`first-run fork ${fork} NOT deleted: ${String((e as Error)?.message ?? e).slice(0, 200)}`));
           }
@@ -9027,6 +9054,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             });
             if (!m?.pause_reason) throw new Error(`the machine read paused with no pause_reason (a person's pause, which no send wakes): ${short(machineStopFields(m))}`);
           },
+          // CMUX_RESUME_MATRIX_PARK=0: hold the dial through the pause, as cmux-tui's carrier does (the resume matrix's
+          // held shards, with and without CMUX_CARRIER_PAUSING_GATE=1), instead of parking on the frame as the app does.
+          pausingFrame: process.env.CMUX_RESUME_MATRIX_PARK === "0" ? undefined : (onFrame) => listenCloudMachinePausing(api, created.id, onFrame),
+          heldClient: process.env.CMUX_CARRIER_PAUSING_GATE === "1" ? "held+gate" : "held",
           platformResume: platformStart,
           resumeRoute,
           platformSync: () => syncRunning(
