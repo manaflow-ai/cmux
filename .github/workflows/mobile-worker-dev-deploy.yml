@@ -67,7 +67,6 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
     concurrency:
       group: cmux-next-vitess-development
-      queue: max
       cancel-in-progress: false
     timeout-minutes: 10
     defaults:
@@ -208,7 +207,6 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
     concurrency:
       group: cmux-next-vitess-development
-      queue: max
       cancel-in-progress: false
     timeout-minutes: 10
     defaults:
