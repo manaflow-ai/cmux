@@ -33,6 +33,48 @@ fn a_refused_move_reads_as_one_plain_sentence_with_the_stores_code() {
     assert_eq!(reason(&silent), Some("auto.unreachable"));
 }
 
+/// `data.retryable` of a request's error.
+fn retryable(error: &RpcError) -> Option<bool> {
+    error.data.as_ref()?.get("retryable")?.as_bool()
+}
+
+#[test]
+fn a_move_never_sent_says_why_in_its_own_words_and_is_not_unreachable() {
+    use cmux_auto_session::cloud::NotSent;
+    let cases = [
+        (NotSent::SignedOut, "cmux is not signed in", "auth.signed_out"),
+        (
+            NotSent::NoAutoMode,
+            "this cmux sign-in is for a cmux Cloud that has no Auto mode",
+            "auth.no_auto_mode",
+        ),
+        (NotSent::PlanRequired, "this needs the pro plan", "plan.required"),
+        (NotSent::NoBackend, "the local Cloud backend is not running", "auto.no_backend"),
+    ];
+    for (why, words, code) in cases {
+        let error = move_error(&AutoCloudError::not_sent(why, words), MoveTo::Cloud);
+        assert_eq!(
+            error.message,
+            format!("This chat was not moved to the Cloud: {words}. It stays where it is.")
+        );
+        assert_eq!(reason(&error), Some(code));
+        assert_eq!(retryable(&error), Some(false));
+        assert!(!error.message.contains("did not answer"), "{}", error.message);
+    }
+    // An app that did not answer the sign-in may answer it later.
+    let app = AutoCloudError::not_sent(
+        NotSent::AppUnreachable,
+        "the cmux app did not answer the sign-in request",
+    );
+    let error = move_error(&app, MoveTo::Cloud);
+    assert_eq!(reason(&error), Some("auth.app_unreachable"));
+    assert_eq!(retryable(&error), Some(true));
+    // A real transport failure stays `auto.unreachable`, to try again.
+    let silent = move_error(&AutoCloudError::transport("connection reset"), MoveTo::Cloud);
+    assert_eq!(reason(&silent), Some("auto.unreachable"));
+    assert_eq!(retryable(&silent), Some(true));
+}
+
 #[test]
 fn a_chat_the_cloud_has_not_answered_for_is_not_moved_and_can_be_asked_again() {
     let error = HolderHandle::cloud_did_not_answer();

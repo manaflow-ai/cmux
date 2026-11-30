@@ -18,7 +18,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use cmux_auto_session::cloud::{AutoCloudError, CloudResult};
+use cmux_auto_session::cloud::{AutoCloudError, CloudResult, NotSent};
 use reqwest::Method;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -59,8 +59,9 @@ impl std::fmt::Debug for SignedIn {
 /// access token; a test names a local store.
 pub trait OwnerSignIn: Send + Sync {
     /// The sign-in to send the next call with, or why there is none (not signed in, no app to
-    /// ask). The implementation keeps a token while it is good: this is asked before every call.
-    fn sign_in(&self) -> impl Future<Output = Result<SignedIn, String>> + Send;
+    /// ask), as an [`AutoCloudError::NotSent`] that names it. The implementation keeps a token
+    /// while it is good: this is asked before every call.
+    fn sign_in(&self) -> impl Future<Output = Result<SignedIn, AutoCloudError>> + Send;
 
     /// The store answered 401 to `credential`: it is not answered again.
     fn refused(&self, credential: &str) {
@@ -70,7 +71,7 @@ pub trait OwnerSignIn: Send + Sync {
 
 /// A sign-in that never changes (a test's, or a caller that holds a long-lived credential).
 impl OwnerSignIn for SignedIn {
-    async fn sign_in(&self) -> Result<SignedIn, String> {
+    async fn sign_in(&self) -> Result<SignedIn, AutoCloudError> {
         Ok(self.clone())
     }
 }
@@ -94,7 +95,7 @@ impl<S: OwnerSignIn> OwnerAutoCloud<S> {
 
     /// The client for the sign-in as it is now.
     async fn held(&self) -> CloudResult<Arc<Held>> {
-        let signed_in = self.sign_in.sign_in().await.map_err(AutoCloudError::transport)?;
+        let signed_in = self.sign_in.sign_in().await?;
         let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(current) = held.as_ref().filter(|h| h.signed_in == signed_in) {
             return Ok(Arc::clone(current));
@@ -195,7 +196,7 @@ impl<'a> Call<'a> {
 }
 
 /// A call that got no answer from the store, or one that could not be read.
-fn failed(failure: &Failure) -> AutoCloudError {
+pub(crate) fn failed(failure: &Failure) -> AutoCloudError {
     match failure {
         Failure::Decoding(message) => AutoCloudError::decoding(message.clone()),
         Failure::Http { status, code, message, .. } => AutoCloudError::http(
@@ -203,10 +204,14 @@ fn failed(failure: &Failure) -> AutoCloudError {
             code.as_deref().unwrap_or_default(),
             message.clone().unwrap_or_default(),
         ),
-        Failure::TimedOut(_)
-        | Failure::Transport(_)
-        | Failure::NoBackend
-        | Failure::PlanRequired { .. } => AutoCloudError::transport(failure.to_string()),
+        // Never sent: a refusal of its own, not "the Cloud did not answer".
+        Failure::NoBackend => AutoCloudError::not_sent(NotSent::NoBackend, failure.to_string()),
+        Failure::PlanRequired { .. } => {
+            AutoCloudError::not_sent(NotSent::PlanRequired, failure.to_string())
+        }
+        Failure::TimedOut(_) | Failure::Transport(_) => {
+            AutoCloudError::transport(failure.to_string())
+        }
     }
 }
 

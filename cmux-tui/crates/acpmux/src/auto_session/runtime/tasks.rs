@@ -78,7 +78,11 @@ fn harness_name(harness: &str) -> String {
 
 /// The error a request gets when the store refused or did not answer.
 pub(super) fn cloud_error(error: &AutoCloudError) -> RpcError {
-    let reason = error.code().map_or("auto.unreachable", |code| code.as_str());
+    let reason = match (error.not_sent_why(), error.code()) {
+        (Some(why), _) => why.as_str(),
+        (None, Some(code)) => code.as_str(),
+        (None, None) => "auto.unreachable",
+    };
     RpcError::new(-32000, format!("{reason}: {error}"))
         .with_data(json!({"reason": reason, "retryable": error.retryable()}))
 }

@@ -15,7 +15,7 @@ mod error;
 
 use std::future::Future;
 
-pub use error::AutoCloudError;
+pub use error::{AutoCloudError, NotSent};
 
 use crate::wire::{
     Assignment, CreateRequest, EventsAppend, EventsPage, Fence, InboxAck, InboxMessage, InboxPost,

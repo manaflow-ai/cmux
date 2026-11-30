@@ -36,7 +36,9 @@ fn refusal_body(error: &AutoCloudError) -> Value {
         AutoCloudError::Http { session, last_seq, missing, .. } => {
             json!({ "session": session, "lastSeq": last_seq, "missing": missing })
         }
-        AutoCloudError::Transport { .. } | AutoCloudError::Decoding { .. } => Value::Null,
+        AutoCloudError::Transport { .. }
+        | AutoCloudError::Decoding { .. }
+        | AutoCloudError::NotSent { .. } => Value::Null,
     }
 }
 
@@ -54,7 +56,9 @@ pub fn check(step: &Step, got: &CloudResult<Value>) -> Result<(), String> {
         (Some(refuse), Err(error)) => {
             let raw_code = match error {
                 AutoCloudError::Http { raw_code, .. } => raw_code.as_str(),
-                AutoCloudError::Transport { .. } | AutoCloudError::Decoding { .. } => "",
+                AutoCloudError::Transport { .. }
+                | AutoCloudError::Decoding { .. }
+                | AutoCloudError::NotSent { .. } => "",
             };
             if error.status() != Some(refuse.status) || raw_code != refuse.code {
                 return Err(format!("expected {} {}, got: {error}", refuse.status, refuse.code));

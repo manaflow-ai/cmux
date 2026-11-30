@@ -38,3 +38,22 @@ fn a_token_goes_only_to_the_api_that_issued_it() {
     assert!(parse(none.as_bytes(), now, false).answer.is_err());
     assert!(parse(b"not json", now, false).answer.is_err());
 }
+
+#[test]
+fn a_refused_sign_in_names_its_reason_and_is_no_transport_error() {
+    let now = Instant::now();
+    let why = |stdout: &[u8]| parse(stdout, now, false).answer.unwrap_err();
+
+    let elsewhere = why(br#"{"access_token":"tok","api_origin":"https://example.com"}"#);
+    assert_eq!(elsewhere.not_sent_why(), Some(NotSent::NoAutoMode));
+    assert!(!elsewhere.is_transport() && !elsewhere.retryable());
+    assert_eq!(
+        elsewhere.to_string(),
+        "this cmux sign-in is for a cmux Cloud that has no Auto mode"
+    );
+
+    let no_token = why(br#"{"access_token":"","api_origin":"x"}"#);
+    assert_eq!(no_token.not_sent_why(), Some(NotSent::SignedOut));
+    assert!(!no_token.is_transport() && !no_token.retryable());
+    assert_eq!(why(b"not json").not_sent_why(), Some(NotSent::SignedOut));
+}

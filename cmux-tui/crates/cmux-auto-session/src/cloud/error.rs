@@ -28,6 +28,43 @@ pub enum AutoCloudError {
     Transport { message: String },
     /// An answer arrived that this build cannot read.
     Decoding { message: String },
+    /// The call was never sent: this machine had no sign-in for the store, or no plan or
+    /// backend to send it to. `message` is the refusal's reason, for the person.
+    NotSent { why: NotSent, message: String },
+}
+
+/// Why a call to the store was never sent. Each is a refusal of its own, not "the Cloud did
+/// not answer": sending the same call again changes nothing until the person acts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NotSent {
+    /// cmux is not signed in, or the app gave no usable token.
+    SignedOut,
+    /// The sign-in is for a cmux Cloud that has no Auto mode.
+    NoAutoMode,
+    /// The cmux app did not answer the sign-in request (it may be starting or quitting).
+    AppUnreachable,
+    /// The account's plan does not include this.
+    PlanRequired,
+    /// The local Cloud backend is not running.
+    NoBackend,
+}
+
+impl NotSent {
+    /// The reason code a request's error carries (`data.reason`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            NotSent::SignedOut => "auth.signed_out",
+            NotSent::NoAutoMode => "auth.no_auto_mode",
+            NotSent::AppUnreachable => "auth.app_unreachable",
+            NotSent::PlanRequired => "plan.required",
+            NotSent::NoBackend => "auto.no_backend",
+        }
+    }
+
+    /// Only an app that did not answer may answer the same ask later.
+    pub fn retryable(self) -> bool {
+        matches!(self, NotSent::AppUnreachable)
+    }
 }
 
 impl AutoCloudError {
@@ -74,6 +111,19 @@ impl AutoCloudError {
         AutoCloudError::Decoding { message: message.into() }
     }
 
+    /// A call that was never sent, with the refusal's reason for the person.
+    pub fn not_sent(why: NotSent, message: impl Into<String>) -> AutoCloudError {
+        AutoCloudError::NotSent { why, message: message.into() }
+    }
+
+    /// Why the call was never sent, when it was not.
+    pub fn not_sent_why(&self) -> Option<NotSent> {
+        match self {
+            AutoCloudError::NotSent { why, .. } => Some(*why),
+            _ => None,
+        }
+    }
+
     /// Reads an error answer: its status and its body, an error envelope or not.
     pub fn from_response(status: u16, body: &[u8]) -> AutoCloudError {
         match serde_json::from_slice::<ErrorEnvelope>(body) {
@@ -102,7 +152,9 @@ impl AutoCloudError {
     pub fn session(&self) -> Option<&SessionView> {
         match self {
             AutoCloudError::Http { session, .. } => session.as_deref(),
-            AutoCloudError::Transport { .. } | AutoCloudError::Decoding { .. } => None,
+            AutoCloudError::Transport { .. }
+            | AutoCloudError::Decoding { .. }
+            | AutoCloudError::NotSent { .. } => None,
         }
     }
 
@@ -110,7 +162,9 @@ impl AutoCloudError {
     pub fn code(&self) -> Option<ErrorCode> {
         match self {
             AutoCloudError::Http { code, .. } => *code,
-            AutoCloudError::Transport { .. } | AutoCloudError::Decoding { .. } => None,
+            AutoCloudError::Transport { .. }
+            | AutoCloudError::Decoding { .. }
+            | AutoCloudError::NotSent { .. } => None,
         }
     }
 
@@ -120,7 +174,9 @@ impl AutoCloudError {
     pub fn move_refusal(&self) -> Option<MoveRefusal> {
         match self {
             AutoCloudError::Http { raw_code, .. } => MoveRefusal::parse(raw_code),
-            AutoCloudError::Transport { .. } | AutoCloudError::Decoding { .. } => None,
+            AutoCloudError::Transport { .. }
+            | AutoCloudError::Decoding { .. }
+            | AutoCloudError::NotSent { .. } => None,
         }
     }
 
@@ -137,7 +193,9 @@ impl AutoCloudError {
     pub fn status(&self) -> Option<u16> {
         match self {
             AutoCloudError::Http { status, .. } => Some(*status),
-            AutoCloudError::Transport { .. } | AutoCloudError::Decoding { .. } => None,
+            AutoCloudError::Transport { .. }
+            | AutoCloudError::Decoding { .. }
+            | AutoCloudError::NotSent { .. } => None,
         }
     }
 
@@ -155,6 +213,7 @@ impl AutoCloudError {
                 code.is_none() && (matches!(status, 408 | 425 | 429) || *status >= 500)
             }
             AutoCloudError::Decoding { .. } => false,
+            AutoCloudError::NotSent { why, .. } => why.retryable(),
         }
     }
 
@@ -162,7 +221,9 @@ impl AutoCloudError {
     pub fn last_seq(&self) -> Option<u64> {
         match self {
             AutoCloudError::Http { last_seq, .. } => *last_seq,
-            AutoCloudError::Transport { .. } | AutoCloudError::Decoding { .. } => None,
+            AutoCloudError::Transport { .. }
+            | AutoCloudError::Decoding { .. }
+            | AutoCloudError::NotSent { .. } => None,
         }
     }
 
@@ -170,7 +231,9 @@ impl AutoCloudError {
     pub fn missing(&self) -> &[String] {
         match self {
             AutoCloudError::Http { missing, .. } => missing,
-            AutoCloudError::Transport { .. } | AutoCloudError::Decoding { .. } => &[],
+            AutoCloudError::Transport { .. }
+            | AutoCloudError::Decoding { .. }
+            | AutoCloudError::NotSent { .. } => &[],
         }
     }
 
@@ -187,7 +250,9 @@ impl AutoCloudError {
                 envelope.missing = missing.clone();
                 Some((*status, envelope))
             }
-            AutoCloudError::Transport { .. } | AutoCloudError::Decoding { .. } => None,
+            AutoCloudError::Transport { .. }
+            | AutoCloudError::Decoding { .. }
+            | AutoCloudError::NotSent { .. } => None,
         }
     }
 }
@@ -207,6 +272,7 @@ impl fmt::Display for AutoCloudError {
             AutoCloudError::Decoding { message } => {
                 write!(f, "the Cloud's answer could not be read: {message}")
             }
+            AutoCloudError::NotSent { message, .. } => f.write_str(message),
         }
     }
 }

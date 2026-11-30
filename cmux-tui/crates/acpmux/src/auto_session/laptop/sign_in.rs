@@ -12,6 +12,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use cmux_auto_session::cloud::{AutoCloudError, NotSent};
 use cmux_cloud_api::auto_sessions::{OwnerSignIn, SignedIn};
 use cmux_cloud_client::backend::Backend;
 use cmux_cloud_environment::Environment;
@@ -32,7 +33,7 @@ const MAX_ANSWER: usize = 64 << 10;
 /// What the app last said, and until when it stands.
 #[derive(Clone)]
 struct Held {
-    answer: Result<SignedIn, String>,
+    answer: Result<SignedIn, AutoCloudError>,
     until: Instant,
 }
 
@@ -95,16 +96,22 @@ fn parse(stdout: &[u8], now: Instant, dev_build: bool) -> Held {
         #[serde(default)]
         team: Option<String>,
     }
-    let refused = |why: &str| Held { answer: Err(why.to_owned()), until: now + REFUSED_FOR };
+    let refused = |why: NotSent, message: &str| Held {
+        answer: Err(AutoCloudError::not_sent(why, message)),
+        until: now + REFUSED_FOR,
+    };
     let Ok(answer) = serde_json::from_slice::<Answer>(stdout) else {
-        return refused("cmux could not get a sign-in token");
+        return refused(NotSent::SignedOut, "cmux could not get a sign-in token");
     };
     let token = answer.access_token.unwrap_or_default();
     if token.is_empty() || token.len() > 16_384 || !token.bytes().all(|b| b.is_ascii_graphic()) {
-        return refused("cmux could not get a sign-in token");
+        return refused(NotSent::SignedOut, "cmux could not get a sign-in token");
     }
     let Some(api) = api_of(&answer.api_origin.unwrap_or_default(), dev_build) else {
-        return refused("this cmux sign-in is for a cmux Cloud that has no Auto mode");
+        return refused(
+            NotSent::NoAutoMode,
+            "this cmux sign-in is for a cmux Cloud that has no Auto mode",
+        );
     };
     // No expiry said: the app's tokens last ten minutes.
     let lifetime = answer
@@ -120,8 +127,10 @@ fn parse(stdout: &[u8], now: Instant, dev_build: bool) -> Held {
 
 /// Runs `cmux --json auth token` and reads its answer.
 async fn mint(cmux: &OsString, dev_build: bool) -> Held {
-    let refused =
-        |why: &str| Held { answer: Err(why.to_owned()), until: Instant::now() + REFUSED_FOR };
+    let refused = |why: NotSent, message: &str| Held {
+        answer: Err(AutoCloudError::not_sent(why, message)),
+        until: Instant::now() + REFUSED_FOR,
+    };
     let run = tokio::process::Command::new(cmux)
         .args(["--json", "auth", "token"])
         .stdin(Stdio::null())
@@ -130,17 +139,21 @@ async fn mint(cmux: &OsString, dev_build: bool) -> Held {
         .kill_on_drop(true)
         .output();
     match tokio::time::timeout(MINT_TIMEOUT, run).await {
-        Err(_) => refused("the cmux app did not answer the sign-in request"),
-        Ok(Err(_)) => refused("the cmux app is not reachable to sign the request"),
+        Err(_) => {
+            refused(NotSent::AppUnreachable, "the cmux app did not answer the sign-in request")
+        }
+        Ok(Err(_)) => {
+            refused(NotSent::AppUnreachable, "the cmux app is not reachable to sign the request")
+        }
         Ok(Ok(output)) if !output.status.success() || output.stdout.len() > MAX_ANSWER => {
-            refused("cmux is not signed in")
+            refused(NotSent::SignedOut, "cmux is not signed in")
         }
         Ok(Ok(output)) => parse(&output.stdout, Instant::now(), dev_build),
     }
 }
 
 impl OwnerSignIn for AppSignIn {
-    fn sign_in(&self) -> impl Future<Output = Result<SignedIn, String>> + Send {
+    fn sign_in(&self) -> impl Future<Output = Result<SignedIn, AutoCloudError>> + Send {
         let (held, cmux, scope) = (self.held.clone(), self.cmux.clone(), self.scope.clone());
         let dev_build = self.dev_build;
         async move {
@@ -156,7 +169,9 @@ impl OwnerSignIn for AppSignIn {
                 *slot = Some(fresh);
                 answer
             });
-            asking.await.map_err(|error| error.to_string())?
+            asking.await.map_err(|error| {
+                AutoCloudError::not_sent(NotSent::AppUnreachable, error.to_string())
+            })?
         }
     }
 

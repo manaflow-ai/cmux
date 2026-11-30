@@ -55,6 +55,11 @@ fn auto_is_off(to: MoveTo) -> RpcError {
 /// Why the store did not take a move `to`, for the person.
 fn move_error(error: &AutoCloudError, to: MoveTo) -> RpcError {
     let stays = "It stays where it is.";
+    // Never sent (no sign-in, no plan, no backend): the refusal's own reason, in its words.
+    if let Some(why) = error.not_sent_why() {
+        let text = format!("This chat was not moved to {}: {error}. {stays}", place(to));
+        return refused(why.as_str(), why.retryable(), text);
+    }
     let (reason, why) = match (error.move_refusal(), error.code()) {
         (Some(MoveRefusal::Off), _) => return auto_is_off(to),
         (Some(MoveRefusal::NoLaptop), _) => (

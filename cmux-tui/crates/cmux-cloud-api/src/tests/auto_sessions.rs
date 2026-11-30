@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use cmux_auto_session::AutoCloud;
-use cmux_auto_session::cloud::AutoCloudError;
+use cmux_auto_session::cloud::{AutoCloudError, NotSent};
 use cmux_auto_session::wire::{
     ErrorCode, EventsAppend, Fence, Holder, InboxAck, InboxPost, LeaseRequest, MachineSetting,
     MoveRefusal, MoveRequest, MoveTo, MoveWish, PutRequest, Role, SeqRecord, State,
@@ -365,9 +365,9 @@ struct Lent {
 }
 
 impl OwnerSignIn for &Lent {
-    async fn sign_in(&self) -> Result<SignedIn, String> {
+    async fn sign_in(&self) -> Result<SignedIn, AutoCloudError> {
         if self.signed_out.load(Ordering::SeqCst) {
-            return Err("Not signed in to cmux".to_owned());
+            return Err(AutoCloudError::not_sent(NotSent::SignedOut, "cmux is not signed in"));
         }
         Ok(signed_in(&self.origin))
     }
@@ -385,8 +385,12 @@ fn no_sign_in_sends_nothing_and_a_refused_one_is_reported() {
     let lent = Lent { origin, signed_out: AtomicBool::new(true), refused: Mutex::new(Vec::new()) };
     let cloud = OwnerAutoCloud::new(&lent);
     run(async {
+        // The refusal is its own error, with its reason, not "the Cloud did not answer".
         let error = cloud.get(CHAT).await.unwrap_err();
-        assert!(error.is_transport(), "{error}");
+        assert!(!error.is_transport(), "{error}");
+        assert_eq!(error.not_sent_why(), Some(NotSent::SignedOut));
+        assert_eq!(error.to_string(), "cmux is not signed in");
+        assert!(!error.retryable());
         assert!(seen.lock().unwrap().is_empty());
 
         lent.signed_out.store(false, Ordering::SeqCst);
@@ -394,4 +398,26 @@ fn no_sign_in_sends_nothing_and_a_refused_one_is_reported() {
         assert_eq!(error.status(), Some(401));
         assert_eq!(*lent.refused.lock().unwrap(), ["access"]);
     });
+}
+
+#[test]
+fn a_call_never_sent_is_its_own_refusal_and_no_answer_stays_transport() {
+    use crate::Failure;
+    use crate::auto_sessions::failed;
+
+    let plan =
+        failed(&Failure::PlanRequired { message: None, upgrade_url: None, plan: "pro".into() });
+    assert_eq!(plan.not_sent_why(), Some(NotSent::PlanRequired));
+    assert_eq!(plan.to_string(), "this needs the pro plan");
+    assert!(!plan.is_transport() && !plan.retryable());
+
+    let backend = failed(&Failure::NoBackend);
+    assert_eq!(backend.not_sent_why(), Some(NotSent::NoBackend));
+    assert!(!backend.is_transport() && !backend.retryable());
+
+    for failure in [Failure::Transport("connection reset".into()), Failure::TimedOut("/x".into())] {
+        let error = failed(&failure);
+        assert!(error.is_transport() && error.retryable(), "{error}");
+        assert_eq!(error.not_sent_why(), None);
+    }
 }
