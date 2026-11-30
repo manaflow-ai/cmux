@@ -50,7 +50,7 @@ fn reads_stream_lines_and_their_type() {
     assert_eq!(scan(br#"{"type":"other"}"#).unwrap().line_type, LineType::Other);
     assert_eq!(scan(br#"{"type":3}"#).unwrap().line_type, LineType::None);
     // An escaped type is only compared, so it is read.
-    assert_eq!(scan(br#"{"type":"stream_end"}"#).unwrap().line_type, LineType::StreamEnd);
+    assert_eq!(scan(br#"{"type":"stream\u005fend"}"#).unwrap().line_type, LineType::StreamEnd);
 }
 
 #[test]
@@ -75,7 +75,7 @@ fn values_of_another_type_read_as_absent() {
 
 #[test]
 fn keys_are_compared_unescaped() {
-    let line = r#"{"event":"output"}"#;
+    let line = r#"{"\u0065vent":"output"}"#;
     assert_eq!(text(line, &scan(line.as_bytes()).unwrap().event), Some("output"));
 }
 
@@ -136,9 +136,9 @@ fn the_c_abi_fills_the_struct_and_refuses_null() {
         CmuxLineEnvelope {
             id: 5,
             lines_written_before_read: 2,
-            event_offset: 34,
+            event_offset: 27,
             event_len: 1,
-            stream_id_offset: 50,
+            stream_id_offset: 43,
             stream_id_len: 3,
             has_id: true,
             has_ok: true,
