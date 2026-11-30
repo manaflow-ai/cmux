@@ -123,10 +123,13 @@ fn workspaces_tabs_and_closes_survive_a_relaunch_and_a_crash() {
 
     let ids = [alpha.as_str(), beta.as_str(), gamma.as_str()];
     let expected = ours(&shape(&dir), &ids);
-    let names: Vec<&str> = expected.iter().map(|(_, name, _)| name.as_str()).collect();
+    // The list's own order (not creation order) is what a relaunch must keep; it is checked below.
+    let mut names: Vec<&str> = expected.iter().map(|(_, name, _)| name.as_str()).collect();
+    names.sort_unstable();
     assert_eq!(names, ["alpha", "beta renamed"], "{expected:?}");
-    assert_eq!(expected[0].2.len(), 2, "one alpha tab was closed: {expected:?}");
-    assert!(!expected[0].2.contains(&alpha_tabs[1]), "{expected:?}");
+    let alpha_now = &ours(&expected, &[&alpha])[0].2;
+    assert_eq!(alpha_now.len(), 2, "one alpha tab was closed: {expected:?}");
+    assert!(!alpha_now.contains(&alpha_tabs[1]), "{expected:?}");
 
     // A relaunch: the owner stops as an update or a quit stops it, terminals kept.
     let _ = dir.server(session, "stop", &[]);
